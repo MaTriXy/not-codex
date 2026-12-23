@@ -46,7 +46,10 @@ import { OrchestrationEngineLive } from "./OrchestrationEngine.ts";
 import { OrchestrationProjectionPipelineLive } from "./ProjectionPipeline.ts";
 import { OrchestrationProjectionSnapshotQueryLive } from "./ProjectionSnapshotQuery.ts";
 import * as ThreadBackgroundLiveness from "../ThreadBackgroundLiveness.ts";
-import { ProviderRuntimeIngestionLive } from "./ProviderRuntimeIngestion.ts";
+import {
+  ProviderRuntimeIngestionLive,
+  runtimeEventToActivities,
+} from "./ProviderRuntimeIngestion.ts";
 import { DEFAULT_THREAD_TITLE } from "../threadTitles.ts";
 import { OrchestrationEngineService } from "../Services/OrchestrationEngine.ts";
 import { ProviderRuntimeIngestionService } from "../Services/ProviderRuntimeIngestion.ts";
@@ -194,6 +197,19 @@ async function waitForThread(
 }
 
 describe("ProviderRuntimeIngestion", () => {
+  it("records the Claude instance that owns a task list", () => {
+    const activity = runtimeEventToActivities({
+      type: "turn.plan.updated",
+      threadId: asThreadId("tasks"),
+      eventId: asEventId("update"),
+      turnId: asTurnId("turn"),
+      provider: ProviderDriverKind.make("claudeAgent"),
+      providerInstanceId: ProviderInstanceId.make("work"),
+      createdAt: "2026-12-23T00:00:00.000Z",
+      payload: { explanation: "Claude Tasks", plan: [{ step: "Review", status: "pending" }] },
+    });
+    expect(activity[0]?.payload).toMatchObject({ claudeTaskInstanceId: "work" });
+  });
   let runtime: ManagedRuntime.ManagedRuntime<
     OrchestrationEngineService | ProviderRuntimeIngestionService | ProjectionSnapshotQuery,
     unknown

@@ -611,6 +611,13 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
             {
               ...input,
               providerInstanceId: resolvedInstanceId,
+              ...(input.freshWorkspace &&
+              resolvedProvider === "claudeAgent" &&
+              persistedBinding?.provider === resolvedProvider &&
+              persistedBinding.providerInstanceId === resolvedInstanceId &&
+              persistedBinding.resumeCursor
+                ? { previousClaudeTaskCursor: persistedBinding.resumeCursor }
+                : {}),
               ...(effectiveCwd !== undefined ? { cwd: effectiveCwd } : {}),
               ...(effectiveResumeCursor !== undefined
                 ? { resumeCursor: effectiveResumeCursor }

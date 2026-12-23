@@ -53,7 +53,8 @@ export interface ProviderAdapterShape<TError> {
    * Start a provider-backed session.
    */
   readonly startSession: (
-    input: ProviderSessionStartInput,
+    // Only the matching Claude instance can adopt tasks from a pre-upgrade session.
+    input: ProviderSessionStartInput & { readonly previousClaudeTaskCursor?: unknown },
     fork?: NativeForkPoint,
   ) => Effect.Effect<ProviderSession & { readonly nativeForkId?: string }, TError>;
 

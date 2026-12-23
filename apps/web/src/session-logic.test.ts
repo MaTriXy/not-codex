@@ -11,6 +11,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   deriveActiveWorkStartedAt,
   deriveActivePlanState,
+  composerTaskProgress,
   derivePendingApprovals,
   derivePendingUserInputs,
   deriveTimelineEntries,
@@ -542,6 +543,53 @@ describe("deriveActivePlanState", () => {
       explanation: "Refined plan",
       steps: [{ step: "Implement Codex user input", status: "inProgress" }],
     });
+  });
+
+  it("keeps unfinished Claude tasks between turns only for the originating instance", () => {
+    const plan = deriveActivePlanState(
+      [
+        makeActivity({
+          kind: "turn.plan.updated",
+          turnId: "a",
+          payload: {
+            claudeTaskInstanceId: "work",
+            plan: [
+              { step: "Inspect", status: "completed" },
+              { step: "Ship", status: "inProgress" },
+            ],
+          },
+        }),
+      ],
+      TurnId.make("b"),
+    );
+    const idle = { step: "Ship", totalSteps: 2, completedSteps: 1, live: false };
+    expect(composerTaskProgress(plan, TurnId.make("a"), true, "work")).toEqual(idle);
+    expect(composerTaskProgress(plan, TurnId.make("b"), false, "work")).toEqual(idle);
+    expect(composerTaskProgress(plan, TurnId.make("b"), false, "personal")).toBeNull();
+    expect(composerTaskProgress(plan, TurnId.make("a"), false, "work")).toEqual({
+      ...idle,
+      live: true,
+    });
+    expect(
+      composerTaskProgress(
+        { ...plan!, steps: [{ step: "Done", status: "completed" }] },
+        TurnId.make("a"),
+        true,
+        "work",
+      ),
+    ).toBeNull();
+    const legacy = deriveActivePlanState(
+      [
+        makeActivity({
+          kind: "turn.plan.updated",
+          turnId: "a",
+          payload: { plan: [{ step: "Inspect", status: "pending" }] },
+        }),
+      ],
+      TurnId.make("a"),
+    );
+    expect(composerTaskProgress(legacy, TurnId.make("a"), true, "work")).toBeNull();
+    expect(composerTaskProgress(legacy, TurnId.make("a"), false, "work")?.live).toBe(true);
   });
 
   it("falls back to the most recent plan from a previous turn", () => {

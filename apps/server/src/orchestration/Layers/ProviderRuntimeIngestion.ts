@@ -497,6 +497,9 @@ export function runtimeEventToActivities(
           summary: "Plan updated",
           payload: {
             plan: event.payload.plan,
+            ...(event.provider === "claudeAgent" && event.providerInstanceId
+              ? { claudeTaskInstanceId: event.providerInstanceId }
+              : {}),
             ...(event.payload.explanation !== undefined
               ? { explanation: event.payload.explanation }
               : {}),

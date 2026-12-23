@@ -116,6 +116,7 @@ import {
   deriveTimelineEntries,
   deriveActiveWorkStartedAt,
   deriveActivePlanState,
+  composerTaskProgress,
   deriveTurnPlans,
   findSidebarProposedPlan,
   findLatestProposedPlan,
@@ -2519,24 +2520,18 @@ function ChatViewContent(props: ChatViewProps) {
     () => deriveActivePlanState(threadActivities, activeLatestTurn?.turnId ?? undefined),
     [activeLatestTurn?.turnId, threadActivities],
   );
-  const activeComposerTasksProgress = useMemo(() => {
-    if (!activeLatestTurn || latestTurnSettled || activePlan?.turnId !== activeLatestTurn.turnId) {
-      return null;
-    }
-    const currentStep =
-      activePlan.steps.find((step) => step.status === "inProgress") ??
-      activePlan.steps.find((step) => step.status === "pending");
-    if (!currentStep) return null;
-    return {
-      step: currentStep.step,
-      completedSteps: activePlan.steps.filter((step) => step.status === "completed").length,
-      totalSteps: activePlan.steps.length,
-    };
-  }, [activeLatestTurn, activePlan, latestTurnSettled]);
+  const activeComposerTasksProgress = useMemo(
+    () =>
+      composerTaskProgress(
+        activePlan,
+        activeLatestTurn?.turnId,
+        latestTurnSettled,
+        currentInstance,
+      ),
+    [activePlan, activeLatestTurn?.turnId, latestTurnSettled, currentInstance],
+  );
   const activeComposerTaskSteps =
-    activeComposerTasksProgress && activePlan && activePlan.turnId === activeLatestTurn?.turnId
-      ? activePlan.steps
-      : null;
+    activeComposerTasksProgress && activePlan ? activePlan.steps : null;
 
   // While the active task list is attached to the composer, keep the timeline
   // focused on activity. Retain completed plans in their original turns.
