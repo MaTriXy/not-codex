@@ -1633,6 +1633,18 @@ const make = Effect.gen(function* () {
           yield* orchestrationEngine.dispatch({
             type: "thread.session.set",
             commandId: yield* providerCommandId(event, "thread-session-set"),
+            ...(event.type === "turn.completed" &&
+            event.provider === "codex" &&
+            eventTurnId &&
+            event.payload.unreadSteerIds?.length
+              ? {
+                  unreadSteers: {
+                    turnId: eventTurnId,
+                    completed: event.payload.state === "completed",
+                    messageIds: event.payload.unreadSteerIds,
+                  },
+                }
+              : {}),
             threadId: thread.id,
             session: {
               threadId: thread.id,

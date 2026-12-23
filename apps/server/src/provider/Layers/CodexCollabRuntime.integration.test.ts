@@ -675,6 +675,75 @@ describe("CodexSessionRuntime collab integration", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
+  for (const source of [ROOT, CHILD_A]) {
+    it.live(
+      "routes an early steer receipt from " +
+        (source === ROOT ? "the root" : "a child") +
+        " before the RPC reply",
+      () =>
+        Effect.gen(function* () {
+          const active = TurnId.make(wireFixture.responses.turnStart.turn.id);
+          const item = {
+            type: "userMessage",
+            id: "echo",
+            clientId: "follow",
+            content: [{ type: "text", text: "follow up", text_elements: [] }],
+          };
+          const script = {
+            userAgent: "codex/0.166.0",
+            rootThreadId: ROOT,
+            holdTurnOpen: true,
+            expectedActiveTurnId: active,
+            notifications: [],
+            beforeSteerReply: [
+              {
+                method: "item/started",
+                params: { threadId: source, turnId: active, startedAtMs: 1767225600000, item },
+              },
+              {
+                method: "item/completed",
+                params: { threadId: source, turnId: active, completedAtMs: 1767225600001, item },
+              },
+              {
+                method: "turn/completed",
+                params: {
+                  threadId: ROOT,
+                  turn: { ...wireFixture.responses.turnStart.turn, status: "completed" },
+                },
+              },
+            ],
+          };
+          // @effect-diagnostics-next-line preferSchemaOverJson:off
+          NodeFS.writeFileSync(scriptPath, JSON.stringify(script), "utf8");
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() => NodeFS.rmSync(scriptPath, { force: true })),
+          );
+          const runtime = yield* makeCodexSessionRuntime({
+            threadId: ThreadId.make("thread-receipt"),
+            binaryPath: peerPath,
+            cwd: "/tmp",
+            runtimeMode: "full-access",
+            environment: { ...process.env, NOT_CODEX_COLLAB_SCRIPT: scriptPath },
+          });
+          const events = yield* runtime.events.pipe(
+            Stream.takeUntil((event) => event.method === "turn/completed"),
+            Stream.runCollect,
+            Effect.forkScoped,
+          );
+          yield* runtime.start();
+          yield* runtime.sendTurn({ input: "work" });
+          yield* runtime.sendTurn({
+            input: "follow up",
+            steer: { expectedTurnId: active, clientUserMessageId: "follow" },
+          });
+          const terminal = Array.from(yield* Fiber.join(events)).at(-1);
+          assert.equal(terminal?.method, "turn/completed");
+          assert.deepEqual(terminal?.unreadSteerIds, source === ROOT ? undefined : ["follow"]);
+          yield* runtime.close;
+        }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    );
+  }
+
   for (const rejectSteer of [false, true]) {
     it.live(
       `targets a live Codex turn without starting another on ${rejectSteer ? "rejection" : "success"}`,

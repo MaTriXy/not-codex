@@ -1233,6 +1233,13 @@ const ReleaseQueuedTurnCommand = Schema.Struct({
 });
 
 const ThreadSessionSetCommand = Schema.Struct({
+  unreadSteers: Schema.optionalKey(
+    Schema.Struct({
+      turnId: TurnId,
+      completed: Schema.Boolean,
+      messageIds: Schema.Array(TrimmedNonEmptyString),
+    }),
+  ),
   type: Schema.Literal("thread.session.set"),
   commandId: CommandId,
   threadId: ThreadId,

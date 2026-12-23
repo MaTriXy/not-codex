@@ -5429,11 +5429,14 @@ describe("ProviderCommandReactor", () => {
     turn: Pick<ReturnType<typeof turnFor>, "threadId" | "createdAt">,
     providerInstanceId?: ProviderInstanceId,
   ) {
-    return (id: string | null) =>
+    return (id: string | null, unread?: readonly string[], completed = true) =>
       harness.runEffect(
         harness.engine.dispatch({
           type: "thread.session.set",
           commandId: CommandId.make("session-" + id),
+          ...(unread
+            ? { unreadSteers: { completed, turnId: asTurnId("turn-1"), messageIds: unread } }
+            : {}),
           threadId: turn.threadId,
           createdAt: turn.createdAt,
           session: {
@@ -5721,6 +5724,12 @@ describe("ProviderCommandReactor", () => {
       });
       await h.drain();
       expect(h.sendTurn).toHaveBeenCalledTimes(2);
+      // An unread promotion keeps its edited text and its place ahead of
+      // work queued while startup was still in progress.
+      await setActive(null, [follow.messageId]);
+      await waitFor(() => h.sendTurn.mock.calls.length === 3);
+      expect(h.sendTurn.mock.calls[2]?.[0]).toMatchObject({ input: "updated early instruction" });
+      expect((await h.detail())?.waitingRuns).toMatchObject([{ messageId: "queued-ordinary" }]);
     },
   );
 
@@ -5810,6 +5819,118 @@ describe("ProviderCommandReactor", () => {
     ]);
     expect(second.sendTurn.mock.calls.map(([input]) => input)).toEqual([
       expect.objectContaining({ threadId: "thread-2" }),
+    ]);
+  });
+
+  it.each(["running", "succeeded", "stopped", "interrupted"] as const)(
+    "recovers only unread steers once when the delivery is %s",
+    async (phase) => {
+      const h = await createHarness();
+      const turn = turnFor("thread-1");
+      await h.runEffect(h.engine.dispatch(turn));
+      await waitFor(async () => (await h.history()).runs[0]?.status === "running");
+      const run = (await h.history()).runs[0]!;
+      const setActive = makeActiveSessionSetter(h, turn, ProviderInstanceId.make("codex"));
+      await setActive("turn-1");
+      const gate = Deferred.makeUnsafe<void>();
+      if (phase === "running")
+        h.sendTurn.mockImplementationOnce(() =>
+          Deferred.await(gate).pipe(
+            Effect.as({ threadId: turn.threadId, turnId: asTurnId("turn-1") }),
+          ),
+        );
+      const steer = {
+        ...queueAfterActive("unread"),
+        attachments: [
+          {
+            type: "image" as const,
+            id: "thread-1-unread",
+            name: "follow.png",
+            mimeType: "image/png",
+            sizeBytes: 6,
+          },
+        ],
+        creationSource: "mobile" as const,
+        dispatchMode: { type: "steer_active" as const, targetRunId: run.id },
+      };
+      const receipt = await h.runEffect(h.engine.dispatch(steer));
+      await waitFor(() => h.sendTurn.mock.calls.length === 2);
+      if (phase !== "running") await h.drain();
+      if (phase === "stopped")
+        await h.runEffect(
+          h.engine.dispatch({
+            type: "run.interrupt",
+            commandId: CommandId.make("stop-unread"),
+            threadId: turn.threadId,
+            runId: run.id,
+            reason: "user stop",
+          }),
+        );
+      await setActive(null, [steer.messageId, steer.messageId, "unknown"], phase !== "interrupted");
+      await h.runEffect(Deferred.succeed(gate, undefined));
+      expect(await h.runEffect(h.engine.dispatch(steer))).toMatchObject({
+        replayed: true,
+        sequence: receipt.sequence,
+      });
+      await setActive(null, [steer.messageId]);
+      await h.drain();
+      if (phase === "stopped" || phase === "interrupted") {
+        expect(
+          (await h.detail())?.activities.filter(
+            (a) => a.kind === "provider.turn.steer.unconfirmed",
+          ),
+        ).toMatchObject([{ turnId: "turn-1", payload: { messageId: steer.messageId } }]);
+        expect(h.sendTurn).toHaveBeenCalledTimes(2);
+        expect((await h.history()).runs).toHaveLength(1);
+        return;
+      }
+      await waitFor(() => h.sendTurn.mock.calls.length === 3);
+      expect(h.sendTurn.mock.calls[2]?.[0]).toMatchObject({
+        input: steer.text,
+        attachments: steer.attachments,
+      });
+      expect(h.sendTurn.mock.calls[2]?.[0]).not.toHaveProperty("steer");
+      expect((await h.history()).runs).toMatchObject([
+        { status: "completed" },
+        { userMessageId: steer.messageId, modelSelection: run.modelSelection },
+      ]);
+      expect((await h.detail())?.messages.filter((m) => m.id === steer.messageId)).toMatchObject([
+        { text: steer.text },
+      ]);
+    },
+  );
+
+  it("restores unread steers in queue order across restart without duplicating read messages", async () => {
+    const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-unread-"));
+    const options = { baseDir, fileBacked: true };
+    const h = await createHarness(options);
+    const turn = turnFor("thread-1");
+    await h.runEffect(h.engine.dispatch(turn));
+    await waitFor(async () => (await h.history()).runs[0]?.status === "running");
+    const setActive = makeActiveSessionSetter(h, turn, ProviderInstanceId.make("codex"));
+    await setActive("turn-1");
+    await h.runEffect(h.engine.dispatch(queueAfterActive("before")));
+    for (const id of ["a", "read", "b"]) {
+      await h.runEffect(
+        h.engine.dispatch({
+          ...queueAfterActive(id),
+          dispatchMode: { type: "steer_active", targetTurnId: asTurnId("turn-1") },
+        }),
+      );
+    }
+    await h.runEffect(h.engine.dispatch(queueAfterActive("after")));
+    await h.drain();
+    await setActive(null, ["queued-b", "queued-a"]);
+    await waitFor(() => h.sendTurn.mock.calls.length === 5);
+    expect(h.sendTurn.mock.calls[4]?.[0]).toMatchObject({ input: "later before" });
+    const order = ["queued-a", "queued-b", "queued-after"];
+    expect((await h.detail())?.waitingRuns?.map((r) => r.messageId)).toEqual(order);
+    expect((await h.readModel()).threads[0]?.waitingRuns?.map((r) => r.messageId)).toEqual(order);
+    await closeHarness();
+    const next = await createHarness({ ...options, serverActivation: Effect.never });
+    expect((await next.detail())?.waitingRuns?.map((r) => r.messageId)).toEqual(order);
+    expect((await next.detail())?.messages.filter((m) => m.id === "queued-read")).toMatchObject([
+      { turnId: "turn-1" },
     ]);
   });
 

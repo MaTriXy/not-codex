@@ -167,7 +167,14 @@ export const makeEventSink = Effect.gen(function* () {
               },
             };
           });
-          for (const nextEvent of eventBases) {
+          const events = [...eventBases];
+          if (command.type === "thread.session.set" && command.unreadSteers) {
+            const thread = commandReadModel.threads.find((t) => t.id === command.threadId);
+            const base = eventBases.find((e) => e.type === "thread.session-set");
+            if (thread && base)
+              events.push(...(yield* outbox.steering.recoverUnread(command, thread, base)));
+          }
+          for (const nextEvent of events) {
             let event = nextEvent;
             if (
               (command.type === "thread.meta.update" ||
@@ -263,7 +270,15 @@ export const makeEventSink = Effect.gen(function* () {
                 });
               yield* outbox.setQueueHeld(command.threadId, false);
             }
-            if (command.type === "queued-run.reorder" && !(yield* outbox.reorderWaiting(command))) {
+            if (
+              nextEvent.type === "thread.meta-updated" &&
+              "queueMove" in nextEvent.payload &&
+              nextEvent.payload.queueMove &&
+              !(yield* outbox.reorderWaiting({
+                threadId: nextEvent.payload.threadId,
+                ...nextEvent.payload.queueMove,
+              }))
+            ) {
               return yield* new OrchestrationCommandInvariantError({
                 commandType: command.type,
                 detail: "Both positions must refer to distinct waiting runs on this thread.",
@@ -483,7 +498,7 @@ export const makeEventSink = Effect.gen(function* () {
               yield* outbox.preparations.retry(command, savedEvent);
               yield* outbox.setQueueHeld(command.threadId, false);
             }
-            yield* outbox.record(savedEvent);
+            yield* outbox.record(savedEvent, command);
             yield* outbox.runs.project(savedEvent);
             committedEvents.push(savedEvent);
           }

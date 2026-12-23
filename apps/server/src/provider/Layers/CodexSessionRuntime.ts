@@ -1,3 +1,4 @@
+import { makeCodexSteerReceipts } from "./CodexSteerReceipts.ts";
 import { historyResponseItems, renderInlineHistory } from "../HandoffHistory.ts";
 import {
   ApprovalRequestId,
@@ -1006,6 +1007,7 @@ export const makeCodexSessionRuntime = (
       createdAt: sessionCreatedAt,
       updatedAt: sessionCreatedAt,
     } satisfies ProviderSession;
+    const steerReceipts = makeCodexSteerReceipts();
     const sessionRef = yield* Ref.make<ProviderSession>(initialSession);
     const offerEvent = (event: ProviderEvent) => Queue.offer(events, event).pipe(Effect.asVoid);
 
@@ -1574,6 +1576,21 @@ export const makeCodexSessionRuntime = (
           return;
         }
 
+        // Child item notifications can reach the parent for UI routing even
+        // before a child registers. Only the native root may acknowledge a steer.
+        if (
+          (notification.method === "item/started" || notification.method === "item/completed") &&
+          notification.params.threadId === suppressRootId &&
+          childParentTurnId === undefined
+        ) {
+          steerReceipts.record(notification.params.turnId, notification.params.item);
+        }
+        const unreadSteerIds =
+          notification.method === "turn/completed" &&
+          notification.params.threadId === suppressRootId
+            ? yield* steerReceipts.complete(notification.params.turn)
+            : undefined;
+
         let requestId: ApprovalRequestId | undefined;
         let requestKind: ProviderRequestKind | undefined;
         let turnId = childParentTurnId ?? route.turnId;
@@ -1605,6 +1622,7 @@ export const makeCodexSessionRuntime = (
           kind: "notification",
           threadId: options.threadId,
           method: notification.method,
+          ...(unreadSteerIds ? { unreadSteerIds } : {}),
           ...(turnId ? { turnId } : {}),
           ...(itemId ? { itemId } : {}),
           ...(requestId ? { requestId } : {}),
@@ -1931,7 +1949,8 @@ export const makeCodexSessionRuntime = (
 
     const start = Effect.fn("CodexSessionRuntime.start")(function* () {
       yield* emitSessionEvent("session/connecting", "Starting Codex App Server session.");
-      yield* client.request("initialize", buildCodexInitializeParams());
+      const { userAgent } = yield* client.request("initialize", buildCodexInitializeParams());
+      steerReceipts.initialize(userAgent);
       yield* client.notify("initialized", undefined);
 
       const requestedModel = normalizeCodexModelSlug(options.model);
@@ -2009,12 +2028,16 @@ export const makeCodexSessionRuntime = (
               return yield* new CodexSessionRuntimeSteerError({
                 message: "The targeted Codex turn is no longer available for steering.",
               });
-            const response = yield* client.request("turn/steer", {
-              expectedTurnId: expected,
-              clientUserMessageId: input.steer.clientUserMessageId,
-              threadId: providerThreadId,
-              input: codexTurnInput(input.input, input.attachments),
-            });
+            const response = yield* steerReceipts.track(
+              expected,
+              input.steer.clientUserMessageId,
+              client.request("turn/steer", {
+                expectedTurnId: expected,
+                clientUserMessageId: input.steer.clientUserMessageId,
+                threadId: providerThreadId,
+                input: codexTurnInput(input.input, input.attachments),
+              }),
+            );
             if (response.turnId !== expected)
               return yield* new CodexSessionRuntimeSteerError({
                 message: "Codex acknowledged a different turn.",

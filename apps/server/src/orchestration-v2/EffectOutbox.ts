@@ -9,6 +9,7 @@ import type {
   OrchestrationV2QueuedRunCancel,
   OrchestrationV2RunInterrupt,
   OrchestrationEvent,
+  OrchestrationCommand,
   ModelSelection,
   RuntimeMode,
   TurnId,
@@ -134,7 +135,10 @@ export const makeEffectOutbox = Effect.gen(function* () {
     yield* runs.settle(command.runId, "cancelled", at);
     return row.messageId;
   });
-  const record = Effect.fn("EffectOutbox.record")(function* (event: OrchestrationEvent) {
+  const record = Effect.fn("EffectOutbox.record")(function* (
+    event: OrchestrationEvent,
+    command?: OrchestrationCommand,
+  ) {
     if (
       event.type === "thread.reverted" ||
       event.type === "thread.deleted" ||
@@ -147,7 +151,7 @@ export const makeEffectOutbox = Effect.gen(function* () {
     yield* preparations.invalidate(event);
     switch (event.type) {
       case "thread.message-sent":
-        if (event.payload.steerTargetRunId) yield* steering.record(event);
+        if (event.payload.steerTargetRunId) yield* steering.record(event, command);
         return;
       case "thread.turn-start-requested":
         if (event.payload.preparationRetry) return;

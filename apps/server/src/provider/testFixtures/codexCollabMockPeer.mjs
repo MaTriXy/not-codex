@@ -31,7 +31,7 @@ rl.on("line", (line) => {
     write({
       id,
       result: {
-        userAgent: "notcodex-collab-mock/0.0.0",
+        userAgent: script.userAgent ?? "notcodex-collab-mock/0.0.0",
         codexHome: "/tmp",
         platformFamily: "unix",
         platformOs: "linux",
@@ -113,6 +113,9 @@ rl.on("line", (line) => {
     }
   }
   if (method === "turn/steer") {
+    for (const notification of script.beforeSteerReply ?? []) {
+      write({ jsonrpc: "2.0", ...notification });
+    }
     if (message.params.expectedTurnId !== script.expectedActiveTurnId || script.rejectSteer)
       write({ id, error: { code: -32602, message: "Active turn changed" } });
     else write({ id, result: { turnId: script.expectedActiveTurnId } });

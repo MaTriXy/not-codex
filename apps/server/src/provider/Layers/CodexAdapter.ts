@@ -1045,6 +1045,7 @@ function mapToRuntimeEvents(
         type: "turn.completed",
         payload: {
           state: toTurnStatus(payload.turn.status),
+          ...(event.unreadSteerIds ? { unreadSteerIds: event.unreadSteerIds } : {}),
           ...(errorMessage ? { errorMessage } : {}),
         },
       },
