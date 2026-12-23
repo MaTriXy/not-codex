@@ -162,6 +162,7 @@ export const make = Effect.gen(function* () {
       queuedRunModelEdit: true,
       queuedRunAttachmentEdit: true,
       queuedRunEdit: true,
+      deferredExistingWorktreeLaunch: true,
       deferredRootLaunch: true,
       deferredWorktreeLaunch: true,
       preparedRunRetry: true,

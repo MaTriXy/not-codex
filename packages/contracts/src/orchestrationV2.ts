@@ -54,16 +54,7 @@ export const OrchestrationV2Run = Schema.Struct({
   status: OrchestrationV2RunStatus,
   queuePosition: Schema.optional(Schema.NullOr(PositiveInt)),
   queueHeld: Schema.optional(Schema.Boolean),
-  workspacePreparation: Schema.optionalKey(
-    Schema.Union([
-      ThreadLaunchWorkspaceStrategy,
-      Schema.Struct({
-        type: Schema.Literal("existing_worktree"),
-        branch: Schema.NonEmptyString,
-        worktreePath: Schema.NonEmptyString,
-      }),
-    ]),
-  ),
+  workspacePreparation: Schema.optionalKey(ThreadLaunchWorkspaceStrategy),
   requestedAt: IsoDateTime,
   startedAt: Schema.NullOr(IsoDateTime),
   completedAt: Schema.NullOr(IsoDateTime),

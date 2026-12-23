@@ -132,15 +132,16 @@ describe("environment commands", () => {
       }).pipe(Effect.provide(TEST_CRYPTO_LAYER)),
   );
 
-  it.effect("sends a project root launch only for new root drafts on capable servers", () =>
+  it.effect("sends a project root launch or existing checkout only when advertised", () =>
     Effect.gen(function* () {
       const dispatched: ClientOrchestrationCommand[] = [];
       const supervisor = yield* makeSupervisor(dispatched);
       for (const source of ["mobile", "web"] as const) {
-        for (const [deferredRootLaunch, worktreePath] of [
-          [true, null],
-          [false, null],
-          [true, "/tmp/existing"],
+        for (const [deferredRootLaunch, deferredExistingWorktreeLaunch, worktreePath] of [
+          [true, false, null],
+          [false, true, null],
+          [true, false, "/tmp/existing"],
+          [false, true, "/tmp/existing"],
         ] as const) {
           yield* startThreadTurn({
             threadId: ThreadId.make("root-draft"),
@@ -155,6 +156,7 @@ describe("environment commands", () => {
             },
             messageDispatchSource: source,
             deferredRootLaunch,
+            deferredExistingWorktreeLaunch,
             bootstrap: {
               createThread: {
                 projectId: ProjectId.make("p"),
@@ -172,13 +174,15 @@ describe("environment commands", () => {
             },
           }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
           const sent = dispatched.at(-1);
-          if (deferredRootLaunch && !worktreePath)
+          if (worktreePath ? deferredExistingWorktreeLaunch : deferredRootLaunch)
             expect(sent).toMatchObject({
               type: "message.dispatch",
               creationSource: source,
               dispatchMode: {
                 type: "defer_start",
-                workspaceStrategy: { type: "root", branch: "main" },
+                workspaceStrategy: worktreePath
+                  ? { type: "existing_worktree", branch: "main", worktreePath }
+                  : { type: "root", branch: "main" },
                 runSetupScript: false,
               },
             });
@@ -188,6 +192,7 @@ describe("environment commands", () => {
               bootstrap: { createThread: { worktreePath } },
             });
           expect(sent).not.toHaveProperty("deferredRootLaunch");
+          expect(sent).not.toHaveProperty("deferredExistingWorktreeLaunch");
         }
       }
     }).pipe(Effect.provide(TEST_CRYPTO_LAYER)),

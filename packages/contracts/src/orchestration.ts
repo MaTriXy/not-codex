@@ -850,8 +850,8 @@ export type ThreadTurnStartBootstrap = typeof ThreadTurnStartBootstrap.Type;
 // prompt to the wrong session.
 const MessageCreationSource = Schema.Literals(["web", "mobile"]);
 const ClientMessageAttachments = Schema.Array(Schema.Union([UploadChatAttachment, ChatAttachment]));
-// The server selects the checkout directory and derives the project root from
-// the persisted project. No filesystem path crosses the launch boundary.
+// New checkouts always get a server-owned directory. Only an existing
+// checkout can name a path, which must match its Git branch.
 export const WorktreeLaunchStrategy = Schema.Struct({
   type: Schema.Literal("worktree"),
   baseRef: TrimmedNonEmptyString,
@@ -860,6 +860,11 @@ export const WorktreeLaunchStrategy = Schema.Struct({
 });
 export type WorktreeLaunchStrategy = typeof WorktreeLaunchStrategy.Type;
 export const ThreadLaunchWorkspaceStrategy = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("existing_worktree"),
+    branch: TrimmedNonEmptyString,
+    worktreePath: TrimmedNonEmptyString,
+  }),
   Schema.Struct({
     type: Schema.Literal("root"),
     branch: Schema.optionalKey(TrimmedNonEmptyString),

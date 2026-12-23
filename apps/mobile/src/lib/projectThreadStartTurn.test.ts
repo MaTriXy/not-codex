@@ -40,4 +40,15 @@ it("reuses the command UUID for the temporary branch on mobile outbox replay", (
   });
   expect(local).toMatchObject({ messageDispatchSource: "mobile", deferredRootLaunch: true });
   expect(local.bootstrap).not.toHaveProperty("prepareWorktree");
+  const existing = buildProjectThreadStartTurnInput({
+    ...draft,
+    workspaceMode: "local",
+    worktreePath: "/existing",
+    deferredExistingWorktreeLaunch: true,
+  });
+  expect(existing).toMatchObject({
+    messageDispatchSource: "mobile",
+    deferredExistingWorktreeLaunch: true,
+    bootstrap: { createThread: { worktreePath: "/existing" } },
+  });
 });

@@ -5174,6 +5174,7 @@ function ChatViewContent(props: ChatViewProps) {
             input: {
               messageDispatchSource,
               deferredWorktreeLaunch: capabilities?.deferredWorktreeLaunch,
+              deferredExistingWorktreeLaunch: capabilities?.deferredExistingWorktreeLaunch,
               deferredRootLaunch: capabilities?.deferredRootLaunch,
               threadId: threadIdForSend,
               message: {

@@ -21,9 +21,14 @@ order. You can still edit, move or cancel individual waiting messages.
 
 ## Retry worktree setup
 
-On updated servers, Not Codex saves your first message and attachments before
-creating a new worktree. If you reconnect during setup, open the same thread
-to see its progress.
+On updated servers, Not Codex saves your first message and attachments
+before starting a new thread in the current project, a new worktree or
+an existing worktree with a named branch. If you reconnect during setup,
+open the same thread to see its progress.
+
+When you select an existing worktree, Not Codex checks that Git still
+associates it with the chosen branch. If an external checkout has moved
+or disappeared, restore it in Git before retrying.
 
 If Not Codex cannot create or restore a worktree, fix the Git problem
 and choose **Retry worktree setup**. This retries the original message with
