@@ -1843,13 +1843,27 @@ or session exit clears the wait. Mobile and web use the same rules for
 input, snooze and settlement.
 
 Continue reviewing `91ea0e18eb`, `a3ec5c2e55`, `29426f3f6a`, `c4419dadd9`
-and `53d5d58190`. Automatic wake turns, restart recovery, OpenCode waits
-and relay reporting remain open.
+and `53d5d58190`. Restart notes, OpenCode waits and relay reporting remain open.
 
-In an isolated browser test, the simulated Claude process sent an assistant
-reply and a result after the final task notification. The timeline showed
-that reply once after reload. The run projection still contained only the
-original user run. Cover this case when adding wake turns to run history.
+## Claude background replies
+
+Claude can send a reply without a new user prompt when a background task
+finishes. Start a run on the first root assistant message in an idle session.
+Attach the completed task IDs, native session ID and live model when available.
+Record the provider turn as delivered. Do not send another prompt.
+
+Check ownership in the same transaction that records the session change.
+Ignore late output when a user turn wins the race. Stop targets the active
+provider turn. Keep held messages in the queue when another reply arrives.
+If the process disappears, mark the lost attempt as interrupted on restart.
+
+In an isolated Chromium test, a simulated Claude process completed two tasks
+and sent one reply. The database contained one user prompt and two completed
+runs. The reply appeared once after reload.
+
+Continue reviewing `531cee6f16`, `37a319e8af`, `692dd9ce6f` and `4b1426f5ec`.
+Test buffered output during a turn, model changes before the next reply and
+process exit before the first reply.
 
 ## Continuing the review
 

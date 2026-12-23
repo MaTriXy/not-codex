@@ -369,6 +369,81 @@ describe("ProviderRuntimeIngestion", () => {
     });
   });
 
+  it("keeps a rejected provider wake from completing a pending user turn", async () => {
+    const h = await createHarness();
+    const threadId = asThreadId("thread-1");
+    const createdAt = "2026-01-01T00:00:01.000Z";
+    const providerInstanceId = ProviderInstanceId.make("claudeAgent");
+    await h.dispatch({
+      type: "thread.turn.start",
+      threadId,
+      createdAt,
+      commandId: CommandId.make("prompt"),
+      message: {
+        messageId: MessageId.make("input"),
+        role: "user",
+        text: "continue",
+        attachments: [],
+      },
+      interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+      runtimeMode: "approval-required",
+    });
+    await h.dispatch({
+      type: "thread.session.set",
+      threadId,
+      createdAt,
+      commandId: CommandId.make("starting"),
+      session: {
+        status: "starting",
+        threadId,
+        providerName: "claudeAgent",
+        providerInstanceId,
+        runtimeMode: "approval-required",
+        activeTurnId: null,
+        updatedAt: createdAt,
+        lastError: null,
+      },
+    });
+    const base = {
+      threadId,
+      turnId: asTurnId("late-wake"),
+      provider: ProviderDriverKind.make("claudeAgent"),
+      providerInstanceId,
+      createdAt,
+    };
+    h.emit({
+      ...base,
+      type: "turn.started",
+      eventId: asEventId("start"),
+      payload: { backgroundWake: { taskIds: ["build"] } },
+    });
+    h.emit({
+      ...base,
+      type: "content.delta",
+      eventId: asEventId("content"),
+      itemId: asItemId("item"),
+      payload: { streamKind: "assistant_text", delta: "stale" },
+    });
+    h.emit({
+      ...base,
+      type: "turn.completed",
+      eventId: asEventId("end"),
+      payload: { state: "completed" },
+    });
+    await h.drain();
+    const thread = (await h.readModel()).threads[0]!;
+    expect(thread.session?.status).toBe("starting");
+    expect(thread.messages.map((m) => m.text)).toEqual(["continue"]);
+    h.emit({
+      ...base,
+      type: "turn.started",
+      eventId: asEventId("user-start"),
+      turnId: asTurnId("user"),
+      payload: {},
+    });
+    await waitForThread(h.readModel, (t) => t.session?.activeTurnId === "user");
+  });
+
   it("maps turn started/completed events into thread session updates", async () => {
     const harness = await createHarness();
     const now = "2026-01-01T00:00:00.000Z";

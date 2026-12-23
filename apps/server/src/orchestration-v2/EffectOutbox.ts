@@ -57,7 +57,9 @@ export const makeEffectOutbox = Effect.gen(function* () {
   const { nextWaiting, reorderWaiting, setQueueHeld } = yield* makeQueuedRunOrder;
   // Resolve from the projections inside the same transaction as the event or
   // claim. A queued worktree message must never fall back to the project root.
-  const currentWorkspace = (event: TurnStart) => sql`(
+  const currentWorkspace = (
+    event: TurnStart | Extract<OrchestrationEvent, { type: "thread.session-set" }>,
+  ) => sql`(
     SELECT COALESCE(t.worktree_path,p.workspace_root)
     FROM projection_threads t JOIN projection_projects p ON t.project_id=p.project_id
     WHERE t.thread_id=${event.payload.threadId} AND t.deleted_at IS NULL AND p.deleted_at IS NULL
@@ -165,15 +167,26 @@ export const makeEffectOutbox = Effect.gen(function* () {
         if (event.payload.restart) yield* restart.record(event);
         if (event.payload.steerTargetRunId) yield* steering.record(event, command);
         return;
+      case "thread.session-set": {
+        if (!event.payload.backgroundWake) return;
+        // Delivery happened in the provider. Record its receipt, including
+        // workspace and sequence, so recovery and steering can verify it.
+        yield* sql`INSERT INTO orchestration_v2_effect_outbox
+          (effect_id,event_sequence,command_id,thread_id,effect_type,payload_json,status,available_at,created_at,updated_at,completed_at)
+          VALUES (${event.eventId},${event.sequence},${event.commandId ?? event.eventId},${event.payload.threadId},
+          'provider-turn.wake',json_object('eventSequence',${event.sequence},'workspace',${currentWorkspace(event)}),
+          'succeeded',${event.occurredAt},${event.occurredAt},${event.occurredAt},${event.occurredAt})`;
+        return;
+      }
       case "thread.turn-start-requested":
         if (event.payload.preparationRetry) return;
         if (event.payload.restartAttemptOrdinal !== undefined && event.payload.releasedRunId) {
           // Rotate the start pointer. A delayed acknowledgement for any older
           // attempt still carries its original sequence and cannot claim this one.
-          yield* sql`UPDATE orchestration_v2_effect_outbox SET event_sequence=${event.sequence},
+          yield* sql`UPDATE orchestration_v2_effect_outbox SET effect_type='provider-turn.start',event_sequence=${event.sequence},
             status='pending',completed_at=NULL,updated_at=${event.occurredAt},last_error=NULL,
             payload_json=json_set(payload_json,'$.eventSequence',${event.sequence})
-            WHERE effect_id=${event.payload.releasedRunId} AND status='succeeded' AND effect_type='provider-turn.start'`;
+            WHERE effect_id=${event.payload.releasedRunId} AND status='succeeded' AND effect_type IN ('provider-turn.start','provider-turn.wake')`;
           return;
         }
         if (event.payload.releasedRunId !== undefined) {
@@ -321,7 +334,13 @@ export const makeEffectOutbox = Effect.gen(function* () {
         if (outcome === "failed") yield* setQueueHeld(event.payload.threadId, true);
         if (typeof outcome === "string")
           yield* runs.settle(runIdForTurn(event), outcome, row.updated_at);
-        else yield* runs.acknowledge(event, outcome.turnId, row.updated_at);
+        else
+          yield* runs.acknowledge(
+            event.payload.threadId,
+            runIdForTurn(event),
+            outcome.turnId,
+            row.updated_at,
+          );
       }),
     );
   return {
