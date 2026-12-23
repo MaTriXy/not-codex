@@ -2,6 +2,7 @@ import type { DesktopWslState } from "@notcodex/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import {
   applyWslEnableSelection,
+  presentTailscaleServe,
   presentSavedBackendRowActions,
 } from "./ConnectionsSettings.logic";
 
@@ -109,5 +110,33 @@ describe("presentSavedBackendRowActions", () => {
       primaryLabel: "Disconnecting…",
       primaryAction: "remove",
     });
+  });
+});
+
+describe("presentTailscaleServe", () => {
+  const local = { mode: "local-only", tailscaleServeEnabled: false } as const;
+  it("offers setup before probing Tailscale in local-only mode", () => {
+    expect(presentTailscaleServe(local, null)).toMatchObject({ checked: false, disabled: false });
+  });
+  it("waits for desktop settings and requires a detected endpoint after probing", () => {
+    expect(presentTailscaleServe(null, null).disabled).toBe(true);
+    expect(presentTailscaleServe({ ...local, mode: "network-accessible" }, null).disabled).toBe(
+      true,
+    );
+  });
+  it("allows disabling an enabled but disconnected service", () => {
+    expect(presentTailscaleServe({ ...local, tailscaleServeEnabled: true }, null)).toEqual({
+      checked: true,
+      disabled: false,
+      description: "Not connected",
+    });
+  });
+  it("shows a working HTTPS address and keeps the disable action", () => {
+    expect(
+      presentTailscaleServe(
+        { ...local, tailscaleServeEnabled: true },
+        { status: "available", httpBaseUrl: "https://machine.example" },
+      ),
+    ).toEqual({ checked: true, disabled: false, description: "https://machine.example" });
   });
 });

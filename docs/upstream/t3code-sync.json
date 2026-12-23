@@ -5438,6 +5438,21 @@
       "sha": "5c789c2fab8a14f7000d32d56bdc6d7405d46241",
       "disposition": "defer",
       "notes": "Include the faux provider exclusion in the Pi transcript scanner and cache together. The local usage service accepts Claude, Codex and Grok only. See f34ba437a5 for the equivalent Claude fix."
+    },
+    {
+      "sha": "1c888222f2f6e8d8ed33d76059c8683589065366",
+      "disposition": "already-present",
+      "notes": "Not Codex has no animated live-tool-shine text background in the timeline. Keep the static labels and avoid the repeated paint entirely."
+    },
+    {
+      "sha": "cc980ea374d1ce4667e931545a912758c056b15b",
+      "disposition": "defer",
+      "notes": "Apply the mixed native and delegated launch ordering rule alongside the provider-core instructions and delegate_task integration. The corresponding instruction module and tool are absent locally."
+    },
+    {
+      "sha": "97fe3948ddd0131c37abc6635d200630d41afdba",
+      "disposition": "port",
+      "notes": "Allow Tailscale HTTPS setup from local-only mode without enabling LAN access first. Preserve the desktop detection guard and explicit confirmation. Retain the disable action while disconnected."
     }
   ]
 }
