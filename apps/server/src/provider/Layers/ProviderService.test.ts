@@ -1017,6 +1017,34 @@ routing.layer("ProviderServiceLive routing", (it) => {
     }),
   );
 
+  it.effect("starts a fresh workspace without the persisted cursor for the same instance", () =>
+    Effect.gen(function* () {
+      const provider = yield* ProviderService.ProviderService;
+      const input = {
+        provider: ProviderDriverKind.make("codex"),
+        providerInstanceId: codexInstanceId,
+        threadId: asThreadId("thread-1"),
+        cwd: "/tmp/project",
+        runtimeMode: "full-access",
+      } as const;
+      const initial = yield* provider.startSession(input.threadId, input);
+      assert.ok(initial.resumeCursor);
+      yield* provider.stopSession({ threadId: initial.threadId });
+      routing.codex.startSession.mockClear();
+      yield* provider.startSession(input.threadId, {
+        ...input,
+        cwd: "/tmp/moved",
+        freshWorkspace: true,
+      });
+      const request = routing.codex.startSession.mock.calls[0]?.[0] as {
+        cwd?: string;
+        resumeCursor?: unknown;
+      };
+      assert.equal(request.cwd, "/tmp/moved");
+      assert.equal(request.resumeCursor, undefined);
+    }),
+  );
+
   it.effect("recovers stale persisted sessions for rollback by resuming thread identity", () =>
     Effect.gen(function* () {
       const provider = yield* ProviderService.ProviderService;

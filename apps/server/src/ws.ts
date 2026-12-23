@@ -303,7 +303,8 @@ export function isThreadDetailEvent(event: OrchestrationEvent): event is Extract
   return (
     event.type === "thread.message-sent" ||
     (event.type === "thread.meta-updated" &&
-      (event.payload.queueMove !== undefined ||
+      (event.payload.workspaceMove !== undefined ||
+        event.payload.queueMove !== undefined ||
         event.payload.queueRelease !== undefined ||
         event.payload.modelSelection !== undefined)) ||
     (event.type === "thread.turn-start-requested" &&

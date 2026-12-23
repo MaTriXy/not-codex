@@ -1,3 +1,4 @@
+import { makeContextHandoffs } from "../../orchestration-v2/ContextHandoff.ts";
 import { isSteeringProvider } from "@notcodex/shared/waitingRuns";
 import { makeSupersededTurnLookup } from "../../orchestration-v2/ActiveRestart.ts";
 import { isRetiredProviderEvent } from "../../orchestration-v2/ProviderSessionTransitionPolicy.ts";
@@ -893,6 +894,7 @@ const make = Effect.gen(function* () {
   const projectionSnapshotQuery = yield* ProjectionSnapshotQuery;
   const providerService = yield* ProviderService;
   const projectionTurnRepository = yield* ProjectionTurnRepository;
+  const handoffs = yield* makeContextHandoffs;
   const isSuperseded = yield* makeSupersededTurnLookup;
   const serverSettingsService = yield* ServerSettingsService;
   const providerCommandId = (event: ProviderRuntimeEvent, tag: string) =>
@@ -1489,6 +1491,9 @@ const make = Effect.gen(function* () {
     Effect.gen(function* () {
       const thread = yield* resolveThreadShell(event.threadId);
       if (!thread || isRetiredProviderEvent(thread.session, event)) return;
+      // A delayed notification from the detached session must not bind it
+      // back to the new workspace while the next session is still pending.
+      if (thread.session === null && (yield* handoffs.pendingWorkspace(thread.id))) return;
 
       let loadedThreadDetail: OrchestrationThread | null | undefined;
       const getLoadedThreadDetail = () =>

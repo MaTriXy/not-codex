@@ -6098,6 +6098,16 @@
       "sha": "b9f5a86e161c6312c041cec38e19dd19c904264e",
       "disposition": "defer",
       "notes": "This change targets apps/mobile-nitro, which is absent here. Review inspector restoration on rotation with the native split-view navigator."
+    },
+    {
+      "sha": "cb1ea9a21331e4430b6dd69df8198d771c02a092",
+      "disposition": "defer",
+      "notes": "Ported project and directory moves to the Not Codex command engine, web, desktop and mobile. Preserve thread history, reject stale or busy moves and start a fresh provider session in the destination. Scratch projects, missing-folder prompts and shared project root repair remain open."
+    },
+    {
+      "sha": "56d114d5168988d60dfde0919388aedbb206ac02",
+      "disposition": "defer",
+      "notes": "Reserve checkpoint work before enqueueing and exclude per-thread moves until it finishes. Shared project root repair still needs checks across all rooted threads, including archived threads."
     }
   ]
 }

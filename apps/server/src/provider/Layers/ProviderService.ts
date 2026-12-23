@@ -266,6 +266,7 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
     threadId: ThreadId,
     extra?: {
       readonly modelSelection?: unknown;
+      readonly freshWorkspace?: boolean | undefined;
       readonly lastRuntimeEvent?: string;
       readonly lastRuntimeEventAt?: string;
     },
@@ -281,7 +282,9 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
         providerInstanceId,
         runtimeMode: session.runtimeMode,
         status: toRuntimeStatus(session),
-        ...(session.resumeCursor !== undefined ? { resumeCursor: session.resumeCursor } : {}),
+        ...(session.resumeCursor !== undefined || extra?.freshWorkspace
+          ? { resumeCursor: session.resumeCursor ?? null }
+          : {}),
         runtimePayload: toRuntimePayloadFromSession(session, extra),
       });
     });
@@ -569,6 +572,7 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
         }
         const persistedBinding = Option.getOrUndefined(yield* directory.getBinding(threadId));
         const previous =
+          !input.freshWorkspace &&
           persistedBinding?.provider === resolvedProvider &&
           persistedBinding.providerInstanceId === resolvedInstanceId
             ? persistedBinding
@@ -616,6 +620,7 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
           currentInstanceId: resolvedInstanceId,
         });
         yield* upsertSessionBinding(sessionWithInstance, threadId, {
+          freshWorkspace: input.freshWorkspace,
           modelSelection: input.modelSelection,
         });
         yield* analytics.record("provider.session.started", {

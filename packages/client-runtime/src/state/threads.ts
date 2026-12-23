@@ -1,5 +1,6 @@
+import type { EnvironmentProject, EnvironmentThreadShell } from "./shell.ts";
 import { canSteerMessage, isSteeringProvider } from "@notcodex/shared/waitingRuns";
-import type { ControlQueueInput } from "../operations/commands.ts";
+import type { ControlQueueInput, MoveThreadWorkspaceInput } from "../operations/commands.ts";
 import {
   ORCHESTRATION_WS_METHODS,
   type EnvironmentId as EnvironmentIdType,
@@ -696,4 +697,24 @@ export function waitingRunLabels(
   return new Map(
     Array.from(waitingRunContent(runs, messages), ([id, content]) => [id, content.label]),
   );
+}
+
+// Capture the source when the form opens. A second client may move this
+// thread while the user is choosing a destination.
+export function workspaceMoveInput(
+  thread: Pick<EnvironmentThreadShell, "id" | "environmentId" | "projectId" | "worktreePath">,
+  target: Pick<EnvironmentProject, "id" | "environmentId" | "workspaceRoot"> | undefined,
+  folder: string,
+): MoveThreadWorkspaceInput | null {
+  if (!target || target.environmentId !== thread.environmentId) return null;
+  const custom = folder.trim();
+  const worktreePath = custom && custom !== target.workspaceRoot ? custom : null;
+  if (thread.projectId === target.id && thread.worktreePath === worktreePath) return null;
+  return {
+    threadId: thread.id,
+    expectedProjectId: thread.projectId,
+    expectedWorktreePath: thread.worktreePath,
+    projectId: target.id,
+    worktreePath,
+  };
 }

@@ -1,3 +1,4 @@
+import { ThreadWorkspaceProvider } from "./features/threads/ThreadWorkspaceSheet";
 import { BlurTargetView } from "expo-blur";
 import * as Linking from "expo-linking";
 import * as SplashScreen from "expo-splash-screen";
@@ -75,12 +76,14 @@ export default function App() {
                     the system is in dark mode. */}
                 {/* Blur target for Android dropdown backdrops — see appBlurTarget.ts. */}
                 <BlurTargetView ref={appBlurTargetRef} style={{ flex: 1 }}>
-                  <IncomingShareProvider>
-                    <Navigation
-                      linking={appLinking}
-                      theme={colorScheme === "dark" ? DarkTheme : DefaultTheme}
-                    />
-                  </IncomingShareProvider>
+                  <ThreadWorkspaceProvider>
+                    <IncomingShareProvider>
+                      <Navigation
+                        linking={appLinking}
+                        theme={colorScheme === "dark" ? DarkTheme : DefaultTheme}
+                      />
+                    </IncomingShareProvider>
+                  </ThreadWorkspaceProvider>
                   <ConfirmDialogHost />
                 </BlurTargetView>
                 {/* Anchored-menu overlays render here — in-window, so the

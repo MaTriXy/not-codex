@@ -51,6 +51,8 @@ export const ProviderSession = Schema.Struct({
 export type ProviderSession = typeof ProviderSession.Type;
 
 export const ProviderSessionStartInput = Schema.Struct({
+  /** A workspace handoff must never inherit the previous native conversation. */
+  freshWorkspace: Schema.optionalKey(Schema.Boolean),
   threadId: ThreadId,
   provider: Schema.optional(ProviderDriverKind),
   // See ProviderSession for the migration story.

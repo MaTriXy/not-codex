@@ -39,8 +39,11 @@ function makeThreadCheckpointContext(input: {
 }
 
 describe("CheckpointDiffQuery.layer", () => {
-  it.effect("uses the narrow full-thread context lookup for all-turns diffs", () =>
+  it.effect.each([false, true])("full diff, moved=%s", (moved) =>
     Effect.gen(function* () {
+      const workspaceBase = moved
+        ? { turnCount: 2, ref: CheckpointRef.make("refs/notcodex/workspace/move") }
+        : undefined;
       const projectId = ProjectId.make("project-full-thread");
       const threadId = ThreadId.make("thread-full-thread");
       const toCheckpointRef = checkpointRefForThreadTurn(threadId, 4);
@@ -102,6 +105,7 @@ describe("CheckpointDiffQuery.layer", () => {
                   projectId,
                   workspaceRoot: "/tmp/workspace",
                   worktreePath: "/tmp/worktree",
+                  ...(workspaceBase ? { workspaceBase } : {}),
                   latestCheckpointTurnCount: 4,
                   toCheckpointRef,
                 });
@@ -128,7 +132,7 @@ describe("CheckpointDiffQuery.layer", () => {
       expect(diffCheckpointsCalls).toEqual([
         {
           cwd: "/tmp/worktree",
-          fromCheckpointRef: checkpointRefForThreadTurn(threadId, 0),
+          fromCheckpointRef: workspaceBase?.ref ?? checkpointRefForThreadTurn(threadId, 0),
           toCheckpointRef,
           ignoreWhitespace: true,
         },
@@ -141,9 +145,11 @@ describe("CheckpointDiffQuery.layer", () => {
       });
     }),
   );
-
-  it.effect("computes diffs using canonical turn-0 checkpoint refs", () =>
+  it.effect.each([false, true])("turn diff, moved=%s", (moved) =>
     Effect.gen(function* () {
+      const workspaceBase = moved
+        ? { turnCount: 0, ref: CheckpointRef.make("refs/notcodex/workspace/move") }
+        : undefined;
       const projectId = ProjectId.make("project-1");
       const threadId = ThreadId.make("thread-1");
       const toCheckpointRef = checkpointRefForThreadTurn(threadId, 1);
@@ -199,7 +205,13 @@ describe("CheckpointDiffQuery.layer", () => {
             getActiveProjectByWorkspaceRoot: () => Effect.succeed(Option.none()),
             getProjectShellById: () => Effect.succeed(Option.none()),
             getFirstActiveThreadIdByProjectId: () => Effect.succeed(Option.none()),
-            getThreadCheckpointContext: () => Effect.succeed(Option.some(threadCheckpointContext)),
+            getThreadCheckpointContext: () =>
+              Effect.succeed(
+                Option.some({
+                  ...threadCheckpointContext,
+                  ...(workspaceBase ? { workspaceBase } : {}),
+                }),
+              ),
             getFullThreadDiffContext: () => Effect.die("unused"),
             getThreadShellById: () => Effect.succeed(Option.none()),
             getThreadDetailById: () => Effect.succeed(Option.none()),
@@ -219,7 +231,7 @@ describe("CheckpointDiffQuery.layer", () => {
         });
       }).pipe(Effect.provide(layer));
 
-      const expectedFromRef = checkpointRefForThreadTurn(threadId, 0);
+      const expectedFromRef = workspaceBase?.ref ?? checkpointRefForThreadTurn(threadId, 0);
       expect(diffCheckpointsCalls).toEqual([
         {
           cwd: "/tmp/workspace",
@@ -236,7 +248,6 @@ describe("CheckpointDiffQuery.layer", () => {
       });
     }),
   );
-
   it.effect("defaults to hide whitespace changes", () =>
     Effect.gen(function* () {
       const projectId = ProjectId.make("project-default-whitespace");

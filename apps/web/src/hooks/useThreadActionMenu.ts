@@ -1,3 +1,5 @@
+import { openWorkspaceMove } from "~/state/threadWorkspace";
+import { supportsWorkspaceMove } from "~/state/entities";
 import { scopeProjectRef, scopedThreadKey } from "@notcodex/client-runtime/environment";
 import {
   type AtomCommandResult,
@@ -103,6 +105,7 @@ export function useThreadActionMenu(input: {
         if (!thread) return;
         const now = new Date();
         const supports = {
+          workspaceMove: supportsWorkspaceMove(threadRef.environmentId),
           settlement: readEnvironmentSupportsSettlement(threadRef.environmentId),
           snooze: readEnvironmentSupportsSnooze(threadRef.environmentId),
           pinning: false,
@@ -196,6 +199,9 @@ export function useThreadActionMenu(input: {
             return;
           case "unsnooze":
             await reportFailure("Failed to wake thread", () => unsnoozeThread(threadRef));
+            return;
+          case "move-workspace":
+            openWorkspaceMove(threadRef);
             return;
           case "rename":
             onStartRename();

@@ -34,6 +34,10 @@ export interface CommandDispatchResult {
  * OrchestrationEngineShape - Service API for orchestration command and event flow.
  */
 export interface OrchestrationEngineShape extends SubscriptionReplay {
+  readonly workspaceActivity?: Pick<
+    ReturnType<typeof import("../../orchestration-v2/WorkspaceActivity.ts").makeWorkspaceActivity>,
+    "reserve"
+  >;
   /**
    * Replay persisted orchestration events from an exclusive sequence cursor.
    *

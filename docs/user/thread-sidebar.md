@@ -30,3 +30,21 @@ their pinned threads keep the default newest-first order below the ones you have
 To generate a fresh title from the conversation on web or mobile, open a thread's context menu and
 choose **Regenerate title**. While Not Codex is generating it, the action reads **Regenerating…** and
 cannot be selected again. The option is hidden when the connected environment needs a server update.
+
+## Move a thread to another project or folder
+
+1. Finish active work and answer pending requests.
+2. Wait for queued runs and checkpoints to finish.
+3. Open the thread menu and select **Move thread…**.
+4. Select a project in the same environment.
+5. Leave **Working folder** empty to use the project root.
+   To use another folder, enter its absolute path on the server.
+6. Select **Move thread**.
+
+The destination folder must exist. If the original folder is missing, you can still select a new folder.
+Older servers hide the move option.
+
+Not Codex keeps your messages and run history. It removes the previous branch and pull request link.
+Files and open terminals stay in their original locations.
+The next message starts a new provider session with recent conversation context.
+You can undo changes from the new workspace only.

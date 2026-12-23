@@ -1052,6 +1052,20 @@ const ModelSelectionCommandFields = {
   threadId: ThreadId,
   modelSelection: ModelSelection,
 };
+const WorkspaceMoveFields = {
+  projectId: ProjectId,
+  worktreePath: Schema.NullOr(TrimmedNonEmptyString),
+  expectedProjectId: ProjectId,
+  expectedWorktreePath: Schema.NullOr(TrimmedNonEmptyString),
+};
+export const OrchestrationV2ThreadWorkspaceMove = Schema.Struct({
+  type: Schema.Literal("thread.workspace.move"),
+  commandId: CommandId,
+  threadId: ThreadId,
+  ...WorkspaceMoveFields,
+}).annotate({ parseOptions: { onExcessProperty: "error" } });
+export type OrchestrationV2ThreadWorkspaceMove = typeof OrchestrationV2ThreadWorkspaceMove.Type;
+
 export const OrchestrationV2ThreadModelSelectionSet = Schema.Struct({
   type: Schema.Literal("thread.model-selection.set"),
   ...ModelSelectionCommandFields,
@@ -1237,6 +1251,7 @@ const DispatchableClientOrchestrationCommand = Schema.Union([
   ThreadInteractionModeSetCommand,
   OrchestrationV2MessageDispatch,
   ThreadTurnStartCommand,
+  OrchestrationV2ThreadWorkspaceMove,
   OrchestrationV2ThreadModelSelectionSet,
   OrchestrationV2ProviderSwitch,
   OrchestrationV2QueuedRunEdit,
@@ -1276,6 +1291,7 @@ export const ClientOrchestrationCommand = Schema.Union([
   ThreadInteractionModeSetCommand,
   ClientMessageDispatch,
   ClientThreadTurnStartCommand,
+  OrchestrationV2ThreadWorkspaceMove,
   OrchestrationV2ThreadModelSelectionSet,
   OrchestrationV2ProviderSwitch,
   ClientQueuedRunEdit,
@@ -1636,6 +1652,8 @@ export const ThreadPinReorderedPayload = Schema.Struct({
 });
 
 export const ThreadMetaUpdatedPayload = Schema.Struct({
+  // Keep the original request for receipt comparison, even if realpath resolved a symlink.
+  workspaceMove: Schema.optionalKey(Schema.Struct(WorkspaceMoveFields)),
   providerSwitch: Schema.optionalKey(Schema.Literal(true)),
   queueRelease: Schema.optionalKey(Schema.Struct({ runId: Schema.optionalKey(RunId) })),
   queueMove: Schema.optionalKey(WaitingRunMove),

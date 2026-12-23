@@ -237,8 +237,10 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
   parkSteer,
   preparationRequest,
   launchPath,
+  movePath,
 }: {
   readonly parkSteer?: boolean | undefined;
+  readonly movePath?: string | undefined;
   readonly launchPath?: string | undefined;
   readonly preparationRequest?:
     | Extract<OrchestrationEvent, { type: "thread.turn-start-requested" }>["payload"]
@@ -1017,6 +1019,59 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
           threadId: command.threadId,
           releasedRunId: command.runId,
           ...(command.type === "prepared-run.retry" ? { preparationRetry: true as const } : {}),
+        },
+      };
+    }
+    case "thread.workspace.move": {
+      const thread = yield* requireThreadNotArchived({
+        readModel,
+        command,
+        threadId: command.threadId,
+      });
+      const project = yield* requireProject({ readModel, command, projectId: command.projectId });
+      const reject = (detail: string) =>
+        new OrchestrationCommandInvariantError({ commandType: command.type, detail });
+      if (thread.deletedAt !== null || project.deletedAt !== null)
+        return yield* reject("The thread or destination project is unavailable.");
+      if (
+        thread.projectId !== command.expectedProjectId ||
+        thread.worktreePath !== command.expectedWorktreePath
+      )
+        return yield* reject("The thread's workspace changed. Refresh and try again.");
+      if (
+        thread.session?.status === "starting" ||
+        thread.session?.status === "running" ||
+        thread.session?.activeTurnId != null ||
+        control?.hasActiveRun ||
+        control?.hasMaintenanceTurn ||
+        control?.hasWaitingRun ||
+        control?.hasQueuedRun ||
+        (control?.hasOpenRequest ?? hasOpenBlockingRequest(thread))
+      )
+        return yield* reject(
+          "Finish active work, queued runs and pending requests before changing workspace.",
+        );
+      const updatedAt = yield* nowIso;
+      return {
+        ...(yield* withEventBase({
+          aggregateKind: "thread",
+          aggregateId: thread.id,
+          occurredAt: updatedAt,
+          commandId: command.commandId,
+        })),
+        type: "thread.meta-updated",
+        payload: {
+          threadId: thread.id,
+          workspaceMove: {
+            projectId: command.projectId,
+            worktreePath: command.worktreePath,
+            expectedProjectId: command.expectedProjectId,
+            expectedWorktreePath: command.expectedWorktreePath,
+          },
+          worktreePath: command.worktreePath === null ? null : (movePath ?? command.worktreePath),
+          branch: null,
+          linkedPullRequest: null,
+          updatedAt,
         },
       };
     }

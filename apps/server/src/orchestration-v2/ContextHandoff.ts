@@ -20,6 +20,10 @@ export interface ProviderReturn {
 
 type Pending = { readonly id: ContextHandoffId; readonly target: ProviderInstanceId };
 
+const workspacePrefix = "workspace:";
+const isWorkspaceHandoff = (intent: Pending | undefined) =>
+  intent?.id.startsWith(workspacePrefix) === true;
+
 export const makeContextHandoffs = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const pending = Effect.fn("ContextHandoff.pending")(function* (threadId: ThreadId) {
@@ -31,13 +35,16 @@ export const makeContextHandoffs = Effect.gen(function* () {
     threadId: ThreadId,
     id: string,
     target: ProviderInstanceId,
-    source: ProviderInstanceId,
+    source: ProviderInstanceId | undefined,
   ) {
-    if (source === target) {
+    // A provider selection made after a move must keep the fresh workspace
+    // requirement, even when switching back to the previous provider.
+    const fresh = source === undefined || isWorkspaceHandoff(yield* pending(threadId));
+    if (!fresh && source === target) {
       yield* sql`DELETE FROM orchestration_v2_pending_context_handoffs WHERE thread_id=${threadId}`;
     } else {
       yield* sql`INSERT INTO orchestration_v2_pending_context_handoffs (thread_id,handoff_id,provider_instance_id)
-        VALUES (${threadId},${id},${target}) ON CONFLICT(thread_id) DO UPDATE SET
+        VALUES (${threadId},${fresh ? workspacePrefix + id : id},${target}) ON CONFLICT(thread_id) DO UPDATE SET
         handoff_id=excluded.handoff_id,provider_instance_id=excluded.provider_instance_id`;
     }
   });
@@ -70,7 +77,7 @@ export const makeContextHandoffs = Effect.gen(function* () {
     threadId: ThreadId,
     id: string,
     target: ProviderInstanceId,
-    source: ProviderInstanceId,
+    source: ProviderInstanceId | undefined,
   ) {
     const busy = yield* sql`SELECT 1 FROM orchestration_v2_projection_runs
       WHERE thread_id=${threadId} AND status IN ('queued','preparing','starting','running')
@@ -172,7 +179,9 @@ export const makeContextHandoffs = Effect.gen(function* () {
       ORDER BY t.row_id DESC LIMIT ${PROVIDER_HISTORY_EXCHANGE_LIMIT}`;
     const history = selectHistory(input, exchanges);
     const consume = history !== undefined || exchanges.length === 0;
-    const previous = consume ? yield* lastSeen(threadId, intent.target) : undefined;
+    const freshWorkspace = isWorkspaceHandoff(intent);
+    const previous =
+      consume && !freshWorkspace ? yield* lastSeen(threadId, intent.target) : undefined;
     const returnTo: ProviderReturn | undefined = previous?.nativeThreadId
       ? {
           identity: previous.identity,
@@ -190,7 +199,7 @@ export const makeContextHandoffs = Effect.gen(function* () {
       FROM orchestration_v2_projection_run_attempts WHERE thread_id=${threadId}
         AND run_id=${restart.runId} AND attempt_ordinal=${restart.ordinal - 1} AND status='superseded'`
       : [];
-    return { ...intent, history, consume, returnTo, source };
+    return { ...intent, history, consume, returnTo, source, freshWorkspace };
   });
   const consume = Effect.fn("ContextHandoff.consume")(function* (
     threadId: ThreadId,
@@ -203,6 +212,8 @@ export const makeContextHandoffs = Effect.gen(function* () {
   });
   return {
     pending,
+    pendingWorkspace: (threadId: ThreadId) =>
+      pending(threadId).pipe(Effect.map(isWorkspaceHandoff)),
     schedule,
     switchForRestart,
     returnOwner,

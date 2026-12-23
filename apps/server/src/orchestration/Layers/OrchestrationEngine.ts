@@ -1,3 +1,7 @@
+import {
+  makeWorkspaceActivity,
+  resolveWorkspaceDirectory,
+} from "../../orchestration-v2/WorkspaceActivity.ts";
 import { makeShellChangeLog } from "../../orchestration-v2/ShellChangeLog.ts";
 import type {
   OrchestrationClientOrigin,
@@ -17,6 +21,7 @@ import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Metric from "effect/Metric";
 import * as Option from "effect/Option";
@@ -106,12 +111,14 @@ function commandToAggregateRef(command: OrchestrationCommand): {
 
 const makeOrchestrationEngine = Effect.gen(function* () {
   const sink = yield* makeEventSink;
+  const workspaceActivity = makeWorkspaceActivity();
   const eventStore = yield* OrchestrationEventStore;
   const commandReceiptRepository = yield* OrchestrationCommandReceiptRepository;
   const projectionPipeline = yield* OrchestrationProjectionPipeline;
   const projectionSnapshotQuery = yield* ProjectionSnapshotQuery;
   const crypto = yield* Crypto.Crypto;
   const path = yield* Path.Path;
+  const fs = yield* FileSystem.FileSystem;
   const { worktreesDir } = yield* ServerConfig;
   const workspaceIdentity = yield* WorkspaceIdentity.make;
 
@@ -250,6 +257,31 @@ const makeOrchestrationEngine = Effect.gen(function* () {
               commandAggregateId: command.messageId,
             });
           }
+        }
+        if (command.type === "thread.workspace.move") {
+          const original = yield* originalEvent();
+          const move =
+            Option.isSome(original) &&
+            original.value.type === "thread.meta-updated" &&
+            original.value.commandId === command.commandId
+              ? original.value.payload.workspaceMove
+              : undefined;
+          if (
+            !move ||
+            move.projectId !== command.projectId ||
+            move.expectedProjectId !== command.expectedProjectId ||
+            move.expectedWorktreePath !== command.expectedWorktreePath ||
+            move.worktreePath !== command.worktreePath
+          )
+            return yield* new OrchestrationCommandIdConflictError({
+              commandId: command.commandId,
+              receiptCommandType: command.type,
+              commandType: command.type,
+              receiptAggregateKind: "workspace",
+              receiptAggregateId: move?.worktreePath ?? move?.projectId ?? "unknown",
+              commandAggregateKind: "workspace",
+              commandAggregateId: command.worktreePath ?? command.projectId,
+            });
         }
         if (command.type === "provider.switch" || command.type === "thread.model-selection.set") {
           const original = yield* originalEvent();
@@ -475,6 +507,7 @@ const makeOrchestrationEngine = Effect.gen(function* () {
         }
 
         const control =
+          canonicalCommand.type === "thread.workspace.move" ||
           canonicalCommand.type === "thread.settle" ||
           canonicalCommand.type === "thread.snooze" ||
           (canonicalCommand.type === "message.dispatch" &&
@@ -494,9 +527,30 @@ const makeOrchestrationEngine = Effect.gen(function* () {
           canonicalCommand.dispatchMode.type === "defer_start"
             ? canonicalCommand.dispatchMode.workspaceStrategy
             : undefined;
+        let movePath: string | undefined;
+        if (canonicalCommand.type === "thread.workspace.move") {
+          const command = canonicalCommand;
+          const reject = (detail: string) =>
+            new OrchestrationCommandInvariantError({ commandType: command.type, detail });
+          const project = commandReadModel.projects.find(
+            (p) => p.id === command.projectId && p.deletedAt === null,
+          );
+          if (!project) return yield* reject("The destination project is unavailable.");
+          const selected = command.worktreePath ?? project.workspaceRoot;
+          if (!path.isAbsolute(selected))
+            return yield* reject("Enter an absolute folder on this environment.");
+          movePath = yield* resolveWorkspaceDirectory(fs, selected);
+          if (!movePath) return yield* reject("The destination folder is unavailable.");
+          const shell = yield* projectionSnapshotQuery
+            .getThreadShellById(command.threadId)
+            .pipe(Effect.mapError(() => reject("Could not verify the thread's background work.")));
+          if (Option.isSome(shell) && shell.value.backgroundLiveness)
+            return yield* reject("Stop background work before changing workspace.");
+        }
         const eventBase = yield* decideOrchestrationCommand({
           // A new checkout gets a private destination, independent of any
           // client path or branch name. A replay uses the committed event.
+          movePath,
           launchPath:
             workspace?.type === "worktree"
               ? path.join(worktreesDir, "launch", yield* crypto.randomUUIDv4.pipe(Effect.orDie))
@@ -541,13 +595,32 @@ const makeOrchestrationEngine = Effect.gen(function* () {
           ),
         );
         const eventBases = Array.isArray(eventBase) ? eventBase : [eventBase];
-        const committedCommand = yield* sink.writeWithEffects(
+        const write = sink.writeWithEffects(
           envelope.command,
           aggregateRef,
           eventBases,
           commandReadModel,
           envelope.origin,
         );
+        const committedCommand = yield* canonicalCommand.type === "thread.workspace.move"
+          ? workspaceActivity.move(
+              canonicalCommand.threadId,
+              write.pipe(
+                Effect.tap((result) =>
+                  Effect.sync(() => {
+                    const event = result.committedEvents[0]!;
+                    workspaceActivity.moved(
+                      canonicalCommand.threadId,
+                      event.sequence,
+                      event.occurredAt,
+                    );
+                  }),
+                ),
+              ),
+            )
+          : write;
+        if (canonicalCommand.type === "thread.delete")
+          workspaceActivity.forget(canonicalCommand.threadId);
         commandReadModel = committedCommand.nextCommandReadModel;
         shellChanges.record(committedCommand.committedEvents);
         for (const cleanup of committedCommand.attachmentCleanups) {
@@ -669,6 +742,7 @@ const makeOrchestrationEngine = Effect.gen(function* () {
 
   return {
     readEvents,
+    workspaceActivity,
     replayThread: eventStore.replayThread,
     replayShell: (afterSequence, throughSequence) =>
       Effect.suspend(() => {

@@ -1,3 +1,4 @@
+import type { WorkspaceCheckpointBase } from "../../checkpointing/Utils.ts";
 /**
  * ProjectionSnapshotQuery - Read-model snapshot query service interface.
  *
@@ -38,6 +39,7 @@ export interface ProjectionSnapshotSequence {
 }
 
 export interface ProjectionThreadCheckpointContext {
+  readonly workspaceBase?: WorkspaceCheckpointBase;
   readonly threadId: ThreadId;
   readonly projectId: ProjectId;
   readonly workspaceRoot: string;
@@ -46,6 +48,7 @@ export interface ProjectionThreadCheckpointContext {
 }
 
 export interface ProjectionFullThreadDiffContext {
+  readonly workspaceBase?: WorkspaceCheckpointBase;
   readonly threadId: ThreadId;
   readonly projectId: ProjectId;
   readonly workspaceRoot: string;

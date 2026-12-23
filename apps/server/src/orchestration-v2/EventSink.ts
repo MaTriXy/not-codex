@@ -1,3 +1,4 @@
+import { workspaceBaseRef } from "../checkpointing/Utils.ts";
 import { EventId } from "@notcodex/contracts";
 import type {
   ChatAttachment,
@@ -315,6 +316,33 @@ export const makeEventSink = Effect.gen(function* () {
                     "The selected provider changed. Refresh the thread before updating its model.",
                 });
               }
+            }
+            if (command.type === "thread.workspace.move") {
+              const thread = nextCommandReadModel.threads.find(
+                (row) => row.id === command.threadId,
+              );
+              if (
+                !thread ||
+                !(yield* outbox.handoffs.schedule(
+                  command.threadId,
+                  nextEvent.eventId,
+                  thread.modelSelection.instanceId,
+                  undefined,
+                ))
+              ) {
+                return yield* new OrchestrationCommandInvariantError({
+                  commandType: command.type,
+                  detail: "Finish active or queued work before changing workspace.",
+                });
+              }
+              yield* outbox.handoffs.invalidate(command.threadId);
+              yield* sql`INSERT INTO orchestration_v2_workspace_checkpoint_bases (thread_id, turn_count, checkpoint_ref)
+                SELECT ${command.threadId}, COALESCE(MAX(checkpoint_turn_count),0), ${workspaceBaseRef(command.threadId, nextEvent.eventId)}
+                FROM projection_turns WHERE thread_id=${command.threadId}
+                ON CONFLICT(thread_id) DO UPDATE SET turn_count=excluded.turn_count,checkpoint_ref=excluded.checkpoint_ref`;
+              // The next turn must start in the destination even after a crash before
+              // the live adapter receives its stop. Keep the binding for routing that stop.
+              yield* sql`UPDATE provider_session_runtime SET resume_cursor_json=NULL,status='stopped',runtime_payload_json=NULL WHERE thread_id=${command.threadId}`;
             }
             if (command.type === "provider.switch") {
               const thread = nextCommandReadModel.threads.find(

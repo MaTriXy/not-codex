@@ -1268,6 +1268,29 @@ it.effect("queued-run.cancel requires a run and cannot target a live turn", () =
   }),
 );
 
+it("requires the original workspace and rejects client session state on moves", () => {
+  const decode = Schema.decodeUnknownSync(ClientOrchestrationCommand);
+  const command = {
+    type: "thread.workspace.move",
+    commandId: "move",
+    threadId: "thread",
+    expectedProjectId: "source",
+    expectedWorktreePath: null,
+    projectId: "destination",
+    worktreePath: null,
+  };
+  assert.deepEqual<unknown>(decode(command), command);
+  for (const fields of [
+    { expectedProjectId: undefined },
+    { expectedWorktreePath: undefined },
+    { worktreePath: " " },
+    { resumeCursor: "old" },
+    { history: [] },
+  ]) {
+    assert.throws(() => decode({ ...command, ...fields }));
+  }
+});
+
 it("provider.switch targets one model selection and accepts no client-supplied history", () => {
   const decode = Schema.decodeUnknownSync(ClientOrchestrationCommand);
   const command = {
