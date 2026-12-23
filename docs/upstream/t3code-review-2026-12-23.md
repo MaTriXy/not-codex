@@ -1203,6 +1203,14 @@ The newer group dialog retries partial changes after re-reading the affected
 threads. Apply that behavior with V2 thread grouping. Preserve the local
 Android header and logo.
 
+## Public head at `682f069469`
+
+The project dialog offers a choice of SSH or HTTPS when the original address
+can be converted. Keep the original transport until the user switches. Map
+GitHub and GitLab SSH aliases to their web hosts, including explicit port 443.
+Keep self-hosted custom ports unchanged. Automatic retry on authentication
+failure remains a separate server change.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `352710d497`. The

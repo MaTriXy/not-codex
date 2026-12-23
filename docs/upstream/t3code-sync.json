@@ -5733,6 +5733,51 @@
       "sha": "550ef763ca73cec3e31669d373ecb9b972be3365",
       "disposition": "reject",
       "notes": "The Nitro Android header adjustment positions the upstream two-part logo. Keep the Not Codex mobile identity."
+    },
+    {
+      "sha": "10581521d27d14d8f0a15dfc24525efbd52ae057",
+      "disposition": "port",
+      "notes": "Retain bracketed IPv6 hosts when switching Git clone transports."
+    },
+    {
+      "sha": "cf82fb858458be25daeccf811f213d6ed73979f1",
+      "disposition": "port",
+      "notes": "Keep the repository path across SCP and URI conversion, including literal percent escapes."
+    },
+    {
+      "sha": "c6df984916017c3e0bc4423b23be57f91433f299",
+      "disposition": "port",
+      "notes": "Encode SSH path punctuation when switching to an HTTPS clone URL."
+    },
+    {
+      "sha": "9a5c9ddc7d31fd79adeba893512288d3e99ad46d",
+      "disposition": "port",
+      "notes": "Keep HTTPS query strings and fragments out of SCP paths."
+    },
+    {
+      "sha": "17ce84432d4f97b28989c1b45357efd0c35bbf73",
+      "disposition": "port",
+      "notes": "Escape spaces and unpaired percent signs in SSH paths when choosing HTTPS."
+    },
+    {
+      "sha": "89e7ac401725ba50f8f2e55310a2cc4d74a6b380",
+      "disposition": "port",
+      "notes": "Convert legacy Azure visualstudio.com remotes between HTTPS and SSH."
+    },
+    {
+      "sha": "19ef31b777d0df44c99126e466647b3810d966ab",
+      "disposition": "port",
+      "notes": "Support Azure DevOps HTTPS remotes that omit the project."
+    },
+    {
+      "sha": "270ed1df96ff664fc1554c2191ae4024b2bb4869",
+      "disposition": "port",
+      "notes": "Accept trailing slashes when switching Azure DevOps clone protocols."
+    },
+    {
+      "sha": "682f069469133b70ef577e5e75322a47fd2a0e71",
+      "disposition": "port",
+      "notes": "Offer HTTPS for GitHub and GitLab SSH-only aliases in the project dialog. Support explicit port 443 on these hosts and preserve the pasted URL for switching back."
     }
   ]
 }

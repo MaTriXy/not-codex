@@ -18,6 +18,11 @@ import {
   type SourceControlRepositoryInfo,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
 } from "@notcodex/contracts";
+import {
+  cloneUrlForProtocol,
+  cloneUrlProtocol,
+  withoutRemoteUrlCredentials,
+} from "@notcodex/shared/cloneUrl";
 import { useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";
 import {
@@ -1401,9 +1406,22 @@ function OpenCommandPaletteDialog(props: {
       return null;
     }
 
+    const { repository, repositoryInput, remoteUrl } = addProjectCloneFlow;
+    const original = repository?.sshUrl ?? repositoryInput;
+    const protocol = cloneUrlProtocol(original);
+    const ssh = repository?.sshUrl ?? cloneUrlForProtocol(original, "ssh");
+    const https = repository?.url ?? cloneUrlForProtocol(original, "https");
+    const useHttps = remoteUrl === ssh;
     return {
-      title: addProjectCloneFlow.repository?.nameWithOwner ?? addProjectCloneFlow.repositoryInput,
-      description: addProjectCloneFlow.repository?.url ?? addProjectCloneFlow.remoteUrl,
+      title: repository?.nameWithOwner ?? "Git remote",
+      description: withoutRemoteUrlCredentials(remoteUrl),
+      alternate:
+        protocol && ssh && https && ssh !== https
+          ? {
+              label: useHttps ? "Use HTTPS" : "Use SSH",
+              url: useHttps ? https : ssh,
+            }
+          : null,
       icon: remoteProjectSourceIcon(addProjectCloneFlow.source, ITEM_ICON_CLASS),
     };
   }, [addProjectCloneFlow]);
@@ -1805,6 +1823,23 @@ function OpenCommandPaletteDialog(props: {
                     {remoteProjectContext.description}
                   </span>
                 </span>
+                {remoteProjectContext.alternate && addProjectCloneFlow?.step === "confirm" ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="xs"
+                    disabled={isRemoteProjectPending}
+                    onClick={() => {
+                      if (remoteProjectContext.alternate)
+                        setAddProjectCloneFlow({
+                          ...addProjectCloneFlow,
+                          remoteUrl: remoteProjectContext.alternate.url,
+                        });
+                    }}
+                  >
+                    {remoteProjectContext.alternate.label}
+                  </Button>
+                ) : null}
               </div>
             </div>
           ) : null}
