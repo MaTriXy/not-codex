@@ -1,6 +1,8 @@
 import * as Schema from "effect/Schema";
 import {
   CheckpointId,
+  CheckpointRef,
+  CheckpointScopeId,
   ContextHandoffId,
   IsoDateTime,
   MessageId,
@@ -15,6 +17,7 @@ import {
 } from "./baseSchemas.ts";
 import {
   ModelSelection,
+  OrchestrationCheckpointFile,
   OrchestrationProposedPlanId,
   ProviderInteractionMode,
   RuntimeMode,
@@ -89,6 +92,34 @@ export const OrchestrationV2RunAttempt = Schema.Struct({
 });
 export type OrchestrationV2RunAttempt = typeof OrchestrationV2RunAttempt.Type;
 
+export const OrchestrationV2CheckpointFileSummary = OrchestrationCheckpointFile;
+export type OrchestrationV2CheckpointFileSummary = typeof OrchestrationV2CheckpointFileSummary.Type;
+
+export const OrchestrationV2CheckpointFileTotals = Schema.Struct({
+  count: NonNegativeInt,
+  additions: NonNegativeInt,
+  deletions: NonNegativeInt,
+});
+export type OrchestrationV2CheckpointFileTotals = typeof OrchestrationV2CheckpointFileTotals.Type;
+
+export const OrchestrationV2Checkpoint = Schema.Struct({
+  id: CheckpointId,
+  threadId: ThreadId,
+  scopeId: CheckpointScopeId,
+  runId: Schema.NullOr(RunId),
+  nodeId: NodeId,
+  parentCheckpointId: Schema.NullOr(CheckpointId),
+  ordinalWithinScope: NonNegativeInt,
+  appRunOrdinal: Schema.NullOr(PositiveInt),
+  ref: CheckpointRef,
+  conversationOnly: Schema.optional(Schema.Literal(true)),
+  status: Schema.Literals(["ready", "missing", "error", "stale"]),
+  files: Schema.Array(OrchestrationV2CheckpointFileSummary),
+  filesTotal: Schema.optionalKey(OrchestrationV2CheckpointFileTotals),
+  capturedAt: IsoDateTime,
+});
+export type OrchestrationV2Checkpoint = typeof OrchestrationV2Checkpoint.Type;
+
 export const OrchestrationV2RunHistoryInput = Schema.Struct({
   threadId: ThreadId,
   afterOrdinal: Schema.optionalKey(NonNegativeInt),
@@ -98,6 +129,7 @@ export type OrchestrationV2RunHistoryInput = typeof OrchestrationV2RunHistoryInp
 export const OrchestrationV2RunHistory = Schema.Struct({
   runs: Schema.Array(OrchestrationV2Run),
   attempts: Schema.Array(OrchestrationV2RunAttempt),
+  checkpoints: Schema.optionalKey(Schema.Array(OrchestrationV2Checkpoint)),
   nextAfterOrdinal: Schema.NullOr(PositiveInt),
 });
 export type OrchestrationV2RunHistory = typeof OrchestrationV2RunHistory.Type;

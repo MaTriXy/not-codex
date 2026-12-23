@@ -9,6 +9,7 @@ import {
   ClientOrchestrationCommand,
   ModelSelection,
   OrchestrationCommand,
+  OrchestrationCheckpointFile,
   OrchestrationEvent,
   OrchestrationGetFullThreadDiffInput,
   OrchestrationGetTurnDiffInput,
@@ -31,6 +32,7 @@ import {
 } from "./orchestration.ts";
 import { ProviderInstanceId } from "./providerInstance.ts";
 
+const decodeCheckpointFile = Schema.decodeUnknownEffect(OrchestrationCheckpointFile);
 const decodeTurnDiffInput = Schema.decodeUnknownEffect(OrchestrationGetTurnDiffInput);
 const decodeFullThreadDiffInput = Schema.decodeUnknownEffect(OrchestrationGetFullThreadDiffInput);
 const decodeThreadTurnDiff = Schema.decodeUnknownEffect(ThreadTurnDiff);
@@ -1114,3 +1116,11 @@ it("accepts immediate V2 sends and rejects unsupported intents or impersonation"
     assert.throws(() => decode({ ...command, ...extra }));
   }
 });
+
+it.effect("preserves exact Git paths in checkpoint summaries", () =>
+  Effect.gen(function* () {
+    const file = { path: " file.ts ", kind: "modified", additions: 2, deletions: 3 };
+    assert.deepEqual(yield* decodeCheckpointFile(file), file);
+    assert.isTrue(Exit.isFailure(yield* Effect.exit(decodeCheckpointFile({ ...file, path: "" }))));
+  }),
+);

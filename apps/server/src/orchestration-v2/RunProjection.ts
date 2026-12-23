@@ -15,6 +15,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 import { toPersistenceDecodeError } from "../persistence/Errors.ts";
+import { makeCheckpointProjection } from "./CheckpointProjection.ts";
 import type { TurnStart } from "./EffectOutbox.ts";
 
 const runJson = Schema.fromJsonString(OrchestrationV2Run);
@@ -30,6 +31,7 @@ type Row = { payload_json: string };
 // identifies the run even when a client retries with the same command id.
 export const makeRunProjection = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  const checkpointsForPage = yield* makeCheckpointProjection;
 
   const get = Effect.fn("RunProjection.get")(function* (event: TurnStart) {
     const [row] =
@@ -199,15 +201,22 @@ export const makeRunProjection = Effect.gen(function* () {
     >`SELECT ordinal,payload_json FROM orchestration_v2_projection_runs
       WHERE thread_id=${threadId} AND ordinal>${afterOrdinal} ORDER BY ordinal LIMIT 101`;
     const rows = page.slice(0, 100);
+    const throughOrdinal = rows.at(-1)?.ordinal ?? afterOrdinal;
     const attempts = yield* sql<Row>`SELECT a.payload_json FROM orchestration_v2_projection_runs r
       JOIN orchestration_v2_projection_run_attempts a ON a.run_id=r.run_id
-      WHERE r.thread_id=${threadId} AND r.ordinal>${afterOrdinal} AND r.ordinal<=${rows.at(-1)?.ordinal ?? afterOrdinal}
+      WHERE r.thread_id=${threadId} AND r.ordinal>${afterOrdinal} AND r.ordinal<=${throughOrdinal}
       ORDER BY r.ordinal,a.attempt_ordinal`;
+    const runs = yield* Effect.forEach(rows, (row) => decodeRun(row.payload_json)).pipe(
+      Effect.mapError(invalidRun),
+    );
+    const checkpoints = yield* checkpointsForPage(threadId, afterOrdinal, throughOrdinal);
+    const checkpointIds = new Map(
+      checkpoints.map((checkpoint) => [checkpoint.runId, checkpoint.id]),
+    );
     return {
       nextAfterOrdinal: page.length > 100 ? (rows.at(-1)?.ordinal ?? null) : null,
-      runs: yield* Effect.forEach(rows, (row) => decodeRun(row.payload_json)).pipe(
-        Effect.mapError(invalidRun),
-      ),
+      runs: runs.map((run) => ({ ...run, checkpointId: checkpointIds.get(run.id) ?? null })),
+      checkpoints,
       attempts: yield* Effect.forEach(attempts, (row) => decodeAttempt(row.payload_json)).pipe(
         Effect.mapError(invalidRun),
       ),
