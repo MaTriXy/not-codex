@@ -21,6 +21,12 @@ export function workLogTurnId(activity: Pick<OrchestrationThreadActivity, "kind"
 export function workLogActivity(
   activity: OrchestrationThreadActivity,
 ): OrchestrationThreadActivity | undefined {
+  // Worktree preparation has a single live label. Keep failures in history.
+  if (
+    activity.tone !== "error" &&
+    (activity.kind === "setup-script.requested" || activity.kind === "setup-script.started")
+  )
+    return undefined;
   if (activity.kind !== "tool.started") return activity;
   const payload = activity.payload;
   if (

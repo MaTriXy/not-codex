@@ -55,7 +55,6 @@ import {
   createModelSelection,
   resolvePromptInjectedEffort,
 } from "@notcodex/shared/model";
-import { CHAT_LIST_ANCHOR_OFFSET } from "@notcodex/shared/chatList";
 import { projectScriptCwd, projectScriptRuntimeEnv } from "@notcodex/shared/projectScripts";
 import { truncate } from "@notcodex/shared/String";
 import { nextTerminalId, resolveTerminalSessionLabel } from "@notcodex/shared/terminalLabels";
@@ -107,7 +106,11 @@ import {
   isLatestTurnSettled,
 } from "../session-logic";
 import { type LegendListRef } from "@legendapp/list/react";
-import { getAnchoredTurnMetrics, type TimelineScrollMode } from "./chat/timelineScrollAnchoring";
+import {
+  CHAT_TIMELINE_ANCHOR_OFFSET,
+  getAnchoredTurnMetrics,
+  type TimelineScrollMode,
+} from "./chat/timelineScrollAnchoring";
 import {
   buildPendingUserInputAnswers,
   derivePendingUserInputProgress,
@@ -4073,7 +4076,7 @@ function ChatViewContent(props: ChatViewProps) {
         state,
         anchorIndex,
         composerOverlayHeight,
-        anchorOffset: CHAT_LIST_ANCHOR_OFFSET,
+        anchorOffset: CHAT_TIMELINE_ANCHOR_OFFSET,
       });
     },
     [composerOverlayHeight],
@@ -4101,7 +4104,7 @@ function ChatViewContent(props: ChatViewProps) {
       const realContentBottom = lastRowTop + Math.max(1, lastRowHeight);
       const visibleScrollLength = Math.max(
         0,
-        (state.scrollLength ?? 0) - composerOverlayHeight - CHAT_LIST_ANCHOR_OFFSET,
+        (state.scrollLength ?? 0) - composerOverlayHeight - CHAT_TIMELINE_ANCHOR_OFFSET,
       );
       return realContentBottom > visibleScrollLength;
     },
@@ -4267,7 +4270,7 @@ function ChatViewContent(props: ChatViewProps) {
             index: anchorIndex,
             animated: true,
             viewPosition: 0,
-            viewOffset: CHAT_LIST_ANCHOR_OFFSET,
+            viewOffset: CHAT_TIMELINE_ANCHOR_OFFSET,
           })
           .then(() => {
             if (positionedTimelineAnchorRef.current !== messageId) {
@@ -5345,11 +5348,6 @@ function ChatViewContent(props: ChatViewProps) {
                 : {}),
             }
           : undefined;
-      if (!queueAfterActive && !steerTurnId)
-        beginLocalDispatch({
-          preparingWorktree: false,
-          dispatchedMessageId: messageIdForSend,
-        });
       const capabilities = appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)
         ?.environment.capabilities;
       const startResult = steerTurnId
@@ -6420,6 +6418,7 @@ function ChatViewContent(props: ChatViewProps) {
                 onOpenAgents={addAgentsSurface}
                 key={activeThread.id}
                 isWorking={isWorking}
+                isPreparingWorktree={isPreparingWorktree}
                 activeTurnInProgress={isWorking || !latestTurnSettled}
                 activeTurnStartedAt={activeWorkStartedAt}
                 listRef={legendListRef}

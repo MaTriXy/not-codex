@@ -6,6 +6,7 @@ import {
   MessageId,
   ProjectId,
   ProviderInstanceId,
+  RunId,
   ThreadId,
   TurnId,
 } from "@notcodex/contracts";
@@ -24,6 +25,7 @@ import {
   getStartedThreadModelChangeBlockReason,
   hasEnvironmentReconnectWarningGraceElapsed,
   hasServerAcknowledgedLocalDispatch,
+  resolveDraftPromotionNavigationTarget,
   reconcileMountedTerminalThreadIds,
   reconcileRetainedMountedThreadIds,
   resolveSendEnvMode,
@@ -617,6 +619,102 @@ describe("artifact template composer insertion", () => {
 
     expect(codexArtifactTemplatePromptToAppend(prompt, helloWorldTemplate)).toBeNull();
   });
+});
+
+describe("draft promotion during worktree setup", () => {
+  const serverThreadRef = { environmentId, threadId };
+  it("exposes the preparation retry even when no provider session was created", () => {
+    expect(
+      resolveDraftPromotionNavigationTarget({
+        serverThreadRef,
+        serverThread: makeThread({ failedPreparationRunId: RunId.make("failed") }),
+      }),
+    ).toEqual(serverThreadRef);
+  });
+  it("keeps the worktree label until provider startup", () => {
+    const localDispatch = createLocalDispatchSnapshot(makeThread(), {
+      preparingWorktree: true,
+      dispatchedMessageId: MessageId.make("sending"),
+    });
+    const input = {
+      localDispatch,
+      phase: "running" as const,
+      latestTurn: {
+        ...completedTurn,
+        state: "running" as const,
+        startedAt: null,
+        completedAt: null,
+      },
+      messages: [],
+      session: readySession,
+      hasPendingApproval: false,
+      hasPendingUserInput: false,
+      threadError: null,
+    };
+    expect(hasServerAcknowledgedLocalDispatch(input)).toBe(false);
+    expect(
+      hasServerAcknowledgedLocalDispatch({
+        ...input,
+        latestTurn: { ...input.latestTurn, startedAt: now },
+      }),
+    ).toBe(true);
+    expect(hasServerAcknowledgedLocalDispatch({ ...input, threadError: "Checkout failed" })).toBe(
+      true,
+    );
+  });
+
+  it.each([null, "idle", "starting", "ready"] as const)(
+    "keeps the draft mounted while the first turn waits with session %s",
+    (status) => {
+      const serverThread = makeThread({
+        messages: [
+          {
+            id: MessageId.make("submitted-message"),
+            role: "user",
+            text: "Start in a new worktree",
+            turnId: null,
+            createdAt: now,
+            updatedAt: now,
+            streaming: false,
+          },
+        ],
+        session: status ? { ...readySession, status } : null,
+      });
+
+      expect(
+        resolveDraftPromotionNavigationTarget({
+          serverThreadRef,
+          serverThread,
+        }),
+      ).toBeNull();
+    },
+  );
+
+  it("promotes when the provider starts the first turn", () => {
+    const latestTurn = { ...completedTurn, state: "running" as const, completedAt: null };
+
+    expect(
+      resolveDraftPromotionNavigationTarget({
+        serverThreadRef,
+        serverThread: makeThread({
+          latestTurn,
+          session: { ...readySession, status: "running", activeTurnId: latestTurn.turnId },
+        }),
+      }),
+    ).toEqual(serverThreadRef);
+  });
+
+  it.each(["error", "stopped", "interrupted"] as const)(
+    "promotes a startup that ends as %s before a turn starts",
+    (status) => {
+      expect(
+        resolveDraftPromotionNavigationTarget({
+          serverThreadRef,
+          serverThread: makeThread({ session: { ...readySession, status } }),
+        }),
+      ).toEqual(serverThreadRef);
+    },
+  );
 });
 
 describe("buildLoadingThreadFromShell", () => {
