@@ -158,13 +158,14 @@ const makeOrchestrationEngine = Effect.gen(function* () {
             });
           }
         }
-        if (command.type === "provider.switch") {
+        if (command.type === "provider.switch" || command.type === "thread.model-selection.set") {
           const original = yield* originalEvent();
           const selection =
             Option.isSome(original) &&
             original.value.type === "thread.meta-updated" &&
             original.value.commandId === command.commandId &&
-            original.value.payload.providerSwitch
+            (original.value.payload.providerSwitch === true) ===
+              (command.type === "provider.switch")
               ? original.value.payload.modelSelection
               : undefined;
           if (!selection || !modelSelectionsEqual(selection, command.modelSelection)) {

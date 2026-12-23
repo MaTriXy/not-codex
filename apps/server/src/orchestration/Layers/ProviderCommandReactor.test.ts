@@ -3444,6 +3444,62 @@ describe("ProviderCommandReactor", () => {
     },
   } as const;
 
+  it("persists a V2 model selection without moving a queued run or authorizing a transfer", async () => {
+    const harness = await createHarness({ serverActivation: Effect.never, turnBeforeStart: true });
+    const select = {
+      type: "thread.model-selection.set",
+      threadId: switchProvider.threadId,
+      commandId: CommandId.make("select-model"),
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+    } as const;
+    const result = await harness.runEffect(harness.engine.dispatch(select));
+    expect(await harness.runEffect(harness.engine.dispatch(select))).toEqual({
+      ...result,
+      replayed: true,
+    });
+    await expect(
+      harness.runEffect(
+        harness.engine.dispatch({
+          ...select,
+          modelSelection: { ...select.modelSelection, model: "other" },
+        }),
+      ),
+    ).rejects.toThrow();
+    await expect(
+      harness.runEffect(
+        harness.engine.dispatch({
+          ...select,
+          commandId: CommandId.make("other-provider"),
+          modelSelection: switchProvider.modelSelection,
+        }),
+      ),
+    ).rejects.toThrow(/provider.switch/);
+    expect((await harness.detail())?.modelSelection).toEqual(select.modelSelection);
+    expect((await harness.detail())?.providerSwitchTarget).toBeUndefined();
+    await harness.runEffect(harness.engine.dispatch(queueAfterActive("new-model")));
+    expect((await harness.history()).runs.map((run) => run.modelSelection.model)).toEqual([
+      "gpt-5-codex",
+      "gpt-5",
+    ]);
+    expect(harness.startSession).not.toHaveBeenCalled();
+  });
+
+  it("does not let a stale settings sync replace a pending handoff", async () => {
+    const harness = await createHarness();
+    await harness.runEffect(harness.engine.dispatch(switchProvider));
+    await expect(
+      harness.runEffect(
+        harness.engine.dispatch({
+          type: "thread.meta.update",
+          commandId: CommandId.make("stale-model"),
+          threadId: switchProvider.threadId,
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+        }),
+      ),
+    ).rejects.toThrow(/provider/);
+    expect((await harness.detail())?.modelSelection).toEqual(switchProvider.modelSelection);
+  });
+
   it("refuses a provider switch while a turn is waiting for activation", async () => {
     const harness = await createHarness({ serverActivation: Effect.never, turnBeforeStart: true });
     await expect(harness.runEffect(harness.engine.dispatch(switchProvider))).rejects.toThrow(

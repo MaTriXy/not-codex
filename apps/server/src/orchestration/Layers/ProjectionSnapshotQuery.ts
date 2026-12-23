@@ -1000,7 +1000,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           )
           OR (event_type = 'thread.meta-updated' AND (
             json_extract(payload_json, '$.queueMove') IS NOT NULL
-            OR json_extract(payload_json, '$.providerSwitch') = 1
+            OR json_type(payload_json, '$.modelSelection') = 'object'
           ))
           OR (event_type = 'thread.turn-start-requested' AND (
             json_extract(payload_json, '$.queueAfterActive') = 1

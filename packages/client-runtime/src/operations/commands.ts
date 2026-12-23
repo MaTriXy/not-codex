@@ -53,6 +53,7 @@ export type QueueThreadMessageInput = Omit<
   CommandInput<"message.dispatch">,
   "createdBy" | "dispatchMode"
 >;
+export type SetThreadModelSelectionInput = CommandInput<"thread.model-selection.set">;
 export type SwitchThreadProviderInput = CommandInput<"provider.switch">;
 export type ReorderQueuedRunInput = CommandInput<"queued-run.reorder">;
 export type CancelQueuedRunInput = CommandInput<"queued-run.cancel">;
@@ -321,6 +322,15 @@ export const queueThreadMessage: (input: QueueThreadMessageInput) => CommandEffe
     commandId: yield* commandId(input),
   });
 });
+
+export const setThreadModelSelection: (input: SetThreadModelSelectionInput) => CommandEffect =
+  Effect.fn("EnvironmentCommands.setThreadModelSelection")(function* (input) {
+    return yield* dispatch({
+      ...input,
+      type: "thread.model-selection.set",
+      commandId: yield* commandId(input),
+    });
+  });
 
 export const switchThreadProvider: (input: SwitchThreadProviderInput) => CommandEffect = Effect.fn(
   "EnvironmentCommands.switchThreadProvider",

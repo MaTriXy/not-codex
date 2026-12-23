@@ -6270,6 +6270,29 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
               );
               assert.isTrue(isThreadDetailEvent(liveEvent));
               assert.deepEqual(updated.thread.messages, snapshot.thread.messages);
+              const select = {
+                ...change,
+                type: "thread.model-selection.set",
+                commandId: CommandId.make("web-v2-model"),
+                modelSelection: { ...change.modelSelection, model: "claude-opus-4-6" },
+              } as const;
+              const selected = yield* send(select);
+              assert.deepEqual(yield* send(select), selected);
+              const afterSelection = Option.getOrThrow(
+                yield* harness.snapshotQuery.getThreadDetailSnapshot(defaultThreadId, {
+                  turnLimit: 2,
+                }),
+              );
+              assert.equal(afterSelection.page?.threadSequence, selected.sequence);
+              assert.equal(afterSelection.thread.modelSelection.model, select.modelSelection.model);
+              assert.equal(afterSelection.thread.providerSwitchTarget, "work");
+              assert.isTrue(
+                isThreadDetailEvent(
+                  Option.getOrThrow(
+                    yield* Stream.runHead(harness.engine.readEvents(selected.sequence - 1, 1)),
+                  ),
+                ),
+              );
             }),
           ),
         );

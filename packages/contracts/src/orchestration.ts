@@ -882,11 +882,20 @@ const ClientThreadTurnStartCommand = Schema.Struct({
   createdAt: IsoDateTime,
 });
 
-export const OrchestrationV2ProviderSwitch = Schema.Struct({
-  type: Schema.Literal("provider.switch"),
+const ModelSelectionCommandFields = {
   commandId: CommandId,
   threadId: ThreadId,
   modelSelection: ModelSelection,
+};
+export const OrchestrationV2ThreadModelSelectionSet = Schema.Struct({
+  type: Schema.Literal("thread.model-selection.set"),
+  ...ModelSelectionCommandFields,
+}).annotate({ parseOptions: { onExcessProperty: "error" } });
+export type OrchestrationV2ThreadModelSelectionSet =
+  typeof OrchestrationV2ThreadModelSelectionSet.Type;
+export const OrchestrationV2ProviderSwitch = Schema.Struct({
+  type: Schema.Literal("provider.switch"),
+  ...ModelSelectionCommandFields,
 }).annotate({ parseOptions: { onExcessProperty: "error" } });
 export type OrchestrationV2ProviderSwitch = typeof OrchestrationV2ProviderSwitch.Type;
 
@@ -986,6 +995,7 @@ const DispatchableClientOrchestrationCommand = Schema.Union([
   ThreadInteractionModeSetCommand,
   OrchestrationV2MessageDispatch,
   ThreadTurnStartCommand,
+  OrchestrationV2ThreadModelSelectionSet,
   OrchestrationV2ProviderSwitch,
   OrchestrationV2QueuedRunReorder,
   OrchestrationV2QueuedRunCancel,
@@ -1019,6 +1029,7 @@ export const ClientOrchestrationCommand = Schema.Union([
   ThreadInteractionModeSetCommand,
   OrchestrationV2MessageDispatch,
   ClientThreadTurnStartCommand,
+  OrchestrationV2ThreadModelSelectionSet,
   OrchestrationV2ProviderSwitch,
   OrchestrationV2QueuedRunReorder,
   OrchestrationV2QueuedRunCancel,

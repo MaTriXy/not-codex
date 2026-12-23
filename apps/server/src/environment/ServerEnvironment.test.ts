@@ -92,6 +92,7 @@ it.layer(NodeServices.layer)("ServerEnvironmentLive", (it) => {
       expect(second.capabilities.attachmentUploads).toBe(true);
       expect(second.capabilities.messageDispatch).toBe(true);
       expect(second.capabilities.providerSwitch).toBe(true);
+      expect(second.capabilities.threadModelSelection).toBe(true);
       expect(second.capabilities.queueAfterActive).toBe(true);
       expect(second.capabilities.queuedRunReorder).toBe(true);
       expect(second.capabilities.queuedRunCancel).toBe(true);

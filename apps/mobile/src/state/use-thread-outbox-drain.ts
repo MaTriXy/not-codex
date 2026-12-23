@@ -84,6 +84,9 @@ function settingsCommandId(message: QueuedThreadMessage, setting: string): Comma
 export function useThreadOutboxDrain(): void {
   const queueMessage = useAtomCommand(threadEnvironment.queueMessage, { reportFailure: false });
   const startTurn = useAtomCommand(threadEnvironment.startTurn, { reportFailure: false });
+  const setThreadModelSelection = useAtomCommand(threadEnvironment.setModelSelection, {
+    reportFailure: false,
+  });
   const updateThreadMetadata = useAtomCommand(threadEnvironment.updateMetadata, {
     reportFailure: false,
   });
@@ -187,7 +190,10 @@ export function useThreadOutboxDrain(): void {
         );
       }
       if (!modelSelectionsEqual(settings.modelSelection, thread.modelSelection)) {
-        const updateResult = await updateThreadMetadata({
+        const setModel = queuedMessage.modelSelectionCommand
+          ? setThreadModelSelection
+          : updateThreadMetadata;
+        const updateResult = await setModel({
           environmentId: queuedMessage.environmentId,
           input: {
             commandId: settingsCommandId(queuedMessage, "model-selection"),
@@ -259,6 +265,7 @@ export function useThreadOutboxDrain(): void {
       setThreadInteractionMode,
       setThreadRuntimeMode,
       startTurn,
+      setThreadModelSelection,
       updateThreadMetadata,
     ],
   );
@@ -333,6 +340,8 @@ export function useThreadOutboxDrain(): void {
         isCreation: creation !== undefined,
         messageDispatchSource: nextQueuedMessage.messageDispatchSource,
         supportsMessageDispatch: capabilities?.messageDispatch,
+        modelSelectionCommand: nextQueuedMessage.modelSelectionCommand,
+        supportsModelSelectionCommand: capabilities?.threadModelSelection,
         queueAfterActive: nextQueuedMessage.queueAfterActive,
         supportsQueueAfterActive: capabilities?.queueAfterActive,
         threadExists: thread !== undefined,
