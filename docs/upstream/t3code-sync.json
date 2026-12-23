@@ -5213,6 +5213,26 @@
       "sha": "0009aacdf146e0532327fa3d9d0109d5adca68b9",
       "disposition": "port",
       "notes": "Keep long task lists keyboard accessible, scrollable and bounded to the viewport inside the existing Not Codex timeline. Preserve repeated titles and show progress on narrow screens."
+    },
+    {
+      "sha": "48a74599c24882f709ec71239204e888715592c6",
+      "disposition": "already-present",
+      "notes": "The unused upstream subagent overview paging state does not exist in the Not Codex client runtime. Keep the current subagent views."
+    },
+    {
+      "sha": "5643e26c56a04a0cd8a29d8d84059b04250a8201",
+      "disposition": "defer",
+      "notes": "Apply singular forms for hidden projects with the upstream Issues filter and localized translation catalogs, which are absent here."
+    },
+    {
+      "sha": "315821834d60bbf5f3987c3af542ca1d69e958c4",
+      "disposition": "port",
+      "notes": "Read Claude launch settings in skill discovery, SDK startup and the isolated capability probe. Keep managed plugin policy authoritative and limit the probe to validated plugin switches and machine-wide authentication settings."
+    },
+    {
+      "sha": "58deeea244badee2e004f26b72c1e27420090419",
+      "disposition": "defer",
+      "notes": "When bringing in the upstream owned-task MCP thread wait handler, filter runtime request reads to pending status before deciding whether to wake the caller."
     }
   ]
 }

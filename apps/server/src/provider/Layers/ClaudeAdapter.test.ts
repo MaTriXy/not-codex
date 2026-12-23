@@ -420,6 +420,53 @@ describe("ClaudeAdapterLive", () => {
     );
   });
 
+  it.effect("merges --settings into one SDK settings object without dropping launch flags", () => {
+    const harness = makeHarness({
+      claudeConfig: {
+        autoCompactWindow: "300000",
+        launchArgs: `--chrome --settings '{"enabledPlugins":{"tools@shop": true},"autoCompactWindow":200000}'`,
+      },
+    });
+    return Effect.gen(function* () {
+      const adapter = yield* ClaudeAdapter;
+      yield* adapter.startSession({
+        threadId: THREAD_ID,
+        provider: ProviderDriverKind.make("claudeAgent"),
+        runtimeMode: "full-access",
+      });
+      const options = harness.getLastCreateQueryInput()?.options;
+      assert.deepEqual(options?.settings, {
+        autoCompactWindow: 300000,
+        enabledPlugins: { "tools@shop": true },
+      });
+      assert.deepEqual(options?.extraArgs, { chrome: null });
+    }).pipe(
+      Effect.provideService(Random.Random, makeDeterministicRandomService()),
+      Effect.provide(harness.layer),
+    );
+  });
+  it.effect("rejects malformed launch settings without including the contents", () => {
+    const harness = makeHarness({
+      claudeConfig: { launchArgs: `--settings '{"env":{"SAMPLE":"private-value"}'` },
+    });
+    return Effect.gen(function* () {
+      const adapter = yield* ClaudeAdapter;
+      const result = yield* adapter
+        .startSession({
+          threadId: THREAD_ID,
+          provider: ProviderDriverKind.make("claudeAgent"),
+          runtimeMode: "full-access",
+        })
+        .pipe(Effect.result);
+      if (result._tag !== "Failure") throw new Error("Invalid launch settings accepted");
+      assert.match(result.failure.message, /--settings/);
+      assert.notInclude(result.failure.message, "private-value");
+      assert.equal(harness.getLastCreateQueryInput(), undefined);
+    }).pipe(
+      Effect.provideService(Random.Random, makeDeterministicRandomService()),
+      Effect.provide(harness.layer),
+    );
+  });
   it.effect("passes the configured auto-compaction window to Claude", () => {
     const harness = makeHarness({ claudeConfig: { autoCompactWindow: "300000" } });
     return Effect.gen(function* () {

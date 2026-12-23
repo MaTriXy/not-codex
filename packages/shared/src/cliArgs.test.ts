@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { parseCliArgs } from "./cliArgs.ts";
+import { parseCliArgs, tokenizeCliArgs } from "./cliArgs.ts";
 
 describe("parseCliArgs", () => {
   it("returns empty result for empty string", () => {
@@ -131,4 +131,20 @@ describe("parseCliArgs", () => {
       positionals: ["1.2.3"],
     });
   });
+});
+
+it("keeps quoted JSON, empty flags and escaped paths intact without invoking a shell", () => {
+  expect(
+    tokenizeCliArgs(
+      String.raw`--settings '{"a": "one two"}' --name "" --path=one\ two --win 'C:\foo bar'`,
+    ),
+  ).toEqual([
+    "--settings",
+    '{"a": "one two"}',
+    "--name",
+    "",
+    "--path=one two",
+    "--win",
+    String.raw`C:\foo bar`,
+  ]);
 });

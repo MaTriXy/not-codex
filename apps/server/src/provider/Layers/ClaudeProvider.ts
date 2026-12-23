@@ -12,6 +12,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
+import { readClaudeLaunchArgs } from "../Drivers/ClaudeLaunchArgs.ts";
 import { ChildProcess, ChildProcessSpawner } from "effect/unstable/process";
 import {
   createModelCapabilities,
@@ -569,12 +571,35 @@ export const CLAUDE_PROVIDER_CAPABILITY_SETTING_SOURCES = [
   "user",
 ] as const satisfies ReadonlyArray<SettingSource>;
 
+const decodeProbePlugins = Schema.decodeUnknownOption(
+  Schema.Record(
+    Schema.String,
+    Schema.Union([Schema.Boolean, Schema.mutable(Schema.Array(Schema.String))]),
+  ),
+);
+const decodeProbeEnv = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Unknown));
+const probeAuthKeys = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"] as const;
+
 /** Build the exact SDK options used by the periodic Claude capability probe. */
 export function buildClaudeCapabilitiesProbeQueryOptions(input: {
   readonly executablePath: string;
   readonly abortController: AbortController;
   readonly environment: NodeJS.ProcessEnv;
+  readonly launch?:
+    | { machineWide: boolean; settings: Readonly<Record<string, unknown>> | undefined }
+    | undefined;
 }): ClaudeQueryOptions {
+  const plugins = Option.getOrUndefined(decodeProbePlugins(input.launch?.settings?.enabledPlugins));
+  // Relative settings belong to a project. Only explicitly machine-wide
+  // credentials may participate in the per-instance account probe.
+  const source = input.launch?.machineWide
+    ? Option.getOrUndefined(decodeProbeEnv(input.launch.settings?.env))
+    : undefined;
+  const env: Record<string, string> = {};
+  for (const key of probeAuthKeys) {
+    const value = source?.[key];
+    if (typeof value === "string") env[key] = value;
+  }
   return {
     persistSession: false,
     pathToClaudeCodeExecutable: input.executablePath,
@@ -583,7 +608,11 @@ export function buildClaudeCapabilitiesProbeQueryOptions(input: {
     // The probe keeps filesystem setting sources for slash-command discovery,
     // but must not run the user's hooks: it fires every few minutes, so
     // SessionStart hooks would run on every health check.
-    settings: { disableAllHooks: true },
+    settings: {
+      disableAllHooks: true,
+      ...(plugins ? { enabledPlugins: plugins } : {}),
+      ...(Object.keys(env).length ? { env } : {}),
+    },
     allowedTools: [],
     // User settings remain visible for global slash-command discovery, but
     // their MCP definitions must not participate in this health check.
@@ -700,6 +729,7 @@ function waitForAbortSignal(signal: AbortSignal): Promise<void> {
 const probeClaudeCapabilities = (
   claudeSettings: ClaudeSettings,
   environment?: NodeJS.ProcessEnv,
+  cwd?: string,
 ) => {
   const abort = new AbortController();
   return Effect.gen(function* () {
@@ -708,6 +738,12 @@ const probeClaudeCapabilities = (
       claudeSettings.binaryPath,
       claudeEnvironment,
     );
+    const launch = yield* readClaudeLaunchArgs({
+      launchArgs: claudeSettings.launchArgs,
+      cwd,
+      path: yield* Path.Path,
+      fileSystem: yield* FileSystem.FileSystem,
+    }).pipe(Effect.orElseSucceed(() => undefined));
     return yield* Effect.tryPromise(async () => {
       const q = claudeQuery({
         // Never yield — we only need initialization data, not a conversation.
@@ -717,6 +753,7 @@ const probeClaudeCapabilities = (
           await waitForAbortSignal(abort.signal);
         })(),
         options: buildClaudeCapabilitiesProbeQueryOptions({
+          launch,
           executablePath,
           abortController: abort,
           environment: claudeEnvironment,

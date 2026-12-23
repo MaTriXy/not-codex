@@ -24,3 +24,29 @@ it("isolates Claude capability probes from user MCP servers", () => {
   assert.equal(options.env?.HOME, "/home/user");
   assert.equal(options.env?.ENABLE_CLAUDEAI_MCP_SERVERS, "false");
 });
+
+it("limits launch settings in the probe and keeps project auth out of account checks", () => {
+  const settings = {
+    env: { PATH: "ignore", ANTHROPIC_API_KEY: "sample" },
+    hooks: { SessionStart: [] },
+    disableAllHooks: false,
+    enabledPlugins: { "tools@shop": true },
+  };
+  const probe = (machineWide: boolean, enabledPlugins: unknown) =>
+    buildClaudeCapabilitiesProbeQueryOptions({
+      executablePath: "claude",
+      abortController: new AbortController(),
+      environment: {},
+      launch: { machineWide, settings: { ...settings, enabledPlugins } },
+    }).settings;
+  assert.deepEqual(probe(false, settings.enabledPlugins), {
+    disableAllHooks: true,
+    enabledPlugins: settings.enabledPlugins,
+  });
+  assert.deepEqual(probe(true, settings.enabledPlugins), {
+    disableAllHooks: true,
+    enabledPlugins: settings.enabledPlugins,
+    env: { ANTHROPIC_API_KEY: "sample" },
+  });
+  assert.deepEqual(probe(false, { "tools@shop": "invalid" }), { disableAllHooks: true });
+});

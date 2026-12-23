@@ -412,6 +412,42 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
     }),
   );
 
+  it.effect("resolves inline and project-relative --settings below managed plugin policy", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "notcodex-launch-" });
+      const cwd = path.join(root, "project");
+      const plugin = path.join(root, "skills", "tools");
+      yield* writeSkill(path.join(plugin, "skills"), "review", "# Skill");
+      yield* fs.makeDirectory(path.join(plugin, ".claude-plugin"));
+      yield* fs.writeFileString(
+        path.join(plugin, ".claude-plugin", "plugin.json"),
+        encodeJson({ name: "tools", defaultEnabled: false }),
+      );
+      yield* fs.makeDirectory(cwd);
+      const enable = encodeJson({ enabledPlugins: { "tools@skills-dir": true } });
+      yield* fs.writeFileString(path.join(cwd, "launch settings.json"), enable);
+      const names = Effect.fn(function* (launchArgs: string) {
+        const skills = yield* discoverClaudeSkills({ homePath: root, launchArgs }, cwd, {
+          ProgramFiles: root,
+        }).pipe(Effect.provideService(HostProcessPlatform, "win32"));
+        return skills.map((s) => s.name);
+      });
+      assert.deepEqual(yield* names("--settings 'launch settings.json'"), ["tools:review"]);
+      assert.deepEqual(yield* names("--settings='" + enable + "'"), ["tools:review"]);
+      assert.deepEqual(yield* names("--settings " + enable), ["tools:review"]);
+      assert.deepEqual(yield* names("--settings '{invalid'"), []);
+      assert.deepEqual(yield* names("--settings missing.json"), []);
+      yield* fs.makeDirectory(path.join(root, "ClaudeCode"));
+      yield* fs.writeFileString(
+        path.join(root, "ClaudeCode", "managed-settings.json"),
+        encodeJson({ enabledPlugins: { "tools@skills-dir": false } }),
+      );
+      assert.deepEqual(yield* names("--settings '" + enable + "'"), []);
+    }),
+  );
+
   it.effect("keeps project overrides and rejects plugin manifests that escape their install", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

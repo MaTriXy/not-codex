@@ -94,7 +94,7 @@ const resolveClaudeConfigDirPath = Effect.fn("resolveClaudeConfigDirPath")(funct
  * Claude Code's resolution.
  */
 export const discoverClaudeSkills = Effect.fn("discoverClaudeSkills")(function* (
-  config: Pick<ClaudeSettings, "homePath">,
+  config: Pick<ClaudeSettings, "homePath"> & Partial<Pick<ClaudeSettings, "launchArgs">>,
   cwd?: string,
   environment?: NodeJS.ProcessEnv,
 ): Effect.fn.Return<ReadonlyArray<ServerProviderSkill>, never, FileSystem.FileSystem | Path.Path> {
@@ -114,6 +114,7 @@ export const discoverClaudeSkills = Effect.fn("discoverClaudeSkills")(function* 
       hostEnvironment,
       yield* HostProcessPlatform,
       personalEntries,
+      config.launchArgs ?? "",
     )),
     { directory: personalDirectory, scope: "user" },
     ...(cwd
