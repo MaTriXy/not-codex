@@ -4,6 +4,7 @@ import {
   EventId,
   RunId,
   type OrchestrationCommand,
+  type OrchestrationV2PromoteQueuedMessage,
   type OrchestrationThread,
   type OrchestrationThreadActivity,
   type OrchestrationEvent,
@@ -100,8 +101,8 @@ export const makeActiveSteering = Effect.fn("ActiveSteering.make")(function* (
     return row ? yield* runs.getById(id) : undefined;
   });
 
-  const ready = (threadId: ThreadId) => sql<{ runId: RunId; targetRunId: RunId }>`
-    SELECT w.run_id AS "runId",r.run_id AS "targetRunId"
+  const ready = (threadId: ThreadId) => sql<{ queuedRunId: RunId; targetRunId: RunId }>`
+    SELECT w.run_id AS "queuedRunId",r.run_id AS "targetRunId"
     FROM orchestration_v2_effect_outbox e
     JOIN orchestration_v2_projection_runs w ON w.run_id=e.effect_id AND w.status='queued'
     JOIN orchestration_v2_projection_runs r ON r.run_id=json_extract(w.payload_json,'$.steerWhenReadyRunId') AND r.thread_id=w.thread_id
@@ -113,12 +114,10 @@ export const makeActiveSteering = Effect.fn("ActiveSteering.make")(function* (
 
   // Read the current projection so edits and restarts cannot resurrect the
   // original prompt. Recheck eligibility inside the command transaction.
-  const promotion = Effect.fn("ActiveSteering.promotion")(function* (command: {
-    threadId: ThreadId;
-    runId: RunId;
-    targetRunId: RunId;
-  }) {
-    const { threadId, runId, targetRunId } = command;
+  const promotion = Effect.fn("ActiveSteering.promotion")(function* (
+    command: OrchestrationV2PromoteQueuedMessage,
+  ) {
+    const { threadId, queuedRunId: runId } = command;
     const [row] = yield* sql<{
       messageId: MessageId;
       turnId: TurnId;
@@ -136,11 +135,17 @@ export const makeActiveSteering = Effect.fn("ActiveSteering.make")(function* (
       WHERE w.thread_id=${threadId} AND w.run_id=${runId} AND w.status='queued' AND m.role='user' AND m.turn_id IS NULL
         AND s.active_turn_id IS NOT NULL AND e.status='pending' AND e.effect_type='provider-turn.wait'
         AND COALESCE(t.worktree_path,p.workspace_root)=json_extract(e.payload_json,'$.workspace')
-        AND json_extract(w.payload_json,'$.steerWhenReadyRunId')=${targetRunId}
+        AND (${command.unattended ? 1 : 0}=0 OR json_extract(w.payload_json,'$.steerWhenReadyRunId')=${"targetRunId" in command ? command.targetRunId : null})
         AND COALESCE(json_extract(w.payload_json,'$.queueHeld'),0)=0`;
     if (!row || (yield* runs.threadControl(threadId))?.hasMaintenanceTurn) return;
     const active = yield* target(threadId, row.turnId);
-    if (!active || active.id !== targetRunId) return;
+    if (
+      !active ||
+      ("targetRunId" in command
+        ? active.id !== command.targetRunId
+        : row.turnId !== command.targetTurnId)
+    )
+      return;
     const waiting = yield* runs.getById(runId);
     if (!waiting || !modelSelectionsEqual(waiting.modelSelection, active.modelSelection)) return;
     const attachments = yield* decodeAttachments(row.attachments ?? "[]").pipe(
@@ -154,7 +159,9 @@ export const makeActiveSteering = Effect.fn("ActiveSteering.make")(function* (
       role: "user" as const,
       streaming: false,
       updatedAt: row.createdAt,
-      steerTargetRunId: targetRunId,
+      steerTargetRunId: active.id,
+      promotedRunId: runId,
+      ...(command.unattended ? { unattendedPromotion: true } : {}),
     };
   });
   const record = (event: Message, command?: OrchestrationCommand) => sql`
@@ -163,7 +170,7 @@ export const makeActiveSteering = Effect.fn("ActiveSteering.make")(function* (
     VALUES (${event.eventId},${event.sequence},${event.commandId ?? event.eventId},${event.payload.threadId},
       'provider-turn.steer',json_object('runId',${event.payload.steerTargetRunId ?? null},'turnId',${event.payload.turnId},'messageId',${event.payload.messageId},
       'creationSource',${command?.type === "message.dispatch" ? command.creationSource : null},
-      'promotedRunId',${command?.type === "queued-message.promote-to-steer" ? command.runId : null}),
+      'promotedRunId',${event.payload.promotedRunId ?? null}),
       'pending',${event.occurredAt},${event.occurredAt},${event.occurredAt})`;
   // A successful turn/steer reply may arrive just before the terminal
   // notification reaches the sink, while the reactor is still finishing its

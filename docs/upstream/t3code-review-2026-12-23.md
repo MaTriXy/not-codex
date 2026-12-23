@@ -1052,6 +1052,21 @@ until the user resumes the queue. Web and mobile still capture an existing
 turn ID for their normal follow-ups. Both remove a promoted message from
 their waiting list as soon as its turn binding arrives.
 
+## Sending a queued message into the current turn
+
+Continue the V2 queue integration in `de34391427` against `682f069469`.
+Web and mobile can promote a waiting message to a Codex follow-up using
+`queued-message.promote-to-steer` when the server advertises
+`promoteQueuedMessage`. Clients send the waiting run ID and the active turn
+or run ID. The server reads the current text and attachments and checks the
+model, workspace, pending requests and live attempt before it retires the
+waiting run. A retry has to match the original queue entry and target.
+
+Automatic promotion still requires a follow-up parked for that specific
+starting run. A manual promotion reuses the same delivery and unread-message
+recovery path. An incompatible model, held queue or stale target leaves the
+message waiting. This command does not switch providers or stop a turn.
+
 ## Recovery of unread Codex follow-ups
 
 Continue `de34391427` against `b909bbbd0a`. Codex servers advertising version

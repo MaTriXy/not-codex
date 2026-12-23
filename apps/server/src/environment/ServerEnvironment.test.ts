@@ -103,6 +103,7 @@ it.layer(NodeServices.layer)("ServerEnvironmentLive", (it) => {
       expect(second.capabilities.deferredWorktreeLaunch).toBe(true);
       expect(second.capabilities.preparedRunRetry).toBe(true);
       expect(second.capabilities.queueHold).toBe(true);
+      expect(second.capabilities.promoteQueuedMessage).toBe(true);
       expect(second.capabilities.queuedRunReorder).toBe(true);
       expect(second.capabilities.queuedRunCancel).toBe(true);
       expect(second.capabilities.codexActiveSteering).toBe(true);

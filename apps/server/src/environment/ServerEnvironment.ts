@@ -169,6 +169,7 @@ export const make = Effect.gen(function* () {
       deferredWorktreeLaunch: true,
       preparedRunRetry: true,
       queueHold: true,
+      promoteQueuedMessage: true,
       queuedRunReorder: true,
       queuedRunCancel: true,
       threadSnooze: true,

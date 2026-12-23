@@ -1152,6 +1152,20 @@ it("accepts immediate V2 sends and rejects unsupported intents or impersonation"
     decode({ ...command, dispatchMode: { type: "queue_after_active" } }).type,
     "message.dispatch",
   );
+  const promote = {
+    type: "queued-message.promote-to-steer",
+    threadId: "thread",
+    commandId: "send",
+    queuedRunId: "queued",
+  };
+  for (const target of [{ targetRunId: "run" }, { targetTurnId: "turn" }])
+    assert.equal(decode({ ...promote, ...target }).type, promote.type);
+  for (const target of [
+    {},
+    { targetRunId: "run", targetTurnId: "turn" },
+    { targetRunId: "run", message: { text: "forged" } },
+  ])
+    assert.throws(() => decode({ ...promote, ...target }));
   assert.throws(() =>
     decode({
       type: "queued-message.promote-to-steer",

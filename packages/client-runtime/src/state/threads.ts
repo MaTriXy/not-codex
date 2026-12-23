@@ -1,3 +1,4 @@
+import { canSteerCodexMessage } from "@notcodex/shared/composerInlineTokens";
 import type { ControlQueueInput } from "../operations/commands.ts";
 import {
   ORCHESTRATION_WS_METHODS,
@@ -571,7 +572,7 @@ export * from "./threadReducer.ts";
 export * from "./threadShell.ts";
 export * from "./threadState.ts";
 export type WaitingQueueControls =
-  | { kind: "hold"; hold: () => void }
+  | { kind: "hold"; hold: () => void; steer?: (queuedRunId: RunId) => void }
   | { kind: "resume"; resume: () => void; start: (runId: RunId) => void };
 
 /** A failed preparation can exist on its own, before any later message is queued. */
@@ -583,13 +584,24 @@ export function threadDeliveryControls(
       >
     | null
     | undefined,
-  capabilities: { readonly queueHold?: boolean; readonly preparedRunRetry?: boolean } | undefined,
+  capabilities:
+    | {
+        readonly queueHold?: boolean;
+        readonly promoteQueuedMessage?: boolean;
+        readonly preparedRunRetry?: boolean;
+      }
+    | undefined,
   dispatch: (input: ControlQueueInput) => void,
 ) {
   const runId = thread?.failedPreparationRunId;
   const session = thread?.session;
   return {
-    waitingControls: waitingQueueControls(thread, capabilities?.queueHold === true, dispatch),
+    waitingControls: waitingQueueControls(
+      thread,
+      capabilities?.queueHold === true,
+      dispatch,
+      capabilities?.promoteQueuedMessage === true && !thread?.archivedAt,
+    ),
     retryPreparation:
       capabilities?.preparedRunRetry &&
       thread &&
@@ -608,6 +620,7 @@ export function waitingQueueControls(
   thread: Pick<OrchestrationThread, "id" | "session" | "waitingRuns"> | null | undefined,
   enabled: boolean,
   dispatch: (input: ControlQueueInput) => void,
+  canPromote = false,
 ): WaitingQueueControls | undefined {
   if (!enabled || !thread?.waitingRuns?.length) return;
   const threadId = thread.id;
@@ -624,6 +637,17 @@ export function waitingQueueControls(
   if (!turnId || session?.status !== "running") return;
   return {
     kind: "hold",
+    ...(canPromote && session.providerName === "codex"
+      ? {
+          steer: (queuedRunId: RunId) =>
+            dispatch({
+              type: "queued-message.promote-to-steer",
+              threadId,
+              queuedRunId,
+              targetTurnId: turnId,
+            }),
+        }
+      : {}),
     hold: () => dispatch({ type: "thread.turn.interrupt", threadId, turnId, holdQueue: true }),
   };
 }
@@ -641,6 +665,7 @@ export function waitingRunContent(
     {
       text: string;
       label: string;
+      steerable: boolean;
       attachments: NonNullable<OrchestrationThread["messages"][number]["attachments"]>;
     }
   >();
@@ -650,6 +675,7 @@ export function waitingRunContent(
       result.set(message.id, {
         text: message.text,
         attachments: message.attachments ?? [],
+        steerable: canSteerCodexMessage(message.text, !!message.attachments?.length),
         label: message.text.trim() || message.attachments?.[0]?.name || "Message",
       });
     }

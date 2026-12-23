@@ -67,6 +67,10 @@ export type EditQueuedRunInput = CommandInput<"queued-run.edit">;
 export type ControlQueueInput =
   | ({ type: "prepared-run.retry" } & CommandInput<"prepared-run.retry">)
   | ({ type: "queue.resume" } & CommandInput<"queue.resume">)
+  | ({
+      type: "queued-message.promote-to-steer";
+      targetTurnId: TurnId;
+    } & CommandInput<"queued-message.promote-to-steer">)
   | ({ type: "queued-run.start" } & CommandInput<"queued-run.start">)
   | ({
       type: "thread.turn.interrupt";

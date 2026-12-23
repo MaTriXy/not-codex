@@ -407,11 +407,18 @@ describe("environment commands", () => {
         type: "prepared-run.retry",
         commandId: CommandId.make("retry"),
       } as const;
-      for (const command of [resume, start, retry])
+      const promote = {
+        ...resume,
+        type: "queued-message.promote-to-steer",
+        commandId: CommandId.make("promote"),
+        queuedRunId: start.runId,
+        targetTurnId: TurnId.make("active"),
+      } as const;
+      for (const command of [resume, start, retry, promote])
         yield* controlQueue(command).pipe(
           Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
         );
-      expect(dispatched).toEqual([resume, start, retry]);
+      expect(dispatched).toEqual([resume, start, retry, promote]);
     }).pipe(Effect.provide(TEST_CRYPTO_LAYER)),
   );
 

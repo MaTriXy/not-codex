@@ -180,6 +180,21 @@ export function WaitingRuns({
               <span className="min-w-0 flex-1 truncate">
                 {content.get(messageId)?.label ?? "Message"}
               </span>
+              {controls?.kind === "hold" &&
+                controls.steer &&
+                !queueHeld &&
+                content.get(messageId)?.steerable && (
+                  <button
+                    type="button"
+                    aria-label={`Steer with queued message ${index + 1}`}
+                    title="Send to the current turn without interrupting it"
+                    disabled={disabled || editing}
+                    className="shrink-0 rounded-md px-1 py-1 text-primary hover:bg-accent disabled:opacity-40"
+                    onClick={() => controls.steer?.(runId)}
+                  >
+                    Steer
+                  </button>
+                )}
               {controls?.kind === "resume" && (
                 <button
                   type="button"
