@@ -34,7 +34,7 @@ export const makeContextHandoffs = Effect.gen(function* () {
     source: ProviderInstanceId,
   ) {
     const busy = yield* sql`SELECT 1 FROM orchestration_v2_projection_runs
-      WHERE thread_id=${threadId} AND status IN ('queued','starting','running')
+      WHERE thread_id=${threadId} AND status IN ('queued','preparing','starting','running')
       UNION ALL SELECT 1 FROM orchestration_v2_effect_outbox WHERE thread_id=${threadId}
         AND status IN ('pending','running') LIMIT 1`;
     if (busy.length) return false;

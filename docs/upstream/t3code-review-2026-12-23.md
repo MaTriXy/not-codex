@@ -855,6 +855,28 @@ The review covers 930 consecutive commits since the import. At `c8f9d13bc7`,
 20,038 remain unclassified. Keep the integration baseline in place while
 earlier deferrals remain open.
 
+## Retrying preparation for an existing worktree
+
+Continue `de34391427` with a server-owned `prepared-run.fail` and a capability-gated
+`prepared-run.retry`. When recreating an existing worktree fails before provider
+delivery, persist a failure with the original request pointer. The retry command
+carries the run and thread IDs. Recover the server's request, preserve its model
+and message, and commit a new event sequence against the same run. Recovery
+after a restart follows the normal claim path.
+
+A retry requires an unclaimed request with no provider attempt and a matching
+project root, branch and path. The same workspace checks apply on activation
+and at claim. A new send, stop, provider switch, archive or workspace change
+invalidates the original retry. When the user resumes the waiting queue
+instead, the failed message stays in history. New worktree creation at
+bootstrap, setup scripts and deferred launches are separate work.
+
+Reviewed the public snapshot through `67f3aacf66bce021d910e255bc6549774177a235`
+for two additional changes. Local Codex follow-ups already use `turn/start`.
+The new integration assertion covers skill text and the active interrupt target.
+Keep the Nitro renderer patch with its mobile client. The current client uses
+the Expo feed. The contiguous review boundary is unchanged.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `4669eab8e0`. The

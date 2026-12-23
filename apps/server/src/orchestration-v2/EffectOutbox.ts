@@ -1,4 +1,5 @@
 import { makeContextHandoffs } from "./ContextHandoff.ts";
+import { makePreparedRuns } from "./PreparedRun.ts";
 import { makeRunProjection } from "./RunProjection.ts";
 import type {
   ContextHandoffId,
@@ -39,6 +40,7 @@ export class TurnWorkspaceChanged extends Schema.TaggedErrorClass<TurnWorkspaceC
 export const makeEffectOutbox = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const runs = yield* makeRunProjection;
+  const preparations = yield* makePreparedRuns;
   const handoffs = yield* makeContextHandoffs;
   const { nextWaiting, reorderWaiting, setQueueHeld } = yield* makeQueuedRunOrder;
   // Resolve from the projections inside the same transaction as the event or
@@ -52,15 +54,26 @@ export const makeEffectOutbox = Effect.gen(function* () {
     event: TurnStart,
     openedWorkspace?: string,
   ) {
-    const [row] = yield* sql<{ requested: string | null; current: string | null; legacy: number }>`
+    const [row] = yield* sql<{
+      requested: string | null;
+      current: string | null;
+      legacy: number;
+      preparationMatches: number;
+    }>`
       SELECT json_extract(payload_json,'$.workspace') AS requested, ${currentWorkspace(event)} AS current,
-        json_type(payload_json,'$.workspace') IS NULL AS legacy
-      FROM orchestration_v2_effect_outbox WHERE effect_id=${runIdForTurn(event)} AND status='pending'`;
+        json_type(payload_json,'$.workspace') IS NULL AS legacy,
+        CASE WHEN json_type(payload_json,'$.branch') IS NULL THEN 1 ELSE EXISTS(
+          SELECT 1 FROM projection_threads t JOIN projection_projects p ON p.project_id=t.project_id
+          WHERE t.thread_id=e.thread_id AND t.branch=json_extract(e.payload_json,'$.branch')
+          AND p.workspace_root=json_extract(e.payload_json,'$.projectRoot')
+        ) END AS preparationMatches
+      FROM orchestration_v2_effect_outbox e WHERE effect_id=${runIdForTurn(event)} AND event_sequence=${event.sequence} AND status='pending'`;
     if (!row) return false;
     // Older queued effects contain only an event pointer. Refuse to recover
     // after a workspace edit when their original destination is unknown.
     if (
       !row.current ||
+      !row.preparationMatches ||
       (openedWorkspace !== undefined && openedWorkspace !== row.current) ||
       (!row.legacy && row.requested !== row.current)
     )
@@ -103,6 +116,7 @@ export const makeEffectOutbox = Effect.gen(function* () {
     ) {
       yield* handoffs.invalidate(event.payload.threadId);
     }
+    yield* preparations.invalidate(event);
     switch (event.type) {
       case "thread.turn-start-requested":
         if (event.payload.releasedRunId !== undefined) {
@@ -216,7 +230,7 @@ export const makeEffectOutbox = Effect.gen(function* () {
         const [row] = yield* sql<{ updated_at: string }>`
         UPDATE orchestration_v2_effect_outbox
         SET status=${status},updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'), completed_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
-        WHERE effect_id=${runIdForTurn(event)} AND status=${expected} RETURNING updated_at`;
+        WHERE effect_id=${runIdForTurn(event)} AND event_sequence=${event.sequence} AND status=${expected} RETURNING updated_at`;
         if (!row) return;
         // A send can fail before the session error event is published. Block
         // delivery in the same transaction that frees the active run slot.
@@ -227,6 +241,7 @@ export const makeEffectOutbox = Effect.gen(function* () {
       }),
     );
   return {
+    preparations,
     handoffs,
     record,
     nextWaiting,

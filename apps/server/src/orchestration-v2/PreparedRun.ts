@@ -1,0 +1,99 @@
+import type {
+  OrchestrationCommand,
+  OrchestrationEvent,
+  RunId,
+  ThreadId,
+} from "@notcodex/contracts";
+import { invalidatesPreparedRun } from "@notcodex/shared/waitingRuns";
+import * as Effect from "effect/Effect";
+import * as SqlClient from "effect/unstable/sql/SqlClient";
+
+import { OrchestrationCommandInvariantError } from "../orchestration/Errors.ts";
+import type { TurnStart } from "./QueuedRunOrder.ts";
+
+type PreparationFailure = Extract<OrchestrationCommand, { type: "prepared-run.fail" }>;
+type Retry = Extract<OrchestrationCommand, { type: "prepared-run.retry" }>;
+
+// A failed preparation has no provider attempt. Keep the original event
+// pointer and workspace in the outbox until retry or invalidation.
+export const makePreparedRuns = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const fail = Effect.fn("PreparedRun.fail")(function* (command: PreparationFailure) {
+    const { threadId, runId, branch, worktreePath, createdAt } = command;
+    const rows = yield* sql`UPDATE orchestration_v2_effect_outbox SET
+      effect_type='provider-turn.prepare-failed',status='failed',updated_at=${createdAt},completed_at=${createdAt},
+      payload_json=json_set(payload_json,'$.branch',${branch},'$.projectRoot',(
+        SELECT p.workspace_root FROM projection_threads t JOIN projection_projects p ON p.project_id=t.project_id WHERE t.thread_id=${threadId}))
+      WHERE effect_id=${runId} AND thread_id=${threadId} AND status='pending'
+        AND effect_type='provider-turn.start' AND event_sequence=${command.requestSequence}
+        AND attempt_count=0 AND json_extract(payload_json,'$.workspace')=${worktreePath}
+        AND EXISTS (SELECT 1 FROM projection_threads WHERE thread_id=${threadId}
+          AND worktree_path=${worktreePath} AND branch=${branch} AND archived_at IS NULL AND deleted_at IS NULL)
+        AND NOT EXISTS (SELECT 1 FROM orchestration_v2_effect_outbox WHERE thread_id=${threadId}
+          AND event_sequence>${command.requestSequence} AND effect_type='provider-turn.start')
+      RETURNING effect_id`;
+    if (!rows.length)
+      return yield* new OrchestrationCommandInvariantError({
+        commandType: command.type,
+        detail: "The workspace preparation is no longer pending.",
+      });
+    yield* sql`UPDATE orchestration_v2_projection_runs SET status='failed',completed_at=${createdAt},
+      payload_json=json_set(payload_json,'$.status','failed','$.completedAt',${createdAt},
+        '$.workspacePreparation',json_object('type','existing_worktree','branch',${branch},'worktreePath',${worktreePath}))
+      WHERE run_id=${runId} AND thread_id=${threadId} AND status IN ('queued','preparing')`;
+  });
+
+  const originalSequence = Effect.fn("PreparedRun.originalSequence")(function* (command: Retry) {
+    const [row] = yield* sql<{ sequence: number }>`SELECT event_sequence AS sequence
+      FROM orchestration_v2_effect_outbox WHERE effect_id=${command.runId} AND thread_id=${command.threadId}
+      AND effect_type='provider-turn.prepare-failed' AND status='failed' AND attempt_count=0`;
+    return row?.sequence;
+  });
+
+  const retry = Effect.fn("PreparedRun.retry")(function* (command: Retry, event: TurnStart) {
+    const { runId, threadId } = command;
+    const rows = yield* sql`UPDATE orchestration_v2_effect_outbox AS e SET
+      effect_type='provider-turn.start',status='pending',event_sequence=${event.sequence},
+      updated_at=${event.occurredAt},completed_at=NULL,payload_json=json_set(payload_json,'$.eventSequence',${event.sequence})
+      WHERE effect_id=${runId} AND e.thread_id=${threadId} AND e.status='failed'
+        AND effect_type='provider-turn.prepare-failed' AND attempt_count=0
+        AND EXISTS (SELECT 1 FROM projection_threads t JOIN projection_projects p ON t.project_id=p.project_id
+          JOIN projection_thread_messages m ON m.thread_id=t.thread_id
+          WHERE t.thread_id=e.thread_id AND t.deleted_at IS NULL AND t.archived_at IS NULL AND p.deleted_at IS NULL
+            AND m.message_id=${event.payload.messageId} AND m.role='user' AND m.turn_id IS NULL
+            AND t.worktree_path=json_extract(e.payload_json,'$.workspace')
+            AND t.branch=json_extract(e.payload_json,'$.branch') AND p.workspace_root=json_extract(e.payload_json,'$.projectRoot'))
+        AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_run_attempts WHERE run_id=${runId})
+        AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs WHERE thread_id=${threadId}
+          AND status IN ('preparing','starting','running'))
+        AND NOT EXISTS (SELECT 1 FROM orchestration_v2_effect_outbox WHERE thread_id=${threadId}
+          AND status='pending' AND effect_type='provider-turn.start')
+        AND NOT EXISTS (SELECT 1 FROM projection_thread_sessions WHERE thread_id=${threadId} AND status IN ('starting','running'))
+      RETURNING effect_id`;
+    if (!rows.length)
+      return yield* new OrchestrationCommandInvariantError({
+        commandType: command.type,
+        detail: "The workspace preparation is stale or another run is active.",
+      });
+    yield* sql`UPDATE orchestration_v2_projection_runs SET status='preparing',completed_at=NULL,
+      payload_json=json_set(payload_json,'$.status','preparing','$.completedAt',NULL)
+      WHERE run_id=${runId} AND thread_id=${threadId} AND status='failed'`;
+  });
+
+  const invalidate = (event: OrchestrationEvent) =>
+    invalidatesPreparedRun(event) && "threadId" in event.payload
+      ? sql`UPDATE orchestration_v2_effect_outbox SET effect_type='provider-turn.start'
+          WHERE thread_id=${event.payload.threadId} AND status='failed' AND effect_type='provider-turn.prepare-failed'`.pipe(
+          Effect.asVoid,
+        )
+      : Effect.void;
+
+  return { fail, originalSequence, retry, invalidate };
+});
+
+export const failedPreparations = (sql: SqlClient.SqlClient, threadId: ThreadId | null) =>
+  sql<{ threadId: ThreadId; runId: RunId }>`SELECT thread_id AS "threadId",effect_id AS "runId"
+    FROM orchestration_v2_effect_outbox WHERE status='failed' AND effect_type='provider-turn.prepare-failed'
+    ${threadId === null ? sql`` : sql`AND thread_id=${threadId}`}`.pipe(
+    Effect.map((rows) => new Map(rows.map((row) => [row.threadId, row.runId]))),
+  );

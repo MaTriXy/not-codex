@@ -9,6 +9,8 @@ import type {
   ThreadId,
 } from "@notcodex/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 
 import { OrchestrationCommandInvariantError } from "../orchestration/Errors.ts";
@@ -18,6 +20,7 @@ import { toPersistenceSqlError } from "../persistence/Errors.ts";
 import { OrchestrationEventStore } from "../persistence/Services/OrchestrationEventStore.ts";
 import { OrchestrationCommandReceiptRepository } from "../persistence/Services/OrchestrationCommandReceipts.ts";
 import { makeEffectOutbox } from "./EffectOutbox.ts";
+import { runIdForTurn } from "./QueuedRunOrder.ts";
 
 // Keep the existing wire events and read model until every client can consume V2.
 // The database commit is the boundary for provider work and post-commit cleanup.
@@ -193,20 +196,26 @@ export const makeEventSink = Effect.gen(function* () {
                 detail: "Both positions must refer to distinct waiting runs on this thread.",
               });
             }
-            if (command.type === "thread.queued-turn.release") {
-              const waiting = yield* outbox.nextWaiting(command.threadId);
-              if (waiting?.runId !== command.runId)
-                return yield* new OrchestrationCommandInvariantError({
-                  commandType: command.type,
-                  detail: "The queued run is no longer eligible for delivery.",
-                });
+            if (command.type === "prepared-run.fail") yield* outbox.preparations.fail(command);
+            if (
+              command.type === "prepared-run.retry" ||
+              command.type === "thread.queued-turn.release"
+            ) {
+              if (command.type === "thread.queued-turn.release") {
+                const waiting = yield* outbox.nextWaiting(command.threadId);
+                if (waiting?.runId !== command.runId)
+                  return yield* new OrchestrationCommandInvariantError({
+                    commandType: command.type,
+                    detail: "The queued run is no longer eligible for delivery.",
+                  });
+              }
               // A concurrent edit can commit after the reactor reads the
               // original start event. Resolve the selection at release time.
               const run = yield* outbox.runs.getById(command.runId);
               if (
                 !run ||
                 run.threadId !== command.threadId ||
-                run.status !== "queued" ||
+                run.status !== (command.type === "prepared-run.retry" ? "failed" : "queued") ||
                 nextEvent.type !== "thread.turn-start-requested" ||
                 !("releasedRunId" in nextEvent.payload) ||
                 nextEvent.payload.releasedRunId !== command.runId ||
@@ -275,7 +284,7 @@ export const makeEventSink = Effect.gen(function* () {
             // include it in the event so clients need no error-text heuristics.
             if (
               nextEvent.type === "thread.session-set" &&
-              command.type === "thread.session.set" &&
+              (command.type === "thread.session.set" || command.type === "prepared-run.fail") &&
               command.session.status === "error" &&
               (yield* outbox.setQueueHeld(command.threadId, true))
             ) {
@@ -313,6 +322,13 @@ export const makeEventSink = Effect.gen(function* () {
                 thread.modelSelection,
                 pending ? undefined : thread.session?.providerInstanceId,
               );
+            }
+            if (
+              command.type === "prepared-run.retry" &&
+              savedEvent.type === "thread.turn-start-requested"
+            ) {
+              yield* outbox.preparations.retry(command, savedEvent);
+              yield* outbox.setQueueHeld(command.threadId, false);
             }
             yield* outbox.record(savedEvent);
             yield* outbox.runs.project(savedEvent);
@@ -354,6 +370,23 @@ export const makeEventSink = Effect.gen(function* () {
   });
   return {
     writeWithEffects,
+    preparationRequest: Effect.fn("EventSink.preparationRequest")(function* (
+      command: Extract<OrchestrationCommand, { type: "prepared-run.retry" }>,
+    ) {
+      const sequence = yield* outbox.preparations
+        .originalSequence(command)
+        .pipe(Effect.mapError(toPersistenceSqlError("EventSink.preparationRequest")));
+      if (sequence === undefined) return;
+      const source = yield* Stream.runHead(eventStore.readFromSequence(sequence - 1, 1));
+      if (
+        Option.isSome(source) &&
+        source.value.type === "thread.turn-start-requested" &&
+        source.value.sequence === sequence &&
+        source.value.payload.threadId === command.threadId &&
+        runIdForTurn(source.value) === command.runId
+      )
+        return source.value.payload;
+    }),
     waitingMessage: (command: OrchestrationV2QueuedRunEdit) =>
       waitingMessage(command).pipe(
         Effect.mapError(toPersistenceSqlError("EventSink.waitingMessage")),

@@ -1,4 +1,38 @@
-import type { ChatAttachment, UploadChatAttachment, RunId } from "@notcodex/contracts";
+import type {
+  OrchestrationEvent,
+  ChatAttachment,
+  UploadChatAttachment,
+  RunId,
+} from "@notcodex/contracts";
+
+/** A retry belongs to one failed setup, never to a later send or workspace. */
+export function invalidatesPreparedRun(event: OrchestrationEvent): boolean {
+  switch (event.type) {
+    case "thread.turn-start-requested":
+      return !event.payload.queueAfterActive;
+    case "thread.meta-updated":
+      return (
+        event.payload.branch !== undefined ||
+        event.payload.worktreePath !== undefined ||
+        event.payload.providerSwitch === true ||
+        event.payload.queueRelease !== undefined
+      );
+    case "thread.session-set":
+      return (
+        event.payload.session.status === "running" || event.payload.session.status === "starting"
+      );
+    case "thread.created":
+    case "thread.archived":
+    case "thread.deleted":
+    case "thread.reverted":
+    case "thread.session-stop-requested":
+      return true;
+    case "thread.turn-interrupt-requested":
+      return event.payload.turnId === undefined && event.payload.queuedMessageId === undefined;
+    default:
+      return false;
+  }
+}
 
 /** Use stable run IDs across reconnects. A null destination means the end. */
 export function moveWaitingRun<T extends { readonly runId: RunId }>(

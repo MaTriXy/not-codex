@@ -221,7 +221,7 @@ import {
 import { terminalEnvironment } from "../state/terminal";
 import { threadEnvironment, useEnvironmentThread } from "../state/threads";
 import {
-  waitingQueueControls,
+  threadDeliveryControls,
   type WaitingRunEdit,
   requestOlderThreadTurns,
   threadHasOlderTurns,
@@ -6393,9 +6393,9 @@ function ChatViewContent(props: ChatViewProps) {
                             ? (edit) => updateWaitingRun({ type: "edit", ...edit })
                             : undefined
                         }
-                        waitingControls={waitingQueueControls(
+                        {...threadDeliveryControls(
                           serverThread,
-                          attachmentEnvironmentConfig?.environment.capabilities.queueHold === true,
+                          attachmentEnvironmentConfig?.environment.capabilities,
                           async (input) => {
                             const result = await controlQueue({ environmentId, input });
                             if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {

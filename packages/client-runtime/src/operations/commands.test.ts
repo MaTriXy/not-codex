@@ -216,7 +216,7 @@ describe("environment commands", () => {
       }).pipe(Effect.provide(TEST_CRYPTO_LAYER)),
     );
   }
-  it.effect("routes a queue release with and without a selected message", () =>
+  it.effect("routes a workspace retry and queue releases with and without a selected message", () =>
     Effect.gen(function* () {
       const dispatched: ClientOrchestrationCommand[] = [];
       const supervisor = yield* makeSupervisor(dispatched);
@@ -231,11 +231,16 @@ describe("environment commands", () => {
         commandId: CommandId.make("start"),
         runId: RunId.make("queued"),
       } as const;
-      for (const command of [resume, start])
+      const retry = {
+        ...start,
+        type: "prepared-run.retry",
+        commandId: CommandId.make("retry"),
+      } as const;
+      for (const command of [resume, start, retry])
         yield* controlQueue(command).pipe(
           Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
         );
-      expect(dispatched).toEqual([resume, start]);
+      expect(dispatched).toEqual([resume, start, retry]);
     }).pipe(Effect.provide(TEST_CRYPTO_LAYER)),
   );
 

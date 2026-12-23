@@ -5398,6 +5398,16 @@
       "sha": "2bc9e8ef6ad57a2513e4552e8a0b21d53db859e6",
       "disposition": "reject",
       "notes": "Leave review governance to the Not Codex repository. The public project changes only its Macroscope policy."
+    },
+    {
+      "sha": "a570b4d330a6b92e04547171795f635d3a1d5e19",
+      "disposition": "defer",
+      "notes": "Review navigation and renderer patches with mobile-nitro. Not Codex uses the Expo ThreadFeed, which already gates the empty placeholder on a ready presentation."
+    },
+    {
+      "sha": "67f3aacf66bce021d910e255bc6549774177a235",
+      "disposition": "already-present",
+      "notes": "Not Codex sends follow-ups through turn/start. Verify a literal skill mention reaches the second turn and Stop still targets the active turn. Retain this rule during V2 steering integration."
     }
   ]
 }

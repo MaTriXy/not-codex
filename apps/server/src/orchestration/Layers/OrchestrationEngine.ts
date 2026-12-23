@@ -209,6 +209,24 @@ const makeOrchestrationEngine = Effect.gen(function* () {
             });
           }
         }
+        if (command.type === "prepared-run.retry") {
+          const original = yield* originalEvent();
+          const retried =
+            Option.isSome(original) &&
+            original.value.type === "thread.turn-start-requested" &&
+            original.value.commandId === command.commandId &&
+            original.value.payload.preparationRetry
+              ? original.value.payload.releasedRunId
+              : undefined;
+          if (retried !== command.runId)
+            return yield* new OrchestrationCommandIdConflictError({
+              commandId: command.commandId,
+              receiptAggregateKind: "prepared run",
+              receiptAggregateId: retried ?? "unknown",
+              commandAggregateKind: "prepared run",
+              commandAggregateId: command.runId,
+            });
+        }
         if (command.type === "queued-run.start" || command.type === "queue.resume") {
           const original = yield* originalEvent();
           const release =
@@ -343,6 +361,10 @@ const makeOrchestrationEngine = Effect.gen(function* () {
             : undefined;
         const eventBase = yield* decideOrchestrationCommand({
           control,
+          preparationRequest:
+            canonicalCommand.type === "prepared-run.retry"
+              ? yield* sink.preparationRequest(canonicalCommand)
+              : undefined,
           waitingMessage:
             canonicalCommand.type === "queued-run.edit"
               ? yield* sink.waitingMessage(canonicalCommand)

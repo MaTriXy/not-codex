@@ -186,7 +186,7 @@ export const makeRunProjection = Effect.gen(function* () {
       WHERE run_id=${id} AND status IN ('running','pending')`;
     yield* sql`UPDATE orchestration_v2_projection_runs SET status=${status},completed_at=${at},
       payload_json=json_set(payload_json,'$.status',${status},'$.activeAttemptId',NULL,'$.completedAt',${at})
-      WHERE run_id=${id} AND (status IN ('queued','starting','running') OR ${status}='rolled_back')`;
+      WHERE run_id=${id} AND (status IN ('queued','preparing','starting','running') OR ${status}='rolled_back')`;
   });
 
   // Completion can reach the event sink before sendTurn returns. Reconcile
@@ -273,7 +273,7 @@ export const makeRunProjection = Effect.gen(function* () {
     threadId: ThreadId,
   ) {
     const [row] = yield* sql<Row>`SELECT r.payload_json FROM orchestration_v2_projection_runs r
-      WHERE r.thread_id=${threadId} AND r.status IN ('queued','starting','running')
+      WHERE r.thread_id=${threadId} AND r.status IN ('queued','preparing','starting','running')
       AND NOT EXISTS (SELECT 1 FROM orchestration_v2_effect_outbox e
         WHERE e.effect_id=r.run_id AND e.effect_type='provider-turn.wait')
       AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_run_attempts a
@@ -292,7 +292,7 @@ export const makeRunProjection = Effect.gen(function* () {
   const hasAssignedTurn = (threadId: ThreadId) =>
     sql`SELECT 1 FROM orchestration_v2_projection_runs r
       JOIN orchestration_v2_effect_outbox e ON e.effect_id=r.run_id
-      WHERE r.thread_id=${threadId} AND r.status IN ('queued','starting','running')
+      WHERE r.thread_id=${threadId} AND r.status IN ('queued','preparing','starting','running')
         AND e.effect_type='provider-turn.start' LIMIT 1`.pipe(
       Effect.map((rows) => rows.length > 0),
     );
@@ -346,7 +346,7 @@ export const makeRunProjection = Effect.gen(function* () {
     }>`
       SELECT pending_approval_count + pending_user_input_count AS pending,
         EXISTS(SELECT 1 FROM orchestration_v2_projection_runs
-          WHERE thread_id=${threadId} AND status IN ('starting','running')) AS active,
+          WHERE thread_id=${threadId} AND status IN ('preparing','starting','running')) AS active,
         EXISTS(SELECT 1 FROM orchestration_v2_projection_runs
           WHERE thread_id=${threadId} AND status='queued') AS queued,
         EXISTS(SELECT 1 FROM orchestration_v2_effect_outbox
