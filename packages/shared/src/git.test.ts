@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   applyGitStatusStreamEvent,
+  refSearchMatches,
   buildTemporaryWorktreeBranchName,
   isTemporaryWorktreeBranch,
   normalizeGitRemoteUrl,
@@ -170,5 +171,21 @@ describe("applyGitStatusStreamEvent", () => {
       behindCount: 1,
       pr: null,
     });
+  });
+});
+
+describe("refSearchMatches", () => {
+  it("matches composed and decomposed accents and keeps literal matches", () => {
+    expect(refSearchMatches("fix/cafe\u0301", "CAF\u00c9")).toBe(true);
+    expect(refSearchMatches("fix/caf\u00e9", "cafe\u0301")).toBe(true);
+    expect(refSearchMatches("fix/caf\u00e9\u0327", "caf\u00e9")).toBe(true);
+    expect(refSearchMatches("feat/caf\u00e9-bar", "cafe-bar")).toBe(true);
+  });
+  it("matches unaccented queries and retains literal and partial non-Latin matches", () => {
+    expect(refSearchMatches("fix/Łódź", "lodz")).toBe(true);
+    expect(refSearchMatches("fix/ΟΣΑ", "ος")).toBe(true);
+    expect(refSearchMatches("fix/한", "하")).toBe(true);
+    expect(refSearchMatches("fix/й", "и")).toBe(true);
+    expect(refSearchMatches("fix/main", "café")).toBe(false);
   });
 });

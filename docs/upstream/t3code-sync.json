@@ -4923,6 +4923,31 @@
       "sha": "7f39a860d9775e1c5e7cf9c0655d719d966f64f6",
       "disposition": "defer",
       "notes": "V2 run history sends the first 200 files and full totals per large checkpoint. Keep legacy snapshots complete until the new thread streams, web and mobile changed-file views support totals and expansion."
+    },
+    {
+      "sha": "9c40f3923a1e1533d021d264ef7c9c517627d5da",
+      "disposition": "defer",
+      "notes": "Apply emulator GPU selection when integrating the local and SSH device host services. This fork has neither host implementation."
+    },
+    {
+      "sha": "036ef9b7f9ae0b6b762cb03bd2967b67cc7d25d9",
+      "disposition": "defer",
+      "notes": "Keep the Codeberg repository-page rules with the Forgejo source-control provider and project clone flow. Both are absent here."
+    },
+    {
+      "sha": "16bfd145255f690f97af651f6fe1f1c105c7b2e2",
+      "disposition": "port",
+      "notes": "Share accent-aware ref filtering between Git pagination, the web picker and mobile draft flow. Keep exact branch names and Not Codex worktree prefixes."
+    },
+    {
+      "sha": "9e8ab045144fc409044c2f32c5ffc3a1fcc0fc32",
+      "disposition": "defer",
+      "notes": "Port self-archive after active run completion with the thread management MCP toolkit and V2 thread service. Preserve the existing user-initiated archive and provider cleanup."
+    },
+    {
+      "sha": "45282bb54998b6aca186b6bfab556c5d3a7b3fb8",
+      "disposition": "defer",
+      "notes": "Apply routine trace attributes with the V2 Claude descendant poller and workflow file readers. The current adapter does not have these spans."
     }
   ]
 }

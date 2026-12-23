@@ -646,6 +646,21 @@ it.layer(TestLayer)("GitVcsDriver core integration", (it) => {
   });
 
   describe("refName operations", () => {
+    it.effect("finds accented branch names before pagination without renaming them", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        yield* git(cwd, ["branch", "feat/café-bar"]);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const result = yield* driver.listRefs({ cwd, query: "CAFE-bar", limit: 1 });
+        assert.deepEqual(
+          result.refs.map((ref) => ref.name),
+          ["feat/café-bar"],
+        );
+        assert.equal(result.totalCount, 1);
+      }),
+    );
+
     it.effect("optionally includes remote refs that match local branches", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();

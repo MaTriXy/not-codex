@@ -15,6 +15,7 @@ import {
   MessageId,
   ThreadId,
 } from "@notcodex/contracts";
+import { filterBranchesForListQuery } from "@notcodex/shared/git";
 import { resolveDefaultThreadEnvMode } from "@notcodex/shared/threadEnvMode";
 import * as Arr from "effect/Array";
 import { pipe } from "effect/Function";
@@ -526,17 +527,10 @@ export function NewTaskFlowProvider(props: React.PropsWithChildren) {
     [allBranchRefs],
   );
 
-  const filteredBranches = useMemo(() => {
-    const query = branchQuery.trim().toLowerCase();
-    if (query.length === 0) {
-      return availableBranches;
-    }
-
-    return pipe(
-      availableBranches,
-      Arr.filter((branch) => branch.name.toLowerCase().includes(query)),
-    );
-  }, [availableBranches, branchQuery]);
+  const filteredBranches = useMemo(
+    () => filterBranchesForListQuery(availableBranches, branchQuery.trim()),
+    [availableBranches, branchQuery],
+  );
 
   const setProject = useCallback(
     (project: EnvironmentProject) => {
