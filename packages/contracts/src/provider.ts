@@ -82,6 +82,7 @@ export const ProviderSendTurnInput = Schema.Struct({
       expectedTurnId: TurnId,
       nativeThreadId: Schema.optionalKey(TrimmedNonEmptyString),
       clientUserMessageId: TrimmedNonEmptyString,
+      direct: Schema.optionalKey(Schema.Boolean),
     }),
   ),
   history: Schema.optional(

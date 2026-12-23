@@ -1317,8 +1317,7 @@ Track prompt UUIDs across command lifecycle events and result echoes. Hold
 an earlier successful result while the next reply is pending. Retry explicit
 discards in queue order on normal completion. Older CLIs that omit echoes
 cannot establish that a message went unread, so avoid automatic redelivery.
-Live model changes during a steer and moving foreground tools into background
-tasks remain separate work.
+Live model changes during a steer remain separate work.
 
 ## Browser recording and desktop tab ownership
 
@@ -1379,6 +1378,20 @@ cleared guest cookies, copied text and PNGs, recorded decodable H.264 across
 a resize and closed detached DevTools without closing the main window.
 Chromium's displayless Ozone mode crashed at first window creation. Use a
 virtual display for Linux smoke tests. Windows and macOS remain untested.
+
+## Claude foreground work during steering
+
+Adapt `efc6af690a`, `1b7ab49875` and `f13285daba` to the V2 steering
+outbox. A direct web, desktop or mobile follow-up can ask Claude to move
+a blocking shell or agent call to the background. Other origins allow
+three seconds for task registration. Keep the prompt at next priority
+and use its receipt for delivery. A failed move never resends the prompt.
+
+Use the root assistant message and tool ID to avoid nested tools and
+earlier commands that later calls might depend on. Recheck pending input,
+approvals, task state and the live turn on retries. Apply the prompt
+clarification from `0633beaea7` with our product name. The separate
+background wait MCP tool remains unported.
 
 ## Continuing the review
 

@@ -10,7 +10,7 @@ function promptIds(message: SDKMessage): readonly string[] {
 }
 
 export function makeClaudeSteerReceipts() {
-  const pending = new Map<string, string>();
+  const pending = new Map<string, { id: string; direct: boolean }>();
   const discarded = new Set<string>();
   let held: SDKResultMessage | undefined;
   let closed = false;
@@ -21,7 +21,7 @@ export function makeClaudeSteerReceipts() {
     if (type === "command_lifecycle") {
       const uuid: unknown = Reflect.get(message, "command_uuid");
       if (typeof uuid !== "string") return;
-      const id = pending.get(uuid);
+      const id = pending.get(uuid)?.id;
       if (!id) return;
       const state: unknown = Reflect.get(message, "state");
       if (state === "started") held = undefined;
@@ -43,9 +43,14 @@ export function makeClaudeSteerReceipts() {
 
   return {
     observe,
-    offer(uuid: string, messageId: string, enqueue: () => boolean) {
+    priority(): "direct" | "delayed" | undefined {
+      if (closed || !pending.size) return;
+      for (const message of pending.values()) if (message.direct) return "direct";
+      return "delayed";
+    },
+    offer(uuid: string, messageId: string, direct: boolean, enqueue: () => boolean) {
       if (closed || pending.has(uuid)) return false;
-      pending.set(uuid, messageId);
+      pending.set(uuid, { id: messageId, direct });
       if (enqueue()) return true;
       pending.delete(uuid);
       return false;
@@ -61,7 +66,10 @@ export function makeClaudeSteerReceipts() {
     close(completed: boolean) {
       closed = true;
       // After Stop or failure, unconfirmed messages produce a warning only.
-      return [...discarded, ...(!completed ? pending.values() : [])];
+      return [
+        ...discarded,
+        ...(!completed ? Array.from(pending.values(), (message) => message.id) : []),
+      ];
     },
   };
 }

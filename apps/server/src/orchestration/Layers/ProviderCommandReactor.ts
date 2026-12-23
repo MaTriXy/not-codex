@@ -1628,6 +1628,8 @@ const make = Effect.gen(function* () {
         steer: {
           expectedTurnId: active.turnId,
           clientUserMessageId: messageId,
+          direct:
+            event.metadata.origin?.surface !== undefined && event.metadata.origin.surface !== "cli",
           ...(active.nativeThreadId ? { nativeThreadId: active.nativeThreadId } : {}),
         },
         ...(text.trim() ? { input: text } : {}),
