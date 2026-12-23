@@ -235,8 +235,7 @@ export function useThreadOutboxDrain(): void {
       const { reportFailure, completeDelivery } = makeDeliveryHelpers(queuedMessage);
 
       if (queuedMessage.queueAfterActive || queuedMessage.steerTurnId) {
-        // The current run keeps its own settings. Delivery of this model
-        // selection belongs to the server when it releases the waiting run.
+        // Keep the model and its target in one server command, including on retry.
         const environmentId = queuedMessage.environmentId;
         const input = {
           threadId: queuedMessage.threadId,
@@ -422,7 +421,13 @@ export function useThreadOutboxDrain(): void {
         modelSelectionCommand: nextQueuedMessage.modelSelectionCommand,
         supportsModelSelectionCommand: capabilities?.threadModelSelection,
         steerTurnId: nextQueuedMessage.steerTurnId,
-        supportsSteering: supportsActiveSteering(thread?.session?.providerName, capabilities),
+        supportsSteering: supportsActiveSteering(
+          thread?.session?.providerName,
+          capabilities,
+          thread && nextQueuedMessage.steerTurnId && nextQueuedMessage.modelSelection
+            ? { current: thread.modelSelection, requested: nextQueuedMessage.modelSelection }
+            : undefined,
+        ),
         restartActive: nextQueuedMessage.restartActive,
         supportsRestart: capabilities?.restartActiveRun,
         sourceProviderInstanceId: nextQueuedMessage.sourceProviderInstanceId,

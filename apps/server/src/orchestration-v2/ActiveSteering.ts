@@ -1,5 +1,6 @@
 import {
   ChatAttachment,
+  ModelSelection,
   type MessageId,
   EventId,
   RunId,
@@ -11,8 +12,11 @@ import {
   type ThreadId,
   type TurnId,
 } from "@notcodex/contracts";
-import { canSteerMessage, isSteeringProvider } from "@notcodex/shared/waitingRuns";
-import { modelSelectionsEqual } from "@notcodex/shared/model";
+import {
+  canSteerMessage,
+  canSteerWithModel,
+  isSteeringProvider,
+} from "@notcodex/shared/waitingRuns";
 import * as Schema from "effect/Schema";
 import { toPersistenceDecodeError } from "../persistence/Errors.ts";
 import * as Effect from "effect/Effect";
@@ -22,6 +26,7 @@ import type { makeRunProjection } from "./RunProjection.ts";
 const decodeAttachments = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Array(ChatAttachment)),
 );
+const decodeSelection = Schema.decodeUnknownEffect(Schema.fromJsonString(ModelSelection));
 const encodeIds = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
 type Message = Extract<OrchestrationEvent, { type: "thread.message-sent" }>;
 
@@ -93,8 +98,8 @@ export const makeActiveSteering = Effect.fn("ActiveSteering.make")(function* (
   // The session event and provider acknowledgement can arrive in either
   // order. Only a named run can accept a follow-up before both have arrived.
   const starting = Effect.fn("ActiveSteering.starting")(function* (threadId: ThreadId, id: RunId) {
-    const [row] = yield* sql`
-      SELECT 1 FROM orchestration_v2_projection_runs r
+    const [row] = yield* sql<{ provider: string }>`
+      SELECT CASE WHEN s.provider_instance_id=r.provider_instance_id THEN s.provider_name ELSE r.provider_instance_id END AS provider FROM orchestration_v2_projection_runs r
       JOIN orchestration_v2_effect_outbox e ON e.effect_id=r.run_id
       JOIN projection_threads t ON t.thread_id=r.thread_id
       JOIN projection_projects p ON p.project_id=t.project_id
@@ -104,7 +109,10 @@ export const makeActiveSteering = Effect.fn("ActiveSteering.make")(function* (
         AND (r.status IN ('preparing','starting') OR (r.status='running' AND s.active_turn_id IS NULL))
         AND t.pending_approval_count=0 AND t.pending_user_input_count=0
         AND COALESCE(t.worktree_path,p.workspace_root)=json_extract(e.payload_json,'$.workspace')`;
-    return row ? yield* runs.getById(id) : undefined;
+    const run = row ? yield* runs.getById(id) : undefined;
+    return row && run
+      ? { id, provider: row.provider, modelSelection: run.modelSelection }
+      : undefined;
   });
 
   const ready = (threadId: ThreadId) => sql<{ queuedRunId: RunId; targetRunId: RunId }>`
@@ -153,7 +161,11 @@ export const makeActiveSteering = Effect.fn("ActiveSteering.make")(function* (
     )
       return;
     const waiting = yield* runs.getById(runId);
-    if (!waiting || !modelSelectionsEqual(waiting.modelSelection, active.modelSelection)) return;
+    if (
+      !waiting ||
+      !canSteerWithModel(active.provider, active.modelSelection, waiting.modelSelection)
+    )
+      return;
     const attachments = yield* decodeAttachments(row.attachments ?? "[]").pipe(
       Effect.mapError(toPersistenceDecodeError("ActiveSteering.attachments")),
     );
@@ -167,6 +179,7 @@ export const makeActiveSteering = Effect.fn("ActiveSteering.make")(function* (
       updatedAt: row.createdAt,
       steerTargetRunId: active.id,
       promotedRunId: runId,
+      steerModelSelection: waiting.modelSelection,
       ...(command.unattended ? { unattendedPromotion: true } : {}),
     };
   });
@@ -211,13 +224,16 @@ export const makeActiveSteering = Effect.fn("ActiveSteering.make")(function* (
       createdAt: string;
       text: string;
       attachments: string | null;
+      selection: string | null;
       creationSource: "web" | "mobile" | null;
       beforeRunId: RunId | null;
     }>`WITH unread AS (
       SELECT e.effect_id AS id, m.message_id AS "messageId",m.created_at AS "createdAt",m.text,m.attachments_json AS attachments,
+        json_extract(delivery.payload_json,'$.steerModelSelection') AS selection,
         COALESCE(json_extract(e.payload_json,'$.creationSource'),json_extract(original.payload_json,'$.creationSource')) AS "creationSource",
         COALESCE(json_extract(q.payload_json,'$.queuePosition'),q.event_sequence,e.event_sequence) AS position
       FROM orchestration_v2_effect_outbox e
+      LEFT JOIN orchestration_events delivery ON delivery.sequence=e.event_sequence
       JOIN projection_thread_messages m ON m.thread_id=e.thread_id AND m.message_id=json_extract(e.payload_json,'$.messageId')
       LEFT JOIN orchestration_v2_effect_outbox q ON q.effect_id=json_extract(e.payload_json,'$.promotedRunId') AND q.thread_id=e.thread_id
       LEFT JOIN orchestration_events original ON original.sequence=q.event_sequence
@@ -292,7 +308,11 @@ export const makeActiveSteering = Effect.fn("ActiveSteering.make")(function* (
           type: "thread.turn-start-requested",
           payload: {
             ...shared,
-            modelSelection: active.modelSelection,
+            modelSelection: row.selection
+              ? yield* decodeSelection(row.selection).pipe(
+                  Effect.mapError(toPersistenceDecodeError("ActiveSteering.modelSelection")),
+                )
+              : active.modelSelection,
             runtimeMode: thread.runtimeMode,
             interactionMode: thread.interactionMode,
             ...(row.creationSource ? { creationSource: row.creationSource } : {}),
@@ -328,7 +348,9 @@ export const makeActiveSteering = Effect.fn("ActiveSteering.make")(function* (
         if (!row) return;
         const active = yield* target(threadId, turnId);
         if (!active || active.id !== steerTargetRunId || !turnId) return null;
-        return { ...active, turnId };
+        const selection = event.payload.steerModelSelection ?? active.modelSelection;
+        if (!canSteerWithModel(active.provider, active.modelSelection, selection)) return null;
+        return { ...active, modelSelection: selection, turnId };
       }),
     );
   return { recoverUnread, starting, ready, promotion, target, record, claim, finish };

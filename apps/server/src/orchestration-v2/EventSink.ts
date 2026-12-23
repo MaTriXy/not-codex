@@ -11,6 +11,7 @@ import type {
   RunId,
   ThreadId,
 } from "@notcodex/contracts";
+import { canSteerWithModel } from "@notcodex/shared/waitingRuns";
 import { modelSelectionsEqual } from "@notcodex/shared/model";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -151,9 +152,8 @@ export const makeEventSink = Effect.gen(function* () {
           const steering = yield* Effect.gen(function* () {
             if (command.type !== "message.dispatch" || command.dispatchMode.type !== "steer_active")
               return;
-            const activeTurnId =
-              commandReadModel.threads.find((thread) => thread.id === command.threadId)?.session
-                ?.activeTurnId ?? null;
+            const thread = commandReadModel.threads.find((t) => t.id === command.threadId);
+            const activeTurnId = thread?.session?.activeTurnId ?? null;
             const parked = eventBases.some(
               (event) =>
                 event.type === "thread.turn-start-requested" &&
@@ -171,7 +171,11 @@ export const makeEventSink = Effect.gen(function* () {
               ("targetRunId" in command.dispatchMode &&
                 command.dispatchMode.targetRunId !== target.id) ||
               (command.modelSelection &&
-                !modelSelectionsEqual(command.modelSelection, target.modelSelection)) ||
+                !canSteerWithModel(
+                  target.provider,
+                  target.modelSelection,
+                  command.modelSelection,
+                )) ||
               (yield* sql`SELECT 1 FROM projection_thread_messages WHERE thread_id=${command.threadId} AND message_id=${command.messageId}`)
                 .length
             )
@@ -180,8 +184,15 @@ export const makeEventSink = Effect.gen(function* () {
                 detail: "The message does not match the active run or has already been sent.",
               });
 
+            const requested =
+              command.modelSelection ??
+              (target.provider === "claudeAgent" &&
+              thread?.modelSelection.instanceId === target.modelSelection.instanceId
+                ? thread.modelSelection
+                : undefined);
             return {
-              modelSelection: target.modelSelection,
+              modelSelection: requested ?? target.modelSelection,
+              requested,
               origin: {
                 type: "steer_active" as const,
                 steerTargetRunId: target.id,
@@ -190,6 +201,40 @@ export const makeEventSink = Effect.gen(function* () {
             };
           });
           const events = [...eventBases];
+          const promotion =
+            command.type === "queued-message.promote-to-steer"
+              ? yield* outbox.steering.promotion(command)
+              : undefined;
+          const pick = promotion?.steerModelSelection ?? steering?.requested;
+          if (
+            pick &&
+            (command.type === "message.dispatch" ||
+              command.type === "queued-message.promote-to-steer")
+          ) {
+            const thread = commandReadModel.threads.find((t) => t.id === command.threadId);
+            const message = events.find(
+              (e) => e.type === "thread.message-sent" && !("queueAfterActive" in e.payload),
+            );
+            // Persist the picker and the delivery together. The last event must
+            // remain the message so a retried command can validate its receipt.
+            if (thread && message && !modelSelectionsEqual(thread.modelSelection, pick)) {
+              if (thread.modelSelection.instanceId !== pick.instanceId)
+                return yield* new OrchestrationCommandInvariantError({
+                  commandType: command.type,
+                  detail: "The selected provider changed before steering.",
+                });
+              events.splice(events.indexOf(message), 0, {
+                ...message,
+                eventId: EventId.make(message.eventId + "-selection"),
+                type: "thread.meta-updated",
+                payload: {
+                  threadId: thread.id,
+                  modelSelection: pick,
+                  updatedAt: message.occurredAt,
+                },
+              });
+            }
+          }
           if (command.type === "thread.session.set") {
             const thread = commandReadModel.threads.find((t) => t.id === command.threadId);
             const base = eventBases.find((e) => e.type === "thread.session-set");
@@ -402,11 +447,13 @@ export const makeEventSink = Effect.gen(function* () {
                 payload: { ...nextEvent.payload, modelSelection: run.modelSelection },
               };
             }
-            if (command.type === "queued-message.promote-to-steer") {
-              const current = yield* outbox.steering.promotion(command);
+            if (
+              command.type === "queued-message.promote-to-steer" &&
+              nextEvent.type === "thread.message-sent"
+            ) {
+              const current = promotion;
               if (
                 !current ||
-                nextEvent.type !== "thread.message-sent" ||
                 (yield* outbox.cancelQueued(
                   { ...command, type: "queued-run.cancel", runId: command.queuedRunId },
                   nextEvent.occurredAt,
@@ -428,6 +475,7 @@ export const makeEventSink = Effect.gen(function* () {
                   payload: {
                     ...nextEvent.payload,
                     steerTargetRunId: steering.origin.steerTargetRunId,
+                    ...(steering.requested ? { steerModelSelection: steering.requested } : {}),
                   },
                 };
               } else if (nextEvent.type === "thread.turn-start-requested") {

@@ -5839,6 +5839,79 @@ describe("ProviderCommandReactor", () => {
     ]);
   });
 
+  it.each(["direct", "promoted"] as const)(
+    "pins a %s Claude steer selection across delivery, retry and unread recovery",
+    async (delivery) => {
+      const instanceId = ProviderInstanceId.make("claudeAgent");
+      const initial = { instanceId, model: "claude-sonnet-4-6" };
+      const selected = { instanceId, model: "claude-opus-4-6" };
+      const h = await createHarness({ threadModelSelection: initial });
+      const turn = turnFor("thread-1");
+      await h.runEffect(h.engine.dispatch(turn));
+      await waitFor(async () => (await h.history()).runs[0]?.status === "running");
+      const targetRunId = (await h.history()).runs[0]!.id;
+      const setActive = makeActiveSessionSetter(h, turn, instanceId, "claudeAgent");
+      await setActive("turn-1");
+      const message = { ...queueAfterActive("pick"), modelSelection: selected };
+      const direct = { ...message, dispatchMode: { type: "steer_active", targetRunId } } as const;
+      await expect(
+        h.runEffect(
+          h.engine.dispatch({
+            ...direct,
+            commandId: CommandId.make("wrong-instance"),
+            modelSelection: { ...selected, instanceId: ProviderInstanceId.make("other") },
+          }),
+        ),
+      ).rejects.toThrow(/active run/);
+      if (delivery === "promoted") await h.runEffect(h.engine.dispatch(message));
+      const command =
+        delivery === "direct"
+          ? direct
+          : {
+              type: "queued-message.promote-to-steer" as const,
+              commandId: CommandId.make("promote-pick"),
+              threadId: message.threadId,
+              queuedRunId: (await h.history()).runs[1]!.id,
+              targetRunId,
+            };
+      await h.runEffect(h.engine.dispatch(command));
+      expect(await h.runEffect(h.engine.dispatch(command))).toMatchObject({ replayed: true });
+      if (delivery === "direct")
+        await expect(
+          h.runEffect(h.engine.dispatch({ ...direct, modelSelection: initial })),
+        ).rejects.toThrow(/already used/);
+      await h.drain();
+      expect(h.sendTurn.mock.calls[1]?.[0]).toMatchObject({
+        input: message.text,
+        modelSelection: selected,
+        steer: { expectedTurnId: "turn-1" },
+      });
+      expect((await h.detail())?.modelSelection).toEqual(selected);
+      expect((await h.history()).attempts).toHaveLength(1);
+      await h.runEffect(
+        h.engine.dispatch({ ...queueAfterActive("keep-pick"), dispatchMode: direct.dispatchMode }),
+      );
+      await h.drain();
+      expect(h.sendTurn.mock.calls[2]?.[0]).toMatchObject({ modelSelection: selected });
+      await h.runEffect(
+        h.engine.dispatch({
+          ...queueAfterActive("switch-back"),
+          modelSelection: initial,
+          dispatchMode: direct.dispatchMode,
+        }),
+      );
+      await h.drain();
+      expect(h.sendTurn.mock.calls[3]?.[0]).toMatchObject({ modelSelection: initial });
+      await setActive(null, [message.messageId]);
+      await waitFor(() => h.sendTurn.mock.calls.length === 5);
+      expect(h.sendTurn.mock.calls[4]?.[0]).toMatchObject({
+        input: message.text,
+        modelSelection: selected,
+      });
+      expect(h.sendTurn.mock.calls[4]?.[0]).not.toHaveProperty("steer");
+    },
+  );
+
   it("keeps a Claude steer in the same attempt and retries only discarded input before queued commands", async () => {
     const instanceId = ProviderInstanceId.make("claudeAgent");
     const h = await createHarness({

@@ -8,6 +8,7 @@ import {
   ThreadId,
   TurnId,
 } from "@notcodex/contracts";
+import { supportsActiveSteering } from "@notcodex/shared/waitingRuns";
 import { AtomRegistry } from "effect/unstable/reactivity";
 
 import {
@@ -618,6 +619,22 @@ describe("thread outbox", () => {
     } as const;
     expect(resolveThreadOutboxDeliveryAction(delivery)).toBe("wait");
     expect(resolveThreadOutboxDeliveryAction({ ...delivery, supportsSteering: true })).toBe("send");
+    const current = { instanceId: ProviderInstanceId.make("claudeAgent"), model: "sonnet" };
+    const requested = { ...current, model: "opus" };
+    const switched = { ...message, modelSelection: requested };
+    expect(decodeQueuedThreadMessage(encodeQueuedThreadMessage(switched))).toEqual(switched);
+    expect(() => encodeQueuedThreadMessage({ ...switched, modelSelectionCommand: true })).toThrow();
+    const drain = (claudeSteerModelSelection: boolean) =>
+      resolveThreadOutboxDeliveryAction({
+        ...delivery,
+        supportsSteering: supportsActiveSteering(
+          "claudeAgent",
+          { claudeActiveSteering: true, claudeSteerModelSelection },
+          { current, requested },
+        ),
+      });
+    expect(drain(false)).toBe("wait");
+    expect(drain(true)).toBe("send");
     const restart = { ...message, restartActive: true as const };
     const savedRestart = encodeQueuedThreadMessage(restart);
     expect(savedRestart).toMatchObject({ schemaVersion: 7 });

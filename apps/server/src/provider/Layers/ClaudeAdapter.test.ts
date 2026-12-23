@@ -97,7 +97,8 @@ class FakeClaudeQuery implements AsyncIterable<SDKMessage> {
     }
   }
 
-  readonly setModel = async (model?: string): Promise<void> => {
+  applyFlagSettings?: (settings: object) => Promise<void>;
+  setModel = async (model?: string): Promise<void> => {
     this.setModelCalls.push(model);
   };
 
@@ -1488,6 +1489,109 @@ describe("ClaudeAdapterLive", () => {
         Effect.provideService(Random.Random, makeDeterministicRandomService()),
         Effect.provide(harness.layer),
       );
+    });
+  }
+
+  for (const outcome of [
+    "applied",
+    "rejected",
+    "flags rejected",
+    "stopped",
+    "completed",
+  ] as const) {
+    it.effect("keeps the targeted prompt behind its Claude model update - " + outcome, () => {
+      const harness = makeHarness();
+      return Effect.gen(function* () {
+        const adapter = yield* ClaudeAdapter;
+        const instanceId = ProviderInstanceId.make("claudeAgent");
+        const initial = { instanceId, model: "claude-sonnet-4-6" };
+        const { threadId } = yield* adapter.startSession({
+          threadId: THREAD_ID,
+          provider: ProviderDriverKind.make("claudeAgent"),
+          runtimeMode: "full-access",
+          modelSelection: initial,
+        });
+        const turn = yield* adapter.sendTurn({
+          threadId,
+          input: "first",
+          attachments: [],
+          modelSelection: initial,
+        });
+        const entered = Promise.withResolvers<void>();
+        const release = Promise.withResolvers<void>();
+        const changes: string[] = [];
+        const flags: object[] = [];
+        harness.query.applyFlagSettings = async (settings) => {
+          flags.push(settings);
+          if (outcome === "flags rejected" && flags.length === 1)
+            throw new Error("settings failed");
+        };
+        harness.query.setModel = async (id) => {
+          changes.push(String(id));
+          entered.resolve();
+          await release.promise;
+          if (outcome === "rejected") throw new Error("unavailable");
+        };
+        const next = {
+          threadId,
+          input: "switch",
+          attachments: [],
+          modelSelection: { instanceId, model: "claude-opus-4-6" },
+          steer: { expectedTurnId: turn.turnId, clientUserMessageId: "follow" },
+        };
+        const sending = yield* adapter.sendTurn(next).pipe(Effect.result, Effect.forkChild);
+        yield* Effect.promise(() =>
+          Promise.race([
+            entered.promise,
+            new Promise<void>((resolve) => sending.addObserver(() => resolve())),
+          ]),
+        );
+        assert.deepEqual(changes, ["claude-opus-4-6"]);
+        if (outcome === "stopped") yield* adapter.interruptTurn(threadId, turn.turnId);
+        if (outcome === "completed") {
+          const ended = yield* Stream.takeUntil(
+            adapter.streamEvents,
+            (e) => e.type === "turn.completed",
+          ).pipe(Stream.runDrain, Effect.forkChild);
+          harness.query.emit({
+            type: "result",
+            subtype: "success",
+            is_error: false,
+            errors: [],
+            session_id: "sdk-steer",
+            uuid: "first-result",
+            stop_reason: "first",
+          } as unknown as SDKMessage);
+          yield* Fiber.join(ended);
+        }
+        release.resolve();
+        const result = yield* Fiber.join(sending);
+        if (outcome === "applied") {
+          assert.equal(result._tag, "Success");
+          const [, prompt] = yield* Effect.promise(() =>
+            readPromptMessages(harness.getLastCreateQueryInput(), 2),
+          );
+          assert.equal(prompt?.priority, "next");
+          assert.equal(
+            (yield* adapter.sendTurn({
+              ...next,
+              steer: { ...next.steer, clientUserMessageId: "again" },
+            })).turnId,
+            turn.turnId,
+          );
+          assert.deepEqual(changes, ["claude-opus-4-6"]);
+          assert.deepEqual(flags, [{ effortLevel: "high", fastMode: null, ultracode: null }]);
+        } else assert.equal(result._tag, "Failure");
+        if (outcome === "flags rejected") {
+          yield* adapter.sendTurn({ ...next, input: "restore", modelSelection: initial });
+          assert.deepEqual(changes, ["claude-opus-4-6", "claude-sonnet-4-6"]);
+          assert.lengthOf(flags, 2);
+          const [, prompt] = yield* Effect.promise(() =>
+            readPromptMessages(harness.getLastCreateQueryInput(), 2),
+          );
+          assert.deepEqual(prompt?.message.content, [{ type: "text", text: "restore" }]);
+        }
+      }).pipe(Effect.provide(harness.layer));
     });
   }
 

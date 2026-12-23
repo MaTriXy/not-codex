@@ -1317,7 +1317,7 @@ Track prompt UUIDs across command lifecycle events and result echoes. Hold
 an earlier successful result while the next reply is pending. Retry explicit
 discards in queue order on normal completion. Older CLIs that omit echoes
 cannot establish that a message went unread, so avoid automatic redelivery.
-Live model changes during a steer remain separate work.
+See [Claude model changes](#claude-model-changes) for live model selection.
 
 ## Browser recording and desktop tab ownership
 
@@ -1406,6 +1406,22 @@ closing the source interrupts a waiting pull. The shared client retries on
 the same session from its last applied sequence. Preserve the local shell
 coalescer, thread activity projection, snapshot fallback and older clients.
 The remaining V2 wire format and producer changes still need review.
+
+## Claude model changes
+
+Apply `5984bbb36e` and `a732caa7d2` to direct and promoted Claude
+follow-ups. Record the picker change and the delivery in one transaction.
+A retry uses the original receipt. Unread recovery uses the stored selection
+even if a later prompt switched back. Web and mobile negotiate the ability
+to change models. Mobile saves the selection with the target turn so an
+offline retry cannot issue a separate settings command.
+
+Serialize model and flag changes on the existing SDK query. If either
+fails, stop delivery and reapply the selection on the next request.
+Recheck the target, Stop and pending approvals before offering the prompt.
+Changes that need a fresh query keep the current settings for this prompt
+and the new selection for the next turn. Retain Codex steering constraints
+and the existing restart and provider handoff paths.
 
 ## Continuing the review
 

@@ -15,12 +15,27 @@ export function isSteeringProvider(provider: string | null | undefined) {
 type SteeringCapabilities = {
   readonly codexActiveSteering?: boolean;
   readonly claudeActiveSteering?: boolean;
+  readonly claudeSteerModelSelection?: boolean;
 };
 
 export function supportsActiveSteering(
   provider: string | null | undefined,
   capabilities?: SteeringCapabilities,
+  selection?: {
+    current: OrchestrationThread["modelSelection"];
+    requested: OrchestrationThread["modelSelection"];
+  },
 ) {
+  if (
+    selection &&
+    !canSteerWithModel(
+      provider,
+      selection.current,
+      selection.requested,
+      capabilities?.claudeSteerModelSelection === true,
+    )
+  )
+    return false;
   return provider === "codex"
     ? capabilities?.codexActiveSteering === true
     : provider === "claudeAgent" && capabilities?.claudeActiveSteering === true;
@@ -40,6 +55,20 @@ export function canSteerMessage(provider: string | null, text: string, hasAttach
   return isSteeringProvider(provider) && canSteerCodexMessage(text, hasAttachments);
 }
 
+export function canSteerWithModel(
+  provider: string | null | undefined,
+  current: OrchestrationThread["modelSelection"],
+  requested: OrchestrationThread["modelSelection"],
+  allowClaudeChange = true,
+) {
+  return (
+    (allowClaudeChange &&
+      provider === "claudeAgent" &&
+      current.instanceId === requested.instanceId) ||
+    modelSelectionsEqual(current, requested)
+  );
+}
+
 // Capture the turn from the rendered thread before async uploads or a
 // reconnect. A delivery must never retarget the next turn on that thread.
 export function activeSteerTarget(
@@ -55,11 +84,13 @@ export function activeSteerTarget(
 ) {
   const session = thread.session;
   return session?.status === "running" &&
-    supportsActiveSteering(session.providerName, capabilities) &&
+    supportsActiveSteering(session.providerName, capabilities, {
+      current: thread.modelSelection,
+      requested: send.modelSelection,
+    }) &&
     session.providerInstanceId === send.modelSelection.instanceId &&
     thread.runtimeMode === send.runtimeMode &&
     thread.interactionMode === send.interactionMode &&
-    modelSelectionsEqual(thread.modelSelection, send.modelSelection) &&
     canSteerMessage(session.providerName, send.text, send.hasAttachments)
     ? (session.activeTurnId ?? undefined)
     : undefined;

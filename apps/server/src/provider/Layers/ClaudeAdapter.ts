@@ -75,6 +75,7 @@ import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
@@ -283,10 +284,10 @@ interface ClaudeSessionContext {
   streamFiber: Fiber.Fiber<void, Error> | undefined;
   readonly startedAt: string;
   readonly basePermissionMode: PermissionMode | undefined;
-  currentApiModelId: string | undefined;
-  /** Effective effort for the session's turns; subagents without an explicit
-   * effort override inherit this. */
-  currentEffort: string | undefined;
+  readonly sendLock: Semaphore.Semaphore;
+  selection: ReturnType<typeof compileClaudeSelection>;
+  selectionUncertain: boolean;
+  inPlanMode: boolean;
   resumeSessionId: string | undefined;
   readonly pendingApprovals: Map<ApprovalRequestId, PendingApproval>;
   readonly pendingUserInputs: Map<ApprovalRequestId, PendingUserInput>;
@@ -323,6 +324,12 @@ interface ClaudeSessionContext {
 }
 
 interface ClaudeQueryRuntime extends AsyncIterable<SDKMessage> {
+  readonly applyFlagSettings?: (settings: {
+    effortLevel?: ClaudeSdkEffort | null;
+    fastMode?: boolean | null;
+    ultracode?: boolean | null;
+    alwaysThinkingEnabled?: boolean | null;
+  }) => Promise<void>;
   readonly backgroundTasks?: (toolUseId: string) => Promise<boolean>;
   readonly setModel: (model?: string) => Promise<void>;
   readonly setPermissionMode: (mode: PermissionMode) => Promise<void>;
@@ -492,6 +499,51 @@ function selectedClaudeContextWindow(
     return 200_000;
   }
   return undefined;
+}
+
+function compileClaudeSelection(modelSelection: ModelSelection | undefined) {
+  const caps = getClaudeModelCapabilities(modelSelection?.model);
+  const descriptors = getProviderOptionDescriptors({ caps });
+  const apiModelId = modelSelection ? resolveClaudeApiModelId(modelSelection) : undefined;
+  const initialContextWindow = selectedClaudeContextWindow(modelSelection);
+  const rawEffort = getModelSelectionStringOptionValue(modelSelection, "effort");
+  const effort = resolveClaudeEffort(caps, rawEffort) ?? null;
+  const fastModeSupported = descriptors.some(
+    (descriptor) => descriptor.type === "boolean" && descriptor.id === "fastMode",
+  );
+  const thinkingSupported = descriptors.some(
+    (descriptor) => descriptor.type === "boolean" && descriptor.id === "thinking",
+  );
+  const fastMode =
+    getModelSelectionBooleanOptionValue(modelSelection, "fastMode") === true && fastModeSupported;
+  const thinking = thinkingSupported
+    ? getModelSelectionBooleanOptionValue(modelSelection, "thinking")
+    : undefined;
+  const ultracode = isClaudeUltracodeEffort(effort);
+  const effectiveEffort = getEffectiveClaudeAgentEffort(effort, modelSelection?.model);
+  return {
+    modelSelection,
+    apiModelId,
+    initialContextWindow,
+    fastMode,
+    thinking,
+    ultracode,
+    effectiveEffort,
+  };
+}
+
+function canApplyClaudeSelectionLive(
+  context: ClaudeSessionContext,
+  next: ReturnType<typeof compileClaudeSelection>,
+) {
+  const current = context.selection;
+  // Some query settings are fixed at launch. A plan-mode permission override
+  // also prevents the SDK from safely changing the model of the running call.
+  return (
+    current.thinking === next.thinking &&
+    (next.effectiveEffort !== null || current.effectiveEffort === null) &&
+    (!context.inPlanMode || current.apiModelId === next.apiModelId)
+  );
 }
 
 function finiteNonNegativeInteger(value: unknown): number | undefined {
@@ -3301,7 +3353,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           trimmedString(rawLaunchEffort) ??
           (typeof rawLaunchEffort === "number" && Number.isFinite(rawLaunchEffort)
             ? String(rawLaunchEffort)
-            : context.currentEffort);
+            : (context.selection.effectiveEffort ?? undefined));
         // Remember the agent identity so every later task.* payload for this
         // taskId is self-describing (identity must survive activity retention).
         context.taskAgents.set(message.task_id, {
@@ -4327,26 +4379,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
 
       const modelSelection =
         input.modelSelection?.instanceId === boundInstanceId ? input.modelSelection : undefined;
-      const caps = getClaudeModelCapabilities(modelSelection?.model);
-      const descriptors = getProviderOptionDescriptors({ caps });
-      const apiModelId = modelSelection ? resolveClaudeApiModelId(modelSelection) : undefined;
-      const initialContextWindow = selectedClaudeContextWindow(modelSelection);
-      const rawEffort = getModelSelectionStringOptionValue(modelSelection, "effort");
-      const effort = resolveClaudeEffort(caps, rawEffort) ?? null;
-      const fastModeSupported = descriptors.some(
-        (descriptor) => descriptor.type === "boolean" && descriptor.id === "fastMode",
-      );
-      const thinkingSupported = descriptors.some(
-        (descriptor) => descriptor.type === "boolean" && descriptor.id === "thinking",
-      );
-      const fastMode =
-        getModelSelectionBooleanOptionValue(modelSelection, "fastMode") === true &&
-        fastModeSupported;
-      const thinking = thinkingSupported
-        ? getModelSelectionBooleanOptionValue(modelSelection, "thinking")
-        : undefined;
-      const ultracode = isClaudeUltracodeEffort(effort);
-      const effectiveEffort = getEffectiveClaudeAgentEffort(effort, modelSelection?.model);
+      const selection = compileClaudeSelection(modelSelection);
+      const { apiModelId, initialContextWindow, fastMode, thinking, ultracode, effectiveEffort } =
+        selection;
       const runtimeModeToPermission: Record<string, PermissionMode> = {
         "auto-accept-edits": "acceptEdits",
         "full-access": "bypassPermissions",
@@ -4477,8 +4512,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         streamFiber: undefined,
         startedAt,
         basePermissionMode: permissionMode,
-        currentApiModelId: apiModelId,
-        currentEffort: effectiveEffort ?? undefined,
+        sendLock: yield* Semaphore.make(1),
+        selection,
+        selectionUncertain: false,
+        inPlanMode: false,
         resumeSessionId: sessionId,
         pendingApprovals,
         pendingUserInputs,
@@ -4574,8 +4611,61 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     },
   );
 
-  const sendTurn: ClaudeAdapterShape["sendTurn"] = Effect.fn("sendTurn")(function* (input) {
-    const context = yield* requireSession(input.threadId);
+  const applySelection = Effect.fn("ClaudeAdapter.applySelection")(function* (
+    context: ClaudeSessionContext,
+    next: ReturnType<typeof compileClaudeSelection>,
+  ) {
+    if (!next.modelSelection) return;
+    const current = context.selection;
+    const changeModel = context.selectionUncertain || current.apiModelId !== next.apiModelId;
+    const changeFlags =
+      current.effectiveEffort !== next.effectiveEffort ||
+      current.fastMode !== next.fastMode ||
+      current.ultracode !== next.ultracode ||
+      current.thinking !== next.thinking;
+    if (changeModel || changeFlags) {
+      // A partial SDK failure leaves the live flags unknown. Reapply both on
+      // the next send even if it asks for the previously confirmed model.
+      context.selectionUncertain = true;
+      if (changeModel) {
+        yield* Effect.tryPromise({
+          try: () => context.query.setModel(next.apiModelId),
+          catch: (cause) => toRequestError(context.session.threadId, "turn/setModel", cause),
+        });
+        context.lastKnownContextWindow = next.initialContextWindow;
+      }
+      if (context.query.applyFlagSettings && !context.stopped) {
+        const apply = context.query.applyFlagSettings.bind(context.query);
+        yield* Effect.tryPromise({
+          try: () =>
+            apply({
+              effortLevel: next.effectiveEffort,
+              fastMode: next.fastMode || null,
+              ultracode: next.ultracode || null,
+              ...(current.thinking !== next.thinking
+                ? { alwaysThinkingEnabled: next.thinking ?? null }
+                : {}),
+            }),
+          catch: (cause) =>
+            toRequestError(context.session.threadId, "turn/applyFlagSettings", cause),
+        });
+      }
+      context.selectionUncertain = false;
+    }
+    context.selection = next;
+    context.session = { ...context.session, model: next.modelSelection.model };
+  });
+
+  const sendLocked = Effect.fn("ClaudeAdapter.sendLocked")(function* (
+    context: ClaudeSessionContext,
+    input: ProviderSendTurnInput,
+  ) {
+    if (context.stopped || sessions.get(input.threadId) !== context)
+      return yield* new ProviderAdapterRequestError({
+        provider: PROVIDER,
+        method: "turn/start",
+        detail: "The Claude session changed before delivery.",
+      });
     const modelSelection =
       input.modelSelection !== undefined && input.modelSelection.instanceId === boundInstanceId
         ? input.modelSelection
@@ -4597,11 +4687,19 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       )
         return yield* unavailable();
 
-      const prompt = yield* buildUserMessageEffect(input, {
-        fileSystem,
-        attachmentsDir: serverConfig.attachmentsDir,
-        boundInstanceId,
-      });
+      const requested = compileClaudeSelection(modelSelection);
+      const selection =
+        modelSelection && canApplyClaudeSelectionLive(context, requested)
+          ? requested
+          : context.selection;
+      const prompt = yield* buildUserMessageEffect(
+        { ...input, modelSelection: selection.modelSelection },
+        {
+          fileSystem,
+          attachmentsDir: serverConfig.attachmentsDir,
+          boundInstanceId,
+        },
+      );
       const uuid = yield* randomUUIDv4;
       if (!isUuid(uuid))
         return yield* new ProviderAdapterRequestError({
@@ -4615,15 +4713,18 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         priority: "next",
         ...(startsWithClaudePath(input.input ?? "") ? { client_composed: true } : {}),
       };
-      // Reading attachments can outlast the target. Keep this check and
-      // the unbounded queue offer synchronous so a late send cannot start
-      // an untracked turn or change a replacement session's settings.
+      const isCurrent = () =>
+        !context.stopped &&
+        context.turnState === target &&
+        context.pendingApprovals.size === 0 &&
+        context.pendingUserInputs.size === 0 &&
+        (!nativeThreadId || nativeThreadId === context.resumeSessionId);
+      if (!isCurrent()) return yield* unavailable();
+      yield* applySelection(context, selection);
+      // The result can arrive while the SDK is applying the selection. Offer
+      // synchronously after the final check to avoid starting an orphan turn.
       if (
-        context.stopped ||
-        context.turnState !== target ||
-        context.pendingApprovals.size > 0 ||
-        context.pendingUserInputs.size > 0 ||
-        (nativeThreadId && nativeThreadId !== context.resumeSessionId) ||
+        !isCurrent() ||
         !target.steering.offer(uuid, clientUserMessageId, input.steer.direct === true, () =>
           Queue.offerUnsafe(context.promptQueue, { type: "message", message }),
         )
@@ -4644,27 +4745,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       yield* completeTurn(context, "completed");
     }
 
-    if (modelSelection?.model) {
-      const apiModelId = resolveClaudeApiModelId(modelSelection);
-      if (context.currentApiModelId !== apiModelId) {
-        yield* Effect.tryPromise({
-          try: () => context.query.setModel(apiModelId),
-          catch: (cause) => toRequestError(input.threadId, "turn/setModel", cause),
-        });
-        context.currentApiModelId = apiModelId;
-      }
-      context.session = {
-        ...context.session,
-        model: modelSelection.model,
-      };
-      const turnCaps = getClaudeModelCapabilities(modelSelection.model);
-      const turnEffort = resolveClaudeEffort(
-        turnCaps,
-        getModelSelectionStringOptionValue(modelSelection, "effort"),
-      );
-      context.currentEffort =
-        getEffectiveClaudeAgentEffort(turnEffort ?? null, modelSelection.model) ?? undefined;
-    }
+    if (modelSelection?.model)
+      yield* applySelection(context, compileClaudeSelection(modelSelection));
 
     // Apply interaction mode by switching the SDK's permission mode.
     // "plan" maps directly to the SDK's "plan" permission mode;
@@ -4682,6 +4764,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       });
     }
 
+    if (input.interactionMode) context.inPlanMode = input.interactionMode === "plan";
     const turnId = steeringTurnState?.turnId ?? TurnId.make(yield* randomUUIDv4);
     if (steeringTurnState === null) {
       const steering = makeClaudeSteerReceipts();
@@ -4757,6 +4840,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         ? { resumeCursor: context.session.resumeCursor }
         : {}),
     };
+  });
+
+  const sendTurn: ClaudeAdapterShape["sendTurn"] = Effect.fn("sendTurn")(function* (input) {
+    const context = yield* requireSession(input.threadId);
+    return yield* context.sendLock.withPermit(sendLocked(context, input));
   });
 
   const interruptTurn: ClaudeAdapterShape["interruptTurn"] = Effect.fn("interruptTurn")(
