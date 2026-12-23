@@ -1,6 +1,7 @@
 import { makeActiveRestart } from "./ActiveRestart.ts";
 import { makeActiveSteering } from "./ActiveSteering.ts";
 import { makeContextHandoffs } from "./ContextHandoff.ts";
+import { retireDeletedProviderWork } from "./DeletedProviderWork.ts";
 import { makePreparedRuns } from "./PreparedRun.ts";
 import { makeRunProjection } from "./RunProjection.ts";
 import { ThreadLaunchWorkspaceStrategy } from "@notcodex/contracts";
@@ -192,8 +193,13 @@ export const makeEffectOutbox = Effect.gen(function* () {
               WHERE run_id=${event.payload.releasedRunId} AND thread_id=${event.payload.threadId} AND status='queued'`;
         }
         return;
-      case "thread.archived":
       case "thread.deleted":
+        yield* sql`DELETE FROM orchestration_v2_native_fork_points WHERE thread_id=${event.payload.threadId}`;
+        yield* sql`DELETE FROM orchestration_v2_thread_forks WHERE thread_id=${event.payload.threadId}`;
+        yield* sql`DELETE FROM orchestration_v2_workspace_checkpoint_bases WHERE thread_id=${event.payload.threadId}`;
+        yield* sql`DELETE FROM orchestration_v2_pending_context_handoffs WHERE thread_id=${event.payload.threadId}`;
+        return yield* retireDeletedProviderWork(sql, event.payload);
+      case "thread.archived":
       case "thread.reverted":
       case "thread.session-stop-requested":
       case "thread.turn-interrupt-requested":
@@ -211,12 +217,6 @@ export const makeEffectOutbox = Effect.gen(function* () {
         // An interrupt targeting a concrete running turn must not cancel a later message.
         if (event.type === "thread.turn-interrupt-requested" && event.payload.turnId !== undefined)
           return;
-        if (event.type === "thread.deleted") {
-          yield* sql`DELETE FROM orchestration_v2_native_fork_points WHERE thread_id=${event.payload.threadId}`;
-          yield* sql`DELETE FROM orchestration_v2_thread_forks WHERE thread_id=${event.payload.threadId}`;
-          yield* sql`DELETE FROM orchestration_v2_workspace_checkpoint_bases WHERE thread_id=${event.payload.threadId}`;
-          yield* sql`DELETE FROM orchestration_v2_pending_context_handoffs WHERE thread_id=${event.payload.threadId}`;
-        }
         const cancelled = yield* sql<{ effect_id: string }>`
           UPDATE orchestration_v2_effect_outbox
           SET status='cancelled',updated_at=${event.occurredAt},completed_at=${event.occurredAt}
