@@ -10,6 +10,7 @@ import {
   buildProviderOptionSelectionsFromDescriptors,
   createModelCapabilities,
   createModelSelection,
+  canUpdateLiveClaudeModel,
   modelSelectionsEqual,
   needsProviderHandoff,
   restartProviderOptions,
@@ -187,6 +188,38 @@ describe("applyClaudePromptEffortPrefix", () => {
       "Ultrathink:\n/home/user/app.ts crashed",
     );
   });
+});
+
+it("restricts live model picks to the same running or ready Claude instance", () => {
+  const instanceId = ProviderInstanceId.make("team-claude");
+  const modelSelection = { instanceId, model: "old" };
+  const next = { instanceId, model: "new" };
+  const session = {
+    providerName: "claudeAgent",
+    providerInstanceId: instanceId,
+    status: "running",
+  } as const;
+  const thread = { session, modelSelection };
+  expect(canUpdateLiveClaudeModel(thread, next)).toBe(true);
+  expect(
+    canUpdateLiveClaudeModel({ ...thread, session: { ...session, status: "ready" } }, next),
+  ).toBe(true);
+  expect(canUpdateLiveClaudeModel({ ...thread, session: null }, next)).toBe(false);
+  expect(
+    canUpdateLiveClaudeModel({ ...thread, session: { ...session, status: "stopped" } }, next),
+  ).toBe(false);
+  expect(
+    canUpdateLiveClaudeModel({ ...thread, session: { ...session, providerName: "codex" } }, next),
+  ).toBe(false);
+  const other = { ...next, instanceId: ProviderInstanceId.make("other") };
+  expect(canUpdateLiveClaudeModel(thread, other)).toBe(false);
+  expect(canUpdateLiveClaudeModel({ ...thread, modelSelection: other }, next)).toBe(false);
+  expect(
+    canUpdateLiveClaudeModel(
+      { ...thread, session: { ...session, providerInstanceId: other.instanceId } },
+      next,
+    ),
+  ).toBe(false);
 });
 
 it("compares complete model selections independent of option ordering", () => {

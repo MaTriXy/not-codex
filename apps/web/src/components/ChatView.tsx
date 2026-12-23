@@ -56,6 +56,7 @@ import {
   connectionStatusText,
   type EnvironmentConnectionPresentation,
 } from "@notcodex/client-runtime/connection";
+import { getComposerProviderState } from "./chat/composerProviderState";
 import { threadWokeAt } from "@notcodex/client-runtime/state/thread-settled";
 import {
   parseScopedThreadKey,
@@ -66,6 +67,7 @@ import {
 import {
   applyClaudePromptEffortPrefix,
   modelSelectionsEqual,
+  canUpdateLiveClaudeModel,
   needsProviderHandoff,
   providerHandoffPrompt,
   restartProviderPrompt,
@@ -6373,6 +6375,44 @@ function ChatViewContent(props: ChatViewProps) {
       );
       setStickyComposerModelSelection(nextModelSelection);
       scheduleComposerFocus();
+      if (
+        !handoff &&
+        !switchTarget &&
+        !activeEnvironmentUnavailable &&
+        serverConfig?.environment.capabilities.threadModelSelection &&
+        serverThread &&
+        serverThread.id === activeThread.id &&
+        canUpdateLiveClaudeModel(serverThread, nextModelSelection)
+      ) {
+        // Persist only an explicit pick. Keep draft options that the new model supports.
+        const draft = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
+        const { modelOptionsForDispatch } = getComposerProviderState({
+          provider: entry.driver,
+          model: resolvedModel,
+          models: entry.models,
+          modelOptions:
+            draft?.modelSelectionByProvider[instanceId]?.options ??
+            serverThread.modelSelection.options,
+        });
+        const result = await setThreadModelSelection({
+          environmentId: activeThread.environmentId,
+          input: {
+            threadId: activeThread.id,
+            modelSelection: createModelSelection(
+              instanceId,
+              resolvedModel,
+              modelOptionsForDispatch,
+            ),
+          },
+        });
+        if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+          toastManager.add({
+            type: "warning",
+            title: "Could not update the running Claude session.",
+            description: "Your model choice is still saved in the draft.",
+          });
+        }
+      }
     },
     [
       activeThread,
@@ -6382,6 +6422,11 @@ function ChatViewContent(props: ChatViewProps) {
       switchTarget,
       switchThreadProvider,
       currentInstance,
+      serverThread,
+      serverConfig?.environment.capabilities.threadModelSelection,
+      activeEnvironmentUnavailable,
+      composerDraftTarget,
+      setThreadModelSelection,
       setThreadError,
       scheduleComposerFocus,
       setComposerDraftModelSelection,

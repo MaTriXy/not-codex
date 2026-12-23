@@ -3,6 +3,7 @@ import {
   DEFAULT_MODEL_BY_PROVIDER,
   MODEL_SLUG_ALIASES_BY_PROVIDER,
   type ModelCapabilities,
+  type OrchestrationSession,
   type ModelSelection,
   type ServerProvider,
   ProviderDriverKind,
@@ -382,6 +383,25 @@ export function modelSelectionsEqual(left: ModelSelection, right: ModelSelection
   return sorted(left).every(
     ({ id, value }, index) =>
       id === rightOptions[index]?.id && value === rightOptions[index]?.value,
+  );
+}
+
+// A draft or a pending provider transfer must not reconfigure another process.
+export function canUpdateLiveClaudeModel(
+  thread: {
+    readonly session: Pick<
+      OrchestrationSession,
+      "providerName" | "providerInstanceId" | "status"
+    > | null;
+    readonly modelSelection: ModelSelection;
+  },
+  selection: ModelSelection,
+): boolean {
+  return (
+    thread.session?.providerName === "claudeAgent" &&
+    (thread.session.status === "running" || thread.session.status === "ready") &&
+    thread.session.providerInstanceId === selection.instanceId &&
+    thread.modelSelection.instanceId === selection.instanceId
   );
 }
 

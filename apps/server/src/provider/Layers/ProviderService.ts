@@ -803,6 +803,20 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
     },
   );
 
+  const applyModelSelection = Effect.fn("ProviderService.applyModelSelection")(function* (
+    threadId: ThreadId,
+    selection: ModelSelection,
+  ) {
+    // The picker can change before a session starts or after it stops. Never
+    // recover a process or route through another instance for this update.
+    const binding = Option.getOrUndefined(yield* directory.getBinding(threadId));
+    if (binding?.providerInstanceId !== selection.instanceId) return;
+    const adapter = yield* registry.getByInstance(selection.instanceId);
+    if (adapter.applyModelSelection && (yield* adapter.hasSession(threadId))) {
+      yield* adapter.applyModelSelection(threadId, selection);
+    }
+  });
+
   const interruptTurn: ProviderServiceMethod<"interruptTurn"> = Effect.fn("interruptTurn")(
     function* (rawInput) {
       const input = yield* decodeInputOrValidationError({
@@ -1159,6 +1173,7 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
   return {
     startSession,
     sendTurn,
+    applyModelSelection,
     interruptTurn,
     respondToRequest,
     respondToUserInput,
