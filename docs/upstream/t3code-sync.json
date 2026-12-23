@@ -5356,8 +5356,8 @@
     },
     {
       "sha": "70a416e5bf0bdd6c0919b326bffa50f78869a8cb",
-      "disposition": "defer",
-      "notes": "Review retry and reclamation against local temporary Git indexes. A pre-rewind backup can be intentionally retained for recovery and must never be swept as scratch."
+      "disposition": "port",
+      "notes": "Retry locked checkpoint index cleanup, timestamp new temporary files and reclaim stale inactive indexes. Local Git uses shared objects. Keep pre-rewind recovery copies, Git locks and untimestamped files untouched."
     },
     {
       "sha": "719a641eda87658a0775f12934f82979340f8ecf",

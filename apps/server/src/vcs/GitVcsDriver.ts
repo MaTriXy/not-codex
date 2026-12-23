@@ -34,6 +34,7 @@ import {
   type VcsStatusInput,
   type VcsStatusResult,
 } from "@notcodex/contracts";
+import { makeCheckpointIndexScratch } from "./CheckpointIndexScratch.ts";
 import { makeGitVcsDriverCore } from "./GitVcsDriverCore.ts";
 import * as VcsDriver from "./VcsDriver.ts";
 import * as VcsProcess from "./VcsProcess.ts";
@@ -819,99 +820,96 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     return patches.join("");
   });
 
+  const withCheckpointIndex = makeCheckpointIndexScratch(fileSystem, path);
   const captureFiles = Effect.fn("GitVcsDriver.captureFiles")(function* (
     input: VcsDriver.VcsCaptureCheckpointInput,
     indexCopy?: string,
   ) {
     const operation = "GitVcsDriver.checkpoints.captureCheckpoint";
     const gitCommonDir = yield* resolveGitCommonDir(input.cwd);
-    const tempIndexPath = path.join(
-      gitCommonDir,
-      `notcodex-checkpoint-index-${NodeCrypto.randomUUID()}`,
-    );
-    const commitEnv: NodeJS.ProcessEnv = {
-      ...process.env,
-      GIT_INDEX_FILE: tempIndexPath,
-      GIT_AUTHOR_NAME: "Not Codex",
-      GIT_AUTHOR_EMAIL: "notcodex@users.noreply.github.com",
-      GIT_COMMITTER_NAME: "Not Codex",
-      GIT_COMMITTER_EMAIL: "notcodex@users.noreply.github.com",
-    };
+    return yield* withCheckpointIndex(gitCommonDir, (tempIndexPath) =>
+      Effect.gen(function* () {
+        const commitEnv: NodeJS.ProcessEnv = {
+          ...process.env,
+          GIT_INDEX_FILE: tempIndexPath,
+          GIT_AUTHOR_NAME: "Not Codex",
+          GIT_AUTHOR_EMAIL: "notcodex@users.noreply.github.com",
+          GIT_COMMITTER_NAME: "Not Codex",
+          GIT_COMMITTER_EMAIL: "notcodex@users.noreply.github.com",
+        };
 
-    const cleanupTempIndex = fileSystem.remove(tempIndexPath, { force: true }).pipe(Effect.ignore);
+        if (indexCopy) {
+          yield* fileSystem.copyFile(indexCopy, tempIndexPath).pipe(
+            Effect.mapError(
+              (cause) =>
+                new VcsProcessExitError({
+                  operation,
+                  cwd: input.cwd,
+                  command: "git index copy",
+                  exitCode: 1,
+                  detail: cause.message,
+                }),
+            ),
+          );
+        } else if (yield* hasHeadCommit(input.cwd)) {
+          yield* execute({
+            operation,
+            cwd: input.cwd,
+            args: ["read-tree", "HEAD"],
+            env: commitEnv,
+          });
+        }
 
-    return yield* Effect.gen(function* () {
-      if (indexCopy) {
-        yield* fileSystem.copyFile(indexCopy, tempIndexPath).pipe(
-          Effect.mapError(
-            (cause) =>
-              new VcsProcessExitError({
-                operation,
-                cwd: input.cwd,
-                command: "git index copy",
-                exitCode: 1,
-                detail: cause.message,
-              }),
-          ),
-        );
-      } else if (yield* hasHeadCommit(input.cwd)) {
         yield* execute({
           operation,
           cwd: input.cwd,
-          args: ["read-tree", "HEAD"],
+          args: ["add", "-A", "--", "."],
           env: commitEnv,
         });
-      }
 
-      yield* execute({
-        operation,
-        cwd: input.cwd,
-        args: ["add", "-A", "--", "."],
-        env: commitEnv,
-      });
-
-      const writeTreeResult = yield* execute({
-        operation,
-        cwd: input.cwd,
-        args: ["write-tree"],
-        env: commitEnv,
-      });
-      const treeOid = writeTreeResult.stdout.trim();
-      if (treeOid.length === 0) {
-        return yield* new VcsProcessExitError({
+        const writeTreeResult = yield* execute({
           operation,
-          command: "git write-tree",
           cwd: input.cwd,
-          exitCode: 0,
-          detail: "git write-tree returned an empty tree oid.",
+          args: ["write-tree"],
+          env: commitEnv,
         });
-      }
+        const treeOid = writeTreeResult.stdout.trim();
+        if (treeOid.length === 0) {
+          return yield* new VcsProcessExitError({
+            operation,
+            command: "git write-tree",
+            cwd: input.cwd,
+            exitCode: 0,
+            detail: "git write-tree returned an empty tree oid.",
+          });
+        }
 
-      const message = `notcodex checkpoint ref=${input.checkpointRef}`;
-      const commitTreeResult = yield* execute({
-        operation,
-        cwd: input.cwd,
-        args: ["commit-tree", treeOid, "-m", message],
-        env: commitEnv,
-      });
-      const commitOid = commitTreeResult.stdout.trim();
-      if (commitOid.length === 0) {
-        return yield* new VcsProcessExitError({
+        const message = `notcodex checkpoint ref=${input.checkpointRef}`;
+        const commitTreeResult = yield* execute({
           operation,
-          command: "git commit-tree",
           cwd: input.cwd,
-          exitCode: 0,
-          detail: "git commit-tree returned an empty commit oid.",
+          args: ["commit-tree", treeOid, "-m", message],
+          env: commitEnv,
         });
-      }
+        const commitOid = commitTreeResult.stdout.trim();
+        if (commitOid.length === 0) {
+          return yield* new VcsProcessExitError({
+            operation,
+            command: "git commit-tree",
+            cwd: input.cwd,
+            exitCode: 0,
+            detail: "git commit-tree returned an empty commit oid.",
+          });
+        }
 
-      yield* execute({
-        operation,
-        cwd: input.cwd,
-        args: ["update-ref", input.checkpointRef, commitOid],
-      });
-      return commitOid;
-    }).pipe(Effect.ensuring(cleanupTempIndex));
+        yield* execute({
+          operation,
+          cwd: input.cwd,
+          args: ["update-ref", input.checkpointRef, commitOid],
+        });
+        return commitOid;
+      }),
+    );
   });
 
   const resolveRestoreTarget = Effect.fn("GitVcsDriver.resolveRestoreTarget")(function* (
