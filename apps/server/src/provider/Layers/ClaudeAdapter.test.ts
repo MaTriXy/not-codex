@@ -59,6 +59,7 @@ class FakeClaudeQuery implements AsyncIterable<SDKMessage> {
   public readonly setModelCalls: Array<string | undefined> = [];
   public readonly setPermissionModeCalls: Array<string> = [];
   public readonly setMaxThinkingTokensCalls: Array<number | null> = [];
+  backgroundTasks?: (id: string) => Promise<boolean>;
   public closeCalls = 0;
   public closeError: unknown | undefined;
 
@@ -1265,6 +1266,151 @@ describe("ClaudeAdapterLive", () => {
       Effect.provide(harness.layer),
     );
   });
+
+  for (const outcome of [
+    "retry",
+    "read",
+    "stop",
+    "failure",
+    "later call",
+    "backgrounded",
+    "task done",
+    "resolved",
+    "timeout",
+    "delayed",
+    "wake",
+  ] as const) {
+    it.effect("backgrounds only the blocking Claude tool on an unread steer - " + outcome, () => {
+      const harness = makeHarness();
+      const calls: string[] = [];
+      harness.query.backgroundTasks = async (id) => {
+        calls.push(id);
+        if (outcome === "failure") throw new Error("unsupported control request");
+        return outcome !== "timeout" && calls.length > 1;
+      };
+      return Effect.gen(function* () {
+        const adapter = yield* ClaudeAdapter;
+        const { threadId } = yield* adapter.startSession({
+          threadId: THREAD_ID,
+          provider: ProviderDriverKind.make("claudeAgent"),
+          runtimeMode: "full-access",
+        });
+        const turn = yield* adapter.sendTurn({ threadId, input: "first", attachments: [] });
+        const emit = (message: object) =>
+          harness.query.emit({
+            session_id: "session",
+            uuid: "sample",
+            parent_tool_use_id: null,
+            ...message,
+          } as unknown as SDKMessage);
+        const stream = (type: string) => emit({ type: "stream_event", event: { type } });
+        const tool = (id: string, name: string, input: object = {}) => ({
+          type: "tool_use",
+          id,
+          name,
+          input,
+        });
+        const snapshot = (
+          id: string,
+          content: object[],
+          parent_tool_use_id: string | null = null,
+        ) =>
+          emit({
+            type: "assistant",
+            parent_tool_use_id,
+            message: {
+              id,
+              type: "message",
+              role: "assistant",
+              model: "claude-sonnet-4-6",
+              content,
+            },
+          });
+        stream("message_start");
+        snapshot("nested", [tool("child", "Bash")], "parent");
+        snapshot("detached", [tool("background", "Agent", { run_in_background: true })]);
+        snapshot("mcp", [tool("mcp", "mcp__test__Bash")]);
+        snapshot("batch", [tool("shell", "Bash", { command: "build" })]);
+        yield* TestClock.adjust(1);
+        const send = (direct: boolean, id: string) =>
+          adapter.sendTurn({
+            threadId,
+            input: id,
+            attachments: [],
+            steer: { expectedTurnId: turn.turnId, clientUserMessageId: id, direct },
+          });
+        yield* send(outcome !== "delayed" && outcome !== "wake", "follow");
+        const [, prompt] = yield* Effect.promise(() =>
+          readPromptMessages(harness.getLastCreateQueryInput(), 2),
+        );
+        yield* TestClock.adjust(10);
+        assert.deepEqual(calls, []);
+        if (outcome === "later call") snapshot("batch", [tool("reader", "Read")]);
+        stream("message_stop");
+        yield* TestClock.adjust(10);
+        if (outcome === "later call") {
+          yield* TestClock.adjust("15 seconds");
+          assert.deepEqual(calls, []);
+          return;
+        }
+        if (outcome === "delayed" || outcome === "wake") {
+          assert.deepEqual(calls, []);
+          if (outcome === "wake") yield* send(true, "direct");
+          else yield* TestClock.adjust("3 seconds");
+          yield* TestClock.adjust(10);
+        }
+        assert.deepEqual(calls, ["shell"]);
+        if (outcome === "stop") yield* adapter.interruptTurn(threadId, turn.turnId);
+        if (outcome === "read")
+          emit({ type: "command_lifecycle", command_uuid: prompt?.uuid, state: "started" });
+        if (outcome === "resolved")
+          emit({
+            type: "user",
+            message: {
+              role: "user",
+              content: [{ type: "tool_result", tool_use_id: "shell", content: "done" }],
+            },
+          });
+        if (outcome === "task done" || outcome === "backgrounded") {
+          emit({
+            type: "system",
+            subtype: "task_started",
+            task_id: "task",
+            tool_use_id: "shell",
+            description: "build",
+          });
+          if (outcome === "backgrounded") {
+            emit({
+              type: "system",
+              subtype: "task_updated",
+              task_id: "task",
+              patch: { is_backgrounded: true },
+            });
+          } else {
+            emit({
+              type: "system",
+              subtype: "task_notification",
+              task_id: "task",
+              status: "completed",
+              summary: "done",
+            });
+          }
+        }
+        if (outcome === "retry") yield* send(true, "again");
+        yield* TestClock.adjust(10);
+        yield* TestClock.adjust("20 seconds");
+        if (outcome === "timeout") {
+          assert.isAtLeast(calls.length, 14);
+          assert.isAtMost(calls.length, 16);
+        } else if (outcome === "retry" || outcome === "delayed" || outcome === "wake") {
+          assert.deepEqual(calls, ["shell", "shell"]);
+          yield* send(true, "last");
+          yield* TestClock.adjust("5 seconds");
+          assert.equal(calls.length, 2);
+        } else assert.deepEqual(calls, ["shell"]);
+      }).pipe(Effect.provide(harness.layer));
+    });
+  }
 
   for (const outcome of ["started", "discarded", "echoed", "legacy"] as const) {
     it.effect("tracks targeted Claude delivery when a follow-up is " + outcome, () => {

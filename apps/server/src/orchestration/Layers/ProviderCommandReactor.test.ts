@@ -5854,7 +5854,7 @@ describe("ProviderCommandReactor", () => {
       ...queueAfterActive("follow"),
       dispatchMode: { type: "steer_active" as const, targetRunId: run.id },
     };
-    await h.runEffect(h.engine.dispatch(follow));
+    await h.runEffect(h.engine.dispatch(follow, { origin: { surface: "mobile" } }));
     await h.runEffect(h.engine.dispatch(follow));
     await h.runEffect(
       h.engine.dispatch({
@@ -5868,7 +5868,7 @@ describe("ProviderCommandReactor", () => {
     expect(h.sendTurn.mock.calls[1]?.[0]).toMatchObject({
       input: follow.text,
       modelSelection: { instanceId },
-      steer: { expectedTurnId: "turn-1", clientUserMessageId: follow.messageId },
+      steer: { expectedTurnId: "turn-1", clientUserMessageId: follow.messageId, direct: true },
     });
     expect((await h.history()).attempts).toHaveLength(1);
     expect((await h.detail())?.waitingRuns).toMatchObject([{ messageId: "queued-skill" }]);

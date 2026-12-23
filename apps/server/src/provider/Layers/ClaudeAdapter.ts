@@ -20,6 +20,7 @@ import {
   type ModelUsage,
 } from "@anthropic-ai/claude-agent-sdk";
 import { startsWithClaudePath } from "@notcodex/shared/waitingRuns";
+import { makeClaudeSteerMoves } from "./ClaudeSteerMoves.ts";
 import { makeClaudeSteerReceipts } from "./ClaudeSteerReceipts.ts";
 import { readClaudeLaunchArgs } from "../Drivers/ClaudeLaunchArgs.ts";
 import {
@@ -142,6 +143,7 @@ interface ClaudeTurnState {
    */
   readonly synthetic?: boolean;
   readonly steering?: ReturnType<typeof makeClaudeSteerReceipts>;
+  readonly moves?: ReturnType<typeof makeClaudeSteerMoves>;
   readonly items: Array<unknown>;
   readonly assistantTextBlocks: Map<number, AssistantTextBlockState>;
   readonly assistantTextBlockOrder: Array<AssistantTextBlockState>;
@@ -321,6 +323,7 @@ interface ClaudeSessionContext {
 }
 
 interface ClaudeQueryRuntime extends AsyncIterable<SDKMessage> {
+  readonly backgroundTasks?: (toolUseId: string) => Promise<boolean>;
   readonly setModel: (model?: string) => Promise<void>;
   readonly setPermissionMode: (mode: PermissionMode) => Promise<void>;
   readonly setMaxThinkingTokens: (maxThinkingTokens: number | null) => Promise<void>;
@@ -1723,6 +1726,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         options: input.options,
       }) as ClaudeQueryRuntime);
 
+  const adapterScope = yield* Effect.scope;
   const sessions = new Map<ThreadId, ClaudeSessionContext>();
   const runtimeEventQueue = yield* Queue.unbounded<ProviderRuntimeEvent>();
 
@@ -2745,6 +2749,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     }
 
     for (const toolResult of toolResultBlocksFromUserMessage(message)) {
+      if (!message.parent_tool_use_id) context.turnState?.moves?.finish(toolResult.toolUseId);
       const toolEntry = Array.from(context.inFlightTools.entries()).find(
         ([, tool]) => tool.itemId === toolResult.toolUseId,
       );
@@ -3373,8 +3378,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         const patch = message.patch;
         const status =
           patch.status !== undefined ? CLAUDE_TASK_PATCH_STATUS[patch.status] : undefined;
-        if (status === "completed" || status === "failed" || status === "cancelled") {
-          context.liveTaskIds.delete(message.task_id);
+        const ended = status === "completed" || status === "failed" || status === "cancelled";
+        if (ended) context.liveTaskIds.delete(message.task_id);
+        if (ended || patch.is_backgrounded) {
+          context.turnState?.moves?.finish(context.taskAgents.get(message.task_id)?.toolUseId);
         }
         const endedAt =
           typeof patch.end_time === "number" && Number.isFinite(patch.end_time)
@@ -3399,6 +3406,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       }
       case "task_notification": {
         context.liveTaskIds.delete(message.task_id);
+        context.turnState?.moves?.finish(
+          message.tool_use_id ?? context.taskAgents.get(message.task_id)?.toolUseId,
+        );
         yield* emitThreadTokenUsage(
           context,
           normalizeClaudeTaskProgressTokenUsage(message.usage, context),
@@ -3617,6 +3627,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
 
     const released = context.turnState?.steering?.observe(message);
     if (released) yield* handleResultMessage(context, released);
+    const moves = context.turnState?.moves;
+    if (moves) yield* moves.observe(message);
 
     // Wire-only command bookkeeping is consumed above.
     if (sdkMessageType(message) === "command_lifecycle") {
@@ -4354,7 +4366,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         ...(input.cwd ? { cwd: input.cwd } : {}),
         ...(apiModelId ? { model: apiModelId } : {}),
         pathToClaudeCodeExecutable: claudeBinaryPath,
-        systemPrompt: { type: "preset", preset: "claude_code" },
+        systemPrompt: {
+          type: "preset",
+          preset: "claude_code",
+          append:
+            'When a tool reports "Manually backgrounded by user", Not Codex may have moved it to deliver a follow-up message.',
+        },
         settingSources: [...CLAUDE_SETTING_SOURCES],
         // `ultracode` is a Claude Code setting, not an API effort level. It is
         // normalized to `xhigh` above and paired with `settings.ultracode`.
@@ -4607,11 +4624,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         context.pendingApprovals.size > 0 ||
         context.pendingUserInputs.size > 0 ||
         (nativeThreadId && nativeThreadId !== context.resumeSessionId) ||
-        !target.steering.offer(uuid, clientUserMessageId, () =>
+        !target.steering.offer(uuid, clientUserMessageId, input.steer.direct === true, () =>
           Queue.offerUnsafe(context.promptQueue, { type: "message", message }),
         )
       )
         return yield* unavailable();
+      if (target.moves) yield* target.moves.schedule();
       return { threadId: context.session.threadId, turnId: target.turnId };
     }
 
@@ -4666,8 +4684,28 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
 
     const turnId = steeringTurnState?.turnId ?? TurnId.make(yield* randomUUIDv4);
     if (steeringTurnState === null) {
+      const steering = makeClaudeSteerReceipts();
+      const move = context.query.backgroundTasks?.bind(context.query);
       const turnState: ClaudeTurnState = {
-        steering: makeClaudeSteerReceipts(),
+        steering,
+        ...(move
+          ? {
+              moves: makeClaudeSteerMoves({
+                scope: adapterScope,
+                move,
+                pending: () => {
+                  if (
+                    context.stopped ||
+                    context.turnState?.steering !== steering ||
+                    context.pendingApprovals.size ||
+                    context.pendingUserInputs.size
+                  )
+                    return;
+                  return steering.priority();
+                },
+              }),
+            }
+          : {}),
         turnId,
         startedAt: yield* nowIso,
         items: [],
