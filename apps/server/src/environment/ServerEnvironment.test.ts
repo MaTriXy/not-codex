@@ -95,6 +95,7 @@ it.layer(NodeServices.layer)("ServerEnvironmentLive", (it) => {
       expect(second.capabilities.threadModelSelection).toBe(true);
       expect(second.capabilities.queueAfterActive).toBe(true);
       expect(second.capabilities.queuedImages).toBe(true);
+      expect(second.capabilities.queuedRunEdit).toBe(true);
       expect(second.capabilities.queuedRunReorder).toBe(true);
       expect(second.capabilities.queuedRunCancel).toBe(true);
       expect(second.capabilities.runInterrupt).toBe(true);

@@ -1233,3 +1233,23 @@ it("provider.switch targets one model selection and accepts no client-supplied h
   assert.throws(() => decode({ ...command, context: "injected" }));
   assert.throws(() => decode({ ...command, modelSelection: undefined }));
 });
+
+it("accepts text edits by run ID and rejects unsupported replacements", () => {
+  const decode = Schema.decodeUnknownSync(ClientOrchestrationCommand);
+  const command = {
+    type: "queued-run.edit",
+    threadId: "t",
+    runId: "r",
+    commandId: "edit",
+    text: "  keep spaces  ",
+  };
+  assert.deepEqual<unknown>(decode(command), command);
+  for (const fields of [
+    { attachments: [] },
+    { text: "  " },
+    { runId: undefined },
+    { messageId: "someone-else" },
+    { modelSelection: {} },
+  ])
+    assert.throws(() => decode({ ...command, ...fields }));
+});

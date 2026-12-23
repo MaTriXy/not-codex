@@ -744,6 +744,7 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
         <WaitingThreadMessages
           environmentId={props.environmentId}
           threadId={props.selectedThread.id}
+          canEdit={props.serverConfig?.environment.capabilities.queuedRunEdit === true}
           canMove={props.serverConfig?.environment.capabilities.queuedRunReorder === true}
           canCancel={props.serverConfig?.environment.capabilities.queuedRunCancel === true}
           connected={props.connectionState === "connected"}

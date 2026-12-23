@@ -1,4 +1,6 @@
 import type {
+  MessageId,
+  OrchestrationV2QueuedRunEdit,
   OrchestrationCommand,
   OrchestrationEvent,
   OrchestrationReadModel,
@@ -25,6 +27,22 @@ export const makeEventSink = Effect.gen(function* () {
   const commandReceiptRepository = yield* OrchestrationCommandReceiptRepository;
   const outbox = yield* makeEffectOutbox;
 
+  // A restarted command model need not contain older messages. Resolve the
+  // original user message by the durable run, then recheck it on commit.
+  const waitingMessage = Effect.fn("EventSink.waitingMessage")(function* (
+    command: OrchestrationV2QueuedRunEdit,
+  ) {
+    const [message] = yield* sql<{ messageId: MessageId; createdAt: string }>`
+      SELECT m.message_id AS "messageId",m.created_at AS "createdAt"
+      FROM orchestration_v2_effect_outbox e
+      JOIN orchestration_v2_projection_runs r ON r.run_id=e.effect_id AND r.thread_id=e.thread_id
+      JOIN projection_thread_messages m ON m.thread_id=r.thread_id
+        AND m.message_id=json_extract(r.payload_json,'$.userMessageId')
+      WHERE e.effect_id=${command.runId} AND e.thread_id=${command.threadId}
+        AND e.status='pending' AND e.effect_type='provider-turn.wait'
+        AND r.status='queued' AND m.role='user' AND m.turn_id IS NULL`;
+    return message;
+  });
   const writeWithEffects = Effect.fn("EventSink.writeWithEffects")(function* (
     command: OrchestrationCommand,
     aggregate: {
@@ -75,6 +93,17 @@ export const makeEventSink = Effect.gen(function* () {
                   detail: "Finish active and queued runs before switching providers.",
                 });
               }
+            }
+            if (
+              command.type === "queued-run.edit" &&
+              (nextEvent.type !== "thread.message-sent" ||
+                !("messageId" in nextEvent.payload) ||
+                (yield* waitingMessage(command))?.messageId !== nextEvent.payload.messageId)
+            ) {
+              return yield* new OrchestrationCommandInvariantError({
+                commandType: command.type,
+                detail: "This message is no longer waiting on this thread.",
+              });
             }
             if (command.type === "queued-run.reorder" && !(yield* outbox.reorderWaiting(command))) {
               return yield* new OrchestrationCommandInvariantError({
@@ -202,6 +231,10 @@ export const makeEventSink = Effect.gen(function* () {
   });
   return {
     writeWithEffects,
+    waitingMessage: (command: OrchestrationV2QueuedRunEdit) =>
+      waitingMessage(command).pipe(
+        Effect.mapError(toPersistenceSqlError("EventSink.waitingMessage")),
+      ),
     threadControl: (threadId: ThreadId) =>
       outbox.runs
         .threadControl(threadId)

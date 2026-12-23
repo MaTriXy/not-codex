@@ -55,6 +55,7 @@ export type QueueThreadMessageInput = Omit<
 >;
 export type SetThreadModelSelectionInput = CommandInput<"thread.model-selection.set">;
 export type SwitchThreadProviderInput = CommandInput<"provider.switch">;
+export type EditQueuedRunInput = CommandInput<"queued-run.edit">;
 export type ReorderQueuedRunInput = CommandInput<"queued-run.reorder">;
 export type CancelQueuedRunInput = CommandInput<"queued-run.cancel">;
 export type InterruptRunInput = CommandInput<"run.interrupt">;
@@ -342,6 +343,15 @@ export const switchThreadProvider: (input: SwitchThreadProviderInput) => Command
   });
 });
 
+export const editQueuedRun: (input: EditQueuedRunInput) => CommandEffect = Effect.fn(
+  "EnvironmentCommands.editQueuedRun",
+)(function* (input) {
+  return yield* dispatch({
+    ...input,
+    type: "queued-run.edit",
+    commandId: yield* commandId(input),
+  });
+});
 export const reorderQueuedRun: (input: ReorderQueuedRunInput) => CommandEffect = Effect.fn(
   "EnvironmentCommands.reorderQueuedRun",
 )(function* (input) {

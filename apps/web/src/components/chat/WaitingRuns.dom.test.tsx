@@ -52,3 +52,65 @@ it("moves by stable run IDs without cancelling or submitting the form", () => {
     vi.unstubAllGlobals();
   }
 });
+
+it("keeps an edit on failure and saves against the same run without submitting the composer", async () => {
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const onEdit = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+  const onSubmit = vi.fn();
+  const id = MessageId.make("message");
+  const runs = [{ runId: RunId.make("run"), messageId: id }];
+  const messages = [
+    {
+      id,
+      role: "user" as const,
+      text: "  original  ",
+      streaming: false,
+      turnId: null,
+      createdAt: "2026-12-23T00:00:00Z",
+      updatedAt: "2026-12-23T00:00:00Z",
+    },
+  ];
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  try {
+    act(() =>
+      root.render(
+        <form onSubmit={onSubmit}>
+          <WaitingRuns
+            runs={runs}
+            messages={messages}
+            onEdit={onEdit}
+            onCancel={undefined}
+            disabled={false}
+          />
+        </form>,
+      ),
+    );
+    const click = async (label: string) =>
+      await act(async () =>
+        host.querySelector<HTMLButtonElement>('[aria-label="' + label + '"]')!.click(),
+      );
+    await click("Edit queued message 1");
+    const field = host.querySelector("textarea")!;
+    expect(field.value).toBe("  original  ");
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(
+        field,
+        "revised",
+      );
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await click("Save queued edit");
+    expect(host.querySelector("textarea")?.value).toBe("revised");
+    await click("Save queued edit");
+    expect(onEdit.mock.calls).toEqual([
+      ["run", "revised"],
+      ["run", "revised"],
+    ]);
+    expect(host.querySelector("textarea")).toBeNull();
+    expect(onSubmit).not.toHaveBeenCalled();
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});

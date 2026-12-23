@@ -1054,3 +1054,56 @@ describe("applyThreadDetailEvent", () => {
     });
   });
 });
+
+it("projects an edited queued prompt once and keeps the image and live turn", () => {
+  const id = MessageId.make("photo");
+  const runId = RunId.make("queued");
+  const message = {
+    id,
+    role: "user",
+    createdAt: baseThread.createdAt,
+    updatedAt: baseThread.updatedAt,
+    text: "before",
+    streaming: false,
+    turnId: null,
+    attachments: [
+      {
+        type: "image",
+        id: "thread-1-screenshot",
+        name: "screenshot.png",
+        mimeType: "image/png",
+        sizeBytes: 6,
+      },
+    ],
+  } as const;
+  const thread = { ...baseThread, messages: [message], waitingRuns: [{ runId, messageId: id }] };
+  const updatedAt = "2026-04-02T00:00:00.000Z";
+  const result = applyThreadDetailEvent(thread, {
+    ...baseEventFields,
+    sequence: 2,
+    occurredAt: updatedAt,
+    aggregateKind: "thread",
+    aggregateId: thread.id,
+    type: "thread.message-sent",
+    payload: {
+      threadId: thread.id,
+      messageId: id,
+      editedQueuedRunId: runId,
+      queueAfterActive: true,
+      role: "user",
+      text: "after",
+      turnId: null,
+      streaming: false,
+      createdAt: message.createdAt,
+      updatedAt,
+    },
+  });
+  expect(result).toMatchObject({
+    kind: "updated",
+    thread: {
+      waitingRuns: thread.waitingRuns,
+      messages: [{ ...message, text: "after", updatedAt }],
+      latestTurn: thread.latestTurn,
+    },
+  });
+});

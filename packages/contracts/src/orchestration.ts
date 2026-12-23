@@ -925,6 +925,16 @@ export const OrchestrationV2ProviderSwitch = Schema.Struct({
 }).annotate({ parseOptions: { onExcessProperty: "error" } });
 export type OrchestrationV2ProviderSwitch = typeof OrchestrationV2ProviderSwitch.Type;
 
+// Text-only edits leave the admitted model, attachments and queue position intact.
+export const OrchestrationV2QueuedRunEdit = Schema.Struct({
+  type: Schema.Literal("queued-run.edit"),
+  commandId: CommandId,
+  threadId: ThreadId,
+  runId: RunId,
+  text: Schema.String.check(Schema.isPattern(/\S/)),
+}).annotate({ parseOptions: { onExcessProperty: "error" } });
+export type OrchestrationV2QueuedRunEdit = typeof OrchestrationV2QueuedRunEdit.Type;
+
 const WaitingRunMove = Schema.Struct({
   runId: RunId,
   beforeRunId: Schema.NullOr(RunId),
@@ -1023,6 +1033,7 @@ const DispatchableClientOrchestrationCommand = Schema.Union([
   ThreadTurnStartCommand,
   OrchestrationV2ThreadModelSelectionSet,
   OrchestrationV2ProviderSwitch,
+  OrchestrationV2QueuedRunEdit,
   OrchestrationV2QueuedRunReorder,
   OrchestrationV2QueuedRunCancel,
   OrchestrationV2RunInterrupt,
@@ -1057,6 +1068,7 @@ export const ClientOrchestrationCommand = Schema.Union([
   ClientThreadTurnStartCommand,
   OrchestrationV2ThreadModelSelectionSet,
   OrchestrationV2ProviderSwitch,
+  OrchestrationV2QueuedRunEdit,
   OrchestrationV2QueuedRunReorder,
   OrchestrationV2QueuedRunCancel,
   OrchestrationV2RunInterrupt,
@@ -1367,6 +1379,7 @@ export const ThreadInteractionModeSetPayload = Schema.Struct({
 });
 
 export const ThreadMessageSentPayload = Schema.Struct({
+  editedQueuedRunId: Schema.optionalKey(RunId),
   queueAfterActive: Schema.optionalKey(Schema.Literal(true)),
   threadId: ThreadId,
   messageId: MessageId,

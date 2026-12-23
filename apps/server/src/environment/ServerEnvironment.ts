@@ -159,6 +159,7 @@ export const make = Effect.gen(function* () {
       threadModelSelection: true,
       queueAfterActive: true,
       queuedImages: true,
+      queuedRunEdit: true,
       queuedRunReorder: true,
       queuedRunCancel: true,
       threadSnooze: true,

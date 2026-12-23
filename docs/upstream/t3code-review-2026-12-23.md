@@ -545,6 +545,24 @@ before registration. Ordinary web links still load inside the preview.
 The two reviewed commits advance the continuous audit. At the same public
 snapshot of `6e24a682aa`, 20,056 commits remain unclassified.
 
+## Editing queued text
+
+The Not Codex implementation of `queued-run.edit` from `de34391427` accepts
+nonempty text for a waiting run. Web and mobile show the editor only for
+loaded messages on servers advertising `queuedRunEdit`. The editor uses the
+original text, including whitespace, even when an image name serves as the
+display label. A failed save leaves the draft available while the run waits.
+
+Resolve the target from the outbox and recheck it inside the event transaction.
+Reusing the original message ID keeps the queue order, provider selection,
+attachments and creation time. An accepted receipt can replay after delivery.
+A new edit after release or cancellation fails. Reusing the receipt for
+another run or different text also fails.
+
+Model, context and attachment replacement remain separate work. Reject these
+fields on this command until the server can apply and replay them together.
+The larger engine port remains open.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `0009aacdf1`. The
