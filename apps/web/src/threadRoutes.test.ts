@@ -160,3 +160,28 @@ describe("threadRoutes", () => {
     ).toBe("missing");
   });
 });
+
+it("opens saved active conversations before the list loads and leaves archived and deleted entries hidden", () => {
+  const input = {
+    bootstrapComplete: false,
+    serverThreadShellExists: false,
+    serverThreadDetailExists: true,
+    serverThreadDetailDeleted: false,
+    draftThreadExists: false,
+    serverThreadDetailArchived: false,
+  };
+  expect(resolveThreadRouteRenderState(input)).toBe("ready");
+  expect(resolveThreadRouteRenderState({ ...input, serverThreadDetailDeleted: true })).toBe(
+    "loading",
+  );
+  expect(resolveThreadRouteRenderState({ ...input, serverThreadDetailArchived: true })).toBe(
+    "loading",
+  );
+  expect(
+    resolveThreadRouteRenderState({
+      ...input,
+      serverThreadDetailDeleted: true,
+      bootstrapComplete: true,
+    }),
+  ).toBe("missing");
+});

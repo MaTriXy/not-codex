@@ -618,6 +618,7 @@ export function PreviewView({ threadRef, tabId: requestedTabId, configuredUrls, 
         trailingActions={
           previewBridge ? (
             <PreviewMoreMenu
+              threadRef={threadRef}
               tabId={tabId}
               hasWebContents={desktopOverlay !== null}
               zoomFactor={desktopOverlay?.zoomFactor ?? 1}

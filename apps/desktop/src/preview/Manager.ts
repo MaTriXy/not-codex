@@ -1326,6 +1326,25 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     return state;
   });
 
+  /**
+   * A detached DevTools window has no menu bar off macOS, so menu shortcuts miss it, and Electron
+   * emits no `before-input-event` for it. Only its own page sees the key.
+   */
+  const CLOSE_DEVTOOLS_ON_CTRL_W = `addEventListener("keydown", (event) => {
+  if (event.key.toLowerCase() !== "w" || !event.ctrlKey) return;
+  if (event.altKey || event.shiftKey || event.metaKey) return;
+  event.preventDefault();
+  window.close();
+}, true)`;
+
+  const closeDevTools = Effect.fn("PreviewManager.closeDevTools")(function* (tabId: string) {
+    const webContentsId = (yield* SynchronizedRef.get(tabsRef)).get(tabId)?.webContentsId;
+    if (webContentsId == null) return;
+    const wc = webContents.fromId(webContentsId);
+    if (!wc || wc.isDestroyed() || !wc.isDevToolsOpened()) return;
+    yield* attempt({ operation: "closeDevTools", tabId, webContentsId }, () => wc.closeDevTools());
+  });
+
   const closeTab = Effect.fn("PreviewManager.closeTab")(function* (tabId: string) {
     const tab = (yield* SynchronizedRef.get(tabsRef)).get(tabId);
     if (!tab) return;
@@ -1541,9 +1560,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   const openDevTools = Effect.fn("PreviewManager.openDevTools")(function* (tabId: string) {
     const wc = yield* requireWebContents(tabId);
     if (wc.isDevToolsOpened()) {
-      yield* attempt({ operation: "openDevTools.focus", tabId, webContentsId: wc.id }, () =>
-        wc.devToolsWebContents?.focus(),
-      );
+      yield* closeDevTools(tabId);
       return;
     }
     yield* detachControlSession(wc.id);
@@ -1551,6 +1568,13 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       wc.once("devtools-closed", () => {
         if (!wc.isDestroyed()) runFork(ensureControlSession(wc).pipe(Effect.ignore));
       });
+      if (hostPlatform !== "darwin") {
+        wc.once("devtools-opened", () => {
+          void wc.devToolsWebContents
+            ?.executeJavaScript(CLOSE_DEVTOOLS_ON_CTRL_W)
+            .catch(() => undefined);
+        });
+      }
       wc.openDevTools({ mode: "detach" });
     });
   });
@@ -2543,6 +2567,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     hardReload,
     navigate,
     openDevTools,
+    closeDevTools,
     pickElement,
     refresh,
     registerWebview,
@@ -2855,6 +2880,7 @@ export class PreviewManager extends Context.Service<
     readonly resetZoom: (tabId: string) => Effect.Effect<void, PreviewManagerError>;
     readonly hardReload: (tabId: string) => Effect.Effect<void, PreviewManagerError>;
     readonly openDevTools: (tabId: string) => Effect.Effect<void, PreviewManagerError>;
+    readonly closeDevTools: (tabId: string) => Effect.Effect<void, PreviewManagerError>;
     readonly clearCookies: () => Effect.Effect<void, PreviewManagerError>;
     readonly clearCache: () => Effect.Effect<void, PreviewManagerError>;
     readonly getBrowserPartition: (scope?: string) => Effect.Effect<string, PreviewManagerError>;
@@ -2946,6 +2972,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
     resetZoom: operations.resetZoom,
     hardReload: operations.hardReload,
     openDevTools: operations.openDevTools,
+    closeDevTools: operations.closeDevTools,
     clearCookies: Effect.fn("PreviewManager.clearCookies")(function* () {
       yield* browserSession
         .clearCookies()

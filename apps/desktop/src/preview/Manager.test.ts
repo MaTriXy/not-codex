@@ -572,6 +572,69 @@ describe("PreviewManager", () => {
     ),
   );
 
+  effectIt.effect("toggles detached DevTools and closes them safely when the panel closes", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const listeners = new Map<string, (...args: unknown[]) => void>();
+        let opened = false;
+        const executeJavaScript = vi.fn(async (_source: string) => undefined);
+        const closeDevTools = vi.fn(() => {
+          opened = false;
+          listeners.get("devtools-closed")?.();
+        });
+        fromId.mockReturnValue({
+          isDevToolsOpened: () => opened,
+          devToolsWebContents: { executeJavaScript, focus: vi.fn() },
+          openDevTools: () => {
+            opened = true;
+            listeners.get("devtools-opened")?.();
+          },
+          closeDevTools,
+          id: 42,
+          isDestroyed: () => false,
+          getType: () => "webview",
+          getURL: () => "https://example.com",
+          getTitle: () => "Example",
+          isLoading: () => false,
+          isFocused: () => true,
+          getZoomFactor: () => 1,
+          setZoomFactor: vi.fn(),
+          on: vi.fn((event: string, listener: (...args: unknown[]) => void) => {
+            listeners.set(event, listener);
+          }),
+          once: vi.fn((event: string, listener: (...args: unknown[]) => void) => {
+            listeners.set(event, listener);
+          }),
+          off: vi.fn(),
+          ipc: { on: vi.fn(), off: vi.fn(), removeListener: vi.fn() },
+          send: webviewSend,
+          navigationHistory: { canGoBack: () => false, canGoForward: () => false },
+          setWindowOpenHandler: vi.fn(),
+          debugger: {
+            isAttached: () => false,
+            attach: vi.fn(),
+            sendCommand: vi.fn(async () => undefined),
+            on: vi.fn(),
+            off: vi.fn(),
+          },
+        } as never);
+
+        yield* manager.createTab("tab_1");
+        yield* manager.registerWebview("tab_1", 42);
+        yield* manager.openDevTools("tab_1");
+        expect(opened).toBe(true);
+        yield* manager.openDevTools("tab_1");
+        expect(closeDevTools).toHaveBeenCalledOnce();
+        expect(executeJavaScript).toHaveBeenCalledWith(expect.stringContaining("ctrlKey"));
+        yield* manager.openDevTools("tab_1");
+        yield* manager.closeDevTools("tab_1");
+        yield* manager.closeDevTools("tab_1");
+        yield* manager.closeDevTools("missing");
+        expect(closeDevTools).toHaveBeenCalledTimes(2);
+      }),
+    ),
+  );
+
   effectIt.effect("keeps element picking active during subframe navigation", () =>
     withManager((manager) =>
       Effect.gen(function* () {

@@ -1,5 +1,7 @@
 "use client";
 
+import type { ScopedThreadRef } from "@notcodex/contracts";
+import { toggleDesktopTabDevTools } from "~/browser/previewDevTools";
 import { Minus, MoreVertical, Plus as PlusIcon, RotateCcw } from "lucide-react";
 
 import { Button } from "~/components/ui/button";
@@ -9,6 +11,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { previewBridge } from "./previewBridge";
 
 interface Props {
+  threadRef: ScopedThreadRef;
   /** Active preview tab id. Tab-targeting actions are disabled without it. */
   tabId: string | null;
   /**
@@ -31,6 +34,7 @@ interface Props {
  * when the desktop bridge is present, so we can call it unconditionally.
  */
 export function PreviewMoreMenu({
+  threadRef,
   tabId,
   hasWebContents,
   zoomFactor,
@@ -66,8 +70,11 @@ export function PreviewMoreMenu({
         <MenuItem onClick={callTab(bridge.hardReload)} disabled={tabDisabled}>
           Hard reload
         </MenuItem>
-        <MenuItem onClick={callTab(bridge.openDevTools)} disabled={tabDisabled}>
-          Open DevTools
+        <MenuItem
+          onClick={callTab((id) => toggleDesktopTabDevTools(threadRef, id))}
+          disabled={tabDisabled}
+        >
+          Toggle DevTools
         </MenuItem>
         <MenuItem onClick={onToggleDeviceToolbar} disabled={tabDisabled}>
           {deviceToolbarVisible ? "Hide device toolbar" : "Show device toolbar"}

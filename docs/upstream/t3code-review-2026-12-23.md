@@ -698,6 +698,19 @@ Keep the parent disposition open for context edits and remaining engine work.
 The refreshed range has 20,060 unclassified commits and 266 decisions remain
 deferred across the ledger.
 
+## Saved conversations and preview windows through `e97c1c7da0`
+
+Port `345f7dd503` to the local router. An active cached conversation can
+render while the environment list loads. Keep deleted and archived details
+out of that fallback. Adapt `69af87b028` to the Not Codex right panel store.
+Toggling DevTools, closing its panel or tab, archiving, settling or deleting
+the thread closes its detached inspector. Merely hiding a row leaves it open.
+Keep detached Ctrl+W handling scoped to DevTools on non-macOS hosts.
+
+The other five changes in this window depend on upcoming V2 projections,
+grouped sidebar rows, the integrated updater or the Word renderer. Record them
+as deferred. Leave the continuous audit and import boundaries unchanged.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `cb49e5d720`. The
