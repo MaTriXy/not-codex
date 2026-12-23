@@ -5708,6 +5708,21 @@
       "sha": "56e272e22c91f941a2e65dd4c05ea1b0f8115c84",
       "disposition": "defer",
       "notes": "Include the GitLab push cancellation caveat when adding the pull_request_merge MCP tool. The GitLab CLI already distinguishes immediate merge and auto-merge, but the tool description is absent."
+    },
+    {
+      "sha": "ac9ceacc00200d7f7bc95091cee94581ccce5e07",
+      "disposition": "defer",
+      "notes": "When integrating idle Claude compaction, distinguish active native background work from tasks that owe a wake. The local adapter lacks both the scheduled cache-expiry compaction service and its wake query."
+    },
+    {
+      "sha": "0dedb0918c9f800782e94e973db2368097cd0f0f",
+      "disposition": "port",
+      "notes": "Explain supported inputs for explicit ChatGPT sharing rejections in Codex request errors, stream notifications and failed turns. Keep the original diagnostics, CLI authentication and retry behavior."
+    },
+    {
+      "sha": "343138316229df317242a55c8f2224868095ca4e",
+      "disposition": "defer",
+      "notes": "Distinguish threads started over a limited link from threads received over that link in the peer handoff refusal. The local provider context handoff does not move threads between machines."
     }
   ]
 }
