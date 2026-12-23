@@ -401,6 +401,7 @@ const TurnCompletedPayload = Schema.Struct({
 export type TurnCompletedPayload = typeof TurnCompletedPayload.Type;
 
 const TurnAbortedPayload = Schema.Struct({
+  interruptedByUser: Schema.optionalKey(Schema.Literal(true)),
   reason: TrimmedNonEmptyStringSchema,
 });
 export type TurnAbortedPayload = typeof TurnAbortedPayload.Type;

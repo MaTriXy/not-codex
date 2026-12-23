@@ -369,6 +369,44 @@ describe("ProviderRuntimeIngestion", () => {
     });
   });
 
+  it("settles only a confirmed OpenCode interruption on the same active turn", async () => {
+    const h = await createHarness();
+    const base = {
+      threadId: asThreadId("thread-1"),
+      turnId: asTurnId("oc-turn"),
+      createdAt: "2026-01-01T00:00:01.000Z",
+      provider: ProviderDriverKind.make("opencode"),
+      providerInstanceId: ProviderInstanceId.make("opencode"),
+    };
+    h.emit({ ...base, type: "turn.started", eventId: asEventId("oc-start") });
+    h.emit({
+      ...base,
+      type: "turn.aborted",
+      eventId: asEventId("oc-error"),
+      payload: { reason: "failed to submit" },
+    });
+    h.emit({
+      ...base,
+      type: "turn.aborted",
+      turnId: asTurnId("old-turn"),
+      eventId: asEventId("oc-old"),
+      payload: { reason: "stopped", interruptedByUser: true },
+    });
+    await h.drain();
+    expect((await h.readModel()).threads[0]?.session?.activeTurnId).toBe(base.turnId);
+    h.emit({
+      ...base,
+      type: "turn.aborted",
+      eventId: asEventId("oc-stop"),
+      payload: { reason: "stopped", interruptedByUser: true },
+    });
+    await h.drain();
+    expect((await h.readModel()).threads[0]?.session).toMatchObject({
+      status: "interrupted",
+      activeTurnId: null,
+    });
+  });
+
   it("keeps a rejected provider wake from completing a pending user turn", async () => {
     const h = await createHarness();
     const threadId = asThreadId("thread-1");

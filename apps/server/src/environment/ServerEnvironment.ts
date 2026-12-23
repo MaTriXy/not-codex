@@ -180,6 +180,7 @@ export const make = Effect.gen(function* () {
       deferredWorktreeLaunch: true,
       resumeInterruptedCodex: true,
       resumeInterruptedClaude: true,
+      resumeInterruptedOpenCode: true,
       resumeUnsentRun: true,
       preparedRunRetry: true,
       queueHold: true,

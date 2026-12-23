@@ -9,7 +9,7 @@ import type {
 } from "@notcodex/contracts";
 
 export function isNativeResumeProvider(provider: string | null | undefined) {
-  return provider === "codex" || provider === "claudeAgent";
+  return provider === "codex" || provider === "claudeAgent" || provider === "opencode";
 }
 
 export function isSteeringProvider(provider: string | null | undefined) {
