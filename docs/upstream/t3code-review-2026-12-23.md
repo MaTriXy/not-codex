@@ -1164,6 +1164,17 @@ The PR review guide, merge tool description, translated settings search and
 calendar labels depend on their respective upstream features. Keep the five
 corresponding commits deferred in the ledger.
 
+## Public head at `3431383162`
+
+When the Codex CLI returns a ChatGPT sharing rejection for unsupported input,
+show which inputs are supported. Preserve the original notification for
+diagnostics and keep the same guidance on the failed turn. Only explicit
+sharing codes qualify. This does not change authentication or retry policy.
+
+The Claude idle compaction fix needs cache-expiry scheduling and a way to
+query pending background results. The peer transfer fix needs a record of
+where a limited-link thread originated. Both remain deferred.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `352710d497`. The

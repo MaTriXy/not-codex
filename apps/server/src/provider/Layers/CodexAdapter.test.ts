@@ -896,6 +896,48 @@ lifecycleLayer("CodexAdapterLive lifecycle", (it) => {
     }),
   );
 
+  it.effect(
+    "keeps ChatGPT sharing guidance through the failed turn and preserves raw details",
+    () =>
+      Effect.gen(function* () {
+        const { adapter, runtime } = yield* startLifecycleRuntime();
+        const base = {
+          kind: "notification",
+          provider: ProviderDriverKind.make("codex"),
+          threadId: asThreadId("thread-1"),
+          createdAt: "2026-01-01T00:00:00.000Z",
+          turnId: asTurnId("turn-1"),
+        } as const;
+        const error = {
+          message: "Unsupported input",
+          additionalDetails:
+            '{"error":{"code":"subscription_sharing_unsupported_capability","message":"subscription sharing supports text, image, and file input."}}',
+        };
+        const payload = { threadId: "thread-1", turnId: "turn-1", error, willRetry: false };
+        const events = yield* adapter.streamEvents.pipe(
+          Stream.take(2),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        yield* runtime.emit({ ...base, id: asEventId("sharing-error"), method: "error", payload });
+        yield* runtime.emit({
+          ...base,
+          id: asEventId("sharing-terminal"),
+          method: "turn/completed",
+          payload: {
+            threadId: "thread-1",
+            turn: { id: "turn-1", items: [], status: "failed", error },
+          },
+        });
+        const [failure, terminal] = yield* Fiber.join(events);
+        NodeAssert.ok(failure?.type === "runtime.error");
+        NodeAssert.match(failure.payload.message, /supports text, images, and files/);
+        NodeAssert.deepEqual(failure.payload.detail, payload);
+        NodeAssert.ok(terminal?.type === "turn.completed");
+        NodeAssert.equal(terminal.payload.errorMessage, failure.payload.message);
+      }),
+  );
+
   it.effect("maps retryable Codex error notifications to runtime.warning", () =>
     Effect.gen(function* () {
       const { adapter, runtime } = yield* startLifecycleRuntime();

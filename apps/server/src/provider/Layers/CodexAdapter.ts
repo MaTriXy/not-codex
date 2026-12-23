@@ -50,6 +50,7 @@ import {
   ProviderAdapterValidationError,
   type ProviderAdapterError,
 } from "../Errors.ts";
+import { codexSharingErrorMessage } from "../CodexSharingError.ts";
 import { type CodexAdapterShape } from "../Services/CodexAdapter.ts";
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import { ServerConfig } from "../../config.ts";
@@ -117,7 +118,7 @@ function mapCodexRuntimeError(
   return new ProviderAdapterRequestError({
     provider: PROVIDER,
     method,
-    detail: error.message,
+    detail: codexSharingErrorMessage(error.message, "data" in error ? error.data : undefined),
     cause: error,
   });
 }
@@ -1038,7 +1039,10 @@ function mapToRuntimeEvents(
     if (!payload) {
       return [];
     }
-    const errorMessage = trimText(payload.turn.error?.message);
+    const failure = payload.turn.error;
+    const errorMessage = failure
+      ? trimText(codexSharingErrorMessage(failure.message, failure.additionalDetails))
+      : undefined;
     return [
       {
         ...runtimeEventBase(event, canonicalThreadId),
@@ -1516,7 +1520,10 @@ function mapToRuntimeEvents(
 
   if (event.method === "error") {
     const payload = readPayload(EffectCodexSchema.V2ErrorNotification, event.payload);
-    const message = payload?.error.message ?? event.message ?? "Provider runtime error";
+    const message = codexSharingErrorMessage(
+      payload?.error.message ?? event.message ?? "Provider runtime error",
+      payload?.error.additionalDetails,
+    );
     const willRetry = payload?.willRetry === true;
     return [
       {

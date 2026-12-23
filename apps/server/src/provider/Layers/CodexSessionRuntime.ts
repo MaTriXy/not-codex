@@ -1,3 +1,4 @@
+import { codexSharingErrorMessage } from "../CodexSharingError.ts";
 import { makeCodexSteerReceipts } from "./CodexSteerReceipts.ts";
 import { historyResponseItems, renderInlineHistory } from "../HandoffHistory.ts";
 import {
@@ -1671,7 +1672,10 @@ export const makeCodexSessionRuntime = (
           }
           const lastError =
             payload.turn.status === "failed" && "error" in payload.turn && payload.turn.error
-              ? payload.turn.error.message
+              ? codexSharingErrorMessage(
+                  payload.turn.error.message,
+                  payload.turn.error.additionalDetails,
+                )
               : undefined;
           return updateSession(sessionRef, {
             status: payload.turn.status === "failed" ? "error" : "ready",
@@ -1689,7 +1693,10 @@ export const makeCodexSessionRuntime = (
           if (providerThreadId && payloadThreadId && payloadThreadId !== providerThreadId) {
             return Effect.void;
           }
-          const errorMessage = payload.error.message;
+          const errorMessage = codexSharingErrorMessage(
+            payload.error.message,
+            payload.error.additionalDetails,
+          );
           const willRetry = payload.willRetry;
           return updateSession(sessionRef, {
             status: willRetry ? "running" : "error",
