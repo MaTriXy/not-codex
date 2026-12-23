@@ -5,6 +5,7 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   computeDpopAccessTokenHash,
   computeDpopJwkThumbprint,
+  mapDpopFailureReason,
   normalizeDpopHtu,
   type DpopPublicJwk,
   verifyDpopProof,
@@ -145,6 +146,43 @@ describe("verifyDpopProof", () => {
     );
   });
 
+  it("reports a time-window failure only after the proof signature is valid", () => {
+    const thumbprint = computeDpopJwkThumbprint(publicJwk);
+    const outsideWindow = verifyDpopProof({
+      proof,
+      method: "POST",
+      url: "https://example.com/oauth/token",
+      nowEpochSeconds: 1_000,
+      expectedThumbprint: thumbprint,
+    });
+    if (outsideWindow.ok) {
+      assert.fail("Expected an old DPoP proof to fail.");
+    }
+    assert.equal(outsideWindow.code, "time_window");
+
+    const { privateKey: otherPrivateKey } = NodeCrypto.generateKeyPairSync("ec", {
+      namedCurve: "P-256",
+    });
+    const invalidSignatureProof = signDpopProof({
+      method: "POST",
+      url: "https://example.com/oauth/token",
+      iat: 100,
+      privateKey: otherPrivateKey,
+      publicJwk,
+    });
+    const invalidSignature = verifyDpopProof({
+      proof: invalidSignatureProof,
+      method: "POST",
+      url: "https://example.com/oauth/token",
+      nowEpochSeconds: 1_000,
+      expectedThumbprint: thumbprint,
+    });
+    if (invalidSignature.ok) {
+      assert.fail("Expected a proof signed by a different key to fail.");
+    }
+    assert.equal(invalidSignature.code, "invalid_signature");
+  });
+
   it("requires the RFC 9449 access token hash when an access token is expected", () => {
     const thumbprint = computeDpopJwkThumbprint(publicJwk);
     const accessTokenProof = signDpopProof({
@@ -247,5 +285,26 @@ describe("verifyDpopProof", () => {
       assert.fail("Expected DPoP proof with private JWK material to fail.");
     }
     assert.equal(result.reason, "Invalid DPoP JWT header.");
+  });
+});
+
+describe("mapDpopFailureReason", () => {
+  it("maps verifier failures to safe client-facing categories", () => {
+    const mappings = [
+      ["time_window", "time_window"],
+      ["key_mismatch", "key_mismatch"],
+      ["method_mismatch", "request_mismatch"],
+      ["url_mismatch", "request_mismatch"],
+      ["access_token_hash_mismatch", "token_mismatch"],
+      ["replayed", "replay"],
+      ["missing_proof", "invalid_proof"],
+      ["malformed_proof", "invalid_proof"],
+      ["invalid_signature", "invalid_proof"],
+      ["invalid_proof", "invalid_proof"],
+    ] as const;
+
+    for (const [code, expected] of mappings) {
+      assert.equal(mapDpopFailureReason(code), expected);
+    }
   });
 });

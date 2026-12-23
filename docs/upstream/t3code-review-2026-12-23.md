@@ -60,9 +60,16 @@ the audio modality advertised by CLI 0.179.0. Audio input support is a separate 
   workspace path, preserve the concrete project ID across a reload. The remaining model
   selection changes in `84b9d9bc2d` must preserve explicit provider choices.
 
+## Connection and navigation follow-up
+
+The next four ports add a searchable project filter, constrain the popup width, restore
+Android file actions and explain DPoP failures across the server, relay and clients.
+The first-send retry at `a40aef4ccb` was covered by the attachment pass. The contiguous
+review now reaches that commit, leaving 20,068 unclassified at `3a3b65e216`.
+
 ## Continuing the review
 
-Resume the [bounded audit](./t3code-sync.md#local-audit) at `45c0dff8ec`. The
+Resume the [bounded audit](./t3code-sync.md#local-audit) at `ff1761012a`. The
 orchestration replacement in `de34391427` touches 1,907 files and changes provider
 ownership. Test migration and reconnects using isolated copies of older databases.
 Review hosted services, analytics and product identity separately.

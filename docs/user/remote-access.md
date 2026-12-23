@@ -203,6 +203,12 @@ Do not use hosted pairing for plain HTTP LAN URLs such as `http://192.168.x.y:37
 
 Hosted pairing does not proxy traffic through Not Codex. The browser still connects directly to the backend URL in the pairing link.
 
+## Troubleshooting connection errors
+
+If Not Codex Connect reports a time issue, check that both devices set the date and
+time automatically, then reconnect. If the error persists, copy the trace ID to
+help identify the failed request. Keep pairing links and tokens private.
+
 ## Managing Access Later
 
 Use `notcodex auth` to manage access after the initial pairing flow.

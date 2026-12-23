@@ -1,4 +1,4 @@
-import { verifyDpopProof } from "@notcodex/shared/dpop";
+import { mapDpopFailureReason, verifyDpopProof } from "@notcodex/shared/dpop";
 import * as Crypto from "effect/Crypto";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -20,6 +20,7 @@ export const mapDpopReplayStoreError = (
   ServerSecretStore.isSecretAlreadyExistsError(error)
     ? new ServerAuthInvalidCredentialError({
         diagnostic: "DPoP proof replayed.",
+        dpopFailureReason: mapDpopFailureReason("replayed"),
         cause: error,
       })
     : new ServerAuthDpopReplayStateRecordError({
@@ -49,8 +50,12 @@ export const verifyRequestDpopProof = (input: {
       ...(input.expectedAccessToken ? { expectedAccessToken: input.expectedAccessToken } : {}),
     });
     if (!result.ok) {
+      yield* Effect.annotateCurrentSpan({
+        "environment.dpop.failure_code": result.code,
+      });
       return yield* new ServerAuthInvalidCredentialError({
         diagnostic: result.reason,
+        dpopFailureReason: mapDpopFailureReason(result.code),
       });
     }
     const secretStore = yield* ServerSecretStore.ServerSecretStore;
@@ -80,7 +85,15 @@ export const verifyRequestDpopProof = (input: {
       )
       .pipe(
         Effect.catchIf(ServerSecretStore.isSecretStoreError, (error) =>
-          Effect.fail(mapDpopReplayStoreError(error)),
+          Effect.gen(function* () {
+            const mapped = mapDpopReplayStoreError(error);
+            if (mapped._tag === "ServerAuthInvalidCredentialError") {
+              yield* Effect.annotateCurrentSpan({
+                "environment.dpop.failure_code": mapped.dpopFailureReason,
+              });
+            }
+            return yield* Effect.fail(mapped);
+          }),
         ),
       );
     return result.thumbprint;

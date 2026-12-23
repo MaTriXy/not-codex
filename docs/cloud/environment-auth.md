@@ -111,3 +111,15 @@ capabilities.
 Relay-managed tunnels use their own tokens and keys. The relay can reuse scope
 parsing and token-exchange conventions, but an environment access token is not a
 relay token and cannot be presented to the relay.
+
+## Diagnosing connection failures
+
+When a DPoP proof fails, the environment and relay can return an optional
+`dpopFailureReason` with the authentication error. A `time_window` response means
+a signed proof fell outside the allowed time window. Older peers may omit the field.
+Clients keep the trace ID and offer troubleshooting steps without assuming the clock
+caused an unclassified failure.
+
+For server traces, inspect `environment.dpop.failure_code`. For relay traces, inspect
+`relay.dpop.failure_code`. These attributes record categories only. Keep credentials,
+proofs and pairing URLs out of diagnostic reports.

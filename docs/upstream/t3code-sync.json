@@ -12,7 +12,7 @@
     "sha": "e0806d726e7d0143f59094036b5ced62ea2ec069"
   },
   "lastAudited": {
-    "sha": "84b9d9bc2d8a13a8b13d59b81f1012f5cb57ebd2"
+    "sha": "a40aef4ccbc10b7bcd7bc817151db8d5a9b1c257"
   },
   "lastIntegrated": {
     "sha": "1a6599437b6ad77330923819613cc28be3b33945"
@@ -4838,6 +4838,26 @@
       "sha": "c8a6768f079f9448228668c40ffe2262bda202a6",
       "disposition": "port",
       "notes": "Limit OpenCode native text parts to text/plain. HTML and Markdown use file paths."
+    },
+    {
+      "sha": "45c0dff8ec33a023c79ccb4e06494309253d1c25",
+      "disposition": "port",
+      "notes": "Expose file actions on Android and share the menu with iOS while keeping local themes and navigation."
+    },
+    {
+      "sha": "94f1948166620c804937f5548a68f5739d76c9fb",
+      "disposition": "port",
+      "notes": "Explain connection failures using safe DPoP categories shared across the relay and environment. Keep older peers compatible."
+    },
+    {
+      "sha": "48c176b3cfda7a714c10f18a12d398528ff4c2f9",
+      "disposition": "port",
+      "notes": "Make the project filter searchable in SidebarV2 and retain project settings navigation."
+    },
+    {
+      "sha": "074bcd6dc897f9c28b1bbc04737daa6ee3d8e40f",
+      "disposition": "port",
+      "notes": "Constrain the project picker and its popup to the trigger width."
     }
   ]
 }
