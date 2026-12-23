@@ -19,6 +19,7 @@ import type { OrchestrationThread } from "@notcodex/contracts";
 import {
   threadDeliveryControls,
   waitingQueueControls,
+  workspaceDestinations,
   workspaceMoveInput,
   workspaceRepairInput,
 } from "./threads.ts";
@@ -1389,6 +1390,22 @@ describe("workspaceMoveInput", () => {
   const environmentId = EnvironmentId.make("current");
   const thread = { ...baseThread, environmentId };
   const project = { id: thread.projectId, environmentId, workspaceRoot: "/project" };
+  it("only offers a new No project destination on supported servers", () => {
+    const projects = [{ ...project, title: "Example" }];
+    expect(workspaceDestinations(projects, environmentId, false)).toEqual(projects);
+    const destination = workspaceDestinations(projects, environmentId, true)[1];
+    expect(workspaceMoveInput(thread, destination, "/stale")).toMatchObject({
+      projectId: null,
+      expectedProjectId: thread.projectId,
+      worktreePath: null,
+    });
+    const scratch = {
+      ...projects[0]!,
+      id: ProjectId.make("notcodex-scratch-00000000-0000-4000-8000-000000000001"),
+    };
+    expect(workspaceDestinations([scratch], environmentId, true)).toEqual([scratch]);
+    expect(workspaceMoveInput(thread, scratch, "/stale")?.worktreePath).toBeNull();
+  });
   it("excludes other environments and unchanged destinations", () => {
     expect(workspaceMoveInput(thread, undefined, "")).toBeNull();
     expect(

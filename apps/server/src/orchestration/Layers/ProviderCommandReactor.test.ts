@@ -1,5 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off
 import { missingWorkspaceMessage, isMissingWorkspaceError } from "@notcodex/shared/path";
+import { makeManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -519,7 +520,9 @@ describe("ProviderCommandReactor", () => {
       Layer.provideMerge(ServerConfig.layerTest(process.cwd(), baseDir)),
       Layer.provideMerge(NodeServices.layer),
     );
-    runtime = ManagedRuntime.make(layer);
+    const testRuntime = ManagedRuntime.make(layer);
+    runtime = testRuntime;
+    const managedFolders = await testRuntime.runPromise(makeManagedProjectFolders);
 
     const engine = await runtime.runPromise(Effect.service(OrchestrationEngineService));
     const snapshotQuery = await runtime.runPromise(Effect.service(ProjectionSnapshotQuery));
@@ -650,6 +653,7 @@ describe("ProviderCommandReactor", () => {
       drain,
       liveness,
       projectRoot,
+      ensureScratch: () => runEffect(managedFolders.ensure(engine, snapshotQuery)),
       runEffect,
       get titleRegenerationCompletionDispatchAttempts() {
         return titleRegenerationCompletionDispatchAttempts;
@@ -4943,6 +4947,129 @@ describe("ProviderCommandReactor", () => {
     } as const;
     return { h, options, repair, projectRoot, workspaceRoot, baseDir };
   }
+
+  it("isolates No project launches and reuses the committed folder after restart", async () => {
+    const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-scratch-"));
+    const options = { baseDir, fileBacked: true };
+    const h = await createHarness({ ...options, serverActivation: Effect.never });
+    const [first, second] = await Promise.all([h.ensureScratch(), h.ensureScratch()]);
+    expect(second).toEqual(first);
+    const { projectId } = first;
+    const root = NodePath.join(baseDir, "scratch");
+    const launch = rootLaunch();
+    const cmd = {
+      ...launch,
+      dispatchMode: {
+        ...launch.dispatchMode,
+        createThread: {
+          ...launch.dispatchMode.createThread,
+          projectId,
+          title: "../../Unsafe / text",
+        },
+      },
+    };
+    const ack = await h.runEffect(h.engine.dispatch(cmd));
+    const created = (await h.readModel()).threads.find((t) => t.id === cmd.threadId)!;
+    const dir = created.worktreePath!;
+    expect(NodePath.dirname(dir)).toBe(NodeFS.realpathSync(root));
+    expect(NodeFS.readdirSync(dir)).toEqual([]);
+    NodeFS.writeFileSync(NodePath.join(dir, "keep"), "first");
+    const other = ThreadId.make("other-launch-thread");
+    await h.runEffect(
+      h.engine.dispatch({
+        ...cmd.dispatchMode.createThread,
+        type: "thread.create",
+        commandId: CommandId.make("scratch-other"),
+        threadId: other,
+        branch: null,
+        worktreePath: null,
+      }),
+    );
+    const otherDir = (await h.readModel()).threads.find((t) => t.id === other)!.worktreePath!;
+    expect(otherDir).not.toBe(dir);
+    expect(NodeFS.readdirSync(otherDir)).toEqual([]);
+    expect(NodeFS.readdirSync(root)).toHaveLength(2);
+    await closeHarness();
+    const next = await createHarness(options);
+    expect(await next.ensureScratch()).toEqual(first);
+    expect(await next.runEffect(next.engine.dispatch(cmd))).toEqual({ ...ack, replayed: true });
+    await waitFor(() => next.sendTurn.mock.calls.length === 1);
+    expect(next.startSession.mock.calls[0]?.[1]).toMatchObject({ cwd: dir });
+    expect(next.createWorktree).not.toHaveBeenCalled();
+    expect(NodeFS.readdirSync(root)).toHaveLength(2);
+    expect(NodeFS.readFileSync(NodePath.join(dir, "keep"), "utf8")).toBe("first");
+  });
+
+  it("moves to No project once without allowing a shared folder or path reset", async () => {
+    const h = await createHarness();
+    const { projectId } = await h.ensureScratch();
+    const command = { ...moveWorkspace, projectId };
+    const release = h.engine.workspaceActivity!.reserve(command.threadId, { sequence: 1 });
+    await expect(
+      h.runEffect(h.engine.dispatch({ ...command, commandId: CommandId.make("busy-move") })),
+    ).rejects.toThrow(/checkpoint/);
+    release!();
+    const ack = await h.runEffect(h.engine.dispatch(command));
+    const cwd = (await h.detail())?.worktreePath;
+    expect(cwd).toBeTruthy();
+    expect(NodeFS.readdirSync(cwd!)).toEqual([]);
+    expect(await h.runEffect(h.engine.dispatch(command))).toEqual({ ...ack, replayed: true });
+    expect(NodeFS.readdirSync(NodePath.dirname(cwd!))).toHaveLength(1);
+    await expect(
+      h.runEffect(
+        h.engine.dispatch({
+          type: "thread.meta.update",
+          threadId: command.threadId,
+          commandId: CommandId.make("reset-path"),
+          worktreePath: null,
+        }),
+      ),
+    ).rejects.toThrow(/Move thread/);
+    await expect(
+      h.runEffect(
+        h.engine.dispatch({
+          type: "project.meta.update",
+          projectId,
+          commandId: CommandId.make("reset-root"),
+          workspaceRoot: h.stateDir,
+        }),
+      ),
+    ).rejects.toThrow(/managed/);
+    await h.runEffect(h.engine.dispatch(turnFor("thread-1")));
+    await waitFor(() => h.sendTurn.mock.calls.length === 1);
+    expect(h.startSession.mock.calls[0]?.[1]).toMatchObject({ cwd, freshWorkspace: true });
+  });
+
+  it("checks the actual destination of a linked No project directory", async () => {
+    const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-scratch-"));
+    const h = await createHarness({ baseDir });
+    const target = NodePath.join(baseDir, "external");
+    NodeFS.mkdirSync(target);
+    NodeFS.symlinkSync(target, NodePath.join(baseDir, "scratch"), "junction");
+    NodeFS.writeFileSync(NodePath.join(target, ".git"), "gitdir: elsewhere");
+    await expect(h.ensureScratch()).rejects.toThrow(/outside a Git/);
+    NodeFS.unlinkSync(NodePath.join(target, ".git"));
+    const { projectId } = await h.ensureScratch();
+    expect((await h.readModel()).projects.find((p) => p.id === projectId)?.workspaceRoot).toBe(
+      NodeFS.realpathSync(target),
+    );
+    await h.runEffect(h.engine.dispatch({ ...moveWorkspace, projectId }));
+    expect(NodePath.dirname((await h.detail())!.worktreePath!)).toBe(NodeFS.realpathSync(target));
+  });
+
+  it("keeps No project outside Git checkouts and never takes over another project", async () => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-scratch-"));
+    const h = await createHarness({ baseDir: dir });
+    NodeFS.mkdirSync(NodePath.join(dir, ".git"));
+    await expect(h.ensureScratch()).rejects.toThrow(/outside a Git/);
+    const root = NodePath.join(dir, "scratch");
+    expect(NodeFS.existsSync(root)).toBe(false);
+    NodeFS.rmdirSync(NodePath.join(dir, ".git"));
+    NodeFS.mkdirSync(root);
+    await h.runEffect(h.engine.dispatch(createDestination(root)));
+    await expect(h.ensureScratch()).rejects.toThrow(/already uses/);
+    expect(NodeFS.readdirSync(root)).toEqual([]);
+  });
 
   it("repairs a missing project folder for every rooted thread and replays after restart", async () => {
     const { h, options, repair, projectRoot, workspaceRoot, baseDir } = await repairFixture();

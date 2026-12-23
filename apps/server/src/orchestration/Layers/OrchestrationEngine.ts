@@ -1,3 +1,4 @@
+import { makeManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
 import {
   makeWorkspaceActivity,
   resolveWorkspaceDirectory,
@@ -123,6 +124,7 @@ const makeOrchestrationEngine = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const { worktreesDir } = yield* ServerConfig;
   const workspaceIdentity = yield* WorkspaceIdentity.make;
+  const managedFolders = yield* makeManagedProjectFolders;
 
   const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
   let commandReadModel = createEmptyReadModel(yield* nowIso);
@@ -630,14 +632,31 @@ const makeOrchestrationEngine = Effect.gen(function* () {
                 }),
           ),
         );
-        const eventBases = Array.isArray(eventBase) ? eventBase : [eventBase];
-        const write = sink.writeWithEffects(
-          envelope.command,
-          aggregateRef,
-          eventBases,
-          commandReadModel,
-          envelope.origin,
-        );
+        const planned = Array.isArray(eventBase) ? eventBase : [eventBase];
+        const write = Effect.gen(function* () {
+          // Claim a directory only after replay and invariants have succeeded.
+          // The move receipt keeps the caller's original selection. The thread
+          // projection and outbox both see the server-allocated working path.
+          const folder = yield* managedFolders.forCommand(canonicalCommand, commandReadModel);
+          const eventBases =
+            folder === undefined
+              ? planned
+              : planned.map((event) =>
+                  event.type === "thread.created" || event.type === "thread.meta-updated"
+                    ? {
+                        ...event,
+                        payload: { ...event.payload, branch: null, worktreePath: folder },
+                      }
+                    : event,
+                );
+          return yield* sink.writeWithEffects(
+            envelope.command,
+            aggregateRef,
+            eventBases,
+            commandReadModel,
+            envelope.origin,
+          );
+        });
         const commitMove = (target: ThreadId | readonly ThreadId[]) =>
           workspaceActivity.move(
             target,
@@ -668,7 +687,7 @@ const makeOrchestrationEngine = Effect.gen(function* () {
             return yield* reject(
               "The original project folder must be missing. Check the folder and try again.",
             );
-          const targets = eventBases.flatMap((event) =>
+          const targets = planned.flatMap((event) =>
             event.type === "thread.meta-updated" && event.payload.workspaceMove
               ? [event.payload.threadId]
               : [],

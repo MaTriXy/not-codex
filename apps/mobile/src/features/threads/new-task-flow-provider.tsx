@@ -1,3 +1,4 @@
+import { isScratchProjectId } from "@notcodex/shared/path";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type {
@@ -363,9 +364,16 @@ export function NewTaskFlowProvider(props: React.PropsWithChildren) {
     projectSetting: selectedProject?.defaultThreadEnvMode,
     globalDefault: selectedEnvironmentServerConfig?.settings.defaultThreadEnvMode ?? "local",
   });
-  const workspaceMode = selectedProjectDraft.workspaceSelection?.mode ?? defaultWorkspaceMode;
-  const selectedBranchName = selectedProjectDraft.workspaceSelection?.branch ?? null;
-  const selectedWorktreePath = selectedProjectDraft.workspaceSelection?.worktreePath ?? null;
+  const scratch = isScratchProjectId(selectedProject?.id);
+  const workspaceMode = scratch
+    ? "local"
+    : (selectedProjectDraft.workspaceSelection?.mode ?? defaultWorkspaceMode);
+  const selectedBranchName = scratch
+    ? null
+    : (selectedProjectDraft.workspaceSelection?.branch ?? null);
+  const selectedWorktreePath = scratch
+    ? null
+    : (selectedProjectDraft.workspaceSelection?.worktreePath ?? null);
   const draftStartFromOrigin = selectedProjectDraft.workspaceSelection?.startFromOrigin;
   const startFromOrigin =
     draftStartFromOrigin ??
@@ -503,10 +511,10 @@ export function NewTaskFlowProvider(props: React.PropsWithChildren) {
     () => ({
       environmentId: selectedProject?.environmentId ?? null,
       // `|| null` also skips the stand-in project's empty workspaceRoot.
-      cwd: selectedProject?.workspaceRoot || null,
+      cwd: scratch ? null : selectedProject?.workspaceRoot || null,
       query: debouncedBranchQuery,
     }),
-    [debouncedBranchQuery, selectedProject?.environmentId, selectedProject?.workspaceRoot],
+    [scratch, debouncedBranchQuery, selectedProject?.environmentId, selectedProject?.workspaceRoot],
   );
   const branchState = usePaginatedBranches(branchTarget);
   const branchSearchIsDebouncing = branchQuery.trim() !== debouncedBranchQuery.trim();

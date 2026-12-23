@@ -219,6 +219,13 @@ export function supportsWorkspaceMove(environmentId: EnvironmentId): boolean {
   );
 }
 
+export function supportsScratchProjects(environmentId: EnvironmentId): boolean {
+  return (
+    appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities
+      .scratchProjects === true
+  );
+}
+
 export function supportsProjectRepair(environmentId: EnvironmentId): boolean {
   return (
     appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities

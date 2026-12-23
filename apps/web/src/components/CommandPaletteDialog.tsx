@@ -367,6 +367,7 @@ function OpenCommandPaletteDialog(props: {
   // Base UI highlights the row. Only crossing into or out of a browse result changes the footer.
   const [hasHighlightedBrowseItem, setHasHighlightedBrowseItem] = useState(false);
   const clientSettings = useClientSettings();
+  const ensureScratch = useAtomCommand(projectEnvironment.ensureScratch, { reportFailure: false });
   const createProject = useAtomCommand(projectEnvironment.create, {
     reportFailure: false,
   });
@@ -752,6 +753,51 @@ function OpenCommandPaletteDialog(props: {
         },
       ];
 
+      const environment = environments.find((row) => row.environmentId === environmentId);
+      if (environment?.serverConfig?.environment.capabilities.scratchProjects) {
+        sourceItems.push({
+          kind: "action",
+          value: "action:add-project:" + environmentId + ":scratch",
+          searchTerms: ["scratch", "new", "empty", "chat", "thread", "folder"],
+          title: "No project",
+          description: "Start a thread in a new, separate folder",
+          icon: <MessageSquareIcon className={ITEM_ICON_CLASS} />,
+          keepOpen: true,
+          run: async () => {
+            const result = await ensureScratch({ environmentId, input: {} });
+            if (result._tag === "Failure") {
+              if (!isAtomCommandInterrupted(result)) {
+                const error = squashAtomCommandFailure(result);
+                toastManager.add(
+                  stackedThreadToast({
+                    type: "error",
+                    title: "Could not open No project",
+                    description:
+                      error instanceof Error ? error.message : "Check the app data folder.",
+                  }),
+                );
+              }
+              return;
+            }
+            const opened = await settlePromise(() =>
+              handleNewThread(scopeProjectRef(environmentId, result.value.projectId)),
+            );
+            if (opened._tag === "Failure") {
+              const error = squashAtomCommandFailure(opened);
+              toastManager.add(
+                stackedThreadToast({
+                  type: "error",
+                  title: "Could not start a thread",
+                  description: error instanceof Error ? error.message : "Try again.",
+                }),
+              );
+              return;
+            }
+            setOpen(false);
+          },
+        });
+      }
+
       const orderedSources: ReadonlyArray<AddProjectRemoteSource> = [
         "url",
         ...sortAddProjectProviderSources(readinessBySource),
@@ -823,7 +869,15 @@ function OpenCommandPaletteDialog(props: {
 
       return [{ value: `sources:${environmentId}`, label: "Sources", items: sourceItems }];
     },
-    [openSourceControlSettings, startAddProjectBrowse, startAddProjectClone],
+    [
+      environments,
+      ensureScratch,
+      handleNewThread,
+      openSourceControlSettings,
+      setOpen,
+      startAddProjectBrowse,
+      startAddProjectClone,
+    ],
   );
 
   const startAddProjectSourceSelection = useCallback(

@@ -1,3 +1,4 @@
+import { isScratchProjectId } from "@notcodex/shared/path";
 import type { ProjectId } from "@notcodex/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -80,6 +81,11 @@ export const makeDeferredLaunch = (outbox: Effect.Success<typeof makeEffectOutbo
       // to release its terminals and sessions before acquiring either resource.
       yield* deletions.drainThrough(event.sequence);
       if (launch.workspaceStrategy.type === "root") {
+        if (isScratchProjectId(projectId)) {
+          if (!worktreePath || worktreePath === launch.projectRoot)
+            return yield* new TurnWorkspaceChanged({});
+          return yield* outbox.validateWorkspace(event, worktreePath);
+        }
         if (worktreePath !== null) return yield* new TurnWorkspaceChanged({});
         return yield* outbox.validateWorkspace(event, launch.projectRoot);
       }

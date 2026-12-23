@@ -1,4 +1,4 @@
-import { isWindowsAbsolutePath } from "@notcodex/shared/path";
+import { isScratchProjectId, isWindowsAbsolutePath } from "@notcodex/shared/path";
 import type { EnvironmentProject, EnvironmentThreadShell } from "./shell.ts";
 import { canSteerMessage, isSteeringProvider } from "@notcodex/shared/waitingRuns";
 import type {
@@ -706,22 +706,38 @@ export function waitingRunLabels(
   );
 }
 
+type Destination = Pick<EnvironmentProject, "environmentId" | "workspaceRoot"> & {
+  readonly id: EnvironmentProject["id"] | "";
+};
+
+export function workspaceDestinations(
+  all: ReadonlyArray<Destination & Pick<EnvironmentProject, "title">>,
+  environmentId: EnvironmentIdType,
+  supportsScratch: boolean,
+) {
+  const projects = all.filter((p) => p.environmentId === environmentId);
+  if (supportsScratch && !projects.some((p) => isScratchProjectId(p.id))) {
+    projects.push({ id: "", title: "No project", workspaceRoot: "", environmentId });
+  }
+  return projects;
+}
+
 // Capture the source when the form opens. A second client may move this
 // thread while the user is choosing a destination.
 export function workspaceMoveInput(
   thread: Pick<EnvironmentThreadShell, "id" | "environmentId" | "projectId" | "worktreePath">,
-  target: Pick<EnvironmentProject, "id" | "environmentId" | "workspaceRoot"> | undefined,
+  target: Destination | undefined,
   folder: string,
 ): MoveThreadWorkspaceInput | null {
   if (!target || target.environmentId !== thread.environmentId) return null;
-  const custom = folder.trim();
+  const custom = !target.id || isScratchProjectId(target.id) ? "" : folder.trim();
   const worktreePath = custom && custom !== target.workspaceRoot ? custom : null;
   if (thread.projectId === target.id && thread.worktreePath === worktreePath) return null;
   return {
     threadId: thread.id,
     expectedProjectId: thread.projectId,
     expectedWorktreePath: thread.worktreePath,
-    projectId: target.id,
+    projectId: target.id || null,
     worktreePath,
   };
 }
@@ -744,5 +760,5 @@ export function workspaceRepairInput(
     !(workspaceRoot.startsWith("/") || isWindowsAbsolutePath(workspaceRoot))
   )
     return null;
-  return { projectId: target.id, expectedMissingWorkspaceRoot: originalRoot, workspaceRoot };
+  return { projectId: thread.projectId, expectedMissingWorkspaceRoot: originalRoot, workspaceRoot };
 }

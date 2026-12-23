@@ -121,3 +121,12 @@ export function isMissingWorkspaceError(message: string | null | undefined, path
   const expected = missingWorkspaceMessage(path);
   return message === expected || message?.startsWith(expected + "\n") === true;
 }
+
+// Project titles can change. Only the server provisions projects in this
+// namespace, and it also verifies the managed directory on each allocation.
+export const SCRATCH_PROJECT_PREFIX = "notcodex-scratch-";
+export const isScratchProjectId = (id: string | null | undefined) =>
+  id?.startsWith(SCRATCH_PROJECT_PREFIX) === true &&
+  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+    id.slice(SCRATCH_PROJECT_PREFIX.length),
+  );

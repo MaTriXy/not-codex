@@ -1,5 +1,6 @@
 import {
   CommandId,
+  WS_METHODS,
   ORCHESTRATION_WS_METHODS,
   type ClientOrchestrationCommand,
   type ChatAttachment,
@@ -65,7 +66,11 @@ export type SteerThreadMessageInput = QueueThreadMessageInput & {
   readonly sourceProviderInstanceId?: ProviderInstanceId;
 };
 export type SetThreadModelSelectionInput = CommandInput<"thread.model-selection.set">;
-export type MoveThreadWorkspaceInput = CommandInput<"thread.workspace.move">;
+type WorkspaceMove = CommandInput<"thread.workspace.move">;
+export type MoveThreadWorkspaceInput = Omit<WorkspaceMove, "projectId"> & {
+  // Resolve No project only on submit. Opening the form must not create a project.
+  readonly projectId: WorkspaceMove["projectId"] | null;
+};
 export type SwitchThreadProviderInput = CommandInput<"provider.switch">;
 export type EditQueuedRunInput = CommandInput<"queued-run.edit">;
 export type ControlQueueInput =
@@ -441,8 +446,11 @@ export const setThreadModelSelection: (input: SetThreadModelSelectionInput) => C
 export const moveThreadWorkspace: (input: MoveThreadWorkspaceInput) => CommandEffect = Effect.fn(
   "EnvironmentCommands.moveThreadWorkspace",
 )(function* (input) {
+  const projectId =
+    input.projectId ?? (yield* request(WS_METHODS.projectsEnsureScratch, {})).projectId;
   return yield* dispatch({
     ...input,
+    projectId,
     type: "thread.workspace.move",
     commandId: yield* commandId(input),
   });
