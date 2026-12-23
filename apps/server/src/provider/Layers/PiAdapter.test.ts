@@ -150,6 +150,40 @@ describe("PiAdapter", () => {
     ),
   );
 
+  it.effect(
+    "keeps the Pi session ready if stopped after model configuration but before the prompt",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fake = makeFakeRuntime(yield* Queue.unbounded<PiRpcEvent>());
+          const testLayer = Layer.mergeAll(
+            Layer.succeed(PiRuntime, fake.runtime),
+            ServerConfig.layerTest(process.cwd(), { prefix: "notcodex-pi-stop-" }),
+          ).pipe(Layer.provideMerge(NodeServices.layer));
+          const adapter = yield* makePiAdapter(settings).pipe(Effect.provide(testLayer));
+          yield* adapter.startSession({ threadId, runtimeMode: "approval-required" });
+          const exit = yield* Effect.exit(
+            adapter.sendTurn(
+              {
+                threadId,
+                input: "stop",
+                modelSelection: {
+                  instanceId: ProviderInstanceId.make("pi"),
+                  model: "anthropic/claude-sonnet",
+                },
+              },
+              Effect.interrupt,
+            ),
+          );
+          expect(exit._tag).toBe("Failure");
+          expect(fake.commands.map((c) => c.type)).toEqual(["get_state", "set_model"]);
+          expect((yield* adapter.listSessions())[0]).toMatchObject({ status: "ready" });
+          yield* adapter.sendTurn({ threadId, input: "continue" });
+          expect(fake.commands.at(-1)).toEqual({ type: "prompt", message: "continue" });
+        }),
+      ),
+  );
+
   it.effect("keeps file paths in Pi prompts without encoding documents as images", () =>
     Effect.scoped(
       Effect.gen(function* () {

@@ -25,6 +25,8 @@ import {
 import { isTemporaryWorktreeBranch, WORKTREE_BRANCH_PREFIX } from "@notcodex/shared/git";
 import { isRestartProviderAvailable, modelSelectionsEqual } from "@notcodex/shared/model";
 import * as Exit from "effect/Exit";
+import * as Deferred from "effect/Deferred";
+import * as Fiber from "effect/Fiber";
 import {
   makeEffectOutbox,
   TurnWorkspaceChanged,
@@ -1344,6 +1346,10 @@ const make = Effect.gen(function* () {
     processThreadTitleRegenerationSafely,
   );
 
+  // The event sink cancels the pending outbox row before publishing Stop.
+  // Wake only the matching preparation, even when its provider RPC is stuck.
+  const preparingPrompts = new Map<ThreadId, Effect.Effect<void>>();
+
   const processTurnStartRequested = Effect.fn("processTurnStartRequested")(function* (
     event: Extract<ProviderIntentEvent, { type: "thread.turn-start-requested" }>,
   ) {
@@ -1507,27 +1513,38 @@ const make = Effect.gen(function* () {
     // before claiming the send, while queued cancellation can still win.
     yield* checkpoints.prepareBaseline(thread.id, event.payload.createdAt);
 
-    // Session setup is recoverable. Fence the actual provider send against
-    // cancellation and the overlap between startup recovery and live events.
-    if (
-      !(yield* prepare(
-        outbox.claim(
-          event,
-          selected ?? thread.modelSelection,
-          sendTurnRequest.session.runtimeMode,
-          sendTurnRequest.session.workspace,
-          sendTurnRequest.nativeThreadId,
-          handoff?.consume ? handoff.id : undefined,
-          sendTurnRequest.nativeThreadId && (!handoff || handoff.consume)
-            ? sendTurnRequest.session.identity
-            : undefined,
-          sendTurnRequest.previousRunId,
-        ),
-      ))
-    )
-      return;
-    if (renameAfterClaim) yield* renameAfterClaim.pipe(Effect.forkScoped);
-    yield* providerService.sendTurn(sendTurnRequest.request).pipe(
+    // Keep the handoff and run pending during provider setup. Only the
+    // adapter knows when it is about to write history or offer a prompt.
+    const ready = yield* Deferred.make<void>();
+    let claimed = false;
+    const onPromptOffer = yield* Effect.cached(
+      Effect.gen(function* () {
+        if (
+          !(yield* prepare(
+            outbox.claim(
+              event,
+              selected ?? thread.modelSelection,
+              sendTurnRequest.session.runtimeMode,
+              sendTurnRequest.session.workspace,
+              sendTurnRequest.nativeThreadId,
+              handoff?.consume ? handoff.id : undefined,
+              sendTurnRequest.nativeThreadId && (!handoff || handoff.consume)
+                ? sendTurnRequest.session.identity
+                : undefined,
+              sendTurnRequest.previousRunId,
+            ),
+          ))
+        )
+          return yield* Effect.interrupt;
+        claimed = true;
+        yield* Deferred.succeed(ready, undefined);
+      }),
+    );
+    const sending = yield* Effect.gen(function* () {
+      // Stop may already have committed while the workspace snapshot was pending.
+      if (!(yield* prepare(outbox.isPending(event)))) return yield* Effect.interrupt;
+      return yield* providerService.sendTurn(sendTurnRequest.request, onPromptOffer);
+    }).pipe(
       // A reused native ID would immediately reconcile against the old
       // checkpoint and release the waiting queue into an unknown turn.
       Effect.tap((result) =>
@@ -1551,12 +1568,31 @@ const make = Effect.gen(function* () {
           : finishStart(
               event,
               Exit.isSuccess(exit) ? { turnId: exit.value.turnId } : "failed",
-              "running",
+              claimed ? "running" : "pending",
             ),
       ),
       Effect.catchCause(recoverTurnStartFailure),
+      Effect.ensuring(Deferred.succeed(ready, undefined)),
       Effect.forkScoped,
     );
+    // Serialize setup for this thread without holding the worker while
+    // the provider answers. A cancelled row cannot win the claim above.
+    preparingPrompts.set(
+      thread.id,
+      outbox.isCancelled(event).pipe(
+        Effect.flatMap((cancelled) => (cancelled ? Fiber.interrupt(sending) : Effect.void)),
+        Effect.catch((cause) =>
+          Effect.logWarning("Could not check pending prompt cancellation", {
+            threadId: thread.id,
+            cause,
+          }),
+        ),
+      ),
+    );
+    yield* Deferred.await(ready).pipe(
+      Effect.ensuring(Effect.sync(() => preparingPrompts.delete(thread.id))),
+    );
+    if (claimed && renameAfterClaim) yield* renameAfterClaim.pipe(Effect.forkScoped);
   });
 
   // A cancellation can commit while setup is waiting on the provider. This
@@ -2043,6 +2079,18 @@ const make = Effect.gen(function* () {
       }),
     );
     const processEvent = Effect.fn("processEvent")(function* (event: OrchestrationEvent) {
+      if (
+        event.type === "thread.turn-interrupt-requested" ||
+        event.type === "thread.session-stop-requested" ||
+        event.type === "thread.archived" ||
+        event.type === "thread.deleted" ||
+        event.type === "thread.reverted"
+      ) {
+        // Do not interrupt the thread worker itself. Only a committed
+        // cancellation of this exact outbox entry may stop its adapter.
+        const cancel = preparingPrompts.get(event.payload.threadId);
+        if (cancel) yield* cancel.pipe(Effect.forkScoped);
+      }
       if (
         (event.type === "thread.meta-updated" &&
           (event.payload.workspaceMove !== undefined ||

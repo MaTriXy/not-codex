@@ -2221,235 +2221,238 @@ export function makeOpenCodeAdapter(
       },
     );
 
-    const sendTurn: OpenCodeAdapterShape["sendTurn"] = Effect.fn("sendTurn")(function* (input) {
-      const context = yield* ensureSessionContext(sessions, input.threadId);
-      yield* awaitReady(context);
-      return yield* context.promptSemaphore.withPermits(1)(
-        Effect.gen(function* () {
-          const messageId = yield* makeOpenCodeMessageId();
-          const freshTurnId = TurnId.make(`opencode-turn-${yield* randomUUIDv4}`);
-          // Resolve the steering target only after the previous stop settles.
-          if (context.cancellation) {
-            yield* Deferred.await(context.cancellation.completion);
-            if (yield* Ref.get(context.stopped))
+    const sendTurn: OpenCodeAdapterShape["sendTurn"] = Effect.fn("sendTurn")(
+      function* (input, onPromptOffer) {
+        const context = yield* ensureSessionContext(sessions, input.threadId);
+        yield* awaitReady(context);
+        return yield* context.promptSemaphore.withPermits(1)(
+          Effect.gen(function* () {
+            const messageId = yield* makeOpenCodeMessageId();
+            const freshTurnId = TurnId.make(`opencode-turn-${yield* randomUUIDv4}`);
+            // Resolve the steering target only after the previous stop settles.
+            if (context.cancellation) {
+              yield* Deferred.await(context.cancellation.completion);
+              if (yield* Ref.get(context.stopped))
+                return yield* new ProviderAdapterSessionNotFoundError({
+                  provider: PROVIDER,
+                  threadId: input.threadId,
+                });
+            }
+            // A sendTurn while a turn is active is a steer: OpenCode queues the
+            // prompt into the busy session and the work continues as one turn, so
+            // the active turn id is reused instead of opening a new turn.
+            const steeringTurnId = context.activeTurnId;
+            const turnId = steeringTurnId ?? freshTurnId;
+            const modelSelection =
+              input.modelSelection ??
+              (context.session.model
+                ? { instanceId: boundInstanceId, model: context.session.model }
+                : undefined);
+            if (modelSelection !== undefined && modelSelection.instanceId !== boundInstanceId) {
+              return yield* new ProviderAdapterValidationError({
+                provider: PROVIDER,
+                operation: "sendTurn",
+                issue: `OpenCode model selection is bound to instance '${modelSelection?.instanceId}', expected '${boundInstanceId}'.`,
+              });
+            }
+            const parsedModel = parseOpenCodeModelSlug(modelSelection?.model);
+            if (!parsedModel) {
+              return yield* new ProviderAdapterValidationError({
+                provider: PROVIDER,
+                operation: "sendTurn",
+                issue: "OpenCode model selection must use the 'provider/model' format.",
+              });
+            }
+
+            const text = input.input?.trim();
+            // OpenCode ingests images, text, and PDFs natively; formats its model
+            // paths reject ride only as the prompt's file path line.
+            const fileParts = toOpenCodeFileParts({
+              attachments: input.attachments,
+              resolveAttachmentPath: (attachment) =>
+                resolveAttachmentPath({
+                  attachmentsDir: serverConfig.attachmentsDir,
+                  attachment,
+                }),
+            });
+            if ((!text || text.length === 0) && fileParts.length === 0) {
+              return yield* new ProviderAdapterValidationError({
+                provider: PROVIDER,
+                operation: "sendTurn",
+                issue: "OpenCode turns require text input or at least one attachment.",
+              });
+            }
+
+            const agent = getModelSelectionStringOptionValue(modelSelection, "agent");
+            const variant = getModelSelectionStringOptionValue(modelSelection, "variant");
+
+            if (sessions.get(input.threadId) !== context || (yield* Ref.get(context.stopped))) {
               return yield* new ProviderAdapterSessionNotFoundError({
                 provider: PROVIDER,
                 threadId: input.threadId,
               });
-          }
-          // A sendTurn while a turn is active is a steer: OpenCode queues the
-          // prompt into the busy session and the work continues as one turn, so
-          // the active turn id is reused instead of opening a new turn.
-          const steeringTurnId = context.activeTurnId;
-          const turnId = steeringTurnId ?? freshTurnId;
-          const modelSelection =
-            input.modelSelection ??
-            (context.session.model
-              ? { instanceId: boundInstanceId, model: context.session.model }
-              : undefined);
-          if (modelSelection !== undefined && modelSelection.instanceId !== boundInstanceId) {
-            return yield* new ProviderAdapterValidationError({
-              provider: PROVIDER,
-              operation: "sendTurn",
-              issue: `OpenCode model selection is bound to instance '${modelSelection?.instanceId}', expected '${boundInstanceId}'.`,
-            });
-          }
-          const parsedModel = parseOpenCodeModelSlug(modelSelection?.model);
-          if (!parsedModel) {
-            return yield* new ProviderAdapterValidationError({
-              provider: PROVIDER,
-              operation: "sendTurn",
-              issue: "OpenCode model selection must use the 'provider/model' format.",
-            });
-          }
-
-          const text = input.input?.trim();
-          // OpenCode ingests images, text, and PDFs natively; formats its model
-          // paths reject ride only as the prompt's file path line.
-          const fileParts = toOpenCodeFileParts({
-            attachments: input.attachments,
-            resolveAttachmentPath: (attachment) =>
-              resolveAttachmentPath({
-                attachmentsDir: serverConfig.attachmentsDir,
-                attachment,
-              }),
-          });
-          if ((!text || text.length === 0) && fileParts.length === 0) {
-            return yield* new ProviderAdapterValidationError({
-              provider: PROVIDER,
-              operation: "sendTurn",
-              issue: "OpenCode turns require text input or at least one attachment.",
-            });
-          }
-
-          const agent = getModelSelectionStringOptionValue(modelSelection, "agent");
-          const variant = getModelSelectionStringOptionValue(modelSelection, "variant");
-
-          if (sessions.get(input.threadId) !== context || (yield* Ref.get(context.stopped))) {
-            return yield* new ProviderAdapterSessionNotFoundError({
-              provider: PROVIDER,
-              threadId: input.threadId,
-            });
-          }
-          const pendingIdleReconciliation = context.pendingIdleReconciliation;
-          const priorAwaitingBusy = context.awaitingBusyAfterInterruption;
-          const priorIdleCandidate = pendingIdleReconciliation
-            ? {
-                turnId: pendingIdleReconciliation.turnId,
-                raw: pendingIdleReconciliation.raw,
-              }
-            : undefined;
-          context.pendingIdleReconciliation = undefined;
-          const promptGeneration = context.promptGeneration + 1;
-          const promptAdmission: OpenCodePromptAdmission = {
-            generation: promptGeneration,
-            turnId,
-            messageId,
-            priorAwaitingBusy,
-            priorIdle: priorIdleCandidate,
-            idleDuringAdmission: undefined,
-            idleObservedAfterMessage: false,
-            messageObserved: false,
-            busyObserved: false,
-            idleStatusConfirmations: 0,
-            accepted: false,
-            cancelled: false,
-            acceptance: Deferred.makeUnsafe<void>(),
-            recoveryRaw: undefined,
-          };
-          context.promptGeneration = promptGeneration;
-          context.promptAdmission = promptAdmission;
-
-          context.activeTurnId = turnId;
-          context.activeAgent = agent ?? (input.interactionMode === "plan" ? "plan" : undefined);
-          context.activeVariant = variant;
-          if (steeringTurnId === undefined) {
-            context.awaitingBusyAfterInterruption = context.interruptedTurnId !== undefined;
-          }
-          if (pendingIdleReconciliation?.fiber) {
-            yield* Fiber.interrupt(pendingIdleReconciliation.fiber);
-          }
-          yield* updateProviderSession(
-            context,
-            {
-              status: "running",
-              activeTurnId: turnId,
-              model: modelSelection?.model ?? context.session.model,
-            },
-            { clearLastError: true },
-          );
-
-          if (steeringTurnId === undefined) {
-            yield* emit({
-              ...(yield* buildEventBase({ threadId: input.threadId, turnId })),
-              type: "turn.started",
-              payload: {
-                model: modelSelection?.model ?? context.session.model,
-                ...(variant ? { effort: variant } : {}),
-              },
-            });
-          }
-
-          const pending = Deferred.makeUnsafe<never, ProviderAdapterRequestError>();
-          context.pendingPrompts.set(pending, turnId);
-          const submission = runOpenCodeSdk("session.promptAsync", (signal) =>
-            context.client.session.promptAsync(
-              {
-                sessionID: context.openCodeSessionId,
-                messageID: messageId,
-                model: parsedModel,
-                ...(context.activeAgent ? { agent: context.activeAgent } : {}),
-                ...(context.activeVariant ? { variant: context.activeVariant } : {}),
-                parts: [...(text ? [{ type: "text" as const, text }] : []), ...fileParts],
-              },
-              { signal },
-            ),
-          ).pipe(Effect.mapError(toRequestError));
-          yield* Effect.raceFirst(submission, Deferred.await(pending)).pipe(
-            Effect.ensuring(Effect.sync(() => context.pendingPrompts.delete(pending))),
-            Effect.tapError((requestError) =>
-              Effect.gen(function* () {
-                promptAdmission.cancelled = true;
-                yield* Deferred.succeed(promptAdmission.acceptance, undefined);
-                if (
-                  context.promptAdmission !== promptAdmission ||
-                  context.activeTurnId !== turnId ||
-                  sessions.get(input.threadId) !== context
-                )
-                  return;
-                context.promptAdmission = undefined;
-                if (steeringTurnId !== undefined) {
-                  context.awaitingBusyAfterInterruption = promptAdmission.priorAwaitingBusy;
-                  const idle = promptAdmission.idleDuringAdmission ?? promptAdmission.priorIdle;
-                  if (idle) yield* scheduleIdleReconciliation(context, idle.turnId, idle.raw);
-                  return;
+            }
+            yield* onPromptOffer ?? Effect.void;
+            const pendingIdleReconciliation = context.pendingIdleReconciliation;
+            const priorAwaitingBusy = context.awaitingBusyAfterInterruption;
+            const priorIdleCandidate = pendingIdleReconciliation
+              ? {
+                  turnId: pendingIdleReconciliation.turnId,
+                  raw: pendingIdleReconciliation.raw,
                 }
-                context.awaitingBusyAfterInterruption = false;
-                context.activeTurnId = undefined;
-                context.activeAgent = undefined;
-                context.activeVariant = undefined;
-                yield* updateProviderSession(
-                  context,
-                  {
-                    status: "ready",
-                    model: modelSelection?.model ?? context.session.model,
-                    lastError: requestError.detail,
-                  },
-                  { clearActiveTurnId: true },
-                );
-                yield* emit({
-                  ...(yield* buildEventBase({
-                    threadId: input.threadId,
-                    turnId,
-                  })),
-                  type: "turn.aborted",
-                  payload: {
-                    reason: requestError.detail,
-                  },
-                });
-              }),
-            ),
-          );
+              : undefined;
+            context.pendingIdleReconciliation = undefined;
+            const promptGeneration = context.promptGeneration + 1;
+            const promptAdmission: OpenCodePromptAdmission = {
+              generation: promptGeneration,
+              turnId,
+              messageId,
+              priorAwaitingBusy,
+              priorIdle: priorIdleCandidate,
+              idleDuringAdmission: undefined,
+              idleObservedAfterMessage: false,
+              messageObserved: false,
+              busyObserved: false,
+              idleStatusConfirmations: 0,
+              accepted: false,
+              cancelled: false,
+              acceptance: Deferred.makeUnsafe<void>(),
+              recoveryRaw: undefined,
+            };
+            context.promptGeneration = promptGeneration;
+            context.promptAdmission = promptAdmission;
 
-          promptAdmission.accepted = true;
-          yield* Deferred.succeed(promptAdmission.acceptance, undefined).pipe(Effect.ignore);
-          if (
-            context.promptAdmission === promptAdmission &&
-            context.activeTurnId === turnId &&
-            context.promptGeneration === promptAdmission.generation &&
-            promptAdmission.messageObserved
-          ) {
-            context.awaitingBusyAfterInterruption = false;
-            const idle = promptAdmission.idleDuringAdmission;
-            if (idle && !promptAdmission.idleObservedAfterMessage) {
-              yield* schedulePromptAdmissionRecovery(context, idle.raw);
+            context.activeTurnId = turnId;
+            context.activeAgent = agent ?? (input.interactionMode === "plan" ? "plan" : undefined);
+            context.activeVariant = variant;
+            if (steeringTurnId === undefined) {
+              context.awaitingBusyAfterInterruption = context.interruptedTurnId !== undefined;
+            }
+            if (pendingIdleReconciliation?.fiber) {
+              yield* Fiber.interrupt(pendingIdleReconciliation.fiber);
+            }
+            yield* updateProviderSession(
+              context,
+              {
+                status: "running",
+                activeTurnId: turnId,
+                model: modelSelection?.model ?? context.session.model,
+              },
+              { clearLastError: true },
+            );
+
+            if (steeringTurnId === undefined) {
+              yield* emit({
+                ...(yield* buildEventBase({ threadId: input.threadId, turnId })),
+                type: "turn.started",
+                payload: {
+                  model: modelSelection?.model ?? context.session.model,
+                  ...(variant ? { effort: variant } : {}),
+                },
+              });
+            }
+
+            const pending = Deferred.makeUnsafe<never, ProviderAdapterRequestError>();
+            context.pendingPrompts.set(pending, turnId);
+            const submission = runOpenCodeSdk("session.promptAsync", (signal) =>
+              context.client.session.promptAsync(
+                {
+                  sessionID: context.openCodeSessionId,
+                  messageID: messageId,
+                  model: parsedModel,
+                  ...(context.activeAgent ? { agent: context.activeAgent } : {}),
+                  ...(context.activeVariant ? { variant: context.activeVariant } : {}),
+                  parts: [...(text ? [{ type: "text" as const, text }] : []), ...fileParts],
+                },
+                { signal },
+              ),
+            ).pipe(Effect.mapError(toRequestError));
+            yield* Effect.raceFirst(submission, Deferred.await(pending)).pipe(
+              Effect.ensuring(Effect.sync(() => context.pendingPrompts.delete(pending))),
+              Effect.tapError((requestError) =>
+                Effect.gen(function* () {
+                  promptAdmission.cancelled = true;
+                  yield* Deferred.succeed(promptAdmission.acceptance, undefined);
+                  if (
+                    context.promptAdmission !== promptAdmission ||
+                    context.activeTurnId !== turnId ||
+                    sessions.get(input.threadId) !== context
+                  )
+                    return;
+                  context.promptAdmission = undefined;
+                  if (steeringTurnId !== undefined) {
+                    context.awaitingBusyAfterInterruption = promptAdmission.priorAwaitingBusy;
+                    const idle = promptAdmission.idleDuringAdmission ?? promptAdmission.priorIdle;
+                    if (idle) yield* scheduleIdleReconciliation(context, idle.turnId, idle.raw);
+                    return;
+                  }
+                  context.awaitingBusyAfterInterruption = false;
+                  context.activeTurnId = undefined;
+                  context.activeAgent = undefined;
+                  context.activeVariant = undefined;
+                  yield* updateProviderSession(
+                    context,
+                    {
+                      status: "ready",
+                      model: modelSelection?.model ?? context.session.model,
+                      lastError: requestError.detail,
+                    },
+                    { clearActiveTurnId: true },
+                  );
+                  yield* emit({
+                    ...(yield* buildEventBase({
+                      threadId: input.threadId,
+                      turnId,
+                    })),
+                    type: "turn.aborted",
+                    payload: {
+                      reason: requestError.detail,
+                    },
+                  });
+                }),
+              ),
+            );
+
+            promptAdmission.accepted = true;
+            yield* Deferred.succeed(promptAdmission.acceptance, undefined).pipe(Effect.ignore);
+            if (
+              context.promptAdmission === promptAdmission &&
+              context.activeTurnId === turnId &&
+              context.promptGeneration === promptAdmission.generation &&
+              promptAdmission.messageObserved
+            ) {
+              context.awaitingBusyAfterInterruption = false;
+              const idle = promptAdmission.idleDuringAdmission;
+              if (idle && !promptAdmission.idleObservedAfterMessage) {
+                yield* schedulePromptAdmissionRecovery(context, idle.raw);
+              } else {
+                context.promptAdmission = undefined;
+              }
+              if (idle && promptAdmission.idleObservedAfterMessage) {
+                yield* scheduleIdleReconciliation(context, turnId, idle.raw);
+              }
             } else {
-              context.promptAdmission = undefined;
+              yield* schedulePromptAdmissionRecovery(context, promptAdmission.recoveryRaw);
             }
-            if (idle && promptAdmission.idleObservedAfterMessage) {
-              yield* scheduleIdleReconciliation(context, turnId, idle.raw);
-            }
-          } else {
-            yield* schedulePromptAdmissionRecovery(context, promptAdmission.recoveryRaw);
-          }
 
-          // An HTTP acknowledgement can arrive after the stop that superseded it.
-          if (context.interruptedTurnId === turnId)
-            return yield* new ProviderAdapterRequestError({
-              provider: PROVIDER,
-              method: "session.promptAsync",
-              detail: "OpenCode interrupted the turn before accepting the prompt.",
-            });
-          return {
-            threadId: input.threadId,
-            turnId,
-            ...(context.session.resumeCursor !== undefined
-              ? { resumeCursor: context.session.resumeCursor }
-              : {}),
-          };
-        }),
-      );
-    });
+            // An HTTP acknowledgement can arrive after the stop that superseded it.
+            if (context.interruptedTurnId === turnId)
+              return yield* new ProviderAdapterRequestError({
+                provider: PROVIDER,
+                method: "session.promptAsync",
+                detail: "OpenCode interrupted the turn before accepting the prompt.",
+              });
+            return {
+              threadId: input.threadId,
+              turnId,
+              ...(context.session.resumeCursor !== undefined
+                ? { resumeCursor: context.session.resumeCursor }
+                : {}),
+            };
+          }),
+        );
+      },
+    );
 
     const interruptTurn: OpenCodeAdapterShape["interruptTurn"] = Effect.fn("interruptTurn")(
       function* (threadId, turnId) {

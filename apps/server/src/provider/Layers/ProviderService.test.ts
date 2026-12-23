@@ -124,6 +124,7 @@ function makeFakeCodexAdapter(provider: ProviderDriverKind = CODEX_DRIVER) {
   const sendTurn = vi.fn(
     (
       input: ProviderSendTurnInput,
+      onPromptOffer?: Effect.Effect<void>,
     ): Effect.Effect<ProviderTurnStartResult, ProviderAdapterError> => {
       if (!sessions.has(input.threadId)) {
         return Effect.fail(
@@ -134,10 +135,12 @@ function makeFakeCodexAdapter(provider: ProviderDriverKind = CODEX_DRIVER) {
         );
       }
 
-      return Effect.succeed({
-        threadId: input.threadId,
-        turnId: TurnId.make(`turn-${String(input.threadId)}`),
-      });
+      return (onPromptOffer ?? Effect.void).pipe(
+        Effect.as({
+          threadId: input.threadId,
+          turnId: TurnId.make(`turn-${String(input.threadId)}`),
+        }),
+      );
     },
   );
 
@@ -885,12 +888,19 @@ routing.layer("ProviderServiceLive routing", (it) => {
       const pathLine = `[Attached image ${encodePromptStringLiteral(attachment.name)} is saved at path ${encodePromptStringLiteral(attachmentPath)}]`;
 
       routing.codex.sendTurn.mockClear();
-      yield* provider.sendTurn({
-        threadId: session.threadId,
-        input: "use this screenshot",
-        history: [{ prompt: "previous", answer: "response" }],
-        attachments: [attachment],
-      });
+      let offers = 0;
+      yield* provider.sendTurn(
+        {
+          threadId: session.threadId,
+          input: "use this screenshot",
+          history: [{ prompt: "previous", answer: "response" }],
+          attachments: [attachment],
+        },
+        Effect.sync(() => {
+          offers++;
+        }),
+      );
+      assert.equal(offers, 1);
 
       const turnInput = routing.codex.sendTurn.mock.calls[0]?.[0] as ProviderSendTurnInput;
       assert.deepEqual(turnInput.history, [{ prompt: "previous", answer: "response" }]);

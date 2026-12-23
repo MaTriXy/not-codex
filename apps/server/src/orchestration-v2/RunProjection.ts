@@ -310,6 +310,22 @@ export const makeRunProjection = Effect.gen(function* () {
     return row ? RunId.make(row.run_id) : undefined;
   });
 
+  // Web and mobile Stop can arrive before the provider assigns a turn ID.
+  // Match the first released start, never a waiting message or an offered turn.
+  const pendingPrompt = Effect.fn("RunProjection.pendingPrompt")(function* (threadId: ThreadId) {
+    const [row] = yield* sql<{
+      run_id: string;
+    }>`SELECT r.run_id FROM orchestration_v2_projection_runs r
+      JOIN orchestration_v2_effect_outbox e ON e.effect_id=r.run_id AND e.thread_id=r.thread_id
+      JOIN projection_thread_sessions s ON s.thread_id=r.thread_id
+      WHERE r.thread_id=${threadId} AND s.status='starting' AND s.active_turn_id IS NULL
+        AND e.effect_type='provider-turn.start' AND e.status='pending' AND r.status IN ('queued','preparing')
+        AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs active
+          WHERE active.thread_id=r.thread_id AND active.status IN ('starting','running'))
+      ORDER BY e.event_sequence LIMIT 1`;
+    return row ? RunId.make(row.run_id) : undefined;
+  });
+
   const latestPendingStart = Effect.fn("RunProjection.latestPendingStart")(function* (
     threadId: ThreadId,
   ) {
@@ -426,6 +442,7 @@ export const makeRunProjection = Effect.gen(function* () {
     acknowledge,
     activeRunId,
     hasAssignedTurn,
+    pendingPrompt,
     latestPendingStart,
     project,
     history: (threadId: ThreadId, afterOrdinal?: number) =>

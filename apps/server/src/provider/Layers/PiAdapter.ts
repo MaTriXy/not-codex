@@ -795,102 +795,105 @@ export function makePiAdapter(settings: PiSettings, options?: PiAdapterLiveOptio
       };
     });
 
-    const sendTurn: PiAdapterShape["sendTurn"] = Effect.fn("PiAdapter.sendTurn")(function* (input) {
-      const context = yield* requireSession(input.threadId);
-      const text = input.input?.trim();
-      const images = yield* Effect.forEach(
-        (input.attachments ?? []).filter((attachment) => attachment.type === "image"),
-        resolveAttachment,
-        {
-          concurrency: 1,
-        },
-      );
-      if (!text && images.length === 0) {
-        return yield* new ProviderAdapterValidationError({
-          provider: PROVIDER,
-          operation: "sendTurn",
-          issue: "Pi turns require text input or at least one image.",
-        });
-      }
-      const selection = input.modelSelection;
-      if (selection && selection.instanceId !== boundInstanceId) {
-        return yield* new ProviderAdapterValidationError({
-          provider: PROVIDER,
-          operation: "sendTurn",
-          issue: `Pi model selection is bound to '${selection.instanceId}', expected '${boundInstanceId}'.`,
-        });
-      }
-      const parsedModel = parseModelSlug(selection?.model ?? context.session.model);
-      if (selection && !parsedModel) {
-        return yield* new ProviderAdapterValidationError({
-          provider: PROVIDER,
-          operation: "sendTurn",
-          issue: "Pi model selection must use the 'provider/model' format.",
-        });
-      }
-      if (parsedModel && selection) {
-        yield* request(context, {
-          type: "set_model",
-          provider: parsedModel.provider,
-          modelId: parsedModel.modelId,
-        });
-      }
-      const thinking = selection
-        ? getModelSelectionStringOptionValue(selection, "thinking")
-        : undefined;
-      if (thinking) yield* request(context, { type: "set_thinking_level", level: thinking });
-
-      const steeringTurnId = context.activeTurnId;
-      const turnId = steeringTurnId ?? TurnId.make(`pi-turn-${yield* randomId}`);
-      if (!steeringTurnId) context.turns.push({ id: turnId, items: [] });
-      context.activeTurnId = turnId;
-      if (!steeringTurnId) context.activeTurnResult = undefined;
-      yield* updateSession(
-        context,
-        {
-          status: "running",
-          activeTurnId: turnId,
-          ...(selection ? { model: selection.model } : {}),
-        },
-        { clearLastError: true },
-      );
-      if (!steeringTurnId) {
-        yield* emit({
-          ...(yield* buildEventBase({ threadId: input.threadId, turnId })),
-          type: "turn.started",
-          payload: {
-            model: selection?.model ?? context.session.model,
-            ...(thinking ? { effort: thinking } : {}),
+    const sendTurn: PiAdapterShape["sendTurn"] = Effect.fn("PiAdapter.sendTurn")(
+      function* (input, onPromptOffer) {
+        const context = yield* requireSession(input.threadId);
+        const text = input.input?.trim();
+        const images = yield* Effect.forEach(
+          (input.attachments ?? []).filter((attachment) => attachment.type === "image"),
+          resolveAttachment,
+          {
+            concurrency: 1,
           },
-        });
-      }
-      yield* request(context, {
-        type: "prompt",
-        message: text ?? "",
-        ...(images.length > 0 ? { images } : {}),
-        ...(steeringTurnId ? { streamingBehavior: "steer" } : {}),
-      }).pipe(
-        Effect.tapError((error) =>
-          steeringTurnId
-            ? Effect.void
-            : Effect.gen(function* () {
-                context.activeTurnId = undefined;
-                context.activeTurnResult = undefined;
-                yield* updateSession(
-                  context,
-                  { status: "ready", lastError: error.detail },
-                  { clearActiveTurnId: true },
-                );
-                yield* emit({
-                  ...(yield* buildEventBase({ threadId: input.threadId, turnId })),
-                  type: "turn.aborted",
-                  payload: { reason: error.detail },
-                });
-              }),
-        ),
-      );
-      return { threadId: input.threadId, turnId, resumeCursor: context.session.resumeCursor };
-    });
+        );
+        if (!text && images.length === 0) {
+          return yield* new ProviderAdapterValidationError({
+            provider: PROVIDER,
+            operation: "sendTurn",
+            issue: "Pi turns require text input or at least one image.",
+          });
+        }
+        const selection = input.modelSelection;
+        if (selection && selection.instanceId !== boundInstanceId) {
+          return yield* new ProviderAdapterValidationError({
+            provider: PROVIDER,
+            operation: "sendTurn",
+            issue: `Pi model selection is bound to '${selection.instanceId}', expected '${boundInstanceId}'.`,
+          });
+        }
+        const parsedModel = parseModelSlug(selection?.model ?? context.session.model);
+        if (selection && !parsedModel) {
+          return yield* new ProviderAdapterValidationError({
+            provider: PROVIDER,
+            operation: "sendTurn",
+            issue: "Pi model selection must use the 'provider/model' format.",
+          });
+        }
+        if (parsedModel && selection) {
+          yield* request(context, {
+            type: "set_model",
+            provider: parsedModel.provider,
+            modelId: parsedModel.modelId,
+          });
+        }
+        const thinking = selection
+          ? getModelSelectionStringOptionValue(selection, "thinking")
+          : undefined;
+        if (thinking) yield* request(context, { type: "set_thinking_level", level: thinking });
+
+        const steeringTurnId = context.activeTurnId;
+        const turnId = steeringTurnId ?? TurnId.make(`pi-turn-${yield* randomId}`);
+        yield* onPromptOffer ?? Effect.void;
+        if (!steeringTurnId) context.turns.push({ id: turnId, items: [] });
+        context.activeTurnId = turnId;
+        if (!steeringTurnId) context.activeTurnResult = undefined;
+        yield* updateSession(
+          context,
+          {
+            status: "running",
+            activeTurnId: turnId,
+            ...(selection ? { model: selection.model } : {}),
+          },
+          { clearLastError: true },
+        );
+        if (!steeringTurnId) {
+          yield* emit({
+            ...(yield* buildEventBase({ threadId: input.threadId, turnId })),
+            type: "turn.started",
+            payload: {
+              model: selection?.model ?? context.session.model,
+              ...(thinking ? { effort: thinking } : {}),
+            },
+          });
+        }
+        yield* request(context, {
+          type: "prompt",
+          message: text ?? "",
+          ...(images.length > 0 ? { images } : {}),
+          ...(steeringTurnId ? { streamingBehavior: "steer" } : {}),
+        }).pipe(
+          Effect.tapError((error) =>
+            steeringTurnId
+              ? Effect.void
+              : Effect.gen(function* () {
+                  context.activeTurnId = undefined;
+                  context.activeTurnResult = undefined;
+                  yield* updateSession(
+                    context,
+                    { status: "ready", lastError: error.detail },
+                    { clearActiveTurnId: true },
+                  );
+                  yield* emit({
+                    ...(yield* buildEventBase({ threadId: input.threadId, turnId })),
+                    type: "turn.aborted",
+                    payload: { reason: error.detail },
+                  });
+                }),
+          ),
+        );
+        return { threadId: input.threadId, turnId, resumeCursor: context.session.resumeCursor };
+      },
+    );
 
     const interruptTurn: PiAdapterShape["interruptTurn"] = Effect.fn("PiAdapter.interruptTurn")(
       function* (threadId, requestedTurnId) {

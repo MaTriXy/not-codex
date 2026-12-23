@@ -1677,6 +1677,26 @@ Test Tab from the toolbar into a page and Shift+Tab back to the toolbar.
 Then destroy the guest and crash its replacement. Check that the same
 tab reopens the address after each failure.
 
+## Stop during provider setup
+
+Adapt `476d0baaf6` to the V2 outbox. A pending start can still be cancelled
+while the adapter prepares files, permissions and model settings.
+The provider calls `onPromptOffer` before its first write to the conversation.
+For Codex this can be `thread/inject_items`. The transaction checks the
+workspace, records the attempt and consumes the handoff together.
+A missing acknowledgement after that point still requires reconciliation.
+
+When Stop arrives before the provider assigns a turn ID, match the first
+released start on the starting session. Check the committed cancellation
+against the original event sequence before interrupting preparation.
+Keep waiting messages and the provider session intact. The web composer
+exposes Stop while the session starts.
+
+Test two consecutive stops on a completed conversation. Check that the
+next prompt uses the same native session without replaying text. Then stop
+the first send in a fork while permission setup waits. Confirm that the
+attempt count stays at zero and the next message receives the saved context.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `c50b0b4ef8`. The

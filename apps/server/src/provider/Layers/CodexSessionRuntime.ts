@@ -124,6 +124,7 @@ export interface CodexSessionRuntimeOptions {
 }
 
 export interface CodexSessionRuntimeSendTurnInput {
+  readonly onPromptOffer?: Effect.Effect<void>;
   readonly steer?: ProviderSendTurnInput["steer"];
   readonly history?: ReadonlyArray<ProviderHistoryExchange>;
   readonly input?: string;
@@ -2138,6 +2139,9 @@ export const makeCodexSessionRuntime = (
           );
           let prompt = input.input;
           if (input.history?.length) {
+            // Injection is the first external write, even if the CLI later
+            // reports that it requires inline history.
+            yield* input.onPromptOffer ?? Effect.void;
             // Only an unknown method proves no history was appended. A lost
             // response or protocol error must never duplicate the transfer.
             const injected = yield* client
@@ -2164,6 +2168,7 @@ export const makeCodexSessionRuntime = (
             ...(input.effort ? { effort: input.effort } : {}),
             ...(input.interactionMode ? { interactionMode: input.interactionMode } : {}),
           });
+          if (!input.history?.length) yield* input.onPromptOffer ?? Effect.void;
           const rawResponse = yield* client.raw.request("turn/start", params);
           const response = yield* decodeV2TurnStartResponse(rawResponse).pipe(
             Effect.mapError((error) =>

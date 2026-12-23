@@ -235,10 +235,10 @@ export const makeEffectOutbox = Effect.gen(function* () {
       AND event_sequence>${after} AND event_sequence<=${through}
     ORDER BY event_sequence LIMIT 128
   `;
-  const isPending = (event: TurnStart) =>
+  const hasStartStatus = (event: TurnStart, status: "pending" | "cancelled") =>
     sql`
     SELECT 1 FROM orchestration_v2_effect_outbox
-    WHERE effect_id=${runIdForTurn(event)} AND event_sequence=${event.sequence} AND status='pending' AND effect_type='provider-turn.start'
+    WHERE effect_id=${runIdForTurn(event)} AND event_sequence=${event.sequence} AND status=${status} AND effect_type='provider-turn.start'
   `.pipe(Effect.map((rows) => rows.length === 1));
 
   // Only one consumer may cross the external send boundary. An interrupted
@@ -324,7 +324,8 @@ export const makeEffectOutbox = Effect.gen(function* () {
     reorderWaiting,
     cancelQueued,
     pending,
-    isPending,
+    isPending: (event: TurnStart) => hasStartStatus(event, "pending"),
+    isCancelled: (event: TurnStart) => hasStartStatus(event, "cancelled"),
     claim,
     finish,
     runs,

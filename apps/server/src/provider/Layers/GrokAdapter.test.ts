@@ -10,6 +10,7 @@ import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Tracer from "effect/Tracer";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
@@ -250,6 +251,12 @@ it.layer(grokAdapterTestLayer)("GrokAdapterLive", (it) => {
         sessionId: "mock-session-1",
       });
 
+      assert.isTrue(
+        Exit.hasInterrupts(
+          yield* Effect.exit(adapter.sendTurn({ threadId, input: "cancelled" }, Effect.interrupt)),
+        ),
+      );
+      assert.isTrue((yield* adapter.listSessions()).every((s) => s.activeTurnId === undefined));
       yield* adapter.sendTurn({
         threadId,
         input: "hello grok",

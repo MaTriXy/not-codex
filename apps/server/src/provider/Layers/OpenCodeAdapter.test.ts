@@ -1393,6 +1393,12 @@ it.layer(OpenCodeAdapterTestLayer)("OpenCodeAdapterLive", (it) => {
         provider: ProviderDriverKind.make("opencode"),
         runtimeMode: "approval-required",
       });
+      NodeAssert.ok(
+        Exit.hasInterrupts(
+          yield* Effect.exit(adapter.sendTurn(prompt(threadId), Effect.interrupt)),
+        ),
+      );
+      NodeAssert.ok((yield* adapter.listSessions()).every((s) => s.activeTurnId === undefined));
       const turn = yield* adapter.sendTurn(prompt(threadId));
       const stop = yield* adapter.interruptTurn(threadId, turn.turnId).pipe(Effect.forkChild);
       yield* Effect.promise(() => started.promise);

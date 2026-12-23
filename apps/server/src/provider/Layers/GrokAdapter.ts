@@ -1460,7 +1460,7 @@ export function makeGrokAdapter(grokSettings: GrokSettings, options?: GrokAdapte
         }).pipe(Effect.scoped),
       );
 
-    const sendTurn: GrokAdapterShape["sendTurn"] = (input) =>
+    const sendTurn: GrokAdapterShape["sendTurn"] = (input, onPromptOffer) =>
       Effect.gen(function* () {
         const prepared = yield* withThreadLock(
           input.threadId,
@@ -1585,6 +1585,7 @@ export function makeGrokAdapter(grokSettings: GrokSettings, options?: GrokAdapte
                   detail: "Grok prompt was interrupted during preparation.",
                 });
               }
+              yield* onPromptOffer ?? Effect.void;
               if (steeringTurnId === undefined) {
                 ctx.lastPlanFingerprint = undefined;
               }

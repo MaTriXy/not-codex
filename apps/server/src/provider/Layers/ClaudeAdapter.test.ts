@@ -26,6 +26,7 @@ import { createModelSelection } from "@notcodex/shared/model";
 import { assert, describe, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Random from "effect/Random";
@@ -808,6 +809,14 @@ describe("ClaudeAdapterLive", () => {
         runtimeMode: "full-access",
       });
 
+      assert.isTrue(
+        Exit.hasInterrupts(
+          yield* Effect.exit(
+            adapter.sendTurn({ threadId: session.threadId, input: "cancelled" }, Effect.interrupt),
+          ),
+        ),
+      );
+      assert.isTrue((yield* adapter.listSessions()).every((s) => s.activeTurnId === undefined));
       yield* adapter.sendTurn({
         threadId: session.threadId,
         input: "Investigate the edge cases",

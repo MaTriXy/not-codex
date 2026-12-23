@@ -2488,7 +2488,8 @@ function ChatViewContent(props: ChatViewProps) {
     activePendingUserInput: activePendingUserInput?.requestId ?? null,
     threadError,
   });
-  const isWorking = phase === "running" || isSendBusy || isRevertingCheckpoint;
+  const isWorking =
+    phase === "running" || phase === "connecting" || isSendBusy || isRevertingCheckpoint;
   const activeWorkStartedAt = deriveActiveWorkStartedAt(
     activeLatestTurn,
     activeThread?.session ?? null,
@@ -4917,7 +4918,7 @@ function ChatViewContent(props: ChatViewProps) {
     const target = typeof mode === "object" ? mode : undefined;
     const restart = mode === "restart" || !!target;
     e?.preventDefault();
-    if (workspaceMissing && !activePendingProgress) return;
+    if ((workspaceMissing || phase === "connecting") && !activePendingProgress) return;
     if ((queueAfterActive && !canQueueMessage) || (restart && !restartTurnId)) return;
     if (!activeThread || isSendBusy || isConnecting || sendInFlightRef.current) {
       return;

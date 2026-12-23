@@ -163,6 +163,9 @@ describe("ProviderCommandReactor", () => {
     readonly liveSessions?: ReadonlyArray<ProviderSession>;
     readonly turnBeforeStart?: boolean;
     readonly titleRegenerationBeforeStart?: "one" | "two";
+    readonly preparePrompt?: (
+      threadId: ThreadId,
+    ) => Effect.Effect<void, ProviderAdapterRequestError>;
     readonly prepareBaseline?: (threadId: ThreadId) => Effect.Effect<void>;
     readonly serverActivation?: Effect.Effect<void>;
     readonly interruptTurnEffect?: () => Effect.Effect<void, ProviderAdapterRequestError>;
@@ -368,7 +371,14 @@ describe("ProviderCommandReactor", () => {
     const unsupported = () => Effect.die(new Error("Unsupported provider call in test")) as never;
     const service: ProviderServiceShape = {
       startSession: startSession as ProviderServiceShape["startSession"],
-      sendTurn: sendTurn as ProviderServiceShape["sendTurn"],
+      sendTurn: (request, onPromptOffer) =>
+        Effect.gen(function* () {
+          if (onPromptOffer) {
+            yield* input?.preparePrompt?.(request.threadId) ?? Effect.void;
+            yield* onPromptOffer;
+          }
+          return yield* sendTurn(request);
+        }),
       interruptTurn: interruptTurn as ProviderServiceShape["interruptTurn"],
       respondToRequest: respondToRequest as ProviderServiceShape["respondToRequest"],
       respondToUserInput: respondToUserInput as ProviderServiceShape["respondToUserInput"],
@@ -3473,6 +3483,81 @@ describe("ProviderCommandReactor", () => {
     ]);
   });
 
+  async function stalledPrompt() {
+    let entered = false;
+    let stopped = false;
+    const h = await createHarness({
+      preparePrompt: () =>
+        Effect.gen(function* () {
+          entered = true;
+          return yield* Effect.never;
+        }).pipe(
+          Effect.onInterrupt(() =>
+            Effect.sync(() => {
+              stopped = true;
+            }),
+          ),
+        ),
+    });
+    return { h, preparing: () => entered, cancelled: () => stopped };
+  }
+
+  it.each(["thread.session.stop", "thread.archive", "thread.delete"] as const)(
+    "stops stalled prompt preparation on %s",
+    async (type) => {
+      const { h, preparing, cancelled } = await stalledPrompt();
+      const turn = turnFor("thread-1");
+      await h.runEffect(h.engine.dispatch(turn));
+      await waitFor(preparing);
+      await h.runEffect(
+        h.engine.dispatch({
+          type,
+          threadId: turn.threadId,
+          commandId: CommandId.make("retire-before-prompt"),
+          createdAt: turn.createdAt,
+        }),
+      );
+      await waitFor(cancelled);
+      await h.drain();
+      expect(h.sendTurn).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["run.interrupt", "thread.turn.interrupt"] as const)(
+    "stops a deferred launch during adapter setup with %s and holds the queue",
+    async (type) => {
+      const { h, preparing, cancelled } = await stalledPrompt();
+      const cmd = deferredLaunch();
+      await h.runEffect(h.engine.dispatch(cmd));
+      await waitFor(preparing);
+      const run = (await h.history(0, cmd.threadId)).runs[0]!;
+      expect(run.status).toBe("preparing");
+      await h.runEffect(
+        h.engine.dispatch({ ...queueAfterActive("waiting"), threadId: cmd.threadId }),
+      );
+      const stop = {
+        commandId: CommandId.make("stop-in-adapter"),
+        threadId: cmd.threadId,
+        holdQueue: true,
+      };
+      await h.runEffect(
+        h.engine.dispatch(
+          type === "run.interrupt"
+            ? { ...stop, type, runId: run.id }
+            : { ...stop, type, createdAt: cmd.dispatchMode.createThread.createdAt },
+        ),
+      );
+      await waitFor(cancelled);
+      await h.drain();
+      expect((await h.history(0, cmd.threadId)).runs).toMatchObject([
+        { status: "cancelled", activeAttemptId: null },
+        { status: "queued", queueHeld: true },
+      ]);
+      expect(h.sendTurn).not.toHaveBeenCalled();
+      expect(h.interruptTurn).not.toHaveBeenCalled();
+    },
+  );
+
   it("prevents a second immediate send or cancellation from bypassing a deferred launch", async () => {
     const h = await createHarness();
     const cmd = deferredLaunch();
@@ -5015,6 +5100,109 @@ describe("ProviderCommandReactor", () => {
     threadId: ThreadId.make("fork-thread"),
     createdAt: "2026-01-01T01:00:00.000Z",
   } as const;
+
+  it.each(["cancel", "refuse"] as const)(
+    "keeps fork context across restart if adapter preparation ends before delivery (%s)",
+    async (outcome) => {
+      const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-offer-"));
+      const config = { baseDir, fileBacked: true };
+      let preparing = false;
+      const h = await createHarness({
+        ...config,
+        preparePrompt: (id) =>
+          Effect.gen(function* () {
+            if (id !== fork.threadId) return;
+            preparing = true;
+            if (outcome === "refuse")
+              return yield* new ProviderAdapterRequestError({
+                provider: ProviderDriverKind.make("codex"),
+                method: "turn/start",
+                detail: "could not stage attachment",
+              });
+            return yield* Effect.never;
+          }),
+      });
+      const { complete } = conversationFixture(h);
+      await complete(1, ProviderInstanceId.make("codex"));
+      await h.runEffect(h.engine.dispatch(fork));
+      await h.runEffect(h.engine.dispatch(turnFor(fork.threadId)));
+      await waitFor(() => preparing);
+      if (outcome === "cancel") {
+        const run = (await h.history(0, fork.threadId)).runs[0]!;
+        expect(run.status).toBe("queued");
+        await h.runEffect(
+          h.engine.dispatch({
+            type: "queued-run.cancel",
+            commandId: CommandId.make("cancel-offer"),
+            threadId: fork.threadId,
+            runId: run.id,
+          }),
+        );
+      }
+      await h.drain();
+      expect(h.sendTurn).toHaveBeenCalledTimes(1);
+      expect((await h.history(0, fork.threadId)).runs).toMatchObject([
+        { status: outcome === "cancel" ? "cancelled" : "failed", activeAttemptId: null },
+      ]);
+      await closeHarness();
+      const resumed = await createHarness(config);
+      const turn = turnFor(fork.threadId);
+      await resumed.runEffect(
+        resumed.engine.dispatch({
+          ...turn,
+          commandId: CommandId.make("next-send"),
+          message: { ...turn.message, messageId: asMessageId("after-cancel"), text: "continue" },
+        }),
+      );
+      await waitFor(() => resumed.sendTurn.mock.calls.length === 1);
+      expect(resumed.sendTurn.mock.calls[0]?.[0]).toMatchObject({
+        input: "continue",
+        history: [{ prompt: "later 1", answer: "answer 1" }],
+      });
+    },
+  );
+
+  it("preserves the original conversation across two Stop commands before prompt delivery", async () => {
+    let entered = 0;
+    const h = await createHarness({
+      startSessionEffect: (session) =>
+        Effect.succeed({ ...session, resumeCursor: { threadId: "original-native" } }),
+      preparePrompt: () =>
+        Effect.suspend(() => (++entered === 2 || entered === 3 ? Effect.never : Effect.void)),
+    });
+    const { threadId, complete } = conversationFixture(h);
+    await complete(1, ProviderInstanceId.make("codex"));
+    for (const id of [2, 3]) {
+      await h.runEffect(
+        h.engine.dispatch({
+          ...queueAfterActive(String(id)),
+          dispatchMode: { type: "start_immediately" },
+        }),
+      );
+      await waitFor(() => entered === id);
+      await h.runEffect(
+        h.engine.dispatch({
+          type: "thread.turn.interrupt",
+          threadId,
+          createdAt: fork.createdAt,
+          commandId: CommandId.make("stop-" + id),
+        }),
+      );
+      await waitFor(async () => (await h.detail())?.session?.status === "ready");
+    }
+    await h.runEffect(h.engine.dispatch(turnFor(threadId)));
+    await waitFor(async () => (await h.history()).runs[3]?.status === "running");
+    expect(h.startSession).toHaveBeenCalledTimes(1);
+    expect(h.sendTurn).toHaveBeenCalledTimes(2);
+    expect(h.sendTurn.mock.calls[1]?.[0]).not.toHaveProperty("history");
+    expect(h.interruptTurn).not.toHaveBeenCalled();
+    expect((await h.history()).runs.map((run) => run.status)).toEqual([
+      "completed",
+      "cancelled",
+      "cancelled",
+      "running",
+    ]);
+  });
 
   it("forks at the chosen turn and delivers only frozen context after restart and source deletion", async () => {
     const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-fork-"));
