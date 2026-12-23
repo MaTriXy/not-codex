@@ -1226,9 +1226,21 @@ GitHub and GitLab SSH aliases to their web hosts, including explicit port 443.
 Keep self-hosted custom ports unchanged. Automatic retry on authentication
 failure remains a separate server change.
 
+## Pull request layout and public head at `d06fc84f61`
+
+The continuous review now reaches `7963ac7404`. Keep local package versions.
+The early iOS voice change used a patched Apple package. Upstream now loads
+a dedicated native module. Bring over the current implementation with the
+capture lifecycle and checks that protect edits made during transcription.
+
+Pull request metadata and line counts share separate grid columns. Expanded
+search keeps the page heading accessible and leaves room for filters. Both
+detail headers indicate that the number opens the host. The accent-insensitive
+workflow search change needs the workflow inbox and its questions.
+
 ## Continuing the review
 
-Resume the [bounded audit](./t3code-sync.md#local-audit) at `352710d497`. The
+Resume the [bounded audit](./t3code-sync.md#local-audit) at `e3dcc1615c`. The
 orchestration replacement in `de34391427` touches 1,907 files and changes provider
 ownership. Test migration and reconnects using isolated copies of older databases.
 Review hosted services, analytics and product identity separately.
