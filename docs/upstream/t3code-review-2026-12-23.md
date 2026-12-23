@@ -1735,6 +1735,18 @@ Side chats remain in the thread list
 so their actions stay available. Keep `50c1c5dc53` open for dedicated navigation,
 unused chat cleanup and linked references through `@`.
 
+## Provider recovery after thread deletion
+
+The server adapts `411777be82` to the Not Codex session and turn tables.
+Deletion cancels pending and claimed effects before removing the V2 run.
+It stops the saved session and interrupts running turns at the deletion time.
+The existing deletion worker still stops the live provider.
+
+Startup repeats this check after all projections finish replaying events.
+It uses the final thread record so an earlier deletion cannot cancel work
+for a new thread with the same ID. Migration 060 indexes open sessions and turns.
+The repair keeps completed turns, provider resume data and other threads intact.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `c50b0b4ef8`. The

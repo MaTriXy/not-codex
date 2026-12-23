@@ -696,6 +696,177 @@ describe("ProviderCommandReactor", () => {
     }
   }
 
+  it.each(["live", "restart", "replay"] as const)(
+    "retires deleted provider work on %s without stopping another thread",
+    async (mode) => {
+      const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-delete-"));
+      const options = {
+        baseDir,
+        fileBacked: true,
+        secondThread: true,
+        serverActivation: Effect.never,
+      };
+      const first = await createHarness(options);
+      const now = "2026-01-01T00:00:00.000Z";
+      for (const id of ["thread-1", "thread-2"]) {
+        const turn = turnFor(id);
+        await first.runEffect(first.engine.dispatch(turn));
+        await first.runEffect(
+          first.engine.dispatch({
+            type: "thread.session.set",
+            commandId: CommandId.make("running-" + id),
+            threadId: turn.threadId,
+            createdAt: now,
+            session: {
+              threadId: turn.threadId,
+              status: "running",
+              providerName: "codex",
+              runtimeMode: "approval-required",
+              activeTurnId: asTurnId("active"),
+              lastError: null,
+              updatedAt: now,
+            },
+          }),
+        );
+      }
+      const db = new NodeSqlite.DatabaseSync(NodePath.join(first.stateDir, "state.sqlite"));
+      try {
+        db.exec(`
+          UPDATE orchestration_v2_effect_outbox SET status='running', lease_owner='old-worker';
+          INSERT INTO provider_session_runtime
+            (thread_id,provider_name,adapter_key,status,last_seen_at,resume_cursor_json,runtime_payload_json)
+            SELECT thread_id,'codex','codex','running',updated_at,'{"id":1}','{"activeTurnId":"active","keep":1}'
+            FROM projection_thread_sessions;
+          INSERT INTO projection_turns(thread_id,turn_id,state,requested_at,completed_at,checkpoint_files_json)
+            VALUES ('thread-1','past','completed','${now}','${now}','[]');
+        `);
+        await first.runEffect(
+          first.engine.dispatch({
+            type: "thread.delete",
+            threadId: ThreadId.make("thread-1"),
+            commandId: CommandId.make("delete-active"),
+          }),
+        );
+        if (mode !== "live") {
+          await closeHarness();
+          // Simulate an old database where the delete committed before shutdown.
+          db.exec(`
+            UPDATE orchestration_v2_effect_outbox SET status='running', completed_at=NULL, lease_owner='old-worker';
+            UPDATE projection_turns SET state='running',completed_at=NULL WHERE turn_id='active';
+            UPDATE projection_thread_sessions SET status='running',active_turn_id='active';
+            UPDATE provider_session_runtime SET status='running', runtime_payload_json='invalid' WHERE thread_id='thread-1';
+          `);
+          if (mode === "replay") db.exec("DELETE FROM projection_state");
+          await createHarness(options);
+        }
+        const at = db
+          .prepare("SELECT deleted_at FROM projection_threads WHERE thread_id='thread-1'")
+          .get()?.deleted_at;
+        expect(at).toEqual(expect.any(String));
+        expect(
+          db
+            .prepare(
+              "SELECT status,completed_at,lease_owner FROM orchestration_v2_effect_outbox ORDER BY thread_id",
+            )
+            .all(),
+        ).toEqual([
+          { status: "cancelled", completed_at: at, lease_owner: null },
+          { status: "running", completed_at: null, lease_owner: "old-worker" },
+        ]);
+        expect(
+          db
+            .prepare(
+              "SELECT state,completed_at FROM projection_turns WHERE turn_id='active' ORDER BY thread_id",
+            )
+            .all(),
+        ).toEqual([
+          { state: "interrupted", completed_at: at },
+          { state: "running", completed_at: null },
+        ]);
+        if (mode !== "replay")
+          expect(
+            db
+              .prepare("SELECT state,completed_at FROM projection_turns WHERE turn_id='past'")
+              .get(),
+          ).toEqual({ state: "completed", completed_at: now });
+        expect(
+          db
+            .prepare(
+              "SELECT status,active_turn_id FROM projection_thread_sessions ORDER BY thread_id",
+            )
+            .all(),
+        ).toEqual([
+          { status: "stopped", active_turn_id: null },
+          { status: "running", active_turn_id: "active" },
+        ]);
+        expect(
+          db
+            .prepare(
+              "SELECT status,resume_cursor_json,runtime_payload_json FROM provider_session_runtime ORDER BY thread_id",
+            )
+            .all(),
+        ).toEqual([
+          {
+            status: "stopped",
+            resume_cursor_json: '{"id":1}',
+            runtime_payload_json: mode === "live" ? '{"activeTurnId":null,"keep":1}' : "invalid",
+          },
+          {
+            status: "running",
+            resume_cursor_json: '{"id":1}',
+            runtime_payload_json: '{"activeTurnId":"active","keep":1}',
+          },
+        ]);
+      } finally {
+        db.close();
+      }
+    },
+  );
+
+  it("keeps new work after replay of deleted provider work for a reused ID", async () => {
+    const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-reuse-"));
+    const options = { baseDir, fileBacked: true, serverActivation: Effect.never };
+    const first = await createHarness(options);
+    const turn = turnFor("thread-1");
+    await first.runEffect(
+      first.engine.dispatch({
+        type: "thread.delete",
+        threadId: turn.threadId,
+        commandId: CommandId.make("delete-draft"),
+      }),
+    );
+    await first.runEffect(
+      first.engine.dispatch({
+        type: "thread.create",
+        threadId: turn.threadId,
+        commandId: CommandId.make("retry-create"),
+        projectId: asProjectId("project-1"),
+        title: "Retry",
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5-codex" },
+        interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+        runtimeMode: "approval-required",
+        branch: null,
+        worktreePath: null,
+        createdAt: turn.createdAt,
+      }),
+    );
+    await first.runEffect(first.engine.dispatch(turn));
+    await closeHarness();
+    const db = new NodeSqlite.DatabaseSync(NodePath.join(first.stateDir, "state.sqlite"));
+    try {
+      db.exec("DELETE FROM projection_state");
+      await createHarness(options);
+      expect(db.prepare("SELECT status FROM orchestration_v2_effect_outbox").all()).toEqual([
+        { status: "pending" },
+      ]);
+      expect(db.prepare("SELECT state FROM projection_turns").all()).toEqual([
+        { state: "pending" },
+      ]);
+    } finally {
+      db.close();
+    }
+  });
+
   it.each([false, true])(
     "recovers only unsent turns across two SQLite restarts with legacy queue %s",
     async (legacy) => {
