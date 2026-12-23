@@ -5405,6 +5405,11 @@
       "notes": "Review navigation and renderer patches with mobile-nitro. Not Codex uses the Expo ThreadFeed, which already gates the empty placeholder on a ready presentation."
     },
     {
+      "sha": "c3853775447b466b402f38452ce81bcb1617e491",
+      "disposition": "port",
+      "notes": "On the V2 Codex path, wait for a fresh turn for slash commands and skill mentions. Also queue follow-ups during compaction or sign-out. Keep the original target on the command receipt and reuse the Not Codex waiting-message controls. Other adapters still use their existing follow-up paths."
+    },
+    {
       "sha": "67f3aacf66bce021d910e255bc6549774177a235",
       "disposition": "already-present",
       "notes": "Not Codex keeps skill mentions on turn/start. Tests verify the literal skill reaches the second turn, steering admission excludes skills and Stop still targets the active turn."

@@ -186,6 +186,7 @@ export function useThreadComposerState() {
         !selectedThreadShell.hasPendingApprovals &&
         !selectedThreadShell.hasPendingUserInput
           ? codexSteerTarget(thread, {
+              hasAttachments: attachments.length > 0,
               text,
               modelSelection: outgoingModel,
               runtimeMode: draft.runtimeMode ?? thread.runtimeMode,

@@ -169,20 +169,24 @@ const makeOrchestrationEngine = Effect.gen(function* () {
               ? original.value.payload
               : undefined;
           const steering =
-            Option.isSome(original) &&
-            original.value.type === "thread.message-sent" &&
-            original.value.commandId === command.commandId &&
-            original.value.payload.steerTargetRunId
-              ? original.value.payload
-              : undefined;
+            request?.queuedFrom?.type === "steer_active"
+              ? { ...request.queuedFrom, messageId: request.messageId }
+              : Option.isSome(original) &&
+                  original.value.type === "thread.message-sent" &&
+                  original.value.commandId === command.commandId &&
+                  original.value.payload.steerTargetRunId
+                ? original.value.payload
+                : undefined;
           const messageId = request?.messageId ?? steering?.messageId;
-          const mode = steering
-            ? "steer_active"
-            : request?.deferredLaunch && !request.deferredLaunch.continueFrom
-              ? "defer_start"
-              : request?.queueAfterActive
-                ? "queue_after_active"
-                : "start_immediately";
+          const mode =
+            request?.queuedFrom?.type ??
+            (steering
+              ? "steer_active"
+              : request?.deferredLaunch && !request.deferredLaunch.continueFrom
+                ? "defer_start"
+                : request?.queueAfterActive
+                  ? "queue_after_active"
+                  : "start_immediately");
           const requested = command.dispatchMode;
           if (
             messageId !== command.messageId ||
@@ -408,7 +412,17 @@ const makeOrchestrationEngine = Effect.gen(function* () {
         }
 
         const control =
-          canonicalCommand.type === "thread.settle" || canonicalCommand.type === "thread.snooze"
+          canonicalCommand.type === "thread.settle" ||
+          canonicalCommand.type === "thread.snooze" ||
+          (canonicalCommand.type === "message.dispatch" &&
+            (canonicalCommand.dispatchMode.type === "steer_active" ||
+              (canonicalCommand.dispatchMode.type === "start_immediately" &&
+                commandReadModel.threads.some(
+                  (thread) =>
+                    thread.id === canonicalCommand.threadId &&
+                    thread.session?.status === "running" &&
+                    thread.session.providerName === "codex",
+                ))))
             ? yield* sink.threadControl(canonicalCommand.threadId)
             : undefined;
         const workspace =

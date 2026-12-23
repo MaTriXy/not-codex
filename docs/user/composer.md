@@ -9,6 +9,15 @@ the selected provider and project. Selecting a skill adds `$name` to your messag
 On web and desktop, turn off **Show skills in slash menu** in **Settings → General** to
 show only commands when you type `/`. The `$` shortcut still works.
 
+## Follow up while Codex is working
+
+On an updated server, send another message to guide the current Codex turn.
+To save a message for the next turn, use the queue action.
+
+A slash command such as `/review` waits for its own turn. Messages that
+mention a skill also wait so Codex can load the skill. While Codex runs
+`/compact` or `/logout`, follow-ups appear in the queue until that turn ends.
+
 ## Pause a queue
 
 On a server that supports queue controls, choose **Stop and hold** above the

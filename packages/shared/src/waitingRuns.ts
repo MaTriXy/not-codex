@@ -17,6 +17,7 @@ export function codexSteerTarget(
   >,
   send: Pick<OrchestrationThread, "modelSelection" | "runtimeMode" | "interactionMode"> & {
     text: string;
+    hasAttachments?: boolean;
   },
 ) {
   const session = thread.session;
@@ -26,7 +27,7 @@ export function codexSteerTarget(
     thread.runtimeMode === send.runtimeMode &&
     thread.interactionMode === send.interactionMode &&
     modelSelectionsEqual(thread.modelSelection, send.modelSelection) &&
-    canSteerCodexMessage(send.text)
+    canSteerCodexMessage(send.text, send.hasAttachments)
     ? (session.activeTurnId ?? undefined)
     : undefined;
 }

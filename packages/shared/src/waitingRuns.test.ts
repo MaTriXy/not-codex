@@ -22,6 +22,12 @@ it("steers only compatible messages on the current Codex session", () => {
   const thread = { ...settings, session };
   const message = { ...settings, text: "also review this file" };
   expect(codexSteerTarget(thread, message)).toBe("live");
+  expect(codexSteerTarget(thread, { ...message, text: "/tmp/src/index.ts needs a test" })).toBe(
+    "live",
+  );
+  expect(codexSteerTarget(thread, { ...message, text: "/review", hasAttachments: true })).toBe(
+    "live",
+  );
   for (const text of ["$review this", "invoke $review", " /compact"])
     expect(codexSteerTarget(thread, { ...message, text })).toBeUndefined();
   expect(codexSteerTarget(thread, { ...message, interactionMode: "plan" })).toBeUndefined();
