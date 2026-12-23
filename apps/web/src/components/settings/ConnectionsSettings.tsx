@@ -44,6 +44,7 @@ import { resolveDesktopPairingUrl, resolveHostedPairingUrl } from "./pairingUrls
 import {
   applyWslEnableSelection,
   presentSavedBackendRowActions,
+  presentTailscaleServe,
 } from "./ConnectionsSettings.logic";
 import {
   SettingsPageContainer,
@@ -1848,8 +1849,10 @@ export function ConnectionsSettings() {
     | { readonly kind: "wsl-only"; readonly nextValue: boolean };
   const [pendingWslChange, setPendingWslChange] = useState<PendingWslChange | null>(null);
   const isWslConfirmDialogOpen = pendingWslChange !== null;
-  const [pendingTailscaleServeEndpoint, setPendingTailscaleServeEndpoint] =
-    useState<AdvertisedEndpoint | null>(null);
+  const [pendingTailscaleSetup, setPendingTailscaleSetup] = useState<{
+    endpoint: AdvertisedEndpoint | null;
+  } | null>(null);
+  const pendingTailscaleServeEndpoint = pendingTailscaleSetup?.endpoint;
   const [disableTailscaleServeDialogOpen, setDisableTailscaleServeDialogOpen] = useState(false);
   const [tailscaleServePortInput, setTailscaleServePortInput] = useState(
     String(DEFAULT_TAILSCALE_SERVE_PORT),
@@ -2007,7 +2010,7 @@ export function ConnectionsSettings() {
         port: parsedTailscaleServePort,
       });
       refreshDesktopNetworkAccessState();
-      setPendingTailscaleServeEndpoint(null);
+      setPendingTailscaleSetup(null);
     } catch (error) {
       const message =
         error instanceof Error ? error.message : "Failed to configure Tailscale HTTPS.";
@@ -2025,11 +2028,11 @@ export function ConnectionsSettings() {
   }, [desktopBridge, isTailscaleServePortValid, parsedTailscaleServePort]);
 
   const handleStartTailscaleServeSetup = useCallback(
-    (endpoint: AdvertisedEndpoint) => {
+    (endpoint: AdvertisedEndpoint | null) => {
       setTailscaleServePortInput(
         String(desktopServerExposureState?.tailscaleServePort ?? DEFAULT_TAILSCALE_SERVE_PORT),
       );
-      setPendingTailscaleServeEndpoint(endpoint);
+      setPendingTailscaleSetup({ endpoint });
     },
     [desktopServerExposureState?.tailscaleServePort],
   );
@@ -2060,7 +2063,7 @@ export function ConnectionsSettings() {
     }
   }, [desktopBridge, desktopServerExposureState?.tailscaleServePort]);
 
-  const handleStartTailscaleServeDisable = useCallback((_endpoint: AdvertisedEndpoint) => {
+  const handleStartTailscaleServeDisable = useCallback(() => {
     setDisableTailscaleServeDialogOpen(true);
   }, []);
 
@@ -2891,31 +2894,21 @@ export function ConnectionsSettings() {
     );
   };
 
+  const tailscaleServe = presentTailscaleServe(desktopServerExposureState, tailscaleHttpsEndpoint);
   const renderTailscaleRow = () => (
     <SettingsRow
       title="Tailscale HTTPS"
-      description={
-        tailscaleHttpsEndpoint
-          ? tailscaleHttpsEndpoint.status === "available"
-            ? tailscaleHttpsEndpoint.httpBaseUrl
-            : "Use Tailscale Serve to expose this backend through a MagicDNS HTTPS URL."
-          : "Start Tailscale to set up HTTPS access through MagicDNS."
-      }
+      description={tailscaleServe.description}
       control={
-        tailscaleHttpsEndpoint ? (
-          <Switch
-            checked={tailscaleHttpsEndpoint.status === "available"}
-            disabled={isUpdatingTailscaleServe}
-            onCheckedChange={(checked) => {
-              if (checked) {
-                handleStartTailscaleServeSetup(tailscaleHttpsEndpoint);
-                return;
-              }
-              handleStartTailscaleServeDisable(tailscaleHttpsEndpoint);
-            }}
-            aria-label="Enable Tailscale HTTPS"
-          />
-        ) : null
+        <Switch
+          checked={tailscaleServe.checked}
+          disabled={isUpdatingTailscaleServe || tailscaleServe.disabled}
+          onCheckedChange={(checked) => {
+            if (checked) handleStartTailscaleServeSetup(tailscaleHttpsEndpoint);
+            else handleStartTailscaleServeDisable();
+          }}
+          aria-label="Enable Tailscale HTTPS"
+        />
       }
     />
   );
@@ -3287,10 +3280,10 @@ export function ConnectionsSettings() {
             </AlertDialogPopup>
           </AlertDialog>
           <Dialog
-            open={pendingTailscaleServeEndpoint !== null}
+            open={pendingTailscaleSetup !== null}
             onOpenChange={(open) => {
               if (isUpdatingTailscaleServe) return;
-              if (!open) setPendingTailscaleServeEndpoint(null);
+              if (!open) setPendingTailscaleSetup(null);
             }}
           >
             <DialogPopup className="max-w-md">

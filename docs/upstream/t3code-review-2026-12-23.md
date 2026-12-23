@@ -957,6 +957,18 @@ external directory disappears or now belongs to another branch. Never start
 project setup again for an existing checkout. Multi-repository task folders
 and cross-environment launch remain separate migration work.
 
+## Tailscale HTTPS and local-only mode
+
+Reviewed through `97fe3948ddd0131c37abc6635d200630d41afdba`. Desktop
+deliberately skips detection when both LAN access and Tailscale Serve are
+off. Offer HTTPS setup with a pending MagicDNS address in that state and
+keep the confirmation dialog. The configured switch remains available to
+disable Serve when disconnected. No connection setting changes on page load.
+
+The running tool labels already avoid animated background repaints. Review
+the mixed native and delegated task ordering change with the provider-core
+instructions when its delegation tools are integrated.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `4669eab8e0`. The
