@@ -5408,6 +5408,16 @@
       "sha": "67f3aacf66bce021d910e255bc6549774177a235",
       "disposition": "already-present",
       "notes": "Not Codex sends follow-ups through turn/start. Verify a literal skill mention reaches the second turn and Stop still targets the active turn. Retain this rule during V2 steering integration."
+    },
+    {
+      "sha": "622ca3fb3cfc4f39a2a1e2702d42603ba1f4ba08",
+      "disposition": "port",
+      "notes": "Wait for the selected desktop surface on preview_open, then sample visibility after viewport and title reads. Use the existing Not Codex browser surface store. Revisit streamed viewer changes with ServerBrowser."
+    },
+    {
+      "sha": "de7f64b0533d372993c9cc01c1d6a66cf1d15858",
+      "disposition": "port",
+      "notes": "Restore unsent file comments from the active composer, verify quoted lines on each contents change and preserve unsent draft remapping. Normalize editor line breaks."
     }
   ]
 }

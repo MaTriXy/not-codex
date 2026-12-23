@@ -877,6 +877,19 @@ The new integration assertion covers skill text and the active interrupt target.
 Keep the Nitro renderer patch with its mobile client. The current client uses
 the Expo feed. The contiguous review boundary is unchanged.
 
+## File comments and preview visibility
+
+Reviewed through `de7f64b0533d372993c9cc01c1d6a66cf1d15858`. File annotations
+follow the active composer. Returning to a file restores unsent comments whose
+quoted lines still match. Edits can move their anchors. Removing a comment
+from the prompt removes its annotation.
+
+For `622ca3fb3c`, the desktop preview host now waits up to three seconds within
+the request deadline for the target surface to become visible after a reveal.
+It reads visibility after asynchronous viewport and page status calls. The
+existing Electron host uses surface ownership. The server browser's streamed
+viewer lifecycle still needs review when that transport is integrated.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `4669eab8e0`. The

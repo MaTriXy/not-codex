@@ -4,6 +4,7 @@ import type {
   ResolvedKeybindingsConfig,
   ScopedThreadRef,
 } from "@notcodex/contracts";
+import { scopedThreadKey } from "@notcodex/client-runtime/environment";
 import { VirtualizedFile, type SelectedLineRange } from "@pierre/diffs";
 import { Editor } from "@pierre/diffs/editor";
 import { EditProvider, File, type FileOptions, Virtualizer } from "@pierre/diffs/react";
@@ -48,6 +49,7 @@ import {
   nextFileCommentId,
   normalizeFileCommentRange,
   remapFileCommentAnnotations,
+  restoreFileCommentAnnotations,
 } from "./fileCommentAnnotations";
 import { installFileEditorDismissal } from "./fileEditorDismissal";
 import { LocalCommentAnnotation } from "./LocalCommentAnnotation";
@@ -305,7 +307,14 @@ function EditableFileSurface({
 }: EditableFileSurfaceProps) {
   const addReviewComment = useComposerDraftStore((store) => store.addReviewComment);
   const removeReviewComment = useComposerDraftStore((store) => store.removeReviewComment);
-  const [lineAnnotations, setLineAnnotations] = useState<FileCommentLineAnnotation[]>([]);
+  const reviewComments = useComposerDraftStore(
+    (store) => store.getComposerDraft(composerDraftTarget)?.reviewComments,
+  );
+  const [draft, setDraft] = useState<FileCommentAnnotationEntry>();
+  const lineAnnotations = useMemo(
+    () => restoreFileCommentAnnotations(reviewComments ?? [], relativePath, contents, draft),
+    [reviewComments, relativePath, contents, draft],
+  );
   const [selectionOverride, setSelectionOverride] = useState<FileSelectionOverride | null>(null);
   const selectedRange =
     selectionOverride?.revealRequestId === revealRequestId ? selectionOverride.range : null;
@@ -335,10 +344,15 @@ function EditableFileSurface({
             const remapped = remapFileCommentAnnotations(
               nextLineAnnotations as FileCommentLineAnnotation[],
             );
-            setLineAnnotations(remapped);
+            const current = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
+            const promptIds = new Set(current?.reviewComments.map((comment) => comment.id));
+            const remappedDraft = remapped
+              .flatMap((annotation) => annotation.metadata.entries)
+              .find((entry) => entry.kind === "draft");
+            setDraft((previous) => (previous?.id === remappedDraft?.id ? remappedDraft : previous));
             for (const annotation of remapped) {
               for (const entry of annotation.metadata.entries) {
-                if (entry.kind !== "comment") continue;
+                if (entry.kind !== "comment" || !promptIds.has(entry.id)) continue;
                 addReviewComment(
                   composerDraftTarget,
                   buildFileReviewComment({
@@ -369,12 +383,7 @@ function EditableFileSurface({
     (entryId: string) => {
       setSelectedRange(null);
       removeReviewComment(composerDraftTarget, entryId);
-      setLineAnnotations((current) => {
-        return current.flatMap((annotation) => {
-          const entries = annotation.metadata.entries.filter((entry) => entry.id !== entryId);
-          return entries.length > 0 ? [{ ...annotation, metadata: { entries } }] : [];
-        });
-      });
+      setDraft((current) => (current?.id === entryId ? undefined : current));
     },
     [composerDraftTarget, removeReviewComment, setSelectedRange],
   );
@@ -398,18 +407,7 @@ function EditableFileSurface({
           }),
         );
       }
-      setLineAnnotations((current) =>
-        current.map((annotation) => ({
-          ...annotation,
-          metadata: {
-            entries: annotation.metadata.entries.map((annotationEntry) =>
-              annotationEntry.id === entryId
-                ? { ...annotationEntry, kind: "comment", text }
-                : annotationEntry,
-            ),
-          },
-        })),
-      );
+      setDraft((current) => (current?.id === entryId ? undefined : current));
     },
     [
       addReviewComment,
@@ -430,32 +428,7 @@ function EditableFileSurface({
       endLine,
       text: "",
     };
-    setLineAnnotations((current) => {
-      const withoutDraft = current.flatMap((annotation) => {
-        const entries = annotation.metadata.entries.filter((entry) => entry.kind !== "draft");
-        return entries.length > 0 ? [{ ...annotation, metadata: { entries } }] : [];
-      });
-      const existingIndex = withoutDraft.findIndex(
-        (annotation) => annotation.lineNumber === endLine,
-      );
-      if (existingIndex < 0) {
-        return [
-          ...withoutDraft,
-          {
-            lineNumber: endLine,
-            metadata: { entries: [draftEntry] },
-          },
-        ];
-      }
-      return withoutDraft.map((annotation, index) =>
-        index === existingIndex
-          ? {
-              ...annotation,
-              metadata: { entries: [...annotation.metadata.entries, draftEntry] },
-            }
-          : annotation,
-      );
-    });
+    setDraft(draftEntry);
   }, []);
   const hasOpenCommentForm = lineAnnotations.some((annotation) =>
     annotation.metadata.entries.some((entry) => entry.kind === "draft"),
@@ -876,7 +849,7 @@ export default function FilePreviewPanel({
               </Virtualizer>
             ) : (
               <EditableFileSurface
-                key={`${relativePath}:${resolvedTheme}`}
+                key={`${scopedThreadKey(threadRef)}:${relativePath}:${resolvedTheme}`}
                 environmentId={environmentId}
                 cwd={cwd}
                 relativePath={relativePath}

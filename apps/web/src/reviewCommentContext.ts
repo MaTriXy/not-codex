@@ -214,6 +214,11 @@ export function appendReviewCommentsToPrompt(
     : blocks.join("\n\n");
 }
 
+/** Match the line boundaries used by the file editor. */
+export function fileReviewLines(contents: string, limit?: number) {
+  return contents.split(/\r\n|\r|\n/, limit);
+}
+
 export function buildFileReviewComment(input: {
   id: string;
   filePath: string;
@@ -224,7 +229,7 @@ export function buildFileReviewComment(input: {
 }): ReviewCommentContext {
   const startLine = Math.max(1, Math.min(input.startLine, input.endLine));
   const endLine = Math.max(startLine, Math.max(input.startLine, input.endLine));
-  const selectedLines = input.contents.split("\n").slice(startLine - 1, endLine);
+  const selectedLines = fileReviewLines(input.contents, endLine).slice(startLine - 1);
   return {
     id: input.id,
     sectionId: `file:${input.filePath}`,

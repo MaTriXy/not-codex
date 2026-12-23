@@ -1,13 +1,64 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  restoreFileCommentAnnotations,
   formatFileCommentRange,
   normalizeFileCommentRange,
   remapFileCommentAnnotations,
 } from "./fileCommentAnnotations";
+import { buildFileReviewComment } from "../../reviewCommentContext";
 import { isMarkdownPreviewFile, setMarkdownTaskChecked } from "./filePreviewMode";
 
 describe("file comment annotations", () => {
+  const file = "lib/config.ts";
+  const contents = "old\rfirst\r\nsecond\nlast";
+  const comment = buildFileReviewComment({
+    id: "one",
+    filePath: file,
+    startLine: 2,
+    endLine: 3,
+    text: "Check the bounds",
+    contents,
+  });
+
+  it("restores comments grouped on the same line when returning to a thread", () => {
+    expect(comment.diff).toBe("first\nsecond");
+    const annotations = restoreFileCommentAnnotations(
+      [comment, { ...comment, id: "two", startIndex: 2, diff: "second" }],
+      file,
+      "new\nfirst\nsecond\nlast",
+    );
+    expect(annotations).toMatchObject([
+      {
+        lineNumber: 3,
+        metadata: {
+          entries: [
+            { id: "one", kind: "comment", startLine: 2, endLine: 3, text: comment.text },
+            { id: "two", startLine: 3, endLine: 3 },
+          ],
+        },
+      },
+    ]);
+  });
+
+  it("hides changed, missing, removed and unrelated file comments", () => {
+    expect(restoreFileCommentAnnotations([comment], file, "old\nfirst\nnew")).toEqual([]);
+    expect(restoreFileCommentAnnotations([comment], file, "old\nfirst")).toEqual([]);
+    expect(restoreFileCommentAnnotations([], file, contents)).toEqual([]);
+    expect(restoreFileCommentAnnotations([comment], "other.ts", contents)).toEqual([]);
+    expect(
+      restoreFileCommentAnnotations(
+        [
+          { ...comment, sectionId: "diff" },
+          { ...comment, text: "" },
+          { ...comment, endIndex: 9, diff: "first\nsecond\nlast" },
+        ],
+        file,
+        contents,
+      ),
+    ).toEqual([]);
+  });
+
   it("normalizes and formats selected line ranges", () => {
     expect(normalizeFileCommentRange({ start: 16, end: 7 })).toEqual({
       startLine: 7,
