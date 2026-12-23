@@ -614,6 +614,20 @@ Restore keyboard focus to the trigger when the button disappears. This
 accounts for the fifth commit in the refresh through `58deeea244`, leaving
 20,055 unclassified. The OpenCode work still holds the continuous audit.
 
+## OpenCode interruption
+
+Continue `cb49e5d720` with a single stop request per session. While it is in
+flight, hold new prompts so they cannot steer the turn being stopped. Wait
+at most ten seconds for confirmation. Keep the active turn on failure unless
+a deferred idle notification established that the provider finished. On
+confirmation, abort outstanding prompt requests for the interrupted turn,
+clear its active state and start the next send with a fresh turn ID.
+
+The adapter tests use controlled SDK promises to exercise concurrent stops,
+timeouts, retries, late prompt acknowledgements and idle during both
+successful and unsuccessful aborts. Model catalogs and server ownership
+from the same commit remain open.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `cb49e5d720`. The

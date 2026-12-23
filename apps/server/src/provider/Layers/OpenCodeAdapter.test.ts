@@ -73,6 +73,7 @@ const runtimeMock = {
     revertCalls: [] as Array<{ sessionID: string; messageID?: string }>,
     promptCalls: [] as Array<unknown>,
     promptAsyncError: null as Error | null,
+    onPrompt: undefined as undefined | ((signal?: AbortSignal) => Promise<void>),
     closeError: null as Error | null,
     messages: [] as MessageEntry[],
     subscribedEvents: [] as unknown[],
@@ -99,6 +100,7 @@ const runtimeMock = {
     this.state.revertCalls.length = 0;
     this.state.promptCalls.length = 0;
     this.state.promptAsyncError = null;
+    this.state.onPrompt = undefined;
     this.state.closeError = null;
     this.state.messages = [];
     this.state.subscribedEvents = [];
@@ -200,7 +202,8 @@ const OpenCodeRuntimeTestDouble: OpenCodeRuntimeShape = {
           runtimeMock.state.abortCalls.push(sessionID);
           await runtimeMock.state.onAbort?.(options?.signal);
         },
-        promptAsync: async (input: unknown) => {
+        promptAsync: async (input: unknown, options?: { signal: AbortSignal }) => {
+          await runtimeMock.state.onPrompt?.(options?.signal);
           runtimeMock.state.promptCalls.push(input);
           if (runtimeMock.state.promptAsyncError) {
             throw runtimeMock.state.promptAsyncError;
@@ -915,6 +918,184 @@ it.layer(OpenCodeAdapterTestLayer)("OpenCodeAdapterLive", (it) => {
       NodeAssert.equal(sessions[0]?.status, "ready");
       NodeAssert.equal(sessions[0]?.activeTurnId, undefined);
       NodeAssert.equal(sessions[0]?.lastError, "prompt failed");
+    }),
+  );
+
+  const prompt = (threadId: ThreadId) => ({
+    threadId,
+    input: "first",
+    modelSelection: { instanceId: ProviderInstanceId.make("opencode"), model: "openai/gpt-5" },
+  });
+
+  it.effect("shares a stop, holds the next send, and never steers into an interrupted turn", () =>
+    Effect.gen(function* () {
+      const adapter = yield* OpenCodeAdapter;
+      const threadId = asThreadId("stop-twice");
+      const started = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      runtimeMock.state.onAbort = async () => {
+        started.resolve();
+        await release.promise;
+      };
+      yield* adapter.startSession({
+        threadId,
+        provider: ProviderDriverKind.make("opencode"),
+        runtimeMode: "approval-required",
+      });
+      const turn = yield* adapter.sendTurn(prompt(threadId));
+      const stop = yield* adapter.interruptTurn(threadId, turn.turnId).pipe(Effect.forkChild);
+      yield* Effect.promise(() => started.promise);
+      const duplicate = yield* adapter.interruptTurn(threadId, turn.turnId).pipe(Effect.forkChild);
+      const next = yield* adapter
+        .sendTurn({ ...prompt(threadId), input: "next" })
+        .pipe(Effect.forkChild);
+      yield* advanceTestClock(1);
+      const stops = runtimeMock.state.abortCalls.length;
+      const sends = runtimeMock.state.promptCalls.length;
+      release.resolve();
+      yield* Fiber.join(stop);
+      yield* Fiber.join(duplicate);
+      const fresh = yield* Fiber.join(next);
+      NodeAssert.equal(stops, 1);
+      NodeAssert.equal(sends, 1);
+      NodeAssert.notEqual(fresh.turnId, turn.turnId);
+      yield* adapter.interruptTurn(threadId, turn.turnId);
+      NodeAssert.equal(runtimeMock.state.abortCalls.length, 1);
+      NodeAssert.equal(
+        (yield* adapter.listSessions()).find((s) => s.threadId === threadId)?.activeTurnId,
+        fresh.turnId,
+      );
+      yield* adapter.stopSession(threadId);
+    }),
+  );
+
+  it.effect(
+    "keeps the active turn on abort timeout, fails waiting sends and lets a retry stop it",
+    () =>
+      Effect.gen(function* () {
+        const adapter = yield* OpenCodeAdapter;
+        const threadId = asThreadId("abort-timeout");
+        yield* adapter.startSession({
+          threadId,
+          provider: ProviderDriverKind.make("opencode"),
+          runtimeMode: "approval-required",
+        });
+        const turn = yield* adapter.sendTurn(prompt(threadId));
+        const started = Promise.withResolvers<AbortSignal | undefined>();
+        runtimeMock.state.onAbort = async (signal) => {
+          started.resolve(signal);
+          await new Promise<void>((resolve) =>
+            signal?.addEventListener("abort", () => resolve(), { once: true }),
+          );
+        };
+        const stop = yield* adapter
+          .interruptTurn(threadId, turn.turnId)
+          .pipe(Effect.result, Effect.forkChild);
+        const signal = yield* Effect.promise(() => started.promise);
+        const next = yield* adapter
+          .sendTurn({ ...prompt(threadId), input: "wait" })
+          .pipe(Effect.result, Effect.forkChild);
+        yield* advanceTestClock(10_001);
+        runtimeMock.state.onAbort = undefined;
+        NodeAssert.equal(signal?.aborted, true);
+        NodeAssert.equal((yield* Fiber.join(stop))._tag, "Failure");
+        NodeAssert.equal((yield* Fiber.join(next))._tag, "Failure");
+        NodeAssert.equal(runtimeMock.state.promptCalls.length, 1);
+        NodeAssert.equal(
+          (yield* adapter.listSessions()).find((s) => s.threadId === threadId)?.activeTurnId,
+          turn.turnId,
+        );
+        yield* adapter.interruptTurn(threadId, turn.turnId);
+        const session = (yield* adapter.listSessions()).find((s) => s.threadId === threadId);
+        NodeAssert.equal(session?.status, "ready");
+        NodeAssert.equal(session?.activeTurnId, undefined);
+        yield* adapter.stopSession(threadId);
+      }),
+  );
+
+  for (const succeeds of [true, false]) {
+    it.effect(
+      `defers idle while the abort is pending and settles once on ${succeeds ? "success" : "failure"}`,
+      () =>
+        Effect.gen(function* () {
+          const adapter = yield* OpenCodeAdapter;
+          const threadId = asThreadId("stop-idle-" + succeeds);
+          const idle = Promise.withResolvers<unknown>();
+          const started = Promise.withResolvers<void>();
+          const finish = Promise.withResolvers<void>();
+          runtimeMock.state.subscribedEvents = [idle.promise];
+          runtimeMock.state.onAbort = async () => {
+            started.resolve();
+            await finish.promise;
+            if (!succeeds) throw new Error("stop failed");
+          };
+          const events = yield* adapter.streamEvents.pipe(
+            Stream.filter(
+              (e) =>
+                e.threadId === threadId &&
+                (e.type === "turn.completed" || e.type === "turn.aborted"),
+            ),
+            Stream.take(1),
+            Stream.runCollect,
+            Effect.forkChild,
+          );
+          yield* adapter.startSession({
+            threadId,
+            provider: ProviderDriverKind.make("opencode"),
+            runtimeMode: "approval-required",
+          });
+          const turn = yield* adapter.sendTurn(prompt(threadId));
+          const stop = yield* adapter
+            .interruptTurn(threadId, turn.turnId)
+            .pipe(Effect.result, Effect.forkChild);
+          yield* Effect.promise(() => started.promise);
+          idle.resolve({
+            type: "session.status",
+            properties: { sessionID: "http://127.0.0.1:9999/session", status: { type: "idle" } },
+          });
+          yield* advanceTestClock(1);
+          NodeAssert.equal(events.pollUnsafe(), undefined);
+          finish.resolve();
+          NodeAssert.equal((yield* Fiber.join(stop))._tag, succeeds ? "Success" : "Failure");
+          yield* advanceTestClock(1);
+          NodeAssert.ok(events.pollUnsafe());
+          NodeAssert.equal(
+            Array.from(yield* Fiber.join(events))[0]?.type,
+            succeeds ? "turn.aborted" : "turn.completed",
+          );
+          runtimeMock.state.onAbort = undefined;
+          yield* adapter.stopSession(threadId);
+        }),
+    );
+  }
+
+  it.effect("cancels an unacknowledged prompt when its turn is interrupted", () =>
+    Effect.gen(function* () {
+      const adapter = yield* OpenCodeAdapter;
+      const threadId = asThreadId("interrupt-submit");
+      const started = Promise.withResolvers<AbortSignal | undefined>();
+      const release = Promise.withResolvers<void>();
+      runtimeMock.state.onPrompt = async (signal) => {
+        started.resolve(signal);
+        await release.promise;
+      };
+      yield* adapter.startSession({
+        threadId,
+        provider: ProviderDriverKind.make("opencode"),
+        runtimeMode: "full-access",
+      });
+      const request = yield* adapter
+        .sendTurn(prompt(threadId))
+        .pipe(Effect.result, Effect.forkChild);
+      const signal = yield* Effect.promise(() => started.promise);
+      yield* adapter.interruptTurn(threadId);
+      yield* advanceTestClock(1);
+      const settled = request.pollUnsafe();
+      release.resolve();
+      NodeAssert.equal(signal?.aborted, true);
+      NodeAssert.ok(settled);
+      NodeAssert.equal((yield* Fiber.join(request))._tag, "Failure");
+      yield* adapter.stopSession(threadId);
     }),
   );
 
