@@ -623,6 +623,10 @@ export function buildClaudeCapabilitiesProbeQueryOptions(input: {
       // Connected claude.ai MCP servers are discovered outside filesystem
       // config, so disable them independently for this probe.
       ENABLE_CLAUDEAI_MCP_SERVERS: "false",
+      // Periodic capability checks do not need an IDE or its process scan.
+      FORCE_CODE_TERMINAL: undefined,
+      CLAUDE_CODE_AUTO_CONNECT_IDE: "0",
+      CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL: "1",
     },
     stderr: () => {},
   };

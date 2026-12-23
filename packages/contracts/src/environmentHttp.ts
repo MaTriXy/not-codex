@@ -528,7 +528,10 @@ export class EnvironmentOrchestrationHttpApi extends HttpApiGroup.make("orchestr
   )
   .add(
     HttpApiEndpoint.post("dispatch", "/api/orchestration/dispatch", {
-      headers: OptionalBearerHeaders,
+      headers: Schema.Struct({
+        ...OptionalBearerHeaders.fields,
+        "x-notcodex-client-surface": Schema.optionalKey(Schema.String),
+      }),
       payload: ClientOrchestrationCommand,
       success: DispatchResult,
       error: EnvironmentOrchestrationDispatchErrors,

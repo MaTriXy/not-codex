@@ -6228,7 +6228,7 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
     () =>
       Effect.gen(function* () {
         const { config, harness } = yield* setupV2AttachmentThread();
-        const wsUrl = yield* getWsServerUrl("/ws");
+        const wsUrl = yield* getWsServerUrl("/ws?clientSurface=mobile");
         yield* Effect.scoped(
           withWsRpcClient(wsUrl, (client) =>
             Effect.gen(function* () {
@@ -6265,6 +6265,10 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
               } as const;
               const send = client[ORCHESTRATION_WS_METHODS.dispatchCommand];
               const receipt = yield* send(message);
+              const queued = Option.getOrThrow(
+                yield* Stream.runHead(harness.engine.readEvents(receipt.sequence - 1, 1)),
+              );
+              assert.deepEqual(queued.metadata.origin, { surface: "mobile" });
               yield* client[WS_METHODS.attachmentsDelete]({ attachmentId: upload.attachmentId });
               assert.deepEqual(yield* send(message), receipt);
               yield* harness.waitForReceipt(
@@ -6308,7 +6312,7 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
     () =>
       Effect.gen(function* () {
         const { config, harness } = yield* setupV2AttachmentThread();
-        const wsUrl = yield* getWsServerUrl("/ws");
+        const wsUrl = yield* getWsServerUrl("/ws?clientSurface=desktop&clientAppVersion=2.1");
         yield* Effect.scoped(
           withWsRpcClient(wsUrl, (client) =>
             Effect.gen(function* () {
@@ -6417,6 +6421,10 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
               const liveEvent = Option.getOrThrow(
                 yield* Stream.runHead(harness.engine.readEvents(switched.sequence - 1, 1)),
               );
+              assert.deepEqual(liveEvent.metadata.origin, {
+                surface: "desktop",
+                appVersion: "2.1",
+              });
               assert.isTrue(isThreadDetailEvent(liveEvent));
               assert.deepEqual(updated.thread.messages, snapshot.thread.messages);
               const select = {

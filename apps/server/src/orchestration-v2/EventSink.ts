@@ -3,6 +3,7 @@ import type {
   ChatAttachment,
   MessageId,
   OrchestrationV2QueuedRunEdit,
+  OrchestrationClientOrigin,
   OrchestrationCommand,
   OrchestrationEvent,
   OrchestrationReadModel,
@@ -104,6 +105,7 @@ export const makeEventSink = Effect.gen(function* () {
     },
     eventBases: ReadonlyArray<Omit<OrchestrationEvent, "sequence">>,
     commandReadModel: OrchestrationReadModel,
+    origin: OrchestrationClientOrigin | undefined,
   ) {
     return yield* sql
       .withTransaction(
@@ -538,7 +540,10 @@ export const makeEventSink = Effect.gen(function* () {
                 }
               }
             }
-            const savedEvent = yield* eventStore.append(event);
+            // Stamp after V2 has expanded the command into all of its events.
+            const savedEvent = yield* eventStore.append(
+              origin ? { ...event, metadata: { ...event.metadata, origin } } : event,
+            );
             nextCommandReadModel = yield* projectEvent(nextCommandReadModel, savedEvent);
             const cleanup = yield* projectionPipeline.projectEventDeferred(savedEvent);
             attachmentCleanups.push(cleanup);

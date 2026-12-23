@@ -71,3 +71,10 @@ it("keeps provider commands and ranks exact skill names above descriptions", () 
     buildSlashCommandItems("skill:review", provider, false, false).map((item) => item.id),
   ).toEqual(["skill:review", "skill:browser"]);
 });
+
+it("keeps provider and built-in commands but excludes slash skills on later lines", () => {
+  expect(buildSlashCommandItems("", provider, false, false, 8).map((item) => item.id)).toEqual([
+    "cmd:model",
+    "pcmd:review",
+  ]);
+});

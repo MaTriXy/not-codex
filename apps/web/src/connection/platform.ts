@@ -177,6 +177,10 @@ const capabilitiesLayer = Layer.effectContext(
   Effect.sync(() => {
     const presentation = ClientPresentation.of({
       metadata: clientMetadata(),
+      origin: {
+        surface: window.desktopBridge ? "desktop" : "web",
+        appVersion: import.meta.env.APP_VERSION,
+      },
       scopes: AuthStandardClientScopes,
     });
     const cloudSession = CloudSession.of({

@@ -14,6 +14,10 @@ export const TrimmedString = Schema.String.pipe(
 );
 export const TrimmedNonEmptyString = TrimmedString.check(Schema.isNonEmpty());
 
+/** Self-reported product surface, independent of device class or permissions. */
+export const ClientSurface = Schema.Literals(["web", "desktop", "mobile", "cli"]);
+export type ClientSurface = typeof ClientSurface.Type;
+
 export const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 export const PositiveInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
 export const PortSchema = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65535 }));

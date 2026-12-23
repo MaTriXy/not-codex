@@ -117,6 +117,14 @@ function scoreProviderSkill(skill: ServerProviderSkill, query: string): number |
   return Math.min(...scores);
 }
 
+/** The provider expands slash skills only at the start of the prompt. */
+export function slashCommandSkills(
+  skills: ReadonlyArray<ServerProviderSkill> | undefined,
+  rangeStart: number,
+) {
+  return rangeStart === 0 ? (skills ?? []) : [];
+}
+
 export function searchProviderSkills(
   skills: ReadonlyArray<ServerProviderSkill>,
   query: string,

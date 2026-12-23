@@ -1,3 +1,4 @@
+import { clientCommandOptions } from "./orchestration/ClientOrigin.ts";
 import * as Cause from "effect/Cause";
 import * as Crypto from "effect/Crypto";
 import * as DateTime from "effect/DateTime";
@@ -511,6 +512,7 @@ function toAuthAccessStreamEvent(
 }
 
 const makeWsRpcLayer = (
+  commandOptions: ReturnType<typeof clientCommandOptions>,
   currentSession: EnvironmentAuth.AuthenticatedSession,
   previewAutomationBroker: PreviewAutomationBroker.PreviewAutomationBroker["Service"],
 ) =>
@@ -924,7 +926,7 @@ const makeWsRpcLayer = (
               });
             }
 
-            return yield* orchestrationEngine.dispatch(finalTurnStartCommand);
+            return yield* orchestrationEngine.dispatch(finalTurnStartCommand, commandOptions);
           });
 
           return yield* bootstrapProgram.pipe(
@@ -940,6 +942,7 @@ const makeWsRpcLayer = (
 
       const dispatchNormalizedCommand = (
         normalizedCommand: OrchestrationCommand,
+        options?: ReturnType<typeof clientCommandOptions>,
       ): Effect.Effect<
         OrchestrationEngine.CommandDispatchResult,
         OrchestrationDispatchCommandError
@@ -947,7 +950,7 @@ const makeWsRpcLayer = (
         const dispatchEffect =
           normalizedCommand.type === "thread.turn.start" && normalizedCommand.bootstrap
             ? dispatchBootstrapTurnStart(normalizedCommand)
-            : orchestrationEngine.dispatch(normalizedCommand).pipe(
+            : orchestrationEngine.dispatch(normalizedCommand, options).pipe(
                 Effect.tap(({ sequence }) =>
                   normalizedCommand.type === "thread.create"
                     ? threadDeletionReactor.drainThrough(sequence)
@@ -1321,7 +1324,7 @@ const makeWsRpcLayer = (
               const result = yield* dispatchWithAttachmentCleanup(
                 command,
                 normalizedCommand,
-                dispatchNormalizedCommand(normalizedCommand),
+                dispatchNormalizedCommand(normalizedCommand, commandOptions),
               );
               if (parkingCommand) {
                 const parkingKind = parkingCommand.type === "thread.archive" ? "archive" : "settle";
@@ -2401,11 +2404,19 @@ export const websocketRpcRouteLayer = Layer.unwrap(
             failEnvironmentInternal("internal_error", error),
           ),
         );
+        const commandOptions = Option.match(HttpServerRequest.toURL(request), {
+          onNone: () => undefined,
+          onSome: ({ searchParams }) =>
+            clientCommandOptions(
+              searchParams.get("clientSurface"),
+              searchParams.get("clientAppVersion"),
+            ),
+        });
         const rpcWebSocketHttpEffect = yield* RpcServer.toHttpEffectWebsocket(WsRpcGroup, {
           disableTracing: true,
         }).pipe(
           Effect.provide(
-            makeWsRpcLayer(session, previewAutomationBroker).pipe(
+            makeWsRpcLayer(commandOptions, session, previewAutomationBroker).pipe(
               Layer.provideMerge(RpcSerialization.layerJson),
               Layer.provide(ProviderMaintenanceRunner.layer),
               Layer.provide(Layer.succeed(ServerSelfUpdate.ServerSelfUpdate, serverSelfUpdate)),

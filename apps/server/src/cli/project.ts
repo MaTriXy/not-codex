@@ -303,7 +303,7 @@ const dispatchLiveOrchestrationCommand = (
   Effect.gen(function* () {
     const client = yield* makeLiveServerClient(origin);
     yield* client.orchestration.dispatch({
-      headers: { authorization: `Bearer ${bearerToken}` },
+      headers: { authorization: `Bearer ${bearerToken}`, "x-notcodex-client-surface": "cli" },
       payload: command,
     } as Parameters<typeof client.orchestration.dispatch>[0]);
   }).pipe(
@@ -397,7 +397,8 @@ const runProjectMutation = Effect.fn("runProjectMutation")(function* (
       const orchestrationEngine = yield* offline.engine;
       const output = yield* run({
         snapshot,
-        dispatch: (command) => orchestrationEngine.dispatch(command),
+        dispatch: (command) =>
+          orchestrationEngine.dispatch(command, { origin: { surface: "cli" } }),
         mode: "offline",
       });
       yield* Console.log(output);

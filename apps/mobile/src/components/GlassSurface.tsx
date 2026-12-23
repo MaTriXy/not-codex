@@ -1,7 +1,7 @@
-import { GlassView, isGlassEffectAPIAvailable } from "expo-glass-effect";
+import { GlassView } from "expo-glass-effect";
+import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../native/native-glass";
 import type { ReactNode } from "react";
 import {
-  Platform,
   useColorScheme,
   View,
   type ColorValue,
@@ -33,7 +33,6 @@ export function GlassSurface({
   const borderColor = useThemeColor("--color-border");
   const glassSurface = useThemeColor("--color-glass-surface");
   const glassTint = useThemeColor("--color-glass-tint");
-  const supportsGlass = Platform.OS === "ios" && isGlassEffectAPIAvailable();
   const surfaceStyle: ViewStyle = {
     borderRadius: 32,
     overflow: "hidden",
@@ -56,7 +55,7 @@ export function GlassSurface({
     elevation: chrome === "none" ? 0 : 12,
   };
 
-  if (supportsGlass) {
+  if (NATIVE_LIQUID_GLASS_SUPPORTED) {
     return (
       <GlassView
         {...props}

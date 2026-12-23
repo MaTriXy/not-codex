@@ -1,4 +1,5 @@
 import type {
+  OrchestrationClientOrigin,
   OrchestrationEvent,
   OrchestrationReadModel,
   ThreadLaunchWorkspaceStrategy,
@@ -76,6 +77,7 @@ const isOrchestrationCommandIdConflictError = Schema.is(OrchestrationCommandIdCo
 const isOrchestrationCommandInvariantError = Schema.is(OrchestrationCommandInvariantError);
 
 interface CommandEnvelope {
+  origin: OrchestrationClientOrigin | undefined;
   command: OrchestrationCommand;
   result: Deferred.Deferred<CommandDispatchResult, OrchestrationDispatchError>;
   startedAtMs: number;
@@ -532,6 +534,7 @@ const makeOrchestrationEngine = Effect.gen(function* () {
           aggregateRef,
           eventBases,
           commandReadModel,
+          envelope.origin,
         );
         commandReadModel = committedCommand.nextCommandReadModel;
         for (const cleanup of committedCommand.attachmentCleanups) {
@@ -639,10 +642,11 @@ const makeOrchestrationEngine = Effect.gen(function* () {
   const readEvents: OrchestrationEngineShape["readEvents"] = (fromSequenceExclusive, limit) =>
     eventStore.readFromSequence(fromSequenceExclusive, limit);
 
-  const dispatch: OrchestrationEngineShape["dispatch"] = (command) =>
+  const dispatch: OrchestrationEngineShape["dispatch"] = (command, options) =>
     Effect.gen(function* () {
       const result = yield* Deferred.make<CommandDispatchResult, OrchestrationDispatchError>();
       yield* Queue.offer(commandQueue, {
+        origin: options?.origin,
         command,
         result,
         startedAtMs: yield* Clock.currentTimeMillis,
