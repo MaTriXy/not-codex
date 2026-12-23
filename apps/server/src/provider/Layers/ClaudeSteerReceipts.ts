@@ -14,6 +14,10 @@ export function makeClaudeSteerReceipts() {
   const discarded = new Set<string>();
   let held: SDKResultMessage | undefined;
   let closed = false;
+  let steered = false;
+  // The adapter serializes sends. A turn can finish while its next
+  // prompt is loading attachments or waiting for a model change.
+  let preparing: string | undefined;
 
   const observe = (message: SDKMessage) => {
     if (closed || !pending.size || Reflect.get(message, "parent_tool_use_id")) return;
@@ -43,6 +47,16 @@ export function makeClaudeSteerReceipts() {
 
   return {
     observe,
+    prepare(messageId: string) {
+      if (closed || preparing !== undefined) return;
+      preparing = messageId;
+      return {
+        reportedUnread: () => closed && preparing === messageId,
+        release: () => {
+          if (preparing === messageId) preparing = undefined;
+        },
+      };
+    },
     priority(): "direct" | "delayed" | undefined {
       if (closed || !pending.size) return;
       for (const message of pending.values()) if (message.direct) return "direct";
@@ -51,9 +65,27 @@ export function makeClaudeSteerReceipts() {
     offer(uuid: string, messageId: string, direct: boolean, enqueue: () => boolean) {
       if (closed || pending.has(uuid)) return false;
       pending.set(uuid, { id: messageId, direct });
-      if (enqueue()) return true;
+      if (enqueue()) {
+        preparing = undefined;
+        steered = true;
+        return true;
+      }
       pending.delete(uuid);
       return false;
+    },
+    // Claude aborts the current segment to process a follow-up. A prompt
+    // echo can remove its receipt before that abort arrives. Keep the
+    // marker for the whole turn, including across held results.
+    continuesAfterAbort(result: SDKResultMessage) {
+      if (
+        closed ||
+        !steered ||
+        (result.terminal_reason !== "aborted_streaming" &&
+          result.terminal_reason !== "aborted_tools")
+      )
+        return false;
+      held = undefined;
+      return true;
     },
     // The next Claude reply can belong to this same Not Codex turn. Older
     // CLIs without echoes cannot promise a later result. Never resend a
@@ -68,6 +100,7 @@ export function makeClaudeSteerReceipts() {
       // After Stop or failure, unconfirmed messages produce a warning only.
       return [
         ...discarded,
+        ...(preparing === undefined ? [] : [preparing]),
         ...(!completed ? Array.from(pending.values(), (message) => message.id) : []),
       ];
     },
