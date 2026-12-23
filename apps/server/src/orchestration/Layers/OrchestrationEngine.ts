@@ -184,6 +184,11 @@ const makeOrchestrationEngine = Effect.gen(function* () {
                   original.value.payload.steerTargetRunId
                 ? original.value.payload
                 : undefined;
+          const steerSelection =
+            request?.modelSelection ??
+            (Option.isSome(original) && original.value.type === "thread.message-sent"
+              ? original.value.payload.steerModelSelection
+              : undefined);
           const restarted =
             Option.isSome(original) &&
             original.value.type === "thread.message-sent" &&
@@ -216,6 +221,10 @@ const makeOrchestrationEngine = Effect.gen(function* () {
                 ("targetRunId" in requested
                   ? requested.targetRunId !== restarted?.restart?.targetRunId
                   : requested.targetTurnId !== restarted?.restart?.turnId))) ||
+            (requested.type === "steer_active" &&
+              steerSelection &&
+              command.modelSelection &&
+              !modelSelectionsEqual(command.modelSelection, steerSelection)) ||
             (requested.type === "steer_active" &&
               ("targetRunId" in requested
                 ? requested.targetRunId !== steering?.steerTargetRunId

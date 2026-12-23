@@ -156,6 +156,7 @@ export const make = Effect.gen(function* () {
       messageDispatch: true,
       codexActiveSteering: true,
       claudeActiveSteering: true,
+      claudeSteerModelSelection: true,
       restartActiveRun: true,
       restartWithProvider: true,
       runInterrupt: true,

@@ -53,8 +53,10 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   threadSettlement: Schema.optionalKey(Schema.Boolean),
   /** Accepts user message.dispatch with start_immediately and stored attachments. */
   messageDispatch: Schema.optionalKey(Schema.Boolean),
-  /** Can bind follow-ups to a live Codex attempt without starting a run. */
+  /** Can bind follow-ups to a live Claude attempt without starting a run. */
   claudeActiveSteering: Schema.optionalKey(Schema.Boolean),
+  /** Accepts a model selection on the same Claude instance during a live turn. */
+  claudeSteerModelSelection: Schema.optionalKey(Schema.Boolean),
   codexActiveSteering: Schema.optionalKey(Schema.Boolean),
   restartActiveRun: Schema.optionalKey(Schema.Boolean),
   restartWithProvider: Schema.optionalKey(Schema.Boolean),

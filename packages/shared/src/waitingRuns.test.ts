@@ -29,6 +29,20 @@ it("steers only compatible messages on the current Codex session", () => {
   const capabilities = { claudeActiveSteering: true };
   expect(codexSteerTarget(claude, message)).toBeUndefined();
   expect(activeSteerTarget(claude, message, capabilities)).toBe("live");
+  const changed = { ...message, modelSelection: { instanceId, model: "claude-opus-4-6" } };
+  const liveModels = { ...capabilities, claudeSteerModelSelection: true };
+  expect(activeSteerTarget(claude, changed, capabilities)).toBeUndefined();
+  expect(activeSteerTarget(claude, changed, liveModels)).toBe("live");
+  expect(
+    activeSteerTarget(
+      claude,
+      {
+        ...changed,
+        modelSelection: { ...changed.modelSelection, instanceId: ProviderInstanceId.make("other") },
+      },
+      liveModels,
+    ),
+  ).toBeUndefined();
   expect(
     activeSteerTarget(claude, { ...message, text: "/src/project/file.ts" }, capabilities),
   ).toBe("live");

@@ -240,7 +240,7 @@ export function useThreadComposerState() {
         return null;
       const modelSelectionCommand =
         !queueAfterActive &&
-        !restart &&
+        !steerTurnId &&
         capabilities?.threadModelSelection &&
         outgoingModel.instanceId === thread.modelSelection.instanceId &&
         !modelSelectionsEqual(outgoingModel, thread.modelSelection);

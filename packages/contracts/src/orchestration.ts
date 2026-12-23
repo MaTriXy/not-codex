@@ -1369,6 +1369,7 @@ export const ThreadMessageSentPayload = Schema.Struct({
     }),
   ),
   steerTargetRunId: Schema.optionalKey(RunId),
+  steerModelSelection: Schema.optionalKey(ModelSelection),
   promotedRunId: Schema.optionalKey(RunId),
   unattendedPromotion: Schema.optionalKey(Schema.Boolean),
   editedQueuedRunId: Schema.optionalKey(RunId),
