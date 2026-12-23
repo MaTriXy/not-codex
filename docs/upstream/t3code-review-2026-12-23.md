@@ -750,9 +750,27 @@ The shared skill search covers canonical Unicode equivalents, abbreviated names,
 and exact names ahead of description matches. These changes cover `e898008959`,
 `9301770ae9`, `3437fda0c3` and `c509e49a58` independently of the audit boundary.
 
+## OpenCode follow-ups and completion through `0bbecfabf1`
+
+Finish the OpenCode 1.x changes from `cb49e5d720`. Each submission gets an
+OpenCode message ID. Match the user echo to that ID, keep a follow-up on
+the active turn and discard status replies from older submissions. Recheck
+uncertain idle events against the server. Serialize cleanup with prompt
+submission and restore a pending idle check when a follow-up fails.
+A reconnect that overlaps a request snapshot schedules another read.
+
+An isolated OpenCode 1.15.13 process used a loopback model fixture. Two
+prompts shared one turn, streamed replies and completed. The session
+resumed with the same cursor after a stop. The [provider guide](../providers/opencode.md)
+documents the separate 2.x discovery limitation.
+
+The temporary settling policy in `0bbecfabf1` was superseded by `38154388d7`.
+Keep the existing three-day default. Review merge-based settling separately.
+The integration checkpoint stays in place.
+
 ## Continuing the review
 
-Resume the [bounded audit](./t3code-sync.md#local-audit) at `cb49e5d720`. The
+Resume the [bounded audit](./t3code-sync.md#local-audit) at `b654911f8a`. The
 orchestration replacement in `de34391427` touches 1,907 files and changes provider
 ownership. Test migration and reconnects using isolated copies of older databases.
 Review hosted services, analytics and product identity separately.
