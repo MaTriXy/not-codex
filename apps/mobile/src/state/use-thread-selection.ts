@@ -47,6 +47,7 @@ function threadDetailToShell(
   return {
     environmentId,
     id: thread.id,
+    ...(thread.sideChatOf ? { sideChatOf: thread.sideChatOf } : {}),
     projectId: thread.projectId,
     title: thread.title,
     modelSelection: thread.modelSelection,

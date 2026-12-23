@@ -372,7 +372,7 @@ const make = Effect.gen(function* () {
       }
 
       const thread = yield* resolveThreadDetail(event.threadId);
-      if (!thread || isRetiredProviderEvent(thread.session, event)) {
+      if (!thread || thread.sideChatOf || isRetiredProviderEvent(thread.session, event)) {
         return;
       }
 
@@ -455,6 +455,7 @@ const make = Effect.gen(function* () {
       return;
     }
 
+    if (thread.sideChatOf) return;
     // If a real checkpoint already exists for this turn, skip.
     if (
       thread.checkpoints.some(

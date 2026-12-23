@@ -196,11 +196,12 @@ function ThreadRouteContent(
     useThreadSelection();
   const selectedThreadDetailState = props.selectedThreadDetailState;
   const selectedThreadDetail = Option.getOrNull(selectedThreadDetailState.data);
+  const contextSource = selectedThreadDetail?.sideChatOf ?? selectedThreadDetail?.forkedFrom;
   const forkSource = useThreadShell(
-    selectedThread && selectedThreadDetail?.forkedFrom
+    selectedThread && contextSource
       ? {
           environmentId: selectedThread.environmentId,
-          threadId: selectedThreadDetail.forkedFrom.threadId,
+          threadId: contextSource.threadId,
         }
       : null,
   );
@@ -220,6 +221,7 @@ function ThreadRouteContent(
   const gitState = useSelectedThreadGitState();
   const gitActions = useSelectedThreadGitActions();
   const requests = useSelectedThreadRequests();
+  const createSideChat = useAtomCommand(threadEnvironment.createSideChat, "start side chat");
   const forkThread = useAtomCommand(threadEnvironment.fork, "fork thread");
   const forking = useRef(false);
   const interruptThreadTurn = useAtomCommand(threadEnvironment.interruptTurn, "thread interrupt");
@@ -227,15 +229,21 @@ function ThreadRouteContent(
   const sourceThreadId = selectedThread?.id;
   const sourceEnvironmentId = selectedThread?.environmentId;
   const onForkTurn = useCallback(
-    async (sourceTurnId: TurnId) => {
+    async (sourceTurnId: TurnId | null) => {
       if (!sourceThreadId || !sourceEnvironmentId || forking.current) return;
       forking.current = true;
       try {
         const threadId = ThreadId.make(uuidv4());
-        const result = await forkThread({
-          environmentId: sourceEnvironmentId,
-          input: { threadId, sourceThreadId, sourceTurnId },
-        });
+        const result =
+          sourceTurnId === null
+            ? await createSideChat({
+                environmentId: sourceEnvironmentId,
+                input: { threadId, sourceThreadId },
+              })
+            : await forkThread({
+                environmentId: sourceEnvironmentId,
+                input: { threadId, sourceThreadId, sourceTurnId },
+              });
         if (result._tag === "Success" && navigation.isFocused())
           navigation.dispatch(
             StackActions.push("Thread", { environmentId: sourceEnvironmentId, threadId }),
@@ -244,7 +252,7 @@ function ThreadRouteContent(
         forking.current = false;
       }
     },
-    [sourceThreadId, sourceEnvironmentId, navigation, forkThread],
+    [sourceThreadId, sourceEnvironmentId, navigation, forkThread, createSideChat],
   );
   const params = props.route.params;
   const environmentIdRaw = firstRouteParam(params.environmentId);
@@ -804,7 +812,22 @@ function ThreadRouteContent(
           connectionError={routeConnectionError}
           environmentLabel={selectedEnvironmentConnection?.environmentLabel ?? null}
           onForkTurn={serverConfig?.environment.capabilities.threadFork ? onForkTurn : undefined}
-          forkSourceTitle={forkSource?.title ?? selectedThreadDetail?.forkedFrom?.title}
+          forkSourceTitle={forkSource?.title ?? contextSource?.title}
+          onNewSideChat={
+            serverConfig?.environment.capabilities.sideChats &&
+            !selectedThread.sideChatOf &&
+            !selectedThread.archivedAt
+              ? () => void onForkTurn(null)
+              : undefined
+          }
+          onOpenSideChat={(threadId) =>
+            navigation.dispatch(
+              StackActions.push("Thread", {
+                environmentId: selectedThread.environmentId,
+                threadId,
+              }),
+            )
+          }
           onOpenForkSource={
             forkSource && !forkSource.archivedAt
               ? () =>

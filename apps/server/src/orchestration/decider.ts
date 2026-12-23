@@ -3,6 +3,8 @@ import { withEventBase } from "./eventBase.ts";
 import { dispatchMessage } from "../orchestration-v2/ThreadMessageIntake.ts";
 import {
   type MessageId,
+  type TurnId,
+  type ThreadId,
   type OrchestrationCommand,
   type OrchestrationEvent,
   type OrchestrationReadModel,
@@ -262,6 +264,7 @@ const decideCommandSequence = Effect.fn("decideCommandSequence")(function* ({
   for (const nextCommand of commands) {
     const decided = yield* decideOrchestrationCommand({
       command: nextCommand,
+      inSequence: true,
       readModel: nextReadModel,
     });
     const nextEvents = Array.isArray(decided) ? decided : [decided];
@@ -288,7 +291,13 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
   preparationRequest,
   launchPath,
   movePath,
+  sideChatTurnId,
+  inSequence,
+  sideChatControls,
 }: {
+  readonly inSequence?: boolean;
+  readonly sideChatControls?: ReadonlyMap<ThreadId, ThreadControlState | undefined> | undefined;
+  readonly sideChatTurnId?: TurnId | null | undefined;
   readonly parkSteer?: boolean | undefined;
   readonly movePath?: string | undefined;
   readonly launchPath?: string | undefined;
@@ -307,6 +316,34 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
   OrchestrationCommandInvariantError | PlatformError.PlatformError,
   Crypto.Crypto
 > {
+  // Parent first so unarchive can distinguish an earlier independent archive.
+  // Project deletion already sequences every thread in the project.
+  if (
+    !inSequence &&
+    (command.type === "thread.archive" ||
+      command.type === "thread.unarchive" ||
+      command.type === "thread.delete")
+  ) {
+    const parent = yield* requireThread({ readModel, command, threadId: command.threadId });
+    const children = readModel.threads.filter((thread) => {
+      if (thread.sideChatOf?.threadId !== parent.id || thread.deletedAt !== null) return false;
+      if (command.type === "thread.delete") return true;
+      if (command.type === "thread.archive")
+        return (
+          thread.archivedAt === null && !workspaceIsBusy(thread, sideChatControls?.get(thread.id))
+        );
+      return (
+        thread.archivedAt !== null &&
+        parent.archivedAt !== null &&
+        thread.archivedAt >= parent.archivedAt
+      );
+    });
+    if (children.length)
+      return yield* decideCommandSequence({
+        readModel,
+        commands: [command, ...children.map((child) => ({ ...command, threadId: child.id }))],
+      });
+  }
   switch (command.type) {
     case "project.create": {
       yield* requireProjectAbsent({
@@ -483,15 +520,23 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
 
     case "thread.create":
       return yield* createThreadEvent(command, readModel);
+    case "thread.side-chat.create":
     case "thread.fork": {
       const source = yield* requireThread({ readModel, command, threadId: command.sourceThreadId });
+      if (command.type === "thread.side-chat.create") {
+        if (source.sideChatOf || source.archivedAt !== null || source.deletedAt !== null)
+          return yield* new OrchestrationCommandInvariantError({
+            commandType: command.type,
+            detail: "Start a side chat from an active parent thread.",
+          });
+      }
       const created = yield* createThreadEvent(
         {
           type: "thread.create",
           threadId: command.threadId,
           commandId: command.commandId,
           projectId: source.projectId,
-          title: source.title + " fork",
+          title: command.type === "thread.fork" ? source.title + " fork" : "Side chat",
           modelSelection: source.modelSelection,
           runtimeMode: source.runtimeMode,
           interactionMode: source.interactionMode,
@@ -506,7 +551,21 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
         payload: {
           ...created.payload,
           ...(source.linkedPullRequest ? { linkedPullRequest: source.linkedPullRequest } : {}),
-          forkedFrom: { threadId: source.id, turnId: command.sourceTurnId, title: source.title },
+          ...(command.type === "thread.fork"
+            ? {
+                forkedFrom: {
+                  threadId: source.id,
+                  turnId: command.sourceTurnId,
+                  title: source.title,
+                },
+              }
+            : {
+                sideChatOf: {
+                  threadId: source.id,
+                  turnId: sideChatTurnId ?? null,
+                  title: source.title,
+                },
+              }),
         },
       };
     }
@@ -943,6 +1002,15 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
         command,
         threadId: command.threadId,
       });
+      if (
+        thread.sideChatOf &&
+        command.worktreePath !== undefined &&
+        command.worktreePath !== thread.worktreePath
+      )
+        return yield* new OrchestrationCommandInvariantError({
+          commandType: command.type,
+          detail: "A side chat cannot change folders.",
+        });
       const branch =
         command.branch !== undefined &&
         command.expectedBranch !== undefined &&
@@ -1156,6 +1224,8 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
       const project = yield* requireProject({ readModel, command, projectId: command.projectId });
       const reject = (detail: string) =>
         new OrchestrationCommandInvariantError({ commandType: command.type, detail });
+      if (thread.sideChatOf)
+        return yield* reject("Fork a side chat before moving it to another workspace.");
       if (thread.deletedAt !== null || project.deletedAt !== null)
         return yield* reject("The thread or destination project is unavailable.");
       if (
@@ -1401,11 +1471,12 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
     }
 
     case "thread.checkpoint.revert": {
-      yield* requireThread({
-        readModel,
-        command,
-        threadId: command.threadId,
-      });
+      const thread = yield* requireThread({ readModel, command, threadId: command.threadId });
+      if (thread.sideChatOf)
+        return yield* new OrchestrationCommandInvariantError({
+          commandType: command.type,
+          detail: "A side chat cannot restore its parent's workspace.",
+        });
       return {
         ...(yield* withEventBase({
           aggregateKind: "thread",

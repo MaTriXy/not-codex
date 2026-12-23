@@ -1,3 +1,5 @@
+import { useAtomValue } from "@effect/atom-react";
+import { environmentThreadShells } from "../../state/threads";
 import type { ComposerAttachmentSource } from "../../lib/composerImages";
 import type { RestartProviderOption } from "@notcodex/shared/model";
 import { type EnvironmentConnectionPhase } from "@notcodex/client-runtime/connection";
@@ -41,6 +43,7 @@ import {
   AppState,
   Keyboard,
   Platform,
+  ScrollView,
   useColorScheme,
   useWindowDimensions,
   View,
@@ -99,6 +102,8 @@ export interface ThreadDetailScreenProps {
   readonly environmentLabel: string | null;
   readonly onForkTurn?: ((turnId: TurnId) => void) | undefined;
   readonly forkSourceTitle?: string | undefined;
+  readonly onNewSideChat?: (() => void) | undefined;
+  readonly onOpenSideChat?: (threadId: ThreadId) => void;
   readonly onOpenForkSource?: (() => void) | undefined;
   readonly selectedThreadFeed: ReadonlyArray<ThreadFeedEntry>;
   readonly activeWorkStartedAt: string | null;
@@ -174,6 +179,47 @@ function latestStreamingAssistantMessage(
   }
 
   return null;
+}
+
+function SideChatRow(props: {
+  environmentId: EnvironmentId;
+  threadId: ThreadId;
+  onNew: () => void;
+  onOpen: (threadId: ThreadId) => void;
+}) {
+  const chats = useAtomValue(
+    environmentThreadShells.sideChatsAtom({
+      environmentId: props.environmentId,
+      threadId: props.threadId,
+    }),
+  );
+  return (
+    <ScrollView
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      className="mx-3 mb-1 grow-0"
+      keyboardShouldPersistTaps="handled"
+    >
+      <Text
+        accessibilityRole="button"
+        onPress={props.onNew}
+        className="mr-2 rounded-full bg-card px-3 py-2 text-xs font-medium text-foreground"
+      >
+        + New side chat
+      </Text>
+      {chats.map((chat) => (
+        <Text
+          key={chat.id}
+          accessibilityRole="link"
+          onPress={() => props.onOpen(chat.id)}
+          numberOfLines={1}
+          className="mr-2 max-w-48 rounded-full bg-card px-3 py-2 text-xs text-foreground"
+        >
+          {chat.title}
+        </Text>
+      ))}
+    </ScrollView>
+  );
 }
 
 function useStreamingHaptics(threadId: ThreadId, feed: ReadonlyArray<ThreadFeedEntry>) {
@@ -664,7 +710,8 @@ export const ThreadDetailScreen = memo(function ThreadDetailScreen(props: Thread
               onPress={props.onOpenForkSource}
               className="px-4 py-2 text-xs text-foreground-secondary"
             >
-              Forked from {props.forkSourceTitle}
+              {props.selectedThread.sideChatOf ? "Context from" : "Forked from"}{" "}
+              {props.forkSourceTitle}
             </Text>
           )}
           <ThreadFeed
@@ -760,6 +807,17 @@ export const ThreadDetailScreen = memo(function ThreadDetailScreen(props: Thread
               layout={LinearTransition.duration(220)}
               style={{ maxWidth: contentMaxWidth }}
             >
+              {props.onNewSideChat &&
+                props.onOpenSideChat &&
+                !props.activePendingApproval &&
+                !props.activePendingUserInput && (
+                  <SideChatRow
+                    environmentId={props.environmentId}
+                    threadId={props.selectedThread.id}
+                    onNew={props.onNewSideChat}
+                    onOpen={props.onOpenSideChat}
+                  />
+                )}
               {props.activeWorkStartedAt ? (
                 <WorkingDurationPill startedAt={props.activeWorkStartedAt} />
               ) : null}

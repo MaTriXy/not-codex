@@ -6273,6 +6273,31 @@
       "sha": "476d0baaf67bbbf37085e51db5863aac67a87077",
       "disposition": "port",
       "notes": "Keep V2 history pending across provider setup. All six adapters run the same one-time claim before the first external write. A Stop during setup cancels only the released prompt and preserves the original session. Verify two consecutive stops and recovery after rejection."
+    },
+    {
+      "sha": "50c1c5dc536493826fc66e220598f38b831d5bde",
+      "disposition": "defer",
+      "notes": "Integrated V2 side chat creation, independent context, workspace restrictions, lifecycle and web and mobile navigation. Finish right-panel tabs, inline commands, dedicated list filtering and result sharing before closing the feature."
+    },
+    {
+      "sha": "8aae728e9fe55ce8ae1448eb4d20b87d3f1dfee9",
+      "disposition": "port",
+      "notes": "Use one scoped turn query for a selected reply or the latest stable side chat point. Bound visible history in SQL and read the exact native source by key."
+    },
+    {
+      "sha": "79f6d694eed09253122956fd8dfd26e52110f0a8",
+      "disposition": "port",
+      "notes": "Read a bounded parent snapshot. The first running turn supplies visible text before the first stable point. Never load tool payloads or queued messages into that snapshot."
+    },
+    {
+      "sha": "808c5956bc82cc9cd89dd8310eb30483fc3ff3b7",
+      "disposition": "port",
+      "notes": "Keep the frozen parent prefix through a provider switch and a fork of a side chat. Test both paths with Codex and Claude."
+    },
+    {
+      "sha": "16abd434201734a02311740b461ddfc8060757ae",
+      "disposition": "port",
+      "notes": "Allow ordinary forks from a side chat. Reject direct workspace moves and keep managed scratch folders shared until an independent fork is created."
     }
   ]
 }

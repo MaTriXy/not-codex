@@ -93,6 +93,27 @@ The next message opens a new session in an empty folder.
 Your conversation stays in the thread.
 Files and open terminals stay in the original folder.
 
+## Ask a question in a side chat
+
+On web or desktop, open the thread actions menu and select **New side chat**.
+On mobile, tap **+ New side chat** above the composer.
+Select an existing side chat in its parent thread to reopen it.
+Use **Context from** to return to the parent.
+
+The side chat starts with the parent's model, permissions and working folder.
+It uses the latest finished turn available when you open it.
+During the first turn, the server can copy visible text.
+Waiting messages stay with the parent.
+
+The conversations have separate histories.
+File changes affect both conversations, including threads under **No project**.
+Fork a reply to make an independent thread before moving it to another workspace.
+
+Archiving the parent also archives idle side chats.
+A busy side chat can finish its work.
+Deleting the parent deletes its side chats, including their conversation histories.
+Ordinary forks remain available.
+
 ## Fork a conversation
 
 Select **Fork thread from here** beside a finished reply.

@@ -16,28 +16,40 @@ export function useForkThread() {
   const router = useRouter();
   const navigate = useNavigate();
   const forkThread = useAtomCommand(threadEnvironment.fork, { reportFailure: false });
+  const createSideChat = useAtomCommand(threadEnvironment.createSideChat, { reportFailure: false });
   const forkInFlight = useRef(false);
   return useCallback(
-    async ({ environmentId, threadId: sourceThreadId }: ScopedThreadRef, sourceTurnId: TurnId) => {
+    async (
+      { environmentId, threadId: sourceThreadId }: ScopedThreadRef,
+      sourceTurnId: TurnId | null,
+    ) => {
       const sourceLocation = router.latestLocation.pathname;
       if (forkInFlight.current) return;
       forkInFlight.current = true;
       try {
         const destination = newThreadId();
-        const result = await forkThread({
-          environmentId,
-          input: { sourceThreadId, sourceTurnId, threadId: destination },
-        });
+        const result =
+          sourceTurnId === null
+            ? await createSideChat({
+                environmentId,
+                input: { sourceThreadId, threadId: destination },
+              })
+            : await forkThread({
+                environmentId,
+                input: { sourceThreadId, sourceTurnId, threadId: destination },
+              });
         if (result._tag === "Failure") {
           if (!isAtomCommandInterrupted(result)) {
             const reason = squashAtomCommandFailure(result);
             toastManager.add({
               type: "error",
-              title: "Could not fork thread",
+              title: sourceTurnId === null ? "Could not start side chat" : "Could not fork thread",
               description:
                 reason instanceof Error
                   ? reason.message
-                  : "Select a finished response and try again.",
+                  : sourceTurnId === null
+                    ? "Check the connection and try again."
+                    : "Select a finished response and try again.",
             });
           }
           return;
@@ -45,8 +57,8 @@ export function useForkThread() {
         if (!(await waitForThreadShell(scopeThreadRef(environmentId, destination)))) {
           toastManager.add({
             type: "info",
-            title: "Thread forked",
-            description: "Open the fork from the sidebar when the connection catches up.",
+            title: sourceTurnId === null ? "Side chat created" : "Thread forked",
+            description: "Open the thread from the sidebar when the connection catches up.",
           });
           return;
         }
@@ -59,6 +71,6 @@ export function useForkThread() {
         forkInFlight.current = false;
       }
     },
-    [router, forkThread, navigate],
+    [router, forkThread, createSideChat, navigate],
   );
 }

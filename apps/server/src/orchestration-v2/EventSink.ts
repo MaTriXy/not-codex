@@ -132,6 +132,15 @@ export const makeEventSink = Effect.gen(function* () {
               });
           }
 
+          if (
+            command.type === "thread.side-chat.create" &&
+            (yield* sql`SELECT 1 FROM orchestration_v2_projection_runs WHERE thread_id=${command.sourceThreadId} AND status='preparing' LIMIT 1`)
+              .length
+          )
+            return yield* new OrchestrationCommandInvariantError({
+              commandType: command.type,
+              detail: "Wait for workspace preparation before starting a side chat.",
+            });
           // Immediate delivery cannot pre-empt a checkout which has not
           // finished preparing. Explicitly queued follow-ups wait as usual.
           if (
@@ -712,7 +721,13 @@ export const makeEventSink = Effect.gen(function* () {
               yield* outbox.preparations.retry(command, savedEvent);
               yield* outbox.setQueueHeld(command.threadId, false);
             }
-            if (savedEvent.type === "thread.created" && savedEvent.payload.forkedFrom) {
+            const forkSource =
+              savedEvent.type !== "thread.created"
+                ? undefined
+                : savedEvent.payload.sideChatOf
+                  ? { sideChatOf: savedEvent.payload.sideChatOf }
+                  : savedEvent.payload.forkedFrom;
+            if (savedEvent.type === "thread.created" && forkSource) {
               if (!forkHistory)
                 return yield* new OrchestrationCommandInvariantError({
                   commandType: command.type,
@@ -720,7 +735,7 @@ export const makeEventSink = Effect.gen(function* () {
                 });
               yield* outbox.handoffs.saveFork(
                 savedEvent.payload.threadId,
-                savedEvent.payload.forkedFrom,
+                forkSource,
                 forkHistory,
                 savedEvent.eventId,
                 savedEvent.payload.modelSelection.instanceId,
@@ -766,7 +781,7 @@ export const makeEventSink = Effect.gen(function* () {
   });
   return {
     writeWithEffects,
-    forkHistory: (threadId: ThreadId, turnId: TurnId) =>
+    forkHistory: (threadId: ThreadId, turnId: TurnId | null) =>
       outbox.handoffs
         .forkHistory(threadId, turnId)
         .pipe(Effect.mapError(toPersistenceSqlError("EventSink.forkHistory"))),

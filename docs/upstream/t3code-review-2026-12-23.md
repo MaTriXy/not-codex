@@ -1697,6 +1697,24 @@ next prompt uses the same native session without replaying text. Then stop
 the first send in a fork while permission setup waits. Confirm that the
 attempt count stays at zero and the next message receives the saved context.
 
+## Side chats
+
+The server advertises `sideChats` and accepts `thread.side-chat.create`.
+The command queue selects the parent turn before starting the child.
+A retry with the same command and target returns the saved receipt.
+The child keeps a bounded text snapshot and an optional native fork point.
+The existing fork table stores both kinds of source.
+Old fork records still decode without a migration.
+
+A side chat shares the folder but cannot capture or restore workspace checkpoints.
+Parent deletion includes all live side chats. Archive skips active work.
+Restore follows the archive timestamp. A fork of a side chat is independent.
+
+The current web and mobile clients open the normal thread view.
+Keep `50c1c5dc53` open for the right panel, dedicated navigation,
+`/side`, `/btw`, selection quotes and sending results to the parent.
+Side chats remain in the thread list so their actions stay available.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `c50b0b4ef8`. The

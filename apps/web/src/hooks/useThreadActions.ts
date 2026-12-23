@@ -720,7 +720,7 @@ export function useThreadActions() {
           localApi.dialogs.confirm(
             [
               `Delete thread "${title}"?`,
-              "This permanently clears conversation history for this thread.",
+              "This permanently deletes the conversation and its side chats.",
             ].join("\n"),
             { variant: "destructive" },
           ),

@@ -1,7 +1,7 @@
 import { threadWorkspaceMenuItems } from "./threadActionMenu.logic";
 import { openWorkspaceMove } from "~/state/threadWorkspace";
 import { useForkThread } from "../hooks/useForkThread";
-import { latestForkTurn, supportsWorkspaceMove } from "~/state/entities";
+import { latestForkTurn, threadWorkspaceActions } from "~/state/entities";
 import { releaseComposerDraftUploads } from "../lib/composerDraftUploads";
 import { autoAnimate } from "@formkit/auto-animate";
 import { useAtomValue } from "@effect/atom-react";
@@ -2497,7 +2497,7 @@ export default function SidebarV2() {
           api.dialogs.confirm(
             [
               `Delete ${count} thread${count === 1 ? "" : "s"}?`,
-              "This permanently clears conversation history for these threads.",
+              "This permanently deletes these conversations and their side chats.",
             ].join("\n"),
             { variant: "destructive" },
           ),
@@ -2629,7 +2629,7 @@ export default function SidebarV2() {
               { id: "rename", label: "Rename thread" },
               ...threadWorkspaceMenuItems({
                 fork: !!forkTurnId,
-                workspaceMove: supportsWorkspaceMove(threadRef.environmentId),
+                ...threadWorkspaceActions(threadRef),
               }),
               ...(supportsTitleRegeneration
                 ? [
@@ -2693,6 +2693,9 @@ export default function SidebarV2() {
           case "unpin":
             attemptUnpin(threadRef);
             return;
+          case "side-chat":
+            await forkThread(threadRef, null);
+            return;
           case "fork-thread":
             if (forkTurnId) await forkThread(threadRef, forkTurnId);
             return;
@@ -2729,7 +2732,7 @@ export default function SidebarV2() {
                 api.dialogs.confirm(
                   [
                     `Delete thread "${thread.title}"?`,
-                    "This permanently clears conversation history for this thread.",
+                    "This permanently deletes the conversation and its side chats.",
                   ].join("\n"),
                   { variant: "destructive" },
                 ),

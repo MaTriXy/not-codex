@@ -111,6 +111,7 @@ function reduceThreadDetailEvent(
           interactionMode: event.payload.interactionMode,
           branch: event.payload.branch,
           worktreePath: event.payload.worktreePath,
+          ...(event.payload.sideChatOf ? { sideChatOf: event.payload.sideChatOf } : {}),
           ...(event.payload.forkedFrom ? { forkedFrom: event.payload.forkedFrom } : {}),
           ...(event.payload.linkedPullRequest
             ? { linkedPullRequest: event.payload.linkedPullRequest }

@@ -285,6 +285,25 @@ const makeOrchestrationEngine = Effect.gen(function* () {
               commandAggregateId: command.workspaceRoot,
             });
         }
+        if (command.type === "thread.side-chat.create") {
+          const original = yield* originalEvent();
+          const parent =
+            Option.isSome(original) &&
+            original.value.type === "thread.created" &&
+            original.value.commandId === command.commandId
+              ? original.value.payload.sideChatOf?.threadId
+              : undefined;
+          if (parent !== command.sourceThreadId)
+            return yield* new OrchestrationCommandIdConflictError({
+              commandId: command.commandId,
+              receiptCommandType: command.type,
+              commandType: command.type,
+              receiptAggregateKind: "thread",
+              receiptAggregateId: parent ?? "unknown",
+              commandAggregateKind: "thread",
+              commandAggregateId: command.sourceThreadId,
+            });
+        }
         if (command.type === "thread.fork") {
           const original = yield* originalEvent();
           const source =
@@ -604,7 +623,45 @@ const makeOrchestrationEngine = Effect.gen(function* () {
               return yield* reject("Stop background work before changing workspace.");
           }
         }
+        const sideChatControls =
+          canonicalCommand.type === "thread.archive"
+            ? new Map(
+                yield* Effect.forEach(
+                  commandReadModel.threads.filter(
+                    (thread) =>
+                      thread.sideChatOf?.threadId === canonicalCommand.threadId &&
+                      thread.archivedAt === null &&
+                      thread.deletedAt === null,
+                  ),
+                  (thread) =>
+                    sink
+                      .threadControl(thread.id)
+                      .pipe(Effect.map((control) => [thread.id, control] as const)),
+                ),
+              )
+            : undefined;
+        // The command queue serializes the source snapshot with rollback and
+        // deletion. Resolve it before reserving any managed folder.
+        const source =
+          canonicalCommand.type === "thread.fork" ||
+          canonicalCommand.type === "thread.side-chat.create"
+            ? yield* sink.forkHistory(
+                canonicalCommand.sourceThreadId,
+                canonicalCommand.type === "thread.fork" ? canonicalCommand.sourceTurnId : null,
+              )
+            : undefined;
+        if (
+          (canonicalCommand.type === "thread.fork" ||
+            canonicalCommand.type === "thread.side-chat.create") &&
+          !source
+        )
+          return yield* new OrchestrationCommandInvariantError({
+            commandType: canonicalCommand.type,
+            detail: "Choose a finished turn that is still in the source thread.",
+          });
         const eventBase = yield* decideOrchestrationCommand({
+          sideChatTurnId: source?.turnId,
+          sideChatControls,
           // A new checkout gets a private destination, independent of any
           // client path or branch name. A replay uses the committed event.
           movePath,
@@ -656,20 +713,6 @@ const makeOrchestrationEngine = Effect.gen(function* () {
           // Claim a directory only after replay and invariants have succeeded.
           // The move receipt keeps the caller's original selection. The thread
           // projection and outbox both see the server-allocated working path.
-          // The command queue serializes this snapshot with source rollback
-          // and deletion. Validate the selected turn before reserving a folder.
-          const history =
-            canonicalCommand.type === "thread.fork"
-              ? yield* sink.forkHistory(
-                  canonicalCommand.sourceThreadId,
-                  canonicalCommand.sourceTurnId,
-                )
-              : undefined;
-          if (canonicalCommand.type === "thread.fork" && !history)
-            return yield* new OrchestrationCommandInvariantError({
-              commandType: canonicalCommand.type,
-              detail: "Choose a finished turn that is still in the source thread.",
-            });
           const folder = yield* managedFolders.forCommand(canonicalCommand, commandReadModel);
           const eventBases =
             folder === undefined
@@ -688,7 +731,7 @@ const makeOrchestrationEngine = Effect.gen(function* () {
             eventBases,
             commandReadModel,
             envelope.origin,
-            history,
+            source?.history,
           );
         });
         const commitMove = (target: ThreadId | readonly ThreadId[]) =>
@@ -732,8 +775,9 @@ const makeOrchestrationEngine = Effect.gen(function* () {
           commit = commitMove(targets);
         }
         const committedCommand = yield* commit;
-        if (canonicalCommand.type === "thread.delete")
-          workspaceActivity.forget(canonicalCommand.threadId);
+        for (const event of committedCommand.committedEvents) {
+          if (event.type === "thread.deleted") workspaceActivity.forget(event.payload.threadId);
+        }
         commandReadModel = committedCommand.nextCommandReadModel;
         shellChanges.record(committedCommand.committedEvents);
         for (const cleanup of committedCommand.attachmentCleanups) {

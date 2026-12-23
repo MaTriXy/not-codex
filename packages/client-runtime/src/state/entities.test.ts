@@ -270,6 +270,39 @@ describe("environment entity projections", () => {
     expect(harness.registry.get(threadAtom)).toBe(thread);
   });
 
+  it("groups side chats by parent in one environment and preserves unrelated selections", () => {
+    const h = makeHarness();
+    const children = h.threadShells.sideChatsAtom({
+      environmentId: ENVIRONMENT_ID,
+      threadId: THREAD_ID,
+    });
+    const child = {
+      ...THREAD_SHELL,
+      id: OTHER_THREAD_ID,
+      sideChatOf: { threadId: THREAD_ID, turnId: null, title: "Parent" },
+    };
+    const update = (snapshotSequence: number, title: string, archivedAt: string | null = null) => {
+      h.registry.set(
+        h.shellStateAtom,
+        AsyncResult.success(
+          shellState({
+            ...SNAPSHOT,
+            snapshotSequence,
+            threads: [{ ...THREAD_SHELL, title }, archivedAt ? { ...child, archivedAt } : child],
+          }),
+        ),
+      );
+    };
+    expect(h.registry.get(children)).toEqual([]);
+    update(2, "Parent");
+    const listed = h.registry.get(children);
+    expect(listed).toEqual([child]);
+    update(3, "New title");
+    expect(h.registry.get(children)).toBe(listed);
+    update(4, "New title", THREAD_SHELL.createdAt);
+    expect(h.registry.get(children)).toEqual([]);
+  });
+
   it("preserves project-scoped thread collections across unrelated project updates", () => {
     const harness = makeHarness();
     const projectRef = {

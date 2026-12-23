@@ -10,6 +10,6 @@ export const useWorkspaceMove = create<{ thread: Target | null; repair: boolean 
 
 export function openWorkspaceMove(ref: ScopedThreadRef, repair = false) {
   const thread = readThreadShell(ref);
-  if (thread && supportsWorkspaceMove(ref.environmentId))
+  if (thread && !thread.sideChatOf && supportsWorkspaceMove(ref.environmentId))
     useWorkspaceMove.setState({ thread, repair });
 }
