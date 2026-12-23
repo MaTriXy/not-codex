@@ -1,4 +1,15 @@
-# Composer attachments
+# Composer
+
+## Commands and skills
+
+Type `/` to see commands and enabled skills, `$` to search skills directly, or `@` to find files.
+On mobile, you can use these menus on **New task** as well as in a thread. Results follow
+the selected provider and project. Selecting a skill adds `$name` to your message.
+
+On web and desktop, turn off **Show skills in slash menu** in **Settings → General** to
+show only commands when you type `/`. The `$` shortcut still works.
+
+## Image attachments
 
 You can paste or drag images into the web and desktop composer. Images that exceed the provider
 attachment limit are safely resized before they are added.
