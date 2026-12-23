@@ -212,7 +212,9 @@ function makeFakeCodexAdapter(provider: ProviderDriverKind = CODEX_DRIVER) {
       }),
   );
 
+  const applyModelSelection = vi.fn(() => Effect.void);
   const adapter: ProviderAdapterShape<ProviderAdapterError> = {
+    applyModelSelection,
     provider,
     capabilities: {
       sessionModelSwitch: "in-session",
@@ -256,6 +258,7 @@ function makeFakeCodexAdapter(provider: ProviderDriverKind = CODEX_DRIVER) {
   return {
     adapter,
     emit,
+    applyModelSelection,
     updateSession,
     startSession,
     sendTurn,
@@ -944,6 +947,32 @@ routing.layer("ProviderServiceLive routing", (it) => {
       yield* provider.stopSession({ threadId: session.threadId });
       routing.codex.sendTurn.mockClear();
     }),
+  );
+
+  it.effect(
+    "applies the live picker only to the bound instance without reviving a stopped session",
+    () =>
+      Effect.gen(function* () {
+        const provider = yield* ProviderService.ProviderService;
+        const threadId = asThreadId("thread-live-picker");
+        const pick = { instanceId: claudeAgentInstanceId, model: "claude-sonnet-4-6" };
+        const startCount = routing.claude.startSession.mock.calls.length;
+        yield* provider.startSession(threadId, {
+          threadId,
+          provider: CLAUDE_AGENT_DRIVER,
+          providerInstanceId: claudeAgentInstanceId,
+          cwd: "/tmp/project",
+          runtimeMode: "full-access",
+        });
+        yield* provider.applyModelSelection!(threadId, { ...pick, instanceId: codexInstanceId });
+        yield* provider.applyModelSelection!(threadId, pick);
+        yield* provider.stopSession({ threadId });
+        yield* provider.applyModelSelection!(threadId, pick);
+        assert.deepEqual(routing.claude.applyModelSelection.mock.calls, [[threadId, pick]]);
+        assert.lengthOf(routing.claude.startSession.mock.calls, startCount + 1);
+        assert.lengthOf(routing.codex.applyModelSelection.mock.calls, 0);
+        routing.claude.startSession.mockClear();
+      }),
   );
 
   it.effect("routes provider operations and rollback conversation", () =>

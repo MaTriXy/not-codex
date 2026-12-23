@@ -370,7 +370,9 @@ describe("ProviderCommandReactor", () => {
     ];
 
     const unsupported = () => Effect.die(new Error("Unsupported provider call in test")) as never;
+    const applyModelSelection = vi.fn(() => Effect.void);
     const service: ProviderServiceShape = {
+      applyModelSelection,
       startSession: startSession as ProviderServiceShape["startSession"],
       sendTurn: (request, onPromptOffer) =>
         Effect.gen(function* () {
@@ -649,6 +651,7 @@ describe("ProviderCommandReactor", () => {
         ),
       history: (afterOrdinal = 0, threadId = ThreadId.make("thread-1")) =>
         runEffect(snapshotQuery.getRunHistory({ threadId, afterOrdinal })),
+      applyModelSelection,
       startSession,
       sendTurn,
       interruptTurn,
@@ -6979,6 +6982,27 @@ describe("ProviderCommandReactor", () => {
       model: "claude-sonnet-4-6",
     },
   } as const;
+
+  it("routes the current V2 picker to the live Claude instance without sending another turn", async () => {
+    const h = await createHarness({ threadModelSelection: wakeSelection });
+    const start = backgroundWake();
+    await h.runEffect(h.engine.dispatch(start));
+    const modelSelection = { ...wakeSelection, model: "claude-opus-4-6" };
+    const pick = {
+      type: "thread.model-selection.set",
+      commandId: CommandId.make("live-selection"),
+      threadId: start.threadId,
+      modelSelection,
+    } as const;
+    await h.runEffect(h.engine.dispatch(pick));
+    await h.runEffect(h.engine.dispatch(pick));
+    await h.drain();
+    expect(h.applyModelSelection).toHaveBeenCalledExactlyOnceWith(start.threadId, modelSelection);
+    expect((await h.history()).runs[0]?.modelSelection.model).toBe("sonnet");
+    expect((await h.detail())?.modelSelection).toEqual(modelSelection);
+    expect(h.sendTurn).not.toHaveBeenCalled();
+    expect(h.startSession).not.toHaveBeenCalled();
+  });
 
   it("persists a V2 model selection without moving a queued run or authorizing a transfer", async () => {
     const harness = await createHarness({ serverActivation: Effect.never, turnBeforeStart: true });

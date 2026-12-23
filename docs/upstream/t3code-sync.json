@@ -6531,8 +6531,8 @@
     },
     {
       "sha": "37a319e8af53426c54664ca07bee3dfd94b07112",
-      "disposition": "defer",
-      "notes": "Record the live Claude model and options on each automatic run. A selection change during the preceding turn still needs an apply barrier and timeout."
+      "disposition": "port",
+      "notes": "Send explicit model picks to the same live Claude instance. Apply model changes between turns. Wait up to ten seconds for SDK settings. Keep automatic replies after errors and retry on the next explicit send."
     },
     {
       "sha": "692dd9ce6f91ce0f16f8189d681d3599e6d4d7aa",

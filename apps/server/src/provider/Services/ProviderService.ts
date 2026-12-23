@@ -12,6 +12,7 @@
  * @module ProviderService
  */
 import type {
+  ModelSelection,
   NativeForkPoint,
   ProviderInterruptTurnInput,
   ProviderInstanceId,
@@ -55,6 +56,12 @@ export interface ProviderServiceShape {
     // Cancellation interrupts this effect. Never send a prompt if it does.
     onPromptOffer?: Effect.Effect<void>,
   ) => Effect.Effect<ProviderTurnStartResult, ProviderServiceError>;
+
+  /** Update a live session without starting a process or delivering a prompt. */
+  readonly applyModelSelection?: (
+    threadId: ThreadId,
+    selection: ModelSelection,
+  ) => Effect.Effect<void, ProviderServiceError>;
 
   /**
    * Interrupt a running provider turn.

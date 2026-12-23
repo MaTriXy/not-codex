@@ -5569,6 +5569,147 @@ describe("ClaudeAdapterLive", () => {
     },
   );
 
+  for (const outcome of [
+    "applied",
+    "rejected",
+    "flags rejected",
+    "flags timeout",
+    "timeout",
+    "cancelled",
+    "plan",
+  ] as const) {
+    it.effect("keeps the active Claude model stable and updates the next wake - " + outcome, () => {
+      const harness = makeHarness();
+      return Effect.gen(function* () {
+        const adapter = yield* ClaudeAdapter;
+        const instanceId = ProviderInstanceId.make("claudeAgent");
+        const first = { instanceId, model: "claude-sonnet-4-6" };
+        const next = { instanceId, model: "claude-opus-4-6" };
+        const { threadId } = yield* adapter.startSession({
+          threadId: THREAD_ID,
+          provider: ProviderDriverKind.make("claudeAgent"),
+          runtimeMode: "full-access",
+          modelSelection: first,
+        });
+        const prompt = { threadId, input: "Build", attachments: [] };
+        yield* adapter.sendTurn({
+          ...prompt,
+          modelSelection: first,
+          interactionMode: outcome === "plan" ? "plan" : "default",
+        });
+        const changed = Promise.withResolvers<void>();
+        const release = Promise.withResolvers<void>();
+        const models: string[] = [];
+        harness.query.setModel = async (id) => {
+          models.push(String(id));
+          if (models.length !== 1 || outcome.startsWith("flags")) return;
+          changed.resolve();
+          if (outcome === "rejected") throw new Error("unavailable");
+          await release.promise;
+        };
+        let flagUpdates = 0;
+        harness.query.applyFlagSettings = async () => {
+          if (++flagUpdates !== 1 || !outcome.startsWith("flags")) return;
+          changed.resolve();
+          if (outcome === "flags rejected") throw new Error("flags unavailable");
+          await release.promise;
+        };
+        yield* adapter.applyModelSelection!(threadId, { ...next, model: "claude-haiku-4-5" });
+        yield* adapter.applyModelSelection!(threadId, next);
+        if (outcome === "cancelled") yield* adapter.applyModelSelection!(threadId, first);
+        assert.deepEqual(models, []);
+        const wake = yield* adapter.streamEvents.pipe(
+          Stream.filter((e) => e.type === "turn.started" && !!e.payload.backgroundWake),
+          Stream.take(1),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        const emit = (payload: Record<string, unknown>) =>
+          harness.query.emit({
+            session_id: "live",
+            ...payload,
+          } as unknown as SDKMessage);
+        emit({ type: "result", uuid: "done", subtype: "success", is_error: false, errors: [] });
+        emit({
+          type: "assistant",
+          uuid: "extra",
+          parent_tool_use_id: null,
+          message: { role: "assistant", content: [{ type: "text", text: "Built" }] },
+        });
+        const skipped = outcome === "plan" || outcome === "cancelled";
+        if (!skipped) {
+          yield* Effect.promise(() => changed.promise);
+          if (outcome.endsWith("timeout")) yield* TestClock.adjust("11 seconds");
+        }
+        release.resolve();
+        const [started] = Array.from(yield* Fiber.join(wake));
+        assert.equal(started?.type, "turn.started");
+        if (started?.type === "turn.started")
+          assert.equal(
+            started.payload.backgroundWake?.model,
+            outcome === "applied" ? next.model : first.model,
+          );
+        assert.deepEqual(models, skipped ? [] : [next.model]);
+        yield* adapter.sendTurn({ ...prompt, input: "Next", modelSelection: next });
+        assert.deepEqual(
+          models,
+          skipped || outcome === "applied" ? [next.model] : [next.model, next.model],
+        );
+        assert.equal(flagUpdates, outcome.startsWith("flags") ? 2 : 1);
+      }).pipe(Effect.provide(harness.layer));
+    });
+  }
+
+  it.effect(
+    "serializes an explicit send behind the settled Claude selection and restores its own model",
+    () => {
+      const harness = makeHarness();
+      return Effect.gen(function* () {
+        const adapter = yield* ClaudeAdapter;
+        const instanceId = ProviderInstanceId.make("claudeAgent");
+        const original = { instanceId, model: "claude-sonnet-4-6" };
+        const later = { instanceId, model: "claude-opus-4-6" };
+        const { threadId } = yield* adapter.startSession({
+          threadId: THREAD_ID,
+          provider: ProviderDriverKind.make("claudeAgent"),
+          runtimeMode: "full-access",
+          modelSelection: original,
+        });
+        const entered = Promise.withResolvers<void>();
+        const release = Promise.withResolvers<void>();
+        const models: string[] = [];
+        harness.query.setModel = async (id) => {
+          models.push(String(id));
+          if (models.length === 1) {
+            entered.resolve();
+            await release.promise;
+          }
+        };
+        yield* adapter.applyModelSelection!(threadId, {
+          ...later,
+          instanceId: ProviderInstanceId.make("other"),
+        });
+        assert.deepEqual(models, []);
+        yield* adapter.applyModelSelection!(threadId, later);
+        yield* Effect.promise(() => entered.promise);
+        const sending = yield* adapter
+          .sendTurn({
+            threadId,
+            input: "A queued message",
+            attachments: [],
+            modelSelection: original,
+          })
+          .pipe(Effect.forkChild);
+        yield* Effect.yieldNow;
+        assert.deepEqual(models, [later.model]);
+        release.resolve();
+        yield* Fiber.join(sending);
+        assert.deepEqual(models, [later.model, original.model]);
+        assert.equal((yield* adapter.listSessions())[0]?.model, original.model);
+      }).pipe(Effect.provide(harness.layer));
+    },
+  );
+
   it.effect("re-sets the Claude model when the effective API model changes", () => {
     const harness = makeHarness();
     return Effect.gen(function* () {

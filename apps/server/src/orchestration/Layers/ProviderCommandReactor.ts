@@ -23,7 +23,11 @@ import {
   type TurnId,
 } from "@notcodex/contracts";
 import { isTemporaryWorktreeBranch, WORKTREE_BRANCH_PREFIX } from "@notcodex/shared/git";
-import { isRestartProviderAvailable, modelSelectionsEqual } from "@notcodex/shared/model";
+import {
+  canUpdateLiveClaudeModel,
+  isRestartProviderAvailable,
+  modelSelectionsEqual,
+} from "@notcodex/shared/model";
 import * as Exit from "effect/Exit";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
@@ -2001,9 +2005,28 @@ const make = Effect.gen(function* () {
             yield* providerService.stopSession({ threadId });
           return;
         }
+        if (
+          event.payload.modelSelection &&
+          !event.payload.providerSwitch &&
+          providerService.applyModelSelection
+        ) {
+          const { threadId, modelSelection } = event.payload;
+          const thread = yield* resolveThread(threadId);
+          if (
+            thread &&
+            canUpdateLiveClaudeModel(thread, modelSelection) &&
+            !thread.archivedAt &&
+            !thread.deletedAt &&
+            !thread.providerSwitchTarget &&
+            modelSelectionsEqual(thread.modelSelection, modelSelection)
+          ) {
+            threadModelSelections.set(threadId, modelSelection);
+            yield* providerService.applyModelSelection(threadId, modelSelection);
+          }
+        }
         if (event.payload.queueMove || event.payload.queueRelease)
           yield* advanceQueue(event.payload.threadId);
-        else yield* threadTitleRegenerationWorker.enqueue(event);
+        else if (event.payload.regenerateTitle) yield* threadTitleRegenerationWorker.enqueue(event);
         return;
       case "thread.runtime-mode-set": {
         const thread = yield* resolveThread(event.payload.threadId);
@@ -2104,6 +2127,7 @@ const make = Effect.gen(function* () {
       if (
         (event.type === "thread.meta-updated" &&
           (event.payload.workspaceMove !== undefined ||
+            (event.payload.modelSelection !== undefined && !event.payload.providerSwitch) ||
             event.payload.regenerateTitle === true ||
             event.payload.queueMove !== undefined ||
             event.payload.queueRelease !== undefined)) ||

@@ -1865,9 +1865,26 @@ In an isolated Chromium test, a simulated Claude process completed two tasks
 and sent one reply. The database contained one user prompt and two completed
 runs. The reply appeared once after reload.
 
-Continue reviewing `531cee6f16`, `37a319e8af`, `692dd9ce6f` and `4b1426f5ec`.
-Test buffered output during a turn, model changes before the next reply and
-process exit before the first reply.
+Continue reviewing `531cee6f16`, `692dd9ce6f` and `4b1426f5ec`.
+Test buffered output during a turn and process exit before the first reply.
+
+## Model changes before automatic replies
+
+Port `37a319e8af` to the Not Codex session and command paths. The web,
+desktop and mobile pickers send an explicit choice to the server when
+the active Claude instance matches. Draft threads, stopped sessions and
+provider changes keep their existing behavior.
+
+Keep the current model until the reply finishes. Serialize the next
+selection with prompts and steering. A queued message retains the model
+it had when it entered the queue. If the CLI rejects an update or takes
+more than ten seconds, keep the automatic reply. Retry the settings on
+the next explicit send.
+
+An isolated Chromium test used a simulated Claude process. One prompt
+produced three replies. The first used Sonnet, the next used Opus and
+the last used Sonnet. Each change reached the process once. Reloading
+showed each reply once.
 
 ## Continuing the review
 

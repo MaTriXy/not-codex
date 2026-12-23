@@ -33,6 +33,15 @@ that reply as a separate run. The sidebar shows **Working** when Claude
 starts the reply. You do not need to send the prompt again.
 Messages that you put on hold stay in the queue.
 
+## Changing the model during a reply
+
+If you choose another model in the same Claude session, the current reply
+keeps its model. Claude can use the new model for the next automatic reply.
+You do not need to send another prompt.
+
+Messages already in the queue keep their saved model. If Plan mode
+prevents a live change, automatic replies keep the current model.
+
 ## Reduce Context Usage
 
 In Settings, open a Claude provider and set **Auto-compact after** to a token count between

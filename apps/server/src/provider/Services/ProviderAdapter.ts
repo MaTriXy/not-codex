@@ -9,6 +9,7 @@
  */
 import type {
   ApprovalRequestId,
+  ModelSelection,
   NativeForkPoint,
   ProviderApprovalDecision,
   ProviderDriverKind,
@@ -67,6 +68,12 @@ export interface ProviderAdapterShape<TError> {
     // Cancellation interrupts this effect. Never send a prompt if it does.
     onPromptOffer?: Effect.Effect<void>,
   ) => Effect.Effect<ProviderTurnStartResult, TError>;
+
+  /** Update a live session without starting a process or delivering a prompt. */
+  readonly applyModelSelection?: (
+    threadId: ThreadId,
+    selection: ModelSelection,
+  ) => Effect.Effect<void>;
 
   /**
    * Interrupt an active turn.

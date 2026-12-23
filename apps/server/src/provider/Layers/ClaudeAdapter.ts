@@ -295,6 +295,7 @@ interface ClaudeSessionContext {
   readonly backgroundLock: Semaphore.Semaphore;
   unbindBackgroundWait?: () => void;
   selection: ReturnType<typeof compileClaudeSelection>;
+  pendingSelection?: ReturnType<typeof compileClaudeSelection>;
   selectionUncertain: boolean;
   inPlanMode: boolean;
   resumeSessionId: string | undefined;
@@ -2870,7 +2871,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
   const startBackgroundTurn = Effect.fn("ClaudeAdapter.startBackgroundTurn")(function* (
     context: ClaudeSessionContext,
   ) {
-    if (context.turnState || context.stopped) return;
+    // A background reply may arrive while setModel is still awaiting the CLI.
+    yield* context.sendLock.withPermit(Effect.void);
+    if (context.turnState || context.stopped || sessions.get(context.session.threadId) !== context)
+      return;
     const taskIds = Array.from(context.pendingWakeTasks, (id) => RuntimeTaskId.make(id));
     context.pendingWakeTasks.clear();
     const selection = context.selection.modelSelection;
@@ -3089,6 +3093,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     }
 
     yield* completeTurn(context, status, errorMessage, message);
+    yield* flushPendingSelection(context);
   });
 
   /**
@@ -4828,6 +4833,49 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     context.session = { ...context.session, model: next.modelSelection.model };
   });
 
+  // A live model change must not split a running turn across models. SDK
+  // control messages are serialized with sends and steers on the same query.
+  const flushPendingSelection = Effect.fn("ClaudeAdapter.flushPendingSelection")(function* (
+    context: ClaudeSessionContext,
+  ) {
+    if (!context.pendingSelection || context.stopped) return;
+    const update = Effect.gen(function* () {
+      const next = context.pendingSelection;
+      if (!next || context.stopped || sessions.get(context.session.threadId) !== context) return;
+      if (!canApplyClaudeSelectionLive(context, next)) {
+        delete context.pendingSelection;
+        return;
+      }
+      if (context.turnState && context.selection.apiModelId !== next.apiModelId) return;
+      delete context.pendingSelection;
+      yield* applySelection(context, next).pipe(
+        Effect.timeout("10 seconds"),
+        Effect.catch((error) => {
+          // Keep the last confirmed model for an automatic reply. Retry
+          // both SDK settings when the next explicit selection arrives.
+          context.selectionUncertain = true;
+          return Effect.logWarning("Claude live model update failed", {
+            threadId: context.session.threadId,
+            errorTag: error._tag,
+          });
+        }),
+      );
+    });
+    yield* context.sendLock
+      .withPermit(update)
+      .pipe(Effect.forkIn(adapterScope, { startImmediately: true }));
+  });
+
+  const applyModelSelection = Effect.fn("ClaudeAdapter.applyModelSelection")(function* (
+    threadId: ThreadId,
+    selection: ModelSelection,
+  ) {
+    const context = sessions.get(threadId);
+    if (!context || context.stopped || selection.instanceId !== boundInstanceId) return;
+    context.pendingSelection = compileClaudeSelection(selection);
+    yield* flushPendingSelection(context);
+  });
+
   const sendLocked = Effect.fn("ClaudeAdapter.sendLocked")(function* (
     context: ClaudeSessionContext,
     input: ProviderSendTurnInput,
@@ -4899,6 +4947,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           context.pendingUserInputs.size === 0 &&
           (!nativeThreadId || nativeThreadId === context.resumeSessionId);
         if (!isCurrent()) return yield* unavailable();
+        if (modelSelection) delete context.pendingSelection;
         yield* applySelection(context, selection);
         // The result can arrive while the SDK is applying the selection. Offer
         // synchronously after the final check to avoid starting an orphan turn.
@@ -4937,8 +4986,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       yield* completeTurn(context, "completed");
     }
 
-    if (modelSelection?.model)
+    if (modelSelection?.model) {
+      delete context.pendingSelection;
       yield* applySelection(context, compileClaudeSelection(modelSelection));
+    }
 
     // Apply interaction mode by switching the SDK's permission mode.
     // "plan" maps directly to the SDK's "plan" permission mode;
@@ -5157,6 +5208,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     },
     startSession,
     sendTurn,
+    applyModelSelection,
     interruptTurn,
     readThread,
     rollbackThread,

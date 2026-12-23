@@ -10,6 +10,7 @@ import { validateDraftFileAttachments } from "../lib/attachmentUpload";
 import { activeSteerTarget } from "@notcodex/shared/waitingRuns";
 import { Alert } from "react-native";
 import {
+  canUpdateLiveClaudeModel,
   needsProviderHandoff,
   type RestartProviderOption,
   providerHandoffPrompt,
@@ -103,6 +104,9 @@ export function useThreadComposerState(
   const selectedThreadDetail = useSelectedThreadDetail();
   const config = useEnvironmentServerConfig(selectedThreadShell?.environmentId ?? null);
   const capabilities = config?.environment.capabilities;
+  const setThreadModelSelection = useAtomCommand(threadEnvironment.setModelSelection, {
+    reportFailure: false,
+  });
   const switchProvider = useAtomCommand(threadEnvironment.switchProvider, "switch thread provider");
   const supportsMessageDispatch = capabilities?.messageDispatch;
   const composerDrafts = useAtomValue(composerDraftsAtom);
@@ -492,6 +496,18 @@ export function useThreadComposerState(
           !needsProviderHandoff(config.providers, source, value.instanceId))
       ) {
         save();
+        if (capabilities?.threadModelSelection && canUpdateLiveClaudeModel(selectedThread, value)) {
+          void setThreadModelSelection({
+            environmentId: selectedThreadShell.environmentId,
+            input: { threadId: selectedThreadShell.id, modelSelection: value },
+          }).then((result) => {
+            if (result._tag === "Failure")
+              Alert.alert(
+                "Could not update the running Claude session.",
+                "Your model choice is still saved in the draft.",
+              );
+          });
+        }
         return;
       }
       const entry = config.providers.find((provider) => provider.instanceId === value.instanceId);
@@ -523,6 +539,8 @@ export function useThreadComposerState(
       selectedThreadKey,
       selectedThreadShell,
       selectedThread,
+      capabilities?.threadModelSelection,
+      setThreadModelSelection,
       selectedThreadQueueCount,
       switchProvider,
     ],
