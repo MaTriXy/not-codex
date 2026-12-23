@@ -28,6 +28,8 @@ const THREAD_OUTBOX_SCHEMA_VERSION = 3;
 const WAITING_MESSAGE_SCHEMA_VERSION = 4;
 const WAITING_IMAGE_SCHEMA_VERSION = 5;
 const STEER_SCHEMA_VERSION = 6;
+// A restart must never degrade to live steering on a downgraded client.
+const RESTART_SCHEMA_VERSION = 7;
 const THREAD_OUTBOX_MAX_RETRY_DELAY_MS = 16_000;
 
 const QueuedThreadCreationSchema = Schema.Struct({
@@ -50,6 +52,7 @@ export const QueuedThreadMessageSchema = Schema.Struct({
     WAITING_MESSAGE_SCHEMA_VERSION,
     WAITING_IMAGE_SCHEMA_VERSION,
     STEER_SCHEMA_VERSION,
+    RESTART_SCHEMA_VERSION,
   ]),
   environmentId: EnvironmentId,
   threadId: ThreadId,
@@ -58,6 +61,7 @@ export const QueuedThreadMessageSchema = Schema.Struct({
   messageDispatchSource: Schema.optionalKey(Schema.Literal("mobile")),
   modelSelectionCommand: Schema.optionalKey(Schema.Literal(true)),
   steerTurnId: Schema.optionalKey(TurnId),
+  restartActive: Schema.optionalKey(Schema.Literal(true)),
   queueAfterActive: Schema.optionalKey(Schema.Literal(true)),
   text: Schema.String,
   attachments: Schema.Array(DraftComposerImageAttachmentSchema),
@@ -70,9 +74,14 @@ export const QueuedThreadMessageSchema = Schema.Struct({
   createdAt: IsoDateTime,
 }).check(
   Schema.makeFilter((message) => {
-    if (message.steerTurnId || message.schemaVersion === STEER_SCHEMA_VERSION)
+    if (
+      message.steerTurnId ||
+      message.restartActive ||
+      message.schemaVersion >= STEER_SCHEMA_VERSION
+    )
       return (
-        (message.schemaVersion === STEER_SCHEMA_VERSION &&
+        (message.schemaVersion ===
+          (message.restartActive ? RESTART_SCHEMA_VERSION : STEER_SCHEMA_VERSION) &&
           !!message.steerTurnId &&
           !message.creation &&
           !message.modelSelectionCommand &&
@@ -119,6 +128,7 @@ export interface QueuedThreadMessage {
   readonly modelSelectionCommand?: true;
   readonly queueAfterActive?: true;
   readonly steerTurnId?: TurnId;
+  readonly restartActive?: true;
   readonly text: string;
   readonly attachments: ReadonlyArray<DraftComposerImageAttachment>;
   readonly modelSelection?: ModelSelectionType;
@@ -162,13 +172,15 @@ export { modelSelectionsEqual } from "@notcodex/shared/model";
 export function encodeQueuedThreadMessage(message: QueuedThreadMessage): unknown {
   return encodeStoredQueuedThreadMessage({
     ...message,
-    schemaVersion: message.steerTurnId
-      ? STEER_SCHEMA_VERSION
-      : message.queueAfterActive
-        ? message.attachments.length > 0
-          ? WAITING_IMAGE_SCHEMA_VERSION
-          : WAITING_MESSAGE_SCHEMA_VERSION
-        : THREAD_OUTBOX_SCHEMA_VERSION,
+    schemaVersion: message.restartActive
+      ? RESTART_SCHEMA_VERSION
+      : message.steerTurnId
+        ? STEER_SCHEMA_VERSION
+        : message.queueAfterActive
+          ? message.attachments.length > 0
+            ? WAITING_IMAGE_SCHEMA_VERSION
+            : WAITING_MESSAGE_SCHEMA_VERSION
+          : THREAD_OUTBOX_SCHEMA_VERSION,
   });
 }
 
@@ -223,14 +235,17 @@ export function resolveThreadOutboxDeliveryAction(input: {
   readonly hasInlineImages?: boolean;
   readonly steerTurnId?: TurnId | undefined;
   readonly supportsSteering?: boolean | undefined;
+  readonly restartActive?: boolean | undefined;
+  readonly supportsRestart?: boolean | undefined;
   readonly supportsQueuedImages?: boolean | undefined;
 }): ThreadOutboxDeliveryAction {
   if (
-    input.steerTurnId &&
-    (input.isCreation ||
+    (input.steerTurnId || input.restartActive) &&
+    (!input.steerTurnId ||
+      input.isCreation ||
       input.queueAfterActive ||
       !input.messageDispatchSource ||
-      !input.supportsSteering)
+      !(input.restartActive ? input.supportsRestart : input.supportsSteering))
   )
     return "wait";
   if (input.queueAfterActive && (input.isCreation || !input.messageDispatchSource)) return "wait";

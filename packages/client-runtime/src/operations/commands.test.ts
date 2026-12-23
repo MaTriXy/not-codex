@@ -360,6 +360,19 @@ describe("environment commands", () => {
           createdBy: "user",
           dispatchMode: { type: "steer_active", targetTurnId },
         });
+        yield* steerThreadMessage({
+          ...input,
+          commandId: CommandId.make("restart"),
+          targetTurnId,
+          restart: true,
+        }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
+        expect(dispatched.pop()).toEqual({
+          ...input,
+          commandId: "restart",
+          type: "message.dispatch",
+          createdBy: "user",
+          dispatchMode: { type: "restart_active", targetTurnId },
+        });
         yield* queueThreadMessage(input).pipe(
           Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
         );

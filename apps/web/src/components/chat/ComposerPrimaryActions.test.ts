@@ -38,6 +38,14 @@ describe("ComposerPrimaryActions", () => {
     const options = { pendingAction: null, hasSendableContent: true, onQueue: () => undefined };
     const label = 'aria-label="Queue after current run"';
     const enabled = renderPendingActions(true, options);
+    const more = 'aria-label="More follow-up actions"';
+    expect(enabled).not.toContain(more);
+    const withRestart = { ...options, onRestart: () => undefined };
+    expect(renderPendingActions(true, withRestart)).toContain(more);
+    expect(renderPendingActions(true, { ...withRestart, hasSendableContent: false })).not.toContain(
+      more,
+    );
+    expect(renderPendingActions(false, withRestart)).not.toContain(more);
     expect(enabled).toContain(label);
     expect(enabled).toContain('aria-label="Stop generation"');
     expect(enabled).not.toContain('type="submit"');

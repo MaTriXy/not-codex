@@ -73,6 +73,7 @@ export const OrchestrationV2RunAttempt = Schema.Struct({
   nativeThreadId: Schema.optional(Schema.String),
   runId: RunId,
   attemptOrdinal: PositiveInt,
+  userMessageId: Schema.optionalKey(MessageId),
   rootNodeId: NodeId,
   providerInstanceId: ProviderInstanceId,
   providerThreadId: ProviderThreadId,

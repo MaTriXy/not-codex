@@ -210,7 +210,11 @@ export function useThreadOutboxDrain(): void {
           queuedMessage.steerTurnId
             ? await steerMessage({
                 environmentId,
-                input: { ...input, targetTurnId: queuedMessage.steerTurnId },
+                input: {
+                  ...input,
+                  targetTurnId: queuedMessage.steerTurnId,
+                  ...(queuedMessage.restartActive ? { restart: true } : {}),
+                },
               })
             : await queueMessage({ environmentId, input }),
         );
@@ -374,6 +378,8 @@ export function useThreadOutboxDrain(): void {
         supportsModelSelectionCommand: capabilities?.threadModelSelection,
         steerTurnId: nextQueuedMessage.steerTurnId,
         supportsSteering: capabilities?.codexActiveSteering,
+        restartActive: nextQueuedMessage.restartActive,
+        supportsRestart: capabilities?.restartActiveRun,
         queueAfterActive: nextQueuedMessage.queueAfterActive,
         supportsQueueAfterActive: capabilities?.queueAfterActive,
         hasInlineImages: nextQueuedMessage.attachments.length > 0,

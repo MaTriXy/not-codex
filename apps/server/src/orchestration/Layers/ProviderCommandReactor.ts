@@ -1,3 +1,4 @@
+import { restartFailureActivity } from "../../orchestration-v2/ActiveRestart.ts";
 import { restoreWorktree } from "../../orchestration-v2/LaunchWorkspace.ts";
 import type { ProviderReturn } from "../../orchestration-v2/ContextHandoff.ts";
 import { renderInlineHistory } from "../../provider/HandoffHistory.ts";
@@ -1415,6 +1416,23 @@ const make = Effect.gen(function* () {
       return;
     if (renameAfterClaim) yield* renameAfterClaim.pipe(Effect.forkScoped);
     yield* providerService.sendTurn(sendTurnRequest.request).pipe(
+      // A reused native ID would immediately reconcile against the old
+      // checkpoint and release the waiting queue into an unknown turn.
+      Effect.tap((result) =>
+        Effect.gen(function* () {
+          if (
+            !event.payload.restartAttemptOrdinal ||
+            !(yield* outbox.restart.isSuperseded(thread.id, result.turnId))
+          )
+            return;
+          return yield* new ProviderAdapterRequestError({
+            provider: thread.session?.providerName ?? selection.instanceId,
+            method: "turn/start",
+            detail:
+              "The provider reused a previous turn ID. Check the session before resuming the queue.",
+          });
+        }),
+      ),
       Effect.onExit((exit) =>
         Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)
           ? Effect.void
@@ -1450,6 +1468,67 @@ const make = Effect.gen(function* () {
       session: { ...session, status: "ready", updatedAt: createdAt },
       createdAt,
     });
+  });
+
+  const processRestart = Effect.fn("ProviderCommandReactor.processRestart")(function* (
+    event: Extract<ProviderIntentEvent, { type: "thread.message-sent" }>,
+  ) {
+    const { threadId, restart } = event.payload;
+    if (!restart) return;
+    const failure = Effect.fn("ProviderCommandReactor.restartFailure")(function* (detail: string) {
+      if (!(yield* outbox.restart.fail(event.eventId, detail)).length) return;
+      yield* orchestrationEngine.dispatch({
+        threadId,
+        type: "thread.activity.append",
+        commandId: yield* serverCommandId("restart-failure"),
+        createdAt: event.occurredAt,
+        activity: restartFailureActivity(
+          event.eventId,
+          event.payload.messageId,
+          event.occurredAt,
+          detail,
+        ),
+      });
+    });
+    const active = yield* outbox.restart.claim(event);
+    if (active === undefined) return;
+    const live = (yield* providerService.listSessions()).find((s) => s.threadId === threadId);
+    if (
+      !active ||
+      !live ||
+      live.providerInstanceId !== active.instanceId ||
+      live.status !== "running" ||
+      live.activeTurnId !== restart.turnId ||
+      (active.nativeThreadId !== null && nativeThreadIdForSession(live) !== active.nativeThreadId)
+    )
+      return yield* failure("The provider session changed before the restart.");
+    const result = yield* Effect.exit(
+      providerService
+        .interruptTurn({ threadId, turnId: restart.turnId })
+        .pipe(Effect.timeout("30 seconds")),
+    );
+    if (Exit.isFailure(result)) {
+      if (Cause.hasInterruptsOnly(result.cause)) return yield* Effect.interrupt;
+      return yield* failure(formatFailureDetail(result.cause));
+    }
+    // Interrupt acceptance is not a terminal signal. The session event
+    // transaction releases the replacement or retires the request first.
+    yield* Effect.sleep("30 seconds").pipe(
+      Effect.andThen(
+        failure(
+          "The provider did not confirm the end of the previous turn. Check the conversation before resending.",
+        ),
+      ),
+      Effect.catchCause((cause) =>
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.interrupt
+          : Effect.logWarning("Could not retire timed out restart", {
+              threadId,
+              cause: Cause.pretty(cause),
+            }),
+      ),
+      Effect.forkScoped,
+    );
   });
 
   const processSteer = Effect.fn("processSteer")(function* (
@@ -1748,7 +1827,8 @@ const make = Effect.gen(function* () {
         yield* advanceQueue(event.payload.threadId);
         return;
       case "thread.message-sent":
-        yield* processSteer(event);
+        if (event.payload.restart) yield* processRestart(event);
+        else yield* processSteer(event);
         return;
       case "thread.turn-start-requested":
         if (event.payload.queueAfterActive) {
@@ -1824,7 +1904,8 @@ const make = Effect.gen(function* () {
           (event.payload.session.status !== "running" ||
             (event.payload.session.providerName === "codex" &&
               event.payload.session.activeTurnId !== null))) ||
-        (event.type === "thread.message-sent" && event.payload.steerTargetRunId !== undefined) ||
+        (event.type === "thread.message-sent" &&
+          (event.payload.steerTargetRunId !== undefined || event.payload.restart !== undefined)) ||
         event.type === "thread.turn-start-requested" ||
         event.type === "thread.turn-interrupt-requested" ||
         event.type === "thread.approval-response-requested" ||

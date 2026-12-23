@@ -807,6 +807,55 @@ describe("CodexSessionRuntime collab integration", () => {
     );
   }
 
+  it.live("retains the active replacement when Codex repeats an earlier terminal", () =>
+    Effect.gen(function* () {
+      const current = "019fe3eb-8faf-7de3-a85b-ac64c7f9c8c3";
+      const script = {
+        rootThreadId: ROOT,
+        holdTurnOpen: true,
+        turnIds: [current],
+        expectedActiveTurnId: current,
+        notifications: [
+          {
+            method: "turn/completed",
+            params: {
+              threadId: ROOT,
+              turn: { ...wireFixture.responses.turnStart.turn, status: "interrupted" },
+            },
+          },
+        ],
+      };
+      // @effect-diagnostics-next-line preferSchemaOverJson:off
+      NodeFS.writeFileSync(scriptPath, JSON.stringify(script), "utf8");
+      const interruptsPath = `${scriptPath}.interrupts`;
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          NodeFS.rmSync(scriptPath, { force: true });
+          NodeFS.rmSync(interruptsPath, { force: true });
+        }),
+      );
+      const runtime = yield* makeCodexSessionRuntime({
+        threadId: ThreadId.make("thread-replacement"),
+        binaryPath: peerPath,
+        cwd: "/tmp",
+        runtimeMode: "full-access",
+        environment: { ...process.env, NOT_CODEX_COLLAB_SCRIPT: scriptPath },
+      });
+      const replay = yield* runtime.events.pipe(
+        Stream.filter((event) => event.method === "turn/completed"),
+        Stream.runHead,
+        Effect.forkScoped,
+      );
+      yield* runtime.start();
+      yield* runtime.sendTurn({ input: "replacement" });
+      yield* Fiber.join(replay).pipe(Effect.timeout("5 seconds"));
+      yield* runtime.interruptTurn(TurnId.make(current));
+      assert.equal((yield* runtime.getSession).activeTurnId, current);
+      assert.include(NodeFS.readFileSync(interruptsPath, "utf8"), current);
+      yield* runtime.close;
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it.live("starts a skill as the next Codex turn and keeps Stop targeted at the active turn", () =>
     Effect.gen(function* () {
       const activeTurnId = "019fe3e8-f908-7f31-8d51-283f4a47897a";

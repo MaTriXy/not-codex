@@ -162,8 +162,17 @@ export function useThreadComposerState() {
     selectedThreadShell.interactionMode === interactionMode &&
     (draftAttachments.length > 0 ? capabilities.queuedImages : draftMessage.trim()),
   );
+  const currentSession = (selectedThreadDetail ?? selectedThreadShell)?.session;
+  const restartTurnId =
+    canQueueMessage &&
+    capabilities?.restartActiveRun &&
+    currentSession?.status === "running" &&
+    !selectedThreadShell?.hasPendingApprovals &&
+    !selectedThreadShell?.hasPendingUserInput
+      ? currentSession.activeTurnId
+      : null;
   const onSendMessage = useCallback(
-    async (mode?: "queue_after_active") => {
+    async (mode?: "queue_after_active" | "restart_active") => {
       if (!selectedThreadShell) {
         return null;
       }
@@ -179,12 +188,15 @@ export function useThreadComposerState() {
 
       const queueAfterActive = mode === "queue_after_active";
       const outgoingModel = resolveDraftModel(draft.modelSelection, thread.modelSelection);
-      const steerTurnId =
-        !queueAfterActive &&
-        supportsMessageDispatch &&
-        capabilities?.codexActiveSteering &&
-        !selectedThreadShell.hasPendingApprovals &&
-        !selectedThreadShell.hasPendingUserInput
+      const restart = mode === "restart_active";
+      if (restart && !restartTurnId) return null;
+      const steerTurnId = restart
+        ? restartTurnId
+        : !queueAfterActive &&
+            supportsMessageDispatch &&
+            capabilities?.codexActiveSteering &&
+            !selectedThreadShell.hasPendingApprovals &&
+            !selectedThreadShell.hasPendingUserInput
           ? codexSteerTarget(thread, {
               hasAttachments: attachments.length > 0,
               text,
@@ -199,7 +211,7 @@ export function useThreadComposerState() {
         !!steerTurnId || (queueAfterActive && capabilities?.queuedImages === true),
       );
       if (
-        queueAfterActive &&
+        (queueAfterActive || restart) &&
         (!canQueueMessage ||
           !messageDispatchSource ||
           (draft.runtimeMode ?? thread.runtimeMode) !== selectedThreadShell.runtimeMode ||
@@ -208,6 +220,7 @@ export function useThreadComposerState() {
         return null;
       const modelSelectionCommand =
         !queueAfterActive &&
+        !restart &&
         capabilities?.threadModelSelection &&
         outgoingModel.instanceId === thread.modelSelection.instanceId &&
         !modelSelectionsEqual(outgoingModel, thread.modelSelection);
@@ -221,6 +234,7 @@ export function useThreadComposerState() {
           commandId: CommandId.make(metadata.commandId),
           ...(messageDispatchSource ? { messageDispatchSource } : {}),
           ...(steerTurnId ? { steerTurnId } : {}),
+          ...(restart ? { restartActive: true as const } : {}),
           ...(queueAfterActive ? { queueAfterActive: true as const } : {}),
           text,
           attachments,
@@ -247,6 +261,7 @@ export function useThreadComposerState() {
       capabilities?.queuedImages,
       capabilities?.codexActiveSteering,
       canQueueMessage,
+      restartTurnId,
       resolveDraftModel,
     ],
   );
@@ -411,6 +426,7 @@ export function useThreadComposerState() {
   return {
     selectedThreadFeed,
     canQueueMessage,
+    canRestartRun: !!restartTurnId,
     selectedThreadQueueCount,
     activeWorkStartedAt,
     draftMessage,

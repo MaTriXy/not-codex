@@ -89,6 +89,27 @@ describe("thread outbox", () => {
     } as const;
     expect(resolveThreadOutboxDeliveryAction(delivery)).toBe("wait");
     expect(resolveThreadOutboxDeliveryAction({ ...delivery, supportsSteering: true })).toBe("send");
+    const restart = { ...message, restartActive: true as const };
+    const savedRestart = encodeQueuedThreadMessage(restart);
+    expect(savedRestart).toMatchObject({ schemaVersion: 7 });
+    expect(decodeQueuedThreadMessage(savedRestart)).toEqual(restart);
+    expect(() => decodeQueuedThreadMessage({ ...restart, schemaVersion: 6 })).toThrow();
+    expect(() => decodeQueuedThreadMessage({ ...message, schemaVersion: 7 })).toThrow();
+    expect(() => encodeQueuedThreadMessage({ ...restart, queueAfterActive: true })).toThrow();
+    expect(
+      resolveThreadOutboxDeliveryAction({
+        ...delivery,
+        restartActive: true,
+        supportsSteering: true,
+      }),
+    ).toBe("wait");
+    expect(
+      resolveThreadOutboxDeliveryAction({
+        ...delivery,
+        restartActive: true,
+        supportsRestart: true,
+      }),
+    ).toBe("send");
   });
 
   it("keeps explicit waiting sends separate from ordinary messages across restarts", () => {

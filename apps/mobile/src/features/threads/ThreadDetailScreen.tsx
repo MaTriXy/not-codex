@@ -123,7 +123,10 @@ export interface ThreadDetailScreenProps {
   readonly onRemoveDraftImage: (imageId: string) => void;
   readonly onStopThread: () => void;
   readonly canQueueMessage: boolean;
-  readonly onSendMessage: (mode?: "queue_after_active") => Promise<MessageId | null>;
+  readonly canRestartRun: boolean;
+  readonly onSendMessage: (
+    mode?: "queue_after_active" | "restart_active",
+  ) => Promise<MessageId | null>;
   readonly onReconnectEnvironment: () => void;
   readonly onUpdateThreadModelSelection: (modelSelection: ModelSelection) => void;
   readonly onUpdateThreadRuntimeMode: (runtimeMode: RuntimeMode) => void;
@@ -563,7 +566,7 @@ export const ThreadDetailScreen = memo(function ThreadDetailScreen(props: Thread
   ]);
 
   const handleSendMessage = useCallback(
-    async (mode?: "queue_after_active") => {
+    async (mode?: "queue_after_active" | "restart_active") => {
       const targetThreadKey = selectedThreadKey;
       const messageId = await props.onSendMessage(mode);
       if (messageId === null || selectedThreadKeyRef.current !== targetThreadKey) {
@@ -808,6 +811,11 @@ export const ThreadDetailScreen = memo(function ThreadDetailScreen(props: Thread
                 onRemoveDraftImage={props.onRemoveDraftImage}
                 onStopThread={props.onStopThread}
                 onSendMessage={handleSendMessage}
+                canRestartRun={
+                  props.canRestartRun &&
+                  !props.activePendingApproval &&
+                  !props.activePendingUserInput
+                }
                 canQueueMessage={
                   props.canQueueMessage &&
                   !props.activePendingApproval &&

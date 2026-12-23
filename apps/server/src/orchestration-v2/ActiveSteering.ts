@@ -72,6 +72,8 @@ export const makeActiveSteering = Effect.fn("ActiveSteering.make")(function* (
       WHERE e.effect_id=${id} AND e.thread_id=${threadId} AND a.status='running' AND a.provider_turn_id=${turnId}
         AND NOT EXISTS (SELECT 1 FROM projection_turns ended WHERE ended.thread_id=e.thread_id
           AND ended.turn_id=a.provider_turn_id AND ended.state IN ('interrupted','completed','error'))
+        AND NOT EXISTS (SELECT 1 FROM orchestration_v2_effect_outbox restart
+          WHERE restart.thread_id=e.thread_id AND restart.effect_type='provider-turn.restart' AND restart.status IN ('pending','running'))
         AND s.provider_name='codex' AND t.archived_at IS NULL AND t.deleted_at IS NULL AND p.deleted_at IS NULL
         AND t.pending_approval_count=0 AND t.pending_user_input_count=0
         AND t.runtime_mode=json_extract(a.payload_json,'$.startedModes.runtimeMode')

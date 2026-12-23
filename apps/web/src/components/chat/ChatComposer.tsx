@@ -327,6 +327,7 @@ const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryActions(
   } | null;
   isRunning: boolean;
   onQueue?: (() => void) | undefined;
+  onRestart?: (() => void) | undefined;
   showPlanFollowUpPrompt: boolean;
   promptHasText: boolean;
   isSendBusy: boolean;
@@ -360,6 +361,7 @@ const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryActions(
         pendingAction={props.pendingAction}
         isRunning={props.isRunning}
         onQueue={props.onQueue}
+        onRestart={props.onRestart}
         showPlanFollowUpPrompt={props.showPlanFollowUpPrompt}
         promptHasText={props.promptHasText}
         isSendBusy={props.isSendBusy}
@@ -511,7 +513,8 @@ export interface ChatComposerProps {
   composerRef: React.RefObject<ChatComposerHandle | null>;
 
   // Callbacks
-  onSend: (e?: { preventDefault: () => void }, queueAfterActive?: boolean) => void;
+  onSend: (e?: { preventDefault: () => void }, mode?: "queue" | "restart") => void;
+  canRestartRun?: boolean;
   canQueueMessage?: boolean;
   canEditWaitingModel?: boolean;
   canEditWaitingAttachments?: boolean;
@@ -615,6 +618,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     composerElementContextsRef,
     onSend,
     canQueueMessage,
+    canRestartRun,
     onCancelWaiting,
     onEditWaiting,
     canEditWaitingModel,
@@ -1898,7 +1902,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   ]);
 
   const submitComposer = useCallback(
-    (event?: { preventDefault: () => void }, queueAfterActive = false) => {
+    (event?: { preventDefault: () => void }, mode?: "queue" | "restart") => {
       if (
         isSendDisabled ||
         (activeThreadId && pendingImageCompressionsRef.current.has(activeThreadId))
@@ -1910,7 +1914,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         );
         return;
       }
-      onSend(event, queueAfterActive);
+      onSend(event, mode);
       if (shouldBlurMobileComposerOnSubmit()) {
         blurMobileComposerAfterSend();
       }
@@ -3125,11 +3129,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   activeThreadProviderDisplayName={activeThreadProviderDisplayName}
                   pendingAction={pendingPrimaryAction}
                   isRunning={phase === "running"}
+                  onRestart={canRestartRun ? () => submitComposer(undefined, "restart") : undefined}
                   onQueue={
                     canQueueMessage &&
                     (supportsAttachmentUploads ||
                       composerImages.length + composerFiles.length === 0)
-                      ? () => submitComposer(undefined, true)
+                      ? () => submitComposer(undefined, "queue")
                       : undefined
                   }
                   showPlanFollowUpPrompt={pendingUserInputs.length === 0 && showPlanFollowUpPrompt}

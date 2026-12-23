@@ -1,3 +1,4 @@
+import { restartFailureActivity } from "./ActiveRestart.ts";
 import { unconfirmedSteerActivity } from "./ActiveSteering.ts";
 import {
   CommandId,
@@ -76,6 +77,36 @@ export const makeProviderRuntimeRecovery = Effect.gen(function* () {
     }
   });
 
+  // An interrupt may have been delivered before shutdown. Do not issue
+  // another interrupt or start the replacement without a confirmed end.
+  const reconcileRestarts = Effect.fn("ProviderRuntimeRecovery.reconcileRestarts")(function* (
+    through: number,
+  ) {
+    const claimed = yield* sql<{ id: EventId; threadId: ThreadId; messageId: MessageId | null }>`
+      SELECT e.effect_id AS id,e.thread_id AS "threadId",m.message_id AS "messageId"
+      FROM orchestration_v2_effect_outbox e
+      JOIN orchestration_events source ON source.sequence=e.event_sequence
+      LEFT JOIN projection_threads t ON t.thread_id=e.thread_id AND t.deleted_at IS NULL
+      LEFT JOIN projection_thread_messages m ON m.thread_id=t.thread_id AND m.role='user'
+        AND m.message_id=json_extract(source.payload_json,'$.messageId')
+      WHERE e.status='running' AND e.effect_type='provider-turn.restart' AND e.event_sequence<=${through}`;
+    const detail =
+      "The server restarted during the interrupt. Check the conversation before resending.";
+    for (const { id, threadId, messageId } of claimed) {
+      if (messageId) {
+        const createdAt = DateTime.formatIso(yield* DateTime.now);
+        yield* orchestrationEngine.dispatch({
+          type: "thread.activity.append",
+          threadId,
+          createdAt,
+          commandId: CommandId.make("interrupted-restart:" + id),
+          activity: restartFailureActivity(id, messageId, createdAt, detail),
+        });
+      }
+      yield* outbox.restart.fail(id, detail);
+    }
+  });
+
   // A restarted adapter can reuse an app thread for a different native
   // conversation. A claimed send without an acknowledgement cannot be
   // attributed to a live turn. Retire it locally without stopping or resending.
@@ -121,7 +152,10 @@ export const makeProviderRuntimeRecovery = Effect.gen(function* () {
           if (
             (yield* sql`SELECT 1 FROM orchestration_v2_projection_runs
             WHERE thread_id=${row.thread_id} AND status='queued'
-              AND json_extract(payload_json,'$.steerWhenReadyRunId')=${row.run_id} LIMIT 1`).length
+              AND json_extract(payload_json,'$.steerWhenReadyRunId')=${row.run_id}
+            UNION ALL SELECT 1 FROM orchestration_v2_effect_outbox WHERE thread_id=${row.thread_id}
+              AND effect_type='provider-turn.restart' AND status IN ('pending','running')
+              AND json_extract(payload_json,'$.runId')=${row.run_id} LIMIT 1`).length
           )
             yield* outbox.setQueueHeld(row.thread_id, true);
           yield* outbox.runs.settle(row.run_id, "interrupted", now);
@@ -159,7 +193,7 @@ export const makeProviderRuntimeRecovery = Effect.gen(function* () {
             ((event.value.type === "thread.turn-start-requested" &&
               runIdForTurn(event.value) === row.effect_id) ||
               (event.value.type === "thread.message-sent" &&
-                event.value.payload.steerTargetRunId &&
+                (event.value.payload.steerTargetRunId || event.value.payload.restart) &&
                 event.value.eventId === row.effect_id))
           ) {
             yield* processEvent(event.value);
@@ -184,6 +218,13 @@ export const makeProviderRuntimeRecovery = Effect.gen(function* () {
         reconcileSteers(through).pipe(
           Effect.catch((error) =>
             Effect.logError("Could not recover interrupted steering", { error }),
+          ),
+        ),
+      ),
+      Effect.andThen(
+        reconcileRestarts(through).pipe(
+          Effect.catch((error) =>
+            Effect.logError("Could not reconcile interrupted restarts", { error }),
           ),
         ),
       ),
