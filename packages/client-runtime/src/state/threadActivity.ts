@@ -15,3 +15,27 @@ export function isNoContentRuntimeWarning(
 export function workLogTurnId(activity: Pick<OrchestrationThreadActivity, "kind" | "turnId">) {
   return activity.kind === "provider.turn.steer.unconfirmed" ? null : activity.turnId;
 }
+
+// Show a named MCP call while its arguments stream, using the ordinary
+// update path so the eventual result replaces it by turn and tool ID.
+export function workLogActivity(
+  activity: OrchestrationThreadActivity,
+): OrchestrationThreadActivity | undefined {
+  if (activity.kind !== "tool.started") return activity;
+  const payload = activity.payload;
+  if (
+    !payload ||
+    typeof payload !== "object" ||
+    !("itemType" in payload) ||
+    payload.itemType !== "mcp_tool_call" ||
+    !("toolCallId" in payload) ||
+    typeof payload.toolCallId !== "string" ||
+    !payload.toolCallId.trim() ||
+    !("status" in payload) ||
+    payload.status !== "inProgress"
+  )
+    return undefined;
+  const summary = activity.summary.replace(/ started$/u, "");
+  if (!summary || summary === "MCP tool call") return undefined;
+  return { ...activity, kind: "tool.updated", summary };
+}

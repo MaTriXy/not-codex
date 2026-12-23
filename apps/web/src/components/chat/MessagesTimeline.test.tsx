@@ -765,6 +765,47 @@ describe("MessagesTimeline", () => {
     expect(markup).toContain("live-activity-focus");
   });
 
+  it("keeps raw MCP arguments out of the live tool label", () => {
+    const turnId = TurnId.make("turn-live");
+    const markup = renderToStaticMarkup(
+      <MessagesTimeline
+        {...buildProps()}
+        isWorking
+        activeTurnStartedAt={MESSAGE_CREATED_AT}
+        latestTurn={{
+          turnId,
+          state: "running",
+          startedAt: MESSAGE_CREATED_AT,
+          completedAt: null,
+        }}
+        runningTurnId={turnId}
+        timelineEntries={[
+          {
+            id: "entry-live",
+            kind: "work",
+            createdAt: MESSAGE_CREATED_AT,
+            entry: {
+              id: "work-live",
+              createdAt: MESSAGE_CREATED_AT,
+              turnId,
+              toolCallId: "call-live",
+              label: "get weather",
+              tone: "tool",
+              itemType: "mcp_tool_call",
+              detail: "mcp__forecast__get_weather: {}",
+              toolLifecycleStatus: "inProgress",
+            },
+          },
+        ]}
+      />,
+    );
+
+    expect(markup).toContain("Working for");
+    expect(markup).toContain("Get weather");
+    expect(markup).not.toContain("mcp__forecast__get_weather");
+    expect(markup).toContain("live-activity-focus");
+  });
+
   it("scopes a live row failure to the tool named by the row", () => {
     const turnId = TurnId.make("turn-live");
     const markup = renderToStaticMarkup(

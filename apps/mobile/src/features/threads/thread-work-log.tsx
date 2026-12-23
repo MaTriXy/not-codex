@@ -1,3 +1,4 @@
+import { LiveWorkLabel } from "./LiveWorkLabel";
 import * as Haptics from "expo-haptics";
 import { type AppSymbolName, SymbolView } from "../../components/AppSymbol";
 import { LayoutAnimation, Pressable, ScrollView, useColorScheme, View } from "react-native";
@@ -88,9 +89,10 @@ export function ThreadWorkLog(props: {
 }) {
   const colorScheme = useColorScheme();
   const pressedBackground = colorScheme === "dark" ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.035)";
-  const rows = props.activities
-    .filter((activity) => !(activity.toolLike && activity.status === "neutral"))
-    .map((activity) => ({ ...activity, detail: compactActivityDetail(activity.detail) }));
+  const rows = props.activities.map((activity) => ({
+    ...activity,
+    detail: compactActivityDetail(activity.detail),
+  }));
 
   if (rows.length === 0) {
     return null;
@@ -110,9 +112,23 @@ export function ThreadWorkLog(props: {
         {rows.map((row) => {
           const expanded = props.expandedRows[row.id] ?? false;
           const canExpand = row.fullDetail !== null;
-          const displayText = row.detail ? `${row.summary} ${row.detail}` : row.summary;
+          const detail = row.live && row.itemType === "mcp_tool_call" ? null : row.detail;
+          const displayText = detail ? `${row.summary} ${detail}` : row.summary;
           const iconIsDestructive = row.icon === "alert" || row.icon === "warning";
 
+          const label = (
+            <Text className="text-xs text-foreground" numberOfLines={1}>
+              <Text
+                className={cn(
+                  "font-notcodex-medium text-foreground",
+                  iconIsDestructive && "text-rose-600 dark:text-rose-400",
+                )}
+              >
+                {row.summary}
+              </Text>
+              {detail ? <Text className="text-foreground-muted opacity-60"> {detail}</Text> : null}
+            </Text>
+          );
           return (
             <Animated.View
               key={row.id}
@@ -153,20 +169,11 @@ export function ThreadWorkLog(props: {
                     />
                   </View>
 
-                  <Text className="min-w-0 flex-1 text-xs text-foreground" numberOfLines={1}>
-                    <Text
-                      className={cn(
-                        "font-notcodex-medium text-foreground",
-                        iconIsDestructive && "text-rose-600 dark:text-rose-400",
-                      )}
-                    >
-                      {row.summary}
-                    </Text>
-                    {row.detail ? (
-                      <Text className="text-foreground-muted opacity-60"> {row.detail}</Text>
-                    ) : null}
-                  </Text>
-
+                  {row.live ? (
+                    <LiveWorkLabel>{label}</LiveWorkLabel>
+                  ) : (
+                    <View className="min-w-0 flex-1">{label}</View>
+                  )}
                   <View className="shrink-0 flex-row items-center gap-px">
                     {props.copiedRowId === row.id ? (
                       <Text className="pr-1 font-notcodex-medium text-3xs text-emerald-600 dark:text-emerald-400">
@@ -188,7 +195,7 @@ export function ThreadWorkLog(props: {
                       ) : null}
                     </View>
                     <View className="h-4 w-4 items-center justify-center">
-                      {row.status ? (
+                      {row.status && row.status !== "neutral" ? (
                         <SymbolView
                           name={
                             row.status === "failure"

@@ -1200,14 +1200,22 @@ function summarizeToolRequest(toolName: string, input: Record<string, unknown>):
   return `${toolName}: ${serialized.slice(0, 397)}...`;
 }
 
-function titleForTool(itemType: CanonicalItemType): string {
+function mcpTitle(value: unknown): string | undefined {
+  if (typeof value !== "string" || value.length > 512) return undefined;
+  const title = value.replace(/\s+/gu, " ").trim();
+  return title && title.length <= 160 ? title : undefined;
+}
+
+function titleForTool(itemType: CanonicalItemType, toolName: string): string {
   switch (itemType) {
     case "command_execution":
       return "Command run";
     case "file_change":
       return "File change";
     case "mcp_tool_call":
-      return "MCP tool call";
+      return (
+        mcpTitle(toolName.replace(/^mcp__.+?__/iu, "").replace(/[_-]+/gu, " ")) ?? "MCP tool call"
+      );
     case "collab_agent_tool_call":
       return "Subagent task";
     case "web_search":
@@ -2398,6 +2406,48 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     yield* updateResumeCursor(context);
   });
 
+  const emitToolInput = Effect.fn("emitToolInput")(function* (
+    context: ClaudeSessionContext,
+    nextTool: ToolInFlight,
+    message: SDKMessage,
+    method: string,
+  ) {
+    const stamp = yield* makeEventStamp();
+    yield* offerRuntimeEvent({
+      type: "item.updated",
+      eventId: stamp.eventId,
+      provider: PROVIDER,
+      createdAt: stamp.createdAt,
+      threadId: context.session.threadId,
+      ...(context.turnState
+        ? {
+            turnId: asCanonicalTurnId(context.turnState.turnId),
+          }
+        : {}),
+      itemId: asRuntimeItemId(nextTool.itemId),
+      payload: {
+        itemType: nextTool.itemType,
+        status: "inProgress",
+        title: nextTool.title,
+        ...(nextTool.detail ? { detail: nextTool.detail } : {}),
+        ...(nextTool.agentId ? { agentId: nextTool.agentId } : {}),
+        ...(nextTool.parentToolUseId ? { parentToolUseId: nextTool.parentToolUseId } : {}),
+        data: {
+          toolName: nextTool.toolName,
+          input: nextTool.input,
+        },
+      },
+      providerRefs: nativeProviderRefs(context, {
+        providerItemId: nextTool.itemId,
+      }),
+      raw: {
+        source: "claude.sdk.message",
+        method,
+        payload: message,
+      },
+    });
+  });
+
   const handleStreamEvent = Effect.fn("handleStreamEvent")(function* (
     context: ClaudeSessionContext,
     message: SDKMessage,
@@ -2543,40 +2593,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         };
         context.inFlightTools.set(event.index, nextTool);
 
-        const stamp = yield* makeEventStamp();
-        yield* offerRuntimeEvent({
-          type: "item.updated",
-          eventId: stamp.eventId,
-          provider: PROVIDER,
-          createdAt: stamp.createdAt,
-          threadId: context.session.threadId,
-          ...(context.turnState
-            ? {
-                turnId: asCanonicalTurnId(context.turnState.turnId),
-              }
-            : {}),
-          itemId: asRuntimeItemId(nextTool.itemId),
-          payload: {
-            itemType: nextTool.itemType,
-            status: "inProgress",
-            title: nextTool.title,
-            ...(nextTool.detail ? { detail: nextTool.detail } : {}),
-            ...(nextTool.agentId ? { agentId: nextTool.agentId } : {}),
-            ...(nextTool.parentToolUseId ? { parentToolUseId: nextTool.parentToolUseId } : {}),
-            data: {
-              toolName: nextTool.toolName,
-              input: nextTool.input,
-            },
-          },
-          providerRefs: nativeProviderRefs(context, {
-            providerItemId: nextTool.itemId,
-          }),
-          raw: {
-            source: "claude.sdk.message",
-            method: "claude/stream_event/content_block_delta/input_json_delta",
-            payload: message,
-          },
-        });
+        yield* emitToolInput(
+          context,
+          nextTool,
+          message,
+          "claude/stream_event/content_block_delta/input_json_delta",
+        );
 
         // Emit plan update when TodoWrite input is parsed
         if (parsedInput && isTodoTool(nextTool.toolName)) {
@@ -2622,7 +2644,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       }
 
       const toolName = block.name;
-      const itemType = classifyToolItemType(toolName);
+      // A qualified MCP name may contain "agent", "create" or "shell".
+      // Presentation must not change how requests for permission are classified.
+      const itemType =
+        block.type === "mcp_tool_use" || /^mcp__/iu.test(toolName)
+          ? "mcp_tool_call"
+          : classifyToolItemType(toolName);
       const toolInput =
         typeof block.input === "object" && block.input !== null
           ? (block.input as Record<string, unknown>)
@@ -2644,7 +2671,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         itemId,
         itemType,
         toolName,
-        title: titleForTool(itemType),
+        title: titleForTool(itemType, toolName),
         detail,
         input: toolInput,
         partialInputJson: "",
@@ -2874,6 +2901,26 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
   ) {
     if (message.type !== "assistant") {
       return;
+    }
+
+    // The SDK can supply a display name after input streaming. Match by
+    // provider item ID because adjacent messages can reuse a block index.
+    const metadata = Reflect.get(message, "tool_use_meta");
+    if (Array.isArray(metadata) && context.inFlightTools.size) {
+      const titles = new Map<string, string>();
+      for (const entry of metadata) {
+        if (!entry || typeof entry !== "object") continue;
+        const id = Reflect.get(entry, "id");
+        const title = mcpTitle(Reflect.get(entry, "display_name"));
+        if (typeof id === "string" && title) titles.set(id, title);
+      }
+      for (const [index, tool] of context.inFlightTools) {
+        const title = titles.get(tool.itemId);
+        if (tool.itemType !== "mcp_tool_call" || !title || title === tool.title) continue;
+        const updated = { ...tool, title };
+        context.inFlightTools.set(index, updated);
+        yield* emitToolInput(context, updated, message, "claude/assistant");
+      }
     }
 
     // Subagent-owned assistant snapshots (parent_tool_use_id set) are the

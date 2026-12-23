@@ -291,6 +291,7 @@ describe("buildThreadFeed", () => {
     expect(group.activities).toEqual([
       {
         id: "tool-completed",
+        lifecycleStatus: "completed",
         createdAt: "2026-04-01T00:00:02.000Z",
         turnId: "turn-1",
         summary: "Run tests",
@@ -594,6 +595,87 @@ describe("buildThreadFeed", () => {
       type: "activity-group",
       activities: [{ status: "failure" }],
     });
+  });
+
+  it("only animates current tools and merges interleaved MCP updates by turn and call", () => {
+    const turnId = TurnId.make("current");
+    const latestTurn = {
+      turnId,
+      state: "running",
+      startedAt: "2026-04-01T00:00:00.000Z",
+      completedAt: null,
+    } as const;
+    const activity = (id: string, call: string, kind: string, status: string, summary: string) =>
+      makeActivity({
+        id: EventId.make(id),
+        kind,
+        summary,
+        tone: "tool",
+        turnId,
+        createdAt: `2026-04-01T00:00:0${id}.000Z`,
+        payload: { itemType: "mcp_tool_call", status, toolCallId: call },
+      });
+    const first = activity("1", "weather", "tool.started", "inProgress", "get weather started");
+    const other = activity("2", "mail", "tool.updated", "inProgress", "get mail");
+    const done = activity("3", "weather", "tool.completed", "completed", "Check weather");
+    const build = (activities: OrchestrationThreadActivity[]) =>
+      buildThreadFeed(
+        makeThread({
+          id: ThreadId.make("t"),
+          projectId: ProjectId.make("p"),
+          title: "T",
+          activities,
+        }),
+      );
+    const rows = (
+      feed: ThreadFeedEntry[],
+      working: string | null = latestTurn.startedAt,
+      turn: Parameters<typeof deriveThreadFeedPresentation>[1] = latestTurn,
+    ) =>
+      deriveThreadFeedPresentation(feed, turn, new Set([turnId]), new Set(), working).flatMap((e) =>
+        e.type === "activity-group" ? e.activities : [],
+      );
+    const feed = build([first]);
+    expect(rows(feed)).toMatchObject([{ summary: "Get weather", live: true }]);
+    expect(rows(feed, null)).toEqual([]);
+    expect(
+      rows(feed, latestTurn.startedAt, {
+        ...latestTurn,
+        state: "completed",
+        completedAt: "2026-04-01T00:00:10.000Z",
+      }),
+    ).toEqual([]);
+    expect(
+      rows(feed, latestTurn.startedAt, { ...latestTurn, turnId: TurnId.make("next") }),
+    ).toEqual([]);
+    const concurrent = build([first, other]);
+    const expanded = deriveThreadFeedPresentation(
+      concurrent,
+      latestTurn,
+      new Set(),
+      new Set(["1"]),
+      latestTurn.startedAt,
+    );
+    expect(
+      expanded.flatMap((e) => (e.type === "activity-group" ? e.activities : [])),
+    ).toMatchObject([
+      { summary: "Get weather", itemType: "mcp_tool_call" },
+      { summary: "Get mail", live: true },
+    ]);
+    const finished = build([first, other, done]);
+    expect(finished).toMatchObject([
+      { activities: [{ summary: "Get mail" }, { summary: "Check weather" }] },
+    ]);
+    expect(rows(finished)).toMatchObject([{ summary: "Get mail", live: true }]);
+    expect(rows(finished, null)).toMatchObject([{ summary: "Check weather" }]);
+    expect(rows(build([first, done]))).toMatchObject([{ summary: "Check weather", live: true }]);
+    expect(
+      rows(build([first, activity("2", "weather", "tool.completed", "failed", "Check weather")]))[0]
+        ?.live,
+    ).toBeFalsy();
+    expect(
+      rows(build([first, activity("2", "weather", "tool.completed", "stopped", "Check weather")])),
+    ).toEqual([]);
   });
 
   it("models work-log overflow as list rows", () => {

@@ -889,6 +889,31 @@ describe("workEntryIndicatesToolFailure", () => {
 });
 
 describe("deriveWorkLogEntries", () => {
+  it("shows named MCP starts until the same call gets a better title", () => {
+    const payload = { itemType: "mcp_tool_call", toolCallId: "weather", status: "inProgress" };
+    const start = makeActivity({
+      id: "start",
+      kind: "tool.started",
+      tone: "tool",
+      summary: "get weather started",
+      payload,
+    });
+    expect(deriveWorkLogEntries([start])).toMatchObject([
+      { label: "get weather", toolLifecycleStatus: "inProgress" },
+    ]);
+    const end = makeActivity({
+      id: "end",
+      kind: "tool.completed",
+      tone: "tool",
+      createdAt: "2026-03-01T01:00:00.000Z",
+      summary: "Check weather",
+      payload: { ...payload, status: "completed" },
+    });
+    expect(deriveWorkLogEntries([start, end])).toMatchObject([
+      { label: "Check weather", toolLifecycleStatus: "completed" },
+    ]);
+  });
+
   it("omits tool started entries and keeps completed entries", () => {
     const activities: OrchestrationThreadActivity[] = [
       makeActivity({
