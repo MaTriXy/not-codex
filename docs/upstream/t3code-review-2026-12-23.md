@@ -1552,8 +1552,24 @@ the repair. The server stores the requested paths for retries after restart.
 The repair changes all threads that use the project folder in one transaction.
 Separate worktrees keep their sessions. Background work, pending requests,
 queued runs and checkpoint captures can block the change. The checkpoint
-guard includes archived threads, completing `56d114d516`. Scratch projects
-and automatic prompts from `cb1ea9a213` still need integration.
+guard includes archived threads, completing `56d114d516`.
+
+### Detecting a missing workspace
+
+The provider reactor checks the working directory before opening or reusing
+a session. It still tries to restore an existing Git worktree first. If Git
+fails and the folder remains missing, the error includes both the path and
+Git's reason. This covers `076a4493da` and keeps the worktree setup retry.
+
+Clients use `threadWorkspaceRecovery` to detect support. They call
+`orchestration.getWorkspaceStatus` only after a matching session error.
+The authenticated request takes a thread ID. The server resolves its current
+path. A stale response, timeout or permission error cannot block the composer.
+
+Web, desktop and mobile keep drafts available. They block delivery until the
+folder returns or the user chooses another workspace. Users can still edit
+or cancel waiting messages. Scratch project destinations and navigation
+from `cb1ea9a213` still need integration.
 
 ## Continuing the review
 

@@ -6601,6 +6601,43 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
     30_000,
   );
 
+  it.effect("rechecks the current thread workspace after removal and restoration", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const base = yield* fs.makeTempDirectoryScoped({ prefix: "notcodex-recovery-" });
+      const workspace = path.join(base, "folder");
+      yield* buildAppUnderTest({
+        layers: {
+          projectionSnapshotQuery: {
+            getThreadShellById: (id) =>
+              Effect.succeed(
+                id === defaultThreadId
+                  ? Option.some(makeDefaultOrchestrationThreadShell({ worktreePath: workspace }))
+                  : Option.none(),
+              ),
+          },
+        },
+      });
+      const wsUrl = yield* getWsServerUrl("/ws");
+      yield* Effect.scoped(
+        withWsRpcClient(wsUrl, (client) =>
+          Effect.gen(function* () {
+            const check = (threadId = defaultThreadId) =>
+              client[ORCHESTRATION_WS_METHODS.getWorkspaceStatus]({ threadId });
+            assert.isNull(yield* check(ThreadId.make("missing-thread")));
+            assert.deepEqual(yield* check(), { path: workspace, status: "missing" });
+            yield* fs.writeFileString(workspace, "keep");
+            assert.deepEqual(yield* check(), { path: workspace, status: "not-directory" });
+            yield* fs.remove(workspace);
+            yield* fs.makeDirectory(workspace);
+            assert.deepEqual(yield* check(), { path: workspace, status: "directory" });
+          }),
+        ),
+      );
+    }).pipe(Effect.provide(NodeHttpServer.layerTest), TestClock.withLive),
+  );
+
   it.effect("reads a single page of V2 run history through the authenticated connection", () =>
     Effect.gen(function* () {
       let requested: unknown;

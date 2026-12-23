@@ -1,3 +1,5 @@
+import { missingWorkspaceMessage } from "@notcodex/shared/path";
+import { workspaceRecoveryInput, workspaceRecoveryState } from "./filesystem.ts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -87,7 +89,12 @@ describe("applyThreadDetailEvent", () => {
       commands.push(input);
     };
     expect(threadDeliveryControls(failed.thread, {}, send).retryPreparation).toBeUndefined();
-    threadDeliveryControls(failed.thread, { preparedRunRetry: true }, send).retryPreparation?.();
+    threadDeliveryControls(
+      failed.thread,
+      { preparedRunRetry: true },
+      send,
+      true,
+    ).retryPreparation?.();
     expect(commands).toEqual([{ type: "prepared-run.retry", threadId: baseThread.id, runId }]);
     const neighbor = {
       runId: RunId.make("later"),
@@ -1366,6 +1373,7 @@ it("exposes queue controls only on capable servers and never releases into a run
   expect(waitingQueueControls(held, true, send)).toBeUndefined();
   const idle = { ...held, session: null };
   expect(waitingQueueControls(idle, false, send)).toBeUndefined();
+  expect(threadDeliveryControls(idle, eligible, send, true).waitingControls).toBeUndefined();
   const controls = waitingQueueControls(idle, true, send);
   if (controls?.kind !== "resume") throw new Error("Expected resume");
   controls.start(runId);
@@ -1424,5 +1432,53 @@ describe("workspaceMoveInput", () => {
       worktreePath: null,
     });
     expect(workspaceMoveInput(source, project, "  /new ")?.worktreePath).toBe("/new");
+  });
+});
+
+describe("workspace recovery", () => {
+  const thread = {
+    id: ThreadId.make("thread"),
+    worktreePath: null,
+    session: { lastError: missingWorkspaceMessage("/original"), updatedAt: "now" },
+  };
+  it("only checks the current failed folder on a supporting server", () => {
+    expect(workspaceRecoveryInput(thread, "/original", false)).toBeNull();
+    expect(workspaceRecoveryInput(thread, "/other", true)).toBeNull();
+    expect(
+      workspaceRecoveryInput(
+        { ...thread, session: { ...thread.session, lastError: "permission denied" } },
+        "/original",
+        true,
+      ),
+    ).toBeNull();
+    expect(
+      workspaceRecoveryInput({ ...thread, worktreePath: "/original" }, "/other", true),
+    ).toEqual({
+      threadId: thread.id,
+      path: "/original",
+      failedAt: "now",
+    });
+  });
+  it("clears the block after restoration and ignores inconclusive or stale results", () => {
+    const input = workspaceRecoveryInput(thread, "/original", true);
+    const query = {
+      data: { path: "/original", status: "missing" as const },
+      error: null,
+      isPending: false,
+    };
+    expect(workspaceRecoveryState(input, { ...query, data: null, isPending: true })).toBe(
+      "checking",
+    );
+    expect(workspaceRecoveryState(input, query)).toBe("missing");
+    expect(
+      workspaceRecoveryState(input, { ...query, data: { ...query.data, status: "directory" } }),
+    ).toBe("directory");
+    expect(
+      workspaceRecoveryState(input, { ...query, data: { ...query.data, status: "unknown" } }),
+    ).toBeNull();
+    expect(
+      workspaceRecoveryState(input, { ...query, data: { ...query.data, path: "/different" } }),
+    ).toBeNull();
+    expect(workspaceRecoveryState(input, { ...query, error: "offline" })).toBeNull();
   });
 });

@@ -6102,7 +6102,7 @@
     {
       "sha": "cb1ea9a21331e4430b6dd69df8198d771c02a092",
       "disposition": "defer",
-      "notes": "Ported moves between projects and directories and explicit missing project folder repair to web, desktop and mobile. Preserve conversation history and start new provider sessions. Scratch projects and automatic recovery prompts remain open."
+      "notes": "Ported moves, project repair and automatic recovery after a provider finds a missing folder. Clients recheck only the current thread directory, protect drafts and hold queue delivery. Scratch project destinations and associated navigation remain open."
     },
     {
       "sha": "56d114d5168988d60dfde0919388aedbb206ac02",
@@ -6143,6 +6143,11 @@
       "sha": "aa0864ea861fbf24c6375e6de9ca54d5053a48db",
       "disposition": "port",
       "notes": "Log normal remote stream cancellation with code zero at debug level. Retain warnings for other codes and fatal output."
+    },
+    {
+      "sha": "076a4493da8f0868d9789e021203ba8de58bfd5d",
+      "disposition": "port",
+      "notes": "Offer the same folder recovery after Git cannot recreate an existing worktree. Preserve the Git error, setup retry and queued messages. A failed check never proves the folder is missing."
     }
   ]
 }

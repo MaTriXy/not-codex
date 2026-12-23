@@ -1,3 +1,5 @@
+import * as FileSystem from "effect/FileSystem";
+import { workspaceDirectoryStatus } from "./orchestration-v2/WorkspaceActivity.ts";
 import { shellStreamForSubscriber, shellWireMarkers } from "./orchestration-v2/ShellStream.ts";
 import { clientCommandOptions } from "./orchestration/ClientOrigin.ts";
 import * as Cause from "effect/Cause";
@@ -369,6 +371,7 @@ const RPC_REQUIRED_SCOPE = new Map<string, AuthEnvironmentScope>([
   [INTEGRATION_WS_METHODS.resumeRun, AuthOrchestrationOperateScope],
   [INTEGRATION_WS_METHODS.retryRun, AuthOrchestrationOperateScope],
   [ORCHESTRATION_WS_METHODS.dispatchCommand, AuthOrchestrationOperateScope],
+  [ORCHESTRATION_WS_METHODS.getWorkspaceStatus, AuthOrchestrationReadScope],
   [ORCHESTRATION_WS_METHODS.getRunHistory, AuthOrchestrationReadScope],
   [ORCHESTRATION_WS_METHODS.getWorkflowScript, AuthOrchestrationReadScope],
   [ORCHESTRATION_WS_METHODS.getTurnDiff, AuthOrchestrationReadScope],
@@ -540,6 +543,7 @@ const makeWsRpcLayer = (
       const serverSettings = yield* ServerSettings.ServerSettingsService;
       const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
       const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
+      const fileSystem = yield* FileSystem.FileSystem;
       const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
       const launchWorkspace = yield* makeLaunchWorkspace;
       const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
@@ -1407,6 +1411,26 @@ const makeWsRpcLayer = (
               ),
             ),
             { "rpc.aggregate": "orchestration" },
+          ),
+        // Resolve the current path on the server. A stale failure or a client
+        // request cannot make this endpoint probe an arbitrary file.
+        [ORCHESTRATION_WS_METHODS.getWorkspaceStatus]: ({ threadId }) =>
+          observeRpcEffect(
+            ORCHESTRATION_WS_METHODS.getWorkspaceStatus,
+            Effect.gen(function* () {
+              const thread = yield* projectionSnapshotQuery.getThreadShellById(threadId);
+              if (Option.isNone(thread)) return null;
+              let path = thread.value.worktreePath;
+              if (path === null) {
+                const project = yield* projectionSnapshotQuery.getProjectShellById(
+                  thread.value.projectId,
+                );
+                if (Option.isNone(project)) return null;
+                path = project.value.workspaceRoot;
+              }
+              return { path, status: yield* workspaceDirectoryStatus(fileSystem, path) };
+            }).pipe(Effect.orElseSucceed(() => null)),
+            { "rpc.aggregate": "workspace" },
           ),
         [ORCHESTRATION_WS_METHODS.getRunHistory]: (input) =>
           observeRpcEffect(

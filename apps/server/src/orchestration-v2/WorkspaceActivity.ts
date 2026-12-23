@@ -68,14 +68,19 @@ export const resolveWorkspaceDirectory = (fs: FileSystem.FileSystem, selected: s
     Effect.map(Option.getOrUndefined),
   );
 
+export const workspaceDirectoryStatus = (fs: FileSystem.FileSystem, root: string) =>
+  fs.stat(root).pipe(
+    Effect.match({
+      onSuccess: (info) =>
+        info.type === "Directory" ? ("directory" as const) : ("not-directory" as const),
+      onFailure: (error) =>
+        error.reason._tag === "NotFound" ? ("missing" as const) : ("unknown" as const),
+    }),
+    Effect.timeoutOption("3 seconds"),
+    Effect.map(Option.getOrElse(() => "unknown" as const)),
+  );
+
 // A timeout, an unreadable directory or a file in place of a directory
 // does not prove that a shared workspace disappeared.
 export const workspaceIsMissing = (fs: FileSystem.FileSystem, root: string) =>
-  fs.stat(root).pipe(
-    Effect.match({
-      onSuccess: () => false,
-      onFailure: (error) => error.reason._tag === "NotFound",
-    }),
-    Effect.timeoutOption("3 seconds"),
-    Effect.map((result) => Option.isSome(result) && result.value),
-  );
+  workspaceDirectoryStatus(fs, root).pipe(Effect.map((status) => status === "missing"));
