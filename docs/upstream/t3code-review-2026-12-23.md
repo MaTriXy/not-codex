@@ -978,9 +978,22 @@ preserve GitHub's explicit decisions. A visible approval cannot clear a
 required review. The single-repository path reuses the existing avatar
 lookup. Older Enterprise servers can fall back to the summary.
 
+## Continuous review through `ebb9b9fda0`
+
+The next 14 commits include four earlier ports. Two cover file attachments and
+automatic titles. The Claude adapter already avoids extra context calls
+and the project picker already clips long names. The PR comment change
+refreshes the mounted activity query after the edit succeeds, using the
+original environment, project, repository and number.
+
+The Expo 57 upgrade and native header patches require a coordinated mobile
+build. Keep the custom glass chrome and Not Codex title during that port.
+The ledger also tracks outstanding settings, theme and stash work. Leave
+the integration checkpoint in place while those changes remain open.
+
 ## Continuing the review
 
-Resume the [bounded audit](./t3code-sync.md#local-audit) at `4669eab8e0`. The
+Resume the [bounded audit](./t3code-sync.md#local-audit) at `660cddd3bc`. The
 orchestration replacement in `de34391427` touches 1,907 files and changes provider
 ownership. Test migration and reconnects using isolated copies of older databases.
 Review hosted services, analytics and product identity separately.

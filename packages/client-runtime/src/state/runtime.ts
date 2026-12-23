@@ -588,15 +588,27 @@ export function createEnvironmentSubscriptionAtomFamily<R, ER, Input, A, E>(
     family(environmentRpcKey(target));
 }
 
+interface EnvironmentCommandHooks<Input> {
+  readonly onSuccess?: (
+    target: { readonly environmentId: EnvironmentIdType; readonly input: Input },
+    registry: AtomRegistry.AtomRegistry,
+  ) => Effect.Effect<void>;
+}
+
 export function createEnvironmentCommand<R, ER, Input, A, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, ER>,
-  options: EnvironmentAtomOptions<Input, A, E, EnvironmentSupervisor | R>,
+  options: EnvironmentAtomOptions<Input, A, E, EnvironmentSupervisor | R> &
+    EnvironmentCommandHooks<Input>,
 ) {
   return createRuntimeCommand(runtime, {
     label: options.label,
     ...(options.scheduler === undefined ? {} : { scheduler: options.scheduler }),
     ...(options.concurrency === undefined ? {} : { concurrency: options.concurrency }),
-    execute: (target) => runInEnvironment(target.environmentId, options.execute(target.input)),
+    execute: (target, registry) => {
+      const command = runInEnvironment(target.environmentId, options.execute(target.input));
+      const onSuccess = options.onSuccess;
+      return onSuccess ? command.pipe(Effect.tap(() => onSuccess(target, registry))) : command;
+    },
   });
 }
 
@@ -678,7 +690,7 @@ export function createEnvironmentRpcSubscriptionAtomFamily<
 
 export function createEnvironmentRpcCommand<R, ER, TTag extends EnvironmentUnaryRpcTag>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, ER>,
-  options: {
+  options: EnvironmentCommandHooks<EnvironmentRpcInput<TTag>> & {
     readonly label: string;
     readonly tag: TTag;
     readonly scheduler?: AtomCommandScheduler;
@@ -690,6 +702,7 @@ export function createEnvironmentRpcCommand<R, ER, TTag extends EnvironmentUnary
 ) {
   return createEnvironmentCommand(runtime, {
     label: options.label,
+    ...(options.onSuccess ? { onSuccess: options.onSuccess } : {}),
     ...(options.scheduler === undefined ? {} : { scheduler: options.scheduler }),
     ...(options.concurrency === undefined ? {} : { concurrency: options.concurrency }),
     execute: (input: EnvironmentRpcInput<TTag>) => request(options.tag, input),

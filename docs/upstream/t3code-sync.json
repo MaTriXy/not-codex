@@ -12,7 +12,7 @@
     "sha": "e0806d726e7d0143f59094036b5ced62ea2ec069"
   },
   "lastAudited": {
-    "sha": "702a6ade3c69bf1c9ce06ad0451dbd8e0ecc7be9"
+    "sha": "ebb9b9fda03d33a81cad3ce7f4d1106adba3044b"
   },
   "lastIntegrated": {
     "sha": "1a6599437b6ad77330923819613cc28be3b33945"
@@ -4882,7 +4882,7 @@
     {
       "sha": "de343914273eceb852a1d1d739cd1d38df7796ee",
       "disposition": "defer",
-      "notes": "Integrated the transactional event sink, typed receipts, per-thread provider execution, turn-start effect recovery and provider transition policy on the existing protocol. New turns also use run and attempt projections, paged history and runtime recovery. Web and mobile clients can negotiate immediate user message.dispatch with compatible servers. Mobile persists the selected command for offline retries. Run history resolves existing Git checkpoints by provider turn. Named run interruption verifies active attempts, routes legacy Stop and preserves background controls. Recovery matches the live instance, native conversation and turn to the attempt. Queued-run cancellation checks the pending send and restores the preceding pending turn during replay. Explicit queue_after_active sends wait for completion and release in order with the same run identity. Web and mobile can queue and cancel waiting messages. Mobile persists the requested delivery mode across retries. Thread snapshots and event replay preserve explicit queue order. Reordering swaps delivery positions while retaining run identities. Web and mobile can explicitly switch an idle thread to another provider. The next eligible run claims a bounded inline handoff with its send, and stale provider events cannot take ownership. Web and mobile persist model changes within a selected instance through thread.model-selection.set. Older metadata writes cannot retarget a pending handoff. Provider sends await the Git baseline. Run history retains root and submodule checkpoint scopes. Codex switches now inject native history before turn start with an inline fallback for unknown methods. Mobile waiting messages also carry inline images when the server advertises support. Provider returns resume eligible native conversations and send only missed completed exchanges. Continue with independent project folders, additional V2 commands and client event streams."
+      "notes": "Integrated the transactional event sink, typed receipts, per-thread provider execution, turn-start effect recovery and provider transition policy on the existing protocol. New turns also use run and attempt projections, paged history and runtime recovery. Web and mobile clients can negotiate immediate user message.dispatch with compatible servers. Mobile persists the selected command for offline retries. Run history resolves existing Git checkpoints by provider turn. Named run interruption verifies active attempts, routes legacy Stop and preserves background controls. Recovery matches the live instance, native conversation and turn to the attempt. Queued-run cancellation checks the pending send and restores the preceding pending turn during replay. Explicit queue_after_active sends wait for completion and release in order with the same run identity. Web and mobile can queue and cancel waiting messages. Mobile persists the requested delivery mode across retries. Thread snapshots and event replay preserve explicit queue order. Reordering swaps delivery positions while retaining run identities. Web and mobile can explicitly switch an idle thread to another provider. The next eligible run claims a bounded inline handoff with its send, and stale provider events cannot take ownership. Web and mobile persist model changes within a selected instance through thread.model-selection.set. Older metadata writes cannot retarget a pending handoff. Provider sends await the Git baseline. Run history retains root and submodule checkpoint scopes. Codex switches now inject native history before turn start with an inline fallback for unknown methods. Mobile waiting messages also carry inline images when the server advertises support. Provider returns resume eligible native conversations and send only missed completed exchanges. Continue with independent project folders, additional V2 commands and client event streams. PRs #296 to #298 integrate durable project-root, new worktree and named existing-worktree launches. Detached checkouts still use the original bootstrap."
     },
     {
       "sha": "fc480ea66a7c189bb83556c327eca0a161fca7b4",
@@ -5458,6 +5458,56 @@
       "sha": "5941d0e241691953ec943a159e9c7a031cb3063f",
       "disposition": "port",
       "notes": "Combine visible latest and opinionated reviews for GitHub search and single-repository PR rows. Preserve GitHub verdicts and review requirements. Reuse the avatar batch and retain a fallback for older Enterprise schemas."
+    },
+    {
+      "sha": "4669eab8e0e01d07141a2cb49ca21a9e15ae1429",
+      "disposition": "defer",
+      "notes": "Test stable iOS brand and connection toolbar identities together with the native-stack and screens patches. Preserve the Not Codex glass chrome extensions."
+    },
+    {
+      "sha": "3e6ab36f6ed303f95f210971f56cc8642214c6fc",
+      "disposition": "defer",
+      "notes": "Expo 57 moves native dependencies, Metro and patched screens together. The local Expo 56 app has custom native modules and pinned patches. Verify both device builds with the upgrade."
+    },
+    {
+      "sha": "38dcd7a404d24c2fa514cc82c1a5c4fd6a9d4a7a",
+      "disposition": "defer",
+      "notes": "The toolbar item changes patch react-native-screens 4.26.2. Bring them with the Expo 57 upgrade and reconcile Not Codex changes to 4.25.2."
+    },
+    {
+      "sha": "6a9d9f98826e1dac266c0d2aa324e71fe77fa3e7",
+      "disposition": "reject",
+      "notes": "An upstream contributor vouch is specific to their repository and does not confer trust here."
+    },
+    {
+      "sha": "d22709f759ced90b0ae7b7cb73d7ad22c2ce962b",
+      "disposition": "defer",
+      "notes": "Bring the mixed attachments shortcut prop with the stash menu in 200fa826b0. The local file composer has no ComposerStashMenu test."
+    },
+    {
+      "sha": "be218ac768d809087bfcea4d8f15c431f0d70e16",
+      "disposition": "defer",
+      "notes": "Port row editing, hover menus and source badges together. Retain the local shortcut recorder, conditional bindings and conflict handling."
+    },
+    {
+      "sha": "c1c2d5401de5a352cf6722959de076c3da63d233",
+      "disposition": "defer",
+      "notes": "Environment-published themes need the CLI, server watch, RPC subscription and client settings together. Keep Not Codex theme defaults and local customizations."
+    },
+    {
+      "sha": "5e63aea2df03e8ccc5c8a56cee4c067ecbd3d703",
+      "disposition": "defer",
+      "notes": "Reconcile the provider list and editor with the local instance controls. Cover redacted email and failed probes in both views."
+    },
+    {
+      "sha": "053affbed2659f90cd1b1efaaa7a75865c4131c7",
+      "disposition": "defer",
+      "notes": "Test compact titles, workspace status and back-button transitions on iOS with the related screens and native-stack changes. Retain the local brand title."
+    },
+    {
+      "sha": "ebb9b9fda03d33a81cad3ce7f4d1106adba3044b",
+      "disposition": "port",
+      "notes": "Refresh the edited pull request activity atom after a successful update through the shared environment command runtime. Cover the mounted activity query with the original environment and PR identity."
     }
   ]
 }
