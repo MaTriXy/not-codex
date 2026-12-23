@@ -59,11 +59,13 @@ function localMinute(formatter: Intl.DateTimeFormat, value: DateTime.Utc): Local
 function nextCalendarRun(
   schedule: Extract<AutomationSchedule, { type: "calendar" }>,
   after: DateTime.Utc,
+  lastScheduledFor?: DateTime.Utc,
 ) {
   const formatter = calendarFormatter(schedule.timeZone);
-  const afterLocal = localMinute(formatter, after);
-  const afterIsScheduledSlot =
-    afterLocal.localTime === schedule.localTime && schedule.weekdays.includes(afterLocal.weekday);
+  // A late tick can run a few minutes after the first occurrence of a
+  // repeated wall-clock time. Use the actual slot as well as the poll time.
+  const afterSlot = localMinute(formatter, after).slot;
+  const previousSlot = lastScheduledFor ? localMinute(formatter, lastScheduledFor).slot : undefined;
   const firstMinute = Math.floor(DateTime.toEpochMillis(after) / MINUTE_MS) * MINUTE_MS + MINUTE_MS;
 
   for (let offset = 0; offset < MAX_CALENDAR_SEARCH_MINUTES; offset += 1) {
@@ -74,7 +76,7 @@ function nextCalendarRun(
     }
     // A fall-back DST transition can expose the same wall-clock slot twice.
     // Once that slot has run, advance to the next distinct local calendar slot.
-    if (afterIsScheduledSlot && local.slot === afterLocal.slot) {
+    if (local.slot === afterSlot || local.slot === previousSlot) {
       continue;
     }
     return DateTime.formatIso(candidate);
@@ -94,6 +96,7 @@ function nextCalendarRun(
 export function nextAutomationRunAt(
   schedule: AutomationSchedule,
   after: DateTime.Utc,
+  lastScheduledFor?: DateTime.Utc,
 ): string | null {
   const afterMs = DateTime.toEpochMillis(after);
   if (!Number.isFinite(afterMs)) {
@@ -114,6 +117,6 @@ export function nextAutomationRunAt(
       return DateTime.formatIso(DateTime.makeUnsafe(anchorMs + steps * intervalMs));
     }
     case "calendar":
-      return nextCalendarRun(schedule, after);
+      return nextCalendarRun(schedule, after, lastScheduledFor);
   }
 }

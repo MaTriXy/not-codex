@@ -159,6 +159,10 @@
       "types": "./src/state/subagentRuntime.ts",
       "default": "./src/state/subagentRuntime.ts"
     },
+    "./state/turn-folds": {
+      "types": "./src/state/turnFolds.ts",
+      "default": "./src/state/turnFolds.ts"
+    },
     "./state/thread-activity": {
       "types": "./src/state/threadActivity.ts",
       "default": "./src/state/threadActivity.ts"
