@@ -12,7 +12,7 @@
     "sha": "e0806d726e7d0143f59094036b5ced62ea2ec069"
   },
   "lastAudited": {
-    "sha": "ebb9b9fda03d33a81cad3ce7f4d1106adba3044b"
+    "sha": "7980dfddb193864e07a5bcc013b0ccb93fb4300c"
   },
   "lastIntegrated": {
     "sha": "1a6599437b6ad77330923819613cc28be3b33945"
@@ -5513,6 +5513,56 @@
       "sha": "ebb9b9fda03d33a81cad3ce7f4d1106adba3044b",
       "disposition": "port",
       "notes": "Refresh the edited pull request activity atom after a successful update through the shared environment command runtime. Cover the mounted activity query with the original environment and PR identity."
+    },
+    {
+      "sha": "660cddd3bc9801e089afcabba11c62f41aeac5c3",
+      "disposition": "defer",
+      "notes": "The spacing fixes depend on the stash and task tabs above the composer. Port the shared geometry with those controls and keep the existing inset and scroll anchor calculations."
+    },
+    {
+      "sha": "72c44a847c0a76f33b0d21f47548125b7032ec35",
+      "disposition": "port",
+      "notes": "Ignore identical per-tab desktop overlay values and redundant clears. The local detachable inspector uses native web contents. Preserve every screencast recording frame."
+    },
+    {
+      "sha": "c0e09f323ac9f6bf4b9119cbad841db3379588d6",
+      "disposition": "defer",
+      "notes": "Port the shared Markdown image classifier and nested file base directory together. Test fragment preservation, Windows drive paths and the local sanitizer before allowing workspace images."
+    },
+    {
+      "sha": "3d32797f6f4614205debf8a61f09e950f5f9a81c",
+      "disposition": "replaced",
+      "notes": "The banner rewrite was reverted in 8dcb96314c. The net web diff is empty."
+    },
+    {
+      "sha": "1f8ed54add4133ac39effceded8fc1fff12d8e03",
+      "disposition": "defer",
+      "notes": "Reuse the Metro cache with an explicit dev client reset. Keep Not Codex schemes, showcase port and runtime fingerprints. Profile connection projections and native menu, icon and Uniwind changes with the mobile upgrade."
+    },
+    {
+      "sha": "8dcb96314c976899e4df6951fb9af03131c2a46f",
+      "disposition": "already-present",
+      "notes": "The original composer remains in place. The paired banner rewrite and revert have no net change under apps/web."
+    },
+    {
+      "sha": "2daff8c25adf701fddd062ae93b94cc57d420ec2",
+      "disposition": "reject",
+      "notes": "The blanket helper deletion would break the terminal drawer and settings preview, which still use appearanceFontStack. Retain local coverage."
+    },
+    {
+      "sha": "f15680bd3c08a154bacb9b4d163cc8608a310970",
+      "disposition": "defer",
+      "notes": "Coordinate the work-log presentation helpers with the mobile feed, floating controls and Legend List patch. Verify active turn, scroll and approval transitions on device."
+    },
+    {
+      "sha": "ac4aae101d060b5355a5de58e23c7387886d9021",
+      "disposition": "defer",
+      "notes": "Video playback needs range requests, media validation, attachment editing and expanded previews. Keep current image and file upload behavior until the complete flow is tested."
+    },
+    {
+      "sha": "7980dfddb193864e07a5bcc013b0ccb93fb4300c",
+      "disposition": "port",
+      "notes": "Deduplicate matching sidebar wake times in local time while retaining timestamp preferences. The current mobile client has no equivalent preset menu."
     }
   ]
 }

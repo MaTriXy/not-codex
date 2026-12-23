@@ -101,7 +101,12 @@ export function resolveSnoozePresets(
     snoozedUntil: nextWeek.toISOString(),
   });
 
-  return presets;
+  // Prefer the first label for a shared instant. On Sundays both
+  // "Tomorrow" and "Next week" mean Monday morning.
+  return presets.filter(
+    (preset, index) =>
+      presets.findIndex((other) => other.snoozedUntil === preset.snoozedUntil) === index,
+  );
 }
 
 /**

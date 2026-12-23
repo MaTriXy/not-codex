@@ -281,6 +281,38 @@ describe("previewStateStore (single-tab)", () => {
     expect(state.snapshot?.tabId).toBe(snapshot.tabId);
   });
 
+  it("ignores repeated desktop updates and clears without hiding real changes", () => {
+    const snapshot = makeSnapshot();
+    applyPreviewServerSnapshot(ref, snapshot);
+    const overlay = {
+      canGoBack: false,
+      canGoForward: false,
+      loading: false,
+      zoomFactor: 1,
+      controller: "none" as const,
+    };
+    applyPreviewDesktopState(ref, snapshot.tabId, overlay);
+    const before = readThreadPreviewState(ref);
+    applyPreviewDesktopState(ref, snapshot.tabId, { ...overlay });
+    expect(readThreadPreviewState(ref)).toBe(before);
+    for (const patch of [
+      { canGoBack: true },
+      { canGoForward: true },
+      { loading: true },
+      { zoomFactor: 1.2 },
+      { controller: "agent" as const },
+    ]) {
+      applyPreviewDesktopState(ref, snapshot.tabId, { ...overlay, ...patch });
+      expect(readThreadPreviewState(ref).desktopOverlay).toEqual({ ...overlay, ...patch });
+      applyPreviewDesktopState(ref, snapshot.tabId, overlay);
+    }
+    applyPreviewDesktopState(ref, snapshot.tabId, null);
+    const cleared = readThreadPreviewState(ref);
+    expect(cleared.desktopOverlay).toBeNull();
+    applyPreviewDesktopState(ref, snapshot.tabId, null);
+    expect(readThreadPreviewState(ref)).toBe(cleared);
+  });
+
   it("desktopOverlay updates independently of snapshot", () => {
     const snapshot = makeSnapshot();
     applyPreviewServerEvent(ref, {
