@@ -2,6 +2,7 @@
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeSqlite from "node:sqlite";
 
 import {
   ApprovalRequestId,
@@ -564,31 +565,46 @@ describe("ProviderCommandReactor", () => {
     runtime = null;
   }
 
-  it("recovers only unsent turns across two real SQLite restarts", async () => {
-    const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-restart-"));
-    const first = await createHarness({
-      baseDir,
-      fileBacked: true,
-      turnBeforeStart: true,
-      serverActivation: Effect.never,
-    });
-    await closeHarness();
-    expect(first.sendTurn).not.toHaveBeenCalled();
-    const second = await createHarness({ baseDir, fileBacked: true });
-    await waitFor(() => second.sendTurn.mock.calls.length === 1);
-    await second.drain();
-    expect(second.sendTurn.mock.calls[0]?.[0]).toMatchObject({ input: "recover me" });
-    expect((await second.history()).attempts).toHaveLength(1);
-    await closeHarness();
-    const third = await createHarness({ baseDir, fileBacked: true, secondThread: true });
-    await third.runEffect(third.engine.dispatch(turnFor("thread-2")));
-    await waitFor(() => third.sendTurn.mock.calls.length > 0);
-    await third.drain();
-    expect((await third.history()).attempts).toHaveLength(1);
-    expect(third.sendTurn.mock.calls.map(([input]) => input)).toEqual([
-      expect.objectContaining({ threadId: "thread-2" }),
-    ]);
-  });
+  function removeQueuedWorkspaceForLegacyFixture(stateDir: string) {
+    const db = new NodeSqlite.DatabaseSync(NodePath.join(stateDir, "state.sqlite"));
+    try {
+      db.exec(
+        "UPDATE orchestration_v2_effect_outbox SET payload_json=json_remove(payload_json,'$.workspace')",
+      );
+    } finally {
+      db.close();
+    }
+  }
+
+  it.each([false, true])(
+    "recovers only unsent turns across two SQLite restarts with legacy queue %s",
+    async (legacy) => {
+      const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-restart-"));
+      const first = await createHarness({
+        baseDir,
+        fileBacked: true,
+        turnBeforeStart: true,
+        serverActivation: Effect.never,
+      });
+      await closeHarness();
+      if (legacy) removeQueuedWorkspaceForLegacyFixture(first.stateDir);
+      expect(first.sendTurn).not.toHaveBeenCalled();
+      const second = await createHarness({ baseDir, fileBacked: true });
+      await waitFor(() => second.sendTurn.mock.calls.length === 1);
+      await second.drain();
+      expect(second.sendTurn.mock.calls[0]?.[0]).toMatchObject({ input: "recover me" });
+      expect((await second.history()).attempts).toHaveLength(1);
+      await closeHarness();
+      const third = await createHarness({ baseDir, fileBacked: true, secondThread: true });
+      await third.runEffect(third.engine.dispatch(turnFor("thread-2")));
+      await waitFor(() => third.sendTurn.mock.calls.length > 0);
+      await third.drain();
+      expect((await third.history()).attempts).toHaveLength(1);
+      expect(third.sendTurn.mock.calls.map(([input]) => input)).toEqual([
+        expect.objectContaining({ threadId: "thread-2" }),
+      ]);
+    },
+  );
 
   it("does not resend an in-flight prompt with an unknown outcome after restart", async () => {
     const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-running-"));
@@ -1911,6 +1927,100 @@ describe("ProviderCommandReactor", () => {
       message: "Add a safer reconnect backoff.",
     });
     expect(harness.refreshStatus.mock.calls[0]?.[0]).toBe("/tmp/provider-project-worktree");
+  });
+
+  it.each([false, true])(
+    "does not recover a queued worktree prompt into the project checkout with legacy queue %s",
+    async (legacy) => {
+      const baseDir = NodeFS.mkdtempSync(
+        NodePath.join(NodeOS.tmpdir(), "notcodex-worktree-restart-"),
+      );
+      const first = await createHarness({
+        baseDir,
+        fileBacked: true,
+        serverActivation: Effect.never,
+      });
+      const turn = turnFor("thread-1");
+      await first.runEffect(
+        first.engine.dispatch({
+          type: "thread.meta.update",
+          threadId: turn.threadId,
+          commandId: CommandId.make("attach-worktree"),
+          worktreePath: NodePath.join(baseDir, "worktree"),
+          branch: "feature/task",
+        }),
+      );
+      await first.runEffect(first.engine.dispatch(turn));
+      await first.runEffect(
+        first.engine.dispatch({
+          type: "thread.meta.update",
+          threadId: turn.threadId,
+          commandId: CommandId.make("detach-worktree"),
+          worktreePath: null,
+          branch: null,
+        }),
+      );
+      await closeHarness();
+      if (legacy) removeQueuedWorkspaceForLegacyFixture(first.stateDir);
+      const next = await createHarness({ baseDir, fileBacked: true });
+      await waitFor(async () => (await next.history()).runs[0]?.status === "interrupted", 2000);
+      expect(next.startSession).not.toHaveBeenCalled();
+      expect(next.sendTurn).not.toHaveBeenCalled();
+      expect((await next.readModel()).threads[0]?.session?.lastError).toContain(
+        "workspace changed",
+      );
+    },
+  );
+
+  it("does not send after worktree setup fails", async () => {
+    const harness = await createHarness();
+    const turn = turnFor("thread-1");
+    await harness.runEffect(
+      harness.engine.dispatch({
+        type: "thread.meta.update",
+        threadId: turn.threadId,
+        commandId: CommandId.make("missing-branch"),
+        worktreePath: NodePath.join(harness.stateDir, "unavailable"),
+        branch: "feature/missing",
+      }),
+    );
+    harness.createWorktree.mockImplementationOnce(() =>
+      Effect.die(new Error("worktree creation failed")),
+    );
+    await harness.runEffect(harness.engine.dispatch(turn));
+    await waitFor(async () => (await harness.history()).runs[0]?.status === "failed", 2000);
+    expect(harness.startSession).not.toHaveBeenCalled();
+    expect(harness.sendTurn).not.toHaveBeenCalled();
+    expect((await harness.history()).attempts).toHaveLength(0);
+    expect((await harness.readModel()).threads[0]?.session?.lastError).toContain(
+      "worktree creation failed",
+    );
+  });
+
+  it("checks the workspace again if it moves while the session is opening", async () => {
+    const gate = Deferred.makeUnsafe<void>();
+    const harness = await createHarness({
+      startSessionEffect: (session) => Deferred.await(gate).pipe(Effect.as(session)),
+    });
+    const turn = turnFor("thread-1");
+    await harness.runEffect(harness.engine.dispatch(turn));
+    await waitFor(() => harness.startSession.mock.calls.length === 1);
+    await harness.runEffect(
+      harness.engine.dispatch({
+        type: "thread.meta.update",
+        threadId: turn.threadId,
+        commandId: CommandId.make("move-during-setup"),
+        worktreePath: NodePath.join(harness.stateDir, "another-worktree"),
+        branch: "feature/another",
+      }),
+    );
+    await harness.runEffect(Deferred.succeed(gate, undefined));
+    await waitFor(async () => (await harness.history()).runs[0]?.status === "interrupted", 2000);
+    expect(harness.sendTurn).not.toHaveBeenCalled();
+    expect((await harness.history()).attempts).toHaveLength(0);
+    expect((await harness.readModel()).threads[0]?.session?.lastError).toContain(
+      "workspace changed",
+    );
   });
 
   it("recreates a missing worktree from the thread branch before starting a turn", async () => {

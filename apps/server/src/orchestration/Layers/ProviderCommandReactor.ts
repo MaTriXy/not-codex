@@ -15,7 +15,11 @@ import {
 import { isTemporaryWorktreeBranch, WORKTREE_BRANCH_PREFIX } from "@notcodex/shared/git";
 import { modelSelectionsEqual } from "@notcodex/shared/model";
 import * as Exit from "effect/Exit";
-import { makeEffectOutbox, type TurnStart } from "../../orchestration-v2/EffectOutbox.ts";
+import {
+  makeEffectOutbox,
+  TurnWorkspaceChanged,
+  type TurnStart,
+} from "../../orchestration-v2/EffectOutbox.ts";
 import { makeProviderRuntimeRecovery } from "../../orchestration-v2/ProviderRuntimeRecoveryService.ts";
 import { makeThreadCommandExecutor } from "../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as Cause from "effect/Cause";
@@ -47,6 +51,7 @@ import { ServerSettingsService } from "../../serverSettings.ts";
 import { VcsStatusBroadcaster } from "../../vcs/VcsStatusBroadcaster.ts";
 import { GitWorkflowService } from "../../git/GitWorkflowService.ts";
 import { forkParked, ServerActivation } from "../../serverActivation.ts";
+const isTurnWorkspaceChanged = Schema.is(TurnWorkspaceChanged);
 const isProviderAdapterRequestError = Schema.is(ProviderAdapterRequestError);
 const isProviderDriverKind = Schema.is(ProviderDriverKind);
 
@@ -298,7 +303,7 @@ const make = Effect.gen(function* () {
   const recovery = yield* makeProviderRuntimeRecovery;
   const finishStart = (
     event: TurnStart,
-    status: { turnId: TurnId } | "failed" | "cancelled",
+    status: { turnId: TurnId } | "failed" | "cancelled" | "interrupted",
     expected: "running" | "pending" = "pending",
   ) =>
     outbox.finish(event, status, expected).pipe(
@@ -430,13 +435,13 @@ const make = Effect.gen(function* () {
     if (!worktreePath || !branch) {
       return;
     }
-    const exists = yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => true));
+    const exists = yield* fileSystem.exists(worktreePath);
     if (exists) {
       return;
     }
     const project = yield* resolveProject(thread.projectId);
     if (!project) {
-      return;
+      return yield* new TurnWorkspaceChanged({});
     }
     const cwd = project.workspaceRoot;
     yield* Effect.logWarning("provider command reactor recreating missing worktree", {
@@ -446,18 +451,11 @@ const make = Effect.gen(function* () {
     });
     // A directory deleted without `git worktree remove` leaves an admin entry
     // that makes `git worktree add` refuse the path; prune clears it.
-    yield* gitWorkflow.pruneWorktrees({ cwd }).pipe(
-      Effect.andThen(gitWorkflow.createWorktree({ cwd, refName: branch, path: worktreePath })),
-      Effect.catchCause((cause) =>
-        Cause.hasInterruptsOnly(cause)
-          ? Effect.failCause(cause)
-          : Effect.logWarning("provider command reactor failed to recreate worktree", {
-              threadId: thread.id,
-              worktreePath,
-              cause: Cause.pretty(cause),
-            }),
-      ),
-    );
+    yield* gitWorkflow
+      .pruneWorktrees({ cwd })
+      .pipe(
+        Effect.andThen(gitWorkflow.createWorktree({ cwd, refName: branch, path: worktreePath })),
+      );
   });
 
   const resolveThread = Effect.fnUntraced(function* (threadId: ThreadId) {
@@ -644,6 +642,7 @@ const make = Effect.gen(function* () {
       projects: project ? [project] : [],
     });
 
+    const targetSession = { workspace: effectiveCwd, runtimeMode: desiredRuntimeMode };
     const startProviderSession = (input?: {
       readonly resumeCursor?: unknown;
       readonly provider?: ProviderDriverKind;
@@ -739,7 +738,7 @@ const make = Effect.gen(function* () {
         });
       }
       if (transition.type !== "restart_and_resume" && !shouldRestartForModelChange) {
-        return existingSessionThreadId;
+        return targetSession;
       }
 
       const resumeCursor = shouldRestartForModelChange
@@ -773,12 +772,12 @@ const make = Effect.gen(function* () {
         cwd: restartedSession.cwd,
       });
       yield* bindSessionToThread(restartedSession);
-      return restartedSession.threadId;
+      return targetSession;
     }
 
     const startedSession = yield* startProviderSession(undefined);
     yield* bindSessionToThread(startedSession);
-    return startedSession.threadId;
+    return targetSession;
   });
 
   const buildSendTurnRequestForThread = Effect.fnUntraced(function* (input: {
@@ -795,7 +794,7 @@ const make = Effect.gen(function* () {
         new Error(`Thread '${input.threadId}' was not found in read model.`),
       );
     }
-    yield* ensureSessionForThread(input.threadId, input.createdAt, {
+    const session = yield* ensureSessionForThread(input.threadId, input.createdAt, {
       ...(input.modelSelection !== undefined ? { modelSelection: input.modelSelection } : {}),
       pendingTurnStart: true,
     });
@@ -833,11 +832,14 @@ const make = Effect.gen(function* () {
         : input.modelSelection;
 
     return {
-      threadId: input.threadId,
-      ...(normalizedInput ? { input: normalizedInput } : {}),
-      ...(normalizedAttachments.length > 0 ? { attachments: normalizedAttachments } : {}),
-      ...(modelForTurn !== undefined ? { modelSelection: modelForTurn } : {}),
-      ...(input.interactionMode !== undefined ? { interactionMode: input.interactionMode } : {}),
+      session,
+      request: {
+        threadId: input.threadId,
+        ...(normalizedInput ? { input: normalizedInput } : {}),
+        ...(normalizedAttachments.length > 0 ? { attachments: normalizedAttachments } : {}),
+        ...(modelForTurn !== undefined ? { modelSelection: modelForTurn } : {}),
+        ...(input.interactionMode !== undefined ? { interactionMode: input.interactionMode } : {}),
+      },
     };
   });
 
@@ -1132,39 +1134,6 @@ const make = Effect.gen(function* () {
       return yield* finishStart(event, "failed");
     }
 
-    yield* ensureThreadWorktree(thread);
-
-    const isFirstUserMessageTurn =
-      thread.messages.filter((entry) => entry.role === "user").length === 1;
-    if (isFirstUserMessageTurn) {
-      const project = yield* resolveProject(thread.projectId);
-      const generationCwd =
-        resolveThreadWorkspaceCwd({
-          thread,
-          projects: project ? [project] : [],
-        }) ?? process.cwd();
-      const generationInput = {
-        messageText: message.text,
-        ...(message.attachments !== undefined ? { attachments: message.attachments } : {}),
-        ...(event.payload.titleSeed !== undefined ? { titleSeed: event.payload.titleSeed } : {}),
-      };
-
-      yield* maybeGenerateAndRenameWorktreeBranchForFirstTurn({
-        threadId: event.payload.threadId,
-        branch: thread.branch,
-        worktreePath: thread.worktreePath,
-        ...generationInput,
-      }).pipe(Effect.forkScoped);
-
-      if (canReplaceThreadTitle(thread.title, event.payload.titleSeed)) {
-        yield* maybeGenerateThreadTitleForFirstTurn({
-          threadId: event.payload.threadId,
-          cwd: generationCwd,
-          ...generationInput,
-        }).pipe(Effect.forkScoped);
-      }
-    }
-
     const handleTurnStartFailure = (cause: Cause.Cause<unknown>) => {
       if (Cause.hasInterruptsOnly(cause)) {
         return Effect.void;
@@ -1201,6 +1170,69 @@ const make = Effect.gen(function* () {
         ),
       );
 
+    const prepare = <A, E>(task: Effect.Effect<A, E>) =>
+      task.pipe(
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : recoverTurnStartFailure(cause).pipe(
+                Effect.andThen(
+                  finishStart(
+                    event,
+                    cause.reasons.some(
+                      (reason) =>
+                        Cause.isFailReason(reason) && isTurnWorkspaceChanged(reason.error),
+                    )
+                      ? "interrupted"
+                      : "failed",
+                  ),
+                ),
+                Effect.as(false as const),
+              ),
+        ),
+      );
+    const ready = yield* prepare(
+      outbox
+        .validateWorkspace(event)
+        .pipe(
+          Effect.flatMap((pending) =>
+            pending ? ensureThreadWorktree(thread).pipe(Effect.as(true)) : Effect.succeed(false),
+          ),
+        ),
+    );
+    if (!ready) return;
+
+    const isFirstUserMessageTurn =
+      thread.messages.filter((entry) => entry.role === "user").length === 1;
+    if (isFirstUserMessageTurn) {
+      const project = yield* resolveProject(thread.projectId);
+      const generationCwd =
+        resolveThreadWorkspaceCwd({
+          thread,
+          projects: project ? [project] : [],
+        }) ?? process.cwd();
+      const generationInput = {
+        messageText: message.text,
+        ...(message.attachments !== undefined ? { attachments: message.attachments } : {}),
+        ...(event.payload.titleSeed !== undefined ? { titleSeed: event.payload.titleSeed } : {}),
+      };
+
+      yield* maybeGenerateAndRenameWorktreeBranchForFirstTurn({
+        threadId: event.payload.threadId,
+        branch: thread.branch,
+        worktreePath: thread.worktreePath,
+        ...generationInput,
+      }).pipe(Effect.forkScoped);
+
+      if (canReplaceThreadTitle(thread.title, event.payload.titleSeed)) {
+        yield* maybeGenerateThreadTitleForFirstTurn({
+          threadId: event.payload.threadId,
+          cwd: generationCwd,
+          ...generationInput,
+        }).pipe(Effect.forkScoped);
+      }
+    }
+
     // A queued request retains its provider selection across restarts and later edits.
     const run = yield* outbox.runs.get(event);
     const selected =
@@ -1208,31 +1240,32 @@ const make = Effect.gen(function* () {
       (run && !modelSelectionsEqual(run.modelSelection, thread.modelSelection)
         ? run.modelSelection
         : undefined);
-    const sendTurnRequest = yield* buildSendTurnRequestForThread({
-      threadId: event.payload.threadId,
-      messageText: message.text,
-      ...(message.attachments !== undefined ? { attachments: message.attachments } : {}),
-      ...(selected !== undefined ? { modelSelection: selected } : {}),
-      interactionMode: event.payload.interactionMode,
-      createdAt: event.payload.createdAt,
-    }).pipe(
-      Effect.map(Option.some),
-      Effect.catchCause((cause) =>
-        Cause.hasInterruptsOnly(cause)
-          ? Effect.interrupt
-          : handleTurnStartFailure(cause).pipe(Effect.as(Option.none())),
-      ),
+    const sendTurnRequest = yield* prepare(
+      buildSendTurnRequestForThread({
+        threadId: event.payload.threadId,
+        messageText: message.text,
+        ...(message.attachments !== undefined ? { attachments: message.attachments } : {}),
+        ...(selected !== undefined ? { modelSelection: selected } : {}),
+        interactionMode: event.payload.interactionMode,
+        createdAt: event.payload.createdAt,
+      }),
     );
-
-    if (Option.isNone(sendTurnRequest)) {
-      return yield* finishStart(event, "failed");
-    }
+    if (!sendTurnRequest) return;
 
     // Session setup is recoverable. Fence the actual provider send against
     // cancellation and the overlap between startup recovery and live events.
-    if (!(yield* outbox.claim(event, selected ?? thread.modelSelection, thread.runtimeMode)))
+    if (
+      !(yield* prepare(
+        outbox.claim(
+          event,
+          selected ?? thread.modelSelection,
+          sendTurnRequest.session.runtimeMode,
+          sendTurnRequest.session.workspace,
+        ),
+      ))
+    )
       return;
-    yield* providerService.sendTurn(sendTurnRequest.value).pipe(
+    yield* providerService.sendTurn(sendTurnRequest.request).pipe(
       Effect.onExit((exit) =>
         Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)
           ? Effect.void

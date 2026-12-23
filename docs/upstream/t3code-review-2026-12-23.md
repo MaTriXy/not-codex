@@ -121,6 +121,19 @@ their attempts in one SQLite transaction. Pass `nextAfterOrdinal` as the next
 `afterOrdinal` until the cursor is null. The existing thread subscriptions and
 message formats remain available. This query is a compatibility API for Not Codex.
 
+## Workspace recovery
+
+The upstream fix in `2df0ccd63f` prevents a restart during worktree preparation
+from sending a message into the project checkout. The Not Codex queue captures
+the requested path in the event transaction. The reactor checks it before setup
+and again when claiming the send. Older pending requests check intervening
+workspace edits. A changed checkout interrupts the run and leaves a visible
+reason on the thread. A failed worktree recreation also prevents delivery.
+
+At public head `1d3926b46e` this pass leaves 20,077 unclassified commits and
+238 deferred decisions. The two latest upstream changes concern web shortcuts
+and report links. Neither changed the engine.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `ff1761012a`. The
