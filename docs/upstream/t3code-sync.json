@@ -6556,13 +6556,13 @@
     },
     {
       "sha": "7b47a2173d9fc18a5ccf89be8bde3e3cd96bf9b2",
-      "disposition": "defer",
-      "notes": "Remove inherited interrupted-turn instructions from ordinary launches. Review explicit manual continuation and the failed transcript guard together."
+      "disposition": "port",
+      "notes": "Use one explicit Claude continuation prompt. Claude Code 2.1.353 started two turns when both the automatic resume flag and prompt were present. Clear the flags even on native resume. Verify one model call and one linked run after restart."
     },
     {
       "sha": "ddc4f576023b3bf7ead6c831510c1d72316bb1c2",
-      "disposition": "defer",
-      "notes": "Keep saved Claude sessions on unrelated errors. Verify provider changes when a query exits before it receives the prompt."
+      "disposition": "port",
+      "notes": "Recheck Claude query ownership after prompt preparation and before the outbox claim. Preserve the return cursor and pending handoff if the resumed query exits first. Test a switch back to Claude with a refusal followed by restart."
     },
     {
       "sha": "91aefe92952c7ed9dd6ddabf8b83c7bc96f3eec9",
@@ -6572,12 +6572,17 @@
     {
       "sha": "9e19b7f7e1ab504e05ee73df51c7fc7700f246af",
       "disposition": "defer",
-      "notes": "Ported Codex continuation on web, desktop and mobile. Match the interrupted V2 run to the provider instance and native thread. Send an empty turn without replaying the prompt or attachments. Other providers still need separate continuation support."
+      "notes": "Codex and Claude continue interrupted V2 runs in the same provider conversation on web, desktop and mobile. Keep unsent workspace recovery separate. Other provider drivers need individual review."
     },
     {
       "sha": "a34427662be58a39191192b54f631f3e628bf617",
       "disposition": "port",
       "notes": "On desktop and web, Enter in an empty composer resumes a confirmed Codex interruption when Resume Codex is available. Keep attachments, pending requests, plan actions, and unsent messages on their existing paths."
+    },
+    {
+      "sha": "78d74598d47fad98f449f9890d62c72b604d937c",
+      "disposition": "port",
+      "notes": "Expose native continuation only for confirmed Codex and Claude interruptions with server and provider support. Keep recovery of undelivered workspace requests separate. Unsupported providers never resend an interrupted prompt."
     }
   ]
 }

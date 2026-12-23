@@ -25,6 +25,7 @@ export function WaitingThreadMessages(props: {
   threadId: ThreadId;
   workspaceMissing?: boolean;
   canResumeInterruptedCodex: boolean;
+  canResumeInterruptedClaude: boolean;
   canResumeUnsentRun: boolean;
   canRetryPreparation: boolean;
   canHold: boolean;
@@ -51,7 +52,7 @@ export function WaitingThreadMessages(props: {
   const {
     waitingControls: controls,
     retryPreparation,
-    resumeInterruptedCodex,
+    resumeInterrupted,
     resumeUnsentRun,
   } = threadDeliveryControls(
     thread,
@@ -61,6 +62,7 @@ export function WaitingThreadMessages(props: {
       claudeActiveSteering: props.claudeActiveSteering,
       preparedRunRetry: props.canRetryPreparation,
       resumeInterruptedCodex: props.canResumeInterruptedCodex,
+      resumeInterruptedClaude: props.canResumeInterruptedClaude,
       resumeUnsentRun: props.canResumeUnsentRun,
     },
     (input) => void control({ environmentId: props.environmentId, input }),
@@ -80,11 +82,11 @@ export function WaitingThreadMessages(props: {
   >(null);
   const offline = !props.connected || detail.status !== "live";
   const retryButton =
-    retryPreparation || resumeUnsentRun || resumeInterruptedCodex ? (
+    retryPreparation || resumeUnsentRun || resumeInterrupted ? (
       <Pressable
         accessibilityRole="button"
         disabled={offline || !!draft}
-        onPress={retryPreparation ?? resumeUnsentRun ?? resumeInterruptedCodex}
+        onPress={retryPreparation ?? resumeUnsentRun ?? resumeInterrupted?.run}
         className="min-h-11 justify-center px-2 disabled:opacity-50"
       >
         <Text className="text-sm text-foreground">
@@ -92,7 +94,7 @@ export function WaitingThreadMessages(props: {
             ? "Retry worktree setup"
             : resumeUnsentRun
               ? "Resume unsent message"
-              : "Resume Codex"}
+              : resumeInterrupted?.label}
         </Text>
       </Pressable>
     ) : null;

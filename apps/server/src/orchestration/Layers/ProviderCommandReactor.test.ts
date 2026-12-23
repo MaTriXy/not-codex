@@ -6891,17 +6891,22 @@ describe("ProviderCommandReactor", () => {
       },
     );
 
-  const interruptedCodex = async () => {
+  const interruptedRun = async (driver: "codex" | "claudeAgent" = "codex") => {
     const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-native-"));
+    const instanceId = ProviderInstanceId.make(driver);
+    const claude = driver === "claudeAgent";
     const options = {
+      ...(claude ? { threadModelSelection: { instanceId, model: "claude-sonnet-4-6" } } : {}),
       baseDir,
       fileBacked: true,
       startSessionEffect: (session: ProviderSession) =>
-        Effect.succeed({ ...session, resumeCursor: { threadId: "native-1" } }),
+        Effect.succeed({
+          ...session,
+          resumeCursor: claude ? { resume: "native-1" } : { threadId: "native-1" },
+        }),
     };
     const h = await createHarness(options);
     const turn = turnFor("thread-1");
-    const instanceId = ProviderInstanceId.make("codex");
     const turnId = asTurnId("turn-1");
     const image = {
       type: "image",
@@ -6915,7 +6920,7 @@ describe("ProviderCommandReactor", () => {
     );
     await waitFor(async () => (await h.history()).runs[0]?.status === "running");
     const source = (await h.history()).runs[0]!;
-    await makeActiveSessionSetter(h, turn, instanceId)(turnId);
+    await makeActiveSessionSetter(h, turn, instanceId, driver)(turnId);
     await h.runEffect(
       h.engine.dispatch({
         type: "thread.turn.interrupt",
@@ -6936,7 +6941,7 @@ describe("ProviderCommandReactor", () => {
       session: {
         threadId: turn.threadId,
         status: "interrupted",
-        providerName: "codex",
+        providerName: driver,
         providerInstanceId: instanceId,
         runtimeMode: turn.runtimeMode,
         activeTurnId: null,
@@ -6955,9 +6960,46 @@ describe("ProviderCommandReactor", () => {
   };
 
   it.each([false, true])(
+    "reopens the exact Claude transcript for a native continuation after the process exits (restart %s)",
+    async (restart) => {
+      const { h, options, turn, source, finish, resume } = await interruptedRun("claudeAgent");
+      await h.runEffect(h.engine.dispatch(finish));
+      await h.runEffect(
+        h.engine.dispatch({
+          type: "thread.session.set",
+          commandId: CommandId.make("claude-exited"),
+          threadId: turn.threadId,
+          createdAt: turn.createdAt,
+          session: { ...finish.session, status: "stopped" },
+        }),
+      );
+      if (restart) await closeHarness();
+      const next = restart ? await createHarness(options) : h;
+      expect((await next.detail())?.nativeResumeRunId).toBe(source.id);
+      next.sendTurn.mockImplementationOnce(() =>
+        Effect.succeed({ threadId: turn.threadId, turnId: asTurnId("turn-2") }),
+      );
+      await next.runEffect(next.engine.dispatch(resume));
+      await waitFor(async () => (await next.history()).runs[1]?.status === "running");
+      const nativeResume = { nativeThreadId: "native-1" };
+      expect(next.startSession.mock.calls.at(-1)?.[1]).toMatchObject({
+        provider: "claudeAgent",
+        resumeCursor: { resume: "native-1" },
+        nativeResume,
+      });
+      const request = next.sendTurn.mock.calls.at(-1)?.[0];
+      expect(request).toMatchObject({ nativeResume });
+      for (const key of ["input", "history", "attachments", "steer"])
+        expect(request).not.toHaveProperty(key);
+      expect((await next.detail())?.messages.filter((m) => m.role === "user")).toHaveLength(1);
+      expect((await next.history()).runs[1]?.manualContinuationOfRunId).toBe(source.id);
+    },
+  );
+
+  it.each([false, true])(
     "starts a native Codex continuation without replaying text or files (restart %s)",
     async (restart) => {
-      const { h, options, turn, source, finish, resume } = await interruptedCodex();
+      const { h, options, turn, source, finish, resume } = await interruptedRun();
       await h.runEffect(h.engine.dispatch(finish));
       await h.runEffect(
         h.engine.dispatch({
@@ -7009,7 +7051,7 @@ describe("ProviderCommandReactor", () => {
   );
 
   it("rejects a native Codex continuation when the reopened session has a different identity", async () => {
-    const { h, options, finish, resume } = await interruptedCodex();
+    const { h, options, finish, resume } = await interruptedRun();
     await h.runEffect(h.engine.dispatch(finish));
     await closeHarness();
     const next = await createHarness({
@@ -7024,7 +7066,7 @@ describe("ProviderCommandReactor", () => {
   });
 
   it("rejects a native Codex continuation after a normal completion races with Stop", async () => {
-    const { h, turn, resume } = await interruptedCodex();
+    const { h, turn, resume } = await interruptedRun();
     await makeActiveSessionSetter(h, turn, ProviderInstanceId.make("codex"))(null);
     expect((await h.detail())?.nativeResumeRunId).toBeUndefined();
     await expect(h.runEffect(h.engine.dispatch(resume))).rejects.toThrow(/resume/i);
@@ -7626,6 +7668,7 @@ later retry`,
   it.each([
     "codex",
     "claude",
+    "refused Claude resume",
     "restart",
     "compaction",
     "revert",
@@ -7636,8 +7679,10 @@ later retry`,
     async (variant) => {
       const codex = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5-codex" };
       const claude = switchProvider.modelSelection;
-      const source = variant === "claude" ? claude : codex;
-      const other = variant === "claude" ? codex : claude;
+      const returningToClaude = variant === "claude" || variant === "refused Claude resume";
+      const source = returningToClaude ? claude : codex;
+      const other = returningToClaude ? codex : claude;
+      let refuse = false;
       const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-return-"));
       const config = {
         baseDir,
@@ -7658,7 +7703,19 @@ later retry`,
                 : { resume: "native-claude", ignored: "private" },
           }),
       };
-      const harness = await createHarness(config);
+      const harness = await createHarness({
+        ...config,
+        preparePrompt: () =>
+          refuse
+            ? Effect.fail(
+                new ProviderAdapterRequestError({
+                  provider: "claudeAgent",
+                  method: "turn/start",
+                  detail: "The Claude session changed before delivery.",
+                }),
+              )
+            : Effect.void,
+      });
       const { threadId, complete } = conversationFixture(harness);
       await complete(1, source.instanceId);
       await harness.runEffect(
@@ -7701,7 +7758,28 @@ later retry`,
           modelSelection: source,
         }),
       );
-      const restart = variant === "restart" || variant === "different home";
+      if (variant === "refused Claude resume") {
+        refuse = true;
+        await harness.runEffect(
+          harness.engine.dispatch({
+            ...queueAfterActive("undelivered"),
+            dispatchMode: { type: "start_immediately" },
+          }),
+        );
+        await harness.drain();
+        expect(harness.startSession.mock.calls.at(-1)?.[1]).toMatchObject({
+          resumeCursor: { resume: "native-claude" },
+        });
+        expect(harness.sendTurn).toHaveBeenCalledTimes(2);
+        expect((await harness.history()).runs.at(-1)).toMatchObject({
+          status: "failed",
+          activeAttemptId: null,
+        });
+      }
+      const restart =
+        variant === "restart" ||
+        variant === "different home" ||
+        variant === "refused Claude resume";
       if (restart) await closeHarness();
       const target = restart
         ? await createHarness({
@@ -7724,7 +7802,8 @@ later retry`,
         expect(request).not.toHaveProperty("history");
         return;
       }
-      if (variant === "claude") {
+      if (returningToClaude) {
+        expect(JSON.stringify(request)).not.toContain("undelivered");
         expect(start).toMatchObject({ resumeCursor: { resume: "native-claude" } });
         expect(JSON.stringify(request)).toContain("answer 2");
         expect(JSON.stringify(request)).not.toContain("answer 1");

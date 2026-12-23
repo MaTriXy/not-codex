@@ -1,5 +1,5 @@
 import { makeContextHandoffs } from "../../orchestration-v2/ContextHandoff.ts";
-import { isSteeringProvider } from "@notcodex/shared/waitingRuns";
+import { isNativeResumeProvider, isSteeringProvider } from "@notcodex/shared/waitingRuns";
 import { makeSupersededTurnLookup } from "../../orchestration-v2/ActiveRestart.ts";
 import { isRetiredProviderEvent } from "../../orchestration-v2/ProviderSessionTransitionPolicy.ts";
 import {
@@ -1627,7 +1627,7 @@ const make = Effect.gen(function* () {
               return "stopped";
             case "turn.completed":
               if (
-                event.provider === "codex" &&
+                isNativeResumeProvider(event.provider) &&
                 event.payload.state === "interrupted" &&
                 activeTurnId &&
                 activeTurnId === eventTurnId

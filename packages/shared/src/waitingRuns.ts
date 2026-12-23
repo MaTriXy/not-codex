@@ -8,6 +8,10 @@ import type {
   RunId,
 } from "@notcodex/contracts";
 
+export function isNativeResumeProvider(provider: string | null | undefined) {
+  return provider === "codex" || provider === "claudeAgent";
+}
+
 export function isSteeringProvider(provider: string | null | undefined) {
   return provider === "codex" || provider === "claudeAgent";
 }

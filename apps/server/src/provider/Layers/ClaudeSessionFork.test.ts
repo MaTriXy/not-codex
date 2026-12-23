@@ -4,7 +4,38 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
-import { forkClaudeSession } from "./ClaudeSessionFork.ts";
+import { claudeResumeOptions } from "../ClaudeResume.ts";
+import { forkClaudeSession, readClaudeResumeOptions } from "./ClaudeSessionFork.ts";
+
+it("skips only trailing Claude abort rows and keeps the last usable resume point", () => {
+  const user = (uuid: string, content: unknown) => ({
+    type: "user" as const,
+    uuid,
+    message: { content },
+  });
+  const prompt = user("original", "go");
+  const tool = {
+    type: "assistant" as const,
+    uuid: "call",
+    message: { content: [{ type: "tool_use" }] },
+  };
+  const result = user("result", [
+    {
+      type: "tool_result",
+      is_error: true,
+      content: "The user doesn't want to proceed with this tool use. Cancelled.",
+    },
+  ]);
+  const stop = user("stop", "[Request interrupted by user for tool use]");
+  const steer = { ...user("steer", "follow-up"), isQueuedCommand: true };
+  expect(claudeResumeOptions([prompt, tool, steer, result, stop])).toEqual({
+    resumeSessionAt: "call",
+  });
+  expect(claudeResumeOptions([prompt, tool, result])).toEqual({});
+  expect(claudeResumeOptions([prompt, tool, result, stop, user("later", "new")])).toEqual({});
+  expect(claudeResumeOptions([stop])).toBeUndefined();
+  expect(claudeResumeOptions([])).toBeUndefined();
+});
 
 it.layer(NodeServices.layer)("Claude native session forks", (it) => {
   it.effect("copies only through a known reply in the selected instance home", () =>
@@ -41,6 +72,17 @@ it.layer(NodeServices.layer)("Claude native session forks", (it) => {
       yield* fs.writeFileString(file, transcript);
       const point = { sessionId, messageId };
       const env = { CLAUDE_CONFIG_DIR: home, HOME: base };
+      expect(yield* readClaudeResumeOptions(sessionId, cwd, env)).toEqual({});
+      expect(
+        yield* readClaudeResumeOptions(sessionId, cwd, { CLAUDE_CONFIG_DIR: "provider" }),
+      ).toEqual({});
+      expect(
+        yield* readClaudeResumeOptions(sessionId, cwd, {
+          ...env,
+          CLAUDE_CONFIG_DIR: path.join(base, "other"),
+        }),
+      ).toBeUndefined();
+      expect(yield* readClaudeResumeOptions("bad-id", cwd, env)).toBeUndefined();
       const id = yield* forkClaudeSession(point, cwd, env);
       expect(id).toBeDefined();
       expect(id).not.toBe(sessionId);

@@ -1,3 +1,4 @@
+import * as Path from "effect/Path";
 import * as NodeWorkerThreads from "node:worker_threads";
 import { ClaudeForkPoint } from "@notcodex/contracts";
 import * as Effect from "effect/Effect";
@@ -6,14 +7,15 @@ import * as Schema from "effect/Schema";
 const isForkPoint = Schema.is(ClaudeForkPoint);
 const isSessionId = Schema.is(Schema.String.check(Schema.isUUID()));
 
-export const forkClaudeSession = Effect.fn("forkClaudeSession")(function* (
-  point: ClaudeForkPoint,
+const runSessionWorker = Effect.fn("runSessionWorker")(function* (
+  point: { sessionId: string; messageId?: string },
   cwd: string,
   environment: NodeJS.ProcessEnv,
 ) {
-  if (!isForkPoint(point)) return undefined;
+  if (!isSessionId(point.sessionId)) return undefined;
+  const path = yield* Path.Path;
   const workerUrl = new URL(
-    import.meta.url.endsWith(".ts") ? "../../claudeForkWorker.ts" : "./claudeForkWorker.mjs",
+    import.meta.url.endsWith(".ts") ? "../../claudeSessionWorker.ts" : "./claudeSessionWorker.mjs",
     import.meta.url,
   );
   const { HOME, USERPROFILE, CLAUDE_CONFIG_DIR } = environment;
@@ -24,7 +26,8 @@ export const forkClaudeSession = Effect.fn("forkClaudeSession")(function* (
       env: {
         ...(HOME ? { HOME } : {}),
         ...(USERPROFILE ? { USERPROFILE } : {}),
-        ...(CLAUDE_CONFIG_DIR ? { CLAUDE_CONFIG_DIR } : {}),
+        // The CLI resolves relative instance homes from the project directory.
+        ...(CLAUDE_CONFIG_DIR ? { CLAUDE_CONFIG_DIR: path.resolve(cwd, CLAUDE_CONFIG_DIR) } : {}),
       },
     });
     const abort = () => {
@@ -32,10 +35,8 @@ export const forkClaudeSession = Effect.fn("forkClaudeSession")(function* (
     };
     signal.addEventListener("abort", abort, { once: true });
     try {
-      return await new Promise<string | undefined>((resolve) => {
-        worker.once("message", (id: unknown) =>
-          resolve(isSessionId(id) && id !== point.sessionId ? id : undefined),
-        );
+      return await new Promise<unknown>((resolve) => {
+        worker.once("message", resolve);
         worker.once("error", () => resolve(undefined));
         worker.once("exit", () => resolve(undefined));
       });
@@ -47,4 +48,29 @@ export const forkClaudeSession = Effect.fn("forkClaudeSession")(function* (
     Effect.timeout("30 seconds"),
     Effect.orElseSucceed(() => undefined),
   );
+});
+
+export const forkClaudeSession = Effect.fn("forkClaudeSession")(function* (
+  point: ClaudeForkPoint,
+  cwd: string,
+  environment: NodeJS.ProcessEnv,
+) {
+  if (!isForkPoint(point)) return undefined;
+  const id = yield* runSessionWorker(point, cwd, environment);
+  return isSessionId(id) && id !== point.sessionId ? id : undefined;
+});
+
+const isResumeOptions = Schema.is(
+  Schema.Struct({
+    resumeSessionAt: Schema.optionalKey(Schema.String.check(Schema.isUUID())),
+  }),
+);
+
+export const readClaudeResumeOptions = Effect.fn("readClaudeResumeOptions")(function* (
+  sessionId: string,
+  cwd: string,
+  environment: NodeJS.ProcessEnv,
+) {
+  const result = yield* runSessionWorker({ sessionId }, cwd, environment);
+  return isResumeOptions(result) ? result : undefined;
 });

@@ -667,6 +667,9 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
           canResumeInterruptedCodex={
             props.serverConfig?.environment.capabilities.resumeInterruptedCodex === true
           }
+          canResumeInterruptedClaude={
+            props.serverConfig?.environment.capabilities.resumeInterruptedClaude === true
+          }
           canResumeUnsentRun={props.serverConfig?.environment.capabilities.resumeUnsentRun === true}
           canRetryPreparation={
             props.serverConfig?.environment.capabilities.preparedRunRetry === true

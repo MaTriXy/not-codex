@@ -20,7 +20,7 @@ import {
   type ModelUsage,
 } from "@anthropic-ai/claude-agent-sdk";
 import { startsWithClaudePath } from "@notcodex/shared/waitingRuns";
-import { forkClaudeSession } from "./ClaudeSessionFork.ts";
+import { forkClaudeSession, readClaudeResumeOptions } from "./ClaudeSessionFork.ts";
 import { makeClaudeSteerMoves } from "./ClaudeSteerMoves.ts";
 import { makeClaudeSteerReceipts } from "./ClaudeSteerReceipts.ts";
 import { readClaudeLaunchArgs } from "../Drivers/ClaudeLaunchArgs.ts";
@@ -345,6 +345,7 @@ interface ClaudeSessionContext {
   selectionUncertain: boolean;
   inPlanMode: boolean;
   resumeSessionId: string | undefined;
+  nativeResumePending: boolean;
   readonly pendingApprovals: Map<ApprovalRequestId, PendingApproval>;
   readonly pendingUserInputs: Map<ApprovalRequestId, PendingUserInput>;
   readonly turns: Array<{
@@ -4153,7 +4154,38 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         ),
       );
 
+      const startedAt = yield* nowIso;
+      const resumeState = readClaudeResumeState(input.resumeCursor);
+      const continuation =
+        input.nativeResume &&
+        input.cwd &&
+        !fork &&
+        !input.freshWorkspace &&
+        resumeState?.resume === input.nativeResume.nativeThreadId
+          ? yield* readClaudeResumeOptions(
+              input.nativeResume.nativeThreadId,
+              input.cwd,
+              claudeEnvironment,
+            ).pipe(Effect.provideService(Path.Path, path))
+          : undefined;
+      if (input.nativeResume && !continuation)
+        return yield* new ProviderAdapterRequestError({
+          provider: PROVIDER,
+          method: "startSession",
+          detail: "Could not read the interrupted Claude conversation. No message was sent.",
+        });
       const existingContext = sessions.get(input.threadId);
+      if (
+        input.nativeResume &&
+        existingContext &&
+        (existingContext.turnState ||
+          existingContext.resumeSessionId !== input.nativeResume.nativeThreadId)
+      )
+        return yield* new ProviderAdapterRequestError({
+          provider: PROVIDER,
+          method: "startSession",
+          detail: "The Claude session changed before it could resume.",
+        });
       if (existingContext) {
         yield* Effect.logWarning("claude.session.replacing", {
           threadId: input.threadId,
@@ -4165,12 +4197,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         });
       }
 
-      const startedAt = yield* nowIso;
-      const resumeState = readClaudeResumeState(input.resumeCursor);
       const threadId = input.threadId;
       const nativeForkId =
         fork && input.cwd && !resumeState
-          ? yield* forkClaudeSession(fork, input.cwd, claudeEnvironment)
+          ? yield* forkClaudeSession(fork, input.cwd, claudeEnvironment).pipe(
+              Effect.provideService(Path.Path, path),
+            )
           : undefined;
       const existingResumeSessionId = nativeForkId ?? resumeState?.resume;
       const newSessionId = existingResumeSessionId === undefined ? yield* randomUUIDv4 : undefined;
@@ -4618,8 +4650,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       const resumeCheck = existingResumeSessionId
         ? watchClaudeResume(existingResumeSessionId)
         : undefined;
-      // A parent CLI's resume instruction could run the failed prompt again
-      // before our first user message. Never mutate the inherited environment.
+      // The CLI can answer automatically on startup, even on an interrupted
+      // transcript. Only the explicit prompt may start work after the V2 claim.
       const queryEnvironment: NodeJS.ProcessEnv = {
         ...claudeEnvironment,
         CLAUDE_CODE_TASK_LIST_ID: claudeTasks.listId,
@@ -4653,6 +4685,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           : {}),
         ...(Object.keys(settings).length > 0 ? { settings } : {}),
         ...(existingResumeSessionId ? { resume: existingResumeSessionId } : {}),
+        ...(continuation?.resumeSessionAt ? { resumeSessionAt: continuation.resumeSessionAt } : {}),
         ...(newSessionId ? { sessionId: newSessionId } : {}),
         includePartialMessages: true,
         canUseTool,
@@ -4753,6 +4786,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         selectionUncertain: false,
         inPlanMode: false,
         resumeSessionId: sessionId,
+        nativeResumePending: !!continuation,
         pendingApprovals,
         pendingUserInputs,
         turns: [],
@@ -4950,12 +4984,31 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     input: ProviderSendTurnInput,
     onPromptOffer?: Effect.Effect<void>,
   ) {
-    if (context.stopped || sessions.get(input.threadId) !== context)
-      return yield* new ProviderAdapterRequestError({
-        provider: PROVIDER,
-        method: "turn/start",
-        detail: "The Claude session changed before delivery.",
-      });
+    const ensureDeliveryTarget = Effect.fnUntraced(function* () {
+      if (context.stopped || sessions.get(input.threadId) !== context)
+        return yield* new ProviderAdapterRequestError({
+          provider: PROVIDER,
+          method: "turn/start",
+          detail: "The Claude session changed before delivery.",
+        });
+      if (
+        input.nativeResume &&
+        (!context.nativeResumePending ||
+          context.resumeSessionId !== input.nativeResume.nativeThreadId ||
+          context.turnState ||
+          context.session.status !== "ready" ||
+          input.steer ||
+          input.input ||
+          input.attachments?.length ||
+          input.history?.length)
+      )
+        return yield* new ProviderAdapterRequestError({
+          provider: PROVIDER,
+          method: "turn/start",
+          detail: "Claude cannot continue the interrupted conversation.",
+        });
+    });
+    yield* ensureDeliveryTarget();
     const modelSelection =
       input.modelSelection !== undefined && input.modelSelection.instanceId === boundInstanceId
         ? input.modelSelection
@@ -5078,13 +5131,23 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
 
     if (input.interactionMode) context.inPlanMode = input.interactionMode === "plan";
     const turnId = steeringTurnState?.turnId ?? TurnId.make(yield* randomUUIDv4);
-    const message = yield* buildUserMessageEffect(input, {
-      fileSystem,
-      attachmentsDir: serverConfig.attachmentsDir,
-      boundInstanceId,
-    });
+    // Claude needs a user block after a partial assistant reply. Keep this
+    // SDK-only prompt out of the Not Codex timeline and skip effort prefixes.
+    const message = input.nativeResume
+      ? buildUserMessage({
+          sdkContent: [{ type: "text", text: "Continue from where you left off." }],
+        })
+      : yield* buildUserMessageEffect(input, {
+          fileSystem,
+          attachmentsDir: serverConfig.attachmentsDir,
+          boundInstanceId,
+        });
 
+    // The query may exit while the SDK applies settings or loads attachments.
+    // Check again before the outbox consumes the saved session and handoff.
+    yield* ensureDeliveryTarget();
     yield* onPromptOffer ?? Effect.void;
+    context.nativeResumePending = false;
     if (steeringTurnState === null) {
       const steering = makeClaudeSteerReceipts();
       const move = context.query.backgroundTasks?.bind(context.query);

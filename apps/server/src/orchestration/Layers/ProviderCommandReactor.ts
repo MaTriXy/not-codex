@@ -1,6 +1,6 @@
 import { missingWorkspaceMessage } from "@notcodex/shared/path";
 import { workspaceDirectoryStatus } from "../../orchestration-v2/WorkspaceActivity.ts";
-import { isSteeringProvider } from "@notcodex/shared/waitingRuns";
+import { isNativeResumeProvider, isSteeringProvider } from "@notcodex/shared/waitingRuns";
 import { restartFailureActivity } from "../../orchestration-v2/ActiveRestart.ts";
 import { restoreWorktree } from "../../orchestration-v2/LaunchWorkspace.ts";
 import type { NativeForkSource, ProviderReturn } from "../../orchestration-v2/ContextHandoff.ts";
@@ -796,18 +796,18 @@ const make = Effect.gen(function* () {
     // Native continuation cannot fall back to a fresh conversation.
     if (
       options?.nativeContinuation &&
-      (preferredProvider !== "codex" ||
+      (!isNativeResumeProvider(preferredProvider) ||
         currentInstanceId !== desiredInstanceId ||
         !identity ||
         identity !== options.returnTo?.identity ||
         (activeSession &&
-          (activeSession.provider !== "codex" ||
+          (activeSession.provider !== preferredProvider ||
             nativeThreadIdForSession(activeSession) !== options.returnTo.nativeThreadId)))
     )
       return yield* new ProviderAdapterRequestError({
         provider: preferredProvider,
         method: "thread.turn.start",
-        detail: "The original Codex session is no longer available to resume.",
+        detail: "The original provider session is no longer available to resume.",
       });
     const targetSession = {
       workspace: effectiveCwd,
@@ -831,6 +831,9 @@ const make = Effect.gen(function* () {
           ...(thread.title ? { title: thread.title } : {}),
           modelSelection: desiredModelSelection,
           ...(input?.resumeCursor !== undefined ? { resumeCursor: input.resumeCursor } : {}),
+          ...(options?.nativeContinuation && options.returnTo && preferredProvider === "claudeAgent"
+            ? { nativeResume: { nativeThreadId: options.returnTo.nativeThreadId } }
+            : {}),
           ...(options?.freshWorkspace ? { freshWorkspace: true } : {}),
           runtimeMode: desiredRuntimeMode,
         },
@@ -873,7 +876,9 @@ const make = Effect.gen(function* () {
         });
       });
 
-    if (!replacing && activeThreadSession && activeSession) {
+    // Claude reads its interrupted transcript and resume options at process startup.
+    const reopenClaude = options?.nativeContinuation && preferredProvider === "claudeAgent";
+    if (!replacing && !reopenClaude && activeThreadSession && activeSession) {
       const existingSessionThreadId = thread.id;
       const previousSelection = threadModelSelections.get(threadId);
       const selection = {
@@ -1055,11 +1060,12 @@ const make = Effect.gen(function* () {
       activeSession?.providerInstanceId === input.modelSelection?.instanceId
         ? input.returnTo
         : undefined;
-    if (input.nativeContinuation && (!resumed || activeSession?.provider !== "codex"))
+    if (input.nativeContinuation && (!resumed || !isNativeResumeProvider(activeSession?.provider)))
       return yield* new ProviderAdapterRequestError({
-        provider: "codex",
+        provider:
+          activeSession?.provider ?? providerErrorLabel(String(input.modelSelection?.instanceId)),
         method: "thread.turn.start",
-        detail: "Codex reopened a different session. The interrupted request was not sent.",
+        detail: "The provider reopened a different session. The interrupted request was not sent.",
       });
     const nativeFork =
       session.nativeForkId !== undefined &&

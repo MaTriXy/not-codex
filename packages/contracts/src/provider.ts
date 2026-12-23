@@ -50,7 +50,10 @@ export const ProviderSession = Schema.Struct({
 });
 export type ProviderSession = typeof ProviderSession.Type;
 
+const NativeResume = Schema.Struct({ nativeThreadId: TrimmedNonEmptyString });
+
 export const ProviderSessionStartInput = Schema.Struct({
+  nativeResume: Schema.optionalKey(NativeResume),
   /** A workspace handoff must never inherit the previous native conversation. */
   freshWorkspace: Schema.optionalKey(Schema.Boolean),
   threadId: ThreadId,
@@ -79,7 +82,7 @@ export const ProviderHistoryExchange = Schema.Struct({ prompt: HistoryText, answ
 export type ProviderHistoryExchange = typeof ProviderHistoryExchange.Type;
 
 export const ProviderSendTurnInput = Schema.Struct({
-  nativeResume: Schema.optionalKey(Schema.Struct({ nativeThreadId: TrimmedNonEmptyString })),
+  nativeResume: Schema.optionalKey(NativeResume),
   steer: Schema.optionalKey(
     Schema.Struct({
       expectedTurnId: TurnId,
