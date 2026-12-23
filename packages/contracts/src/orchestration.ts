@@ -500,6 +500,7 @@ export const OrchestrationThread = Schema.Struct({
         runId: RunId,
         messageId: MessageId,
         queueHeld: Schema.optionalKey(Schema.Boolean),
+        freshContext: Schema.optionalKey(Schema.Boolean),
       }),
     ),
   ),
@@ -1019,6 +1020,7 @@ const DeferredThreadLaunch = Schema.Struct({
   runSetupScript: Schema.Boolean,
 });
 export const OrchestrationV2MessageDispatch = Schema.Struct({
+  freshContext: Schema.optionalKey(Schema.Boolean),
   type: Schema.Literal("message.dispatch"),
   createdBy: Schema.Literal("user"),
   creationSource: MessageCreationSource,
@@ -1063,6 +1065,7 @@ const ClientMessageDispatch = Schema.Struct({
 }).annotate({ parseOptions: { onExcessProperty: "error" } });
 
 export const ThreadTurnStartCommand = Schema.Struct({
+  freshContext: Schema.optionalKey(Schema.Boolean),
   type: Schema.Literal("thread.turn.start"),
   commandId: CommandId,
   threadId: ThreadId,
@@ -1084,6 +1087,7 @@ export const ThreadTurnStartCommand = Schema.Struct({
 });
 
 const ClientThreadTurnStartCommand = Schema.Struct({
+  freshContext: Schema.optionalKey(Schema.Boolean),
   type: Schema.Literal("thread.turn.start"),
   commandId: CommandId,
   threadId: ThreadId,
@@ -1374,6 +1378,7 @@ export const ClientOrchestrationCommand = Schema.Union([
 export type ClientOrchestrationCommand = typeof ClientOrchestrationCommand.Type;
 
 export const ThreadTurnStartRequestedPayload = Schema.Struct({
+  freshContext: Schema.optionalKey(Schema.Boolean),
   // A command may have to wait even when the client requested immediate
   // delivery. Retain its original identity for retries after queue release.
   // A starting run has no provider turn ID. Older clients see an ordinary queued request.

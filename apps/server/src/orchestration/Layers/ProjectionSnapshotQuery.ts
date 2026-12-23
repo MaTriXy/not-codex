@@ -192,6 +192,7 @@ const ProjectionFullThreadDiffContextRowSchema = Schema.Struct({
   projectId: ProjectId,
   workspaceRoot: Schema.String,
   worktreePath: Schema.NullOr(Schema.String),
+  crossesContextBoundary: Schema.Number,
   latestCheckpointTurnCount: Schema.NullOr(NonNegativeInt),
   toCheckpointRef: Schema.NullOr(CheckpointRef),
 });
@@ -535,10 +536,12 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
       runId: RunId,
       messageId: MessageId,
       held: Schema.Number,
+      fresh: Schema.Number,
     }),
     execute: (threadId) => sql`
       SELECT e.thread_id AS "threadId", e.effect_id AS "runId",
-        json_extract(r.payload_json, '$.userMessageId') AS "messageId", COALESCE(json_extract(r.payload_json,'$.queueHeld'),0) AS held
+        json_extract(r.payload_json, '$.userMessageId') AS "messageId", COALESCE(json_extract(r.payload_json,'$.queueHeld'),0) AS held,
+        COALESCE(json_extract(r.payload_json,'$.freshContext'),0) AS fresh
       FROM orchestration_v2_effect_outbox e
       JOIN orchestration_v2_projection_runs r ON r.run_id=e.effect_id
       WHERE e.status='pending' AND e.effect_type='provider-turn.wait'
@@ -547,6 +550,17 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
   });
   const waitingRows = (threadId: ThreadId | null) =>
     listWaitingRows(threadId).pipe(
+      Effect.map((rows) =>
+        rows.map(({ threadId, runId, messageId, held, fresh }) => ({
+          threadId,
+          run: {
+            runId,
+            messageId,
+            ...(held ? { queueHeld: true } : {}),
+            ...(fresh ? { freshContext: true } : {}),
+          },
+        })),
+      ),
       Effect.mapError(
         toPersistenceSqlOrDecodeError(
           "ProjectionSnapshotQuery.waitingRuns:query",
@@ -1325,6 +1339,11 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           threads.project_id AS "projectId",
           projects.workspace_root AS "workspaceRoot",
           threads.worktree_path AS "worktreePath",
+          EXISTS(SELECT 1 FROM orchestration_v2_context_boundaries b
+            LEFT JOIN projection_turns previous ON previous.thread_id=b.thread_id AND previous.turn_id=b.previous_turn_id
+            WHERE b.thread_id=threads.thread_id AND (CASE WHEN b.previous_turn_id IS NULL THEN 0
+              ELSE COALESCE(previous.checkpoint_turn_count,9007199254740991) END)>=${checkpointTurnCount}
+          ) AS "crossesContextBoundary",
           (
             SELECT MAX(turns.checkpoint_turn_count)
             FROM projection_turns AS turns
@@ -1449,13 +1468,10 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
             stateRows,
           ]) =>
             Effect.gen(function* () {
-              const waitingByThread = new Map<
-                ThreadId,
-                Array<{ runId: RunId; messageId: MessageId; queueHeld?: boolean }>
-              >();
-              for (const { threadId, runId, messageId, held } of waiting) {
+              const waitingByThread = new Map<ThreadId, Array<(typeof waiting)[number]["run"]>>();
+              for (const { threadId, run } of waiting) {
                 const queue = waitingByThread.get(threadId) ?? [];
-                queue.push({ runId, messageId, ...(held ? { queueHeld: true } : {}) });
+                queue.push(run);
                 waitingByThread.set(threadId, queue);
               }
               const messagesByThread = new Map<string, Array<OrchestrationMessage>>();
@@ -2345,6 +2361,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
         workspaceRoot: row.value.workspaceRoot,
         worktreePath: row.value.worktreePath,
         ...readWorkspaceBase(row.value),
+        ...(row.value.crossesContextBoundary ? { crossesContextBoundary: true } : {}),
         latestCheckpointTurnCount: row.value.latestCheckpointTurnCount ?? 0,
         toCheckpointRef: row.value.toCheckpointRef,
       });
@@ -2566,11 +2583,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           : {}),
         ...(waiting.length > 0
           ? {
-              waitingRuns: waiting.map(({ runId, messageId, held }) => ({
-                runId,
-                messageId,
-                ...(held ? { queueHeld: true } : {}),
-              })),
+              waitingRuns: waiting.map(({ run }) => run),
             }
           : {}),
         messages: messageRows.map((row) => {

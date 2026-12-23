@@ -164,6 +164,7 @@ export const make = Effect.gen(function* () {
       scratchProjects: true,
       threadWorkspaceRecovery: true,
       projectWorkspaceRepair: true,
+      freshContext: true,
       threadMergeBack: true,
       threadFork: true,
       sideChats: true,

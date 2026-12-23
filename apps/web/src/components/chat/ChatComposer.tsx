@@ -543,6 +543,7 @@ export interface ChatComposerProps {
   composerRef: React.RefObject<ChatComposerHandle | null>;
 
   // Callbacks
+  freshContextAvailable?: boolean;
   sideChatsAvailable?: boolean;
   onSend: (
     e?: { preventDefault: () => void },
@@ -654,6 +655,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     composerFilesRef,
     composerTerminalContextsRef,
     composerElementContextsRef,
+    freshContextAvailable,
     sideChatsAvailable,
     onSend,
     canQueueMessage,
@@ -1161,6 +1163,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           label: "/model",
           description: "Switch response model for this thread",
         },
+        ...(freshContextAvailable && composerTrigger.rangeStart === 0
+          ? [
+              {
+                id: "slash:clear",
+                type: "slash-command" as const,
+                command: "clear" as const,
+                label: "/clear",
+                description: "Start the next message in a fresh session",
+              },
+            ]
+          : []),
         ...(sideChatsAvailable && composerTrigger.rangeStart === 0
           ? (["side", "btw"] as const).map((command) => ({
               id: "slash:" + command,
@@ -1189,16 +1202,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             ] as const)
           : []),
       ] satisfies ReadonlyArray<Extract<ComposerCommandItem, { type: "slash-command" }>>;
-      const providerSlashCommandItems = (selectedProviderStatus?.slashCommands ?? []).map(
-        (command) => ({
+      const providerSlashCommandItems = (selectedProviderStatus?.slashCommands ?? [])
+        .filter((command) => !freshContextAvailable || command.name.toLowerCase() !== "clear")
+        .map((command) => ({
           id: `provider-slash-command:${selectedProvider}:${command.name}`,
           type: "provider-slash-command" as const,
           provider: selectedProvider,
           command,
           label: `/${command.name}`,
           description: command.description ?? command.input?.hint ?? "Run provider command",
-        }),
-      );
+        }));
       const query = composerTrigger.query.trim().toLowerCase();
       const skillItems = (
         settings.showSkillsInSlashMenu
@@ -1242,6 +1255,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     return [];
   }, [
     composerTrigger,
+    freshContextAvailable,
     sideChatsAvailable,
     planModeUiEnabled,
     selectedProvider,
@@ -1843,7 +1857,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         return;
       }
       if (item.type === "slash-command") {
-        if (item.command === "side" || item.command === "btw") {
+        if (item.command === "side" || item.command === "btw" || item.command === "clear") {
           applyPromptReplacement(trigger.rangeStart, trigger.rangeEnd, "/" + item.command + " ", {
             expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd),
           });

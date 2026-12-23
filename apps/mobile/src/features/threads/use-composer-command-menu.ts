@@ -19,6 +19,7 @@ export function useComposerCommandMenu({
   projectCwd,
   selectedProviderStatus,
   hasThread,
+  freshContextAvailable = false,
   sideChatsAvailable = false,
   enabled = true,
   onChangeDraftMessage,
@@ -29,6 +30,7 @@ export function useComposerCommandMenu({
   readonly projectCwd: string | null;
   readonly selectedProviderStatus: ServerProvider | null;
   readonly hasThread: boolean;
+  readonly freshContextAvailable?: boolean;
   readonly sideChatsAvailable?: boolean;
   readonly enabled?: boolean;
   readonly onChangeDraftMessage: (value: string) => void;
@@ -76,6 +78,7 @@ export function useComposerCommandMenu({
         onUpdateInteractionMode !== undefined,
         trigger.rangeStart,
         sideChatsAvailable,
+        freshContextAvailable,
       );
     }
 
@@ -107,6 +110,7 @@ export function useComposerCommandMenu({
 
     return [];
   }, [
+    freshContextAvailable,
     hasThread,
     sideChatsAvailable,
     onUpdateInteractionMode,

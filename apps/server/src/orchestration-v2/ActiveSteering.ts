@@ -163,6 +163,7 @@ export const makeActiveSteering = Effect.fn("ActiveSteering.make")(function* (
     const waiting = yield* runs.getById(runId);
     if (
       !waiting ||
+      waiting.freshContext ||
       !canSteerWithModel(active.provider, active.modelSelection, waiting.modelSelection)
     )
       return;

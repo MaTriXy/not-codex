@@ -459,6 +459,7 @@ export const startThreadTurn: (input: StartThreadTurnInput) => CommandEffect = E
       threadId: input.threadId,
       createdBy: "user",
       creationSource: messageDispatchSource,
+      ...(input.freshContext ? { freshContext: true } : {}),
       messageId: message.messageId,
       text: message.text,
       attachments: message.attachments,

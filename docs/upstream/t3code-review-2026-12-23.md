@@ -1766,8 +1766,27 @@ The server consumes the selection when it claims the parent send. Provider setup
 can fail before that point. The transfer remains available for a later attempt.
 
 This adapts the ownership and queue checks in `349a289d78`, `ad621cc20e`
-and `0804c60a9c`. Keep `854f02bc2d` open for explicit fresh-context boundaries.
+and `0804c60a9c`.
 The upstream tool summaries and full context transfer event stream also remain open.
+
+## Start a fresh session in the same thread
+
+Adapt `99e361e415` to the Not Codex web, desktop and mobile composers.
+Servers advertise `freshContext`. Mobile saves the flag with offline messages.
+Fresh messages wait for active work and cannot become steering requests.
+A pending merge-back must reach the parent before it can start a fresh session.
+
+Migration 062 records the preceding turn when the server claims delivery.
+The server drops old resume cursors and inherited context at this point.
+The first provider turn resets the context meter. The timeline stays visible.
+An explicit fork at an older reply uses the context available at that reply.
+Rewinding past the fresh send stops the provider and restores earlier context.
+A browser test with a simulated Claude process verified that restarting the
+server resumes the new session and keeps earlier messages visible.
+
+This covers interactive history transfer in `854f02bc2d`. The upstream MCP
+app context path remains open. Review background tasks and scheduled
+runs separately from interactive sends.
 
 ## Continuing the review
 

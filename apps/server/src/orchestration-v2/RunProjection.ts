@@ -103,6 +103,7 @@ export const makeRunProjection = Effect.gen(function* () {
       SELECT 1 FROM orchestration_v2_projection_runs WHERE thread_id=${threadId}
         AND status='queued' AND json_extract(payload_json,'$.queueHeld')=1 LIMIT 1`).length > 0;
     const run: OrchestrationV2Run = {
+      ...(event.payload.freshContext ? { freshContext: true } : {}),
       id: runIdForTurn(event),
       threadId,
       ordinal: (last?.ordinal ?? 0) + 1,

@@ -1483,15 +1483,17 @@ const make = Effect.gen(function* () {
       return;
     }
     const messageText = transfer?.message ?? message.text;
-    const handoff = yield* prepare(
-      outbox.handoffs.prepare(
-        thread.id,
-        messageText,
-        event.payload.restartAttemptOrdinal && event.payload.releasedRunId
-          ? { runId: event.payload.releasedRunId, ordinal: event.payload.restartAttemptOrdinal }
-          : undefined,
-      ),
-    );
+    const handoff = event.payload.freshContext
+      ? undefined
+      : yield* prepare(
+          outbox.handoffs.prepare(
+            thread.id,
+            messageText,
+            event.payload.restartAttemptOrdinal && event.payload.releasedRunId
+              ? { runId: event.payload.releasedRunId, ordinal: event.payload.restartAttemptOrdinal }
+              : undefined,
+          ),
+        );
     if (handoff === false) return;
     const selection = selected ?? thread.modelSelection;
     if (handoff && handoff.target !== selection.instanceId) {
@@ -1507,7 +1509,7 @@ const make = Effect.gen(function* () {
         returnTo: handoff?.returnTo,
         nativeFork: handoff?.nativeFork,
         contextHandoff: handoff !== undefined,
-        freshWorkspace: handoff?.freshWorkspace,
+        freshWorkspace: event.payload.freshContext || handoff?.freshWorkspace,
         ...(message.attachments !== undefined ? { attachments: message.attachments } : {}),
         ...(handoff || selected ? { modelSelection: selection } : {}),
         interactionMode: event.payload.interactionMode,

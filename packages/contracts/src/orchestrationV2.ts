@@ -48,6 +48,7 @@ export const OrchestrationV2RunStatus = Schema.Literals([
 export type OrchestrationV2RunStatus = typeof OrchestrationV2RunStatus.Type;
 
 export const OrchestrationV2Run = Schema.Struct({
+  freshContext: Schema.optionalKey(Schema.Boolean),
   id: RunId,
   threadId: ThreadId,
   ordinal: PositiveInt,

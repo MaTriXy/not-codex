@@ -395,6 +395,7 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
     projectCwd: props.projectCwd,
     selectedProviderStatus,
     hasThread: true,
+    freshContextAvailable: !!capabilities?.freshContext,
     sideChatsAvailable,
     onChangeDraftMessage: props.onChangeDraftMessage,
     onUpdateInteractionMode: planModeEnabled ? props.onUpdateInteractionMode : undefined,

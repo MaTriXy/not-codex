@@ -19,6 +19,7 @@ import type { OrchestrationThread } from "@notcodex/contracts";
 import {
   threadDeliveryControls,
   waitingQueueControls,
+  waitingRunContent,
   workspaceDestinations,
   workspaceMoveInput,
   workspaceRepairInput,
@@ -201,6 +202,28 @@ describe("applyThreadDetailEvent", () => {
     const a = applyThreadDetailEvent(baseThread, first);
     if (a.kind !== "updated") throw new Error("Missing first message");
     expect(a.thread.runtimeMode).toBe(baseThread.runtimeMode);
+    const fresh = applyThreadDetailEvent(baseThread, {
+      ...first,
+      payload: { ...first.payload, freshContext: true },
+    });
+    if (fresh.kind !== "updated") throw new Error("Missing fresh message");
+    const messages = [
+      {
+        id: payload.messageId,
+        role: "user" as const,
+        text: "hello",
+        streaming: false,
+        turnId: null,
+        createdAt: baseThread.createdAt,
+        updatedAt: baseThread.updatedAt,
+      },
+    ];
+    expect(
+      waitingRunContent(a.thread.waitingRuns!, messages).get(payload.messageId)?.steerable,
+    ).toBe(true);
+    expect(
+      waitingRunContent(fresh.thread.waitingRuns!, messages).get(payload.messageId)?.steerable,
+    ).toBe(false);
     expect(applyThreadDetailEvent(a.thread, first).kind).toBe("unchanged");
     const b = applyThreadDetailEvent(a.thread, {
       ...first,

@@ -133,14 +133,38 @@ export const makeEventSink = Effect.gen(function* () {
             );
             if (
               transfer &&
-              (!transfer.message ||
+              (command.freshContext ||
+                !transfer.message ||
                 (command.type === "message.dispatch" &&
                   command.dispatchMode.type !== "start_immediately"))
             )
               return yield* new OrchestrationCommandInvariantError({
                 commandType: command.type,
+                detail: command.freshContext
+                  ? "Send a message without /clear to apply the merged context first."
+                  : "Fork context is pending. Send a short, ordinary message directly in the parent thread first.",
+              });
+          }
+          if (
+            (command.type === "thread.turn.start" ||
+              (command.type === "message.dispatch" &&
+                command.dispatchMode.type === "start_immediately")) &&
+            command.freshContext
+          ) {
+            // A session restored from the earlier engine may have no V2 run.
+            const session = commandReadModel.threads.find(
+              (t) => t.id === command.threadId,
+            )?.session;
+            if (
+              session?.status === "running" ||
+              session?.status === "starting" ||
+              (yield* outbox.handoffs.isBusy(command.threadId)) ||
+              (yield* outbox.runs.threadControl(command.threadId))?.hasOpenRequest
+            )
+              return yield* new OrchestrationCommandInvariantError({
+                commandType: command.type,
                 detail:
-                  "Fork context is pending. Send a short, ordinary message directly in the parent thread first.",
+                  "Queue this message or wait for the current turn before starting a fresh session.",
               });
           }
           if (command.type === "project.workspace.repair") {
@@ -290,6 +314,38 @@ export const makeEventSink = Effect.gen(function* () {
             const thread = commandReadModel.threads.find((t) => t.id === command.threadId);
             const base = eventBases.find((e) => e.type === "thread.session-set");
             if (thread && base) {
+              const activeTurnId = command.session.activeTurnId;
+              if (
+                command.session.status === "running" &&
+                activeTurnId &&
+                activeTurnId !== thread.session?.activeTurnId
+              ) {
+                const [fresh] = yield* sql`UPDATE orchestration_v2_context_boundaries AS b
+                  SET first_turn_id=${activeTurnId} WHERE thread_id=${thread.id} AND first_turn_id IS NULL
+                  AND EXISTS(SELECT 1 FROM orchestration_v2_projection_runs r
+                    WHERE r.thread_id=b.thread_id AND r.run_id=b.run_id AND r.status IN ('starting','running'))
+                  RETURNING run_id`;
+                if (fresh) {
+                  const eventId = EventId.make(base.eventId + "-fresh");
+                  events.unshift({
+                    ...base,
+                    eventId,
+                    type: "thread.activity-appended",
+                    payload: {
+                      threadId: thread.id,
+                      activity: {
+                        id: eventId,
+                        tone: "info",
+                        kind: "context.fresh-session",
+                        summary: "Started a fresh session",
+                        payload: {},
+                        turnId: activeTurnId,
+                        createdAt: base.occurredAt,
+                      },
+                    },
+                  });
+                }
+              }
               if (
                 command.completedTurnId &&
                 command.nativeForkPoint &&

@@ -152,6 +152,10 @@ export const makeEffectOutbox = Effect.gen(function* () {
         event.payload.activity.kind === "context-compaction")
     ) {
       yield* handoffs.invalidate(event.payload.threadId);
+      if (event.type === "thread.reverted")
+        yield* handoffs.restoreAfterRewind(event.payload.threadId, event.eventId);
+      if (event.type === "thread.deleted" || event.type === "thread.created")
+        yield* sql`DELETE FROM orchestration_v2_context_boundaries WHERE thread_id=${event.payload.threadId}`;
       if (event.type !== "thread.activity-appended")
         yield* mergeBacks.invalidate(event.payload.threadId);
     }
@@ -269,6 +273,8 @@ export const makeEffectOutbox = Effect.gen(function* () {
           AND (json_type(payload_json,'$.phase') IS NULL OR json_extract(payload_json,'$.phase')='released')
         RETURNING updated_at`;
         if (!row) return false;
+        if (event.payload.freshContext)
+          yield* handoffs.startFresh(event.payload.threadId, runIdForTurn(event));
         if (mergeBackId && !(yield* mergeBacks.consume(event.payload.threadId, mergeBackId)))
           return yield* new ContextHandoffChanged({});
         if (

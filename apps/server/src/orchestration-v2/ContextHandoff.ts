@@ -151,15 +151,54 @@ export const makeContextHandoffs = Effect.gen(function* () {
       (thread_id,provider_instance_id,run_id,identity_hash) VALUES (${threadId},${target},${runId},${identity})`;
     return true;
   });
+  const startFresh = Effect.fn("ContextHandoff.startFresh")(function* (
+    threadId: ThreadId,
+    runId: string,
+  ) {
+    yield* invalidate(threadId);
+    yield* sql`DELETE FROM orchestration_v2_pending_context_handoffs WHERE thread_id=${threadId}`;
+    yield* sql`INSERT INTO orchestration_v2_context_boundaries(thread_id,run_id,previous_turn_id)
+      VALUES(${threadId},${runId},(SELECT turn_id FROM projection_turns
+        WHERE thread_id=${threadId} AND turn_id IS NOT NULL ORDER BY row_id DESC LIMIT 1))`;
+  });
+  // An explicit fork of an earlier reply can see that reply's own context.
+  // A live handoff or side chat must obey even a boundary with no reply yet.
+  const boundary = Effect.fn("ContextHandoff.boundary")(function* (
+    threadId: ThreadId,
+    through: number | null,
+  ) {
+    const [row] = yield* sql<{ position: number | null }>`
+      SELECT MAX(CASE WHEN b.previous_turn_id IS NULL THEN 0 ELSE COALESCE(t.row_id,9007199254740991) END) AS position
+      FROM orchestration_v2_context_boundaries b
+      LEFT JOIN projection_turns t ON t.thread_id=b.thread_id AND t.turn_id=b.previous_turn_id
+      WHERE b.thread_id=${threadId} AND (${through} IS NULL OR t.row_id IS NULL OR t.row_id<${through})`;
+    return row?.position ?? null;
+  });
+  const restoreAfterRewind = Effect.fn("ContextHandoff.restoreAfterRewind")(function* (
+    threadId: ThreadId,
+    eventId: string,
+  ) {
+    const removed =
+      yield* sql`DELETE FROM orchestration_v2_context_boundaries AS b WHERE thread_id=${threadId}
+      AND NOT EXISTS(SELECT 1 FROM orchestration_v2_projection_runs r JOIN projection_thread_messages m
+        ON m.thread_id=r.thread_id AND m.message_id=json_extract(r.payload_json,'$.userMessageId')
+        WHERE r.run_id=b.run_id AND r.thread_id=b.thread_id) RETURNING run_id`;
+    if (!removed.length) return;
+    const [owner] = yield* sql<{ instanceId: ProviderInstanceId }>`
+      SELECT json_extract(model_selection_json,'$.instanceId') AS instanceId FROM projection_threads WHERE thread_id=${threadId}`;
+    if (owner) yield* stage(threadId, eventId, owner.instanceId, undefined);
+  });
   const readExchanges = Effect.fn("ContextHandoff.readExchanges")(function* (
     threadId: ThreadId,
     restartId: string | null,
     through: number | null,
     includeInherited = true,
+    live = false,
   ) {
     // Read from the visible projection after any rollback, and bound each
     // column in SQLite. Never include tool payloads, attachments or queued text.
     // A code point beyond the limit distinguishes an exact fit from a cut.
+    const after = yield* boundary(threadId, live ? null : through);
     const readLimit = PROVIDER_HISTORY_TEXT_LIMIT + 1;
     // Include acknowledged steers only while both the original prompt and
     // the follow-up still belong to a completed turn or a prior attempt of
@@ -194,12 +233,12 @@ export const makeContextHandoffs = Effect.gen(function* () {
         AND replaced.provider_turn_id=t.turn_id AND replaced.status='superseded'
         AND json_extract(replaced.payload_json,'$.userMessageId')=t.pending_message_id
       LEFT JOIN projection_thread_messages a ON replaced.run_id IS NULL AND a.thread_id=t.thread_id AND a.message_id=t.assistant_message_id AND a.role='assistant' AND a.is_streaming=0 AND t.state='completed'
-      WHERE t.thread_id=${threadId} AND (u.text <> '' OR a.text <> '')
+      WHERE t.thread_id=${threadId} AND t.row_id > ${after ?? 0} AND (u.text <> '' OR a.text <> '')
         AND (${through} IS NULL OR t.row_id <= ${through})
         AND (((t.state='completed' OR t.row_id=${through}) AND replaced.run_id IS NULL) OR replaced.run_id=${restartId})
       ORDER BY t.row_id DESC LIMIT ${PROVIDER_HISTORY_EXCHANGE_LIMIT}`;
     const remaining = PROVIDER_HISTORY_EXCHANGE_LIMIT - exchanges.length;
-    if (!includeInherited || !remaining) return exchanges;
+    if (after !== null || !includeInherited || !remaining) return exchanges;
     // Oldest context comes from the immutable parent snapshot. Position -1
     // keeps it out of the incremental history of a resumed native session.
     const inherited = yield* sql<
@@ -216,11 +255,12 @@ export const makeContextHandoffs = Effect.gen(function* () {
     threadId: ThreadId,
     requested: TurnId | null,
   ) {
+    const after = requested === null ? yield* boundary(threadId, null) : null;
     const [turn] = yield* sql<{
       position: number;
       turnId: string;
     }>`SELECT t.row_id AS position, t.turn_id AS turnId FROM projection_turns t
-      WHERE t.thread_id=${threadId} AND t.turn_id IS NOT NULL ${requested === null ? sql`` : sql`AND t.turn_id=${requested}`}
+      WHERE t.thread_id=${threadId} AND t.row_id>${after ?? 0} AND t.turn_id IS NOT NULL ${requested === null ? sql`` : sql`AND t.turn_id=${requested}`}
         AND t.state IN ('completed','interrupted','error')
         AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_run_attempts a
           WHERE a.thread_id=t.thread_id AND a.provider_turn_id=t.turn_id
@@ -237,11 +277,13 @@ export const makeContextHandoffs = Effect.gen(function* () {
         substr(a.text,1,${PROVIDER_HISTORY_TEXT_LIMIT + 1}) AS answer FROM projection_turns t
         JOIN projection_thread_messages u ON u.thread_id=t.thread_id AND u.message_id=t.pending_message_id AND u.role='user'
         LEFT JOIN projection_thread_messages a ON a.thread_id=t.thread_id AND a.message_id=t.assistant_message_id AND a.role='assistant'
-        WHERE t.thread_id=${threadId} AND t.state='running' AND u.text <> ''
+        WHERE t.thread_id=${threadId} AND t.row_id>${after ?? 0} AND t.state='running' AND u.text <> ''
         ORDER BY t.row_id DESC LIMIT 1`;
       exchanges.push(...digest);
     }
-    exchanges.push(...(yield* readExchanges(threadId, null, turn?.position ?? 0)));
+    exchanges.push(
+      ...(yield* readExchanges(threadId, null, turn?.position ?? 0, true, requested === null)),
+    );
     return {
       turnId: turn ? TurnId.make(turn.turnId) : null,
       history: exchanges.slice(0, PROVIDER_HISTORY_EXCHANGE_LIMIT).map(({ prompt, answer }) => ({
@@ -348,6 +390,8 @@ export const makeContextHandoffs = Effect.gen(function* () {
     return rows.length === 1;
   });
   return {
+    startFresh,
+    restoreAfterRewind,
     isBusy,
     readExchanges,
     forkHistory,

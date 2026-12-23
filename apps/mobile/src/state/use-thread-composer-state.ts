@@ -1,3 +1,9 @@
+import {
+  armFreshSession,
+  disarmFreshSession,
+  freshSessionArms,
+} from "@notcodex/client-runtime/state/threads";
+import { isClearComposerCommand } from "@notcodex/shared/composerTrigger";
 import { parseSideChatCommand } from "@notcodex/shared/sideChat";
 import { useStartSideChat } from "./use-start-side-chat";
 import { validateDraftFileAttachments } from "../lib/attachmentUpload";
@@ -109,6 +115,7 @@ export function useThreadComposerState(
   const selectedThreadKey = selectedThreadShell
     ? scopedThreadKey(selectedThreadShell.environmentId, selectedThreadShell.id)
     : null;
+  const armed = useAtomValue(freshSessionArms).get(selectedThreadKey ?? "");
   const selectedThreadQueuedMessages = useMemo(
     () => (selectedThreadKey ? (queuedMessagesByThreadKey[selectedThreadKey] ?? []) : []),
     [queuedMessagesByThreadKey, selectedThreadKey],
@@ -268,8 +275,30 @@ export function useThreadComposerState(
         // The parent feed must not anchor or arm a Live Activity for a child message.
         return null;
       }
-      const queueAfterActive = mode === "queue_after_active";
-      const target = typeof mode === "object" ? mode : undefined;
+      if (capabilities?.freshContext && isClearComposerCommand(text) && !attachments.length) {
+        if (selectedThreadDetail?.pendingMergeBackFrom) {
+          Alert.alert(
+            "Fork context pending",
+            "Send a message with the merged context before using /clear.",
+          );
+          return null;
+        }
+        armFreshSession(appAtomRegistry, threadKey);
+        clearComposerDraftContent(threadKey);
+        return null;
+      }
+      const fresh = appAtomRegistry.get(freshSessionArms).get(threadKey);
+      if (fresh && !capabilities?.freshContext) {
+        Alert.alert("Fresh sessions unavailable", "Cancel the fresh session to send normally.");
+        return null;
+      }
+      const queueAfterActive =
+        mode === "queue_after_active" ||
+        (!!fresh &&
+          (thread.session?.status === "running" ||
+            mode === "restart_active" ||
+            typeof mode === "object"));
+      const target = !fresh && typeof mode === "object" ? mode : undefined;
       if (
         target &&
         (!capabilities?.restartWithProvider ||
@@ -278,11 +307,12 @@ export function useThreadComposerState(
         return null;
       const outgoingModel =
         target?.selection ?? resolveDraftModel(draft.modelSelection, thread.modelSelection);
-      const restart = mode === "restart_active" || !!target;
+      const restart = !fresh && (mode === "restart_active" || !!target);
       if (restart && !restartTurnId) return null;
       const steerTurnId = restart
         ? restartTurnId
-        : !queueAfterActive &&
+        : !fresh &&
+            !queueAfterActive &&
             supportsMessageDispatch &&
             !selectedThreadShell.hasPendingApprovals &&
             !selectedThreadShell.hasPendingUserInput
@@ -329,6 +359,7 @@ export function useThreadComposerState(
           ...(steerTurnId ? { steerTurnId } : {}),
           ...(restart ? { restartActive: true as const } : {}),
           ...(target ? { sourceProviderInstanceId: target.sourceProviderInstanceId } : {}),
+          ...(fresh ? { freshContext: true as const } : {}),
           ...(queueAfterActive ? { queueAfterActive: true as const } : {}),
           text,
           attachments,
@@ -338,6 +369,7 @@ export function useThreadComposerState(
           interactionMode: draft.interactionMode ?? thread.interactionMode,
           createdAt: metadata.createdAt,
         });
+        if (fresh) disarmFreshSession(appAtomRegistry, threadKey, fresh);
         clearComposerDraftContent(threadKey);
         return messageId;
       } catch (error) {
@@ -519,7 +551,11 @@ export function useThreadComposerState(
   return {
     selectedThreadFeed,
     canQueueMessage,
-    canRestartRun: !!restartTurnId,
+    cancelFreshSession:
+      armed && selectedThreadKey
+        ? () => disarmFreshSession(appAtomRegistry, selectedThreadKey, armed)
+        : undefined,
+    canRestartRun: !armed && !!restartTurnId,
     selectedThreadQueueCount,
     activeWorkStartedAt,
     draftMessage,

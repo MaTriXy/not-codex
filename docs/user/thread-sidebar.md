@@ -93,6 +93,18 @@ The next message opens a new session in an empty folder.
 Your conversation stays in the thread.
 Files and open terminals stay in the original folder.
 
+## Start a fresh session
+
+Send `/clear` by itself in an existing conversation. Send the next message
+to start a fresh provider session. You can cancel before you send that message.
+The thread keeps its earlier messages and working folder.
+The provider can still read files in that folder.
+
+If the agent is busy, the next message waits for the current turn.
+Send any pending fork content to the parent before you use `/clear`.
+New side chats use only the history from the fresh session.
+You can still fork an earlier reply with its original context.
+
 ## Ask a question in a side chat
 
 In an active parent thread, send `/side <question>` or `/btw <question>`.

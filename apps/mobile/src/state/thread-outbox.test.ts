@@ -46,6 +46,41 @@ function queuedMessage(input: {
 }
 
 describe("thread outbox", () => {
+  it.each([true, false])(
+    "retains fresh context while offline with a waiting message %s",
+    (waiting) => {
+      const message = {
+        ...queuedMessage({ messageId: "fresh", createdAt: "2026-01-01T00:00:00.000Z" }),
+        freshContext: true,
+        ...(waiting
+          ? { queueAfterActive: true as const, messageDispatchSource: "mobile" as const }
+          : {}),
+      } as const;
+      const stored = encodeQueuedThreadMessage(message);
+      expect(stored).toMatchObject({ schemaVersion: 9, freshContext: true });
+      expect(decodeQueuedThreadMessage(stored)).toEqual(message);
+      expect(() => decodeQueuedThreadMessage({ ...message, schemaVersion: 3 })).toThrow();
+      expect(() =>
+        encodeQueuedThreadMessage({ ...message, steerTurnId: TurnId.make("active") }),
+      ).toThrow();
+      const input = {
+        isCreation: false,
+        threadExists: true,
+        shellStatus: "live",
+        environmentConnected: true,
+        threadBusy: false,
+        freshContext: true,
+        supportsQueueAfterActive: true,
+        supportsMessageDispatch: true,
+        ...(waiting ? { queueAfterActive: true, messageDispatchSource: "mobile" as const } : {}),
+      } as const;
+      expect(resolveThreadOutboxDeliveryAction(input)).toBe("wait");
+      expect(resolveThreadOutboxDeliveryAction({ ...input, supportsFreshContext: true })).toBe(
+        "send",
+      );
+    },
+  );
+
   it("rejects a stale revision before its payload reaches durable storage", async () => {
     const registry = AtomRegistry.make();
     const writes: string[] = [];

@@ -25,7 +25,7 @@ import * as Ref from "effect/Ref";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { Atom } from "effect/unstable/reactivity";
+import { Atom, type AtomRegistry } from "effect/unstable/reactivity";
 
 import { EnvironmentRegistry } from "../connection/registry.ts";
 import { connectionProjectionPhase } from "../connection/model.ts";
@@ -573,6 +573,26 @@ export * from "./archivedThreads.ts";
 export * from "./checkpointDiff.ts";
 export * from "./threadSnapshotHttp.ts";
 export * from "./composerPathSearch.ts";
+// An in-flight send may complete after the user has armed a new session.
+// The token belongs to one send in one environment, not to a global toggle.
+export const freshSessionArms = Atom.make<ReadonlyMap<string, symbol>>(new Map()).pipe(
+  Atom.keepAlive,
+);
+export function armFreshSession(registry: AtomRegistry.AtomRegistry, key: string) {
+  registry.set(freshSessionArms, new Map(registry.get(freshSessionArms)).set(key, Symbol()));
+}
+export function disarmFreshSession(
+  registry: AtomRegistry.AtomRegistry,
+  key: string,
+  token: symbol,
+) {
+  const current = registry.get(freshSessionArms);
+  if (current.get(key) !== token) return;
+  const next = new Map(current);
+  next.delete(key);
+  registry.set(freshSessionArms, next);
+}
+
 export * from "./threadCommands.ts";
 export * from "./threadDetail.ts";
 export * from "./threadReducer.ts";
@@ -673,7 +693,7 @@ export function waitingRunContent(
   messages: OrchestrationThread["messages"],
   provider = "codex",
 ) {
-  const remaining = new Set(runs.map((run) => run.messageId));
+  const remaining = new Map(runs.map((run) => [run.messageId, run] as const));
   const result = new Map<
     string,
     {
@@ -685,11 +705,15 @@ export function waitingRunContent(
   >();
   for (let index = messages.length - 1; index >= 0 && remaining.size; index--) {
     const message = messages[index];
-    if (message && remaining.delete(message.id)) {
+    const run = message && remaining.get(message.id);
+    if (message && run) {
+      remaining.delete(message.id);
       result.set(message.id, {
         text: message.text,
         attachments: message.attachments ?? [],
-        steerable: canSteerMessage(provider, message.text, !!message.attachments?.length),
+        steerable:
+          !run.freshContext &&
+          canSteerMessage(provider, message.text, !!message.attachments?.length),
         label: message.text.trim() || message.attachments?.[0]?.name || "Message",
       });
     }
