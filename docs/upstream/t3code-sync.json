@@ -6548,6 +6548,21 @@
       "sha": "5bf19d12b0fd54fc9999579869bcf264bc555874",
       "disposition": "port",
       "notes": "Start the automatic run on a root Claude init after an idle task notification. Keep Working visible while Claude prepares its reply. Ignore nested init frames."
+    },
+    {
+      "sha": "629d5083b7b0278edf0a5f587f25b8d40c3fdfb2",
+      "disposition": "port",
+      "notes": "Recognize a missing Claude conversation on resume. Retire only the matching session and start fresh with completed history on the next user send. Verify recovery across two server restarts."
+    },
+    {
+      "sha": "7b47a2173d9fc18a5ccf89be8bde3e3cd96bf9b2",
+      "disposition": "defer",
+      "notes": "Remove inherited interrupted-turn instructions from ordinary launches. Review explicit manual continuation and the failed transcript guard together."
+    },
+    {
+      "sha": "ddc4f576023b3bf7ead6c831510c1d72316bb1c2",
+      "disposition": "defer",
+      "notes": "Keep saved Claude sessions on unrelated errors. Verify provider changes when a query exits before it receives the prompt."
     }
   ]
 }

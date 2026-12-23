@@ -97,6 +97,28 @@ export const makeContextHandoffs = Effect.gen(function* () {
         AND status IN ('pending','running') LIMIT 1`;
     return busy.length !== 0;
   });
+  // The rejected turn is still active here. Stage history for the next
+  // user send, without retrying the failed message or changing providers.
+  const retireMissingClaudeSession = Effect.fn("ContextHandoff.retireMissingClaudeSession")(
+    function* (
+      threadId: ThreadId,
+      eventId: string,
+      instanceId: ProviderInstanceId,
+      sessionId: string,
+    ) {
+      const [retired] =
+        yield* sql`UPDATE provider_session_runtime SET resume_cursor_json=NULL,status='stopped'
+      WHERE thread_id=${threadId} AND provider_name='claudeAgent' AND provider_instance_id=${instanceId}
+      AND COALESCE(json_extract(resume_cursor_json,'$.resume'),json_extract(resume_cursor_json,'$.sessionId'))=${sessionId}
+      RETURNING thread_id`;
+      if (!retired) return false;
+      yield* sql`DELETE FROM orchestration_v2_provider_returns WHERE thread_id=${threadId} AND provider_instance_id=${instanceId}`;
+      const intent = yield* pending(threadId);
+      if (!intent || intent.target === instanceId)
+        yield* stage(threadId, eventId, instanceId, undefined);
+      return true;
+    },
+  );
   const schedule = Effect.fn("ContextHandoff.schedule")(function* (
     threadId: ThreadId,
     id: string,
@@ -400,6 +422,7 @@ export const makeContextHandoffs = Effect.gen(function* () {
     pending,
     pendingWorkspace: (threadId: ThreadId) =>
       pending(threadId).pipe(Effect.map(isWorkspaceHandoff)),
+    retireMissingClaudeSession,
     schedule,
     switchForRestart,
     returnOwner,

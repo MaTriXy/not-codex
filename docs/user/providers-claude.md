@@ -42,6 +42,16 @@ You do not need to send another prompt.
 Messages already in the queue keep their saved model. If Plan mode
 prevents a live change, automatic replies keep the current model.
 
+## Missing Claude conversations
+
+If Claude cannot find a saved conversation, Not Codex keeps the thread
+and shows an error. It does not send the failed message again.
+
+Send a message to start a new Claude session. Not Codex includes recent
+completed exchanges from the thread. If you used `/clear`, it includes
+only exchanges after that command. Send the failed message again if
+you still want Claude to act on it.
+
 ## Reduce Context Usage
 
 In Settings, open a Claude provider and set **Auto-compact after** to a token count between
