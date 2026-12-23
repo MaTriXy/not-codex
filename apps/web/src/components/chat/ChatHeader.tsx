@@ -205,19 +205,24 @@ export const ChatHeader = memo(function ChatHeader({
       className="@container/header-actions flex min-w-0 flex-1 items-center gap-2 sm:gap-3"
       onContextMenu={handleHeaderContextMenu}
     >
-      <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden sm:gap-3">
+      <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden @max-[380px]/header-actions:gap-1 sm:gap-3">
         {/* The project always leads the header: knowing which project a
             thread lives in is priority zero, and the thread title alone
             doesn't answer it. */}
         {activeProjectName ? (
-          <span className="inline-flex min-w-0 max-w-[55%] shrink-0 items-center gap-2">
+          <span
+            className="inline-flex min-w-0 max-w-[55%] shrink-0 items-center gap-2 @max-[380px]/header-actions:gap-1"
+            title={activeProjectName}
+          >
             <span className="inline-flex min-w-0 items-center gap-1.5">
-              <ProjectFavicon
-                environmentId={activeThreadEnvironmentId}
-                cwd={activeProjectCwd ?? ""}
-                faviconPath={activeProjectFaviconPath}
-                className="size-3.5"
-              />
+              <span className="shrink-0 @max-[380px]/header-actions:hidden">
+                <ProjectFavicon
+                  environmentId={activeThreadEnvironmentId}
+                  cwd={activeProjectCwd ?? ""}
+                  faviconPath={activeProjectFaviconPath}
+                  className="size-3.5"
+                />
+              </span>
               <span className="max-w-40 truncate text-sm font-medium text-muted-foreground">
                 {activeProjectName}
               </span>
@@ -259,7 +264,7 @@ export const ChatHeader = memo(function ChatHeader({
               </h2>
               <ChevronDownIcon
                 aria-hidden
-                className="size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover/thread-title:opacity-100 group-focus-visible/thread-title:opacity-100"
+                className="size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity @max-[380px]/header-actions:hidden group-hover/thread-title:opacity-100 group-focus-visible/thread-title:opacity-100"
               />
             </TooltipTrigger>
             <TooltipPopup side="top">{activeThreadTitle}</TooltipPopup>
@@ -283,7 +288,7 @@ export const ChatHeader = memo(function ChatHeader({
       <div
         data-chat-header-actions
         className={cn(
-          "flex shrink-0 items-center justify-end gap-2 @3xl/header-actions:gap-3",
+          "flex shrink-0 items-center justify-end gap-2 @max-[380px]/header-actions:gap-0.5 @3xl/header-actions:gap-3",
           rightPanelOpen ? "pr-0" : "pr-16",
         )}
       >

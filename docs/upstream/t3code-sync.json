@@ -6088,6 +6088,16 @@
       "sha": "e44e64781956cc5d470eda5e98d028151d5b8535",
       "disposition": "defer",
       "notes": "The Not Codex file viewer lacks the upstream office spreadsheet surface. Review signed local number formats with formula escaping when porting that viewer."
+    },
+    {
+      "sha": "ce782207ee97b789903db074d9c873f1fcac8732",
+      "disposition": "defer",
+      "notes": "Web already limits uploads to three per environment. Mobile serializes draft upload receipts and abandonment cleanup. Bring the shared concurrency limit over with the composer registry in 9bc7a56848 so out-of-order completions cannot overwrite receipts."
+    },
+    {
+      "sha": "b9f5a86e161c6312c041cec38e19dd19c904264e",
+      "disposition": "defer",
+      "notes": "This change targets apps/mobile-nitro, which is absent here. Review inspector restoration on rotation with the native split-view navigator."
     }
   ]
 }
