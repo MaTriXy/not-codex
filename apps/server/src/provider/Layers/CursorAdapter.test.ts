@@ -9,6 +9,7 @@ import { assert, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -532,6 +533,17 @@ cursorAdapterTestLayer("CursorAdapterLive", (it) => {
           "mode",
         ]);
 
+        assert.isTrue(
+          Exit.hasInterrupts(
+            yield* Effect.exit(
+              adapter.sendTurn(
+                { threadId, input: "cancelled", modelSelection, interactionMode: "default" },
+                Effect.interrupt,
+              ),
+            ),
+          ),
+        );
+        assert.isTrue((yield* adapter.listSessions()).every((s) => s.activeTurnId === undefined));
         yield* adapter.sendTurn({
           threadId,
           input: "hello mock",

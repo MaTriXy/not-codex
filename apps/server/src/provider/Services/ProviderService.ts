@@ -51,6 +51,9 @@ export interface ProviderServiceShape {
    */
   readonly sendTurn: (
     input: ProviderSendTurnInput,
+    // Run after preparation, before starting a turn or transferring history.
+    // Cancellation interrupts this effect. Never send a prompt if it does.
+    onPromptOffer?: Effect.Effect<void>,
   ) => Effect.Effect<ProviderTurnStartResult, ProviderServiceError>;
 
   /**

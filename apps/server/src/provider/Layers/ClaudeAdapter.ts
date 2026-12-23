@@ -4679,6 +4679,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
   const sendLocked = Effect.fn("ClaudeAdapter.sendLocked")(function* (
     context: ClaudeSessionContext,
     input: ProviderSendTurnInput,
+    onPromptOffer?: Effect.Effect<void>,
   ) {
     if (context.stopped || sessions.get(input.threadId) !== context)
       return yield* new ProviderAdapterRequestError({
@@ -4805,6 +4806,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
 
     if (input.interactionMode) context.inPlanMode = input.interactionMode === "plan";
     const turnId = steeringTurnState?.turnId ?? TurnId.make(yield* randomUUIDv4);
+    const message = yield* buildUserMessageEffect(input, {
+      fileSystem,
+      attachmentsDir: serverConfig.attachmentsDir,
+      boundInstanceId,
+    });
+
+    yield* onPromptOffer ?? Effect.void;
     if (steeringTurnState === null) {
       const steering = makeClaudeSteerReceipts();
       const move = context.query.backgroundTasks?.bind(context.query);
@@ -4861,12 +4869,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       });
     }
 
-    const message = yield* buildUserMessageEffect(input, {
-      fileSystem,
-      attachmentsDir: serverConfig.attachmentsDir,
-      boundInstanceId,
-    });
-
     yield* Queue.offer(context.promptQueue, {
       type: "message",
       message,
@@ -4881,10 +4883,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     };
   });
 
-  const sendTurn: ClaudeAdapterShape["sendTurn"] = Effect.fn("sendTurn")(function* (input) {
-    const context = yield* requireSession(input.threadId);
-    return yield* context.sendLock.withPermit(sendLocked(context, input));
-  });
+  const sendTurn: ClaudeAdapterShape["sendTurn"] = Effect.fn("sendTurn")(
+    function* (input, onPromptOffer) {
+      const context = yield* requireSession(input.threadId);
+      return yield* context.sendLock.withPermit(sendLocked(context, input, onPromptOffer));
+    },
+  );
 
   const interruptTurn: ClaudeAdapterShape["interruptTurn"] = Effect.fn("interruptTurn")(
     function* (threadId, turnId) {

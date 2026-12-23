@@ -27,6 +27,7 @@ import type {
 
 export interface TestTurnResponse {
   readonly events: ReadonlyArray<FixtureProviderRuntimeEvent>;
+  readonly autoComplete?: boolean;
   readonly mutateWorkspace?: (input: {
     readonly cwd: string;
     readonly turnCount: number;
@@ -288,13 +289,17 @@ export const makeTestProviderAdapterHarness = (options?: MakeTestProviderAdapter
         return session;
       });
 
-    const sendTurn: ProviderAdapterShape<ProviderAdapterError>["sendTurn"] = (input) =>
+    const sendTurn: ProviderAdapterShape<ProviderAdapterError>["sendTurn"] = (
+      input,
+      onPromptOffer,
+    ) =>
       Effect.gen(function* () {
         const state = sessions.get(input.threadId);
         if (!state) {
           return yield* missingSessionEffect(provider, input.threadId);
         }
 
+        yield* onPromptOffer ?? Effect.void;
         state.turnCount += 1;
         const turnCount = state.turnCount;
         const turnId = TurnId.make(`turn-${turnCount}`);
@@ -367,7 +372,7 @@ export const makeTestProviderAdapterHarness = (options?: MakeTestProviderAdapter
           turns: [...state.snapshot.turns, nextTurn],
         };
 
-        if (deferredTurnCompletedEvents.length === 0) {
+        if (deferredTurnCompletedEvents.length === 0 && response.autoComplete !== false) {
           yield* emit({
             type: "turn.completed",
             eventId: nextEventId(input.threadId),

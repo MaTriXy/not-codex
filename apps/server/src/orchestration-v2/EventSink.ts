@@ -552,12 +552,29 @@ export const makeEventSink = Effect.gen(function* () {
               nextEvent.type === "thread.turn-interrupt-requested" && "turnId" in nextEvent.payload
                 ? (nextEvent.payload.turnId ?? undefined)
                 : undefined;
-            if (
+            const pendingPrompt =
               nextEvent.type === "thread.turn-interrupt-requested" &&
-              (command.type === "queued-run.cancel" ||
-                (command.type === "run.interrupt" && turnId === undefined))
-            ) {
-              const queuedMessageId = yield* outbox.cancelQueued(command, nextEvent.occurredAt);
+              command.type === "thread.turn.interrupt" &&
+              turnId === undefined
+                ? yield* outbox.runs.pendingPrompt(command.threadId)
+                : undefined;
+            const cancellation =
+              command.type === "queued-run.cancel" ||
+              (command.type === "run.interrupt" && turnId === undefined)
+                ? command
+                : pendingPrompt && command.type === "thread.turn.interrupt"
+                  ? {
+                      type: "queued-run.cancel" as const,
+                      runId: pendingPrompt,
+                      threadId: command.threadId,
+                      commandId: command.commandId,
+                    }
+                  : undefined;
+            if (nextEvent.type === "thread.turn-interrupt-requested" && cancellation) {
+              const queuedMessageId = yield* outbox.cancelQueued(
+                cancellation,
+                nextEvent.occurredAt,
+              );
               if (!queuedMessageId)
                 return yield* new OrchestrationCommandInvariantError({
                   commandType: command.type,
@@ -566,13 +583,19 @@ export const makeEventSink = Effect.gen(function* () {
                       ? "The requested run is no longer the active run."
                       : "The requested run is not queued on this thread.",
                 });
-              if (command.type === "run.interrupt" && command.holdQueue)
-                yield* outbox.setQueueHeld(command.threadId, true);
-              const restoredPendingStart = yield* outbox.runs.latestPendingStart(command.threadId);
+              if (
+                (command.type === "run.interrupt" || command.type === "thread.turn.interrupt") &&
+                command.holdQueue
+              )
+                yield* outbox.setQueueHeld(cancellation.threadId, true);
+              const restoredPendingStart = yield* outbox.runs.latestPendingStart(
+                cancellation.threadId,
+              );
               event = {
                 ...nextEvent,
                 payload: {
                   ...nextEvent.payload,
+                  runId: cancellation.runId,
                   queuedMessageId,
                   ...(restoredPendingStart ? { restoredPendingStart } : {}),
                 },

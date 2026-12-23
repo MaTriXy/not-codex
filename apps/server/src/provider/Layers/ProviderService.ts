@@ -672,127 +672,129 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
     },
   );
 
-  const sendTurn: ProviderServiceMethod<"sendTurn"> = Effect.fn("sendTurn")(function* (rawInput) {
-    const parsed = yield* decodeInputOrValidationError({
-      operation: "ProviderService.sendTurn",
-      schema: ProviderSendTurnInput,
-      payload: rawInput,
-    });
-
-    const attachments = parsed.attachments ?? [];
-    if (!parsed.input && attachments.length === 0) {
-      return yield* toValidationError(
-        "ProviderService.sendTurn",
-        "Either input text or at least one attachment is required",
-      );
-    }
-
-    // Adapters inline attachment pixels into model input, but an agent's file
-    // tools cannot dereference those pixels. Append each validated server-local
-    // path so the agent can inspect or copy the original file. Access remains
-    // subject to the provider's normal sandbox and approval policy; this layer
-    // deliberately does not grant the shared attachments directory globally.
-    const attachmentPathLines = attachments.flatMap((attachment) => {
-      const attachmentPath = resolveAttachmentPath({
-        attachmentsDir: serverConfig.attachmentsDir,
-        attachment,
-      });
-      return attachmentPath === null
-        ? []
-        : [
-            `[Attached ${attachment.type} ${encodePromptStringLiteral(attachment.name)} is saved at path ${encodePromptStringLiteral(attachmentPath)}]`,
-          ];
-    });
-    const inputWithAttachmentPaths =
-      attachmentPathLines.length === 0
-        ? parsed.input
-        : [parsed.input, attachmentPathLines.join("\n")]
-            .filter((part): part is string => typeof part === "string" && part.length > 0)
-            .join("\n\n");
-    const input = {
-      ...parsed,
-      ...(inputWithAttachmentPaths !== undefined ? { input: inputWithAttachmentPaths } : {}),
-      attachments,
-    };
-    yield* Effect.annotateCurrentSpan({
-      "provider.operation": "send-turn",
-      "provider.thread_id": input.threadId,
-      "provider.interaction_mode": input.interactionMode,
-      "provider.attachment_count": input.attachments.length,
-    });
-    let metricProvider = "unknown";
-    let metricModel = input.modelSelection?.model;
-    return yield* Effect.gen(function* () {
-      const routed = yield* resolveRoutableSession({
-        threadId: input.threadId,
+  const sendTurn: ProviderServiceMethod<"sendTurn"> = Effect.fn("sendTurn")(
+    function* (rawInput, onPromptOffer) {
+      const parsed = yield* decodeInputOrValidationError({
         operation: "ProviderService.sendTurn",
-        allowRecovery: !input.steer,
+        schema: ProviderSendTurnInput,
+        payload: rawInput,
       });
-      if (
-        input.steer &&
-        (!isSteeringProvider(routed.adapter.provider) ||
-          input.history?.length ||
-          !input.modelSelection)
-      )
+
+      const attachments = parsed.attachments ?? [];
+      if (!parsed.input && attachments.length === 0) {
         return yield* toValidationError(
           "ProviderService.sendTurn",
-          "Steering requires a live, supported turn on the selected provider.",
-        );
-      if (input.modelSelection && input.modelSelection.instanceId !== routed.instanceId) {
-        return yield* toValidationError(
-          "ProviderService.sendTurn",
-          "The requested provider no longer owns this thread.",
+          "Either input text or at least one attachment is required",
         );
       }
-      metricProvider = routed.adapter.provider;
-      metricModel = input.modelSelection?.model;
+
+      // Adapters inline attachment pixels into model input, but an agent's file
+      // tools cannot dereference those pixels. Append each validated server-local
+      // path so the agent can inspect or copy the original file. Access remains
+      // subject to the provider's normal sandbox and approval policy; this layer
+      // deliberately does not grant the shared attachments directory globally.
+      const attachmentPathLines = attachments.flatMap((attachment) => {
+        const attachmentPath = resolveAttachmentPath({
+          attachmentsDir: serverConfig.attachmentsDir,
+          attachment,
+        });
+        return attachmentPath === null
+          ? []
+          : [
+              `[Attached ${attachment.type} ${encodePromptStringLiteral(attachment.name)} is saved at path ${encodePromptStringLiteral(attachmentPath)}]`,
+            ];
+      });
+      const inputWithAttachmentPaths =
+        attachmentPathLines.length === 0
+          ? parsed.input
+          : [parsed.input, attachmentPathLines.join("\n")]
+              .filter((part): part is string => typeof part === "string" && part.length > 0)
+              .join("\n\n");
+      const input = {
+        ...parsed,
+        ...(inputWithAttachmentPaths !== undefined ? { input: inputWithAttachmentPaths } : {}),
+        attachments,
+      };
       yield* Effect.annotateCurrentSpan({
-        "provider.kind": routed.adapter.provider,
-        ...(input.modelSelection?.model ? { "provider.model": input.modelSelection.model } : {}),
+        "provider.operation": "send-turn",
+        "provider.thread_id": input.threadId,
+        "provider.interaction_mode": input.interactionMode,
+        "provider.attachment_count": input.attachments.length,
       });
-      // A provider turn proves its long-lived MCP credential is still in use,
-      // even when that turn never invokes an MCP tool.
-      yield* McpSessionRegistry.touchActiveMcpThread(input.threadId);
-      const turn = yield* routed.adapter.sendTurn(input);
-      // A terminal event may already have settled the turn during the RPC.
-      if (input.steer) return turn;
-      yield* directory.upsert({
-        threadId: input.threadId,
-        provider: routed.adapter.provider,
-        providerInstanceId: routed.instanceId,
-        status: "running",
-        ...(turn.resumeCursor !== undefined ? { resumeCursor: turn.resumeCursor } : {}),
-        runtimePayload: {
-          ...(input.modelSelection !== undefined ? { modelSelection: input.modelSelection } : {}),
-          activeTurnId: turn.turnId,
-          lastRuntimeEvent: "provider.sendTurn",
-          lastRuntimeEventAt: yield* nowIso,
-        },
-      });
-      yield* analytics.record("provider.turn.sent", {
-        provider: routed.adapter.provider,
-        model: input.modelSelection?.model,
-        interactionMode: input.interactionMode,
-        runtimeMode: routed.runtimeMode,
-        attachmentCount: attachments.length,
-        hasInput: typeof input.input === "string" && input.input.trim().length > 0,
-      });
-      return turn;
-    }).pipe(
-      withMetrics({
-        counter: providerTurnsTotal,
-        timer: providerTurnDuration,
-        attributes: () =>
-          providerTurnMetricAttributes({
-            provider: metricProvider,
-            model: metricModel,
-            extra: {
-              operation: "send",
-            },
-          }),
-      }),
-    );
-  });
+      let metricProvider = "unknown";
+      let metricModel = input.modelSelection?.model;
+      return yield* Effect.gen(function* () {
+        const routed = yield* resolveRoutableSession({
+          threadId: input.threadId,
+          operation: "ProviderService.sendTurn",
+          allowRecovery: !input.steer,
+        });
+        if (
+          input.steer &&
+          (!isSteeringProvider(routed.adapter.provider) ||
+            input.history?.length ||
+            !input.modelSelection)
+        )
+          return yield* toValidationError(
+            "ProviderService.sendTurn",
+            "Steering requires a live, supported turn on the selected provider.",
+          );
+        if (input.modelSelection && input.modelSelection.instanceId !== routed.instanceId) {
+          return yield* toValidationError(
+            "ProviderService.sendTurn",
+            "The requested provider no longer owns this thread.",
+          );
+        }
+        metricProvider = routed.adapter.provider;
+        metricModel = input.modelSelection?.model;
+        yield* Effect.annotateCurrentSpan({
+          "provider.kind": routed.adapter.provider,
+          ...(input.modelSelection?.model ? { "provider.model": input.modelSelection.model } : {}),
+        });
+        // A provider turn proves its long-lived MCP credential is still in use,
+        // even when that turn never invokes an MCP tool.
+        yield* McpSessionRegistry.touchActiveMcpThread(input.threadId);
+        const turn = yield* routed.adapter.sendTurn(input, onPromptOffer);
+        // A terminal event may already have settled the turn during the RPC.
+        if (input.steer) return turn;
+        yield* directory.upsert({
+          threadId: input.threadId,
+          provider: routed.adapter.provider,
+          providerInstanceId: routed.instanceId,
+          status: "running",
+          ...(turn.resumeCursor !== undefined ? { resumeCursor: turn.resumeCursor } : {}),
+          runtimePayload: {
+            ...(input.modelSelection !== undefined ? { modelSelection: input.modelSelection } : {}),
+            activeTurnId: turn.turnId,
+            lastRuntimeEvent: "provider.sendTurn",
+            lastRuntimeEventAt: yield* nowIso,
+          },
+        });
+        yield* analytics.record("provider.turn.sent", {
+          provider: routed.adapter.provider,
+          model: input.modelSelection?.model,
+          interactionMode: input.interactionMode,
+          runtimeMode: routed.runtimeMode,
+          attachmentCount: attachments.length,
+          hasInput: typeof input.input === "string" && input.input.trim().length > 0,
+        });
+        return turn;
+      }).pipe(
+        withMetrics({
+          counter: providerTurnsTotal,
+          timer: providerTurnDuration,
+          attributes: () =>
+            providerTurnMetricAttributes({
+              provider: metricProvider,
+              model: metricModel,
+              extra: {
+                operation: "send",
+              },
+            }),
+        }),
+      );
+    },
+  );
 
   const interruptTurn: ProviderServiceMethod<"interruptTurn"> = Effect.fn("interruptTurn")(
     function* (rawInput) {

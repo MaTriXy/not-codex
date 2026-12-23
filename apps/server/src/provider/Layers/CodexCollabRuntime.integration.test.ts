@@ -180,13 +180,26 @@ describe("CodexSessionRuntime collab integration", () => {
           environment: { ...process.env, NOT_CODEX_COLLAB_SCRIPT: scriptPath },
         });
         yield* runtime.start();
+        // Rejecting the offer must prevent both history injection and turn/start.
+        for (const history of [[], [{ prompt: "cancelled", answer: "do not send" }]]) {
+          const exit = yield* Effect.exit(
+            runtime.sendTurn({ input: "cancelled", history, onPromptOffer: Effect.interrupt }),
+          );
+          assert.equal(exit._tag, "Failure");
+          assert.isFalse(NodeFS.existsSync(scriptPath + ".requests"));
+        }
+        let offered = 0;
         const result = yield* Effect.result(
           runtime.sendTurn({
+            onPromptOffer: Effect.sync(() => {
+              offered++;
+            }),
             input: "continue",
             history: [{ prompt: "earlier question", answer: "earlier answer" }],
             attachments: [{ type: "localImage", path: "/tmp/attached.png" }],
           }),
         );
+        assert.equal(offered, 1);
         const requests = readRecordedRequests();
         assert.equal(requests[0]?.method, "thread/inject_items");
         assert.equal(requests[0]?.params.threadId, ROOT);

@@ -66,6 +66,12 @@ If Claude reports that it discarded a follow-up, Not Codex queues that message
 again when the turn finishes successfully. After a stop or an error, check the
 conversation before resending a message marked as unconfirmed.
 
+## Stop during startup
+
+Choose **Stop generation** while the provider prepares a message.
+If you stop before delivery, Not Codex keeps the conversation for your next message.
+You can also stop the first message in a fork without losing the selected history.
+
 ## Pause a queue
 
 On a server that supports queue controls, choose **Stop and hold** above the

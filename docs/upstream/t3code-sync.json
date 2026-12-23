@@ -6268,6 +6268,11 @@
       "sha": "5b20416c1bf9e472abacc4aab8f676135149ea5e",
       "disposition": "port",
       "notes": "Keep fork, copy and revert actions visible on touch screens and while their tooltip has an active trigger. Use one reveal style for both timeline rows."
+    },
+    {
+      "sha": "476d0baaf67bbbf37085e51db5863aac67a87077",
+      "disposition": "port",
+      "notes": "Keep V2 history pending across provider setup. All six adapters run the same one-time claim before the first external write. A Stop during setup cancels only the released prompt and preserves the original session. Verify two consecutive stops and recovery after rejection."
     }
   ]
 }
