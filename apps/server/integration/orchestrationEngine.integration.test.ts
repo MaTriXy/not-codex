@@ -255,6 +255,16 @@ it.live("runs a single turn end-to-end and persists checkpoint state in sqlite +
       assert.equal(checkpointRows[0]?.checkpointTurnCount, 1);
       assert.equal(checkpointRows[0]?.status, "ready");
       assert.deepEqual(checkpointRows[0]?.files, []);
+      const history = yield* harness.snapshotQuery.getRunHistory({ threadId: THREAD_ID });
+      const checkpoint = history.checkpoints?.[0];
+      assert.isDefined(checkpoint);
+      assert.equal(checkpoint?.runId, history.runs[0]?.id);
+      assert.equal(checkpoint?.id, history.runs[0]?.checkpointId);
+      assert.equal(checkpoint?.nodeId, history.attempts[0]?.rootNodeId);
+      assert.equal(checkpoint?.ref, checkpointRows[0]?.checkpointRef);
+      assert.equal(checkpoint?.status, "ready");
+      assert.equal(checkpoint?.ordinalWithinScope, 1);
+      assert.equal(checkpoint?.parentCheckpointId, null);
 
       const ref0 = checkpointRefForThreadTurn(THREAD_ID, 0);
       const ref1 = checkpointRefForThreadTurn(THREAD_ID, 1);
@@ -497,6 +507,18 @@ it.live("runs multi-turn file edits and persists checkpoint diffs", () =>
         secondCheckpoint?.files.some((file) => file.path === "README.md"),
         true,
       );
+      const history = yield* harness.snapshotQuery.getRunHistory({ threadId: THREAD_ID });
+      assert.equal(history.checkpoints?.length, 2);
+      const page = yield* harness.snapshotQuery.getRunHistory({
+        threadId: THREAD_ID,
+        afterOrdinal: 1,
+      });
+      assert.equal(page.checkpoints?.length, 1);
+      const current = page.checkpoints?.[0];
+      assert.equal(current?.parentCheckpointId, history.runs[0]?.checkpointId);
+      assert.equal(current?.id, history.runs[1]?.checkpointId);
+      assert.equal(current?.appRunOrdinal, 2);
+      assert.deepEqual(current?.files, secondCheckpoint?.files);
 
       const checkpointRows = yield* harness.checkpointRepository.listByThreadId({
         threadId: THREAD_ID,
@@ -687,6 +709,9 @@ it.live("records failed turn runtime state and checkpoint status as error", () =
       );
       assert.equal(thread.session?.status, "error");
       assert.equal(thread.checkpoints[0]?.status, "error");
+      const history = yield* harness.snapshotQuery.getRunHistory({ threadId: THREAD_ID });
+      assert.equal(history.checkpoints?.[0]?.status, "error");
+      assert.equal(history.checkpoints?.[0]?.id, history.runs[0]?.checkpointId);
 
       const checkpointRow = yield* harness.checkpointRepository.getByThreadAndTurnCount({
         threadId: THREAD_ID,
@@ -845,6 +870,11 @@ it.live("reverts to an earlier checkpoint and trims checkpoint projections + git
         (entry) =>
           entry.checkpoints.length === 1 && entry.checkpoints[0]?.checkpointTurnCount === 1,
       );
+      const history = yield* harness.snapshotQuery.getRunHistory({ threadId: THREAD_ID });
+      assert.equal(history.checkpoints?.length, 1);
+      assert.equal(history.checkpoints?.[0]?.id, history.runs[0]?.checkpointId);
+      assert.equal(history.runs[1]?.status, "rolled_back");
+      assert.equal(history.runs[1]?.checkpointId, null);
       assert.equal(revertedThread.checkpoints[0]?.checkpointTurnCount, 1);
       assert.deepEqual(
         revertedThread.messages.map((message) => ({ role: message.role, text: message.text })),

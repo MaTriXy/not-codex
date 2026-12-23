@@ -4882,7 +4882,7 @@
     {
       "sha": "de343914273eceb852a1d1d739cd1d38df7796ee",
       "disposition": "defer",
-      "notes": "Integrated the transactional event sink, typed receipts, per-thread provider execution, turn-start effect recovery and provider transition policy on the existing protocol. New turns also use run and attempt projections, paged history and runtime recovery. Web clients can negotiate immediate user message.dispatch with compatible servers. Continue with native provider session ownership, context handoff, checkpoints, additional V2 commands and client event streams."
+      "notes": "Integrated the transactional event sink, typed receipts, per-thread provider execution, turn-start effect recovery and provider transition policy on the existing protocol. New turns also use run and attempt projections, paged history and runtime recovery. Web clients can negotiate immediate user message.dispatch with compatible servers. Run history resolves existing Git checkpoints by provider turn. Continue with native provider session ownership, context handoff, nested checkpoint scopes, additional V2 commands and client event streams."
     },
     {
       "sha": "fc480ea66a7c189bb83556c327eca0a161fca7b4",
@@ -4913,6 +4913,16 @@
       "sha": "0b05d9add688ac3f42d9dc506d3ae1a9937fcf24",
       "disposition": "port",
       "notes": "Replay the original V2 command receipt after an upload expires. Validate the command type and target thread, preserve rejections, and release duplicate attachment copies on retries."
+    },
+    {
+      "sha": "953ce60d12348948ceb12da92cc9271a2cfa9975",
+      "disposition": "port",
+      "notes": "Keep Git paths intact in checkpoint files and diff selection. Account for the patch parser trimming only trailing whitespace when revealing the selected file."
+    },
+    {
+      "sha": "7f39a860d9775e1c5e7cf9c0655d719d966f64f6",
+      "disposition": "defer",
+      "notes": "V2 run history sends the first 200 files and full totals per large checkpoint. Keep legacy snapshots complete until the new thread streams, web and mobile changed-file views support totals and expansion."
     }
   ]
 }

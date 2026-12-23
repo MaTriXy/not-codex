@@ -157,6 +157,20 @@ copies and preserve the original receipt after an upload expires. Queue,
 steering and restart modes still need their own lifecycle handling.
 At `1d3926b46e`, 20,073 commits remain unclassified and 239 decisions are deferred.
 
+## Run checkpoints
+
+Paged history resolves the existing Not Codex Git checkpoints by thread and
+provider turn in the same SQLite transaction as the runs. The checkpoint chain
+can cross page boundaries. A rollback clears removed links while retaining the
+rolled-back runs. A late provider acknowledgment can recover the link without a
+second checkpoint write. Existing Git refs and transcript data stay in place.
+
+Each V2 checkpoint sends at most 200 file summaries with totals for a longer
+list. Keep complete lists on the legacy protocol until both clients can expand
+a partial list. The diff panel now retains leading spaces in Git file names.
+Nested scopes and context handoff remain open. At public head `45282bb549`,
+20,076 commits remain unclassified and 240 decisions are deferred.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `ff1761012a`. The

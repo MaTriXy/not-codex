@@ -6,6 +6,7 @@ import * as NodeSqlite from "node:sqlite";
 
 import {
   ApprovalRequestId,
+  CheckpointRef,
   CommandId,
   DEFAULT_PROVIDER_INTERACTION_MODE,
   EventId,
@@ -722,12 +723,36 @@ describe("ProviderCommandReactor", () => {
           }),
         );
       }
+      await harness.runEffect(
+        harness.engine.dispatch({
+          type: "thread.turn.diff.complete",
+          commandId: CommandId.make("checkpoint-with-many-files"),
+          threadId: turn.threadId,
+          turnId,
+          completedAt: turn.createdAt,
+          checkpointRef: CheckpointRef.make("refs/checkpoints/1"),
+          checkpointTurnCount: 1,
+          status: "ready",
+          files: Array.from({ length: 205 }, (_, i) => ({
+            path: " file-" + i + " ",
+            kind: "modified",
+            additions: 1,
+            deletions: 2,
+          })),
+          createdAt: turn.createdAt,
+        }),
+      );
       if (late) await harness.runEffect(Deferred.succeed(gate, undefined));
       await waitFor(async () => (await harness.history()).runs[0]?.status === "completed");
       const history = await harness.history();
       expect(history.runs).toMatchObject([
         { status: "completed", activeAttemptId: null, id: started.runs[0]?.id },
       ]);
+      const checkpoint = history.checkpoints?.[0];
+      expect(checkpoint?.files).toHaveLength(200);
+      expect(checkpoint?.files[0]?.path).toBe(" file-0 ");
+      expect(checkpoint?.filesTotal).toEqual({ count: 205, additions: 205, deletions: 410 });
+      expect(checkpoint?.id).toEqual(history.runs[0]?.checkpointId);
       expect(history.attempts).toMatchObject([
         { status: "completed", providerTurnId: turnId, runId: started.runs[0]?.id },
       ]);
@@ -913,7 +938,12 @@ describe("ProviderCommandReactor", () => {
     await harness.runEffect(Deferred.succeed(gate, undefined));
     await waitFor(() => harness.sendTurn.mock.calls.length > 0);
     await harness.drain();
-    expect(await harness.history()).toEqual({ runs: [], attempts: [], nextAfterOrdinal: null });
+    expect(await harness.history()).toEqual({
+      runs: [],
+      attempts: [],
+      checkpoints: [],
+      nextAfterOrdinal: null,
+    });
     expect(harness.sendTurn.mock.calls.map(([input]) => input)).toEqual([
       expect.objectContaining({ threadId: "thread-2" }),
     ]);
