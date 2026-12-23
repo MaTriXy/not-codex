@@ -426,6 +426,27 @@ changes, 20,065 commits remain unclassified. Several commits may cover the
 same feature or already have a local equivalent. The continuous audit and
 integration checkpoints stay in place.
 
+## Public head at `bd8b923852`
+
+GitHub pull request Markdown now turns issue references, commit IDs,
+users and teams into links on the pull request's host. The parser skips
+common false positives, including bot addresses, package scopes,
+decorators, hexadecimal colors, file names and UUIDs. The renderer works
+on prose before sanitization and skips code and existing links. Ordinary
+chat and other forges keep their previous link handling.
+
+Cursor and Grok use ACP in Not Codex. A sandbox startup refusal in either
+adapter now tells the user to check the CLI and the host's sandbox policy
+before reconnecting. The surfaced error omits the provider's diagnostic
+and nested cause. The adapter keeps the user's access mode. Upstream's
+SDK-specific text generation fallback and host setup instructions do not
+apply to these ACP sessions.
+
+The audit through this revision covered 20,146 commits and reported
+2,944 simulated conflicts before this port. After the six decisions here,
+20,061 commits remain unclassified. The continuous checkpoints remain
+unchanged.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `ff1761012a`. The

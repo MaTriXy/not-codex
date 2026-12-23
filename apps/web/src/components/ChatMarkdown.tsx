@@ -75,6 +75,7 @@ import {
   serializeTableElementToCsv,
   serializeTableElementToMarkdown,
 } from "../markdown-clipboard";
+import { gitHubReferenceAutolinks } from "./pullRequest/referenceAutolinks";
 import { remarkNormalizeListItemIndentation } from "../markdown-list-indentation";
 import { writeTextToClipboard } from "../hooks/useCopyToClipboard";
 import {
@@ -276,11 +277,17 @@ const STRICT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS = [
   remarkPreserveCodeMeta,
 ] satisfies NonNullable<ReactMarkdownOptions["remarkPlugins"]>;
 
-const CHAT_MARKDOWN_REHYPE_PLUGINS = [
-  rehypeRaw,
-  rehypeNormalizeWindowsImageSrc,
-  [rehypeSanitize, CHAT_MARKDOWN_SANITIZE_SCHEMA],
-] satisfies NonNullable<ReactMarkdownOptions["rehypePlugins"]>;
+function markdownHtmlPlugins(
+  references?: ReturnType<typeof githubReferences>,
+): NonNullable<ReactMarkdownOptions["rehypePlugins"]> {
+  return [
+    rehypeRaw,
+    rehypeNormalizeWindowsImageSrc,
+    ...(references ? [references] : []),
+    [rehypeSanitize, CHAT_MARKDOWN_SANITIZE_SCHEMA],
+  ];
+}
+const CHAT_MARKDOWN_REHYPE_PLUGINS = markdownHtmlPlugins();
 
 function extractFenceLanguage(className: string | undefined): string {
   const match = className?.match(CODE_FENCE_LANGUAGE_REGEX);
@@ -361,11 +368,63 @@ function remarkNormalizeWindowsLinks() {
 }
 
 type MarkdownHtmlAstNode = {
+  value?: string;
+  position?: { start: { offset?: number | undefined }; end: { offset?: number | undefined } };
   type?: string;
   tagName?: string;
   properties?: Record<string, unknown>;
   children?: MarkdownHtmlAstNode[];
 };
+
+// Work on parsed prose so fenced code, existing links and HTML anchors
+// cannot acquire links inside them. Leave final URL filtering to Markdown.
+function githubReferences(page: string, source: string) {
+  const skipped = new Set(["a", "code", "pre", "kbd", "samp", "script", "style"]);
+  return () => (tree: MarkdownHtmlAstNode) => {
+    function visit(node: MarkdownHtmlAstNode) {
+      if (!node.children || (node.tagName && skipped.has(node.tagName))) return;
+      const children: MarkdownHtmlAstNode[] = [];
+      for (const child of node.children) {
+        const value = child.value;
+        if (child.type !== "text" || !value || !gitHubReferenceAutolinks.candidate.test(value)) {
+          visit(child);
+          children.push(child);
+          continue;
+        }
+        // Markdown has already unescaped the visible text. When offsets
+        // differ, avoid reinterpreting an explicitly escaped reference.
+        const position = child.position;
+        const raw = position ? source.slice(position.start.offset, position.end.offset) : value;
+        let rawOffset = 0;
+        let start = 0;
+        for (const link of gitHubReferenceAutolinks(value, page)) {
+          if (raw !== value) {
+            const at = raw.indexOf(link.text, rawOffset);
+            if (at >= 0) {
+              rawOffset = at + link.text.length;
+              let preceding = at;
+              while (preceding > 0 && raw[preceding - 1] === "\\") preceding--;
+              if ((at - preceding) % 2 === 1) continue;
+            }
+          }
+          if (link.index > start)
+            children.push({ type: "text", value: value.slice(start, link.index) });
+          children.push({
+            type: "element",
+            tagName: "a",
+            properties: { href: link.url },
+            children: [{ type: "text", value: link.label }],
+          });
+          start = link.index + link.text.length;
+        }
+        if (!start) children.push(child);
+        else if (start < value.length) children.push({ type: "text", value: value.slice(start) });
+      }
+      node.children = children;
+    }
+    visit(tree);
+  };
+}
 
 function rehypeNormalizeWindowsImageSrc() {
   return (tree: MarkdownHtmlAstNode) => {
@@ -1570,6 +1629,11 @@ function ChatMarkdown({
     const filePaths = [...markdownFileLinkMetaByHref.values()].map((meta) => meta.filePath);
     return buildFileLinkParentSuffixByPath(filePaths);
   }, [markdownFileLinkMetaByHref]);
+  const rehypePlugins = useMemo<NonNullable<ReactMarkdownOptions["rehypePlugins"]>>(() => {
+    if (!githubPageUrl || !gitHubReferenceAutolinks.candidate.test(text))
+      return CHAT_MARKDOWN_REHYPE_PLUGINS;
+    return markdownHtmlPlugins(githubReferences(githubPageUrl, text));
+  }, [githubPageUrl, text]);
   const markdownUrlTransform = useCallback(
     (href: string) => resolveMarkdownUrl(href, githubPageUrl),
     [githubPageUrl],
@@ -1969,7 +2033,7 @@ function ChatMarkdown({
               ? STRICT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS
               : STRICT_MARKDOWN_REMARK_PLUGINS
         }
-        rehypePlugins={CHAT_MARKDOWN_REHYPE_PLUGINS}
+        rehypePlugins={rehypePlugins}
         components={markdownComponents}
         urlTransform={markdownUrlTransform}
       >
