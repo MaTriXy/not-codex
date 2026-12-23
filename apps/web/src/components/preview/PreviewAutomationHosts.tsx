@@ -54,7 +54,10 @@ import {
   PreviewAutomationTargetUnavailableError,
   PreviewAutomationViewportTimeoutError,
 } from "./previewAutomationErrors";
-import { previewAutomationOpenNeedsOverlay } from "./previewAutomationOpenReadiness";
+import {
+  previewAutomationOpenNeedsOverlay,
+  waitForPreviewReveal,
+} from "./previewAutomationOpenReadiness";
 import { createPreviewAutomationRequestConsumerAtom } from "./previewAutomationRequestConsumer";
 import { createPreviewAutomationClientId } from "./previewAutomationClientId";
 import {
@@ -214,9 +217,8 @@ const currentStatus = async (
 ): Promise<PreviewAutomationStatus> => {
   const state = readThreadPreviewState(threadRef);
   const { snapshot, tabId } = resolvePreviewAutomationTarget(state, requestedTabId);
-  const visible = tabId
-    ? (useBrowserSurfaceStore.getState().byTabId[tabId]?.visible ?? false)
-    : false;
+  const isVisible = () =>
+    Boolean(tabId && useBrowserSurfaceStore.getState().byTabId[tabId]?.visible);
   const viewportSetting = snapshot ? (snapshot.viewport ?? FILL_PREVIEW_VIEWPORT) : undefined;
   const viewport =
     tabId && isPreviewWebviewRendering(tabId)
@@ -228,12 +230,12 @@ const currentStatus = async (
   };
   if (tabId && previewBridge && state.desktopByTabId[tabId]) {
     const status = await previewBridge.automation.status(tabId);
-    return { ...status, visible, ...viewportStatus };
+    return { ...status, visible: isVisible(), ...viewportStatus };
   }
   const navStatus = snapshot?.navStatus;
   return {
     available: Boolean(previewBridge?.automation),
-    visible,
+    visible: isVisible(),
     tabId,
     url: navStatus && navStatus._tag !== "Idle" ? navStatus.url : null,
     title: navStatus && navStatus._tag !== "Idle" ? navStatus.title : null,
@@ -314,6 +316,7 @@ function PreviewAutomationHost(props: { readonly environmentId: EnvironmentId })
         environmentId,
         threadId: request.threadId,
       };
+      const deadline = Date.now() + request.timeoutMs;
       let tabId = request.tabId ?? null;
       const activity: { release?: () => void } = {};
       try {
@@ -404,6 +407,9 @@ function PreviewAutomationHost(props: { readonly environmentId: EnvironmentId })
                 "load",
                 request.timeoutMs,
               );
+            }
+            if ((input.show ?? true) && previewBridge) {
+              await waitForPreviewReveal(activeTabId, deadline - Date.now());
             }
             return await currentStatus(threadRef, activeTabId);
           }

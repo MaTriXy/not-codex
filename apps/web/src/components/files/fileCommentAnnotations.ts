@@ -1,4 +1,5 @@
 import type { LineAnnotation, SelectedLineRange } from "@pierre/diffs";
+import { fileReviewLines, type ReviewCommentContext } from "../../reviewCommentContext";
 
 export interface FileCommentAnnotationEntry {
   id: string;
@@ -51,4 +52,44 @@ export function remapFileCommentAnnotations(
       }),
     },
   }));
+}
+
+/** Rebuild the current thread's file annotations from the unsent prompt.
+ * A refreshed file may no longer contain the quoted code. */
+export function restoreFileCommentAnnotations(
+  comments: readonly ReviewCommentContext[],
+  path: string,
+  contents: string,
+  draft?: FileCommentAnnotationEntry,
+): FileCommentLineAnnotation[] {
+  const grouped = new Map<number, FileCommentAnnotationEntry[]>();
+  const add = (entry: FileCommentAnnotationEntry) => {
+    const group = grouped.get(entry.endLine);
+    if (group) group.push(entry);
+    else grouped.set(entry.endLine, [entry]);
+  };
+  let lines: string[] | undefined;
+  for (const comment of comments) {
+    if (comment.sectionId !== `file:${path}` || comment.filePath !== path || !comment.text.trim())
+      continue;
+    const { startIndex, endIndex } = comment;
+    lines ??= fileReviewLines(contents);
+    if (
+      startIndex < 0 ||
+      endIndex < startIndex ||
+      endIndex >= lines.length ||
+      lines.slice(startIndex, endIndex + 1).join("\n") !== comment.diff.replaceAll("\r\n", "\n")
+    )
+      continue;
+    add({
+      id: comment.id,
+      kind: "comment",
+      startLine: startIndex + 1,
+      endLine: endIndex + 1,
+      text: comment.text,
+    });
+  }
+  if (draft && draft.endLine <= (lines ?? fileReviewLines(contents, draft.endLine)).length)
+    add(draft);
+  return Array.from(grouped, ([lineNumber, entries]) => ({ lineNumber, metadata: { entries } }));
 }
