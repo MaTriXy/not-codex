@@ -20,12 +20,14 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Semaphore from "effect/Semaphore";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
+import { persistedPiEntry, stagePiFork } from "./PiSessionFile.ts";
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import { ServerConfig } from "../../config.ts";
 import type { EventNdjsonLogger } from "./EventNdjsonLogger.ts";
@@ -206,6 +208,25 @@ function leafFromEntries(value: unknown): string | undefined {
   return isRecord(value) && typeof value.leafId === "string" ? value.leafId : undefined;
 }
 
+// Pi may append settings during startup. Follow their parent links to
+// confirm that the active branch still ends at the requested conversation.
+export function matchesPiForkTail(value: unknown, selected: string): boolean {
+  if (!isRecord(value) || !Array.isArray(value.entries)) return false;
+  let leaf = selected;
+  for (const item of value.entries as unknown[]) {
+    if (
+      !isRecord(item) ||
+      item.parentId !== leaf ||
+      typeof item.id !== "string" ||
+      !item.id ||
+      (item.type !== "thinking_level_change" && item.type !== "model_change")
+    )
+      return false;
+    leaf = item.id;
+  }
+  return value.leafId === leaf;
+}
+
 function updateSession(
   context: PiSessionContext,
   patch: Partial<ProviderSession>,
@@ -227,6 +248,7 @@ export function makePiAdapter(settings: PiSettings, options?: PiAdapterLiveOptio
     const runtime = yield* PiRuntime;
     const crypto = yield* Crypto.Crypto;
     const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
     const serverConfig = yield* ServerConfig;
     const boundInstanceId = options?.instanceId ?? ProviderInstanceId.make("pi");
     const bridge = yield* materializePiBridge(serverConfig.stateDir).pipe(
@@ -298,6 +320,30 @@ export function makePiAdapter(settings: PiSettings, options?: PiAdapterLiveOptio
             }),
         ),
       );
+
+    const currentLeaf = Effect.fn("PiAdapter.currentLeaf")(function* (
+      context: PiSessionContext,
+      state: PiSessionState | undefined,
+    ) {
+      const previous = parseResumeCursor(context.session.resumeCursor);
+      const known = previous?.sessionId === state?.sessionId ? previous?.leafEntryId : undefined;
+      const since =
+        known ??
+        (state?.sessionFile
+          ? yield* persistedPiEntry(fileSystem, state.sessionFile).pipe(
+              Effect.catch(() => Effect.void),
+            )
+          : undefined);
+      const response = yield* request(context, {
+        type: "get_entries",
+        ...(since ? { since } : {}),
+      }).pipe(
+        Effect.catch((error) =>
+          since ? request(context, { type: "get_entries" }) : Effect.fail(error),
+        ),
+      );
+      return leafFromEntries(response.data);
+    });
 
     const stopContext = Effect.fn("PiAdapter.stopContext")(function* (context: PiSessionContext) {
       if (yield* Ref.getAndSet(context.stopped, true)) return false;
@@ -464,12 +510,12 @@ export function makePiAdapter(settings: PiSettings, options?: PiAdapterLiveOptio
           const result = context.activeTurnResult ?? { state: "completed" as const };
           context.activeTurnId = undefined;
           context.activeTurnResult = undefined;
-          const entries = yield* request(context, { type: "get_entries" }).pipe(Effect.option);
-          const leafEntryId =
-            entries._tag === "Some" ? leafFromEntries(entries.value.data) : undefined;
           const stateResponse = yield* request(context, { type: "get_state" }).pipe(Effect.option);
           const state =
             stateResponse._tag === "Some" ? parseState(stateResponse.value.data) : undefined;
+          const leafEntryId = yield* currentLeaf(context, state).pipe(
+            Effect.orElseSucceed(() => undefined),
+          );
           yield* updateSession(
             context,
             {
@@ -487,7 +533,18 @@ export function makePiAdapter(settings: PiSettings, options?: PiAdapterLiveOptio
           yield* emit({
             ...(yield* buildEventBase({ threadId: context.session.threadId, turnId, raw: event })),
             type: "turn.completed",
-            payload: result,
+            payload: {
+              ...result,
+              ...(result.state === "completed" && state?.sessionFile && leafEntryId
+                ? {
+                    nativeForkPoint: {
+                      sessionId: state.sessionId,
+                      sessionFile: state.sessionFile,
+                      messageId: leafEntryId,
+                    },
+                  }
+                : {}),
+            },
           });
           if (result.state === "failed") {
             yield* emit({
@@ -573,14 +630,14 @@ export function makePiAdapter(settings: PiSettings, options?: PiAdapterLiveOptio
 
     const startSessionUnlocked: PiAdapterShape["startSession"] = Effect.fn(
       "PiAdapter.startSessionUnlocked",
-    )(function* (input) {
+    )(function* (input, fork) {
       const existing = sessions.get(input.threadId);
       if (existing && !(yield* Ref.get(existing.stopped))) return existing.session;
 
       const resume = parseResumeCursor(input.resumeCursor);
-      const sessionScope = yield* Scope.make();
-      const startExit = yield* Effect.exit(
-        Effect.gen(function* () {
+      const launch = Effect.fn("PiAdapter.launch")(function* (source?: string) {
+        const sessionScope = yield* Scope.make();
+        return yield* Effect.gen(function* () {
           const newSessionId = resume?.sessionId ?? (yield* randomId);
           const process = yield* runtime.start({
             binaryPath: settings.binaryPath,
@@ -596,9 +653,11 @@ export function makePiAdapter(settings: PiSettings, options?: PiAdapterLiveOptio
               "--extension",
               bridge.path,
               settings.projectTrust === "trust" ? "--approve" : "--no-approve",
-              ...(resume
-                ? ["--session", resume.sessionFile ?? resume.sessionId]
-                : ["--session-id", newSessionId]),
+              ...(source
+                ? ["--fork", source]
+                : resume
+                  ? ["--session", resume.sessionFile ?? resume.sessionId]
+                  : ["--session-id", newSessionId]),
             ],
           });
           const stateResponse = yield* process.client
@@ -612,11 +671,46 @@ export function makePiAdapter(settings: PiSettings, options?: PiAdapterLiveOptio
               detail: "Pi RPC returned an invalid initial session state.",
             });
           }
-          return { process, state };
-        }).pipe(Effect.provideService(Scope.Scope, sessionScope)),
+          if (source && fork) {
+            const tail = yield* process.client
+              .request({ type: "get_entries", since: fork.messageId })
+              .pipe(Effect.timeout("10 seconds"));
+            if (
+              state.sessionId === fork.sessionId ||
+              !state.sessionFile ||
+              state.sessionFile === fork.sessionFile ||
+              state.sessionFile === source ||
+              !matchesPiForkTail(tail.data, fork.messageId)
+            ) {
+              return yield* new ProviderAdapterProcessError({
+                provider: PROVIDER,
+                threadId: input.threadId,
+                detail: "Could not confirm the selected Pi fork.",
+              });
+            }
+          }
+          return { process, state, sessionScope, forked: !!source };
+        }).pipe(
+          Effect.provideService(Scope.Scope, sessionScope),
+          Effect.onExit((exit) =>
+            Exit.isFailure(exit) ? Scope.close(sessionScope, Exit.void) : Effect.void,
+          ),
+        );
+      });
+      const startExit = yield* Effect.exit(
+        Effect.scoped(
+          Effect.gen(function* () {
+            if (fork && !resume) {
+              const source = yield* stagePiFork(fileSystem, path, fork).pipe(
+                Effect.catch(() => Effect.void),
+              );
+              if (source) return yield* launch(source).pipe(Effect.catch(() => launch()));
+            }
+            return yield* launch();
+          }),
+        ),
       );
       if (Exit.isFailure(startExit)) {
-        yield* Scope.close(sessionScope, Exit.void).pipe(Effect.ignore);
         const cause = Cause.squash(startExit.cause);
         return yield* new ProviderAdapterProcessError({
           provider: PROVIDER,
@@ -643,7 +737,7 @@ export function makePiAdapter(settings: PiSettings, options?: PiAdapterLiveOptio
       const context: PiSessionContext = {
         session,
         process: startExit.value.process,
-        scope: sessionScope,
+        scope: startExit.value.sessionScope,
         stopped: yield* Ref.make(false),
         pendingUi: new Map(),
         turns: [],
@@ -662,10 +756,12 @@ export function makePiAdapter(settings: PiSettings, options?: PiAdapterLiveOptio
         type: "thread.started",
         payload: { providerThreadId: startExit.value.state.sessionId },
       });
-      return session;
+      return startExit.value.forked
+        ? { ...session, nativeForkId: startExit.value.state.sessionId }
+        : session;
     });
-    const startSession: PiAdapterShape["startSession"] = (input) =>
-      startSessionMutex.withPermit(startSessionUnlocked(input));
+    const startSession: PiAdapterShape["startSession"] = (input, fork) =>
+      startSessionMutex.withPermit(startSessionUnlocked(input, fork));
 
     const resolveAttachment = Effect.fn("PiAdapter.resolveAttachment")(function* (
       attachment: NonNullable<ProviderSendTurnInput["attachments"]>[number],
@@ -948,7 +1044,6 @@ export function makePiAdapter(settings: PiSettings, options?: PiAdapterLiveOptio
         }
         yield* request(context, { type: "fork", entryId: target.entryId });
         const stateResponse = yield* request(context, { type: "get_state" });
-        const entriesResponse = yield* request(context, { type: "get_entries" });
         const state = parseState(stateResponse.data);
         if (!state) {
           return yield* new ProviderAdapterRequestError({
@@ -957,7 +1052,7 @@ export function makePiAdapter(settings: PiSettings, options?: PiAdapterLiveOptio
             detail: "Pi returned invalid state after a fork.",
           });
         }
-        const cursor = cursorFromState(state, leafFromEntries(entriesResponse.data));
+        const cursor = cursorFromState(state, yield* currentLeaf(context, state));
         context.turns.splice(Math.max(0, context.turns.length - numTurns));
         yield* updateSession(
           context,

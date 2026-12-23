@@ -3,7 +3,7 @@ import { workspaceDirectoryStatus } from "../../orchestration-v2/WorkspaceActivi
 import { isSteeringProvider } from "@notcodex/shared/waitingRuns";
 import { restartFailureActivity } from "../../orchestration-v2/ActiveRestart.ts";
 import { restoreWorktree } from "../../orchestration-v2/LaunchWorkspace.ts";
-import type { ClaudeForkSource, ProviderReturn } from "../../orchestration-v2/ContextHandoff.ts";
+import type { NativeForkSource, ProviderReturn } from "../../orchestration-v2/ContextHandoff.ts";
 import { renderInlineHistory } from "../../provider/HandoffHistory.ts";
 import { CheckpointReactor } from "../Services/CheckpointReactor.ts";
 import {
@@ -603,7 +603,7 @@ const make = Effect.gen(function* () {
       readonly freshWorkspace?: boolean | undefined;
       readonly restartSource?: { instanceId: string; nativeThreadId: string | null } | undefined;
       readonly returnTo?: ProviderReturn | undefined;
-      readonly claudeFork?: ClaudeForkSource | undefined;
+      readonly nativeFork?: NativeForkSource | undefined;
     },
   ) {
     const thread = yield* resolveThread(threadId);
@@ -784,7 +784,7 @@ const make = Effect.gen(function* () {
       resumedRestart: false,
       nativeForkId: undefined as string | undefined,
     };
-    const fork = options?.claudeFork;
+    const fork = options?.nativeFork;
     const startProviderSession = (input?: {
       readonly resumeCursor?: unknown;
       readonly provider?: ProviderDriverKind;
@@ -802,13 +802,11 @@ const make = Effect.gen(function* () {
           ...(options?.freshWorkspace ? { freshWorkspace: true } : {}),
           runtimeMode: desiredRuntimeMode,
         },
-        fork &&
-          fork.identity === identity &&
-          preferredProvider === "claudeAgent" &&
-          options?.freshWorkspace
+        fork && fork.identity === identity && options?.freshWorkspace
           ? {
               sessionId: fork.sessionId,
               messageId: fork.messageId,
+              ...(fork.sessionFile ? { sessionFile: fork.sessionFile } : {}),
               continuationKey: desiredInfo.continuationIdentity.continuationKey,
             }
           : undefined,
@@ -982,7 +980,7 @@ const make = Effect.gen(function* () {
     readonly freshWorkspace: boolean | undefined;
     readonly restartSource: { instanceId: string; nativeThreadId: string | null } | undefined;
     readonly returnTo: ProviderReturn | undefined;
-    readonly claudeFork: ClaudeForkSource | undefined;
+    readonly nativeFork: NativeForkSource | undefined;
     readonly history: ReadonlyArray<ProviderHistoryExchange> | undefined;
     readonly attachments?: ReadonlyArray<ChatAttachment>;
     readonly modelSelection?: ModelSelection;
@@ -1002,7 +1000,7 @@ const make = Effect.gen(function* () {
       freshWorkspace: input.freshWorkspace,
       restartSource: input.restartSource,
       returnTo: input.returnTo,
-      claudeFork: input.claudeFork,
+      nativeFork: input.nativeFork,
     });
     if (input.modelSelection !== undefined) {
       threadModelSelections.set(input.threadId, input.modelSelection);
@@ -1026,7 +1024,7 @@ const make = Effect.gen(function* () {
     const nativeFork =
       session.nativeForkId !== undefined &&
       session.nativeForkId === nativeThreadId &&
-      activeSession?.provider === "claudeAgent" &&
+      activeSession !== undefined &&
       activeSession.providerInstanceId === input.modelSelection?.instanceId;
     const history =
       session.resumedRestart || nativeFork ? undefined : resumed ? resumed.history : input.history;
@@ -1494,7 +1492,7 @@ const make = Effect.gen(function* () {
         history: handoff?.history,
         restartSource: handoff?.source,
         returnTo: handoff?.returnTo,
-        claudeFork: handoff?.claudeFork,
+        nativeFork: handoff?.nativeFork,
         contextHandoff: handoff !== undefined,
         freshWorkspace: handoff?.freshWorkspace,
         ...(message.attachments !== undefined ? { attachments: message.attachments } : {}),

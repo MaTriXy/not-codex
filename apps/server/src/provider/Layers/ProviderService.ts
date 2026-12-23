@@ -593,28 +593,31 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
           "provider.cwd.effective": effectiveCwd ?? "",
         });
         const adapter = yield* registry.getByInstance(resolvedInstanceId);
-        const nativeForkId =
+        const verifiedFork =
           fork &&
           input.freshWorkspace &&
           effectiveCwd &&
           effectiveResumeCursor === undefined &&
-          instanceInfo.continuationIdentity.continuationKey === fork.continuationKey &&
-          adapter.provider === "claudeAgent" &&
-          adapter.forkClaudeSession
-            ? yield* adapter.forkClaudeSession(
-                { sessionId: fork.sessionId, messageId: fork.messageId },
-                effectiveCwd,
-              )
+          instanceInfo.continuationIdentity.continuationKey === fork.continuationKey
+            ? {
+                sessionId: fork.sessionId,
+                messageId: fork.messageId,
+                ...(fork.sessionFile ? { sessionFile: fork.sessionFile } : {}),
+              }
             : undefined;
         yield* prepareMcpSession(threadId, resolvedInstanceId);
         const session = yield* adapter
-          .startSession({
-            ...input,
-            providerInstanceId: resolvedInstanceId,
-            ...(effectiveCwd !== undefined ? { cwd: effectiveCwd } : {}),
-            ...(effectiveResumeCursor !== undefined ? { resumeCursor: effectiveResumeCursor } : {}),
-            ...(nativeForkId ? { resumeCursor: { resume: nativeForkId } } : {}),
-          })
+          .startSession(
+            {
+              ...input,
+              providerInstanceId: resolvedInstanceId,
+              ...(effectiveCwd !== undefined ? { cwd: effectiveCwd } : {}),
+              ...(effectiveResumeCursor !== undefined
+                ? { resumeCursor: effectiveResumeCursor }
+                : {}),
+            },
+            verifiedFork,
+          )
           .pipe(Effect.onError(() => clearMcpSession(threadId)));
 
         if (session.provider !== adapter.provider) {
@@ -624,8 +627,9 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
             `Adapter/provider mismatch: requested '${adapter.provider}', received '${session.provider}'.`,
           );
         }
+        const { nativeForkId, ...started } = session;
         const sessionWithInstance = {
-          ...session,
+          ...started,
           providerInstanceId: resolvedInstanceId,
         };
 

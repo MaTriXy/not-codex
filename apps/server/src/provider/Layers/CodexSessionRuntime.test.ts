@@ -20,6 +20,7 @@ import {
   isRecoverableThreadResumeError,
   makeMemoryConsolidationNotificationFilter,
   openCodexThread,
+  tryForkCodexThread,
 } from "./CodexSessionRuntime.ts";
 const isCodexAppServerRequestError = Schema.is(CodexErrors.CodexAppServerRequestError);
 
@@ -488,9 +489,13 @@ describe("openCodexThread", () => {
         requestedModel: "gpt-5.3-codex",
         serviceTier: undefined,
         resumeThreadId: "stale-thread",
+        reasoningEffort: "high",
       });
 
       NodeAssert.equal(opened.thread.id, "fresh-thread");
+      NodeAssert.deepEqual((calls[0]?.payload as { config: unknown } | undefined)?.config, {
+        model_reasoning_effort: "high",
+      });
       NodeAssert.deepStrictEqual(
         calls.map((call) => call.method),
         ["thread/resume", "thread/start"],
@@ -534,3 +539,39 @@ describe("openCodexThread", () => {
     }),
   );
 });
+
+it.effect("forks through the selected Codex turn only on servers with bounded fork support", () =>
+  Effect.gen(function* () {
+    const calls: Record<string, unknown>[] = [];
+    const point = { sessionId: "parent", messageId: "selected" };
+    const result = { thread: { id: "child", turns: [] }, model: "gpt-5", cwd: "/work" };
+    const run = (agent: string, response: unknown) =>
+      tryForkCodexThread(agent, point, { cwd: "/work", model: "gpt-5" }, "high", (params) => {
+        calls.push(params);
+        return response ? Effect.succeed(response) : Effect.fail("unavailable");
+      });
+    for (const agent of ["invalid", "codex/0.155.9"])
+      NodeAssert.equal(yield* run(agent, result), undefined);
+    NodeAssert.equal(calls.length, 0);
+    const agent = "codex/0.179.0 (Linux)";
+    NodeAssert.deepEqual(yield* run(agent, result), result);
+    NodeAssert.deepEqual(calls, [
+      {
+        cwd: "/work",
+        model: "gpt-5",
+        threadId: "parent",
+        lastTurnId: "selected",
+        excludeTurns: true,
+        config: { model_reasoning_effort: "high" },
+      },
+    ]);
+    for (const invalid of [
+      undefined,
+      {},
+      { ...result, thread: { id: "parent", turns: [] } },
+      { ...result, thread: { id: "child", turns: [{}] } },
+    ]) {
+      NodeAssert.equal(yield* run(agent, invalid), undefined);
+    }
+  }),
+);

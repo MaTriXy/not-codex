@@ -938,6 +938,36 @@ lifecycleLayer("CodexAdapterLive lifecycle", (it) => {
       }),
   );
 
+  it.effect("records the native thread and completed turn for a Codex fork", () =>
+    Effect.gen(function* () {
+      const { adapter, runtime } = yield* startLifecycleRuntime();
+      const events = yield* adapter.streamEvents.pipe(
+        Stream.take(1),
+        Stream.runCollect,
+        Effect.forkChild,
+      );
+      yield* runtime.emit({
+        kind: "notification",
+        provider: ProviderDriverKind.make("codex"),
+        threadId: asThreadId("thread-1"),
+        createdAt: "2026-01-01T00:00:00.000Z",
+        turnId: asTurnId("turn-1"),
+        id: asEventId("completed"),
+        method: "turn/completed",
+        payload: {
+          threadId: "native-thread",
+          turn: { id: "turn-1", items: [], status: "completed", error: null },
+        },
+      });
+      const [terminal] = yield* Fiber.join(events);
+      NodeAssert.ok(terminal?.type === "turn.completed");
+      NodeAssert.deepEqual(terminal.payload.nativeForkPoint, {
+        sessionId: "native-thread",
+        messageId: "turn-1",
+      });
+    }),
+  );
+
   it.effect("maps retryable Codex error notifications to runtime.warning", () =>
     Effect.gen(function* () {
       const { adapter, runtime } = yield* startLifecycleRuntime();

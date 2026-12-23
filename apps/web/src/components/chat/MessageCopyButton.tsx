@@ -74,7 +74,7 @@ export const MessageCopyButton = memo(function MessageCopyButton({
       >
         {isCopied ? <CheckIcon className="size-3 text-primary" /> : <CopyIcon className="size-3" />}
       </TooltipTrigger>
-      <TooltipPopup>
+      <TooltipPopup className="data-open:pointer-events-auto">
         <p>Copy to clipboard</p>
       </TooltipPopup>
     </Tooltip>

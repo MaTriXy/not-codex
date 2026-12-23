@@ -1201,7 +1201,7 @@ describe("ClaudeAdapterLive", () => {
       if (turnCompleted?.type === "turn.completed") {
         assert.equal(String(turnCompleted.turnId), String(turn.turnId));
         assert.equal(turnCompleted.payload.state, "completed");
-        assert.deepEqual(turnCompleted.payload.claudeForkPoint, {
+        assert.deepEqual(turnCompleted.payload.nativeForkPoint, {
           sessionId: "56b47629-23f2-4b9b-8c4a-7d9b4886e934",
           messageId: "933cf065-8298-4de8-85ac-79b11416df20",
         });

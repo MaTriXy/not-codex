@@ -544,6 +544,31 @@ describe("MessagesTimeline", () => {
     expect(markup).not.toContain("<element_context");
   });
 
+  it("keeps user and assistant actions available on touch and while their tooltips are open", () => {
+    const prompt = buildUserTimelineEntry("Before the fork");
+    const reply = {
+      ...prompt,
+      id: "entry-2",
+      message: {
+        ...prompt.message,
+        id: MessageId.make("message-2"),
+        turnId: TurnId.make("turn-1"),
+        role: "assistant" as const,
+        text: "Selected reply",
+      },
+    };
+    const markup = renderToStaticMarkup(
+      <MessagesTimeline
+        {...buildProps()}
+        onForkTurn={() => {}}
+        timelineEntries={[prompt, reply]}
+      />,
+    );
+    expect(markup).toContain('aria-label="Fork thread from here"');
+    expect(markup.split("has-[[data-popup-open]]:opacity-100")).toHaveLength(3);
+    expect(markup.split("pointer-coarse:opacity-100")).toHaveLength(3);
+  });
+
   it("keeps the copy button for collapsed long user messages", () => {
     const markup = renderToStaticMarkup(
       <MessagesTimeline

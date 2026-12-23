@@ -1,5 +1,5 @@
 import {
-  type ClaudeForkPoint,
+  type NativeForkPoint,
   type ContextHandoffId,
   type ProviderInstanceId,
   type ThreadId,
@@ -15,7 +15,7 @@ import * as SqlClient from "effect/unstable/sql/SqlClient";
 
 import { boundHistoryText, selectHistory } from "../provider/HandoffHistory.ts";
 
-export interface ClaudeForkSource extends ClaudeForkPoint {
+export interface NativeForkSource extends NativeForkPoint {
   readonly identity: string;
 }
 
@@ -222,16 +222,16 @@ export const makeContextHandoffs = Effect.gen(function* () {
       answer: boundHistoryText(answer),
     }));
   });
-  const rememberClaudeReply = Effect.fn("ContextHandoff.rememberClaudeReply")(function* (
+  const rememberNativeReply = Effect.fn("ContextHandoff.rememberNativeReply")(function* (
     threadId: ThreadId,
     turnId: TurnId,
-    point: ClaudeForkPoint,
+    point: NativeForkPoint,
   ) {
     // The return pointer identifies the instance and workspace at send time.
     // Do not infer the session from whichever provider owns the thread later.
-    yield* sql`INSERT OR IGNORE INTO orchestration_v2_claude_fork_points
-      (thread_id,turn_id,run_id,identity_hash,session_id,message_id)
-      SELECT a.thread_id,a.provider_turn_id,a.run_id,b.identity_hash,${point.sessionId},${point.messageId}
+    yield* sql`INSERT OR IGNORE INTO orchestration_v2_native_fork_points
+      (thread_id,turn_id,run_id,identity_hash,session_id,message_id,session_file)
+      SELECT a.thread_id,a.provider_turn_id,a.run_id,b.identity_hash,${point.sessionId},${point.messageId},${point.sessionFile ?? null}
       FROM orchestration_v2_projection_run_attempts a JOIN orchestration_v2_provider_returns b
         ON b.thread_id=a.thread_id AND b.run_id=a.run_id
       WHERE a.thread_id=${threadId} AND a.provider_turn_id=${turnId}
@@ -244,11 +244,11 @@ export const makeContextHandoffs = Effect.gen(function* () {
     eventId: string,
     instanceId: ProviderInstanceId,
   ) {
-    yield* sql`INSERT INTO orchestration_v2_thread_forks (thread_id,source_json,history_json,claude_source_json)
+    yield* sql`INSERT INTO orchestration_v2_thread_forks (thread_id,source_json,history_json,native_source_json)
       VALUES (${threadId},${encodeSource(source)},${encodeHistory(history)},(
-        SELECT json_object('sessionId',p.session_id,'messageId',p.message_id,'identity',p.identity_hash,
+        SELECT json_object('sessionId',p.session_id,'messageId',p.message_id,'sessionFile',p.session_file,'identity',p.identity_hash,
           'handoffId',${workspacePrefix + eventId})
-        FROM orchestration_v2_claude_fork_points p
+        FROM orchestration_v2_native_fork_points p
         JOIN orchestration_v2_projection_runs r ON r.run_id=p.run_id AND r.thread_id=p.thread_id
         JOIN projection_turns t ON t.thread_id=p.thread_id AND t.turn_id=p.turn_id
           AND t.pending_message_id=json_extract(r.payload_json,'$.userMessageId')
@@ -289,15 +289,25 @@ export const makeContextHandoffs = Effect.gen(function* () {
       : [];
     // A slash command or long prompt may have deferred the handoff.
     // A native copy of the parent would omit subsequent work in the child.
-    const [claudeFork] =
+    const [storedFork] =
       freshWorkspace && consume && !restart && exchanges.every((exchange) => exchange.position < 0)
-        ? yield* sql<ClaudeForkSource>`SELECT json_extract(claude_source_json,'$.sessionId') AS sessionId,
-          json_extract(claude_source_json,'$.messageId') AS messageId,
-          json_extract(claude_source_json,'$.identity') AS identity
+        ? yield* sql<
+            Omit<NativeForkSource, "sessionFile"> & { sessionFile: string | null }
+          >`SELECT json_extract(native_source_json,'$.sessionFile') AS sessionFile, json_extract(native_source_json,'$.sessionId') AS sessionId,
+          json_extract(native_source_json,'$.messageId') AS messageId,
+          json_extract(native_source_json,'$.identity') AS identity
         FROM orchestration_v2_thread_forks WHERE thread_id=${threadId}
-          AND json_extract(claude_source_json,'$.handoffId')=${intent.id}`
+          AND json_extract(native_source_json,'$.handoffId')=${intent.id}`
         : [];
-    return { ...intent, history, consume, returnTo, source, freshWorkspace, claudeFork };
+    const nativeFork = storedFork
+      ? {
+          sessionId: storedFork.sessionId,
+          messageId: storedFork.messageId,
+          identity: storedFork.identity,
+          ...(storedFork.sessionFile ? { sessionFile: storedFork.sessionFile } : {}),
+        }
+      : undefined;
+    return { ...intent, history, consume, returnTo, source, freshWorkspace, nativeFork };
   });
   const consume = Effect.fn("ContextHandoff.consume")(function* (
     threadId: ThreadId,
@@ -310,7 +320,7 @@ export const makeContextHandoffs = Effect.gen(function* () {
   });
   return {
     forkHistory,
-    rememberClaudeReply,
+    rememberNativeReply,
     saveFork,
     pending,
     pendingWorkspace: (threadId: ThreadId) =>

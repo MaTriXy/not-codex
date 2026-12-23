@@ -9,7 +9,7 @@
  */
 import type {
   ApprovalRequestId,
-  ClaudeForkPoint,
+  NativeForkPoint,
   ProviderApprovalDecision,
   ProviderDriverKind,
   ProviderUserInputAnswers,
@@ -49,17 +49,13 @@ export interface ProviderAdapterShape<TError> {
    */
   readonly provider: ProviderDriverKind;
   readonly capabilities: ProviderAdapterCapabilities;
-  readonly forkClaudeSession?: (
-    point: ClaudeForkPoint,
-    cwd: string,
-  ) => Effect.Effect<string | undefined>;
-
   /**
    * Start a provider-backed session.
    */
   readonly startSession: (
     input: ProviderSessionStartInput,
-  ) => Effect.Effect<ProviderSession, TError>;
+    fork?: NativeForkPoint,
+  ) => Effect.Effect<ProviderSession & { readonly nativeForkId?: string }, TError>;
 
   /**
    * Send a turn to an active provider session.

@@ -1,4 +1,4 @@
-import { parseSemver } from "@notcodex/shared/semver";
+import { supportsCodexVersion } from "./CodexVersion.ts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -9,8 +9,7 @@ export function makeCodexSteerReceipts() {
   const pending = new Map<string, Map<string, Deferred.Deferred<boolean>>>();
   let supported = false;
   function initialize(userAgent: string) {
-    const version = parseSemver(/\/(\S+)/u.exec(userAgent)?.[1] ?? "");
-    supported = !!version && (version.major > 0 || version.minor >= 166);
+    supported = supportsCodexVersion(userAgent, 166);
   }
 
   const track = <E, R>(

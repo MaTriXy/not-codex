@@ -258,14 +258,13 @@ export const makeEventSink = Effect.gen(function* () {
             if (thread && base) {
               if (
                 command.completedTurnId &&
-                command.claudeForkPoint &&
-                command.session.providerName === "claudeAgent" &&
+                command.nativeForkPoint &&
                 command.session.status === "ready"
               ) {
-                yield* outbox.handoffs.rememberClaudeReply(
+                yield* outbox.handoffs.rememberNativeReply(
                   thread.id,
                   command.completedTurnId,
-                  command.claudeForkPoint,
+                  command.nativeForkPoint,
                 );
               }
               if (command.unreadSteers)
