@@ -82,8 +82,20 @@ export function getProviderModelCapabilities(
   model: string | null | undefined,
   provider: ProviderDriverKind,
 ): ModelCapabilities {
+  return getProviderModelInfo(models, model, provider).caps;
+}
+
+export function getProviderModelInfo(
+  models: ReadonlyArray<ServerProviderModel>,
+  model: string | null | undefined,
+  provider: ProviderDriverKind,
+) {
   const slug = normalizeModelSlug(model, provider);
-  return models.find((candidate) => candidate.slug === slug)?.capabilities ?? EMPTY_CAPABILITIES;
+  const entry = models.find((candidate) => candidate.slug === slug);
+  return {
+    caps: entry?.capabilities ?? EMPTY_CAPABILITIES,
+    modelIsUnavailable: provider === "opencode" && !!slug && !entry,
+  };
 }
 
 export function getDefaultServerModel(
