@@ -14,7 +14,7 @@ import type {
   RunId,
   ThreadId,
 } from "@notcodex/contracts";
-import { canSteerWithModel } from "@notcodex/shared/waitingRuns";
+import { isNativeResumeProvider, canSteerWithModel } from "@notcodex/shared/waitingRuns";
 import { modelSelectionsEqual } from "@notcodex/shared/model";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -796,7 +796,7 @@ export const makeEventSink = Effect.gen(function* () {
               "session" in nextEvent.payload &&
               command.type === "thread.session.set" &&
               command.session.status === "interrupted" &&
-              command.session.providerName === "codex" &&
+              isNativeResumeProvider(command.session.providerName) &&
               command.session.providerInstanceId &&
               command.completedTurnId &&
               nextCommandReadModel.threads.find((t) => t.id === command.threadId)?.session

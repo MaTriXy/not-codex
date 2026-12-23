@@ -179,6 +179,7 @@ export const make = Effect.gen(function* () {
       deferredRootLaunch: true,
       deferredWorktreeLaunch: true,
       resumeInterruptedCodex: true,
+      resumeInterruptedClaude: true,
       resumeUnsentRun: true,
       preparedRunRetry: true,
       queueHold: true,

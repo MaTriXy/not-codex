@@ -83,6 +83,7 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   deferredRootLaunch: Schema.optionalKey(Schema.Boolean),
   deferredWorktreeLaunch: Schema.optionalKey(Schema.Boolean),
   resumeInterruptedCodex: Schema.optionalKey(Schema.Boolean),
+  resumeInterruptedClaude: Schema.optionalKey(Schema.Boolean),
   resumeUnsentRun: Schema.optionalKey(Schema.Boolean),
   preparedRunRetry: Schema.optionalKey(Schema.Boolean),
   queueHold: Schema.optionalKey(Schema.Boolean),

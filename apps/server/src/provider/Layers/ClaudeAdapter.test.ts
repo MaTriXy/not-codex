@@ -106,7 +106,7 @@ class FakeClaudeQuery implements AsyncIterable<SDKMessage> {
     this.setModelCalls.push(model);
   };
 
-  readonly setPermissionMode = async (mode: PermissionMode): Promise<void> => {
+  setPermissionMode = async (mode: PermissionMode): Promise<void> => {
     this.setPermissionModeCalls.push(mode);
   };
 
@@ -574,6 +574,111 @@ describe("ClaudeAdapterLive", () => {
       );
     }).pipe(Effect.provide(harness.layer));
   });
+
+  it.effect("does not claim a prompt if the resumed Claude query exits during preparation", () => {
+    const harness = makeHarness();
+    return Effect.gen(function* () {
+      const adapter = yield* ClaudeAdapter;
+      const ready = Promise.withResolvers<void>();
+      const proceed = Promise.withResolvers<void>();
+      harness.query.setPermissionMode = () => {
+        ready.resolve();
+        return proceed.promise;
+      };
+      yield* adapter.startSession({
+        threadId: THREAD_ID,
+        provider: ProviderDriverKind.make("claudeAgent"),
+        runtimeMode: "full-access",
+        resumeCursor: { resume: "550e8400-e29b-41d4-a716-446655440000" },
+      });
+      let offered = false;
+      const send = yield* adapter
+        .sendTurn(
+          { threadId: THREAD_ID, input: "continue", interactionMode: "default" },
+          Effect.sync(() => {
+            offered = true;
+          }),
+        )
+        .pipe(Effect.result, Effect.forkChild);
+      yield* Effect.promise(() => ready.promise);
+      yield* adapter.stopSession(THREAD_ID);
+      proceed.resolve();
+      assert.equal((yield* Fiber.join(send))._tag, "Failure");
+      assert.isFalse(offered);
+    }).pipe(Effect.provide(harness.layer));
+  });
+
+  it.effect(
+    "checks the interrupted Claude transcript and sends only one explicit resume prompt",
+    () => {
+      const root = NodeFS.realpathSync(
+        NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-claude-resume-")),
+      );
+      const sessionId = "550e8400-e29b-41d4-a716-446655440000";
+      const config = NodePath.join(root, "config");
+      const directory = NodePath.join(config, "projects", root.replace(/[^a-zA-Z0-9]/g, "-"));
+      const harness = makeHarness({
+        environment: {
+          CLAUDE_CONFIG_DIR: config,
+          CLAUDE_CODE_RESUME_INTERRUPTED_TURN: "1",
+          CLAUDE_CODE_RESUME_REASON: "user_resume",
+        },
+      });
+      return Effect.gen(function* () {
+        const adapter = yield* ClaudeAdapter;
+        const nativeResume = { nativeThreadId: sessionId };
+        const start = {
+          threadId: THREAD_ID,
+          provider: ProviderDriverKind.make("claudeAgent"),
+          runtimeMode: "full-access",
+          cwd: root,
+          resumeCursor: { resume: sessionId },
+          nativeResume,
+        } as const;
+        yield* Effect.flip(adapter.startSession(start));
+        assert.isUndefined(harness.getLastCreateQueryInput());
+        const user = "550e8400-e29b-41d4-a716-446655440001";
+        const abort = "550e8400-e29b-41d4-a716-446655440002";
+        const row = (uuid: string, parentUuid: string | null, text: string) =>
+          JSON.stringify({
+            sessionId,
+            cwd: root,
+            uuid,
+            parentUuid,
+            type: "user",
+            isSidechain: false,
+            timestamp: "2026-12-23T00:00:00.000Z",
+            message: { role: "user", content: [{ type: "text", text }] },
+          });
+        NodeFS.mkdirSync(directory, { recursive: true });
+        NodeFS.writeFileSync(
+          NodePath.join(directory, sessionId + ".jsonl"),
+          [row(user, null, "original"), row(abort, user, "[Request interrupted by user]"), ""].join(
+            "\n",
+          ),
+        );
+        yield* adapter.startSession(start);
+        const query = harness.getLastCreateQueryInput();
+        assert.equal(query?.options.resume, sessionId);
+        assert.equal(query?.options.resumeSessionAt, user);
+        assert.isUndefined(query?.options.env?.CLAUDE_CODE_RESUME_INTERRUPTED_TURN);
+        assert.isUndefined(query?.options.env?.CLAUDE_CODE_RESUME_REASON);
+        const send = { threadId: THREAD_ID, nativeResume };
+        yield* Effect.flip(adapter.sendTurn({ ...send, nativeResume: { nativeThreadId: abort } }));
+        yield* Effect.flip(adapter.sendTurn({ ...send, input: "original" }));
+        yield* adapter.sendTurn(send);
+        assert.equal(
+          yield* Effect.promise(() => readFirstPromptText(query)),
+          "Continue from where you left off.",
+        );
+        yield* Effect.flip(adapter.startSession(start));
+        yield* Effect.flip(adapter.sendTurn(send));
+      }).pipe(
+        Effect.provide(harness.layer),
+        Effect.ensuring(Effect.sync(() => NodeFS.rmSync(root, { recursive: true, force: true }))),
+      );
+    },
+  );
 
   it.effect.each(["session", "thread"] as const)(
     "restores Claude tasks in numeric order from the %s store and applies subagent results after a restart",

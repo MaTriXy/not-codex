@@ -623,6 +623,7 @@ export function threadDeliveryControls(
         readonly promoteQueuedMessage?: boolean;
         readonly claudeActiveSteering?: boolean;
         readonly resumeInterruptedCodex?: boolean;
+        readonly resumeInterruptedClaude?: boolean;
         readonly resumeUnsentRun?: boolean;
         readonly preparedRunRetry?: boolean;
       }
@@ -649,19 +650,22 @@ export function threadDeliveryControls(
         !thread?.archivedAt &&
         (session?.providerName !== "claudeAgent" || capabilities.claudeActiveSteering === true),
     ),
-    resumeInterruptedCodex:
-      capabilities?.resumeInterruptedCodex &&
+    resumeInterrupted:
       idle &&
       !workspaceMissing &&
       nativeResumeRunId &&
-      session?.providerName === "codex"
-        ? () =>
-            dispatch({
-              type: "run.resume",
-              native: true,
-              threadId: thread.id,
-              runId: nativeResumeRunId,
-            })
+      ((session?.providerName === "codex" && capabilities?.resumeInterruptedCodex) ||
+        (session?.providerName === "claudeAgent" && capabilities?.resumeInterruptedClaude))
+        ? {
+            label: session.providerName === "codex" ? "Resume Codex" : "Resume Claude",
+            run: () =>
+              dispatch({
+                type: "run.resume",
+                native: true,
+                threadId: thread.id,
+                runId: nativeResumeRunId,
+              }),
+          }
         : undefined,
     resumeUnsentRun:
       capabilities?.resumeUnsentRun && idle && resumableRunId && !workspaceMissing

@@ -100,6 +100,16 @@ Not Codex keeps your draft and does not resend your message or files.
 The option requires a server that supports Codex resume.
 Sending another message or changing the provider removes the option.
 
+### Resume an interrupted Claude run
+
+Select **Resume Claude** after Claude stops.
+On desktop and web, you can also press Enter in an empty message box.
+Not Codex reopens the saved Claude conversation and asks Claude to continue.
+It keeps your draft and does not resend your original files.
+
+If the saved conversation is unavailable, Not Codex shows an error.
+Check the selected Claude profile and its saved conversations.
+
 ## Start a thread without a project
 
 Select **Add project** and then **No project** on a supported server.

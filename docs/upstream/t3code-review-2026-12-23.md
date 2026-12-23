@@ -1899,9 +1899,10 @@ restart triggered a missing conversation error. The second restart kept
 the pending history transfer. The next prompt included the completed
 exchange once and excluded the failed request. All messages stayed visible.
 
-Ordinary launches ignore inherited instructions to resume an interrupted
-turn. Review `7b47a2173d` with manual continuation. Test `ddc4f57602`
-when a provider change fails before Claude receives a prompt.
+For `ddc4f57602`, check the Claude query again after preparing the
+prompt. If the query exits before delivery, keep the saved session and the
+pending transfer. The provider switch test returns to Claude after a restart.
+It transfers the missing reply once and excludes the refused prompt.
 
 ## Resume after workspace repair
 
@@ -1930,7 +1931,25 @@ text or attachments. A second click cannot start the same continuation twice.
 
 The browser tests used a local model endpoint with the real Codex CLI.
 Both the live session and a server restart kept one user message and the
-same native thread. Other providers still need separate continuation support.
+same native thread.
+
+## Resume an interrupted Claude run
+
+Adapt `9e19b7f7e1`, `78d74598d4` and `7b47a2173d` to the Not Codex
+Claude adapter. Stop closes the Claude process. Resume checks the saved
+conversation in the selected provider home before it opens a new process.
+The SDK can resume at the message before trailing user cancellation records.
+The original transcript stays intact.
+
+With Claude Code 2.1.353, setting `CLAUDE_CODE_RESUME_INTERRUPTED_TURN`
+and sending a continuation prompt started two turns for one click.
+Remove inherited resume flags and send one explicit continuation prompt
+after the server claims delivery. Keep this prompt out of the user timeline.
+
+An isolated browser used the installed CLI with a local model endpoint.
+The immediate and restart cases each made one continuation request and
+kept the same session ID. A missing transcript produced a visible error
+and no request. The draft survived in all three cases.
 
 ## Continuing the review
 

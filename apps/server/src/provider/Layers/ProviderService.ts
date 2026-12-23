@@ -9,7 +9,7 @@
  *
  * @module ProviderServiceLive
  */
-import { isSteeringProvider } from "@notcodex/shared/waitingRuns";
+import { isNativeResumeProvider, isSteeringProvider } from "@notcodex/shared/waitingRuns";
 import {
   ModelSelection,
   NonNegativeInt,
@@ -748,10 +748,13 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
           operation: "ProviderService.sendTurn",
           allowRecovery: !input.steer && !input.nativeResume,
         });
-        if (input.nativeResume && (!routed.isActive || routed.adapter.provider !== "codex"))
+        if (
+          input.nativeResume &&
+          (!routed.isActive || !isNativeResumeProvider(routed.adapter.provider))
+        )
           return yield* toValidationError(
             "ProviderService.sendTurn",
-            "Native resume requires a Codex session.",
+            "Native resume requires an active supported provider session.",
           );
         if (
           input.steer &&

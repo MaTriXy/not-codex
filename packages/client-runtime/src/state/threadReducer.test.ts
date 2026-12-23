@@ -145,14 +145,28 @@ describe("applyThreadDetailEvent", () => {
     };
     const caps = { resumeInterruptedCodex: true, resumeUnsentRun: true };
     expect(
-      threadDeliveryControls(result.thread, { resumeUnsentRun: true }, send).resumeInterruptedCodex,
+      threadDeliveryControls(result.thread, { resumeUnsentRun: true }, send).resumeInterrupted,
     ).toBeUndefined();
     expect(
-      threadDeliveryControls(result.thread, caps, send, true).resumeInterruptedCodex,
+      threadDeliveryControls(result.thread, caps, send, true).resumeInterrupted,
     ).toBeUndefined();
     const controls = threadDeliveryControls(result.thread, caps, send);
     expect(controls.resumeUnsentRun).toBeUndefined();
-    controls.resumeInterruptedCodex?.();
+    expect(controls.resumeInterrupted?.label).toBe("Resume Codex");
+    const claude = {
+      ...result.thread,
+      session: {
+        ...result.thread.session!,
+        providerName: "claudeAgent",
+        status: "stopped" as const,
+      },
+    };
+    expect(threadDeliveryControls(claude, caps, send).resumeInterrupted).toBeUndefined();
+    expect(
+      threadDeliveryControls(claude, { resumeInterruptedClaude: true }, send).resumeInterrupted
+        ?.label,
+    ).toBe("Resume Claude");
+    controls.resumeInterrupted?.run();
     expect(sent).toEqual([{ type: "run.resume", native: true, threadId: baseThread.id, runId }]);
     const moved = applyThreadDetailEvent(result.thread, {
       ...common,
