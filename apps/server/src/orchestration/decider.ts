@@ -233,9 +233,11 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
   readModel,
   control,
   waitingMessage,
+  parkSteer,
   preparationRequest,
   launchPath,
 }: {
+  readonly parkSteer?: boolean | undefined;
   readonly launchPath?: string | undefined;
   readonly preparationRequest?:
     | Extract<OrchestrationEvent, { type: "thread.turn-start-requested" }>["payload"]
@@ -928,7 +930,13 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
     case "message.dispatch": {
       const launch = command.dispatchMode;
       if (launch.type !== "defer_start")
-        return yield* dispatchMessage(command, readModel, undefined, control?.hasMaintenanceTurn);
+        return yield* dispatchMessage(
+          command,
+          readModel,
+          undefined,
+          control?.hasMaintenanceTurn,
+          parkSteer,
+        );
       const { createThread, workspaceStrategy } = launch;
       const project = yield* requireProject({
         command,
@@ -986,7 +994,12 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
           commandType: command.type,
           detail: "No failed workspace preparation is available to retry.",
         });
-      const { queueAfterActive: _, queuedFrom: _queuedFrom, ...request } = original;
+      const {
+        queueAfterActive: _,
+        queuedFrom: _queuedFrom,
+        steerWhenReadyRunId: _steerWhenReadyRunId,
+        ...request
+      } = original;
       return {
         ...(yield* withEventBase({
           aggregateKind: "thread",
@@ -1046,6 +1059,20 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
           ...(command.type === "provider.switch" ? { providerSwitch: true as const } : {}),
           updatedAt,
         },
+      };
+    }
+    case "queued-message.promote-to-steer": {
+      yield* requireThreadNotArchived({ readModel, command, threadId: command.threadId });
+      const updatedAt = yield* nowIso;
+      return {
+        ...(yield* withEventBase({
+          aggregateKind: "thread",
+          aggregateId: command.threadId,
+          occurredAt: updatedAt,
+          commandId: command.commandId,
+        })),
+        type: "thread.message-sent",
+        payload: { ...command.message, updatedAt },
       };
     }
     case "queued-run.edit": {

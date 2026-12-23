@@ -1,8 +1,22 @@
-import type { OrchestrationEvent, ThreadId, TurnId } from "@notcodex/contracts";
+import {
+  ChatAttachment,
+  type MessageId,
+  type RunId,
+  type OrchestrationEvent,
+  type ThreadId,
+  type TurnId,
+} from "@notcodex/contracts";
+import { canSteerCodexMessage } from "@notcodex/shared/composerInlineTokens";
+import { modelSelectionsEqual } from "@notcodex/shared/model";
+import * as Schema from "effect/Schema";
+import { toPersistenceDecodeError } from "../persistence/Errors.ts";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 import type { makeRunProjection } from "./RunProjection.ts";
 
+const decodeAttachments = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Array(ChatAttachment)),
+);
 type Message = Extract<OrchestrationEvent, { type: "thread.message-sent" }>;
 
 // Steering is a delivery on an existing attempt, never a second run. Its
@@ -26,6 +40,8 @@ export const makeActiveSteering = Effect.fn("ActiveSteering.make")(function* (
       JOIN projection_thread_sessions s ON s.thread_id=t.thread_id
       JOIN orchestration_v2_projection_run_attempts a ON a.run_id=e.effect_id
       WHERE e.effect_id=${id} AND e.thread_id=${threadId} AND a.status='running' AND a.provider_turn_id=${turnId}
+        AND NOT EXISTS (SELECT 1 FROM projection_turns ended WHERE ended.thread_id=e.thread_id
+          AND ended.turn_id=a.provider_turn_id AND ended.state IN ('interrupted','completed','error'))
         AND s.provider_name='codex' AND t.archived_at IS NULL AND t.deleted_at IS NULL AND p.deleted_at IS NULL
         AND t.pending_approval_count=0 AND t.pending_user_input_count=0
         AND t.runtime_mode=json_extract(a.payload_json,'$.startedModes.runtimeMode')
@@ -34,6 +50,80 @@ export const makeActiveSteering = Effect.fn("ActiveSteering.make")(function* (
     if (!row) return;
     const run = yield* runs.getById(id);
     if (run) return { id, modelSelection: run.modelSelection, nativeThreadId: row.nativeThreadId };
+  });
+  // The session event and provider acknowledgement can arrive in either
+  // order. Only a named run can accept a follow-up before both have arrived.
+  const starting = Effect.fn("ActiveSteering.starting")(function* (threadId: ThreadId, id: RunId) {
+    const [row] = yield* sql`
+      SELECT 1 FROM orchestration_v2_projection_runs r
+      JOIN orchestration_v2_effect_outbox e ON e.effect_id=r.run_id
+      JOIN projection_threads t ON t.thread_id=r.thread_id
+      JOIN projection_projects p ON p.project_id=t.project_id
+      LEFT JOIN projection_thread_sessions s ON s.thread_id=r.thread_id
+      WHERE r.thread_id=${threadId} AND r.run_id=${id} AND t.archived_at IS NULL AND t.deleted_at IS NULL AND p.deleted_at IS NULL
+        AND (r.provider_instance_id='codex' OR (s.provider_name='codex' AND s.provider_instance_id=r.provider_instance_id))
+        AND (r.status IN ('preparing','starting') OR (r.status='running' AND s.active_turn_id IS NULL))
+        AND t.pending_approval_count=0 AND t.pending_user_input_count=0
+        AND COALESCE(t.worktree_path,p.workspace_root)=json_extract(e.payload_json,'$.workspace')`;
+    return row ? yield* runs.getById(id) : undefined;
+  });
+
+  const ready = (threadId: ThreadId) => sql<{ runId: RunId; targetRunId: RunId }>`
+    SELECT w.run_id AS "runId",r.run_id AS "targetRunId"
+    FROM orchestration_v2_effect_outbox e
+    JOIN orchestration_v2_projection_runs w ON w.run_id=e.effect_id AND w.status='queued'
+    JOIN orchestration_v2_projection_runs r ON r.run_id=json_extract(w.payload_json,'$.steerWhenReadyRunId') AND r.thread_id=w.thread_id
+    JOIN projection_thread_sessions s ON s.thread_id=r.thread_id
+    WHERE e.thread_id=${threadId} AND e.status='pending' AND e.effect_type='provider-turn.wait'
+      AND r.status='running' AND s.status='running' AND s.active_turn_id IS NOT NULL
+      AND COALESCE(json_extract(w.payload_json,'$.queueHeld'),0)=0
+    ORDER BY COALESCE(json_extract(e.payload_json,'$.queuePosition'),e.event_sequence)`;
+
+  // Read the current projection so edits and restarts cannot resurrect the
+  // original prompt. Recheck eligibility inside the command transaction.
+  const promotion = Effect.fn("ActiveSteering.promotion")(function* (command: {
+    threadId: ThreadId;
+    runId: RunId;
+    targetRunId: RunId;
+  }) {
+    const { threadId, runId, targetRunId } = command;
+    const [row] = yield* sql<{
+      messageId: MessageId;
+      turnId: TurnId;
+      createdAt: string;
+      text: string;
+      attachments: string | null;
+    }>`
+      SELECT m.message_id AS "messageId",s.active_turn_id AS "turnId",m.created_at AS "createdAt",m.text,m.attachments_json AS attachments
+      FROM orchestration_v2_projection_runs w
+      JOIN orchestration_v2_effect_outbox e ON e.effect_id=w.run_id
+      JOIN projection_threads t ON t.thread_id=w.thread_id
+      JOIN projection_projects p ON p.project_id=t.project_id
+      JOIN projection_thread_sessions s ON s.thread_id=w.thread_id
+      JOIN projection_thread_messages m ON m.thread_id=w.thread_id AND m.message_id=json_extract(w.payload_json,'$.userMessageId')
+      WHERE w.thread_id=${threadId} AND w.run_id=${runId} AND w.status='queued' AND m.role='user' AND m.turn_id IS NULL
+        AND s.active_turn_id IS NOT NULL AND e.status='pending' AND e.effect_type='provider-turn.wait'
+        AND COALESCE(t.worktree_path,p.workspace_root)=json_extract(e.payload_json,'$.workspace')
+        AND json_extract(w.payload_json,'$.steerWhenReadyRunId')=${targetRunId}
+        AND COALESCE(json_extract(w.payload_json,'$.queueHeld'),0)=0`;
+    if (!row || (yield* runs.threadControl(threadId))?.hasMaintenanceTurn) return;
+    const active = yield* target(threadId, row.turnId);
+    if (!active || active.id !== targetRunId) return;
+    const waiting = yield* runs.getById(runId);
+    if (!waiting || !modelSelectionsEqual(waiting.modelSelection, active.modelSelection)) return;
+    const attachments = yield* decodeAttachments(row.attachments ?? "[]").pipe(
+      Effect.mapError(toPersistenceDecodeError("ActiveSteering.attachments")),
+    );
+    if (!canSteerCodexMessage(row.text, attachments.length > 0)) return;
+    return {
+      ...row,
+      attachments,
+      threadId,
+      role: "user" as const,
+      streaming: false,
+      updatedAt: row.createdAt,
+      steerTargetRunId: targetRunId,
+    };
   });
   const record = (event: Message) => sql`
     INSERT INTO orchestration_v2_effect_outbox
@@ -60,5 +150,5 @@ export const makeActiveSteering = Effect.fn("ActiveSteering.make")(function* (
         return { ...active, turnId };
       }),
     );
-  return { target, record, claim, finish };
+  return { starting, ready, promotion, target, record, claim, finish };
 });

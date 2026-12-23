@@ -168,8 +168,13 @@ const makeOrchestrationEngine = Effect.gen(function* () {
             original.value.commandId === command.commandId
               ? original.value.payload
               : undefined;
-          const steering =
-            request?.queuedFrom?.type === "steer_active"
+          const steering = request?.steerWhenReadyRunId
+            ? {
+                steerTargetRunId: request.steerWhenReadyRunId,
+                messageId: request.messageId,
+                turnId: null,
+              }
+            : request?.queuedFrom?.type === "steer_active"
               ? { ...request.queuedFrom, messageId: request.messageId }
               : Option.isSome(original) &&
                   original.value.type === "thread.message-sent" &&
@@ -446,6 +451,14 @@ const makeOrchestrationEngine = Effect.gen(function* () {
             canonicalCommand.type === "prepared-run.retry"
               ? yield* sink.preparationRequest(canonicalCommand)
               : undefined,
+          parkSteer:
+            canonicalCommand.type === "message.dispatch" &&
+            canonicalCommand.dispatchMode.type === "steer_active" &&
+            "targetRunId" in canonicalCommand.dispatchMode &&
+            (yield* sink.shouldPark(
+              canonicalCommand.threadId,
+              canonicalCommand.dispatchMode.targetRunId,
+            )),
           waitingMessage:
             canonicalCommand.type === "queued-run.edit"
               ? yield* sink.waitingMessage(canonicalCommand)

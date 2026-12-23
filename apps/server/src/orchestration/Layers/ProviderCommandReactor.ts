@@ -324,6 +324,21 @@ const make = Effect.gen(function* () {
   const advanceQueue = Effect.fn("ProviderCommandReactor.advanceQueue")(function* (
     threadId: ThreadId,
   ) {
+    for (const queued of yield* outbox.steering.ready(threadId)) {
+      // Skip commands, changed models and blocked turns without recording
+      // a rejected receipt on every session update.
+      const message = yield* outbox.steering.promotion({ threadId, ...queued });
+      if (!message) continue;
+      yield* orchestrationEngine
+        .dispatch({
+          type: "queued-message.promote-to-steer",
+          commandId: yield* serverCommandId("promote-steer"),
+          threadId,
+          message,
+          ...queued,
+        })
+        .pipe(Effect.catchTag("OrchestrationCommandInvariantError", () => Effect.void));
+    }
     const next = yield* outbox.nextWaiting(threadId);
     if (!next) return;
     const original = yield* Stream.runHead(orchestrationEngine.readEvents(next.sequence - 1, 1));
@@ -1806,7 +1821,9 @@ const make = Effect.gen(function* () {
         event.type === "thread.runtime-mode-set" ||
         (event.type === "thread.session-set" &&
           event.payload.session.status !== "starting" &&
-          event.payload.session.status !== "running") ||
+          (event.payload.session.status !== "running" ||
+            (event.payload.session.providerName === "codex" &&
+              event.payload.session.activeTurnId !== null))) ||
         (event.type === "thread.message-sent" && event.payload.steerTargetRunId !== undefined) ||
         event.type === "thread.turn-start-requested" ||
         event.type === "thread.turn-interrupt-requested" ||

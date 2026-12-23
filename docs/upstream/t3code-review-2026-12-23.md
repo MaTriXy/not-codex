@@ -1011,8 +1011,24 @@ the bounded history on a provider switch.
 Keep slash commands and skill mentions on the ordinary send path, preserving
 `67f3aacf66`. The mobile outbox stores the turn in version 6 and waits
 during a server downgrade. Other adapters retain their existing behavior.
-Steering during startup, unread-message recovery and explicit restart
-steering need separate work. The audit baseline stays in place.
+Unread-message recovery and explicit restart steering need separate work.
+The audit baseline stays in place.
+
+## Steering while a provider starts
+
+A V2 caller that names the starting Codex run can now send a follow-up
+before the turn acknowledgement or the session update. The request waits
+in the editable queue with its original command receipt. When both signals
+arrive, the server rechecks the run, attempt, model, workspace and current
+message in the delivery transaction. A successful promotion retires only
+the waiting run and binds the same message to the live turn. Its provider
+send uses the existing steering outbox and recovery rules.
+
+Stop, cancellation, maintenance commands and skill mentions keep their queue
+semantics. If the original attempt is lost on restart, hold dependent work
+until the user resumes the queue. Web and mobile still capture an existing
+turn ID for their normal follow-ups. Both remove a promoted message from
+their waiting list as soon as its turn binding arrives.
 
 ## Commands during a Codex turn
 

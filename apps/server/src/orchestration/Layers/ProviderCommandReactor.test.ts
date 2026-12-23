@@ -5660,6 +5660,159 @@ describe("ProviderCommandReactor", () => {
     },
   );
 
+  it.each(["session-first", "ack-first"] as const)(
+    "parks steering during startup and promotes the edited message once (%s)",
+    async (order) => {
+      const h = await createHarness();
+      const turn = turnFor("thread-1");
+      const gate = Deferred.makeUnsafe<void>();
+      h.sendTurn.mockImplementationOnce(() =>
+        Deferred.await(gate).pipe(
+          Effect.as({ threadId: turn.threadId, turnId: asTurnId("turn-1") }),
+        ),
+      );
+      await h.runEffect(h.engine.dispatch(turn));
+      await waitFor(() => h.sendTurn.mock.calls.length === 1);
+      const run = (await h.history()).runs[0]!;
+      const setActive = makeActiveSessionSetter(h, turn, ProviderInstanceId.make("codex"));
+      if (order === "session-first") await setActive("turn-1");
+      else {
+        await h.runEffect(Deferred.succeed(gate, undefined));
+        await waitFor(async () => (await h.history()).runs[0]?.status === "running");
+      }
+      const follow = {
+        ...queueAfterActive("early"),
+        dispatchMode: { type: "steer_active" as const, targetRunId: run.id },
+      };
+      const receipt = await h.runEffect(h.engine.dispatch(follow));
+      const queued = (await h.history()).runs[1]!;
+      expect(queued).toMatchObject({ status: "queued", steerWhenReadyRunId: run.id });
+      await h.runEffect(
+        h.engine.dispatch({
+          type: "queued-run.edit",
+          commandId: CommandId.make("early-edit"),
+          threadId: turn.threadId,
+          runId: queued.id,
+          text: "updated early instruction",
+        }),
+      );
+      await h.runEffect(h.engine.dispatch(queueAfterActive("ordinary")));
+      expect(h.sendTurn).toHaveBeenCalledTimes(1);
+      if (order === "session-first") await h.runEffect(Deferred.succeed(gate, undefined));
+      else await setActive("turn-1");
+      await waitFor(() => h.sendTurn.mock.calls.length === 2, 2000);
+      expect(h.sendTurn.mock.calls[1]?.[0]).toMatchObject({
+        input: "updated early instruction",
+        steer: { expectedTurnId: "turn-1", clientUserMessageId: follow.messageId },
+      });
+      expect((await h.detail())?.waitingRuns).toMatchObject([{ messageId: "queued-ordinary" }]);
+      expect((await h.history()).attempts).toHaveLength(1);
+      expect((await h.history()).runs).toMatchObject([
+        { status: "running" },
+        { status: "cancelled" },
+        { status: "queued" },
+      ]);
+      expect((await h.detail())?.messages.filter((m) => m.id === follow.messageId)).toMatchObject([
+        { text: "updated early instruction", turnId: "turn-1" },
+      ]);
+      expect(await h.runEffect(h.engine.dispatch(follow))).toMatchObject({
+        sequence: receipt.sequence,
+        replayed: true,
+      });
+      await h.drain();
+      expect(h.sendTurn).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it.each(["cancel", "stop", "command", "maintenance"] as const)(
+    "keeps an early follow-up out of the active turn after %s",
+    async (variant) => {
+      const h = await createHarness();
+      const turn = turnFor("thread-1");
+      const gate = Deferred.makeUnsafe<void>();
+      h.sendTurn.mockImplementationOnce(() =>
+        Deferred.await(gate).pipe(
+          Effect.as({ threadId: turn.threadId, turnId: asTurnId("turn-1") }),
+        ),
+      );
+      await h.runEffect(
+        h.engine.dispatch(
+          variant === "maintenance"
+            ? { ...turn, message: { ...turn.message, text: "/compact" } }
+            : turn,
+        ),
+      );
+      await waitFor(() => h.sendTurn.mock.calls.length === 1);
+      const run = (await h.history()).runs[0]!;
+      const follow = {
+        ...queueAfterActive("early"),
+        text: variant === "command" ? "/review changes" : "continue after setup",
+        dispatchMode: { type: "steer_active" as const, targetRunId: run.id },
+      };
+      await h.runEffect(h.engine.dispatch(follow));
+      const queued = (await h.history()).runs[1]!;
+      if (variant === "cancel")
+        await h.runEffect(
+          h.engine.dispatch({
+            type: "queued-run.cancel",
+            commandId: CommandId.make("early-cancel"),
+            threadId: turn.threadId,
+            runId: queued.id,
+          }),
+        );
+      const setActive = makeActiveSessionSetter(h, turn, ProviderInstanceId.make("codex"));
+      await setActive("turn-1");
+      if (variant === "stop")
+        await h.runEffect(
+          h.engine.dispatch({
+            type: "thread.turn.interrupt",
+            commandId: CommandId.make("early-stop"),
+            threadId: turn.threadId,
+            turnId: asTurnId("turn-1"),
+            createdAt: turn.createdAt,
+          }),
+        );
+      await h.runEffect(Deferred.succeed(gate, undefined));
+      await h.drain();
+      expect(h.sendTurn).toHaveBeenCalledTimes(1);
+      expect((await h.history()).runs[1]?.status).toBe(
+        variant === "cancel" ? "cancelled" : "queued",
+      );
+      if (variant === "cancel") return;
+      await setActive(null);
+      await waitFor(() => h.sendTurn.mock.calls.length === 2, 2000);
+      expect(h.sendTurn.mock.calls[1]?.[0]).toMatchObject({ input: follow.text });
+      expect(h.sendTurn.mock.calls[1]?.[0]).not.toHaveProperty("steer");
+    },
+  );
+
+  it("holds an early follow-up when the starting attempt is lost on restart", async () => {
+    const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-early-"));
+    const first = await createHarness({ baseDir, fileBacked: true });
+    first.sendTurn.mockImplementationOnce(() => Effect.never);
+    await first.runEffect(first.engine.dispatch(turnFor("thread-1")));
+    await waitFor(() => first.sendTurn.mock.calls.length === 1);
+    const run = (await first.history()).runs[0]!;
+    await first.runEffect(
+      first.engine.dispatch({
+        ...queueAfterActive("orphan"),
+        dispatchMode: { type: "steer_active", targetRunId: run.id },
+      }),
+    );
+    await closeHarness();
+    const second = await createHarness({ baseDir, fileBacked: true, secondThread: true });
+    await second.runEffect(second.engine.dispatch(turnFor("thread-2")));
+    await waitFor(() => second.sendTurn.mock.calls.length > 0);
+    await second.drain();
+    expect((await second.history()).runs).toMatchObject([
+      { status: "interrupted" },
+      { status: "queued", queueHeld: true },
+    ]);
+    expect(second.sendTurn.mock.calls.map(([input]) => input)).toEqual([
+      expect.objectContaining({ threadId: "thread-2" }),
+    ]);
+  });
+
   it.each(["run", "turn"] as const)(
     "steers the active %s once, keeping the same attempt and queued work",
     async (target) => {

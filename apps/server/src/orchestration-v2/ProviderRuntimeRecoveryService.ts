@@ -61,6 +61,14 @@ export const makeProviderRuntimeRecovery = Effect.gen(function* () {
         continue;
       yield* sql.withTransaction(
         Effect.gen(function* () {
+          // A follow-up addressed to a lost attempt must not silently become
+          // the first prompt on a different session. Keep its queue resumable.
+          if (
+            (yield* sql`SELECT 1 FROM orchestration_v2_projection_runs
+            WHERE thread_id=${row.thread_id} AND status='queued'
+              AND json_extract(payload_json,'$.steerWhenReadyRunId')=${row.run_id} LIMIT 1`).length
+          )
+            yield* outbox.setQueueHeld(row.thread_id, true);
           yield* outbox.runs.settle(row.run_id, "interrupted", now);
           yield* sql`UPDATE orchestration_v2_effect_outbox
           SET status='failed',last_error='Provider disconnected before acknowledging the send. Delivery is unknown.',
