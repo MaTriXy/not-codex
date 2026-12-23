@@ -927,7 +927,8 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
 
     case "message.dispatch": {
       const launch = command.dispatchMode;
-      if (launch.type !== "defer_start") return yield* dispatchMessage(command, readModel);
+      if (launch.type !== "defer_start")
+        return yield* dispatchMessage(command, readModel, undefined, control?.hasMaintenanceTurn);
       const { createThread, workspaceStrategy } = launch;
       const project = yield* requireProject({
         command,
@@ -985,7 +986,7 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
           commandType: command.type,
           detail: "No failed workspace preparation is available to retry.",
         });
-      const { queueAfterActive: _, ...request } = original;
+      const { queueAfterActive: _, queuedFrom: _queuedFrom, ...request } = original;
       return {
         ...(yield* withEventBase({
           aggregateKind: "thread",

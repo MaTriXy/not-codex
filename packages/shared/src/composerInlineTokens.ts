@@ -128,9 +128,9 @@ function collectMentionTokens(text: string): ComposerInlineToken[] {
 
 // Codex only loads skills on turn/start. Treat a final token as complete
 // here, even though the editor still offers completions at the cursor.
-export function canSteerCodexMessage(text: string): boolean {
+export function canSteerCodexMessage(text: string, hasAttachments = false): boolean {
   return (
-    !text.trimStart().startsWith("/") &&
+    (hasAttachments || !/^\/[\w:-]+(?:\s|$)/u.test(text.trimStart())) &&
     !collectComposerInlineTokens(text + " ").some((token) => token.type === "skill")
   );
 }

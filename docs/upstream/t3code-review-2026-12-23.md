@@ -1014,6 +1014,20 @@ during a server downgrade. Other adapters retain their existing behavior.
 Steering during startup, unread-message recovery and explicit restart
 steering need separate work. The audit baseline stays in place.
 
+## Commands during a Codex turn
+
+Adapt `c385377544` to the existing V2 queue. On a running Codex session,
+a slash command without attachments and a message mentioning a skill wait
+for a new turn. Follow-ups to `/compact` or `/logout` wait too. Look up
+the active request from the durable projection so the decision still works
+after reconnecting. A path such as `/tmp/src/file.ts` remains ordinary text.
+
+The existing queue handles edits, cancellation and release. The original
+receipt retains the requested dispatch mode and the target run and turn
+for a steer. Retrying after release cannot enqueue a second copy or change
+the target. Legacy clients and the other provider adapters keep their
+existing paths.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `660cddd3bc`. The

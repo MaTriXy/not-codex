@@ -1183,6 +1183,18 @@ export const ClientOrchestrationCommand = Schema.Union([
 export type ClientOrchestrationCommand = typeof ClientOrchestrationCommand.Type;
 
 export const ThreadTurnStartRequestedPayload = Schema.Struct({
+  // A command may have to wait even when the client requested immediate
+  // delivery. Retain its original identity for retries after queue release.
+  queuedFrom: Schema.optionalKey(
+    Schema.Union([
+      Schema.Struct({ type: Schema.Literal("start_immediately") }),
+      Schema.Struct({
+        type: Schema.Literal("steer_active"),
+        steerTargetRunId: RunId,
+        turnId: TurnId,
+      }),
+    ]),
+  ),
   deferredLaunch: Schema.optionalKey(
     Schema.Struct({
       continueFrom: Schema.optionalKey(Schema.Literals(["worktree", "setup", "uncertain"])),

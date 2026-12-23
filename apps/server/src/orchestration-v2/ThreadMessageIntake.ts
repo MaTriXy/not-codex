@@ -24,6 +24,7 @@ export const dispatchMessage = Effect.fn("ThreadMessageIntake.dispatch")(functio
     OrchestrationEvent,
     { type: "thread.turn-start-requested" }
   >["payload"]["deferredLaunch"],
+  hasMaintenanceTurn = false,
 ) {
   const input =
     command.type === "message.dispatch"
@@ -50,7 +51,6 @@ export const dispatchMessage = Effect.fn("ThreadMessageIntake.dispatch")(functio
       !active.activeTurnId ||
       ("targetTurnId" in steer && steer.targetTurnId !== active.activeTurnId) ||
       input.sourcePlanRef ||
-      !canSteerCodexMessage(input.text) ||
       (!input.text.trim() && !input.attachments.length))
   )
     return yield* new OrchestrationCommandInvariantError({
@@ -81,8 +81,17 @@ export const dispatchMessage = Effect.fn("ThreadMessageIntake.dispatch")(functio
       detail: `Proposed plan '${sourceProposedPlan?.planId}' belongs to thread '${sourceThread.id}' in a different project.`,
     });
   }
+  // Starting a command during live work can replace the current task.
+  // Skills need a new turn to load, and maintenance turns accept no input.
+  const waitForTurn =
+    command.type === "message.dispatch" &&
+    active?.status === "running" &&
+    active.providerName === "codex" &&
+    (steer || command.dispatchMode.type === "start_immediately") &&
+    (hasMaintenanceTurn || !canSteerCodexMessage(input.text, input.attachments.length > 0));
   const queueMode =
-    command.type === "message.dispatch" && command.dispatchMode.type === "queue_after_active"
+    waitForTurn ||
+    (command.type === "message.dispatch" && command.dispatchMode.type === "queue_after_active")
       ? { queueAfterActive: true as const }
       : {};
   const userMessageEvent: Omit<OrchestrationEvent, "sequence"> = {
@@ -100,7 +109,7 @@ export const dispatchMessage = Effect.fn("ThreadMessageIntake.dispatch")(functio
       role: "user",
       text: input.text,
       attachments: input.attachments,
-      turnId: steer ? (active?.activeTurnId ?? null) : null,
+      turnId: steer && !waitForTurn ? (active?.activeTurnId ?? null) : null,
       streaming: false,
       createdAt: createdAt,
       updatedAt: createdAt,
@@ -119,6 +128,7 @@ export const dispatchMessage = Effect.fn("ThreadMessageIntake.dispatch")(functio
       threadId: command.threadId,
       messageId: input.messageId,
       ...queueMode,
+      ...(waitForTurn && !steer ? { queuedFrom: { type: "start_immediately" as const } } : {}),
       ...(deferredLaunch ? { deferredLaunch } : {}),
       ...(command.type === "message.dispatch" ? { creationSource: command.creationSource } : {}),
       ...(command.modelSelection !== undefined ? { modelSelection: command.modelSelection } : {}),
@@ -168,5 +178,9 @@ export const dispatchMessage = Effect.fn("ThreadMessageIntake.dispatch")(functio
     });
   }
 
-  return [...lifecycleResetEvents, userMessageEvent, ...(steer ? [] : [turnStartRequestedEvent])];
+  return [
+    ...lifecycleResetEvents,
+    userMessageEvent,
+    ...(steer && !waitForTurn ? [] : [turnStartRequestedEvent]),
+  ];
 });

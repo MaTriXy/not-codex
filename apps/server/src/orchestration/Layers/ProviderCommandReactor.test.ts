@@ -5736,11 +5736,6 @@ describe("ProviderCommandReactor", () => {
           ...queueAfterActive(id),
           dispatchMode: { type: "steer_active", targetTurnId: asTurnId("turn-1") },
         }) as const;
-      for (const [index, text] of ["$review code", "run $review", "/compact"].entries()) {
-        await expect(
-          h.runEffect(h.engine.dispatch({ ...steer("skill-" + index), text })),
-        ).rejects.toThrow(/cannot steer/);
-      }
       h.sendTurn.mockImplementationOnce(() => Effect.never);
       await h.runEffect(h.engine.dispatch(steer("unknown")));
       await waitFor(() => h.sendTurn.mock.calls.length === 2);
@@ -5792,6 +5787,71 @@ describe("ProviderCommandReactor", () => {
       } finally {
         db.close();
       }
+    },
+  );
+
+  it.each([
+    ["immediate slash", "work", "/review code", false],
+    ["targeted slash", "work", "/review code", true],
+    ["skill mention", "work", "run $review", false],
+    ["compact", "/compact", "continue", true],
+    ["logout", " /logout ", "hello", true],
+    ["immediate maintenance", "\n/COMPACT\t", "also do this", false],
+  ] as const)(
+    "waits for a fresh turn for %s and preserves the original receipt",
+    async (_, original, text, targeted) => {
+      const h = await createHarness();
+      const turn = turnFor("thread-1");
+      await h.runEffect(
+        h.engine.dispatch({ ...turn, message: { ...turn.message, text: original } }),
+      );
+      await waitFor(async () => (await h.history()).runs[0]?.status === "running");
+      const setActive = makeActiveSessionSetter(h, turn, ProviderInstanceId.make("codex"));
+      await setActive("turn-1");
+      const follow = {
+        ...queueAfterActive("auto"),
+        text,
+        dispatchMode: targeted
+          ? { type: "steer_active" as const, targetTurnId: asTurnId("turn-1") }
+          : { type: "start_immediately" as const },
+      };
+      if (targeted)
+        await expect(
+          h.runEffect(
+            h.engine.dispatch({
+              ...follow,
+              commandId: CommandId.make("stale"),
+              dispatchMode: { type: "steer_active", targetRunId: RunId.make("stale") },
+            }),
+          ),
+        ).rejects.toThrow(/active/);
+      const receipt = await h.runEffect(h.engine.dispatch(follow));
+      await h.drain();
+      expect(h.sendTurn).toHaveBeenCalledTimes(1);
+      expect((await h.detail())?.waitingRuns).toMatchObject([{ messageId: follow.messageId }]);
+      expect((await h.history()).runs).toMatchObject([{ status: "running" }, { status: "queued" }]);
+      h.sendTurn.mockImplementationOnce(() =>
+        Effect.succeed({ threadId: turn.threadId, turnId: asTurnId("turn-2") }),
+      );
+      await setActive(null);
+      await waitFor(() => h.sendTurn.mock.calls.length === 2, 2000);
+      expect(h.sendTurn.mock.calls[1]?.[0]).toMatchObject({ input: text });
+      expect(h.sendTurn.mock.calls[1]?.[0]).not.toHaveProperty("steer");
+      expect(await h.runEffect(h.engine.dispatch(follow))).toMatchObject({
+        sequence: receipt.sequence,
+        replayed: true,
+      });
+      await expect(
+        h.runEffect(h.engine.dispatch({ ...follow, dispatchMode: { type: "queue_after_active" } })),
+      ).rejects.toThrow(/already used/);
+      await expect(
+        h.runEffect(
+          h.engine.dispatch({
+            ...follow,
+            dispatchMode: { type: "steer_active", targetTurnId: asTurnId("turn-2") },
+          }),
+        ),
+      ).rejects.toThrow(/already used/);
     },
   );
 

@@ -4967,6 +4967,7 @@ function ChatViewContent(props: ChatViewProps) {
       serverThread &&
       attachmentEnvironmentConfig?.environment.capabilities.codexActiveSteering
         ? codexSteerTarget(serverThread, {
+            hasAttachments: composerAttachmentsSnapshot.length > 0,
             text: outgoingMessageText,
             modelSelection: ctxSelectedModelSelection,
             runtimeMode,

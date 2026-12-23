@@ -126,6 +126,34 @@ export const makeEventSink = Effect.gen(function* () {
                 "Workspace preparation is still in progress. Queue the message or wait for setup.",
             });
           }
+          const steering = yield* Effect.gen(function* () {
+            if (command.type !== "message.dispatch" || command.dispatchMode.type !== "steer_active")
+              return;
+            const activeTurnId =
+              commandReadModel.threads.find((thread) => thread.id === command.threadId)?.session
+                ?.activeTurnId ?? null;
+            const target = yield* outbox.steering.target(command.threadId, activeTurnId);
+            if (
+              !activeTurnId ||
+              !target ||
+              ("targetRunId" in command.dispatchMode &&
+                command.dispatchMode.targetRunId !== target.id) ||
+              (command.modelSelection &&
+                !modelSelectionsEqual(command.modelSelection, target.modelSelection)) ||
+              (yield* sql`SELECT 1 FROM projection_thread_messages WHERE thread_id=${command.threadId} AND message_id=${command.messageId}`)
+                .length
+            )
+              return yield* new OrchestrationCommandInvariantError({
+                commandType: command.type,
+                detail: "The message does not match the active run or has already been sent.",
+              });
+
+            return {
+              type: "steer_active" as const,
+              steerTargetRunId: target.id,
+              turnId: activeTurnId,
+            };
+          });
           for (const nextEvent of eventBases) {
             let event = nextEvent;
             if (
@@ -264,33 +292,18 @@ export const makeEventSink = Effect.gen(function* () {
                 payload: { ...nextEvent.payload, modelSelection: run.modelSelection },
               };
             }
-            if (
-              nextEvent.type === "thread.message-sent" &&
-              "turnId" in nextEvent.payload &&
-              command.type === "message.dispatch" &&
-              command.dispatchMode.type === "steer_active"
-            ) {
-              const target = yield* outbox.steering.target(
-                command.threadId,
-                nextEvent.payload.turnId ?? null,
-              );
+            if (steering) {
               if (
-                !target ||
-                ("targetRunId" in command.dispatchMode &&
-                  command.dispatchMode.targetRunId !== target.id) ||
-                (command.modelSelection &&
-                  !modelSelectionsEqual(command.modelSelection, target.modelSelection)) ||
-                (yield* sql`SELECT 1 FROM projection_thread_messages WHERE thread_id=${command.threadId} AND message_id=${command.messageId}`)
-                  .length
-              )
-                return yield* new OrchestrationCommandInvariantError({
-                  commandType: command.type,
-                  detail: "The message does not match the active run or has already been sent.",
-                });
-              event = {
-                ...nextEvent,
-                payload: { ...nextEvent.payload, steerTargetRunId: target.id },
-              };
+                nextEvent.type === "thread.message-sent" &&
+                !("queueAfterActive" in nextEvent.payload)
+              ) {
+                event = {
+                  ...nextEvent,
+                  payload: { ...nextEvent.payload, steerTargetRunId: steering.steerTargetRunId },
+                };
+              } else if (nextEvent.type === "thread.turn-start-requested") {
+                event = { ...nextEvent, payload: { ...nextEvent.payload, queuedFrom: steering } };
+              }
             }
             const turnId =
               nextEvent.type === "thread.turn-interrupt-requested" && "turnId" in nextEvent.payload

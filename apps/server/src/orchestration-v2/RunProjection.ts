@@ -21,6 +21,7 @@ import { makeCheckpointProjection } from "./CheckpointProjection.ts";
 import { runIdForTurn, type TurnStart } from "./QueuedRunOrder.ts";
 
 export interface ThreadControlState {
+  readonly hasMaintenanceTurn: boolean;
   readonly hasOpenRequest: boolean;
   readonly hasActiveRun: boolean;
   readonly hasWaitingRun: boolean;
@@ -341,6 +342,7 @@ export const makeRunProjection = Effect.gen(function* () {
   // model deliberately omits message and activity histories on startup.
   const threadControl = Effect.fn("RunProjection.threadControl")(function* (threadId: ThreadId) {
     const [row] = yield* sql<{
+      maintenance: number;
       pending: number;
       active: number;
       queued: number;
@@ -348,6 +350,12 @@ export const makeRunProjection = Effect.gen(function* () {
       tracked: number;
     }>`
       SELECT pending_approval_count + pending_user_input_count AS pending,
+        EXISTS(SELECT 1 FROM orchestration_v2_projection_runs r
+          JOIN orchestration_v2_projection_run_attempts a ON a.attempt_id=json_extract(r.payload_json,'$.activeAttemptId')
+          JOIN projection_thread_sessions s ON s.thread_id=r.thread_id AND s.active_turn_id=a.provider_turn_id
+          JOIN projection_thread_messages m ON m.thread_id=r.thread_id AND m.message_id=json_extract(r.payload_json,'$.userMessageId')
+          WHERE r.thread_id=${threadId} AND r.status='running' AND a.status='running'
+            AND lower(trim(m.text,char(9)||char(10)||char(13)||char(32))) IN ('/compact','/logout') AND coalesce(json_array_length(m.attachments_json),0)=0) AS maintenance,
         EXISTS(SELECT 1 FROM orchestration_v2_projection_runs
           WHERE thread_id=${threadId} AND status IN ('preparing','starting','running')) AS active,
         EXISTS(SELECT 1 FROM orchestration_v2_projection_runs
@@ -359,6 +367,7 @@ export const makeRunProjection = Effect.gen(function* () {
       FROM projection_threads WHERE thread_id=${threadId}`;
     if (!row) return undefined;
     return {
+      hasMaintenanceTurn: row.maintenance === 1,
       hasOpenRequest: row.pending > 0,
       hasActiveRun: row.active === 1,
       hasWaitingRun: row.waiting === 1,
