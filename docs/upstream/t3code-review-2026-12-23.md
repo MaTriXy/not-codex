@@ -942,6 +942,21 @@ the destination before opening a session. Root launches do not start project
 setup scripts. Keep the existing bootstrap for drafts pointing to an existing
 worktree until their path checks and recovery are integrated.
 
+## New threads in an existing checkout
+
+Adapt the existing-worktree strategy from
+`de343914273eceb852a1d1d739cd1d38df7796ee` for drafts with a named branch
+and selected checkout. Use `deferredExistingWorktreeLaunch` independently
+of root and new worktree capabilities. Keep detached checkouts on the
+original bootstrap path.
+
+Verify the branch and path together across Git result pages. Restore a
+missing managed checkout from the existing branch when the parent resolves
+inside the server worktree directory. Keep the run retryable if a selected
+external directory disappears or now belongs to another branch. Never start
+project setup again for an existing checkout. Multi-repository task folders
+and cross-environment launch remain separate migration work.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `4669eab8e0`. The

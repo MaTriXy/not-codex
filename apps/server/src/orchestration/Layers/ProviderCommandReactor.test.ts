@@ -3168,6 +3168,121 @@ describe("ProviderCommandReactor", () => {
       },
     }) as const;
 
+  const existingCheckoutLaunch = (worktreePath: string) => {
+    const cmd = deferredLaunch();
+    return {
+      ...cmd,
+      dispatchMode: {
+        ...cmd.dispatchMode,
+        workspaceStrategy: { type: "existing_worktree", branch: "topic", worktreePath },
+        runSetupScript: false,
+      },
+    } as const;
+  };
+
+  it("checks the exact branch across pages for an existing checkout launch", async () => {
+    const h = await createHarness();
+    const path = NodePath.join(h.stateDir, "selected-worktree");
+    NodeFS.mkdirSync(path);
+    const cmd = existingCheckoutLaunch(path);
+    h.listRefs.mockImplementation(({ cursor }) =>
+      Effect.succeed({
+        isRepo: true,
+        hasPrimaryRemote: true,
+        totalCount: 2,
+        nextCursor: cursor ? null : 1,
+        refs: [
+          {
+            name: cursor ? "topic" : "topic-a",
+            current: false,
+            isDefault: false,
+            worktreePath: path,
+          },
+        ],
+      }),
+    );
+    await h.runEffect(h.engine.dispatch(cmd));
+    await waitFor(() => h.sendTurn.mock.calls.length === 1, 2000);
+    expect(h.listRefs).toHaveBeenCalledTimes(2);
+    expect(h.createWorktree).not.toHaveBeenCalled();
+    expect(h.setupScript).not.toHaveBeenCalled();
+    expect(h.startSession.mock.calls[0]?.[1]).toMatchObject({ cwd: path });
+    expect((await h.history(0, cmd.threadId)).runs).toMatchObject([
+      { workspacePreparation: cmd.dispatchMode.workspaceStrategy },
+    ]);
+    await expect(
+      h.runEffect(h.engine.dispatch(existingCheckoutLaunch(path + "-other"))),
+    ).rejects.toThrow();
+  });
+
+  it("holds an existing checkout launch until the selected directory belongs to its branch", async () => {
+    const h = await createHarness();
+    const path = NodePath.join(h.stateDir, "moved-worktree");
+    NodeFS.mkdirSync(path);
+    const cmd = existingCheckoutLaunch(path);
+    await h.runEffect(h.engine.dispatch(cmd));
+    await waitFor(
+      async () => (await h.history(0, cmd.threadId)).runs[0]?.status === "failed",
+      2000,
+    );
+    expect(h.startSession).not.toHaveBeenCalled();
+    expect(h.createWorktree).not.toHaveBeenCalled();
+    expect(h.sendTurn).not.toHaveBeenCalled();
+    const thread = (await h.readModel()).threads.find((t) => t.id === cmd.threadId);
+    h.listRefs.mockImplementation(() =>
+      Effect.succeed({
+        isRepo: true,
+        hasPrimaryRemote: true,
+        totalCount: 1,
+        nextCursor: null,
+        refs: [{ name: "topic", current: false, isDefault: false, worktreePath: path }],
+      }),
+    );
+    await h.runEffect(
+      h.engine.dispatch({
+        type: "prepared-run.retry",
+        commandId: CommandId.make("retry-existing"),
+        threadId: cmd.threadId,
+        runId: thread!.failedPreparationRunId!,
+      }),
+    );
+    await waitFor(() => h.sendTurn.mock.calls.length === 1, 2000);
+    expect(h.startSession.mock.calls[0]?.[1]).toMatchObject({ cwd: path });
+    expect(h.createWorktree).not.toHaveBeenCalled();
+    expect(h.setupScript).not.toHaveBeenCalled();
+    expect((await h.history(0, cmd.threadId)).attempts).toHaveLength(1);
+  });
+
+  it("restores a missing managed directory for an existing checkout launch", async () => {
+    const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-restore-"));
+    const h = await createHarness({ baseDir });
+    const path = NodePath.join(baseDir, "worktrees", "repo", "lost");
+    NodeFS.mkdirSync(NodePath.dirname(path), { recursive: true });
+    const cmd = existingCheckoutLaunch(path);
+    await h.runEffect(h.engine.dispatch(cmd));
+    await waitFor(() => h.sendTurn.mock.calls.length === 1, 2000);
+    expect(h.pruneWorktrees).toHaveBeenCalledOnce();
+    expect(h.createWorktree).toHaveBeenCalledWith({
+      cwd: "/tmp/provider-project",
+      path,
+      refName: "topic",
+    });
+    expect(h.setupScript).not.toHaveBeenCalled();
+  });
+
+  it("never creates a missing external directory for an existing checkout launch", async () => {
+    const h = await createHarness();
+    const cmd = existingCheckoutLaunch(NodePath.join(h.stateDir, "absent"));
+    await h.runEffect(h.engine.dispatch(cmd));
+    await waitFor(
+      async () => (await h.history(0, cmd.threadId)).runs[0]?.status === "failed",
+      2000,
+    );
+    expect(h.pruneWorktrees).not.toHaveBeenCalled();
+    expect(h.createWorktree).not.toHaveBeenCalled();
+    expect(h.startSession).not.toHaveBeenCalled();
+  });
+
   const rootLaunch = (branch?: string) => {
     const cmd = deferredLaunch();
     return {

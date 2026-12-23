@@ -1,3 +1,4 @@
+import { restoreWorktree } from "../../orchestration-v2/LaunchWorkspace.ts";
 import type { ProviderReturn } from "../../orchestration-v2/ContextHandoff.ts";
 import { renderInlineHistory } from "../../provider/HandoffHistory.ts";
 import { CheckpointReactor } from "../Services/CheckpointReactor.ts";
@@ -517,13 +518,7 @@ const make = Effect.gen(function* () {
       worktreePath,
       branch,
     });
-    // A directory deleted without `git worktree remove` leaves an admin entry
-    // that makes `git worktree add` refuse the path; prune clears it.
-    yield* gitWorkflow
-      .pruneWorktrees({ cwd })
-      .pipe(
-        Effect.andThen(gitWorkflow.createWorktree({ cwd, refName: branch, path: worktreePath })),
-      );
+    yield* restoreWorktree(gitWorkflow, cwd, branch, worktreePath);
     // Git may finish after a cancel, a workspace edit or a server takeover.
     // Recheck before creating a provider session, as well as at send time.
     return yield* outbox.validateWorkspace(event, worktreePath);

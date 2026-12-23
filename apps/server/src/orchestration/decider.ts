@@ -934,14 +934,16 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
         readModel,
         projectId: createThread.projectId,
       });
+      const invalidRef = (ref: string) => ref.startsWith("-") || /[\p{Cc}\s]/u.test(ref);
       if (
         project.deletedAt !== null ||
-        (workspaceStrategy.type === "root"
-          ? launch.runSetupScript
-          : !launchPath ||
-            [workspaceStrategy.branch, workspaceStrategy.baseRef].some(
-              (ref) => ref.startsWith("-") || /[\p{Cc}\s]/u.test(ref),
-            ))
+        (workspaceStrategy.type !== "worktree" && launch.runSetupScript) ||
+        (workspaceStrategy.type !== "root" && invalidRef(workspaceStrategy.branch)) ||
+        (workspaceStrategy.type === "worktree" &&
+          (!launchPath || invalidRef(workspaceStrategy.baseRef))) ||
+        (workspaceStrategy.type === "existing_worktree" &&
+          (launchPath !== workspaceStrategy.worktreePath ||
+            workspaceStrategy.worktreePath === project.workspaceRoot))
       ) {
         return yield* new OrchestrationCommandInvariantError({
           commandType: command.type,
@@ -955,7 +957,7 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
           threadId: command.threadId,
           commandId: command.commandId,
           branch: workspaceStrategy.branch ?? null,
-          worktreePath: workspaceStrategy.type === "worktree" ? (launchPath ?? null) : null,
+          worktreePath: launchPath ?? null,
         },
         readModel,
       );

@@ -285,6 +285,7 @@ export function useThreadOutboxDrain(): void {
         input: buildProjectThreadStartTurnInput({
           projectId: creation.projectId,
           deferredWorktreeLaunch: capabilities?.deferredWorktreeLaunch,
+          deferredExistingWorktreeLaunch: capabilities?.deferredExistingWorktreeLaunch,
           deferredRootLaunch: capabilities?.deferredRootLaunch,
           projectCwd,
           threadId: queuedMessage.threadId,

@@ -23,6 +23,18 @@ function legacySetupFailureDescription(cause: unknown): string {
   return String(cause);
 }
 
+// A directory deleted outside Git leaves an admin entry that prevents
+// checking out its branch again. Keep the original branch and destination.
+export const restoreWorktree = Effect.fn("LaunchWorkspace.restoreWorktree")(function* (
+  git: GitWorkflowService["Service"],
+  cwd: string,
+  branch: string,
+  path: string,
+) {
+  yield* git.pruneWorktrees({ cwd });
+  return yield* git.createWorktree({ cwd, refName: branch, path });
+});
+
 // Both the synchronous bootstrap and the durable launch use the same Git
 // policy and the same setup terminal and activity records.
 export const makeLaunchWorkspace = Effect.gen(function* () {

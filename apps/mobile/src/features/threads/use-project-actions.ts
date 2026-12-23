@@ -62,6 +62,7 @@ export function useCreateProjectThread() {
         input: buildProjectThreadStartTurnInput({
           projectId: input.project.id,
           deferredWorktreeLaunch: capabilities?.deferredWorktreeLaunch,
+          deferredExistingWorktreeLaunch: capabilities?.deferredExistingWorktreeLaunch,
           deferredRootLaunch: capabilities?.deferredRootLaunch,
           projectCwd: input.project.workspaceRoot,
           threadId: metadata.threadId,

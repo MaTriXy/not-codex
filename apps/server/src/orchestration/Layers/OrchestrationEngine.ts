@@ -58,6 +58,10 @@ function sameWorkspaceStrategy(
 ) {
   if (original.branch !== requested.branch) return false;
   if (original.type === "root") return requested.type === "root";
+  if (original.type === "existing_worktree")
+    return (
+      requested.type === "existing_worktree" && original.worktreePath === requested.worktreePath
+    );
   return (
     requested.type === "worktree" &&
     original.baseRef === requested.baseRef &&
@@ -394,15 +398,22 @@ const makeOrchestrationEngine = Effect.gen(function* () {
           canonicalCommand.type === "thread.settle" || canonicalCommand.type === "thread.snooze"
             ? yield* sink.threadControl(canonicalCommand.threadId)
             : undefined;
+        const workspace =
+          canonicalCommand.type === "message.dispatch" &&
+          canonicalCommand.dispatchMode.type === "defer_start"
+            ? canonicalCommand.dispatchMode.workspaceStrategy
+            : undefined;
         const eventBase = yield* decideOrchestrationCommand({
           // A new checkout gets a private destination, independent of any
           // client path or branch name. A replay uses the committed event.
           launchPath:
-            canonicalCommand.type === "message.dispatch" &&
-            canonicalCommand.dispatchMode.type === "defer_start" &&
-            canonicalCommand.dispatchMode.workspaceStrategy.type === "worktree"
+            workspace?.type === "worktree"
               ? path.join(worktreesDir, "launch", yield* crypto.randomUUIDv4.pipe(Effect.orDie))
-              : undefined,
+              : workspace?.type === "existing_worktree" &&
+                  path.isAbsolute(workspace.worktreePath) &&
+                  path.normalize(workspace.worktreePath) === workspace.worktreePath
+                ? workspace.worktreePath
+                : undefined,
           control,
           preparationRequest:
             canonicalCommand.type === "prepared-run.retry"
