@@ -106,8 +106,10 @@ const handleMethod = (message: Record<string, unknown>) => {
     }
     case "mock/notifyThenRespond": {
       const params = message.params as { readonly notification: unknown };
-      writeMessage(params.notification);
-      respond(message.id as number | string, { answered: true });
+      // Send both lines in one write. A failing notification handler can close
+      // the pipe before a separate response write, crashing this peer on EPIPE.
+      const answer = { id: message.id, result: { answered: true } };
+      process.stdout.write(`${JSON.stringify(params.notification)}\n${JSON.stringify(answer)}\n`);
       return;
     }
     default: {

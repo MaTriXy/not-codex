@@ -152,6 +152,19 @@ describe("effectiveSettled", () => {
     },
   );
 
+  it("can disable settling on merge independently of closed PRs and inactivity", () => {
+    const shell = makeShell({ activityAt: "2026-04-01T00:00:00.000Z" });
+    const options = {
+      now: NOW,
+      autoSettleAfterDays: null,
+      autoSettleOnMerge: false,
+      changeRequestState: "merged" as const,
+    };
+    expect(effectiveSettled(shell, options)).toBe(false);
+    expect(effectiveSettled(shell, { ...options, changeRequestState: "closed" })).toBe(true);
+    expect(effectiveSettled(shell, { ...options, autoSettleAfterDays: 3 })).toBe(true);
+  });
+
   it("treats closed change requests like merged ones", () => {
     const shell = makeShell({ activityAt: null });
     expect(
