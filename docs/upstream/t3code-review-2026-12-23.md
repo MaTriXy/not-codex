@@ -904,6 +904,17 @@ This adapts the preparation lifecycle in `de34391427` using the local outbox.
 New worktree launch, setup-script progress and the public deferred dispatch
 contract remain separate migration steps.
 
+## Title generation and usage filtering
+
+Reviewed through `5c789c2fab8a14f7000d32d56bdc6d7405d46241`. The first-turn
+title task retries twice with exponential backoff. The user can still rename
+the thread during generation. Only title generation is retried.
+
+Claude Code's local placeholder model is excluded during both transcript
+parsing and cache restore. Preserve other models in the same file. The Pi
+scanner and the translated license catalog are separate additions. Carry
+the faux-provider and accent-insensitive search fixes with those features.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `4669eab8e0`. The

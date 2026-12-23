@@ -16,7 +16,7 @@
  */
 import type { UsageProviderKind } from "@notcodex/contracts";
 
-import type { UsageRecord } from "./usageTranscripts.ts";
+import { CLAUDE_SYNTHETIC_MODEL, type UsageRecord } from "./usageTranscripts.ts";
 
 // v2: Codex fork-copy suppression changed what a file parses to, so v1
 // entries would keep serving double-counted records forever.
@@ -176,6 +176,8 @@ export function decodeScanCache(document: unknown): ScanCache {
         break;
       }
 
+      // Unchanged transcripts can outlive a parser update in the scan cache.
+      if (provider === "claude" && model === CLAUDE_SYNTHETIC_MODEL) continue;
       records.push({
         provider,
         timestampMs,
