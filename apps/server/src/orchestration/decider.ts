@@ -520,6 +520,46 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
 
     case "thread.create":
       return yield* createThreadEvent(command, readModel);
+    case "thread.merge_back": {
+      const target = yield* requireThread({ readModel, command, threadId: command.threadId });
+      const source = yield* requireThread({ readModel, command, threadId: command.sourceThreadId });
+      const reject = (detail: string) =>
+        new OrchestrationCommandInvariantError({ commandType: command.type, detail });
+      if (
+        source.deletedAt !== null ||
+        target.archivedAt !== null ||
+        target.deletedAt !== null ||
+        source.projectId !== target.projectId
+      )
+        return yield* reject("Open the original parent thread before merging back.");
+      if (workspaceIsBusy(target, control))
+        return yield* reject(
+          "Finish the parent thread's active work and clear its queue before merging back.",
+        );
+      const base = yield* withEventBase({
+        aggregateKind: "thread",
+        aggregateId: target.id,
+        occurredAt: command.createdAt,
+        commandId: command.commandId,
+      });
+      return {
+        ...base,
+        type: "thread.activity-appended" as const,
+        payload: {
+          threadId: target.id,
+          mergeBack: { threadId: source.id, turnId: command.sourceTurnId },
+          activity: {
+            id: base.eventId,
+            tone: "info" as const,
+            kind: "context.merge-back",
+            summary: "Fork context selected for the next message",
+            payload: {},
+            turnId: null,
+            createdAt: command.createdAt,
+          },
+        },
+      };
+    }
     case "thread.side-chat.create":
     case "thread.fork": {
       const source = yield* requireThread({ readModel, command, threadId: command.sourceThreadId });

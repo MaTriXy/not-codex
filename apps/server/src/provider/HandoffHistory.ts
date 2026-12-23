@@ -32,11 +32,20 @@ export const isHandoffCommand = (input: string) => /^\s*\/[^\s/]+(?:\s|$)/u.test
 
 // Select one bounded set for both native injection and legacy inline delivery.
 // A slash command in a past turn must never become a command in this one.
-export function selectHistory(input: string, newestFirst: ReadonlyArray<ProviderHistoryExchange>) {
+export function selectHistory(
+  input: string,
+  newestFirst: ReadonlyArray<ProviderHistoryExchange>,
+  reservedChars = 0,
+) {
   if (isHandoffCommand(input)) return undefined;
   let remaining = Math.min(
     32_768,
-    PROVIDER_SEND_TURN_MAX_INPUT_CHARS - input.length - context.length - 1 - suffix.length,
+    PROVIDER_SEND_TURN_MAX_INPUT_CHARS -
+      reservedChars -
+      input.length -
+      context.length -
+      1 -
+      suffix.length,
   );
   const history: ProviderHistoryExchange[] = [];
   for (const { prompt, answer } of newestFirst) {

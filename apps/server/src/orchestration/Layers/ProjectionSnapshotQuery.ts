@@ -93,13 +93,17 @@ const ProjectionThreadMessageDbRowSchema = ProjectionThreadMessage.mapFields(
 const ProjectionThreadProposedPlanDbRowSchema = ProjectionThreadProposedPlan;
 function threadLineage(row: typeof ProjectionThreadDbRowSchema.Type, shell = false) {
   const source = row.forkSource;
-  if (!source) return {};
-  if ("sideChatOf" in source) return source;
-  return shell ? {} : { forkedFrom: source };
+  return {
+    ...(!shell && row.pendingMergeBackFrom
+      ? { pendingMergeBackFrom: row.pendingMergeBackFrom }
+      : {}),
+    ...(source && "sideChatOf" in source ? source : source && !shell ? { forkedFrom: source } : {}),
+  };
 }
 const ProjectionThreadDbRowSchema = ProjectionThread.mapFields(
   Struct.assign({
     modelSelection: Schema.fromJsonString(ModelSelection),
+    pendingMergeBackFrom: Schema.optional(Schema.NullOr(ThreadId)),
     forkSource: Schema.NullOr(Schema.fromJsonString(StoredForkSource)),
     linkedPullRequest: Schema.NullOr(Schema.fromJsonString(ThreadLinkedPullRequest)),
   }),
@@ -398,6 +402,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           interaction_mode AS "interactionMode",
           branch,
           worktree_path AS "worktreePath",
+          (SELECT source_thread_id FROM orchestration_v2_pending_merge_backs b WHERE b.thread_id=projection_threads.thread_id) AS "pendingMergeBackFrom",
           (SELECT source_json FROM orchestration_v2_thread_forks f WHERE f.thread_id=projection_threads.thread_id) AS "forkSource",
           linked_pull_request_json AS "linkedPullRequest",
           latest_turn_id AS "latestTurnId",
@@ -902,6 +907,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           interaction_mode AS "interactionMode",
           branch,
           worktree_path AS "worktreePath",
+          (SELECT source_thread_id FROM orchestration_v2_pending_merge_backs b WHERE b.thread_id=projection_threads.thread_id) AS "pendingMergeBackFrom",
           (SELECT source_json FROM orchestration_v2_thread_forks f WHERE f.thread_id=projection_threads.thread_id) AS "forkSource",
           linked_pull_request_json AS "linkedPullRequest",
           latest_turn_id AS "latestTurnId",

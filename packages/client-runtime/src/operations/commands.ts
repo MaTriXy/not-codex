@@ -44,6 +44,7 @@ export type CreateProjectInput = CommandInput<"project.create">;
 export type RepairProjectWorkspaceInput = CommandInput<"project.workspace.repair">;
 export type UpdateProjectInput = CommandInput<"project.meta.update">;
 export type DeleteProjectInput = CommandInput<"project.delete">;
+export type MergeBackInput = CommandInput<"thread.merge_back">;
 export type ForkThreadInput = CommandInput<"thread.fork">;
 export type CreateSideChatInput = CommandInput<"thread.side-chat.create">;
 export type CreateThreadInput = CommandInput<"thread.create">;
@@ -189,6 +190,16 @@ export const createThread: (input: CreateThreadInput) => CommandEffect = Effect.
     type: "thread.create",
     commandId: metadata.commandId,
     createdAt: metadata.createdAt,
+  });
+});
+
+export const mergeBack: (input: MergeBackInput) => CommandEffect = Effect.fn(
+  "EnvironmentCommands.mergeBack",
+)(function* (input) {
+  return yield* dispatch({
+    ...input,
+    type: "thread.merge_back",
+    ...(yield* timestampedCommandMetadata(input)),
   });
 });
 

@@ -152,3 +152,20 @@ A project fork uses the same working folder.
 Changes to files in this folder affect both threads.
 Forking never restores earlier file versions.
 A **No project** fork starts in a new folder.
+
+## Return fork messages to the parent
+
+1. Finish a reply in the fork.
+2. Select **Merge back** under the parent link.
+3. Check the notice in the parent thread.
+4. Send a short message directly in the parent.
+
+The provider receives recent fork messages through the completed reply.
+The transfer excludes inherited messages, attachments and tool output.
+It leaves files and Git branches unchanged.
+Closing the app keeps the pending selection.
+
+Finish active work and clear the parent queue before you select **Merge back**.
+A new selection from the same fork replaces the pending selection.
+Send the parent message before you select another fork.
+Deleting or rewinding either thread removes the pending selection.

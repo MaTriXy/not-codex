@@ -1,5 +1,6 @@
 import { useStartSideChat } from "../hooks/useStartSideChat";
 import { parseSideChatCommand, quoteSideChatReply } from "../lib/sideChat";
+import { MergeBackButton } from "./chat/MergeBackButton";
 import { useForkThread } from "../hooks/useForkThread";
 import { isScratchProjectId } from "@notcodex/shared/path";
 import {
@@ -1326,6 +1327,11 @@ function ChatViewContent(props: ChatViewProps) {
   const threadDetail = useThread(routeThreadRef);
   const contextSource = threadDetail?.sideChatOf ?? threadDetail?.forkedFrom;
   const sourceLabel = threadDetail?.sideChatOf ? "Context from" : "Forked from";
+  const mergeSource = useThreadShell(
+    threadDetail?.pendingMergeBackFrom
+      ? scopeThreadRef(environmentId, threadDetail.pendingMergeBackFrom)
+      : null,
+  );
   const forkSource = useThreadShell(
     contextSource ? scopeThreadRef(environmentId, contextSource.threadId) : null,
   );
@@ -6655,6 +6661,12 @@ function ChatViewContent(props: ChatViewProps) {
         {workspaceCapabilities?.sideChats && threadDetail && !threadDetail.sideChatOf && (
           <SideChatLinks parent={routeThreadRef} />
         )}
+        {mergeSource && (
+          <p role="status" className="border-b px-4 py-2 text-xs text-muted-foreground">
+            Your next message will include recent context from{" "}
+            <strong className="break-all">{mergeSource.title}</strong>.
+          </p>
+        )}
         {threadDetail && contextSource && !panelParent && (
           <div className="border-b px-4 py-2 text-xs text-muted-foreground">
             {forkSource && !forkSource.archivedAt ? (
@@ -6675,6 +6687,20 @@ function ChatViewContent(props: ChatViewProps) {
                 {sourceLabel} {contextSource.title}
               </p>
             )}
+            {workspaceCapabilities?.threadMergeBack &&
+              threadDetail.forkedFrom &&
+              forkSource &&
+              !forkSource.archivedAt && (
+                <MergeBackButton
+                  source={routeThreadRef}
+                  parentId={forkSource.id}
+                  turnId={
+                    threadDetail.latestTurn?.state === "completed"
+                      ? threadDetail.latestTurn.turnId
+                      : null
+                  }
+                />
+              )}
             {threadDetail.sideChatOf ? (
               <p>This conversation has its own history. File changes affect the shared folder.</p>
             ) : (

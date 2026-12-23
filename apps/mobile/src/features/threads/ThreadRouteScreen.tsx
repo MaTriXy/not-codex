@@ -16,7 +16,7 @@ import {
   threadHasOlderTurns,
 } from "@notcodex/client-runtime/state/threads";
 import { projectScriptCwd, projectScriptRuntimeEnv } from "@notcodex/shared/projectScripts";
-import { Platform, ScrollView, View } from "react-native";
+import { Alert, Platform, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useWorkspaceState } from "../../state/workspace";
 import { useEnvironmentQuery } from "../../state/query";
@@ -198,6 +198,14 @@ function ThreadRouteContent(
   const selectedThreadDetailState = props.selectedThreadDetailState;
   const selectedThreadDetail = Option.getOrNull(selectedThreadDetailState.data);
   const contextSource = selectedThreadDetail?.sideChatOf ?? selectedThreadDetail?.forkedFrom;
+  const mergeSource = useThreadShell(
+    selectedThread && selectedThreadDetail?.pendingMergeBackFrom
+      ? {
+          environmentId: selectedThread.environmentId,
+          threadId: selectedThreadDetail.pendingMergeBackFrom,
+        }
+      : null,
+  );
   const forkSource = useThreadShell(
     selectedThread && contextSource
       ? {
@@ -237,10 +245,47 @@ function ThreadRouteContent(
   const gitActions = useSelectedThreadGitActions();
   const requests = useSelectedThreadRequests();
   const forkThread = useAtomCommand(threadEnvironment.fork, "fork thread");
+  const mergeBack = useAtomCommand(threadEnvironment.mergeBack, "merge back");
   const forking = useRef(false);
   const interruptThreadTurn = useAtomCommand(threadEnvironment.interruptTurn, "thread interrupt");
   const sourceThreadId = selectedThread?.id;
   const sourceEnvironmentId = selectedThread?.environmentId;
+  const onMergeBack = async () => {
+    const latest = selectedThreadDetail?.latestTurn;
+    if (
+      !sourceThreadId ||
+      !sourceEnvironmentId ||
+      !forkSource ||
+      forking.current ||
+      latest?.state !== "completed"
+    )
+      return;
+    forking.current = true;
+    try {
+      const result = await mergeBack({
+        environmentId: sourceEnvironmentId,
+        input: {
+          threadId: forkSource.id,
+          sourceThreadId,
+          sourceTurnId: latest.turnId,
+        },
+      });
+      if (result._tag === "Success" && navigation.isFocused()) {
+        navigation.dispatch(
+          StackActions.push("Thread", {
+            environmentId: sourceEnvironmentId,
+            threadId: forkSource.id,
+          }),
+        );
+        Alert.alert(
+          "Fork context ready",
+          "Send a message in the parent thread to include the selected context.",
+        );
+      }
+    } finally {
+      forking.current = false;
+    }
+  };
   const onForkTurn = useCallback(
     async (sourceTurnId: TurnId) => {
       if (!sourceThreadId || !sourceEnvironmentId || forking.current) return;
@@ -819,6 +864,7 @@ function ThreadRouteContent(
           connectionError={routeConnectionError}
           environmentLabel={selectedEnvironmentConnection?.environmentLabel ?? null}
           onForkTurn={serverConfig?.environment.capabilities.threadFork ? onForkTurn : undefined}
+          mergeSourceTitle={mergeSource?.title}
           forkSourceTitle={forkSource?.title ?? contextSource?.title}
           onNewSideChat={
             serverConfig?.environment.capabilities.sideChats &&
@@ -834,6 +880,15 @@ function ThreadRouteContent(
                 threadId,
               }),
             )
+          }
+          onMergeBack={
+            serverConfig?.environment.capabilities.threadMergeBack &&
+            selectedThreadDetail?.forkedFrom &&
+            forkSource &&
+            !forkSource.archivedAt &&
+            selectedThreadDetail.latestTurn?.state === "completed"
+              ? onMergeBack
+              : undefined
           }
           onOpenForkSource={
             forkSource && !forkSource.archivedAt

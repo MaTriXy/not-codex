@@ -1476,10 +1476,17 @@ const make = Effect.gen(function* () {
       (run && !modelSelectionsEqual(run.modelSelection, thread.modelSelection)
         ? run.modelSelection
         : undefined);
+    const transfer = yield* prepare(outbox.mergeBacks.prepare(thread.id, message.text));
+    if (transfer === false) return;
+    if (transfer && !transfer.message) {
+      yield* prepare(Effect.fail(new ContextHandoffChanged({})));
+      return;
+    }
+    const messageText = transfer?.message ?? message.text;
     const handoff = yield* prepare(
       outbox.handoffs.prepare(
         thread.id,
-        message.text,
+        messageText,
         event.payload.restartAttemptOrdinal && event.payload.releasedRunId
           ? { runId: event.payload.releasedRunId, ordinal: event.payload.restartAttemptOrdinal }
           : undefined,
@@ -1494,7 +1501,7 @@ const make = Effect.gen(function* () {
     const sendTurnRequest = yield* prepare(
       buildSendTurnRequestForThread({
         threadId: event.payload.threadId,
-        messageText: message.text,
+        messageText,
         history: handoff?.history,
         restartSource: handoff?.source,
         returnTo: handoff?.returnTo,
@@ -1532,6 +1539,7 @@ const make = Effect.gen(function* () {
                 ? sendTurnRequest.session.identity
                 : undefined,
               sendTurnRequest.previousRunId,
+              transfer?.id,
             ),
           ))
         )

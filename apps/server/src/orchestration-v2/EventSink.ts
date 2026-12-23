@@ -118,6 +118,31 @@ export const makeEventSink = Effect.gen(function* () {
           const committedEvents: OrchestrationEvent[] = [];
           const attachmentCleanups: Effect.Effect<void>[] = [];
           let nextCommandReadModel = commandReadModel;
+          if (command.type === "thread.merge_back") yield* outbox.mergeBacks.stage(command);
+          if (command.type === "message.dispatch" || command.type === "thread.turn.start") {
+            const input = command.type === "message.dispatch" ? command.text : command.message.text;
+            const transfer = yield* outbox.mergeBacks.prepare(command.threadId, input).pipe(
+              Effect.catchTag("SchemaError", () =>
+                Effect.fail(
+                  new OrchestrationCommandInvariantError({
+                    commandType: command.type,
+                    detail: "Select the fork reply again. The saved context is unreadable.",
+                  }),
+                ),
+              ),
+            );
+            if (
+              transfer &&
+              (!transfer.message ||
+                (command.type === "message.dispatch" &&
+                  command.dispatchMode.type !== "start_immediately"))
+            )
+              return yield* new OrchestrationCommandInvariantError({
+                commandType: command.type,
+                detail:
+                  "Fork context is pending. Send a short, ordinary message directly in the parent thread first.",
+              });
+          }
           if (command.type === "project.workspace.repair") {
             const [blocked] = yield* sql<{ title: string }>`SELECT title FROM projection_threads
               WHERE project_id=${command.projectId} AND deleted_at IS NULL AND worktree_path IS NULL

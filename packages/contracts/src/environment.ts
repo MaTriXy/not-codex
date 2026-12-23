@@ -66,6 +66,7 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   scratchProjects: Schema.optionalKey(Schema.Boolean),
   threadWorkspaceRecovery: Schema.optionalKey(Schema.Boolean),
   projectWorkspaceRepair: Schema.optionalKey(Schema.Boolean),
+  threadMergeBack: Schema.optionalKey(Schema.Boolean),
   threadFork: Schema.optionalKey(Schema.Boolean),
   sideChats: Schema.optionalKey(Schema.Boolean),
   threadWorkspaceMove: Schema.optionalKey(Schema.Boolean),

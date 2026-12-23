@@ -57,6 +57,60 @@ const baseThread: OrchestrationThread = {
 };
 
 describe("applyThreadDetailEvent", () => {
+  it("shows merge-back context until a provider turn runs", () => {
+    const common = {
+      ...baseEventFields,
+      occurredAt: baseThread.createdAt,
+      aggregateKind: "thread",
+      aggregateId: baseThread.id,
+    } as const;
+    const source = ThreadId.make("source");
+    const staged = applyThreadDetailEvent(baseThread, {
+      ...common,
+      sequence: 1,
+      type: "thread.activity-appended",
+      payload: {
+        threadId: baseThread.id,
+        mergeBack: { threadId: source, turnId: TurnId.make("selected") },
+        activity: {
+          id: common.eventId,
+          tone: "info",
+          kind: "context.merge-back",
+          summary: "Selected",
+          payload: {},
+          turnId: null,
+          createdAt: common.occurredAt,
+        },
+      },
+    });
+    if (staged.kind !== "updated") throw new Error("Missing merge-back event");
+    expect(staged.thread.pendingMergeBackFrom).toBe(source);
+    const session = {
+      threadId: baseThread.id,
+      providerName: "codex",
+      runtimeMode: "full-access",
+      lastError: null,
+      updatedAt: common.occurredAt,
+    } as const;
+    for (const status of ["starting", "error", "running"] as const) {
+      const next = applyThreadDetailEvent(staged.thread, {
+        ...common,
+        sequence: 2,
+        type: "thread.session-set",
+        payload: {
+          threadId: baseThread.id,
+          session: {
+            ...session,
+            status,
+            activeTurnId: status === "running" ? TurnId.make("next") : null,
+          },
+        },
+      });
+      if (next.kind !== "updated") throw new Error("Missing session update");
+      expect(next.thread.pendingMergeBackFrom).toBe(status === "running" ? undefined : source);
+    }
+  });
+
   it("offers setup retry without neighbors only on capable servers and releases held neighbors on replay", () => {
     const runId = RunId.make("setup");
     const common = {

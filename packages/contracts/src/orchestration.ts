@@ -451,6 +451,7 @@ export const ThreadSideChatSource = Schema.Struct({
 export type ThreadSideChatSource = typeof ThreadSideChatSource.Type;
 
 export const OrchestrationThread = Schema.Struct({
+  pendingMergeBackFrom: Schema.optional(ThreadId),
   sideChatOf: Schema.optional(ThreadSideChatSource),
   forkedFrom: Schema.optional(ThreadForkSource),
   id: ThreadId,
@@ -807,13 +808,20 @@ const ThreadSideChatCreateCommand = Schema.Struct({
   createdAt: IsoDateTime,
 });
 
-const ThreadForkCommand = Schema.Struct({
-  type: Schema.Literal("thread.fork"),
+const threadTransferFields = {
   commandId: CommandId,
   threadId: ThreadId,
   sourceThreadId: ThreadId,
   sourceTurnId: TurnId,
   createdAt: IsoDateTime,
+};
+const ThreadForkCommand = Schema.Struct({
+  type: Schema.Literal("thread.fork"),
+  ...threadTransferFields,
+});
+const ThreadMergeBackCommand = Schema.Struct({
+  type: Schema.Literal("thread.merge_back"),
+  ...threadTransferFields,
 });
 
 const ThreadCreateCommand = Schema.Struct({
@@ -1285,6 +1293,7 @@ const DispatchableClientOrchestrationCommand = Schema.Union([
   ProjectDeleteCommand,
   ThreadCreateCommand,
   ThreadForkCommand,
+  ThreadMergeBackCommand,
   ThreadSideChatCreateCommand,
   ThreadDeleteCommand,
   ThreadArchiveCommand,
@@ -1328,6 +1337,7 @@ export const ClientOrchestrationCommand = Schema.Union([
   ProjectDeleteCommand,
   ThreadCreateCommand,
   ThreadForkCommand,
+  ThreadMergeBackCommand,
   ThreadSideChatCreateCommand,
   ThreadDeleteCommand,
   ThreadArchiveCommand,
@@ -1819,6 +1829,7 @@ export const ThreadTurnDiffCompletedPayload = Schema.Struct({
 });
 
 export const ThreadActivityAppendedPayload = Schema.Struct({
+  mergeBack: Schema.optional(Schema.Struct({ threadId: ThreadId, turnId: TurnId })),
   threadId: ThreadId,
   activity: OrchestrationThreadActivity,
 });
