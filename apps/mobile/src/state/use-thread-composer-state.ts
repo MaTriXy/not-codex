@@ -38,7 +38,8 @@ import {
 import { setPendingConnectionError } from "../state/use-remote-environment-registry";
 import { useSelectedThreadDetail } from "../state/use-thread-detail";
 import { useThreadSelection } from "../state/use-thread-selection";
-import { enqueueThreadOutboxMessage } from "./thread-outbox";
+import { useEnvironmentServerConfig } from "./entities";
+import { enqueueThreadOutboxMessage, mobileMessageDispatchSource } from "./thread-outbox";
 import { useThreadOutboxMessages } from "./use-thread-outbox";
 
 export function appendReviewCommentToDraft(input: {
@@ -75,6 +76,9 @@ export function useThreadDraftForThread(input: {
 export function useThreadComposerState() {
   const { selectedThread: selectedThreadShell } = useThreadSelection();
   const selectedThreadDetail = useSelectedThreadDetail();
+  const supportsMessageDispatch = useEnvironmentServerConfig(
+    selectedThreadShell?.environmentId ?? null,
+  )?.environment.capabilities.messageDispatch;
   const composerDrafts = useAtomValue(composerDraftsAtom);
   const queuedMessagesByThreadKey = useThreadOutboxMessages();
 
@@ -142,6 +146,10 @@ export function useThreadComposerState() {
       return null;
     }
 
+    const messageDispatchSource = mobileMessageDispatchSource(
+      supportsMessageDispatch,
+      attachments.length,
+    );
     const metadata = makeQueuedMessageMetadata();
     const messageId = MessageId.make(metadata.messageId);
     try {
@@ -150,6 +158,7 @@ export function useThreadComposerState() {
         threadId: selectedThreadShell.id,
         messageId,
         commandId: CommandId.make(metadata.commandId),
+        ...(messageDispatchSource ? { messageDispatchSource } : {}),
         text,
         attachments,
         modelSelection: draft.modelSelection ?? thread.modelSelection,
@@ -165,7 +174,7 @@ export function useThreadComposerState() {
       );
       return null;
     }
-  }, [selectedThreadDetail, selectedThreadShell]);
+  }, [selectedThreadDetail, selectedThreadShell, supportsMessageDispatch]);
 
   const onChangeDraftMessage = useCallback(
     (value: string) => {
