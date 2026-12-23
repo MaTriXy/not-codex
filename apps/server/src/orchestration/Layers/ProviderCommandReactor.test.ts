@@ -772,7 +772,20 @@ describe("ProviderCommandReactor", () => {
       await session(1, true);
       const first = queueAfterActive("a");
       const enqueued = await harness.runEffect(harness.engine.dispatch(first));
-      await harness.runEffect(harness.engine.dispatch(queueAfterActive("b")));
+      const image = {
+        type: "image",
+        id: "thread-1-screenshot",
+        name: "screenshot.png",
+        mimeType: "image/png",
+        sizeBytes: 6,
+      } as const;
+      const second = {
+        ...queueAfterActive("b"),
+        creationSource: "mobile",
+        text: "",
+        attachments: [image],
+      } as const;
+      await harness.runEffect(harness.engine.dispatch(second));
       await harness.drain();
       expect(harness.sendTurn).toHaveBeenCalledTimes(1);
       const waiting = await harness.history();
@@ -812,8 +825,9 @@ describe("ProviderCommandReactor", () => {
       expect(harness.sendTurn.mock.calls.map(([input]) => input)).toMatchObject([
         { input: "message for thread-1" },
         { input: "later a" },
-        { input: "later b" },
+        { attachments: [image] },
       ]);
+      expect(harness.sendTurn.mock.calls[2]?.[0]).not.toHaveProperty("input");
     },
   );
 

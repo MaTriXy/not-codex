@@ -6102,6 +6102,70 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
   );
 
   it.effect(
+    "keeps a mobile image queued over WebSocket and drops only the duplicate file on retry",
+    () =>
+      Effect.gen(function* () {
+        const received: OrchestrationCommand[] = [];
+        const config = yield* buildAppUnderTest({
+          layers: {
+            orchestrationEngine: {
+              dispatch: (command) =>
+                Effect.sync(() => {
+                  received.push(command);
+                  return {
+                    sequence: 1,
+                    ...(received.length > 1 ? { replayed: true as const } : {}),
+                  };
+                }),
+            },
+          },
+        });
+        const wsUrl = yield* getWsServerUrl("/ws");
+        const request = {
+          type: "message.dispatch",
+          commandId: CommandId.make("mobile-image"),
+          threadId: defaultThreadId,
+          messageId: MessageId.make("photo"),
+          createdBy: "user",
+          creationSource: "mobile",
+          text: "",
+          dispatchMode: { type: "queue_after_active" },
+          attachments: [
+            {
+              type: "image",
+              name: "picture.png",
+              mimeType: "image/png",
+              sizeBytes: 6,
+              dataUrl: "data:image/png;base64,cGl4ZWxz",
+            },
+          ],
+        } as const;
+        const send = () =>
+          Effect.scoped(
+            withWsRpcClient(wsUrl, (client) =>
+              client[ORCHESTRATION_WS_METHODS.dispatchCommand](request),
+            ),
+          );
+        const first = yield* send();
+        assert.deepEqual(yield* send(), first);
+        assert.equal(received.length, 2);
+        const command = received[0];
+        if (command?.type !== "message.dispatch") return assert.fail("Expected a V2 send");
+        assert.equal(command.creationSource, "mobile");
+        assert.equal(command.dispatchMode.type, "queue_after_active");
+        const image = command.attachments[0]!;
+        assert.notProperty(image, "dataUrl");
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        assert.deepEqual(yield* fs.readDirectory(config.attachmentsDir), [image.id + ".png"]);
+        assert.equal(
+          yield* fs.readFileString(path.join(config.attachmentsDir, image.id + ".png")),
+          "pixels",
+        );
+      }).pipe(Effect.provide(NodeHttpServer.layerTest), TestClock.withLive),
+  );
+
+  it.effect(
     "sends a V2 message over WebSocket and reads the completed run and legacy transcript",
     () =>
       Effect.gen(function* () {

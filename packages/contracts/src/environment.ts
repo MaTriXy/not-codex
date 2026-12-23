@@ -59,6 +59,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   threadModelSelection: Schema.optionalKey(Schema.Boolean),
   /** Server can delay message.dispatch until the active turn finishes. */
   queueAfterActive: Schema.optionalKey(Schema.Boolean),
+  /** Accepts inline images on waiting messages from the mobile outbox. */
+  queuedImages: Schema.optionalKey(Schema.Boolean),
   queuedRunReorder: Schema.optionalKey(Schema.Boolean),
   queuedRunCancel: Schema.optionalKey(Schema.Boolean),
   /** Server understands thread.snooze / thread.unsnooze commands. Same

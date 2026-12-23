@@ -53,6 +53,53 @@ function turnStartCommand(input: {
 }
 
 describe("normalizeDispatchCommand attachments", () => {
+  it.effect(
+    "cleans up V2 inline images on partial normalization failures, replays and rejections",
+    () =>
+      Effect.gen(function* () {
+        const config = yield* ServerConfig.ServerConfig;
+        const image = {
+          type: "image",
+          name: "picture.png",
+          mimeType: "image/png",
+          sizeBytes: 6,
+          dataUrl: "data:image/png;base64,cGl4ZWxz",
+        } as const;
+        const command = {
+          type: "message.dispatch",
+          commandId: CommandId.make("queued"),
+          threadId: ThreadId.make("thread"),
+          messageId: MessageId.make("waiting"),
+          createdBy: "user",
+          creationSource: "mobile",
+          text: "",
+          dispatchMode: { type: "queue_after_active" },
+          attachments: [image],
+        } as const;
+        const files = () => NodeFS.readdirSync(config.attachmentsDir);
+        const before = files();
+        yield* Effect.flip(
+          normalizeDispatchCommand({
+            ...command,
+            attachments: [image, { ...image, dataUrl: "bad" }],
+          }),
+        );
+        expect(files()).toEqual(before);
+        for (const reason of ["replayed", "rejected"] as const) {
+          const normalized = yield* normalizeDispatchCommand(command);
+          if (normalized.type !== "message.dispatch") throw new Error("Expected a V2 send");
+          expect(normalized.attachments[0]).not.toHaveProperty("dataUrl");
+          expect(
+            NodeFS.readFileSync(
+              NodePath.join(config.attachmentsDir, normalized.attachments[0]!.id + ".png"),
+            ),
+          ).toEqual(Buffer.from("pixels"));
+          yield* cleanupUncommittedAttachments(command, normalized, reason);
+          expect(files()).toEqual(before);
+        }
+      }).pipe(Effect.provide(testLayer)),
+  );
+
   it.effect("claims and releases V2 attachments without deleting a retryable upload", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;

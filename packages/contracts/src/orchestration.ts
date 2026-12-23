@@ -842,6 +842,7 @@ export type ThreadTurnStartBootstrap = typeof ThreadTurnStartBootstrap.Type;
 // Silently dropping a queue, restart or fresh-context request would send a
 // prompt to the wrong session.
 const MessageCreationSource = Schema.Literals(["web", "mobile"]);
+const ClientMessageAttachments = Schema.Array(Schema.Union([UploadChatAttachment, ChatAttachment]));
 export const OrchestrationV2MessageDispatch = Schema.Struct({
   type: Schema.Literal("message.dispatch"),
   createdBy: Schema.Literal("user"),
@@ -859,6 +860,13 @@ export const OrchestrationV2MessageDispatch = Schema.Struct({
   }),
 }).annotate({ parseOptions: { onExcessProperty: "error" } });
 export type OrchestrationV2MessageDispatch = typeof OrchestrationV2MessageDispatch.Type;
+
+// The server persists inline uploads before entering the orchestration engine.
+// Durable commands and events only carry references to stored attachments.
+const ClientMessageDispatch = Schema.Struct({
+  ...OrchestrationV2MessageDispatch.fields,
+  attachments: ClientMessageAttachments,
+}).annotate({ parseOptions: { onExcessProperty: "error" } });
 
 export const ThreadTurnStartCommand = Schema.Struct({
   type: Schema.Literal("thread.turn.start"),
@@ -889,7 +897,7 @@ const ClientThreadTurnStartCommand = Schema.Struct({
     messageId: MessageId,
     role: Schema.Literal("user"),
     text: Schema.String,
-    attachments: Schema.Array(Schema.Union([UploadChatAttachment, ChatAttachment])),
+    attachments: ClientMessageAttachments,
   }),
   modelSelection: Schema.optional(ModelSelection),
   titleSeed: Schema.optional(TrimmedNonEmptyString),
@@ -1045,7 +1053,7 @@ export const ClientOrchestrationCommand = Schema.Union([
   ThreadMetaUpdateCommand,
   ThreadRuntimeModeSetCommand,
   ThreadInteractionModeSetCommand,
-  OrchestrationV2MessageDispatch,
+  ClientMessageDispatch,
   ClientThreadTurnStartCommand,
   OrchestrationV2ThreadModelSelectionSet,
   OrchestrationV2ProviderSwitch,

@@ -61,6 +61,7 @@ function getOptionValue(
 }
 const decodeThreadCreatedPayload = Schema.decodeUnknownEffect(ThreadCreatedPayload);
 const decodeOrchestrationCommand = Schema.decodeUnknownEffect(OrchestrationCommand);
+const decodeDurableCommand = Schema.decodeUnknownSync(OrchestrationCommand);
 const decodeOrchestrationEvent = Schema.decodeUnknownEffect(OrchestrationEvent);
 const decodeThreadMetaUpdatedPayload = Schema.decodeUnknownEffect(ThreadMetaUpdatedPayload);
 
@@ -1091,6 +1092,36 @@ it.effect("project favicon overrides accept only supported image files", () =>
     assert.strictEqual(invalid._tag, "Failure");
   }),
 );
+
+it("accepts a queued image on the wire and keeps its data URL out of durable commands", () => {
+  const command = {
+    type: "message.dispatch",
+    commandId: "queued-image",
+    threadId: "thread",
+    messageId: "waiting",
+    createdBy: "user",
+    creationSource: "mobile",
+    text: "",
+    dispatchMode: { type: "queue_after_active" },
+    attachments: [
+      {
+        type: "image",
+        name: "screenshot.png",
+        mimeType: "image/png",
+        sizeBytes: 6,
+        dataUrl: "data:image/png;base64,cGl4ZWxz",
+      },
+    ],
+  } as const;
+  const decode = Schema.decodeUnknownSync(ClientOrchestrationCommand);
+  const decoded = decode(command);
+  if (decoded.type !== "message.dispatch") return assert.fail("Expected a V2 send");
+  assert.deepEqual(decoded.attachments, command.attachments);
+  assert.throws(() => decodeDurableCommand(command));
+  assert.throws(() =>
+    decode({ ...command, attachments: [{ ...command.attachments[0], mimeType: "text/plain" }] }),
+  );
+});
 
 it("accepts immediate V2 sends and rejects unsupported intents or impersonation", () => {
   const command = {
