@@ -5,6 +5,7 @@ import type {
   ContextHandoffId,
   MessageId,
   OrchestrationV2QueuedRunCancel,
+  OrchestrationV2RunInterrupt,
   OrchestrationEvent,
   ModelSelection,
   RuntimeMode,
@@ -88,10 +89,20 @@ export const makeEffectOutbox = Effect.gen(function* () {
     }
     return true;
   });
+  const prepareWorktree = (event: TurnStart, branch: string, path: string, root: string) =>
+    sql.withTransaction(
+      Effect.gen(function* () {
+        if (!(yield* validateWorkspace(event, path))) return false;
+        if (!(yield* preparations.progress(event, branch, path, root)))
+          return yield* new TurnWorkspaceChanged({});
+        return true;
+      }),
+    );
+
   // Runs inside EventSink's transaction. The pending condition is the same
   // boundary used by claim, so only one of cancellation and send can win.
   const cancelQueued = Effect.fn("EffectOutbox.cancelQueued")(function* (
-    command: OrchestrationV2QueuedRunCancel,
+    command: OrchestrationV2QueuedRunCancel | OrchestrationV2RunInterrupt,
     at: string,
   ) {
     const [row] = yield* sql<{ messageId: MessageId }>`UPDATE orchestration_v2_effect_outbox
@@ -99,7 +110,8 @@ export const makeEffectOutbox = Effect.gen(function* () {
       WHERE thread_id=${command.threadId} AND effect_id=${command.runId}
         AND status='pending' AND effect_type IN ('provider-turn.start','provider-turn.wait')
         AND EXISTS (SELECT 1 FROM orchestration_v2_projection_runs
-          WHERE run_id=${command.runId} AND thread_id=${command.threadId} AND status='queued')
+          WHERE run_id=${command.runId} AND thread_id=${command.threadId}
+            AND (status='preparing' OR (status='queued' AND ${command.type}='queued-run.cancel')))
       RETURNING (SELECT json_extract(payload_json,'$.userMessageId')
         FROM orchestration_v2_projection_runs WHERE run_id=${command.runId}) AS "messageId"`;
     if (!row) return undefined;
@@ -242,6 +254,7 @@ export const makeEffectOutbox = Effect.gen(function* () {
     );
   return {
     preparations,
+    prepareWorktree,
     handoffs,
     record,
     nextWaiting,
