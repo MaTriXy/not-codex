@@ -14,7 +14,7 @@ import {
   getProviderOptionDescriptors,
   isClaudeUltrathinkPrompt,
 } from "@notcodex/shared/model";
-import { memo, useCallback, useState } from "react";
+import { memo, useCallback, useState, type KeyboardEvent } from "react";
 import type { VariantProps } from "class-variance-authority";
 import { CheckIcon, ChevronDownIcon } from "lucide-react";
 import { Button, buttonVariants } from "../ui/button";
@@ -262,6 +262,38 @@ export interface TraitsMenuContentProps {
   triggerClassName?: string;
 }
 
+// Keep Base UI's native typeahead for Latin layouts and translated
+// labels. For other scripts, try the physical letter only as a fallback.
+export function focusEffortByKey(event: KeyboardEvent<HTMLElement>) {
+  const { key, code, nativeEvent } = event;
+  if (
+    event.altKey ||
+    event.ctrlKey ||
+    event.metaKey ||
+    nativeEvent.isComposing ||
+    nativeEvent.getModifierState?.("AltGraph") ||
+    !/^\p{L}\p{M}*$/u.test(key) ||
+    /\p{Script=Latin}/u.test(key)
+  )
+    return;
+  const letter = /^Key([A-Z])$/.exec(code)?.[1]?.toLowerCase();
+  if (!letter) return;
+  const rows = Array.from(
+    event.currentTarget.querySelectorAll<HTMLElement>(
+      "[data-effort-level]:not([data-disabled]):not([aria-disabled=true])",
+    ),
+  );
+  const current = rows.findIndex((row) => row === event.currentTarget.ownerDocument.activeElement);
+  const ordered = [...rows.slice(current + 1), ...rows.slice(0, current + 1)];
+  const find = (value: string) =>
+    ordered.find((row) => row.dataset.effortLevel?.toLowerCase().startsWith(value));
+  const next = find(key.toLowerCase()) ?? find(letter);
+  if (!next) return;
+  event.preventDefault();
+  event.stopPropagation();
+  next.focus();
+}
+
 export const TraitsMenuContent = memo(function TraitsMenuContentImpl({
   provider,
   instanceId,
@@ -382,12 +414,16 @@ export const TraitsMenuContent = memo(function TraitsMenuContentImpl({
                 </div>
               ) : null}
               <MenuRadioGroup
+                onKeyDownCapture={
+                  descriptor.id === primarySelectDescriptor?.id ? focusEffortByKey : undefined
+                }
                 value={selectedValue}
                 onValueChange={(value) => handleSelectChange(descriptor, value)}
               >
                 {descriptor.options.map((option) => (
                   <MenuRadioItem
                     key={option.id}
+                    data-effort-level={option.label}
                     value={option.id}
                     hideIndicator
                     closeOnClick
