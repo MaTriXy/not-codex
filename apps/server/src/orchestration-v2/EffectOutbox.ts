@@ -1,5 +1,12 @@
 import { makeRunProjection } from "./RunProjection.ts";
-import type { OrchestrationEvent, ModelSelection, RuntimeMode, TurnId } from "@notcodex/contracts";
+import type {
+  MessageId,
+  OrchestrationV2QueuedRunCancel,
+  OrchestrationEvent,
+  ModelSelection,
+  RuntimeMode,
+  TurnId,
+} from "@notcodex/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
@@ -54,6 +61,24 @@ export const makeEffectOutbox = Effect.gen(function* () {
     }
     return true;
   });
+  // Runs inside EventSink's transaction. The pending condition is the same
+  // boundary used by claim, so only one of cancellation and send can win.
+  const cancelQueued = Effect.fn("EffectOutbox.cancelQueued")(function* (
+    command: OrchestrationV2QueuedRunCancel,
+    at: string,
+  ) {
+    const [row] = yield* sql<{ messageId: MessageId }>`UPDATE orchestration_v2_effect_outbox
+      SET status='cancelled',updated_at=${at},completed_at=${at}
+      WHERE thread_id=${command.threadId} AND effect_id=${command.runId}
+        AND status='pending' AND effect_type='provider-turn.start'
+        AND EXISTS (SELECT 1 FROM orchestration_v2_projection_runs
+          WHERE run_id=${command.runId} AND thread_id=${command.threadId} AND status='queued')
+      RETURNING (SELECT json_extract(payload_json,'$.userMessageId')
+        FROM orchestration_v2_projection_runs WHERE run_id=${command.runId}) AS "messageId"`;
+    if (!row) return undefined;
+    yield* runs.settle(command.runId, "cancelled", at);
+    return row.messageId;
+  });
   const record = Effect.fn("EffectOutbox.record")(function* (event: OrchestrationEvent) {
     switch (event.type) {
       case "thread.turn-start-requested":
@@ -70,7 +95,10 @@ export const makeEffectOutbox = Effect.gen(function* () {
       case "thread.session-stop-requested":
       case "thread.turn-interrupt-requested":
         // An interrupt targeting a concrete running turn must not cancel a later message.
-        if (event.type === "thread.turn-interrupt-requested" && event.payload.turnId !== undefined)
+        if (
+          event.type === "thread.turn-interrupt-requested" &&
+          (event.payload.turnId !== undefined || event.payload.queuedMessageId !== undefined)
+        )
           return;
         const cancelled = yield* sql<{ effect_id: string }>`
           UPDATE orchestration_v2_effect_outbox
@@ -140,5 +168,5 @@ export const makeEffectOutbox = Effect.gen(function* () {
         else yield* runs.acknowledge(event, outcome.turnId, row.updated_at);
       }),
     );
-  return { record, pending, isPending, claim, finish, runs, validateWorkspace };
+  return { record, cancelQueued, pending, isPending, claim, finish, runs, validateWorkspace };
 });

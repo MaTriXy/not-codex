@@ -212,6 +212,18 @@ instance, turn and available native conversation identity match. Older attempts
 can still match by instance and turn. Interrupt unmatched attempts locally
 without resending a prompt or stopping a replacement session.
 
+## Cancelling one waiting run
+
+Use `queued-run.cancel` with a thread and run ID before provider delivery.
+Cancel the pending send and run in the same transaction that records the
+receipt. Replays restore the earlier waiting message and plan reference when
+the newest send is cancelled. Keep the original user message in the transcript
+and the cancelled status in run history. An idle session that finishes setup
+can return to ready without stopping a live provider.
+
+The shared client exposes the command. Queue editing, queue ordering controls
+and a dedicated queue interface remain open.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `ff1761012a`. The

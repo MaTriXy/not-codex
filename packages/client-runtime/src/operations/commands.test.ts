@@ -26,6 +26,7 @@ import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import {
   archiveThread,
   createProject,
+  cancelQueuedRun,
   interruptRun,
   settleThread,
   startThreadTurn,
@@ -126,6 +127,22 @@ describe("environment commands", () => {
         });
         expect(dispatched[2]).not.toHaveProperty("messageDispatchSource");
       }).pipe(Effect.provide(TEST_CRYPTO_LAYER)),
+  );
+
+  it.effect("cancels a queued run by id without interrupting the provider", () =>
+    Effect.gen(function* () {
+      const dispatched: ClientOrchestrationCommand[] = [];
+      const supervisor = yield* makeSupervisor(dispatched);
+      const input = {
+        commandId: CommandId.make("cancel"),
+        threadId: ThreadId.make("thread"),
+        runId: RunId.make("queued"),
+      };
+      yield* cancelQueuedRun(input).pipe(
+        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+      );
+      expect(dispatched).toEqual([{ ...input, type: "queued-run.cancel" }]);
+    }).pipe(Effect.provide(TEST_CRYPTO_LAYER)),
   );
 
   it.effect("keeps the target run ID when interrupting an active attempt", () =>

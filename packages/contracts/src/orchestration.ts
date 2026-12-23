@@ -874,6 +874,14 @@ const ClientThreadTurnStartCommand = Schema.Struct({
   createdAt: IsoDateTime,
 });
 
+export const OrchestrationV2QueuedRunCancel = Schema.Struct({
+  type: Schema.Literal("queued-run.cancel"),
+  commandId: CommandId,
+  threadId: ThreadId,
+  runId: RunId,
+}).annotate({ parseOptions: { onExcessProperty: "error" } });
+export type OrchestrationV2QueuedRunCancel = typeof OrchestrationV2QueuedRunCancel.Type;
+
 export const OrchestrationV2RunInterrupt = Schema.Struct({
   type: Schema.Literal("run.interrupt"),
   commandId: CommandId,
@@ -950,6 +958,7 @@ const DispatchableClientOrchestrationCommand = Schema.Union([
   ThreadInteractionModeSetCommand,
   OrchestrationV2MessageDispatch,
   ThreadTurnStartCommand,
+  OrchestrationV2QueuedRunCancel,
   OrchestrationV2RunInterrupt,
   ThreadTurnInterruptCommand,
   ThreadApprovalRespondCommand,
@@ -980,6 +989,7 @@ export const ClientOrchestrationCommand = Schema.Union([
   ThreadInteractionModeSetCommand,
   OrchestrationV2MessageDispatch,
   ClientThreadTurnStartCommand,
+  OrchestrationV2QueuedRunCancel,
   OrchestrationV2RunInterrupt,
   ThreadTurnInterruptCommand,
   ThreadApprovalRespondCommand,
@@ -1284,6 +1294,16 @@ export const ThreadTurnStartRequestedPayload = Schema.Struct({
 });
 
 export const ThreadTurnInterruptRequestedPayload = Schema.Struct({
+  /** An unsent message, cancelled in the command transaction without a provider interrupt. */
+  queuedMessageId: Schema.optionalKey(MessageId),
+  /** Restore the legacy single pending turn on replay when the newest send is cancelled. */
+  restoredPendingStart: Schema.optionalKey(
+    Schema.Struct({
+      messageId: MessageId,
+      requestedAt: IsoDateTime,
+      sourceProposedPlan: Schema.optional(SourceProposedPlanReference),
+    }),
+  ),
   runId: Schema.optionalKey(RunId),
   reason: Schema.optionalKey(Schema.String),
   threadId: ThreadId,

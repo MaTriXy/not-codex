@@ -1144,3 +1144,21 @@ it.effect("run interruption requires a run identity and rejects unsupported queu
     }
   }),
 );
+
+it.effect("queued-run.cancel requires a run and cannot target a live turn", () =>
+  Effect.gen(function* () {
+    const command = {
+      type: "queued-run.cancel",
+      threadId: "thread",
+      commandId: "cancel",
+      runId: "queued",
+    };
+    assert.deepEqual<unknown>(yield* decodeClientOrchestrationCommand(command), command);
+    for (const invalid of [
+      { ...command, runId: undefined },
+      { ...command, turnId: "turn" },
+    ]) {
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(decodeClientOrchestrationCommand(invalid))));
+    }
+  }),
+);

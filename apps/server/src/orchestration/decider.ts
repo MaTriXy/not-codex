@@ -901,6 +901,20 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
     case "thread.turn.start":
       return yield* dispatchMessage(command, readModel);
 
+    case "queued-run.cancel": {
+      yield* requireThreadNotArchived({ readModel, command, threadId: command.threadId });
+      const createdAt = yield* nowIso;
+      return {
+        ...(yield* withEventBase({
+          aggregateKind: "thread",
+          aggregateId: command.threadId,
+          occurredAt: createdAt,
+          commandId: command.commandId,
+        })),
+        type: "thread.turn-interrupt-requested",
+        payload: { threadId: command.threadId, runId: command.runId, createdAt },
+      };
+    }
     case "run.interrupt":
     case "thread.turn.interrupt": {
       const thread = yield* requireThread({ readModel, command, threadId: command.threadId });

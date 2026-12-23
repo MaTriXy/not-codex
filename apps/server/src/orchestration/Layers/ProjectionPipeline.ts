@@ -1439,6 +1439,28 @@ const makeOrchestrationProjectionPipeline = Effect.fn("makeOrchestrationProjecti
         }
 
         case "thread.turn-interrupt-requested": {
+          if (event.payload.queuedMessageId !== undefined) {
+            const key = { threadId: event.payload.threadId };
+            const pending = yield* projectionTurnRepository.getPendingTurnStartByThreadId(key);
+            if (
+              Option.isSome(pending) &&
+              pending.value.messageId === event.payload.queuedMessageId
+            ) {
+              const previous = event.payload.restoredPendingStart;
+              if (previous) {
+                yield* projectionTurnRepository.replacePendingTurnStart({
+                  ...key,
+                  messageId: previous.messageId,
+                  requestedAt: previous.requestedAt,
+                  sourceProposedPlanThreadId: previous.sourceProposedPlan?.threadId ?? null,
+                  sourceProposedPlanId: previous.sourceProposedPlan?.planId ?? null,
+                });
+              } else {
+                yield* projectionTurnRepository.deletePendingTurnStartByThreadId(key);
+              }
+            }
+            return;
+          }
           if (event.payload.turnId === undefined) {
             return;
           }

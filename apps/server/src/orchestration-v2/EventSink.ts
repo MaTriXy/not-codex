@@ -44,6 +44,26 @@ export const makeEventSink = Effect.gen(function* () {
           for (const nextEvent of eventBases) {
             let event = nextEvent;
             if (
+              command.type === "queued-run.cancel" &&
+              nextEvent.type === "thread.turn-interrupt-requested"
+            ) {
+              const queuedMessageId = yield* outbox.cancelQueued(command, nextEvent.occurredAt);
+              if (!queuedMessageId)
+                return yield* new OrchestrationCommandInvariantError({
+                  commandType: command.type,
+                  detail: "The requested run is not queued on this thread.",
+                });
+              const restoredPendingStart = yield* outbox.runs.latestPendingStart(command.threadId);
+              event = {
+                ...nextEvent,
+                payload: {
+                  ...nextEvent.payload,
+                  queuedMessageId,
+                  ...(restoredPendingStart ? { restoredPendingStart } : {}),
+                },
+              };
+            }
+            if (
               nextEvent.type === "thread.turn-interrupt-requested" &&
               (command.type === "thread.turn.interrupt" || command.type === "run.interrupt")
             ) {
