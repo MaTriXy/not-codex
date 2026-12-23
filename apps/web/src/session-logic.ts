@@ -1,4 +1,7 @@
-import { isNoContentRuntimeWarning } from "@notcodex/client-runtime/state/thread-activity";
+import {
+  isNoContentRuntimeWarning,
+  workLogTurnId,
+} from "@notcodex/client-runtime/state/thread-activity";
 import * as Option from "effect/Option";
 import * as Arr from "effect/Array";
 import { isBackgroundTaskActivity } from "@notcodex/client-runtime/state/subagentRuntime";
@@ -861,7 +864,7 @@ function toDerivedWorkLogEntry(activity: OrchestrationThreadActivity): DerivedWo
   const entry: DerivedWorkLogEntry = {
     id: activity.id,
     createdAt: activity.createdAt,
-    turnId: activity.turnId,
+    turnId: workLogTurnId(activity),
     label: taskLabel || activity.summary,
     tone:
       activity.kind === "task.progress"

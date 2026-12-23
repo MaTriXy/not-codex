@@ -5,6 +5,7 @@ import {
   RunId,
   type OrchestrationCommand,
   type OrchestrationThread,
+  type OrchestrationThreadActivity,
   type OrchestrationEvent,
   type ThreadId,
   type TurnId,
@@ -22,6 +23,31 @@ const decodeAttachments = Schema.decodeUnknownEffect(
 );
 const encodeIds = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
 type Message = Extract<OrchestrationEvent, { type: "thread.message-sent" }>;
+
+export function unconfirmedSteerActivity(input: {
+  id: EventId;
+  messageId: MessageId;
+  turnId: TurnId;
+  createdAt: string;
+  reason: "ended" | "restart";
+}): OrchestrationThreadActivity {
+  const { id, turnId, messageId, createdAt, reason } = input;
+  return {
+    id,
+    turnId,
+    createdAt,
+    tone: "error",
+    kind: "provider.turn.steer.unconfirmed",
+    summary: "Codex did not confirm reading your follow-up",
+    payload: {
+      messageId,
+      detail:
+        reason === "restart"
+          ? "The server restarted during delivery. Check the conversation before resending the message."
+          : "The turn ended before Codex confirmed delivery. Resend the message if needed.",
+    },
+  };
+}
 
 // Steering is a delivery on an existing attempt, never a second run. Its
 // outcome must not settle the parent, change queue order or restart a session.
@@ -210,19 +236,13 @@ export const makeActiveSteering = Effect.fn("ActiveSteering.make")(function* (
           type: "thread.activity-appended",
           payload: {
             threadId,
-            activity: {
+            activity: unconfirmedSteerActivity({
               id: notice.eventId,
-              tone: "error",
-              kind: "provider.turn.steer.unconfirmed",
-              summary: "Codex did not confirm reading your follow-up",
-              payload: {
-                messageId: row.messageId,
-                detail:
-                  "The turn ended before Codex confirmed delivery. Resend the message if needed.",
-              },
               turnId,
+              messageId: row.messageId,
               createdAt: command.createdAt,
-            },
+              reason: "ended",
+            }),
           },
         });
         continue;

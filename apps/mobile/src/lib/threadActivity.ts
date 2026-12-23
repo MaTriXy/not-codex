@@ -1,5 +1,8 @@
 import { isBackgroundTaskActivity } from "@notcodex/client-runtime/state/subagentRuntime";
-import { isNoContentRuntimeWarning } from "@notcodex/client-runtime/state/thread-activity";
+import {
+  isNoContentRuntimeWarning,
+  workLogTurnId,
+} from "@notcodex/client-runtime/state/thread-activity";
 import { ApprovalRequestId, isToolLifecycleItemType } from "@notcodex/contracts";
 import type {
   OrchestrationLatestTurn,
@@ -376,7 +379,7 @@ function toDerivedWorkLogEntry(activity: OrchestrationThreadActivity): DerivedWo
   const entry: DerivedWorkLogEntry = {
     id: activity.id,
     createdAt: activity.createdAt,
-    turnId: activity.turnId,
+    turnId: workLogTurnId(activity),
     ...(taskId ? { taskId } : {}),
     label: taskLabel || activity.summary,
     tone:

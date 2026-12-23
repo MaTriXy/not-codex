@@ -1,4 +1,12 @@
-import type { OrchestrationEvent, ThreadId } from "@notcodex/contracts";
+import { unconfirmedSteerActivity } from "./ActiveSteering.ts";
+import {
+  CommandId,
+  EventId,
+  type MessageId,
+  type TurnId,
+  type OrchestrationEvent,
+  type ThreadId,
+} from "@notcodex/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -16,17 +24,64 @@ export const makeProviderRuntimeRecovery = Effect.gen(function* () {
   const providerService = yield* ProviderService;
   const outbox = yield* makeEffectOutbox;
 
+  // A claimed steer can reach Codex before its RPC reply reaches us. Only
+  // replay the notice. Its stable receipt covers a crash between dispatch
+  // and retiring the outbox row. Completed recovery already owns unread rows.
+  const reconcileSteers = Effect.fn("ProviderRuntimeRecovery.reconcileSteers")(function* (
+    through: number,
+  ) {
+    const claimed = yield* sql<{
+      id: string;
+      threadId: ThreadId;
+      messageId: MessageId | null;
+      turnId: TurnId | null;
+    }>`SELECT e.effect_id AS id,e.thread_id AS "threadId",m.message_id AS "messageId",m.turn_id AS "turnId"
+      FROM orchestration_v2_effect_outbox e
+      LEFT JOIN projection_threads t ON t.thread_id=e.thread_id AND t.deleted_at IS NULL
+      LEFT JOIN projection_thread_messages m ON m.thread_id=t.thread_id AND m.role='user'
+        AND m.message_id=json_extract(e.payload_json,'$.messageId')
+        AND m.turn_id=json_extract(e.payload_json,'$.turnId')
+        AND json_extract(e.payload_json,'$.unread') IS NULL
+      WHERE e.status='running' AND e.effect_type='provider-turn.steer' AND e.event_sequence<=${through}
+      ORDER BY e.event_sequence`;
+    const createdAt = DateTime.formatIso(yield* DateTime.now);
+    for (const { id, threadId, messageId, turnId } of claimed) {
+      if (messageId && turnId) {
+        const delivered = yield* orchestrationEngine
+          .dispatch({
+            type: "thread.activity.append",
+            threadId,
+            createdAt,
+            commandId: CommandId.make("interrupted-steer:" + id),
+            activity: unconfirmedSteerActivity({
+              id: EventId.make(id + "-interrupted-notice"),
+              messageId,
+              turnId,
+              createdAt,
+              reason: "restart",
+            }),
+          })
+          .pipe(
+            Effect.as(true),
+            Effect.catch((error) =>
+              Effect.logWarning("Could not report interrupted steering", { threadId, error }).pipe(
+                Effect.as(false),
+              ),
+            ),
+          );
+        if (!delivered) continue;
+      }
+      yield* sql`UPDATE orchestration_v2_effect_outbox SET status='failed',last_error='Steering delivery unknown after restart.',
+        updated_at=${createdAt},completed_at=${createdAt} WHERE effect_id=${id} AND status='running' AND effect_type='provider-turn.steer'`;
+    }
+  });
+
   // A restarted adapter can reuse an app thread for a different native
   // conversation. A claimed send without an acknowledgement cannot be
   // attributed to a live turn. Retire it locally without stopping or resending.
   const interruptOrphans = Effect.fn("ProviderRuntimeRecovery.interruptOrphans")(function* (
     through: number,
   ) {
-    // A claimed steering RPC might have reached Codex before shutdown.
-    // Never replay it into a recovered session.
-    yield* sql`UPDATE orchestration_v2_effect_outbox SET status='failed',last_error='Steering delivery unknown after restart.',
-      updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),completed_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
-      WHERE effect_type='provider-turn.steer' AND status='running' AND event_sequence<=${through}`;
     const active = yield* sql<{
       thread_id: ThreadId;
       run_id: string;
@@ -124,6 +179,13 @@ export const makeProviderRuntimeRecovery = Effect.gen(function* () {
     return interruptOrphans(through).pipe(
       Effect.catch((error) =>
         Effect.logError("Could not reconcile interrupted provider runs", { error }),
+      ),
+      Effect.andThen(
+        reconcileSteers(through).pipe(
+          Effect.catch((error) =>
+            Effect.logError("Could not recover interrupted steering", { error }),
+          ),
+        ),
       ),
       Effect.andThen(recoverPending),
     );

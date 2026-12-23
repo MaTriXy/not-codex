@@ -1048,8 +1048,12 @@ from the completed turn's context on a provider switch.
 Stop, errors and a changed delivery target leave a warning instead of
 automatically resending the message. A rejected or uncertain RPC never
 authorizes a retry. Recovery after a server restart uses the committed
-waiting queue. A crash before the completion transaction still leaves the
-provider outcome uncertain.
+waiting queue. If the server restarts with a steering RPC in flight, publish
+one warning for the original message before retiring the claimed delivery.
+A stable command receipt prevents duplicate warnings after a second crash.
+Web and mobile keep these warnings visible when turn work is collapsed.
+Delivery after RPC acceptance but before turn completion can still be
+uncertain if the server crashes.
 
 ## Commands during a Codex turn
 
