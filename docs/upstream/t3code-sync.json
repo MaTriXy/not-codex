@@ -12,7 +12,7 @@
     "sha": "e0806d726e7d0143f59094036b5ced62ea2ec069"
   },
   "lastAudited": {
-    "sha": "7963ac7404ff2196c3e8e4198ecc02a5e742b0a1"
+    "sha": "f9137a0c89f6190d27813bb46dbb6d1bb796f080"
   },
   "lastIntegrated": {
     "sha": "1a6599437b6ad77330923819613cc28be3b33945"
@@ -5813,6 +5813,16 @@
       "sha": "4e92abc0ca51dd57ffde6d9da28f047c94f8e288",
       "disposition": "defer",
       "notes": "Port shared provider instance editing, secret forms and save tests with mobile Settings. Preserve the Not Codex web settings, legacy provider migration and explicit restart capability checks."
+    },
+    {
+      "sha": "e3dcc1615c9167048ecfe536f87ad1d353fa8a49",
+      "disposition": "port",
+      "notes": "Port the mobile attachment menu, videos, file picker, share handling and draft and outbox upload ownership. Keep Not Codex queue, restart, editor, live activity and replay protection. The separate iOS dictation module and its toolbar transition still await the voice port."
+    },
+    {
+      "sha": "f9137a0c89f6190d27813bb46dbb6d1bb796f080",
+      "disposition": "port",
+      "notes": "Resolve normal and destructive native menu icon colors explicitly through the Not Codex theme. Preserve existing icon overrides, nested actions and the Android anchored menu."
     }
   ]
 }

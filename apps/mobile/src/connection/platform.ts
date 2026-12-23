@@ -31,7 +31,8 @@ import { authClientMetadata } from "../lib/authClientMetadata";
 import * as Runtime from "../lib/runtime";
 import * as MobileStorage from "../persistence/mobile-storage";
 import { appAtomRegistry } from "../state/atom-registry";
-import { clearThreadOutboxEnvironment } from "../state/thread-outbox";
+import { clearThreadOutboxEnvironment } from "../state/thread-outbox-removal";
+
 import { clearComposerDraftsEnvironment } from "../state/use-composer-drafts";
 import { connectionStorageLayer } from "./storage";
 

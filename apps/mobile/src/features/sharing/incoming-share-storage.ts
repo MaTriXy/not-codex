@@ -1,3 +1,4 @@
+import { composerAttachmentFileReferenceKey } from "../../lib/composerAttachmentFiles";
 import * as Schema from "effect/Schema";
 
 import { cleanupAtomicWriteTemporaries, writeFileAtomically } from "../../lib/atomic-file-write";
@@ -134,6 +135,17 @@ async function getFile(shareId: string) {
   return new File(await getDirectory(), fileName(shareId));
 }
 
+// Delay importing the draft store until a file leaves the inbox. Its
+// reference scan protects copies still in another share, a draft or the outbox.
+function releaseFileCopies(draft: IncomingShareDraft) {
+  if (!draft.attachments.some((a) => a.type === "file")) return;
+  void import("../../state/use-composer-drafts")
+    .then(({ scheduleUnusedComposerAttachmentCleanup }) =>
+      scheduleUnusedComposerAttachmentCleanup(draft.attachments),
+    )
+    .catch((error) => console.warn("[incoming-share] file cleanup unavailable", error));
+}
+
 async function boundedPersistedDrafts(options: { readonly failOnPruneError: boolean }) {
   const { File } = await import("expo-file-system");
   const entries = (await getDirectory()).list();
@@ -155,6 +167,15 @@ async function boundedPersistedDrafts(options: { readonly failOnPruneError: bool
         "[incoming-share] removing invalid persisted share",
         new IncomingShareStorageError({ operation: "load", shareId: null, cause: discarded.cause }),
       );
+    }
+  }
+  for (const { file, cause } of boundedFiles.discarded) {
+    if (cause !== null) continue;
+    try {
+      const draft = decodeIncomingShareDraft(JSON.parse(await file.text()) as unknown);
+      if (draft.attachments.some((a) => a.type === "file")) releaseFileCopies(draft);
+    } catch (error) {
+      console.warn("[incoming-share] failed to read an evicted draft", error);
     }
   }
   pruneIncomingShareStorageOverflow(
@@ -211,9 +232,25 @@ export async function removeIncomingShareDraft(shareId: string): Promise<void> {
   try {
     const file = await getFile(shareId);
     if (file.exists) {
+      const draft = decodeIncomingShareDraft(JSON.parse(await file.text()) as unknown);
       file.delete();
+      releaseFileCopies(draft);
     }
   } catch (cause) {
     throw new IncomingShareStorageError({ operation: "remove", shareId, cause });
   }
+}
+
+// A cleanup scan is read-only. Fail closed if an inbox item cannot be read.
+// Decode one item at a time so the scan never retains inline images.
+export async function incomingShareFileReferences(): Promise<ReadonlySet<string>> {
+  const { File } = await import("expo-file-system");
+  const result = new Set<string>();
+  for (const entry of (await getDirectory()).list()) {
+    if (!(entry instanceof File) || !entry.name.endsWith(".json")) continue;
+    const draft = decodeIncomingShareDraft(JSON.parse(await entry.text()) as unknown);
+    for (const item of draft.attachments)
+      if (item.type === "file") result.add(composerAttachmentFileReferenceKey(item.fileUri));
+  }
+  return result;
 }

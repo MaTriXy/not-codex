@@ -1,3 +1,5 @@
+import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@notcodex/contracts";
+import { persistComposerAttachmentFile } from "../../lib/composerImages";
 import Constants from "expo-constants";
 import * as Crypto from "expo-crypto";
 import {
@@ -14,6 +16,7 @@ import { uuidv4 } from "../../lib/uuid";
 
 import {
   buildIncomingShareDraft,
+  isShareFileUriUnderOwnedRoots,
   type IncomingShareDestination,
   type IncomingShareDraft,
 } from "./incoming-share-model";
@@ -79,12 +82,26 @@ async function readBase64(uri: string): Promise<string> {
   return new File(uri).base64();
 }
 
+async function readFileSize(uri: string): Promise<number | null> {
+  const { File } = await import("expo-file-system");
+  return new File(uri).size ?? null;
+}
+
 async function removeOwnedFile(uri: string): Promise<void> {
   if (!uri.startsWith("file:")) {
     return;
   }
   try {
-    const { File } = await import("expo-file-system");
+    const { File, Paths } = await import("expo-file-system");
+    // Only the native cache and share extension contain temporary inputs.
+    // Saved attachments in Documents are released by the reference scan.
+    const ownedRootUris = [
+      Paths.cache.uri,
+      ...Object.values(Paths.appleSharedContainers ?? {}).map((directory) => directory.uri),
+    ];
+    if (!isShareFileUriUnderOwnedRoots(uri, ownedRootUris)) {
+      return;
+    }
     const file = new File(uri);
     if (file.exists) {
       file.delete();
@@ -94,21 +111,33 @@ async function removeOwnedFile(uri: string): Promise<void> {
   }
 }
 
+function isFileShare(payload: SharePayload) {
+  return payload.shareType !== "text" && payload.shareType !== "url";
+}
+async function resolveImages(payloads: ReadonlyArray<SharePayload>) {
+  // Resolving generic Android files can copy an unbounded stream. Use the
+  // bounded reader for those URIs and retain image resolution for photo shares.
+  return payloads.some((p) => p.shareType === "image") &&
+    !payloads.some((p) => isFileShare(p) && p.shareType !== "image")
+    ? resolvedPayloadsForImages()
+    : [];
+}
+
 async function prepareReplayedImagePayloadCleanup(
   payloads: ReadonlyArray<SharePayload>,
 ): Promise<() => Promise<void>> {
   const uris = new Set<string>();
   for (const payload of payloads) {
-    if (payload.shareType === "image") {
+    if (isFileShare(payload)) {
       uris.add(payload.value);
     }
   }
   if (uris.size === 0) {
     return async () => undefined;
   }
-  const resolvedPayloads = await resolvedPayloadsForImages();
+  const resolvedPayloads = await resolveImages(payloads);
   for (const payload of resolvedPayloads) {
-    if (payload.shareType === "image" && payload.contentUri) {
+    if (isFileShare(payload) && payload.contentUri) {
       uris.add(payload.contentUri);
     }
   }
@@ -128,15 +157,30 @@ const incomingShareInbox = new IncomingShareInbox({
   clearPayloads: clearSharedPayloads,
   buildDraft: async ({ payloads, id, createdAt }) => {
     const cleanupUris = new Set<string>();
-    const resolvedPayloads = payloads.some((payload) => payload.shareType === "image")
-      ? await resolvedPayloadsForImages()
-      : [];
+    const copied = new Set<string>();
+    const resolvedPayloads = await resolveImages(payloads);
     const draft = await buildIncomingShareDraft({
       payloads,
       resolvedPayloads,
       fileReader: {
         readBase64,
-        removeOwnedFile: (uri) => {
+        readSize: readFileSize,
+        persistFile: async (uri, name) => {
+          const result = await persistComposerAttachmentFile(
+            uri,
+            name,
+            PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+          );
+          copied.add(result);
+          return result;
+        },
+        removeOwnedFile: async (uri) => {
+          if (copied.has(uri)) {
+            const { removePersistedComposerAttachmentFile } =
+              await import("../../lib/composerImages");
+            await removePersistedComposerAttachmentFile(uri);
+            return;
+          }
           cleanupUris.add(uri);
         },
       },
@@ -145,6 +189,11 @@ const incomingShareInbox = new IncomingShareInbox({
     });
     return {
       draft,
+      cleanupUncommitted: async () => {
+        const { releaseUnusedComposerAttachmentFiles } =
+          await import("../../state/use-composer-drafts");
+        await releaseUnusedComposerAttachmentFiles(draft.attachments);
+      },
       cleanup: async () => {
         await Promise.all([...cleanupUris].map(removeOwnedFile));
       },

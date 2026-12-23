@@ -1,3 +1,5 @@
+import { composerAttachmentFileReferenceKey } from "../lib/composerAttachmentFiles";
+import { flushThreadOutbox, threadOutboxManager } from "./thread-outbox";
 import { useAtomValue } from "@effect/atom-react";
 import {
   ModelSelection as ModelSelectionSchema,
@@ -13,8 +15,8 @@ import * as Schema from "effect/Schema";
 import { useEffect } from "react";
 import { Atom } from "effect/unstable/reactivity";
 
-import { DraftComposerImageAttachmentSchema } from "../lib/composer-image-schema";
-import type { DraftComposerImageAttachment } from "../lib/composerImages";
+import { DraftComposerAttachmentSchema } from "../lib/composer-image-schema";
+import type { DraftComposerAttachment } from "../lib/composerImages";
 import { cleanupAtomicWriteTemporaries, writeFileAtomically } from "../lib/atomic-file-write";
 import { SerializedAsyncQueue } from "../lib/serialized-async-queue";
 import { appAtomRegistry } from "./atom-registry";
@@ -40,7 +42,7 @@ export class ComposerDraftPersistenceError extends Schema.TaggedErrorClass<Compo
 
 export interface ComposerDraft {
   readonly text: string;
-  readonly attachments: ReadonlyArray<DraftComposerImageAttachment>;
+  readonly attachments: ReadonlyArray<DraftComposerAttachment>;
   readonly importedShareIds?: ReadonlyArray<string>;
   readonly modelSelection?: ModelSelection;
   readonly runtimeMode?: RuntimeMode;
@@ -50,7 +52,7 @@ export interface ComposerDraft {
 
 export interface ComposerDraftContent {
   readonly text: string;
-  readonly attachments: ReadonlyArray<DraftComposerImageAttachment>;
+  readonly attachments: ReadonlyArray<DraftComposerAttachment>;
   readonly sourceShareId?: string;
 }
 
@@ -82,7 +84,7 @@ const ComposerDraftWorkspaceSelectionSchema = Schema.Struct({
 
 const ComposerDraftSchema = Schema.Struct({
   text: Schema.String,
-  attachments: Schema.Array(DraftComposerImageAttachmentSchema),
+  attachments: Schema.Array(DraftComposerAttachmentSchema),
   importedShareIds: Schema.optional(Schema.Array(Schema.String)),
   modelSelection: Schema.optional(ModelSelectionSchema),
   runtimeMode: Schema.optional(RuntimeModeSchema),
@@ -110,6 +112,7 @@ export const composerDraftsAtom = Atom.make<Record<string, ComposerDraft>>({}).p
 );
 
 let loadPromise: Promise<void> | null = null;
+let draftReadFailed = false;
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
 const persistenceQueue = new SerializedAsyncQueue();
 
@@ -187,6 +190,7 @@ async function loadPersistedComposerDrafts(): Promise<Record<string, ComposerDra
     operation = "decode";
     return decodePersistedComposerDrafts(JSON.parse(raw) as unknown);
   } catch (cause) {
+    draftReadFailed = true;
     console.warn(
       "[composer-drafts] ignored persisted draft failure",
       new ComposerDraftPersistenceError({
@@ -347,29 +351,49 @@ export function appendComposerDraftText(draftKey: string, value: string): void {
   });
 }
 
+/**
+ * Appends attachments to a draft, capped at the send limit against the draft's
+ * live state (callers may have counted before an await; the picker can race
+ * concurrent adds). Overflowed file attachments are released. Returns how many
+ * were rejected. Restore paths pass allowOverflow so a failed send never drops
+ * the message's own attachments.
+ */
 export function appendComposerDraftAttachments(
   draftKey: string,
-  attachments: ReadonlyArray<DraftComposerImageAttachment>,
-): void {
+  attachments: ReadonlyArray<DraftComposerAttachment>,
+  options?: { readonly allowOverflow?: boolean },
+): number {
   if (attachments.length === 0) {
-    return;
+    return 0;
   }
+  let rejected: ReadonlyArray<DraftComposerAttachment> = [];
   updateComposerDrafts((current) => {
     const existing = normalizeDraft(current[draftKey]);
+    const remaining = options?.allowOverflow
+      ? attachments.length
+      : Math.max(0, PROVIDER_SEND_TURN_MAX_ATTACHMENTS - existing.attachments.length);
+    const accepted = attachments.slice(0, remaining);
+    rejected = attachments.slice(remaining);
+    if (accepted.length === 0) {
+      return current;
+    }
     return {
       ...current,
       [draftKey]: {
         ...existing,
-        attachments: [...existing.attachments, ...attachments],
+        attachments: [...existing.attachments, ...accepted],
       },
     };
   });
+  scheduleUnusedComposerAttachmentCleanup(rejected);
+  return rejected.length;
 }
 
 export function replaceComposerDraftAttachments(
   draftKey: string,
-  attachments: ReadonlyArray<DraftComposerImageAttachment>,
+  attachments: ReadonlyArray<DraftComposerAttachment>,
 ): void {
+  const previousAttachments = getComposerDraftSnapshot(draftKey).attachments;
   updateComposerDrafts((current) => {
     const draft = {
       ...normalizeDraft(current[draftKey]),
@@ -385,9 +409,14 @@ export function replaceComposerDraftAttachments(
       [draftKey]: draft,
     };
   });
+  const retainedIds = new Set(attachments.map((attachment) => attachment.id));
+  scheduleUnusedComposerAttachmentCleanup(
+    previousAttachments.filter((attachment) => !retainedIds.has(attachment.id)),
+  );
 }
 
 export function removeComposerDraftAttachment(draftKey: string, imageId: string): void {
+  const previousAttachments = getComposerDraftSnapshot(draftKey).attachments;
   updateComposerDrafts((current) => {
     const existing = normalizeDraft(current[draftKey]);
     const draft = {
@@ -404,6 +433,9 @@ export function removeComposerDraftAttachment(draftKey: string, imageId: string)
       [draftKey]: draft,
     };
   });
+  scheduleUnusedComposerAttachmentCleanup(
+    previousAttachments.filter((attachment) => attachment.id === imageId),
+  );
 }
 
 export function updateComposerDraftSettings(
@@ -650,10 +682,16 @@ export async function restoreComposerDraftSnapshot(
 }
 
 export function clearComposerDraftContent(draftKey: string): void {
+  const previousAttachments = getComposerDraftSnapshot(draftKey).attachments;
   updateComposerDrafts((current) => clearComposerDraftContentState(current, draftKey));
+  scheduleUnusedComposerAttachmentCleanup(previousAttachments);
 }
 
-export function clearComposerDraft(draftKey: string): void {
+export function clearComposerDraft(
+  draftKey: string,
+  options?: { readonly deferAttachmentCleanup?: boolean },
+): void {
+  const previousAttachments = getComposerDraftSnapshot(draftKey).attachments;
   updateComposerDrafts((current) => {
     if (!current[draftKey]) {
       return current;
@@ -662,6 +700,9 @@ export function clearComposerDraft(draftKey: string): void {
     delete next[draftKey];
     return next;
   });
+  if (!options?.deferAttachmentCleanup) {
+    scheduleUnusedComposerAttachmentCleanup(previousAttachments);
+  }
 }
 
 export function removeComposerDraftsForEnvironment(
@@ -684,10 +725,8 @@ export async function clearComposerDraftsEnvironment(environmentId: EnvironmentI
     await loadPromise;
   }
 
-  const next = removeComposerDraftsForEnvironment(
-    appAtomRegistry.get(composerDraftsAtom),
-    environmentId,
-  );
+  const current = appAtomRegistry.get(composerDraftsAtom);
+  const next = removeComposerDraftsForEnvironment(current, environmentId);
 
   if (persistTimer !== null) {
     clearTimeout(persistTimer);
@@ -695,6 +734,9 @@ export async function clearComposerDraftsEnvironment(environmentId: EnvironmentI
   }
   appAtomRegistry.set(composerDraftsAtom, next);
   await persistenceQueue.run(() => writePersistedComposerDrafts(next));
+  await releaseUnusedComposerAttachmentFiles(
+    Object.entries(current).flatMap(([key, draft]) => (next[key] ? [] : draft.attachments)),
+  );
 }
 
 export function useComposerDraft(draftKey: string | null): ComposerDraft {
@@ -703,4 +745,151 @@ export function useComposerDraft(draftKey: string | null): ComposerDraft {
     ensureComposerDraftsLoaded();
   }, []);
   return draftKey ? normalizeDraft(drafts[draftKey]) : EMPTY_DRAFT;
+}
+
+export async function waitForComposerDraftsLoaded() {
+  ensureComposerDraftsLoaded();
+  await loadPromise;
+}
+function isComposerAttachmentFileReferenced(fileUri: string): boolean {
+  const referenceKey = composerAttachmentFileReferenceKey(fileUri);
+  const drafts = Object.values(appAtomRegistry.get(composerDraftsAtom));
+  const queuedMessages = Object.values(
+    appAtomRegistry.get(threadOutboxManager.queuedMessagesByThreadKeyAtom),
+  ).flat();
+  return [...drafts, ...queuedMessages].some((owner) =>
+    owner.attachments.some(
+      (attachment) =>
+        attachment.type === "file" &&
+        composerAttachmentFileReferenceKey(attachment.fileUri) === referenceKey,
+    ),
+  );
+}
+
+function isComposerAttachmentUploadReferenced(
+  environmentId: EnvironmentId,
+  attachmentId: string,
+): boolean {
+  const drafts = Object.values(appAtomRegistry.get(composerDraftsAtom));
+  const queuedMessages = Object.values(
+    appAtomRegistry.get(threadOutboxManager.queuedMessagesByThreadKeyAtom),
+  ).flat();
+  return [...drafts, ...queuedMessages].some((owner) =>
+    owner.attachments.some(
+      (attachment) =>
+        attachment.type === "file" &&
+        attachment.uploadEnvironmentId === environmentId &&
+        attachment.uploadedAttachmentId === attachmentId,
+    ),
+  );
+}
+
+export async function releaseUnusedComposerAttachmentFiles(
+  attachments: ReadonlyArray<DraftComposerAttachment>,
+): Promise<void> {
+  const candidates = new Set(
+    attachments
+      .filter((attachment) => attachment.type === "file")
+      .map((attachment) => attachment.fileUri),
+  );
+  const uploadCandidates = new Map<EnvironmentId, Set<string>>();
+  for (const attachment of attachments) {
+    if (
+      attachment.type !== "file" ||
+      attachment.uploadEnvironmentId === undefined ||
+      attachment.uploadedAttachmentId === undefined
+    ) {
+      continue;
+    }
+    const ids = uploadCandidates.get(attachment.uploadEnvironmentId) ?? new Set<string>();
+    ids.add(attachment.uploadedAttachmentId);
+    uploadCandidates.set(attachment.uploadEnvironmentId, ids);
+  }
+  if (candidates.size === 0) {
+    return;
+  }
+
+  // Persisted drafts must hydrate before the reference scan. On a cold start
+  // the atom is still empty, and every file a persisted draft owns would look
+  // unused. Hydrate before flushing so a pending pre-hydration write cannot
+  // land an incomplete snapshot either.
+  await waitForComposerDraftsLoaded();
+  if (draftReadFailed) return;
+  await flushComposerDrafts();
+  if (!(await threadOutboxManager.load())) {
+    // An unreadable outbox store must not look like an empty queue: deleting
+    // now would take bytes a persisted queued message still needs. Skip the
+    // sweep; the next one retries hydration.
+    return;
+  }
+  await flushThreadOutbox();
+
+  const allFilesReferenced = [...candidates].every(isComposerAttachmentFileReferenced);
+  const allUploadsReferenced = [...uploadCandidates].every(([environmentId, attachmentIds]) =>
+    [...attachmentIds].every((attachmentId) =>
+      isComposerAttachmentUploadReferenced(environmentId, attachmentId),
+    ),
+  );
+  if (allFilesReferenced && allUploadsReferenced) {
+    return;
+  }
+
+  let incomingShareFileUris: ReadonlySet<string>;
+  try {
+    const { incomingShareFileReferences } =
+      await import("../features/sharing/incoming-share-storage");
+    incomingShareFileUris = await incomingShareFileReferences();
+  } catch (error) {
+    console.warn("[composer-attachments] could not verify incoming share ownership", error);
+    return;
+  }
+
+  const { removePersistedComposerAttachmentFile } = await import("../lib/composerImages");
+  for (const fileUri of candidates) {
+    // Re-check ownership immediately before each deletion: a restore or edit
+    // can re-own a file after an earlier scan decided it was unused.
+    if (
+      isComposerAttachmentFileReferenced(fileUri) ||
+      incomingShareFileUris.has(composerAttachmentFileReferenceKey(fileUri))
+    ) {
+      continue;
+    }
+    await removePersistedComposerAttachmentFile(fileUri);
+  }
+
+  if (uploadCandidates.size > 0) {
+    const { releasePendingAttachmentUploads } = await import("../lib/attachmentUpload");
+    for (const [environmentId, attachmentIds] of uploadCandidates) {
+      for (const attachmentId of attachmentIds) {
+        // A different draft or queued message can reuse the same pending
+        // upload with another local URI. Re-check the server-side ownership
+        // key immediately before deletion.
+        if (isComposerAttachmentUploadReferenced(environmentId, attachmentId)) {
+          continue;
+        }
+        try {
+          await releasePendingAttachmentUploads(environmentId, [attachmentId]);
+        } catch (error) {
+          // The server expires stale pending uploads. Local discard must still
+          // complete when the environment is disconnected or deletion fails.
+          console.warn("[composer-attachments] could not remove pending upload", {
+            environmentId,
+            attachmentId,
+            error,
+          });
+        }
+      }
+    }
+  }
+}
+
+export function scheduleUnusedComposerAttachmentCleanup(
+  attachments: ReadonlyArray<DraftComposerAttachment>,
+): void {
+  if (!attachments.some((attachment) => attachment.type === "file")) {
+    return;
+  }
+  void releaseUnusedComposerAttachmentFiles(attachments).catch((error) => {
+    console.warn("[composer-attachments] could not remove unused files", error);
+  });
 }

@@ -101,8 +101,8 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
     ? incomingShare.attachments.length === 0
       ? "Choose a project for what you shared"
       : incomingShare.attachments.length === 1
-        ? "Choose a project for the image you shared"
-        : `Choose a project for the ${incomingShare.attachments.length} images you shared`
+        ? "Choose a project for the attachment you shared"
+        : `Choose a project for the ${incomingShare.attachments.length} attachments you shared`
     : null;
   const screenTitle = incomingShare ? "Start a task" : "Choose project";
   const repositoryGroups = useMemo(

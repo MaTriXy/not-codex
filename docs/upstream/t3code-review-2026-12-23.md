@@ -1268,9 +1268,28 @@ copied-index refresh implementation. The new mobile provider settings span
 Bring over the shared editing and save logic with the mobile screens.
 Restart already uses the configured instances and checks their availability.
 
+## Mobile attachments through `f9137a0c89`
+
+The compact and expanded thread composers and the new task screen use
+the same attachment picker. Keep the existing image paste path and the
+aggregate size limit for incoming screenshots. Apply the destination
+environment's file limit when a share enters a project. Only release a
+saved file once no draft, pending message or shared item references it.
+
+Persist file references before dispatch. Recheck pending uploads on retry,
+including after an environment reconnect. An edit during upload invalidates
+the old attempt. Files can travel alongside inline images on existing V2
+queue and restart commands. The server test deletes the pending upload
+before replay and verifies that one run retains both attachments in order.
+
+Use theme colors for native menu icons. Keep the Not Codex Android menu
+and explicit queue and restart controls. The separate iOS voice input
+port still needs its native module and recording controls. The integration
+checkpoint stays in place while earlier deferred work remains open.
+
 ## Continuing the review
 
-Resume the [bounded audit](./t3code-sync.md#local-audit) at `e3dcc1615c`. The
+Resume the [bounded audit](./t3code-sync.md#local-audit) at `30175a8af0`. The
 orchestration replacement in `de34391427` touches 1,907 files and changes provider
 ownership. Test migration and reconnects using isolated copies of older databases.
 Review hosted services, analytics and product identity separately.

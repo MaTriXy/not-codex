@@ -1,3 +1,4 @@
+import { validateDraftFileAttachments } from "../lib/attachmentUpload";
 import { codexSteerTarget } from "@notcodex/shared/waitingRuns";
 import { Alert } from "react-native";
 import {
@@ -27,9 +28,11 @@ import { makeQueuedMessageMetadata } from "../lib/commandMetadata";
 import {
   convertPastedImagesToAttachments,
   pasteComposerClipboard,
-  pickComposerImages,
+  composerFileUploadLimit,
+  pickComposerAttachments,
+  type ComposerAttachmentSource,
 } from "../lib/composerImages";
-import type { DraftComposerImageAttachment } from "../lib/composerImages";
+import type { DraftComposerAttachment } from "../lib/composerImages";
 import { scopedThreadKey } from "../lib/scopedEntities";
 import { buildThreadFeed } from "../lib/threadActivity";
 import { appAtomRegistry } from "../state/atom-registry";
@@ -56,7 +59,7 @@ export function appendReviewCommentToDraft(input: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly text: string;
-  readonly attachments?: ReadonlyArray<DraftComposerImageAttachment>;
+  readonly attachments?: ReadonlyArray<DraftComposerAttachment>;
 }): void {
   const threadKey = scopedThreadKey(input.environmentId, input.threadId);
   const existing = appAtomRegistry.get(composerDraftsAtom)[threadKey]?.text ?? "";
@@ -183,6 +186,11 @@ export function useThreadComposerState() {
       const thread = selectedThreadDetail ?? selectedThreadShell;
       const text = draft.text.trim();
       const attachments = draft.attachments;
+      const blocked = config && validateDraftFileAttachments({ attachments, serverConfig: config });
+      if (blocked) {
+        setPendingConnectionError(blocked);
+        return null;
+      }
       if (text.length === 0 && attachments.length === 0) {
         return null;
       }
@@ -216,7 +224,7 @@ export function useThreadComposerState() {
           : undefined;
       const messageDispatchSource = mobileMessageDispatchSource(
         supportsMessageDispatch,
-        attachments.length,
+        attachments.filter((a) => a.type === "image").length,
         !!steerTurnId || (queueAfterActive && capabilities?.queuedImages === true),
       );
       if (
@@ -267,6 +275,7 @@ export function useThreadComposerState() {
       selectedThreadDetail,
       selectedThreadShell,
       supportsMessageDispatch,
+      config,
       capabilities?.threadModelSelection,
       capabilities?.restartWithProvider,
       capabilities?.queuedImages,
@@ -289,22 +298,21 @@ export function useThreadComposerState() {
     [selectedThreadShell],
   );
 
-  const onPickDraftImages = useCallback(async () => {
-    if (!selectedThreadShell) {
-      return;
-    }
-
-    const threadKey = scopedThreadKey(selectedThreadShell.environmentId, selectedThreadShell.id);
-    const result = await pickComposerImages({
-      existingCount: composerDrafts[threadKey]?.attachments.length ?? 0,
-    });
-    if (result.images.length > 0) {
-      appendComposerDraftAttachments(threadKey, result.images);
-    }
-    if (result.error) {
-      setPendingConnectionError(result.error);
-    }
-  }, [composerDrafts, selectedThreadShell]);
+  const onPickDraftAttachments = useCallback(
+    async (source: ComposerAttachmentSource) => {
+      if (!selectedThreadShell) return;
+      const threadKey = scopedThreadKey(selectedThreadShell.environmentId, selectedThreadShell.id);
+      const result = await pickComposerAttachments(
+        source,
+        composerDrafts[threadKey]?.attachments.length ?? 0,
+        composerFileUploadLimit(capabilities),
+      );
+      const overflow = appendComposerDraftAttachments(threadKey, result.attachments);
+      if (result.error || overflow)
+        setPendingConnectionError(result.error ?? "The attachment limit has been reached.");
+    },
+    [composerDrafts, selectedThreadShell, capabilities],
+  );
 
   const onPasteIntoDraft = useCallback(async () => {
     if (!selectedThreadShell) {
@@ -446,7 +454,7 @@ export function useThreadComposerState() {
     runtimeMode,
     interactionMode,
     onChangeDraftMessage,
-    onPickDraftImages,
+    onPickDraftAttachments,
     onPasteIntoDraft,
     onNativePasteImages,
     onRemoveDraftImage,

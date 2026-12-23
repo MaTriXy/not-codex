@@ -1,3 +1,9 @@
+import { prepareTurnAttachments, validateDraftFileAttachments } from "../../lib/attachmentUpload";
+import {
+  getComposerDraftSnapshot,
+  replaceComposerDraftAttachments,
+  flushComposerDrafts,
+} from "../../state/use-composer-drafts";
 import { useCallback } from "react";
 
 import { scopeThreadRef } from "@notcodex/client-runtime/environment";
@@ -14,7 +20,7 @@ import { AsyncResult } from "effect/unstable/reactivity";
 
 import { useServerConfigs } from "../../state/entities";
 import { threadEnvironment } from "../../state/threads";
-import type { DraftComposerImageAttachment } from "../../lib/composerImages";
+import type { DraftComposerAttachment } from "../../lib/composerImages";
 import { makeTurnCommandMetadata, type TurnCommandMetadata } from "../../lib/commandMetadata";
 import { buildProjectThreadStartTurnInput } from "../../lib/projectThreadStartTurn";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -36,7 +42,8 @@ export function useCreateProjectThread() {
       readonly runtimeMode: RuntimeMode;
       readonly interactionMode: ProviderInteractionMode;
       readonly initialMessageText: string;
-      readonly initialAttachments: ReadonlyArray<DraftComposerImageAttachment>;
+      readonly draftKey: string;
+      readonly initialAttachments: ReadonlyArray<DraftComposerAttachment>;
       /** Reuse identifiers from a queued pending task instead of minting new ones. */
       readonly turnMetadata?: TurnCommandMetadata;
     }) => {
@@ -56,7 +63,37 @@ export function useCreateProjectThread() {
         return AsyncResult.failure(Cause.fail(validationError));
       }
 
-      const capabilities = serverConfigs.get(input.project.environmentId)?.environment.capabilities;
+      const environmentId = input.project.environmentId;
+      const serverConfig = serverConfigs.get(environmentId) ?? null;
+      const capabilities = serverConfig?.environment.capabilities;
+      let prepared;
+      try {
+        const reason = validateDraftFileAttachments({
+          attachments: input.initialAttachments,
+          serverConfig,
+        });
+        if (reason) throw new Error(reason);
+        prepared = await prepareTurnAttachments({
+          environmentId,
+          attachments: input.initialAttachments,
+          persistUploadedReferences: async (attachments) => {
+            if (getComposerDraftSnapshot(input.draftKey).attachments !== input.initialAttachments)
+              return "abandon";
+            replaceComposerDraftAttachments(input.draftKey, attachments);
+            await flushComposerDrafts();
+            return "persisted";
+          },
+        });
+        if (
+          prepared.status === "abandoned" ||
+          getComposerDraftSnapshot(input.draftKey).attachments !== prepared.draftAttachments
+        )
+          throw new Error("Attachments changed. Check the draft before sending.");
+      } catch (error) {
+        const failure = error instanceof Error ? error : new Error("Could not upload attachments.");
+        setPendingConnectionError(failure.message);
+        return AsyncResult.failure(Cause.fail(failure));
+      }
       const result = await startTurn({
         environmentId: input.project.environmentId,
         input: buildProjectThreadStartTurnInput({
@@ -70,7 +107,7 @@ export function useCreateProjectThread() {
           messageId: metadata.messageId,
           createdAt: metadata.createdAt,
           text: initialMessageText,
-          attachments: input.initialAttachments,
+          attachments: prepared.attachments,
           modelSelection: input.modelSelection,
           runtimeMode: input.runtimeMode,
           interactionMode: input.interactionMode,

@@ -63,6 +63,22 @@ function createHarness(overrides: Partial<IncomingShareInboxDependencies> = {}) 
 }
 
 describe("IncomingShareInbox", () => {
+  it("releases uncommitted copies but retains native inputs if admission fails", async () => {
+    const cleanup = vi.fn(async () => {});
+    const cleanupUncommitted = vi.fn(async () => {});
+    const clearPayloads = vi.fn();
+    const { inbox } = createHarness({
+      buildDraft: async ({ id }) => ({ draft: draft(id), cleanup, cleanupUncommitted }),
+      writeDraft: async () => {
+        throw new Error("disk full");
+      },
+      clearPayloads,
+    });
+    await expect(inbox.refresh({ ingestNative: true })).rejects.toThrow("disk full");
+    expect(cleanupUncommitted).toHaveBeenCalledOnce();
+    expect(cleanup).not.toHaveBeenCalled();
+    expect(clearPayloads).not.toHaveBeenCalled();
+  });
   it("coalesces a replay of an already-persisted native handoff", async () => {
     const buildDraft = vi.fn(async ({ id, createdAt }) => ({
       draft: draft(id, createdAt),

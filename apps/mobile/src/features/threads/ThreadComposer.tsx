@@ -1,3 +1,7 @@
+import { SymbolView } from "../../components/AppSymbol";
+import { ComposerAttachmentButton } from "../../components/ComposerAttachmentButton";
+import { composerFileUploadLimit } from "../../lib/composerImages";
+import type { ComposerAttachmentSource } from "../../lib/composerImages";
 import {
   restartProviderOptions,
   restartProviderPrompt,
@@ -46,7 +50,7 @@ import {
 import { WaitingThreadMessages } from "./WaitingThreadMessages";
 import { ControlPill } from "../../components/ControlPill";
 import { ProviderIcon } from "../../components/ProviderIcon";
-import type { DraftComposerImageAttachment } from "../../lib/composerImages";
+import type { DraftComposerAttachment } from "../../lib/composerImages";
 import { buildModelOptions, groupByProvider, threadModelGroups } from "../../lib/modelOptions";
 import { useScaledTextRole } from "../settings/appearance/useScaledTextRole";
 import type { RemoteClientConnectionState } from "../../lib/connection";
@@ -77,7 +81,7 @@ export const COMPOSER_EXPANDED_CHROME = 156;
 
 export interface ThreadComposerProps {
   readonly draftMessage: string;
-  readonly draftAttachments: ReadonlyArray<DraftComposerImageAttachment>;
+  readonly draftAttachments: ReadonlyArray<DraftComposerAttachment>;
   readonly placeholder: string;
   readonly contentMaxWidth?: number;
   readonly bottomInset?: number;
@@ -97,7 +101,7 @@ export interface ThreadComposerProps {
   readonly projectCwd: string | null;
   readonly editorRef?: RefObject<ComposerEditorHandle | null>;
   readonly onChangeDraftMessage: (value: string) => void;
-  readonly onPickDraftImages: () => Promise<void>;
+  readonly onPickDraftAttachments: (source: ComposerAttachmentSource) => Promise<void>;
   readonly onNativePasteImages: (uris: ReadonlyArray<string>) => Promise<void>;
   readonly onRemoveDraftImage: (imageId: string) => void;
   readonly onStopThread: () => void;
@@ -320,6 +324,13 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
     props.selectedThread.session?.status === "running" ||
     props.selectedThread.session?.status === "starting";
 
+  const stopInsteadOfSend = showStopAction && !hasContent;
+  const attachmentButton = (
+    <ComposerAttachmentButton
+      supportsFiles={!!composerFileUploadLimit(props.serverConfig?.environment.capabilities)}
+      onPick={props.onPickDraftAttachments}
+    />
+  );
   const sendLabel =
     props.connectionState !== "connected" || props.queueCount > 0 ? "Queue" : "Send";
   const currentModelSelection = props.selectedThread.modelSelection;
@@ -595,12 +606,13 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
                   overflow: "hidden" as const,
                   flexDirection: "row" as const,
                   alignItems: "center" as const,
-                  paddingLeft: 18,
+                  paddingLeft: 4,
                   paddingRight: 5,
                   paddingVertical: 5,
                 }
           }
         >
+          {!isExpanded ? attachmentButton : null}
           {/* Attachment strip — inside the card, above the text input */}
           {isExpanded ? (
             <Animated.View
@@ -656,6 +668,16 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
           {!isExpanded && props.draftAttachments.length > 0 ? (
             <View className="flex-row gap-1 pl-1">
               {props.draftAttachments.slice(0, 3).map((image) => {
+                if (image.type === "file")
+                  return (
+                    <View
+                      key={image.id}
+                      accessibilityLabel={image.name}
+                      className="size-[30px] items-center justify-center rounded-lg bg-subtle"
+                    >
+                      <SymbolView name="doc.text" size={17} type="monochrome" />
+                    </View>
+                  );
                 const previewUri = image.previewUri ?? image.dataUrl;
                 return (
                   <Pressable key={image.id} onPress={() => onPressImage(previewUri)}>
@@ -678,10 +700,16 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
           ) : null}
           {!isExpanded ? (
             <Animated.View entering={FadeIn.duration(180)} exiting={FadeOut.duration(100)}>
-              {showStopAction ? (
-                <ControlPill icon="stop.fill" variant="danger" onPress={props.onStopThread} />
+              {stopInsteadOfSend ? (
+                <ControlPill
+                  accessibilityLabel="Stop"
+                  icon="stop.fill"
+                  variant="danger"
+                  onPress={props.onStopThread}
+                />
               ) : (
                 <ControlPill
+                  accessibilityLabel={sendLabel}
                   icon="arrow.up"
                   variant="primary"
                   disabled={!canSend}
@@ -697,12 +725,7 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
                 fadeTransparent={toolbarFadeTransparent}
                 contentPaddingRight={8}
               >
-                <ComposerToolbarButton
-                  accessibilityLabel="Add attachment"
-                  icon="plus"
-                  onPress={() => void props.onPickDraftImages()}
-                  showChevron={false}
-                />
+                {attachmentButton}
                 <ComposerInlineControl
                   accessibilityLabel="Model and reasoning settings"
                   emphasized
@@ -754,7 +777,7 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
                     />
                   )
                 ) : null}
-                {showStopAction ? (
+                {showStopAction && hasContent ? (
                   <ComposerToolbarButton
                     accessibilityLabel="Stop"
                     icon="stop.fill"
@@ -765,11 +788,11 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
                 ) : null}
               </ComposerToolbarScroller>
               <ComposerToolbarButton
-                accessibilityLabel={sendLabel}
-                icon="arrow.up"
-                variant="primary"
-                disabled={!canSend}
-                onPress={handleSend}
+                accessibilityLabel={stopInsteadOfSend ? "Stop" : sendLabel}
+                icon={stopInsteadOfSend ? "stop.fill" : "arrow.up"}
+                variant={stopInsteadOfSend ? "danger" : "primary"}
+                disabled={!showStopAction && !canSend}
+                onPress={stopInsteadOfSend ? props.onStopThread : handleSend}
                 showChevron={false}
               />
             </ComposerToolbarRow>

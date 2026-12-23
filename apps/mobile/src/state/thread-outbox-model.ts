@@ -19,8 +19,8 @@ import {
 } from "@notcodex/contracts";
 import * as Schema from "effect/Schema";
 
-import { DraftComposerImageAttachmentSchema } from "../lib/composer-image-schema";
-import type { DraftComposerImageAttachment } from "../lib/composerImages";
+import { DraftComposerAttachmentSchema } from "../lib/composer-image-schema";
+import type { DraftComposerAttachment } from "../lib/composerImages";
 import { scopedThreadKey } from "../lib/scopedEntities";
 
 const THREAD_OUTBOX_SCHEMA_VERSION = 3;
@@ -69,7 +69,7 @@ export const QueuedThreadMessageSchema = Schema.Struct({
   sourceProviderInstanceId: Schema.optionalKey(ProviderInstanceId),
   queueAfterActive: Schema.optionalKey(Schema.Literal(true)),
   text: Schema.String,
-  attachments: Schema.Array(DraftComposerImageAttachmentSchema),
+  attachments: Schema.Array(DraftComposerAttachmentSchema),
   modelSelection: Schema.optional(ModelSelection),
   runtimeMode: Schema.optional(RuntimeMode),
   interactionMode: Schema.optional(ProviderInteractionMode),
@@ -108,16 +108,16 @@ export const QueuedThreadMessageSchema = Schema.Struct({
       );
     if (message.schemaVersion < WAITING_MESSAGE_SCHEMA_VERSION)
       return !message.queueAfterActive || "Waiting messages require a newer outbox version.";
-    const hasImages = message.attachments.length > 0;
+    const hasAttachments = message.attachments.length > 0;
     return (
       (message.queueAfterActive &&
         message.messageDispatchSource === "mobile" &&
         !message.creation &&
-        (hasImages
+        (hasAttachments
           ? message.schemaVersion === WAITING_IMAGE_SCHEMA_VERSION
           : message.schemaVersion === WAITING_MESSAGE_SCHEMA_VERSION &&
             message.text.trim().length > 0)) ||
-      "Waiting messages require text or images for an existing thread and a compatible outbox version."
+      "Waiting messages require text or attachments for an existing thread and a compatible outbox version."
     );
   }),
 );
@@ -147,7 +147,7 @@ export interface QueuedThreadMessage {
   readonly restartActive?: true;
   readonly sourceProviderInstanceId?: ProviderInstanceId;
   readonly text: string;
-  readonly attachments: ReadonlyArray<DraftComposerImageAttachment>;
+  readonly attachments: ReadonlyArray<DraftComposerAttachment>;
   readonly modelSelection?: ModelSelectionType;
   readonly runtimeMode?: RuntimeModeType;
   readonly interactionMode?: ProviderInteractionModeType;
