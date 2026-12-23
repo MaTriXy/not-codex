@@ -1,3 +1,4 @@
+import { isNoContentRuntimeWarning } from "@notcodex/client-runtime/state/thread-activity";
 import { ApprovalRequestId, isToolLifecycleItemType } from "@notcodex/contracts";
 import type {
   OrchestrationLatestTurn,
@@ -319,6 +320,7 @@ function deriveWorkLogEntries(
     if (activity.kind === "tool.progress") continue;
     if (activity.kind === "context-window.updated") continue;
     if (activity.summary === "Checkpoint captured") continue;
+    if (isNoContentRuntimeWarning(activity)) continue;
     if (isPlanBoundaryToolActivity(activity)) continue;
     if (isAgentInternalActivity(activity)) continue;
     entries.push(toDerivedWorkLogEntry(activity));

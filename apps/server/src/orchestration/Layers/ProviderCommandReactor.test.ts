@@ -2964,15 +2964,18 @@ describe("ProviderCommandReactor", () => {
     });
   });
 
-  it("surfaces stale provider approval request failures without faking approval resolution", async () => {
+  it.each([
+    ["session/request_permission", "Unknown pending permission request"],
+    ["item/requestApproval/decision", "Unknown pending Codex approval request"],
+  ])("normalizes stale %s callbacks without faking approval resolution", async (method, detail) => {
     const harness = await createHarness();
     const now = "2026-01-01T00:00:00.000Z";
     harness.respondToRequest.mockImplementation(() =>
       Effect.fail(
         new ProviderAdapterRequestError({
           provider: ProviderDriverKind.make("codex"),
-          method: "session/request_permission",
-          detail: "Unknown pending permission request: approval-request-1",
+          method,
+          detail: `${detail}: approval-request-1`,
         }),
       ),
     );

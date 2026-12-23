@@ -12,7 +12,7 @@
     "sha": "e0806d726e7d0143f59094036b5ced62ea2ec069"
   },
   "lastAudited": {
-    "sha": "b0a0281269156295e2202d31198829bd3b500bdf"
+    "sha": "49f6241ddeee2a5d20ec181b5b94ec0a9ac72f7b"
   },
   "lastIntegrated": {
     "sha": "1a6599437b6ad77330923819613cc28be3b33945"
@@ -4533,6 +4533,236 @@
       "sha": "b0a0281269156295e2202d31198829bd3b500bdf",
       "disposition": "already-present",
       "notes": "Not Codex already lets Clerk select its stable UI bundle because apps/web/src/main.tsx has no internal Clerk UI version override."
+    },
+    {
+      "sha": "3b86ef941c218a000a2ea9920480f469b726f437",
+      "disposition": "port",
+      "notes": "Track active-list re-entry in migration 048, projections, reducers and the desktop/web sidebar. Preserve mobile’s configurable sort order."
+    },
+    {
+      "sha": "a3a8cbd60539b4af4de8f96c892dbd07a2b6c041",
+      "disposition": "reject",
+      "notes": "The release workflow has no scheduled nightlies or upstream relay preflight. Retain the local publication pipeline."
+    },
+    {
+      "sha": "33b650a5b3b27382b35d2182dec6b22438c3da56",
+      "disposition": "reject",
+      "notes": "Keep macOS preview builds as authenticated artifacts. Public release uploads require a separate distribution decision."
+    },
+    {
+      "sha": "f925d639421844f02b3166d29281905dbba6d529",
+      "disposition": "port",
+      "notes": "Accept multi-agent events in the pinned Codex schema and generator."
+    },
+    {
+      "sha": "d3c24a14b92ccd8d832466dc7f0f51d979a8a21d",
+      "disposition": "reject",
+      "notes": "The version bump belongs to T3 Code releases."
+    },
+    {
+      "sha": "ead4ce52a1624d9c55461f61524580978fc8b719",
+      "disposition": "port",
+      "notes": "Adapt Grok skills, reasoning, plan handling, session permissions, turn deadlines and usage to our three runtime modes and existing ACP adapter."
+    },
+    {
+      "sha": "230c5d4a5cc31656de3d46719e7f4d2a13369991",
+      "disposition": "port",
+      "notes": "Recognize stale Codex approval callbacks alongside generic permission errors."
+    },
+    {
+      "sha": "64ca3b650e21decaf73874cf628fcd0647351701",
+      "disposition": "port",
+      "notes": "Keep the worktree removal test that also verifies stale registration cleanup."
+    },
+    {
+      "sha": "a6797b3b97dca6b6941574ff062d069c45c89b9a",
+      "disposition": "port",
+      "notes": "Replay all remaining events during projection bootstrap, including backlogs larger than 1,000 events."
+    },
+    {
+      "sha": "73f8cfc023d70adbc8bf45afeab12cc8761d722b",
+      "disposition": "reject",
+      "notes": "Retain local asset, branding, preview and component regression tests."
+    },
+    {
+      "sha": "f6f2be32d8bc072e87753e41ad77c7c67e8b0b95",
+      "disposition": "reject",
+      "notes": "Keep the existing coverage of error handling, catalog lookup and sidebar layout."
+    },
+    {
+      "sha": "348367dcc6e1ac8b11baf94a31c47f33d46313cd",
+      "disposition": "reject",
+      "notes": "The adaptive launcher assets belong to the upstream product."
+    },
+    {
+      "sha": "e2d4d12a81516b55abbecdc64794971f781cacd8",
+      "disposition": "defer",
+      "notes": "ProviderSettingsPanel is absent here. Adapt the new editor together with its follow-up changes and local provider controls."
+    },
+    {
+      "sha": "94401d01b956828eaa989ff4a80046c20d7b6088",
+      "disposition": "port",
+      "notes": "Decode newer Codex plan identifiers and display the corresponding account labels."
+    },
+    {
+      "sha": "b0ae3f3a8527bdcccb6a5cbda93548ad66fbcfea",
+      "disposition": "already-present",
+      "notes": "The staged formatter already allows an empty set of matched files."
+    },
+    {
+      "sha": "b982847ab201795711884d1dfadfddb3864adb23",
+      "disposition": "defer",
+      "notes": "The native screen patch has diverged. Verify item reuse against our iOS header implementation before changing the dependency patch."
+    },
+    {
+      "sha": "f1e6f0c9bbe527a76eaae9e3b498a5977ce3c7d6",
+      "disposition": "port",
+      "notes": "Share the empty warning filter, mute routine failures and preserve accessible failure labels and distinct severe errors."
+    },
+    {
+      "sha": "850e4582e4c828b1533a400bf56a532721239198",
+      "disposition": "defer",
+      "notes": "The local mobile Git overlay uses a standard view. The new tint and shadow depend on the upstream liquid glass overlay."
+    },
+    {
+      "sha": "2fbe313096b54a3422e101ed1bcc3589f6cf371c",
+      "disposition": "port",
+      "notes": "Allow long desktop automation tab identifiers without relaxing the public contract."
+    },
+    {
+      "sha": "c8aba2587d56edbf3b7872987719a12b42031f48",
+      "disposition": "reject",
+      "notes": "Retain the local diff cache regression test."
+    },
+    {
+      "sha": "5766dfbf55eee88dae89f42290bb86ba6f689600",
+      "disposition": "reject",
+      "notes": "The local release workflow has no nightly schedule."
+    },
+    {
+      "sha": "f276e632c5a7952655e2455aef3b86c08164b988",
+      "disposition": "defer",
+      "notes": "Review with e2d4d12a81 when adapting the upstream provider editor."
+    },
+    {
+      "sha": "7068e86f76e908c77ff04d1a684840257eab3a8a",
+      "disposition": "port",
+      "notes": "Offer a browser link for failed GitHub PR loads using the owning environment and repository identity."
+    },
+    {
+      "sha": "49f6241ddeee2a5d20ec181b5b94ec0a9ac72f7b",
+      "disposition": "port",
+      "notes": "Resolve Codex child model and effort asynchronously, preserving newer settings and reroute notifications."
+    },
+    {
+      "sha": "702a6ade3c69bf1c9ce06ad0451dbd8e0ecc7be9",
+      "disposition": "port",
+      "notes": "Accumulate fragmented Codex input without repeatedly copying the whole line."
+    },
+    {
+      "sha": "75ab5ab3fb6ad35117da754644c404a31b2fed84",
+      "disposition": "port",
+      "notes": "Decode rate-limit errors in Codex thread responses."
+    },
+    {
+      "sha": "95139254ba98fb8ad12a001ebcbc9d4b833ead19",
+      "disposition": "port",
+      "notes": "Preserve misalignment policy errors on resume, fork and completion."
+    },
+    {
+      "sha": "3fd21df62da3191f1abf12a0cd74df6de9ed30a2",
+      "disposition": "port",
+      "notes": "Pass local image paths to the Codex child process to bound request size."
+    },
+    {
+      "sha": "e859e318a0ed88f0493958c9226e4501c9aaa7e3",
+      "disposition": "port",
+      "notes": "Bound incoming Codex frames before joining and parsing."
+    },
+    {
+      "sha": "7769d709ce1983df0224c5f0e666b81ec61cac9f",
+      "disposition": "port",
+      "notes": "Fail pending requests if stdout ends without an exit status."
+    },
+    {
+      "sha": "13c7de296c3e761b824dda3a6819421bf77ca06b",
+      "disposition": "port",
+      "notes": "Release resolved Codex request handlers so stale approvals cannot consume all handler slots."
+    },
+    {
+      "sha": "060c332c4e40ba6922281334fec3233def766b97",
+      "disposition": "port",
+      "notes": "Warn once per distinct notification decode failure without logging the wire payload."
+    },
+    {
+      "sha": "2ce31853d6545fc71dc3f262e05f78b935243cc8",
+      "disposition": "port",
+      "notes": "Capture a bounded stderr excerpt when the app-server exits."
+    },
+    {
+      "sha": "34cfd24849419dc07df51e828809e5659f15b6e1",
+      "disposition": "port",
+      "notes": "Fail pending requests on transport write failures."
+    },
+    {
+      "sha": "7e796802aa849a89b4dcc70d19e12cf5d7ec38f8",
+      "disposition": "port",
+      "notes": "Preserve the launcher error preceding a generic exit summary."
+    },
+    {
+      "sha": "252b2c77b373b45b00246570f6a48cffd6c6bd34",
+      "disposition": "port",
+      "notes": "Retire the transport and release pending requests after worker or handler defects."
+    },
+    {
+      "sha": "240fc6975b7b997dbd46b79d427899d58e976bc9",
+      "disposition": "port",
+      "notes": "Prefer the process exit cause over a failed startup write."
+    },
+    {
+      "sha": "c92d75e4867add69ded93ca37616a731d907669c",
+      "disposition": "port",
+      "notes": "Keep the cause of a Rust failure ahead of the trailing backtrace hint."
+    },
+    {
+      "sha": "5f420dd90860fd5d4a108b46c9649675716dfb4a",
+      "disposition": "port",
+      "notes": "Avoid splitting surrogate pairs at stderr excerpt boundaries."
+    },
+    {
+      "sha": "358cc548f7dc64e803dfadb384b822d2197b18c7",
+      "disposition": "port",
+      "notes": "Reject invalid usage timestamps without dropping the rest of the summary."
+    },
+    {
+      "sha": "194c4ca3c919968bce040713aa8943060205919b",
+      "disposition": "port",
+      "notes": "Tolerate isolated stray stdout lines and retire streams after sustained invalid output."
+    },
+    {
+      "sha": "a33e0cbd85507242676d38512e65f5d4eb147866",
+      "disposition": "port",
+      "notes": "Reuse usage date labels across a UTC day."
+    },
+    {
+      "sha": "5ee117a72b93307b39cd3bc5c941f85c2cc243ff",
+      "disposition": "port",
+      "notes": "Cache non-UTC day labels and verify offsets around daylight savings transitions."
+    },
+    {
+      "sha": "97df1110fc7a8cf8cb2f0bb095a9480f87a6b6e3",
+      "disposition": "port",
+      "notes": "Parse Codex JSON frames directly on the shared reader."
+    },
+    {
+      "sha": "8d34f6c7cf732ad36e06792fc9570b120ca6334d",
+      "disposition": "port",
+      "notes": "Keep termination signals and stderr diagnostics on interrupted child processes."
+    },
+    {
+      "sha": "b09092a3f2966f1bbaebf3410b7b99a2f7a40cf1",
+      "disposition": "port",
+      "notes": "Build ISO usage day keys from locale-independent components on the client and server."
     }
   ]
 }

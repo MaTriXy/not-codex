@@ -177,6 +177,10 @@ it.layer(NodeServices.layer)("audit-t3code-upstream", (it) => {
       const rootDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-audit-" });
       const upstreamDir = path.join(rootDir, ".repos", "t3code-upstream");
       const statePath = path.join(rootDir, "docs", "upstream", "t3code-sync.json");
+      const largeWindow = Array.from({ length: 257 }, (_, index) =>
+        (index + 1).toString(16).padStart(40, "0"),
+      );
+      const largeBoundary = largeWindow[256]!;
       const unclassifiedCommitSha = "1111111111111111111111111111111111111111";
       yield* fs.makeDirectory(path.dirname(statePath), { recursive: true });
       const state = {
@@ -236,6 +240,31 @@ it.layer(NodeServices.layer)("audit-t3code-upstream", (it) => {
               }),
             );
           }
+          if (joined === `rev-list --reverse baseline..${largeBoundary}`) {
+            return Effect.succeed(mockHandle({ stdout: largeWindow.join("\n") }));
+          }
+          if (joined.startsWith("log ") && !child.args.includes(unclassifiedCommitSha)) {
+            const batch = child.args.slice(child.args.indexOf("-z") + 1);
+            return Effect.succeed(
+              mockHandle({
+                stdout: batch
+                  .flatMap((sha) => ["NC-COMMIT", sha, "update", "", "M", "file"])
+                  .join("\0"),
+              }),
+            );
+          }
+          if (
+            joined.startsWith("rev-list --reverse baseline..") &&
+            joined !== "rev-list --reverse baseline..baseline"
+          ) {
+            return Effect.succeed(
+              mockHandle({
+                stdout: joined.endsWith("upstream-head")
+                  ? `${unclassifiedCommitSha}\ncommit-two\n`
+                  : `${unclassifiedCommitSha}\n`,
+              }),
+            );
+          }
           if (joined.startsWith("log ")) {
             return Effect.succeed(
               mockHandle({
@@ -257,13 +286,17 @@ it.layer(NodeServices.layer)("audit-t3code-upstream", (it) => {
                   "packages/shared/copied-logo.png",
                   "M",
                   "assets/restored.png",
-                  "NC-COMMIT",
-                  "commit-two",
-                  "chore: update icon",
-                  "A",
-                  "assets/icon.png",
-                  "M",
-                  "assets/restored.png",
+                  ...(child.args.includes("commit-two")
+                    ? [
+                        "NC-COMMIT",
+                        "commit-two",
+                        "chore: update icon",
+                        "A",
+                        "assets/icon.png",
+                        "M",
+                        "assets/restored.png",
+                      ]
+                    : []),
                   "",
                 ].join("\0"),
               }),
@@ -320,6 +353,49 @@ it.layer(NodeServices.layer)("audit-t3code-upstream", (it) => {
         Effect.provide(spawner),
       );
 
+      const large = yield* auditT3CodeUpstream({
+        rootDir,
+        upstreamDir,
+        statePath,
+        through: largeBoundary,
+      }).pipe(Effect.provide(spawner));
+      assert.deepStrictEqual(
+        large.commits.map(({ sha }) => sha),
+        largeWindow,
+      );
+      assert.equal(
+        commands.filter(({ args }) => args[0] === "log" && !args.includes(unclassifiedCommitSha))
+          .length,
+        3,
+      );
+
+      const through = unclassifiedCommitSha;
+      const bounded = yield* auditT3CodeUpstream({ rootDir, upstreamDir, statePath, through }).pipe(
+        Effect.provide(spawner),
+      );
+      assert.equal(bounded.to, through);
+      const invocations = commands.map(({ args }) => args.join(" "));
+      assert.include(invocations, `merge-base --is-ancestor ${through} upstream-head`);
+      assert.include(invocations, `merge-base --is-ancestor baseline ${through}`);
+      assert.include(invocations, `rev-list --reverse baseline..${through}`);
+      assert.deepStrictEqual(
+        bounded.commits.map(({ sha }) => sha),
+        [through],
+      );
+      assert.ok(
+        invocations.some(
+          (cmd) => cmd.startsWith("log --no-walk=unsorted ") && cmd.endsWith(`-z ${through}`),
+        ),
+      );
+      assert.include(invocations, `merge-tree --write-tree --merge-base=baseline HEAD ${through}`);
+      const invalid = yield* auditT3CodeUpstream({
+        rootDir,
+        upstreamDir,
+        statePath,
+        through: "HEAD~1",
+      }).pipe(Effect.provide(spawner), Effect.flip);
+      assert.equal(invalid._tag, "InvalidAuditBoundaryError");
+      assert.equal(report.to, "upstream-head");
       assert.equal(report.commitCount, 2);
       assert.equal(report.unclassifiedCommitCount, 1);
       assert.equal(report.changedPathCount, 9);
