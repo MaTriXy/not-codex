@@ -1,3 +1,5 @@
+import { type CodexArtifactTemplate } from "@notcodex/client-runtime/codex-artifact-templates";
+import { codexArtifactTemplatePromptToAppend } from "./ChatView.logic";
 import { codexSteerTarget } from "@notcodex/shared/waitingRuns";
 import { isImageAttachment } from "../types";
 import { shouldShowPlanFollowUpPrompt } from "./ChatView.logic";
@@ -3020,6 +3022,25 @@ function ChatViewContent(props: ChatViewProps) {
       focusComposer();
     });
   }, [focusComposer]);
+  const useArtifactTemplate = useCallback(
+    (template: CodexArtifactTemplate) => {
+      const composer = composerRef.current;
+      if (!composer) return;
+
+      const currentDraft = composer.getSendContext().prompt;
+      const prompt = codexArtifactTemplatePromptToAppend(currentDraft, template);
+      if (prompt !== null && !composer.insertTextAtEnd(prompt, { ensureLeadingBoundary: true })) {
+        toastManager.add({
+          type: "error",
+          title: "Unable to add to chat",
+          description: "Try again when the composer is ready.",
+        });
+        return;
+      }
+      scheduleComposerFocus();
+    },
+    [composerRef, scheduleComposerFocus],
+  );
   const addTerminalContextToDraft = useCallback(
     (selection: TerminalContextSelection) => {
       composerRef.current?.addTerminalContext(selection);
@@ -6274,6 +6295,7 @@ function ChatViewContent(props: ChatViewProps) {
                 revertTurnCountByUserMessageId={revertTurnCountByUserMessageId}
                 onRevertUserMessage={onRevertUserMessage}
                 isRevertingCheckpoint={isRevertingCheckpoint}
+                onUseArtifactTemplate={useArtifactTemplate}
                 onImageExpand={onExpandTimelineImage}
                 onFileDownload={downloadFileAttachment}
                 markdownCwd={gitCwd ?? undefined}

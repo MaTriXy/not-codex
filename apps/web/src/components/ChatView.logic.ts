@@ -1,3 +1,8 @@
+import {
+  appendCodexArtifactTemplateUsePrompt,
+  codexArtifactTemplateUsePrompt,
+  type CodexArtifactTemplate,
+} from "@notcodex/client-runtime/codex-artifact-templates";
 import { isImageAttachment } from "../types";
 import {
   type EnvironmentId,
@@ -509,4 +514,13 @@ export function shouldShowPlanFollowUpPrompt(input: {
     input.hasActionableProposedPlan &&
     !input.hasComposerAttachments
   );
+}
+
+export function codexArtifactTemplatePromptToAppend(
+  currentDraft: string,
+  template: CodexArtifactTemplate,
+): string | null {
+  return appendCodexArtifactTemplateUsePrompt(currentDraft, template) === currentDraft
+    ? null
+    : codexArtifactTemplateUsePrompt(template);
 }

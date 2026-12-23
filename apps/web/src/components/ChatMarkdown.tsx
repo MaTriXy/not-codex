@@ -1,6 +1,25 @@
+import {
+  codexArtifactTemplatePresentationLabel,
+  type CodexArtifactTemplate,
+  type CodexArtifactTemplateKind,
+} from "@notcodex/client-runtime/codex-artifact-templates";
+import {
+  artifactTemplateFromHastProperties,
+  CODEX_ARTIFACT_TEMPLATE_HAST_PROPERTIES,
+  remarkCodexDirectives,
+  renderCodexFileCitationsAsMarkdown,
+} from "@notcodex/client-runtime/codex-markdown-directives";
 import { useAtomValue } from "@effect/atom-react";
 import { DiffsHighlighter, getSharedHighlighter, SupportedLanguages } from "@pierre/diffs";
 import {
+  FileSpreadsheetIcon,
+  FileTextIcon,
+  ImageIcon,
+  MailIcon,
+  MessageSquareIcon,
+  PresentationIcon,
+  SparklesIcon,
+  type LucideIcon,
   CheckIcon,
   ChevronRightIcon,
   CopyIcon,
@@ -160,6 +179,10 @@ export function resolveMarkdownUrl(href: string, githubPageUrl?: string): string
 const MarkdownLinkContext = React.createContext(false);
 
 interface ChatMarkdownProps {
+  codexDirectives?: boolean;
+  /** Append a prompt that invokes a newly created artifact-template skill. */
+  onUseArtifactTemplate?: ((template: CodexArtifactTemplate) => void) | undefined;
+
   onImageExpand?: (preview: ExpandedImagePreview) => void;
   githubPageUrl?: string | undefined;
   text: string;
@@ -208,6 +231,64 @@ export function shouldUseMarkdownFileBrowserPrimaryAction(input: {
   );
 }
 
+const ARTIFACT_TEMPLATE_ICON_BY_KIND = {
+  document: FileTextIcon,
+  presentation: PresentationIcon,
+  spreadsheet: FileSpreadsheetIcon,
+  site: GlobeIcon,
+  "google-docs": FileTextIcon,
+  "google-slides": PresentationIcon,
+  "google-sheets": FileSpreadsheetIcon,
+  image: ImageIcon,
+  email: MailIcon,
+  slack: MessageSquareIcon,
+} satisfies Record<CodexArtifactTemplateKind, LucideIcon>;
+
+function CodexArtifactTemplateCard(props: {
+  readonly template: CodexArtifactTemplate;
+  readonly onUse?: ((template: CodexArtifactTemplate) => void) | undefined;
+}) {
+  const Icon = ARTIFACT_TEMPLATE_ICON_BY_KIND[props.template.artifactKind];
+  const presentationLabel = codexArtifactTemplatePresentationLabel(props.template.artifactKind);
+
+  return (
+    <div
+      role="group"
+      aria-label={`${props.template.displayName} template`}
+      className="chat-markdown-artifact-template my-[0.65rem] flex w-full min-w-0 items-center gap-3 rounded-xl border border-border/70 bg-card/60 px-3 py-2.5 text-foreground shadow-xs"
+      data-artifact-kind={props.template.artifactKind}
+      data-markdown-copy={`${props.template.displayName} (${presentationLabel})\n\n`}
+      data-skill-name={props.template.skillName}
+    >
+      <div className="flex min-w-0 flex-1 items-center gap-3">
+        <span className="relative flex size-9 shrink-0 items-center justify-center rounded-lg border border-border/70 bg-background text-muted-foreground shadow-xs">
+          <Icon aria-hidden className="size-5" />
+          <span className="absolute -right-1 -bottom-1 flex size-4 items-center justify-center rounded-full border border-background bg-fuchsia-500 text-white shadow-xs">
+            <SparklesIcon aria-hidden className="size-2.5" />
+          </span>
+        </span>
+        <span className="min-w-0">
+          <span className="block truncate text-sm font-medium text-foreground">
+            {props.template.displayName}
+          </span>
+          <span className="block text-xs text-muted-foreground">{presentationLabel}</span>
+        </span>
+      </div>
+      {props.onUse ? (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          className="shrink-0"
+          onClick={() => props.onUse?.(props.template)}
+        >
+          Use template
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
 const EMPTY_MARKDOWN_SKILLS: ReadonlyArray<Pick<ServerProviderSkill, "name" | "displayName">> = [];
 
 const CODE_FENCE_LANGUAGE_REGEX = /(?:^|\s)language-([^\s]+)/;
@@ -247,6 +328,9 @@ const CHAT_MARKDOWN_SANITIZE_SCHEMA = {
   ...defaultSchema,
   attributes: {
     ...defaultSchema.attributes,
+    a: [...(defaultSchema.attributes?.a ?? []), "dataCodexFileCitation"],
+    div: [...(defaultSchema.attributes?.div ?? []), ...CODEX_ARTIFACT_TEMPLATE_HAST_PROPERTIES],
+
     "*": (defaultSchema.attributes?.["*"] ?? []).filter((attribute) => attribute !== "title"),
     code: [...(defaultSchema.attributes?.code ?? []), "dataCodeMeta"],
   },
@@ -259,6 +343,7 @@ const CHAT_MARKDOWN_SANITIZE_SCHEMA = {
 const CHAT_MARKDOWN_REMARK_PLUGINS = [
   remarkGfm,
   remarkNormalizeListItemIndentation,
+  remarkCodexDirectives,
   remarkPreserveCodeMeta,
   remarkNormalizeWindowsLinks,
 ] satisfies NonNullable<ReactMarkdownOptions["remarkPlugins"]>;
@@ -266,10 +351,18 @@ const CHAT_MARKDOWN_REMARK_PLUGINS = [
 const CHAT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS = [
   remarkGfm,
   remarkNormalizeListItemIndentation,
+  remarkCodexDirectives,
   remarkBreaks,
   remarkPreserveCodeMeta,
   remarkNormalizeWindowsLinks,
 ] satisfies NonNullable<ReactMarkdownOptions["remarkPlugins"]>;
+
+const PLAIN_CHAT_REMARK_PLUGINS = CHAT_MARKDOWN_REMARK_PLUGINS.filter(
+  (plugin) => plugin !== remarkCodexDirectives,
+);
+const PLAIN_CHAT_REMARK_PLUGINS_WITH_BREAKS = CHAT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS.filter(
+  (plugin) => plugin !== remarkCodexDirectives,
+);
 
 const STRICT_MARKDOWN_REMARK_PLUGINS = [remarkGfm, remarkPreserveCodeMeta] satisfies NonNullable<
   ReactMarkdownOptions["remarkPlugins"]
@@ -1556,6 +1649,8 @@ function ChatMarkdown({
   className,
   lineBreaks = false,
   normalizeListItemIndentation = true,
+  codexDirectives = !githubPageUrl,
+  onUseArtifactTemplate,
   onImageExpand,
   allowRemoteImages = true,
 }: ChatMarkdownProps) {
@@ -1619,7 +1714,9 @@ function ChatMarkdown({
       string,
       NonNullable<ReturnType<typeof resolveMarkdownFileLinkMeta>>
     >();
-    for (const href of extractMarkdownLinkHrefs(text)) {
+    for (const href of extractMarkdownLinkHrefs(
+      codexDirectives ? renderCodexFileCitationsAsMarkdown(text) : text,
+    )) {
       if (githubPageUrl && href.startsWith("../")) continue;
       const normalizedHref = normalizeMarkdownLinkHrefKey(href);
       if (metaByHref.has(normalizedHref)) continue;
@@ -1629,7 +1726,7 @@ function ChatMarkdown({
       }
     }
     return metaByHref;
-  }, [cwd, text, githubPageUrl]);
+  }, [cwd, text, githubPageUrl, codexDirectives]);
   const fileLinkParentSuffixByPath = useMemo(() => {
     const filePaths = [...markdownFileLinkMetaByHref.values()].map((meta) => meta.filePath);
     return buildFileLinkParentSuffixByPath(filePaths);
@@ -1749,6 +1846,16 @@ function ChatMarkdown({
   const markdownComponents = useMemo<Components>(
     () => ({
       // eslint-disable-next-line react/no-unstable-nested-components -- react-markdown consumes renderer callbacks.
+      div({ node, children, ...props }) {
+        const artifactTemplate = artifactTemplateFromHastProperties(node?.properties);
+        if (codexDirectives && artifactTemplate) {
+          return (
+            <CodexArtifactTemplateCard template={artifactTemplate} onUse={onUseArtifactTemplate} />
+          );
+        }
+        return <div {...props}>{children}</div>;
+      },
+      // eslint-disable-next-line react/no-unstable-nested-components -- react-markdown consumes renderer callbacks.
       p({ node: _node, children, ...props }) {
         return <p {...props}>{renderSkillInlineMarkdownChildren(children, skills)}</p>;
       },
@@ -1829,7 +1936,14 @@ function ChatMarkdown({
       // eslint-disable-next-line react/no-unstable-nested-components -- react-markdown consumes renderer callbacks.
       a({ node, href, children, ...props }) {
         const normalizedHref = href ? normalizeMarkdownLinkHrefKey(href) : "";
-        const fileLinkMeta = normalizedHref ? markdownFileLinkMetaByHref.get(normalizedHref) : null;
+        // A recovered list item can contain a citation that was still an
+        // indented code block when we indexed the original Markdown.
+        const fileLinkMeta = normalizedHref
+          ? (markdownFileLinkMetaByHref.get(normalizedHref) ??
+            (codexDirectives && node?.properties.dataCodexFileCitation === "true"
+              ? resolveMarkdownFileLinkMeta(normalizedHref, cwd)
+              : null))
+          : null;
         if (!fileLinkMeta) {
           const faviconHost = resolveExternalWebLinkHost(href);
           const isSameDocumentLink = href?.startsWith("#") ?? false;
@@ -2017,11 +2131,14 @@ function ChatMarkdown({
     [
       allowRemoteImages,
       onImageExpand,
+      onUseArtifactTemplate,
       canUseShellActions,
       diffThemeName,
       fileLinkParentSuffixByPath,
       isStreaming,
       markdownFileLinkMetaByHref,
+      cwd,
+      codexDirectives,
       onTaskListChange,
       openInPreferredEditor,
       openChangeRequestLink,
@@ -2049,13 +2166,17 @@ function ChatMarkdown({
     >
       <ReactMarkdown
         remarkPlugins={
-          normalizeListItemIndentation
+          !normalizeListItemIndentation
             ? lineBreaks
-              ? CHAT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS
-              : CHAT_MARKDOWN_REMARK_PLUGINS
-            : lineBreaks
               ? STRICT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS
               : STRICT_MARKDOWN_REMARK_PLUGINS
+            : !codexDirectives
+              ? lineBreaks
+                ? PLAIN_CHAT_REMARK_PLUGINS_WITH_BREAKS
+                : PLAIN_CHAT_REMARK_PLUGINS
+              : lineBreaks
+                ? CHAT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS
+                : CHAT_MARKDOWN_REMARK_PLUGINS
         }
         rehypePlugins={rehypePlugins}
         components={markdownComponents}
