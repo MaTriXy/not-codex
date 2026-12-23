@@ -9,20 +9,20 @@ import {
   type ProviderInteractionMode,
   type RuntimeMode,
 } from "@notcodex/contracts";
-import { buildTemporaryWorktreeBranchName } from "@notcodex/shared/git";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/unstable/reactivity";
 
+import { useServerConfigs } from "../../state/entities";
 import { threadEnvironment } from "../../state/threads";
 import type { DraftComposerImageAttachment } from "../../lib/composerImages";
 import { makeTurnCommandMetadata, type TurnCommandMetadata } from "../../lib/commandMetadata";
 import { buildProjectThreadStartTurnInput } from "../../lib/projectThreadStartTurn";
-import { randomHex } from "../../lib/uuid";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { setPendingConnectionError } from "../../state/use-remote-environment-registry";
 import { validateProjectThreadCreation } from "./projectThreadCreationValidation";
 
 export function useCreateProjectThread() {
+  const serverConfigs = useServerConfigs();
   const startTurn = useAtomCommand(threadEnvironment.startTurn, { reportFailure: false });
 
   return useCallback(
@@ -60,6 +60,8 @@ export function useCreateProjectThread() {
         environmentId: input.project.environmentId,
         input: buildProjectThreadStartTurnInput({
           projectId: input.project.id,
+          deferredWorktreeLaunch: serverConfigs.get(input.project.environmentId)?.environment
+            .capabilities.deferredWorktreeLaunch,
           projectCwd: input.project.workspaceRoot,
           threadId: metadata.threadId,
           commandId: metadata.commandId,
@@ -74,7 +76,6 @@ export function useCreateProjectThread() {
           branch: input.branch,
           worktreePath: input.worktreePath,
           startFromOrigin: input.startFromOrigin ?? false,
-          worktreeBranchName: buildTemporaryWorktreeBranchName(randomHex),
         }),
       });
       if (AsyncResult.isFailure(result)) {
@@ -90,6 +91,6 @@ export function useCreateProjectThread() {
         scopeThreadRef(input.project.environmentId, threadId),
       );
     },
-    [startTurn],
+    [startTurn, serverConfigs],
   );
 }

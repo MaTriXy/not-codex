@@ -5171,6 +5171,9 @@ function ChatViewContent(props: ChatViewProps) {
             environmentId,
             input: {
               messageDispatchSource,
+              deferredWorktreeLaunch: appAtomRegistry
+                .get(environmentServerConfigsAtom)
+                .get(environmentId)?.environment.capabilities.deferredWorktreeLaunch,
               threadId: threadIdForSend,
               message: {
                 messageId: messageIdForSend,

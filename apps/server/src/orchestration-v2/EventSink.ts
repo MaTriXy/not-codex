@@ -6,6 +6,7 @@ import type {
   OrchestrationEvent,
   OrchestrationReadModel,
   ProjectId,
+  RunId,
   ThreadId,
 } from "@notcodex/contracts";
 import * as Effect from "effect/Effect";
@@ -78,6 +79,21 @@ export const makeEventSink = Effect.gen(function* () {
     );
   });
 
+  const turnRequest = Effect.fn("EventSink.turnRequest")(function* (
+    sequence: number,
+    threadId: ThreadId,
+    runId: RunId,
+  ) {
+    const source = yield* Stream.runHead(eventStore.readFromSequence(sequence - 1, 1));
+    if (
+      Option.isSome(source) &&
+      source.value.type === "thread.turn-start-requested" &&
+      source.value.sequence === sequence &&
+      source.value.payload.threadId === threadId &&
+      runIdForTurn(source.value) === runId
+    )
+      return source.value.payload;
+  });
   const writeWithEffects = Effect.fn("EventSink.writeWithEffects")(function* (
     command: OrchestrationCommand,
     aggregate: {
@@ -94,6 +110,21 @@ export const makeEventSink = Effect.gen(function* () {
           const attachmentCleanups: Effect.Effect<void>[] = [];
           let nextCommandReadModel = commandReadModel;
 
+          // Immediate delivery cannot pre-empt a checkout which has not
+          // finished preparing. Explicitly queued follow-ups wait as usual.
+          if (
+            (command.type === "thread.turn.start" ||
+              (command.type === "message.dispatch" &&
+                command.dispatchMode.type === "start_immediately")) &&
+            (yield* sql`SELECT 1 FROM orchestration_v2_projection_runs WHERE thread_id=${command.threadId} AND status='preparing' LIMIT 1`)
+              .length
+          ) {
+            return yield* new OrchestrationCommandInvariantError({
+              commandType: command.type,
+              detail:
+                "Workspace preparation is still in progress. Queue the message or wait for setup.",
+            });
+          }
           for (const nextEvent of eventBases) {
             let event = nextEvent;
             if (
@@ -297,6 +328,39 @@ export const makeEventSink = Effect.gen(function* () {
             ) {
               event = { ...nextEvent, payload: { ...nextEvent.payload, holdQueue: true } };
             }
+            // A cancelled or failed first turn can leave an uncreated checkout.
+            // Carry its strategy to the next runnable message, never its text.
+            if (
+              event.type === "thread.turn-start-requested" &&
+              "messageId" in event.payload &&
+              "threadId" in event.payload &&
+              !("deferredLaunch" in event.payload) &&
+              !("queueAfterActive" in event.payload) &&
+              command.type !== "prepared-run.retry"
+            ) {
+              const threadId = event.payload.threadId;
+              const path = nextCommandReadModel.threads.find(
+                (t) => t.id === threadId,
+              )?.worktreePath;
+              if (path) {
+                const previous = yield* outbox.preparations.unfinishedLaunch(threadId, path);
+                if (previous) {
+                  const request = yield* turnRequest(previous.sequence, threadId, previous.runId);
+                  if (!request?.deferredLaunch)
+                    return yield* new OrchestrationCommandInvariantError({
+                      commandType: command.type,
+                      detail: "The original workspace launch is unavailable.",
+                    });
+                  event = {
+                    ...event,
+                    payload: {
+                      ...event.payload,
+                      deferredLaunch: { ...request.deferredLaunch, continueFrom: previous.phase },
+                    },
+                  };
+                }
+              }
+            }
             const savedEvent = yield* eventStore.append(event);
             nextCommandReadModel = yield* projectEvent(nextCommandReadModel, savedEvent);
             const cleanup = yield* projectionPipeline.projectEventDeferred(savedEvent);
@@ -384,15 +448,7 @@ export const makeEventSink = Effect.gen(function* () {
         .originalSequence(command)
         .pipe(Effect.mapError(toPersistenceSqlError("EventSink.preparationRequest")));
       if (sequence === undefined) return;
-      const source = yield* Stream.runHead(eventStore.readFromSequence(sequence - 1, 1));
-      if (
-        Option.isSome(source) &&
-        source.value.type === "thread.turn-start-requested" &&
-        source.value.sequence === sequence &&
-        source.value.payload.threadId === command.threadId &&
-        runIdForTurn(source.value) === command.runId
-      )
-        return source.value.payload;
+      return yield* turnRequest(sequence, command.threadId, command.runId);
     }),
     waitingMessage: (command: OrchestrationV2QueuedRunEdit) =>
       waitingMessage(command).pipe(

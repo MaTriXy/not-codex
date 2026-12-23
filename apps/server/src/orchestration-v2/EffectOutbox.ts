@@ -1,6 +1,7 @@
 import { makeContextHandoffs } from "./ContextHandoff.ts";
 import { makePreparedRuns } from "./PreparedRun.ts";
 import { makeRunProjection } from "./RunProjection.ts";
+import { WorktreeLaunchStrategy } from "@notcodex/contracts";
 import type {
   ContextHandoffId,
   MessageId,
@@ -17,6 +18,8 @@ import * as SqlClient from "effect/unstable/sql/SqlClient";
 
 import { makeQueuedRunOrder, runIdForTurn, type TurnStart } from "./QueuedRunOrder.ts";
 export type { TurnStart } from "./QueuedRunOrder.ts";
+
+const encodeStrategy = Schema.encodeSync(Schema.fromJsonString(WorktreeLaunchStrategy));
 
 export class ContextHandoffChanged extends Schema.TaggedErrorClass<ContextHandoffChanged>()(
   "ContextHandoffChanged",
@@ -89,6 +92,17 @@ export const makeEffectOutbox = Effect.gen(function* () {
     }
     return true;
   });
+  const advancePreparation = (
+    event: TurnStart,
+    from: "worktree" | "setup" | "uncertain",
+    to: "setup" | "released",
+  ) =>
+    sql.withTransaction(
+      Effect.gen(function* () {
+        if (!(yield* validateWorkspace(event))) return false;
+        return yield* preparations.transition(event, from, to);
+      }),
+    );
   const prepareWorktree = (event: TurnStart, branch: string, path: string, root: string) =>
     sql.withTransaction(
       Effect.gen(function* () {
@@ -131,20 +145,31 @@ export const makeEffectOutbox = Effect.gen(function* () {
     yield* preparations.invalidate(event);
     switch (event.type) {
       case "thread.turn-start-requested":
+        if (event.payload.preparationRetry) return;
         if (event.payload.releasedRunId !== undefined) {
           // Keep the admitted workspace, creation time and original command ID.
           yield* sql`UPDATE orchestration_v2_effect_outbox SET effect_type='provider-turn.start',
             event_sequence=${event.sequence},updated_at=${event.occurredAt},
             payload_json=json_set(payload_json,'$.eventSequence',${event.sequence})
             WHERE effect_id=${event.payload.releasedRunId} AND status='pending' AND effect_type='provider-turn.wait'`;
-          return;
-        }
-        yield* sql`
+        } else {
+          yield* sql`
           INSERT INTO orchestration_v2_effect_outbox
             (effect_id,event_sequence,command_id,thread_id,effect_type,payload_json,status,available_at,created_at,updated_at)
           VALUES (${runIdForTurn(event)},${event.sequence},${event.commandId ?? runIdForTurn(event)},${event.payload.threadId},
           ${event.payload.queueAfterActive ? "provider-turn.wait" : "provider-turn.start"},json_object('eventSequence',${event.sequence},'workspace',${currentWorkspace(event)}),'pending',${event.occurredAt},${event.occurredAt},${event.occurredAt})
         `;
+        }
+        const launch = event.payload.deferredLaunch;
+        if (launch) {
+          yield* sql`UPDATE orchestration_v2_effect_outbox SET payload_json=json_set(payload_json,
+            '$.branch',${launch.workspaceStrategy.branch},'$.projectRoot',${launch.projectRoot},'$.phase',${launch.continueFrom ?? "worktree"})
+            WHERE effect_id=${runIdForTurn(event)} AND event_sequence=${event.sequence} AND status='pending'`;
+          if (event.payload.releasedRunId)
+            yield* sql`UPDATE orchestration_v2_projection_runs SET status='preparing',
+              payload_json=json_set(payload_json,'$.status','preparing','$.workspacePreparation',json(${encodeStrategy(launch.workspaceStrategy)}))
+              WHERE run_id=${event.payload.releasedRunId} AND thread_id=${event.payload.threadId} AND status='queued'`;
+        }
         return;
       case "thread.archived":
       case "thread.deleted":
@@ -203,6 +228,7 @@ export const makeEffectOutbox = Effect.gen(function* () {
         SET status='running',attempt_count=attempt_count+1,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
         WHERE effect_id=${runIdForTurn(event)} AND event_sequence=${event.sequence}
           AND thread_id=${event.payload.threadId} AND status='pending' AND effect_type='provider-turn.start'
+          AND (json_type(payload_json,'$.phase') IS NULL OR json_extract(payload_json,'$.phase')='released')
         RETURNING updated_at`;
         if (!row) return false;
         if (
@@ -255,6 +281,7 @@ export const makeEffectOutbox = Effect.gen(function* () {
   return {
     preparations,
     prepareWorktree,
+    advancePreparation,
     handoffs,
     record,
     nextWaiting,

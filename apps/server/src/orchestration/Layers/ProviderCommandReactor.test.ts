@@ -37,6 +37,8 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import * as WorkspacePaths from "../../workspace/WorkspacePaths.ts";
 import { dispatchWithAttachmentCleanup, normalizeOrReplayDispatch } from "../Normalizer.ts";
+import { ProjectSetupScriptRunner } from "../../project/ProjectSetupScriptRunner.ts";
+import { ThreadDeletionReactor } from "../Services/ThreadDeletionReactor.ts";
 import { deriveServerPaths, ServerConfig } from "../../config.ts";
 import { ProviderAdapterRequestError } from "../../provider/Errors.ts";
 import { OrchestrationEventStoreLive } from "../../persistence/Layers/OrchestrationEventStore.ts";
@@ -286,7 +288,15 @@ describe("ProviderCommandReactor", () => {
     const pruneWorktrees = vi.fn((_: { readonly cwd: string }) => Effect.void);
     const createWorktree = vi.fn(
       (input: { readonly refName: string; readonly path: string | null }) =>
-        Effect.succeed({ worktree: { path: input.path ?? "", refName: input.refName } }),
+        Effect.succeed({
+          worktree: {
+            path: input.path ?? "",
+            refName:
+              "newRefName" in input && typeof input.newRefName === "string"
+                ? input.newRefName
+                : input.refName,
+          },
+        }),
     );
     const refreshStatus = vi.fn((_: string) =>
       Effect.succeed({
@@ -414,7 +424,29 @@ describe("ProviderCommandReactor", () => {
         } satisfies OrchestrationEngineService["Service"];
       }),
     ).pipe(Layer.provide(orchestrationLayer));
+    const setupScript = vi.fn<ProjectSetupScriptRunner["Service"]["runForThread"]>(() =>
+      Effect.succeed({ status: "no-script" }),
+    );
+    const remoteExists = vi.fn(() => Effect.succeed(true));
+    const fetchRemote = vi.fn(() => Effect.void);
+    const listRefs = vi.fn<GitWorkflowService.GitWorkflowService["Service"]["listRefs"]>(() =>
+      Effect.succeed({
+        isRepo: true,
+        hasPrimaryRemote: true,
+        refs: [],
+        totalCount: 0,
+        nextCursor: null,
+      }),
+    );
+    const deletionFence = vi.fn(() => Effect.void);
     const layer = ProviderCommandReactorLive.pipe(
+      Layer.provide(Layer.succeed(ProjectSetupScriptRunner, { runForThread: setupScript })),
+      Layer.provide(
+        Layer.succeed(ThreadDeletionReactor, {
+          start: () => Effect.void,
+          drainThrough: deletionFence,
+        }),
+      ),
       Layer.provide(
         Layer.succeed(CheckpointReactor, {
           start: () => Effect.void,
@@ -429,6 +461,11 @@ describe("ProviderCommandReactor", () => {
       Layer.provideMerge(makeProviderRegistryLayer(providerSnapshots as never)),
       Layer.provideMerge(
         Layer.mock(GitWorkflowService.GitWorkflowService)({
+          remoteExists,
+          fetchRemote,
+          listRefs,
+          resolveRemoteTrackingCommit: () =>
+            Effect.succeed({ commitSha: "remote-base", remoteRefName: "origin/main" }),
           renameBranch,
           pruneWorktrees,
           createWorktree,
@@ -560,16 +597,19 @@ describe("ProviderCommandReactor", () => {
             .getThreadDetailSnapshot(ThreadId.make("thread-1"))
             .pipe(Effect.map((result) => (result._tag === "Some" ? result.value.thread : null))),
         ),
-      history: (afterOrdinal = 0) =>
-        runEffect(
-          snapshotQuery.getRunHistory({ threadId: ThreadId.make("thread-1"), afterOrdinal }),
-        ),
+      history: (afterOrdinal = 0, threadId = ThreadId.make("thread-1")) =>
+        runEffect(snapshotQuery.getRunHistory({ threadId, afterOrdinal })),
       startSession,
       sendTurn,
       interruptTurn,
       respondToRequest,
       respondToUserInput,
       stopSession,
+      setupScript,
+      remoteExists,
+      fetchRemote,
+      listRefs,
+      deletionFence,
       renameBranch,
       pruneWorktrees,
       createWorktree,
@@ -3102,6 +3142,324 @@ describe("ProviderCommandReactor", () => {
       );
     },
   );
+
+  const deferredLaunch = () =>
+    ({
+      ...queueAfterActive("deferred"),
+      threadId: ThreadId.make("launch-thread"),
+      text: "Build a durable workspace",
+      dispatchMode: {
+        type: "defer_start",
+        createThread: {
+          projectId: asProjectId("project-1"),
+          title: "Worktree launch",
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5-codex" },
+          runtimeMode: "approval-required",
+          interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+          createdAt: "2026-01-01T00:00:00.000Z",
+        },
+        workspaceStrategy: {
+          type: "worktree",
+          branch: "notcodex/1122aabb",
+          baseRef: "main",
+          startFromOrigin: true,
+        },
+        runSetupScript: true,
+      },
+    }) as const;
+
+  it("commits a deferred launch before Git and recovers the same run across a restart", async () => {
+    const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-launch-"));
+    const options = { baseDir, fileBacked: true };
+    const cmd = deferredLaunch();
+    const first = await createHarness({ ...options, serverActivation: Effect.never });
+    const accepted = await first.runEffect(first.engine.dispatch(cmd));
+    const thread = (await first.readModel()).threads.find((t) => t.id === cmd.threadId);
+    expect(thread?.messages).toMatchObject([{ id: cmd.messageId, text: cmd.text }]);
+    expect(thread?.branch).toBe(cmd.dispatchMode.workspaceStrategy.branch);
+    expect(
+      thread?.worktreePath?.startsWith(NodePath.join(baseDir, "worktrees") + NodePath.sep),
+    ).toBe(true);
+    const [run] = (await first.history(0, cmd.threadId)).runs;
+    expect(run).toMatchObject({
+      status: "preparing",
+      workspacePreparation: cmd.dispatchMode.workspaceStrategy,
+    });
+    expect(first.createWorktree).not.toHaveBeenCalled();
+    expect(first.startSession).not.toHaveBeenCalled();
+    await closeHarness();
+    const second = await createHarness(options);
+    expect(await second.runEffect(second.engine.dispatch(cmd))).toMatchObject({
+      sequence: accepted.sequence,
+      replayed: true,
+    });
+    await expect(
+      second.runEffect(
+        second.engine.dispatch({
+          ...cmd,
+          dispatchMode: {
+            ...cmd.dispatchMode,
+            workspaceStrategy: {
+              ...cmd.dispatchMode.workspaceStrategy,
+              branch: "notcodex/00112233",
+            },
+          },
+        }),
+      ),
+    ).rejects.toThrow();
+    await waitFor(() => second.sendTurn.mock.calls.length === 1, 2500);
+    expect(second.createWorktree).toHaveBeenCalledWith({
+      cwd: "/tmp/provider-project",
+      refName: "remote-base",
+      newRefName: thread?.branch,
+      baseRefName: "main",
+      path: thread?.worktreePath,
+    });
+    expect(second.setupScript).toHaveBeenCalledTimes(1);
+    expect(second.setupScript.mock.invocationCallOrder[0]).toBeLessThan(
+      second.startSession.mock.invocationCallOrder[0]!,
+    );
+    expect(second.sendTurn.mock.calls).toMatchObject([[{ input: cmd.text }]]);
+    expect((await second.history(0, cmd.threadId)).attempts).toMatchObject([{ runId: run?.id }]);
+  });
+
+  it("keeps a failed deferred launch and retries the original new branch before queued follow-ups", async () => {
+    const h = await createHarness();
+    const cmd = deferredLaunch();
+    h.createWorktree.mockImplementationOnce(() => Effect.die(new Error("worktree blocked")));
+    await h.runEffect(h.engine.dispatch(cmd));
+    await waitFor(
+      async () => (await h.history(0, cmd.threadId)).runs[0]?.status === "failed",
+      2000,
+    );
+    const thread = (await h.readModel()).threads.find((t) => t.id === cmd.threadId);
+    expect(thread?.messages[0]?.text).toBe(cmd.text);
+    expect(thread?.session?.lastError).toBe("worktree blocked");
+    if (!thread?.failedPreparationRunId) throw Error("missing retry");
+    expect(h.startSession).not.toHaveBeenCalled();
+    expect(h.setupScript).not.toHaveBeenCalled();
+    await h.runEffect(
+      h.engine.dispatch({
+        type: "prepared-run.retry",
+        threadId: cmd.threadId,
+        commandId: CommandId.make("retry-launch"),
+        runId: thread.failedPreparationRunId,
+      }),
+    );
+    await waitFor(() => h.sendTurn.mock.calls.length === 1, 2000);
+    expect(h.createWorktree).toHaveBeenCalledTimes(2);
+    expect(h.createWorktree.mock.calls[1]).toEqual(h.createWorktree.mock.calls[0]);
+    expect(h.setupScript).toHaveBeenCalledTimes(1);
+    expect((await h.history(0, cmd.threadId)).runs).toMatchObject([
+      { id: thread.failedPreparationRunId },
+    ]);
+  });
+
+  it("prevents a second immediate send or cancellation from bypassing a deferred launch", async () => {
+    const h = await createHarness();
+    const cmd = deferredLaunch();
+    const gate = Deferred.makeUnsafe<void>();
+    h.createWorktree.mockImplementationOnce((input) =>
+      Deferred.await(gate).pipe(
+        Effect.as({
+          worktree: { path: input.path!, refName: cmd.dispatchMode.workspaceStrategy.branch },
+        }),
+      ),
+    );
+    await h.runEffect(h.engine.dispatch(cmd));
+    await waitFor(() => h.createWorktree.mock.calls.length === 1);
+    const run = (await h.history(0, cmd.threadId)).runs[0]!;
+    await expect(h.runEffect(h.engine.dispatch(turnFor(cmd.threadId)))).rejects.toThrow(/prepar/);
+    await h.runEffect(h.engine.dispatch({ ...queueAfterActive("behind"), threadId: cmd.threadId }));
+    await h.runEffect(
+      h.engine.dispatch({
+        type: "run.interrupt",
+        commandId: CommandId.make("cancel-launch"),
+        threadId: cmd.threadId,
+        runId: run.id,
+        holdQueue: true,
+      }),
+    );
+    await h.runEffect(Deferred.succeed(gate, undefined));
+    await h.drain();
+    expect((await h.history(0, cmd.threadId)).runs).toMatchObject([
+      { status: "cancelled" },
+      { status: "queued", queueHeld: true },
+    ]);
+    expect(h.setupScript).not.toHaveBeenCalled();
+    expect(h.startSession).not.toHaveBeenCalled();
+    expect(h.sendTurn).not.toHaveBeenCalled();
+  });
+
+  it("retains the deferred launch strategy when resuming a queue after cancellation", async () => {
+    const h = await createHarness();
+    const cmd = deferredLaunch();
+    const gate = Deferred.makeUnsafe<void>();
+    h.createWorktree.mockImplementationOnce(() =>
+      Deferred.await(gate).pipe(Effect.andThen(Effect.die(new Error("interrupted")))),
+    );
+    await h.runEffect(h.engine.dispatch(cmd));
+    await waitFor(() => h.createWorktree.mock.calls.length === 1);
+    const [run] = (await h.history(0, cmd.threadId)).runs;
+    const next = { ...queueAfterActive("next"), threadId: cmd.threadId };
+    await h.runEffect(h.engine.dispatch(next));
+    await h.runEffect(
+      h.engine.dispatch({
+        type: "run.interrupt",
+        threadId: cmd.threadId,
+        commandId: CommandId.make("cancel"),
+        runId: run!.id,
+        holdQueue: true,
+      }),
+    );
+    await h.runEffect(Deferred.succeed(gate, undefined));
+    await h.drain();
+    await h.runEffect(
+      h.engine.dispatch({
+        type: "queue.resume",
+        threadId: cmd.threadId,
+        commandId: CommandId.make("resume"),
+      }),
+    );
+    await h.drain();
+    expect(h.createWorktree.mock.calls[1]).toEqual(h.createWorktree.mock.calls[0]);
+    expect(h.setupScript).toHaveBeenCalledTimes(1);
+    expect(h.sendTurn.mock.calls).toMatchObject([[{ input: next.text }]]);
+  });
+
+  it("rejects an unrelated directory at the deferred launch destination on restart", async () => {
+    const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-launch-mismatch-"));
+    const options = { baseDir, fileBacked: true };
+    const cmd = deferredLaunch();
+    const h = await createHarness({ ...options, serverActivation: Effect.never });
+    await h.runEffect(h.engine.dispatch(cmd));
+    const path = (await h.readModel()).threads.find((t) => t.id === cmd.threadId)?.worktreePath;
+    if (!path) throw Error("Missing worktree destination");
+    await closeHarness();
+    NodeFS.mkdirSync(path, { recursive: true });
+    const next = await createHarness(options);
+    await waitFor(
+      async () => (await next.history(0, cmd.threadId)).runs[0]?.status === "failed",
+      2500,
+    );
+    const thread = (await next.readModel()).threads.find((t) => t.id === cmd.threadId);
+    expect(thread?.session?.lastError).toContain("no longer matches");
+    expect(next.setupScript).not.toHaveBeenCalled();
+    expect(next.startSession).not.toHaveBeenCalled();
+    expect(next.sendTurn).not.toHaveBeenCalled();
+  });
+
+  it("carries a failed deferred launch into a new immediate message without retrying the old text", async () => {
+    const h = await createHarness();
+    const cmd = deferredLaunch();
+    h.createWorktree.mockImplementationOnce(() => Effect.die(new Error("blocked")));
+    await h.runEffect(h.engine.dispatch(cmd));
+    await waitFor(
+      async () => (await h.history(0, cmd.threadId)).runs[0]?.status === "failed",
+      2000,
+    );
+    const next = {
+      ...queueAfterActive("replacement"),
+      threadId: cmd.threadId,
+      dispatchMode: { type: "start_immediately" },
+    } as const;
+    await h.runEffect(h.engine.dispatch(next));
+    await waitFor(() => h.sendTurn.mock.calls.length === 1, 2000);
+    expect(await h.runEffect(h.engine.dispatch(next))).toMatchObject({ replayed: true });
+    expect(h.createWorktree.mock.calls[1]).toEqual(h.createWorktree.mock.calls[0]);
+    expect(h.setupScript).toHaveBeenCalledTimes(1);
+    expect(h.sendTurn.mock.calls).toMatchObject([[{ input: next.text }]]);
+  });
+
+  it("does not repeat a setup command after a deferred launch is interrupted during script startup", async () => {
+    const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-launch-script-"));
+    const options = { baseDir, fileBacked: true };
+    const cmd = deferredLaunch();
+    const h = await createHarness(options);
+    h.setupScript.mockImplementationOnce(() => Effect.never);
+    await h.runEffect(h.engine.dispatch(cmd));
+    await waitFor(() => h.setupScript.mock.calls.length === 1);
+    const worktreePath = h.setupScript.mock.calls[0]![0].worktreePath;
+    NodeFS.mkdirSync(worktreePath, { recursive: true });
+    await closeHarness();
+    const gate = Deferred.makeUnsafe<void>();
+    const next = await createHarness({ ...options, serverActivation: Deferred.await(gate) });
+    next.listRefs.mockImplementation(() =>
+      Effect.succeed({
+        refs: [
+          {
+            name: cmd.dispatchMode.workspaceStrategy.branch,
+            current: false,
+            isDefault: false,
+            worktreePath,
+          },
+        ],
+        isRepo: true,
+        hasPrimaryRemote: true,
+        totalCount: 1,
+        nextCursor: null,
+      }),
+    );
+    await next.runEffect(Deferred.succeed(gate, undefined));
+    await waitFor(
+      async () => (await next.history(0, cmd.threadId)).runs[0]?.status === "failed",
+      2500,
+    );
+    const thread = (await next.readModel()).threads.find((t) => t.id === cmd.threadId);
+    expect(thread?.session?.lastError).toContain("without starting it again");
+    expect(next.sendTurn).not.toHaveBeenCalled();
+    await next.runEffect(
+      next.engine.dispatch({
+        type: "prepared-run.retry",
+        commandId: CommandId.make("ack-setup"),
+        threadId: cmd.threadId,
+        runId: thread!.failedPreparationRunId!,
+      }),
+    );
+    await waitFor(() => next.sendTurn.mock.calls.length === 1, 2000);
+    expect(next.createWorktree).not.toHaveBeenCalled();
+    expect(next.setupScript).not.toHaveBeenCalled();
+  });
+
+  it("uses the local base for a deferred launch without origin, preserves setup activities and fences reused thread IDs", async () => {
+    const h = await createHarness();
+    const cmd = deferredLaunch();
+    h.remoteExists.mockImplementation(() => Effect.succeed(false));
+    h.setupScript.mockImplementationOnce((input) =>
+      Effect.succeed({
+        status: "started",
+        scriptId: "install",
+        scriptName: "Install",
+        terminalId: "setup-install",
+        cwd: input.worktreePath,
+      }),
+    );
+    const accepted = await h.runEffect(h.engine.dispatch(cmd));
+    await waitFor(() => h.sendTurn.mock.calls.length === 1, 2000);
+    expect(h.deletionFence).toHaveBeenCalledWith(accepted.sequence);
+    expect(h.fetchRemote).not.toHaveBeenCalled();
+    expect(h.createWorktree.mock.calls[0]?.[0].refName).toBe("main");
+    const thread = (await h.readModel()).threads.find((t) => t.id === cmd.threadId);
+    expect(thread?.activities.map((a) => a.kind)).toEqual([
+      "setup-script.requested",
+      "setup-script.started",
+    ]);
+  });
+
+  it("rolls back the whole deferred launch when the source plan is invalid", async () => {
+    const h = await createHarness();
+    const cmd = deferredLaunch();
+    await expect(
+      h.runEffect(
+        h.engine.dispatch({
+          ...cmd,
+          sourcePlanRef: { threadId: ThreadId.make("thread-1"), planId: "missing" },
+        }),
+      ),
+    ).rejects.toThrow(/plan/);
+    expect((await h.readModel()).threads.some((t) => t.id === cmd.threadId)).toBe(false);
+    expect(h.createWorktree).not.toHaveBeenCalled();
+  });
 
   async function blockWorktreePreparation(baseDir?: string) {
     const harness = await createHarness(baseDir ? { baseDir, fileBacked: true } : {});

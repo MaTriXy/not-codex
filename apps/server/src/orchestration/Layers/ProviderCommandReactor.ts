@@ -5,6 +5,7 @@ import {
   type ChatAttachment,
   CommandId,
   EventId,
+  GitCommandError,
   type ModelSelection,
   type OrchestrationEvent,
   ProviderDriverKind,
@@ -30,6 +31,7 @@ import {
   providerReturnIdentity,
   resumeCursorForReturn,
 } from "../../orchestration-v2/ProviderAttemptIdentity.ts";
+import { makeDeferredLaunch } from "../../orchestration-v2/DeferredLaunch.ts";
 import { runIdForTurn } from "../../orchestration-v2/QueuedRunOrder.ts";
 import { makeProviderRuntimeRecovery } from "../../orchestration-v2/ProviderRuntimeRecoveryService.ts";
 import { makeThreadCommandExecutor } from "../../orchestration-v2/ThreadCommandExecutor.ts";
@@ -63,6 +65,7 @@ import { ServerSettingsService } from "../../serverSettings.ts";
 import { VcsStatusBroadcaster } from "../../vcs/VcsStatusBroadcaster.ts";
 import { GitWorkflowService } from "../../git/GitWorkflowService.ts";
 import { forkParked, ServerActivation } from "../../serverActivation.ts";
+const isGitCommandError = Schema.is(GitCommandError);
 const isTurnWorkspaceChanged = Schema.is(TurnWorkspaceChanged);
 const isProviderAdapterRequestError = Schema.is(ProviderAdapterRequestError);
 const isProviderDriverKind = Schema.is(ProviderDriverKind);
@@ -314,6 +317,7 @@ const make = Effect.gen(function* () {
     crypto.randomUUIDv4.pipe(Effect.map((uuid) => CommandId.make(`server:${tag}:${uuid}`)));
   const serverEventId = () => crypto.randomUUIDv4.pipe(Effect.map(EventId.make));
   const outbox = yield* makeEffectOutbox;
+  const prepareLaunch = yield* makeDeferredLaunch(outbox);
   const recovery = yield* makeProviderRuntimeRecovery;
   const advanceQueue = Effect.fn("ProviderCommandReactor.advanceQueue")(function* (
     threadId: ThreadId,
@@ -1251,7 +1255,13 @@ const make = Effect.gen(function* () {
       if (Cause.hasInterruptsOnly(cause)) {
         return Effect.void;
       }
-      const detail = formatFailureDetail(cause);
+      const failure = Cause.squash(cause);
+      const detail =
+        worktreeFailed && failure instanceof Error
+          ? isGitCommandError(failure)
+            ? failure.detail
+            : failure.message
+          : formatFailureDetail(cause);
       return setThreadSessionErrorOnTurnStartFailure({
         ...(worktreeFailed && thread.branch && thread.worktreePath
           ? { preparation: { event, branch: thread.branch, worktreePath: thread.worktreePath } }
@@ -1300,7 +1310,9 @@ const make = Effect.gen(function* () {
         }),
       );
     if (!(yield* prepare(outbox.validateWorkspace(event)))) return;
-    if (!(yield* prepare(ensureThreadWorktree(event, thread), true))) return;
+    if (event.payload.deferredLaunch) {
+      if (!(yield* prepare(prepareLaunch(event, thread), true))) return;
+    } else if (!(yield* prepare(ensureThreadWorktree(event, thread), true))) return;
 
     const run = yield* outbox.runs.get(event);
     let renameAfterClaim: Effect.Effect<void> | undefined;

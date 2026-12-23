@@ -47,6 +47,7 @@ export type UpdateThreadMetadataInput = CommandInput<"thread.meta.update">;
 export type SetThreadRuntimeModeInput = CommandInput<"thread.runtime-mode.set">;
 export type SetThreadInteractionModeInput = CommandInput<"thread.interaction-mode.set">;
 export type StartThreadTurnInput = CommandInput<"thread.turn.start"> & {
+  readonly deferredWorktreeLaunch?: boolean | undefined;
   readonly messageDispatchSource?: "web" | "mobile" | undefined;
 };
 export type QueueThreadMessageInput = Omit<
@@ -288,12 +289,41 @@ export const setThreadInteractionMode: (input: SetThreadInteractionModeInput) =>
 export const startThreadTurn: (input: StartThreadTurnInput) => CommandEffect = Effect.fn(
   "EnvironmentCommands.startThreadTurn",
 )(function* (input) {
-  const { messageDispatchSource, ...legacy } = input;
+  const { messageDispatchSource, deferredWorktreeLaunch, ...legacy } = input;
   const { message, modelSelection, titleSeed, sourceProposedPlan } = legacy;
+  const bootstrap = input.bootstrap;
+  const worktree = bootstrap?.prepareWorktree;
+  const creation = bootstrap?.createThread;
+  const deferred =
+    deferredWorktreeLaunch && creation && !creation.worktreePath && worktree?.branch
+      ? {
+          type: "defer_start" as const,
+          createThread: {
+            projectId: creation.projectId,
+            title: creation.title,
+            modelSelection: creation.modelSelection,
+            runtimeMode: creation.runtimeMode,
+            interactionMode: creation.interactionMode,
+            createdAt: creation.createdAt,
+          },
+          workspaceStrategy: {
+            type: "worktree" as const,
+            baseRef: worktree.baseBranch,
+            branch: worktree.branch,
+            ...(worktree.startFromOrigin !== undefined
+              ? { startFromOrigin: worktree.startFromOrigin }
+              : {}),
+          },
+          runSetupScript: bootstrap?.runSetupScript === true,
+        }
+      : undefined;
   if (
     messageDispatchSource &&
-    !input.bootstrap &&
-    message.attachments.every((attachment): attachment is ChatAttachment => "id" in attachment)
+    (deferred ||
+      (!bootstrap &&
+        message.attachments.every(
+          (attachment): attachment is ChatAttachment => "id" in attachment,
+        )))
   ) {
     return yield* dispatch({
       type: "message.dispatch",
@@ -307,7 +337,7 @@ export const startThreadTurn: (input: StartThreadTurnInput) => CommandEffect = E
       ...(modelSelection !== undefined ? { modelSelection } : {}),
       ...(titleSeed !== undefined ? { titleSeed } : {}),
       ...(sourceProposedPlan !== undefined ? { sourcePlanRef: sourceProposedPlan } : {}),
-      dispatchMode: { type: "start_immediately" },
+      dispatchMode: deferred ?? { type: "start_immediately" },
     });
   }
   const metadata = yield* timestampedCommandMetadata(input);

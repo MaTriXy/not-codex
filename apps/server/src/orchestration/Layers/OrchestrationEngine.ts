@@ -17,6 +17,8 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Metric from "effect/Metric";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import { ServerConfig } from "../../config.ts";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
@@ -87,6 +89,8 @@ const makeOrchestrationEngine = Effect.gen(function* () {
   const projectionPipeline = yield* OrchestrationProjectionPipeline;
   const projectionSnapshotQuery = yield* ProjectionSnapshotQuery;
   const crypto = yield* Crypto.Crypto;
+  const path = yield* Path.Path;
+  const { worktreesDir } = yield* ServerConfig;
   const workspaceIdentity = yield* WorkspaceIdentity.make;
 
   const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
@@ -145,8 +149,26 @@ const makeOrchestrationEngine = Effect.gen(function* () {
             original.value.commandId === command.commandId
               ? original.value.payload
               : undefined;
-          const mode = request?.queueAfterActive ? "queue_after_active" : "start_immediately";
-          if (request?.messageId !== command.messageId || mode !== command.dispatchMode.type) {
+          const mode =
+            request?.deferredLaunch && !request.deferredLaunch.continueFrom
+              ? "defer_start"
+              : request?.queueAfterActive
+                ? "queue_after_active"
+                : "start_immediately";
+          const requested = command.dispatchMode;
+          if (
+            request?.messageId !== command.messageId ||
+            mode !== requested.type ||
+            (requested.type === "defer_start" &&
+              (request?.deferredLaunch?.projectId !== requested.createThread.projectId ||
+                request.deferredLaunch.workspaceStrategy.branch !==
+                  requested.workspaceStrategy.branch ||
+                request.deferredLaunch.workspaceStrategy.baseRef !==
+                  requested.workspaceStrategy.baseRef ||
+                !!request.deferredLaunch.workspaceStrategy.startFromOrigin !==
+                  !!requested.workspaceStrategy.startFromOrigin ||
+                request.deferredLaunch.runSetupScript !== requested.runSetupScript))
+          ) {
             return yield* new OrchestrationCommandIdConflictError({
               commandId: command.commandId,
               receiptCommandType: mode,
@@ -360,6 +382,13 @@ const makeOrchestrationEngine = Effect.gen(function* () {
             ? yield* sink.threadControl(canonicalCommand.threadId)
             : undefined;
         const eventBase = yield* decideOrchestrationCommand({
+          // A new checkout gets a private destination, independent of any
+          // client path or branch name. A replay uses the committed event.
+          launchPath:
+            canonicalCommand.type === "message.dispatch" &&
+            canonicalCommand.dispatchMode.type === "defer_start"
+              ? path.join(worktreesDir, "launch", yield* crypto.randomUUIDv4.pipe(Effect.orDie))
+              : undefined,
           control,
           preparationRequest:
             canonicalCommand.type === "prepared-run.retry"

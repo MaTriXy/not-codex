@@ -111,7 +111,10 @@ export const makeRunProjection = Effect.gen(function* () {
       rootNodeId: null,
       activeAttemptId: null,
       ...(inheritsHold ? { queueHeld: true } : {}),
-      status: "queued",
+      status: event.payload.deferredLaunch ? "preparing" : "queued",
+      ...(event.payload.deferredLaunch
+        ? { workspacePreparation: event.payload.deferredLaunch.workspaceStrategy }
+        : {}),
       requestedAt: createdAt,
       startedAt: null,
       completedAt: null,
@@ -122,7 +125,7 @@ export const makeRunProjection = Effect.gen(function* () {
     const encoded = yield* encodeRun(run).pipe(Effect.mapError(invalidRun));
     yield* sql`INSERT INTO orchestration_v2_projection_runs
       (run_id,thread_id,ordinal,provider,provider_instance_id,status,requested_at,payload_json)
-      VALUES (${run.id},${threadId},${run.ordinal},${run.providerInstanceId},${run.providerInstanceId},'queued',${createdAt},${encoded})`;
+      VALUES (${run.id},${threadId},${run.ordinal},${run.providerInstanceId},${run.providerInstanceId},${run.status},${createdAt},${encoded})`;
     return run;
   });
 

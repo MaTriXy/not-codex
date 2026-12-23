@@ -8,6 +8,8 @@ import {
   type RuntimeMode,
 } from "@notcodex/contracts";
 
+import { buildTemporaryWorktreeBranchName } from "@notcodex/shared/git";
+import { randomHex } from "./uuid";
 import { toUploadChatImageAttachments, type DraftComposerImageAttachment } from "./composerImages";
 
 export function deriveThreadTitleFromPrompt(value: string): string {
@@ -36,8 +38,7 @@ export interface ProjectThreadStartTurnSpec {
   readonly branch: string | null;
   readonly worktreePath: string | null;
   readonly startFromOrigin: boolean;
-  /** Generated temp branch for worktree mode; unused for local mode. */
-  readonly worktreeBranchName: string;
+  readonly deferredWorktreeLaunch?: boolean | undefined;
 }
 
 /**
@@ -49,6 +50,9 @@ export function buildProjectThreadStartTurnInput(spec: ProjectThreadStartTurnSpe
   const title = deriveThreadTitleFromPrompt(spec.text);
   const isWorktree = spec.workspaceMode === "worktree";
   return {
+    ...(isWorktree && spec.deferredWorktreeLaunch
+      ? { messageDispatchSource: "mobile" as const, deferredWorktreeLaunch: true }
+      : {}),
     commandId: CommandId.make(spec.commandId),
     threadId: ThreadId.make(spec.threadId),
     message: {
@@ -77,7 +81,10 @@ export function buildProjectThreadStartTurnInput(spec: ProjectThreadStartTurnSpe
             prepareWorktree: {
               projectCwd: spec.projectCwd,
               baseBranch: spec.branch!,
-              branch: spec.worktreeBranchName,
+              // A reconnect reuses the command UUID, including its random prefix.
+              branch: buildTemporaryWorktreeBranchName(
+                spec.deferredWorktreeLaunch ? () => spec.commandId : randomHex,
+              ),
               ...(spec.startFromOrigin ? { startFromOrigin: true } : {}),
             },
             runSetupScript: true,

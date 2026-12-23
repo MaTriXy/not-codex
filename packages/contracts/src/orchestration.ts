@@ -850,6 +850,23 @@ export type ThreadTurnStartBootstrap = typeof ThreadTurnStartBootstrap.Type;
 // prompt to the wrong session.
 const MessageCreationSource = Schema.Literals(["web", "mobile"]);
 const ClientMessageAttachments = Schema.Array(Schema.Union([UploadChatAttachment, ChatAttachment]));
+// The server selects the checkout directory and derives the project root from
+// the persisted project. No filesystem path crosses the launch boundary.
+export const WorktreeLaunchStrategy = Schema.Struct({
+  type: Schema.Literal("worktree"),
+  baseRef: TrimmedNonEmptyString,
+  branch: TrimmedNonEmptyString,
+  startFromOrigin: Schema.optionalKey(Schema.Boolean),
+});
+export type WorktreeLaunchStrategy = typeof WorktreeLaunchStrategy.Type;
+const DeferredWorktreeLaunch = Schema.Struct({
+  type: Schema.Literal("defer_start"),
+  createThread: ThreadTurnStartBootstrapCreateThread.mapFields(
+    ({ branch: _, worktreePath: __, ...rest }) => rest,
+  ),
+  workspaceStrategy: WorktreeLaunchStrategy,
+  runSetupScript: Schema.Boolean,
+});
 export const OrchestrationV2MessageDispatch = Schema.Struct({
   type: Schema.Literal("message.dispatch"),
   createdBy: Schema.Literal("user"),
@@ -862,9 +879,10 @@ export const OrchestrationV2MessageDispatch = Schema.Struct({
   titleSeed: Schema.optional(TrimmedNonEmptyString),
   modelSelection: Schema.optional(ModelSelection),
   sourcePlanRef: Schema.optional(SourceProposedPlanReference),
-  dispatchMode: Schema.Struct({
-    type: Schema.Literals(["start_immediately", "queue_after_active"]),
-  }),
+  dispatchMode: Schema.Union([
+    Schema.Struct({ type: Schema.Literals(["start_immediately", "queue_after_active"]) }),
+    DeferredWorktreeLaunch,
+  ]),
 }).annotate({ parseOptions: { onExcessProperty: "error" } });
 export type OrchestrationV2MessageDispatch = typeof OrchestrationV2MessageDispatch.Type;
 
@@ -1144,6 +1162,15 @@ export const ClientOrchestrationCommand = Schema.Union([
 export type ClientOrchestrationCommand = typeof ClientOrchestrationCommand.Type;
 
 export const ThreadTurnStartRequestedPayload = Schema.Struct({
+  deferredLaunch: Schema.optionalKey(
+    Schema.Struct({
+      continueFrom: Schema.optionalKey(Schema.Literals(["worktree", "setup", "uncertain"])),
+      projectId: ProjectId,
+      projectRoot: TrimmedNonEmptyString,
+      workspaceStrategy: WorktreeLaunchStrategy,
+      runSetupScript: Schema.Boolean,
+    }),
+  ),
   preparationRetry: Schema.optionalKey(Schema.Literal(true)),
   queueAfterActive: Schema.optionalKey(Schema.Literal(true)),
   releasedRunId: Schema.optionalKey(RunId),
