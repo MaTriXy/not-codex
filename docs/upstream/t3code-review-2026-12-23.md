@@ -826,7 +826,13 @@ can then proceed during the download. The separate update scheduler still
 serializes upgrades through reconnect. On mobile, expanding a work group
 shows the revealed rows immediately and keeps the fade for new events.
 
-Track the remaining six changes with their respective features in the ledger.
+Adapted `70a416e5bf` to the Git driver. New checkpoint indexes carry a creation
+time and a random UUID. Retry transient file locks on release and check each
+repository at most hourly for stale temporary indexes. Both timestamps must
+be over an hour old. Skip active captures, locked files and old naming formats.
+The local driver writes to the shared Git object store.
+
+Track the remaining five changes with their respective features in the ledger.
 In particular, local Git pre-rewind backups can be the only recovery copy of
 the index. Keep these out of automatic scratch cleanup. The contiguous review
 boundary is unchanged. At this snapshot 20,043 commits remain unclassified.
