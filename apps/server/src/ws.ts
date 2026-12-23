@@ -36,7 +36,6 @@ import {
   OrchestrationDispatchCommandError,
   type OrchestrationEvent,
   type OrchestrationShellStreamEvent,
-  type OrchestrationThreadStreamItem,
   OrchestrationGetFullThreadDiffError,
   OrchestrationGetRunHistoryError,
   OrchestrationGetSnapshotError,
@@ -111,6 +110,10 @@ import * as VcsStatusBroadcaster from "./vcs/VcsStatusBroadcaster.ts";
 import * as VcsProvisioningService from "./vcs/VcsProvisioningService.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import * as ReviewService from "./review/ReviewService.ts";
+import {
+  bufferLiveEvents,
+  type LiveStreamBufferError,
+} from "./orchestration-v2/LiveStreamBudget.ts";
 import { makeLaunchWorkspace } from "./orchestration-v2/LaunchWorkspace.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
@@ -841,6 +844,10 @@ const makeWsRpcLayer = (
 
       const SHELL_COALESCE_WINDOW = Duration.millis(50);
       const SHELL_COALESCE_MAX_CHUNK = 512;
+      // Existing clients resume both subscriptions on a typed snapshot error.
+      const resumeAfterOverflow = (cause: LiveStreamBufferError) =>
+        new OrchestrationGetSnapshotError({ message: cause.message, cause });
+
       const coalesceShellStream = <E, R>(
         stream: Stream.Stream<OrchestrationEvent, E, R>,
       ): Stream.Stream<OrchestrationShellStreamEvent, E, R> =>
@@ -1439,14 +1446,10 @@ const makeWsRpcLayer = (
               // replay so events published during either operation are buffered.
               // Coalescing prevents high-frequency activity from serializing a
               // database refetch for every event.
-              const liveBuffer = yield* Queue.unbounded<OrchestrationEvent>();
-              yield* Effect.forkScoped(
-                orchestrationEngine.streamDomainEvents.pipe(
-                  Stream.runForEach((event) => Queue.offer(liveBuffer, event)),
-                ),
-                { startImmediately: true },
+              const live = yield* bufferLiveEvents(orchestrationEngine.subscribeDomainEvents);
+              const bufferedLiveStream = coalesceShellStream(live).pipe(
+                Stream.mapError(resumeAfterOverflow),
               );
-              const bufferedLiveStream = coalesceShellStream(Stream.fromQueue(liveBuffer));
 
               const loadSnapshot = projectionSnapshotQuery.getShellSnapshot().pipe(
                 Effect.tapError((cause) =>
@@ -1530,21 +1533,20 @@ const makeWsRpcLayer = (
                 event.aggregateId === input.threadId &&
                 isThreadDetailEvent(event);
 
-              const liveStream = orchestrationEngine.streamDomainEvents.pipe(
-                Stream.filter(isThisThreadDetailEvent),
+              // Filter before charging this thread's budget. Unrelated threads
+              // must never push an idle subscription off its cursor.
+              const live = yield* bufferLiveEvents(
+                orchestrationEngine.subscribeDomainEvents.pipe(
+                  Effect.map(Stream.filter(isThisThreadDetailEvent)),
+                ),
+              );
+              const bufferedLiveStream = live.pipe(
                 Stream.map((event) => ({
                   kind: "event" as const,
                   event: projectActivityEvent(event),
                 })),
+                Stream.mapError(resumeAfterOverflow),
               );
-
-              // Attach live delivery before reading either replay or snapshot state.
-              // Otherwise an event published while the snapshot is loading is lost.
-              const liveBuffer = yield* Queue.unbounded<OrchestrationThreadStreamItem>();
-              yield* Effect.forkScoped(
-                liveStream.pipe(Stream.runForEach((item) => Queue.offer(liveBuffer, item))),
-              );
-              const bufferedLiveStream = Stream.fromQueue(liveBuffer);
 
               // When the client already loaded the snapshot over HTTP it passes
               // that snapshot's sequence, and we resume the live subscription by

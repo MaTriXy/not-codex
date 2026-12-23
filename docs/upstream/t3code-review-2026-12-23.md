@@ -1393,6 +1393,20 @@ approvals, task state and the live turn on retries. Apply the prompt
 clarification from `0633beaea7` with our product name. The separate
 background wait MCP tool remains unported.
 
+## Bounded live streams
+
+Adapt the V2 live buffer through `1b6a4dd77c` to the existing WebSocket
+shell and thread subscriptions. Subscribe before reading the snapshot or
+replay cursor. Limit each live buffer to 1,000 events and 8 MiB of estimated
+serialized event data. Filter thread events before charging the buffer.
+Keep database replay and snapshots independent of the live queue.
+
+Overflow releases the source and reports a typed snapshot error even if
+closing the source interrupts a waiting pull. The shared client retries on
+the same session from its last applied sequence. Preserve the local shell
+coalescer, thread activity projection, snapshot fallback and older clients.
+The remaining V2 wire format and producer changes still need review.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `ef84bc9873`. The

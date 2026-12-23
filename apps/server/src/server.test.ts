@@ -116,6 +116,7 @@ import * as GitManager from "./git/GitManager.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
+import { LIVE_STREAM_MAX_ITEMS } from "./orchestration-v2/LiveStreamBudget.ts";
 import * as OrchestrationEngine from "./orchestration/Services/OrchestrationEngine.ts";
 import { OrchestrationListenerCallbackError } from "./orchestration/Errors.ts";
 import * as ProjectionSnapshotQuery from "./orchestration/Services/ProjectionSnapshotQuery.ts";
@@ -800,7 +801,7 @@ const buildAppUnderTest = (options?: {
             readEvents: () => Stream.empty,
             replayCommand: () => Effect.succeed(undefined),
             dispatch: () => Effect.succeed({ sequence: 0 }),
-            streamDomainEvents: Stream.empty,
+            subscribeDomainEvents: Effect.succeed(Stream.empty),
             ...options?.layers?.orchestrationEngine,
           }),
         ),
@@ -5953,7 +5954,9 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
       yield* buildAppUnderTest({
         layers: {
           orchestrationEngine: {
-            streamDomainEvents: Stream.fromPubSub(liveEvents),
+            subscribeDomainEvents: PubSub.subscribe(liveEvents).pipe(
+              Effect.map(Stream.fromSubscription),
+            ),
           },
           projectionSnapshotQuery: {
             getShellSnapshot: () =>
@@ -6520,32 +6523,94 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
     }).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
 
+  const bufferedMessageEvent = {
+    sequence: 2,
+    eventId: EventId.make("event-message"),
+    aggregateKind: "thread",
+    aggregateId: defaultThreadId,
+    occurredAt: "2026-01-01T00:00:01.000Z",
+    commandId: null,
+    causationEventId: null,
+    correlationId: null,
+    metadata: {},
+    type: "thread.message-sent",
+    payload: {
+      threadId: defaultThreadId,
+      messageId: MessageId.make("message-1"),
+      role: "user",
+      text: "First message",
+      turnId: null,
+      streaming: false,
+      createdAt: "2026-01-01T00:00:01.000Z",
+      updatedAt: "2026-01-01T00:00:01.000Z",
+    },
+  } satisfies Extract<OrchestrationEvent, { type: "thread.message-sent" }>;
+
+  for (const view of ["shell", "thread"] as const) {
+    it.effect("resumes the " + view + " stream after overflow during replay", () =>
+      Effect.gen(function* () {
+        const detached = yield* Deferred.make<void>();
+        let subscriptions = 0;
+        const event = bufferedMessageEvent;
+        yield* buildAppUnderTest({
+          layers: {
+            orchestrationEngine: {
+              subscribeDomainEvents: Effect.gen(function* () {
+                if (++subscriptions !== 1) return Stream.never;
+                yield* Effect.addFinalizer(() => Deferred.succeed(detached, undefined));
+                return Stream.fromIterable(
+                  Array.from({ length: LIVE_STREAM_MAX_ITEMS + 1 }, (_, offset) => ({
+                    ...event,
+                    sequence: event.sequence + offset,
+                  })),
+                );
+              }),
+              latestSequence: Deferred.await(detached).pipe(
+                Effect.map(() => (subscriptions === 1 ? 1 : 2)),
+              ),
+              readEvents: (after, limit) =>
+                after === 1 && limit === 1 ? Stream.make(event) : Stream.empty,
+            },
+            projectionSnapshotQuery: {
+              getThreadShellById: (id) =>
+                Effect.succeed(Option.some(makeDefaultOrchestrationThreadShell({ id }))),
+            },
+          },
+        });
+        const wsUrl = yield* getWsServerUrl("/ws");
+        yield* Effect.scoped(
+          withWsRpcClient(wsUrl, (client) =>
+            Effect.gen(function* () {
+              const subscribe = () =>
+                view === "shell"
+                  ? client[ORCHESTRATION_WS_METHODS.subscribeShell]({ afterSequence: 1 }).pipe(
+                      Stream.map((item) => (item.kind === "snapshot" ? -1 : item.sequence)),
+                    )
+                  : client[ORCHESTRATION_WS_METHODS.subscribeThread]({
+                      threadId: defaultThreadId,
+                      afterSequence: 1,
+                    }).pipe(
+                      Stream.map((item) => (item.kind === "snapshot" ? -1 : item.event.sequence)),
+                    );
+              const failed = yield* subscribe().pipe(Stream.runDrain, Effect.result);
+              assertTrue(failed._tag === "Failure");
+              assert.equal(failed.failure._tag, "OrchestrationGetSnapshotError");
+              assert.include(failed.failure.message, "buffer is full");
+              const resumed = yield* subscribe().pipe(Stream.take(1), Stream.runCollect);
+              assert.deepEqual(resumed, [2]);
+              assert.equal(subscriptions, 2);
+            }),
+          ),
+        ).pipe(Effect.timeout("5 seconds"));
+      }).pipe(Effect.provide(NodeHttpServer.layerTest), TestClock.withLive),
+    );
+  }
+
   it.effect("buffers thread events published while the initial snapshot loads", () =>
     Effect.gen(function* () {
       const thread = makeDefaultOrchestrationReadModel().threads[0]!;
       const liveEvents = yield* PubSub.unbounded<OrchestrationEvent>();
-      const messageEvent = {
-        sequence: 2,
-        eventId: EventId.make("event-message"),
-        aggregateKind: "thread",
-        aggregateId: defaultThreadId,
-        occurredAt: "2026-01-01T00:00:01.000Z",
-        commandId: null,
-        causationEventId: null,
-        correlationId: null,
-        metadata: {},
-        type: "thread.message-sent",
-        payload: {
-          threadId: defaultThreadId,
-          messageId: MessageId.make("message-1"),
-          role: "user",
-          text: "First message",
-          turnId: null,
-          streaming: false,
-          createdAt: "2026-01-01T00:00:01.000Z",
-          updatedAt: "2026-01-01T00:00:01.000Z",
-        },
-      } satisfies Extract<OrchestrationEvent, { type: "thread.message-sent" }>;
+      const messageEvent = bufferedMessageEvent;
       const queued = {
         ...messageEvent,
         sequence: 3,
@@ -6587,7 +6652,9 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
       yield* buildAppUnderTest({
         layers: {
           orchestrationEngine: {
-            streamDomainEvents: Stream.fromPubSub(liveEvents),
+            subscribeDomainEvents: PubSub.subscribe(liveEvents).pipe(
+              Effect.map(Stream.fromSubscription),
+            ),
           },
           projectionSnapshotQuery: {
             getThreadDetailSnapshot: () =>
