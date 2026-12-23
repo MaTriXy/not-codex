@@ -114,6 +114,7 @@ export const makeContextHandoffs = Effect.gen(function* () {
         AND m.message_id=json_extract(e.payload_json,'$.messageId') AND m.role='user'
         AND m.turn_id=json_extract(e.payload_json,'$.turnId')
       WHERE e.thread_id=${threadId} AND e.status='succeeded' AND e.effect_type='provider-turn.steer'
+        AND json_extract(e.payload_json,'$.unread') IS NULL
         AND m.text <> ''
       ORDER BY e.event_sequence DESC LIMIT ${PROVIDER_HISTORY_EXCHANGE_LIMIT}
     )

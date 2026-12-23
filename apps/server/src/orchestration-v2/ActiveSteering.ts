@@ -1,7 +1,10 @@
 import {
   ChatAttachment,
   type MessageId,
-  type RunId,
+  EventId,
+  RunId,
+  type OrchestrationCommand,
+  type OrchestrationThread,
   type OrchestrationEvent,
   type ThreadId,
   type TurnId,
@@ -17,6 +20,7 @@ import type { makeRunProjection } from "./RunProjection.ts";
 const decodeAttachments = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Array(ChatAttachment)),
 );
+const encodeIds = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
 type Message = Extract<OrchestrationEvent, { type: "thread.message-sent" }>;
 
 // Steering is a delivery on an existing attempt, never a second run. Its
@@ -125,12 +129,153 @@ export const makeActiveSteering = Effect.fn("ActiveSteering.make")(function* (
       steerTargetRunId: targetRunId,
     };
   });
-  const record = (event: Message) => sql`
+  const record = (event: Message, command?: OrchestrationCommand) => sql`
     INSERT INTO orchestration_v2_effect_outbox
       (effect_id,event_sequence,command_id,thread_id,effect_type,payload_json,status,available_at,created_at,updated_at)
     VALUES (${event.eventId},${event.sequence},${event.commandId ?? event.eventId},${event.payload.threadId},
-      'provider-turn.steer',json_object('runId',${event.payload.steerTargetRunId ?? null},'turnId',${event.payload.turnId},'messageId',${event.payload.messageId}),
+      'provider-turn.steer',json_object('runId',${event.payload.steerTargetRunId ?? null},'turnId',${event.payload.turnId},'messageId',${event.payload.messageId},
+      'creationSource',${command?.type === "message.dispatch" ? command.creationSource : null},
+      'promotedRunId',${command?.type === "queued-message.promote-to-steer" ? command.runId : null}),
       'pending',${event.occurredAt},${event.occurredAt},${event.occurredAt})`;
+  // A successful turn/steer reply may arrive just before the terminal
+  // notification reaches the sink, while the reactor is still finishing its
+  // outbox row. The runtime includes only accepted IDs with no userMessage.
+  const recoverUnread = Effect.fn("ActiveSteering.recoverUnread")(function* (
+    command: Extract<OrchestrationCommand, { type: "thread.session.set" }>,
+    thread: OrchestrationThread,
+    base: Omit<OrchestrationEvent, "sequence">,
+  ) {
+    const events: Array<Omit<OrchestrationEvent, "sequence">> = [];
+    const { threadId, session, unreadSteers } = command;
+    if (
+      !unreadSteers ||
+      (session.status !== "ready" && session.status !== "error") ||
+      session.providerName !== "codex" ||
+      session.activeTurnId !== null ||
+      (session.providerInstanceId &&
+        session.providerInstanceId !== thread.session?.providerInstanceId)
+    )
+      return events;
+    const { turnId, messageIds } = unreadSteers;
+    const active =
+      unreadSteers.completed && session.status === "ready"
+        ? yield* target(threadId, turnId)
+        : undefined;
+    const runId = active?.id ?? (yield* runs.activeRunId(threadId, turnId));
+    if (!runId) return events;
+    const rows = yield* sql<{
+      id: string;
+      messageId: MessageId;
+      createdAt: string;
+      text: string;
+      attachments: string | null;
+      creationSource: "web" | "mobile" | null;
+      beforeRunId: RunId | null;
+    }>`WITH unread AS (
+      SELECT e.effect_id AS id, m.message_id AS "messageId",m.created_at AS "createdAt",m.text,m.attachments_json AS attachments,
+        COALESCE(json_extract(e.payload_json,'$.creationSource'),json_extract(original.payload_json,'$.creationSource')) AS "creationSource",
+        COALESCE(json_extract(q.payload_json,'$.queuePosition'),q.event_sequence,e.event_sequence) AS position
+      FROM orchestration_v2_effect_outbox e
+      JOIN projection_thread_messages m ON m.thread_id=e.thread_id AND m.message_id=json_extract(e.payload_json,'$.messageId')
+      LEFT JOIN orchestration_v2_effect_outbox q ON q.effect_id=json_extract(e.payload_json,'$.promotedRunId') AND q.thread_id=e.thread_id
+      LEFT JOIN orchestration_events original ON original.sequence=q.event_sequence
+      WHERE e.thread_id=${threadId} AND e.effect_type='provider-turn.steer' AND e.status IN ('running','succeeded')
+        AND json_extract(e.payload_json,'$.runId')=${runId} AND json_extract(e.payload_json,'$.turnId')=${turnId}
+        AND m.role='user' AND m.turn_id=${turnId} AND m.message_id IN (SELECT value FROM json_each(${encodeIds(messageIds)}))
+    )
+    SELECT unread.*, (SELECT w.effect_id FROM orchestration_v2_effect_outbox w
+      WHERE w.thread_id=${threadId} AND w.status='pending' AND w.effect_type='provider-turn.wait'
+        AND COALESCE(json_extract(w.payload_json,'$.queuePosition'),w.event_sequence)>unread.position
+      ORDER BY COALESCE(json_extract(w.payload_json,'$.queuePosition'),w.event_sequence) LIMIT 1) AS "beforeRunId"
+    FROM unread ORDER BY position`;
+    const restored = new Set<MessageId>();
+    for (const row of rows) {
+      if (restored.has(row.messageId)) continue;
+      restored.add(row.messageId);
+      // Bind the recovery to the original delivery and commit all changes
+      // alongside session completion. Restart sees either the whole queue or none.
+      const event = (kind: string) => ({
+        ...base,
+        eventId: EventId.make(row.id + "-unread-" + kind),
+        causationEventId: EventId.make(row.id),
+      });
+      yield* sql`UPDATE orchestration_v2_effect_outbox SET payload_json=json_set(payload_json,'$.unread',1)
+        WHERE effect_id=${row.id}`;
+      // Stop wins even if Codex races it with a normal completion. A
+      // changed destination or a failed turn also needs a user decision.
+      if (!active) {
+        const notice = event("notice");
+        events.push({
+          ...notice,
+          type: "thread.activity-appended",
+          payload: {
+            threadId,
+            activity: {
+              id: notice.eventId,
+              tone: "error",
+              kind: "provider.turn.steer.unconfirmed",
+              summary: "Codex did not confirm reading your follow-up",
+              payload: {
+                messageId: row.messageId,
+                detail:
+                  "The turn ended before Codex confirmed delivery. Resend the message if needed.",
+              },
+              turnId,
+              createdAt: command.createdAt,
+            },
+          },
+        });
+        continue;
+      }
+      const attachments = yield* decodeAttachments(row.attachments ?? "[]").pipe(
+        Effect.mapError(toPersistenceDecodeError("ActiveSteering.recoverUnread")),
+      );
+      const request = event("request");
+      const shared = {
+        threadId,
+        messageId: row.messageId,
+        queueAfterActive: true as const,
+        createdAt: row.createdAt,
+      };
+      events.push(
+        {
+          ...event("message"),
+          type: "thread.message-sent",
+          payload: {
+            ...shared,
+            role: "user",
+            text: row.text,
+            attachments,
+            turnId: null,
+            streaming: false,
+            updatedAt: command.createdAt,
+          },
+        },
+        {
+          ...request,
+          type: "thread.turn-start-requested",
+          payload: {
+            ...shared,
+            modelSelection: active.modelSelection,
+            runtimeMode: thread.runtimeMode,
+            interactionMode: thread.interactionMode,
+            ...(row.creationSource ? { creationSource: row.creationSource } : {}),
+          },
+        },
+      );
+      if (row.beforeRunId)
+        events.push({
+          ...event("move"),
+          type: "thread.meta-updated",
+          payload: {
+            threadId,
+            queueMove: { runId: RunId.make(request.eventId), beforeRunId: row.beforeRunId },
+            updatedAt: command.createdAt,
+          },
+        });
+    }
+    return events;
+  });
   const finish = (event: Message, error?: string) => sql`
     UPDATE orchestration_v2_effect_outbox SET status=${error === undefined ? "succeeded" : "failed"},
       last_error=${error ?? null},updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),completed_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
@@ -150,5 +295,5 @@ export const makeActiveSteering = Effect.fn("ActiveSteering.make")(function* (
         return { ...active, turnId };
       }),
     );
-  return { starting, ready, promotion, target, record, claim, finish };
+  return { recoverUnread, starting, ready, promotion, target, record, claim, finish };
 });

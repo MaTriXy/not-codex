@@ -1011,7 +1011,7 @@ the bounded history on a provider switch.
 Keep slash commands and skill mentions on the ordinary send path, preserving
 `67f3aacf66`. The mobile outbox stores the turn in version 6 and waits
 during a server downgrade. Other adapters retain their existing behavior.
-Unread-message recovery and explicit restart steering need separate work.
+Explicit restart steering remains open.
 The audit baseline stays in place.
 
 ## Steering while a provider starts
@@ -1029,6 +1029,27 @@ semantics. If the original attempt is lost on restart, hold dependent work
 until the user resumes the queue. Web and mobile still capture an existing
 turn ID for their normal follow-ups. Both remove a promoted message from
 their waiting list as soon as its turn binding arrives.
+
+## Recovery of unread Codex follow-ups
+
+Continue `de34391427` against `b909bbbd0a`. Codex servers advertising version
+0.166 or later can record a user message by client ID. Track each steering
+request before sending it. Accept a receipt from the root conversation and
+the targeted turn, including either item event or the final turn contents.
+An unknown or older server keeps its previous delivery behavior.
+
+When a turn completes normally, restore accepted follow-ups without receipts
+in the same transaction as the session update. Keep their message IDs,
+edits, attachments, model and queue positions. A promoted message retains
+its position from before startup completed. Queued events and queue moves
+keep web, mobile and reloaded snapshots in sync. Exclude unread messages
+from the completed turn's context on a provider switch.
+
+Stop, errors and a changed delivery target leave a warning instead of
+automatically resending the message. A rejected or uncertain RPC never
+authorizes a retry. Recovery after a server restart uses the committed
+waiting queue. A crash before the completion transaction still leaves the
+provider outcome uncertain.
 
 ## Commands during a Codex turn
 
