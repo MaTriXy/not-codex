@@ -15,6 +15,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 import { OrchestrationCommandInvariantError } from "../orchestration/Errors.ts";
 import { toPersistenceDecodeError } from "../persistence/Errors.ts";
+import { isHandoffCommand } from "../provider/HandoffHistory.ts";
 import type { makeRunProjection } from "./RunProjection.ts";
 
 type Message = Extract<OrchestrationEvent, { type: "thread.message-sent" }>;
@@ -96,11 +97,16 @@ export const makeActiveRestart = Effect.fn("ActiveRestart.make")(function* (
           ? yield* runs.activeRunId(threadId, turnId)
           : undefined;
     const run = id ? yield* runs.getById(id) : undefined;
+    const sourceProviderInstanceId =
+      modelSelection && modelSelection.instanceId !== run?.providerInstanceId
+        ? run?.providerInstanceId
+        : undefined;
     if (
       !turnId ||
       !id ||
       !run ||
-      (modelSelection && modelSelection.instanceId !== run.providerInstanceId) ||
+      ("targetTurnId" in command.dispatchMode &&
+        command.dispatchMode.sourceProviderInstanceId !== sourceProviderInstanceId) ||
       !(yield* target(threadId, id, turnId)) ||
       (yield* sql`SELECT 1 FROM projection_thread_messages WHERE thread_id=${threadId} AND message_id=${messageId}`)
         .length
@@ -110,7 +116,18 @@ export const makeActiveRestart = Effect.fn("ActiveRestart.make")(function* (
         detail:
           "The active run, provider or workspace changed. Refresh the thread before restarting.",
       });
-    return { targetRunId: id, turnId, creationSource: command.creationSource, modelSelection };
+    if (sourceProviderInstanceId && isHandoffCommand(command.text))
+      return yield* new OrchestrationCommandInvariantError({
+        commandType: command.type,
+        detail: "Use a regular message to restart the active run with another provider.",
+      });
+    return {
+      targetRunId: id,
+      turnId,
+      creationSource: command.creationSource,
+      modelSelection,
+      ...(sourceProviderInstanceId ? { sourceProviderInstanceId } : {}),
+    };
   });
   const record = (event: Message) => sql`
     INSERT INTO orchestration_v2_effect_outbox
@@ -148,8 +165,8 @@ export const makeActiveRestart = Effect.fn("ActiveRestart.make")(function* (
     const { threadId, session, createdAt } = command;
     if (session.status === "running" && session.activeTurnId === thread.session?.activeTurnId)
       return;
-    const [row] = yield* sql<{ id: EventId; payload: string }>`
-      SELECT e.effect_id AS id, original.payload_json AS payload FROM orchestration_v2_effect_outbox e
+    const [row] = yield* sql<{ id: EventId; payload: string; status: string }>`
+      SELECT e.effect_id AS id, original.payload_json AS payload,e.status FROM orchestration_v2_effect_outbox e
       JOIN orchestration_events original ON original.sequence=e.event_sequence
       WHERE e.thread_id=${threadId} AND e.effect_type='provider-turn.restart' AND e.status IN ('pending','running')`;
     if (!row) return;
@@ -164,6 +181,9 @@ export const makeActiveRestart = Effect.fn("ActiveRestart.make")(function* (
     if (
       !run ||
       !active ||
+      (restart.sourceProviderInstanceId !== undefined &&
+        (row.status !== "running" ||
+          run.providerInstanceId !== restart.sourceProviderInstanceId)) ||
       command.completedTurnId !== turnId ||
       session.status !== "ready" ||
       session.activeTurnId !== null ||

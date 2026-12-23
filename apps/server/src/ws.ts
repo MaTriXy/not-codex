@@ -958,14 +958,21 @@ const makeWsRpcLayer = (
                 ),
               );
 
+        const destination =
+          normalizedCommand.type === "provider.switch" ||
+          normalizedCommand.type === "thread.model-selection.set" ||
+          (normalizedCommand.type === "message.dispatch" &&
+            normalizedCommand.dispatchMode.type === "restart_active" &&
+            ("targetRunId" in normalizedCommand.dispatchMode ||
+              normalizedCommand.dispatchMode.sourceProviderInstanceId))
+            ? normalizedCommand.modelSelection?.instanceId
+            : undefined;
         return startup
           .enqueueCommand(
-            normalizedCommand.type === "provider.switch" ||
-              normalizedCommand.type === "thread.model-selection.set"
+            destination
               ? Effect.gen(function* () {
                   const target = (yield* providerRegistry.getProviders).find(
-                    (provider) =>
-                      provider.instanceId === normalizedCommand.modelSelection.instanceId,
+                    (provider) => provider.instanceId === destination,
                   );
                   if (!target?.enabled || !target.installed) {
                     return yield* new OrchestrationDispatchCommandError({

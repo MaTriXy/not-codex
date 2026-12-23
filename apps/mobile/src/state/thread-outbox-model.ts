@@ -8,6 +8,7 @@ import {
   ModelSelection,
   ProjectId,
   ProviderInteractionMode,
+  ProviderInstanceId,
   RuntimeMode,
   ThreadId,
   TurnId,
@@ -30,6 +31,8 @@ const WAITING_IMAGE_SCHEMA_VERSION = 5;
 const STEER_SCHEMA_VERSION = 6;
 // A restart must never degrade to live steering on a downgraded client.
 const RESTART_SCHEMA_VERSION = 7;
+// Earlier clients must not drop the confirmed source of a provider transfer.
+const TRANSFER_SCHEMA_VERSION = 8;
 const THREAD_OUTBOX_MAX_RETRY_DELAY_MS = 16_000;
 
 const QueuedThreadCreationSchema = Schema.Struct({
@@ -53,6 +56,7 @@ export const QueuedThreadMessageSchema = Schema.Struct({
     WAITING_IMAGE_SCHEMA_VERSION,
     STEER_SCHEMA_VERSION,
     RESTART_SCHEMA_VERSION,
+    TRANSFER_SCHEMA_VERSION,
   ]),
   environmentId: EnvironmentId,
   threadId: ThreadId,
@@ -62,6 +66,7 @@ export const QueuedThreadMessageSchema = Schema.Struct({
   modelSelectionCommand: Schema.optionalKey(Schema.Literal(true)),
   steerTurnId: Schema.optionalKey(TurnId),
   restartActive: Schema.optionalKey(Schema.Literal(true)),
+  sourceProviderInstanceId: Schema.optionalKey(ProviderInstanceId),
   queueAfterActive: Schema.optionalKey(Schema.Literal(true)),
   text: Schema.String,
   attachments: Schema.Array(DraftComposerImageAttachmentSchema),
@@ -75,13 +80,24 @@ export const QueuedThreadMessageSchema = Schema.Struct({
 }).check(
   Schema.makeFilter((message) => {
     if (
+      message.sourceProviderInstanceId &&
+      (!message.restartActive ||
+        !message.modelSelection ||
+        message.sourceProviderInstanceId === message.modelSelection.instanceId)
+    )
+      return "A restart transfer requires distinct source and destination providers.";
+    if (
       message.steerTurnId ||
       message.restartActive ||
       message.schemaVersion >= STEER_SCHEMA_VERSION
     )
       return (
         (message.schemaVersion ===
-          (message.restartActive ? RESTART_SCHEMA_VERSION : STEER_SCHEMA_VERSION) &&
+          (message.sourceProviderInstanceId
+            ? TRANSFER_SCHEMA_VERSION
+            : message.restartActive
+              ? RESTART_SCHEMA_VERSION
+              : STEER_SCHEMA_VERSION) &&
           !!message.steerTurnId &&
           !message.creation &&
           !message.modelSelectionCommand &&
@@ -129,6 +145,7 @@ export interface QueuedThreadMessage {
   readonly queueAfterActive?: true;
   readonly steerTurnId?: TurnId;
   readonly restartActive?: true;
+  readonly sourceProviderInstanceId?: ProviderInstanceId;
   readonly text: string;
   readonly attachments: ReadonlyArray<DraftComposerImageAttachment>;
   readonly modelSelection?: ModelSelectionType;
@@ -172,15 +189,17 @@ export { modelSelectionsEqual } from "@notcodex/shared/model";
 export function encodeQueuedThreadMessage(message: QueuedThreadMessage): unknown {
   return encodeStoredQueuedThreadMessage({
     ...message,
-    schemaVersion: message.restartActive
-      ? RESTART_SCHEMA_VERSION
-      : message.steerTurnId
-        ? STEER_SCHEMA_VERSION
-        : message.queueAfterActive
-          ? message.attachments.length > 0
-            ? WAITING_IMAGE_SCHEMA_VERSION
-            : WAITING_MESSAGE_SCHEMA_VERSION
-          : THREAD_OUTBOX_SCHEMA_VERSION,
+    schemaVersion: message.sourceProviderInstanceId
+      ? TRANSFER_SCHEMA_VERSION
+      : message.restartActive
+        ? RESTART_SCHEMA_VERSION
+        : message.steerTurnId
+          ? STEER_SCHEMA_VERSION
+          : message.queueAfterActive
+            ? message.attachments.length > 0
+              ? WAITING_IMAGE_SCHEMA_VERSION
+              : WAITING_MESSAGE_SCHEMA_VERSION
+            : THREAD_OUTBOX_SCHEMA_VERSION,
   });
 }
 
@@ -237,8 +256,15 @@ export function resolveThreadOutboxDeliveryAction(input: {
   readonly supportsSteering?: boolean | undefined;
   readonly restartActive?: boolean | undefined;
   readonly supportsRestart?: boolean | undefined;
+  readonly sourceProviderInstanceId?: ProviderInstanceId | undefined;
+  readonly supportsRestartWithProvider?: boolean | undefined;
   readonly supportsQueuedImages?: boolean | undefined;
 }): ThreadOutboxDeliveryAction {
+  if (
+    input.sourceProviderInstanceId &&
+    (!input.restartActive || !input.supportsRestartWithProvider)
+  )
+    return "wait";
   if (
     (input.steerTurnId || input.restartActive) &&
     (!input.steerTurnId ||

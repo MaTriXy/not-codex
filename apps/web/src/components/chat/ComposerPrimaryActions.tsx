@@ -1,3 +1,4 @@
+import type { RestartProviderOption } from "@notcodex/shared/model";
 import { memo, type PointerEventHandler } from "react";
 import { ChevronDownIcon, ChevronLeftIcon, ListPlusIcon } from "lucide-react";
 import { cn } from "~/lib/utils";
@@ -28,7 +29,8 @@ interface ComposerPrimaryActionsProps {
   onPreviousPendingQuestion: () => void;
   onInterrupt: () => void;
   onQueue?: (() => void) | undefined;
-  onRestart?: (() => void) | undefined;
+  onRestart?: ((target?: RestartProviderOption) => void) | undefined;
+  restartProviders?: readonly RestartProviderOption[] | undefined;
   onImplementPlanInNewThread: () => void;
 }
 
@@ -70,6 +72,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   onInterrupt,
   onQueue,
   onRestart,
+  restartProviders,
   onImplementPlanInNewThread,
 }: ComposerPrimaryActionsProps) {
   const pointerFocusProps = preserveComposerFocusOnPointerDown
@@ -184,9 +187,18 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
                 <ChevronDownIcon className="size-3.5" aria-hidden="true" />
               </MenuTrigger>
               <MenuPopup align="end" side="top">
-                <MenuItem disabled={disabled} onClick={onRestart}>
+                <MenuItem disabled={disabled} onClick={() => onRestart()}>
                   Stop and restart with this message
                 </MenuItem>
+                {restartProviders?.map((target) => (
+                  <MenuItem
+                    key={target.selection.instanceId}
+                    disabled={disabled}
+                    onClick={() => onRestart(target)}
+                  >
+                    Restart with {target.label}
+                  </MenuItem>
+                ))}
               </MenuPopup>
             </Menu>
           ) : null}

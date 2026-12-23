@@ -27,6 +27,45 @@ export const makeContextHandoffs = Effect.gen(function* () {
       FROM orchestration_v2_pending_context_handoffs WHERE thread_id=${threadId}`;
     return row;
   });
+  const stage = Effect.fn("ContextHandoff.stage")(function* (
+    threadId: ThreadId,
+    id: string,
+    target: ProviderInstanceId,
+    source: ProviderInstanceId,
+  ) {
+    if (source === target) {
+      yield* sql`DELETE FROM orchestration_v2_pending_context_handoffs WHERE thread_id=${threadId}`;
+    } else {
+      yield* sql`INSERT INTO orchestration_v2_pending_context_handoffs (thread_id,handoff_id,provider_instance_id)
+        VALUES (${threadId},${id},${target}) ON CONFLICT(thread_id) DO UPDATE SET
+        handoff_id=excluded.handoff_id,provider_instance_id=excluded.provider_instance_id`;
+    }
+  });
+
+  // Only work already waiting on the outgoing instance may return to it.
+  // Record this with the switch, before rotating the start effect pointer.
+  const switchForRestart = Effect.fn("ContextHandoff.switchForRestart")(function* (
+    threadId: ThreadId,
+    id: string,
+    target: ProviderInstanceId,
+    source: ProviderInstanceId,
+  ) {
+    yield* stage(threadId, id, target, source);
+    yield* sql`UPDATE orchestration_v2_effect_outbox SET payload_json=json_set(payload_json,'$.returnToOwner',${source})
+      WHERE thread_id=${threadId} AND effect_type='provider-turn.wait' AND status='pending'
+      AND effect_id IN (SELECT run_id FROM orchestration_v2_projection_runs WHERE thread_id=${threadId}
+         AND provider_instance_id=${source} AND status='queued')`;
+  });
+  const returnOwner = Effect.fn("ContextHandoff.returnOwner")(function* (
+    threadId: ThreadId,
+    id: string,
+  ) {
+    const [row] = yield* sql<{ target: ProviderInstanceId }>`SELECT r.provider_instance_id AS target
+      FROM orchestration_v2_effect_outbox e JOIN orchestration_v2_projection_runs r ON r.run_id=e.effect_id
+      WHERE e.thread_id=${threadId} AND e.effect_id=${id} AND e.effect_type='provider-turn.wait' AND e.status='pending'
+      AND r.thread_id=e.thread_id AND r.provider_instance_id=json_extract(e.payload_json,'$.returnToOwner')`;
+    return row?.target;
+  });
   const schedule = Effect.fn("ContextHandoff.schedule")(function* (
     threadId: ThreadId,
     id: string,
@@ -38,13 +77,7 @@ export const makeContextHandoffs = Effect.gen(function* () {
       UNION ALL SELECT 1 FROM orchestration_v2_effect_outbox WHERE thread_id=${threadId}
         AND status IN ('pending','running') LIMIT 1`;
     if (busy.length) return false;
-    if (source === target) {
-      yield* sql`DELETE FROM orchestration_v2_pending_context_handoffs WHERE thread_id=${threadId}`;
-    } else {
-      yield* sql`INSERT INTO orchestration_v2_pending_context_handoffs (thread_id,handoff_id,provider_instance_id)
-        VALUES (${threadId},${id},${target}) ON CONFLICT(thread_id) DO UPDATE SET
-        handoff_id=excluded.handoff_id,provider_instance_id=excluded.provider_instance_id`;
-    }
+    yield* stage(threadId, id, target, source);
     return true;
   });
   // A failed or uncertain send cannot be a resume point. Even a successful
@@ -94,6 +127,7 @@ export const makeContextHandoffs = Effect.gen(function* () {
   const prepare = Effect.fn("ContextHandoff.prepare")(function* (
     threadId: ThreadId,
     input: string,
+    restart?: { runId: string; ordinal: number },
   ) {
     const intent = yield* pending(threadId);
     if (!intent) return undefined;
@@ -102,18 +136,23 @@ export const makeContextHandoffs = Effect.gen(function* () {
     // A code point beyond the limit distinguishes an exact fit from a cut.
     const readLimit = PROVIDER_HISTORY_TEXT_LIMIT + 1;
     // Include acknowledged steers only while both the original prompt and
-    // the follow-up still belong to the visible, completed run. Bound the
-    // most recent follow-ups before concatenating them in delivery order.
+    // the follow-up still belong to a completed turn or a prior attempt of
+    // this explicit restart. Idle switches never share interrupted prompts.
+    const restartId = restart?.runId ?? null;
     const exchanges = yield* sql<ProviderHistoryExchange & { position: number }>`WITH steers AS (
-      SELECT e.event_sequence, m.turn_id, json_extract(r.payload_json,'$.userMessageId') AS original,
+      SELECT e.event_sequence, m.turn_id, COALESCE(json_extract(prior.payload_json,'$.userMessageId'),json_extract(r.payload_json,'$.userMessageId')) AS original,
         substr(m.text,1,${readLimit}) AS body
       FROM orchestration_v2_effect_outbox e
       JOIN orchestration_v2_projection_runs r ON r.run_id=json_extract(e.payload_json,'$.runId')
-        AND r.thread_id=e.thread_id AND r.status='completed'
+        AND r.thread_id=e.thread_id
+      LEFT JOIN orchestration_v2_projection_run_attempts prior ON prior.run_id=${restartId}
+        AND prior.run_id=r.run_id AND prior.thread_id=r.thread_id AND prior.status='superseded'
+        AND prior.provider_turn_id=json_extract(e.payload_json,'$.turnId')
       JOIN projection_thread_messages m ON m.thread_id=e.thread_id
         AND m.message_id=json_extract(e.payload_json,'$.messageId') AND m.role='user'
         AND m.turn_id=json_extract(e.payload_json,'$.turnId')
       WHERE e.thread_id=${threadId} AND e.status='succeeded' AND e.effect_type='provider-turn.steer'
+        AND (r.status='completed' OR prior.run_id IS NOT NULL)
         AND json_extract(e.payload_json,'$.unread') IS NULL
         AND m.text <> ''
       ORDER BY e.event_sequence DESC LIMIT ${PROVIDER_HISTORY_EXCHANGE_LIMIT}
@@ -124,8 +163,12 @@ export const makeContextHandoffs = Effect.gen(function* () {
     ),''),1,${readLimit}) AS prompt, substr(a.text,1,${readLimit}) AS answer
       FROM projection_turns t
       LEFT JOIN projection_thread_messages u ON u.thread_id=t.thread_id AND u.message_id=t.pending_message_id AND u.role='user'
-      LEFT JOIN projection_thread_messages a ON a.thread_id=t.thread_id AND a.message_id=t.assistant_message_id AND a.role='assistant' AND a.is_streaming=0
-      WHERE t.thread_id=${threadId} AND t.state='completed' AND (u.text <> '' OR a.text <> '')
+      LEFT JOIN orchestration_v2_projection_run_attempts replaced ON replaced.thread_id=t.thread_id
+        AND replaced.provider_turn_id=t.turn_id AND replaced.status='superseded'
+        AND json_extract(replaced.payload_json,'$.userMessageId')=t.pending_message_id
+      LEFT JOIN projection_thread_messages a ON replaced.run_id IS NULL AND a.thread_id=t.thread_id AND a.message_id=t.assistant_message_id AND a.role='assistant' AND a.is_streaming=0 AND t.state='completed'
+      WHERE t.thread_id=${threadId} AND (u.text <> '' OR a.text <> '')
+        AND ((t.state='completed' AND replaced.run_id IS NULL) OR replaced.run_id=${restartId})
       ORDER BY t.row_id DESC LIMIT ${PROVIDER_HISTORY_EXCHANGE_LIMIT}`;
     const history = selectHistory(input, exchanges);
     const consume = history !== undefined || exchanges.length === 0;
@@ -141,7 +184,13 @@ export const makeContextHandoffs = Effect.gen(function* () {
           ),
         }
       : undefined;
-    return { ...intent, history, consume, returnTo };
+    const [source] = restart
+      ? yield* sql<{ instanceId: ProviderInstanceId; nativeThreadId: string | null }>`
+      SELECT provider_instance_id AS instanceId,json_extract(payload_json,'$.nativeThreadId') AS nativeThreadId
+      FROM orchestration_v2_projection_run_attempts WHERE thread_id=${threadId}
+        AND run_id=${restart.runId} AND attempt_ordinal=${restart.ordinal - 1} AND status='superseded'`
+      : [];
+    return { ...intent, history, consume, returnTo, source };
   });
   const consume = Effect.fn("ContextHandoff.consume")(function* (
     threadId: ThreadId,
@@ -152,5 +201,14 @@ export const makeContextHandoffs = Effect.gen(function* () {
       WHERE thread_id=${threadId} AND handoff_id=${id} AND provider_instance_id=${target} RETURNING handoff_id`;
     return rows.length === 1;
   });
-  return { pending, schedule, prepare, consume, invalidate, remember };
+  return {
+    pending,
+    schedule,
+    switchForRestart,
+    returnOwner,
+    prepare,
+    consume,
+    invalidate,
+    remember,
+  };
 });

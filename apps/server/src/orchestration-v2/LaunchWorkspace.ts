@@ -75,6 +75,8 @@ export const makeLaunchWorkspace = Effect.gen(function* () {
   ) {
     const { threadId, worktreePath } = input;
     const requestedAt = DateTime.formatIso(yield* DateTime.now);
+    // Activities with equal timestamps are sorted by ID, including after reload.
+    const launchId = yield* crypto.randomUUIDv4;
     const record = Effect.fnUntraced(
       function* (
         kind: "setup-script.requested" | "setup-script.started" | "setup-script.failed",
@@ -88,7 +90,7 @@ export const makeLaunchWorkspace = Effect.gen(function* () {
           createdAt,
           commandId: CommandId.make(`server:setup-script-activity:${yield* crypto.randomUUIDv4}`),
           activity: {
-            id: EventId.make(yield* crypto.randomUUIDv4),
+            id: EventId.make(`${launchId}-${kind}`),
             createdAt,
             turnId: null,
             kind,

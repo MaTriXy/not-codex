@@ -108,6 +108,7 @@ it.layer(NodeServices.layer)("ServerEnvironmentLive", (it) => {
       expect(second.capabilities.queuedRunCancel).toBe(true);
       expect(second.capabilities.codexActiveSteering).toBe(true);
       expect(second.capabilities.restartActiveRun).toBe(true);
+      expect(second.capabilities.restartWithProvider).toBe(true);
       expect(second.capabilities.runInterrupt).toBe(true);
       expect(second.capabilities.fileAttachments).toEqual({ maxUploadBytes: 50 * 1024 * 1024 });
       expect(second.capabilities.threadTitleRegeneration).toBe(true);

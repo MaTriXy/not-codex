@@ -92,6 +92,30 @@ describe("thread outbox", () => {
     const restart = { ...message, restartActive: true as const };
     const savedRestart = encodeQueuedThreadMessage(restart);
     expect(savedRestart).toMatchObject({ schemaVersion: 7 });
+    const transfer = {
+      ...restart,
+      sourceProviderInstanceId: ProviderInstanceId.make("codex"),
+      modelSelection: { instanceId: ProviderInstanceId.make("claudeAgent"), model: "sonnet" },
+    };
+    const storedTransfer = encodeQueuedThreadMessage(transfer);
+    expect(storedTransfer).toMatchObject({ schemaVersion: 8 });
+    expect(decodeQueuedThreadMessage(storedTransfer)).toEqual(transfer);
+    expect(() => decodeQueuedThreadMessage({ ...transfer, schemaVersion: 7 })).toThrow();
+    expect(() => decodeQueuedThreadMessage({ ...restart, schemaVersion: 8 })).toThrow();
+    expect(() =>
+      encodeQueuedThreadMessage({
+        ...transfer,
+        modelSelection: {
+          ...transfer.modelSelection,
+          instanceId: transfer.sourceProviderInstanceId,
+        },
+      }),
+    ).toThrow();
+    const pending = { ...delivery, ...transfer, supportsRestart: true };
+    expect(resolveThreadOutboxDeliveryAction(pending)).toBe("wait");
+    expect(
+      resolveThreadOutboxDeliveryAction({ ...pending, supportsRestartWithProvider: true }),
+    ).toBe("send");
     expect(decodeQueuedThreadMessage(savedRestart)).toEqual(restart);
     expect(() => decodeQueuedThreadMessage({ ...restart, schemaVersion: 6 })).toThrow();
     expect(() => decodeQueuedThreadMessage({ ...message, schemaVersion: 7 })).toThrow();

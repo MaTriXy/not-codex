@@ -1,3 +1,4 @@
+import { EventId } from "@notcodex/contracts";
 import type {
   ChatAttachment,
   MessageId,
@@ -197,6 +198,58 @@ export const makeEventSink = Effect.gen(function* () {
               if (continuation) events.push(continuation);
             }
           }
+          // A restart and any pinned return change the visible selection and
+          // schedule their context transfer in the same commit as the start.
+          if (
+            command.type === "thread.session.set" ||
+            command.type === "thread.queued-turn.release"
+          ) {
+            const thread = commandReadModel.threads.find((t) => t.id === command.threadId);
+            const start = events.find((e) => e.type === "thread.turn-start-requested");
+            if (
+              thread &&
+              start &&
+              start.type === "thread.turn-start-requested" &&
+              "releasedRunId" in start.payload &&
+              start.payload.releasedRunId
+            ) {
+              const threadId = thread.id;
+              const id = start.payload.releasedRunId;
+              const source = thread.session?.providerInstanceId ?? thread.modelSelection.instanceId;
+              const selection =
+                command.type === "thread.session.set"
+                  ? start.payload.modelSelection
+                  : (yield* outbox.handoffs.returnOwner(threadId, id))
+                    ? (yield* outbox.runs.getById(id))?.modelSelection
+                    : undefined;
+              if (
+                selection &&
+                (selection.instanceId !== source ||
+                  !modelSelectionsEqual(selection, thread.modelSelection))
+              ) {
+                const eventId = EventId.make(start.eventId + "-selection");
+                const switching = selection.instanceId !== source;
+                if (switching)
+                  yield* outbox.handoffs.switchForRestart(
+                    threadId,
+                    eventId,
+                    selection.instanceId,
+                    source,
+                  );
+                events.splice(events.indexOf(start), 0, {
+                  ...start,
+                  eventId,
+                  type: "thread.meta-updated",
+                  payload: {
+                    threadId,
+                    modelSelection: selection,
+                    updatedAt: start.occurredAt,
+                    ...(switching ? { providerSwitch: true as const } : {}),
+                  },
+                });
+              }
+            }
+          }
           for (const nextEvent of events) {
             let event = nextEvent;
             if (restart && nextEvent.type === "thread.message-sent") {
@@ -313,7 +366,8 @@ export const makeEventSink = Effect.gen(function* () {
             if (command.type === "prepared-run.fail") yield* outbox.preparations.fail(command);
             if (
               command.type === "prepared-run.retry" ||
-              command.type === "thread.queued-turn.release"
+              (command.type === "thread.queued-turn.release" &&
+                nextEvent.type !== "thread.meta-updated")
             ) {
               if (command.type === "thread.queued-turn.release") {
                 const waiting = yield* outbox.nextWaiting(command.threadId);
