@@ -10,7 +10,6 @@ import {
   DEFAULT_RUNTIME_MODE,
   type MessageId,
 } from "@notcodex/contracts";
-import { buildTemporaryWorktreeBranchName } from "@notcodex/shared/git";
 import * as Cause from "effect/Cause";
 import { AsyncResult, Atom } from "effect/unstable/reactivity";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -18,7 +17,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { scopedThreadKey } from "../lib/scopedEntities";
 import { buildProjectThreadStartTurnInput } from "../lib/projectThreadStartTurn";
 import { toUploadChatImageAttachments } from "../lib/composerImages";
-import { randomHex } from "../lib/uuid";
 import { appAtomRegistry } from "./atom-registry";
 import { useProjects, useServerConfigs, useThreadShells } from "./entities";
 import { ensureThreadOutboxLoaded, removeThreadOutboxMessage } from "./thread-outbox";
@@ -285,6 +283,8 @@ export function useThreadOutboxDrain(): void {
         environmentId: queuedMessage.environmentId,
         input: buildProjectThreadStartTurnInput({
           projectId: creation.projectId,
+          deferredWorktreeLaunch: serverConfigs.get(queuedMessage.environmentId)?.environment
+            .capabilities.deferredWorktreeLaunch,
           projectCwd,
           threadId: queuedMessage.threadId,
           commandId: queuedMessage.commandId,
@@ -299,12 +299,11 @@ export function useThreadOutboxDrain(): void {
           branch: creation.branch,
           worktreePath: creation.worktreePath,
           startFromOrigin: creation.startFromOrigin ?? false,
-          worktreeBranchName: buildTemporaryWorktreeBranchName(randomHex),
         }),
       });
       return completeDelivery(deliveryResult);
     },
-    [makeDeliveryHelpers, startTurn],
+    [makeDeliveryHelpers, startTurn, serverConfigs],
   );
 
   useEffect(() => {

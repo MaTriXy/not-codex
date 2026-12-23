@@ -44,9 +44,32 @@ export const makePreparedRuns = Effect.gen(function* () {
     return true;
   });
 
+  // The phase survives a retry and is keyed to its current request sequence.
+  const phase = Effect.fn("PreparedRun.phase")(function* (event: TurnStart) {
+    const [row] = yield* sql<{ phase: "worktree" | "setup" | "uncertain" | "released" }>`
+      SELECT json_extract(payload_json,'$.phase') AS phase FROM orchestration_v2_effect_outbox
+      WHERE effect_id=${runIdForTurn(event)} AND event_sequence=${event.sequence}
+        AND thread_id=${event.payload.threadId} AND status='pending' AND effect_type='provider-turn.start'`;
+    return row?.phase;
+  });
+  const transition = Effect.fn("PreparedRun.transition")(function* (
+    event: TurnStart,
+    from: "worktree" | "setup" | "uncertain",
+    to: "setup" | "released",
+  ) {
+    const rows =
+      yield* sql`UPDATE orchestration_v2_effect_outbox SET payload_json=json_set(payload_json,'$.phase',${to})
+      WHERE effect_id=${runIdForTurn(event)} AND event_sequence=${event.sequence} AND thread_id=${event.payload.threadId}
+        AND status='pending' AND effect_type='provider-turn.start' AND json_extract(payload_json,'$.phase')=${from}
+      RETURNING effect_id`;
+    return rows.length === 1;
+  });
+
   const fail = Effect.fn("PreparedRun.fail")(function* (command: PreparationFailure) {
     const { threadId, runId, branch, worktreePath, createdAt } = command;
     const rows = yield* sql`UPDATE orchestration_v2_effect_outbox SET
+      payload_json=CASE WHEN json_extract(payload_json,'$.phase')='setup'
+        THEN json_set(payload_json,'$.phase','uncertain') ELSE payload_json END,
       effect_type='provider-turn.prepare-failed',status='failed',updated_at=${createdAt},completed_at=${createdAt}
       WHERE effect_id=${runId} AND thread_id=${threadId} AND status='pending'
         AND effect_type='provider-turn.start' AND event_sequence=${command.requestSequence}
@@ -69,6 +92,24 @@ export const makePreparedRuns = Effect.gen(function* () {
       WHERE run_id=${runId} AND thread_id=${threadId} AND status='preparing'`;
   });
 
+  const unfinishedLaunch = Effect.fn("PreparedRun.unfinishedLaunch")(function* (
+    threadId: ThreadId,
+    path: string,
+  ) {
+    const [last] = yield* sql<{
+      runId: RunId;
+      sequence: number;
+      phase: "worktree" | "setup" | "uncertain";
+    }>`
+      SELECT * FROM (
+        SELECT effect_id AS "runId",event_sequence AS sequence,json_extract(payload_json,'$.phase') AS phase
+        FROM orchestration_v2_effect_outbox
+        WHERE thread_id=${threadId} AND json_type(payload_json,'$.phase') IS NOT NULL
+          AND json_extract(payload_json,'$.workspace')=${path}
+        ORDER BY event_sequence DESC LIMIT 1
+      ) WHERE phase IN ('worktree','setup','uncertain')`;
+    return last;
+  });
   const originalSequence = Effect.fn("PreparedRun.originalSequence")(function* (command: Retry) {
     const [row] = yield* sql<{ sequence: number }>`SELECT event_sequence AS sequence
       FROM orchestration_v2_effect_outbox WHERE effect_id=${command.runId} AND thread_id=${command.threadId}
@@ -114,7 +155,16 @@ export const makePreparedRuns = Effect.gen(function* () {
         )
       : Effect.void;
 
-  return { progress, fail, originalSequence, retry, invalidate };
+  return {
+    unfinishedLaunch,
+    phase,
+    transition,
+    progress,
+    fail,
+    originalSequence,
+    retry,
+    invalidate,
+  };
 });
 
 export const failedPreparations = (sql: SqlClient.SqlClient, threadId: ThreadId | null) =>

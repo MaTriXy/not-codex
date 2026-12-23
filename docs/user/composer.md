@@ -21,11 +21,18 @@ order. You can still edit, move or cancel individual waiting messages.
 
 ## Retry worktree setup
 
-If Not Codex cannot restore a thread's missing worktree, fix the Git problem
+On updated servers, Not Codex saves your first message and attachments before
+creating a new worktree. If you reconnect during setup, open the same thread
+to see its progress.
+
+If Not Codex cannot create or restore a worktree, fix the Git problem
 and choose **Retry worktree setup**. This retries the original message with
 its attachments. Waiting messages follow in order after the turn finishes.
 The option is available on updated servers only when setup failed before
 the provider received the message.
+
+If setup was interrupted while starting a script, check its terminal before
+retrying. Retry continues without starting the script a second time.
 
 To skip the failed message and continue with the next one, choose
 **Resume queue**. Changing the branch or workspace also clears the retry.

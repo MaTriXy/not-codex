@@ -19,6 +19,10 @@ type MessageCommand = Extract<
 export const dispatchMessage = Effect.fn("ThreadMessageIntake.dispatch")(function* (
   command: MessageCommand,
   readModel: OrchestrationReadModel,
+  deferredLaunch?: Extract<
+    OrchestrationEvent,
+    { type: "thread.turn-start-requested" }
+  >["payload"]["deferredLaunch"],
 ) {
   const input =
     command.type === "message.dispatch"
@@ -95,6 +99,7 @@ export const dispatchMessage = Effect.fn("ThreadMessageIntake.dispatch")(functio
       threadId: command.threadId,
       messageId: input.messageId,
       ...queueMode,
+      ...(deferredLaunch ? { deferredLaunch } : {}),
       ...(command.type === "message.dispatch" ? { creationSource: command.creationSource } : {}),
       ...(command.modelSelection !== undefined ? { modelSelection: command.modelSelection } : {}),
       ...(command.titleSeed !== undefined ? { titleSeed: command.titleSeed } : {}),

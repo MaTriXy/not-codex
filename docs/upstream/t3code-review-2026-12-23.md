@@ -915,6 +915,22 @@ parsing and cache restore. Preserve other models in the same file. The Pi
 scanner and the translated license catalog are separate additions. Carry
 the faux-provider and accent-insensitive search fixes with those features.
 
+## Deferred launch for new worktrees
+
+Ported another part of the orchestration change in
+`de343914273eceb852a1d1d739cd1d38df7796ee`. On servers advertising
+`deferredWorktreeLaunch`, web, desktop and mobile can commit a new thread,
+its first message and a preparing run together. A server-reserved worktree
+path and persisted setup phase support recovery before provider delivery.
+Verify an existing checkout against Git on restart. Carry unfinished setup
+to the next message if the first one is skipped. A script whose launch was
+interrupted needs user acknowledgement before the original run continues.
+
+Keep Not Codex's branch naming, origin preference, project scripts and
+bootstrap for older servers. The public workspace model, including tracked
+worktrees, multiple repositories and cross-environment launches, still
+requires separate integration and migration tests.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `4669eab8e0`. The

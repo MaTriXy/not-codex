@@ -4,6 +4,7 @@ import {
   EnvironmentId,
   ORCHESTRATION_WS_METHODS,
   ProjectId,
+  ProviderInstanceId,
   RunId,
   ThreadId,
   type ClientOrchestrationCommand,
@@ -129,6 +130,82 @@ describe("environment commands", () => {
         });
         expect(dispatched[2]).not.toHaveProperty("messageDispatchSource");
       }).pipe(Effect.provide(TEST_CRYPTO_LAYER)),
+  );
+
+  it.effect("defers new worktrees only when advertised and preserves mobile images", () =>
+    Effect.gen(function* () {
+      const dispatched: ClientOrchestrationCommand[] = [];
+      const supervisor = yield* makeSupervisor(dispatched);
+      const image = {
+        type: "image",
+        name: "test.png",
+        mimeType: "image/png",
+        sizeBytes: 1,
+        dataUrl: "data:image/png;base64,AA==",
+      } as const;
+      const createThread = {
+        projectId: ProjectId.make("project"),
+        title: "Draft",
+        branch: "main",
+        worktreePath: null,
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5-codex" },
+        runtimeMode: "approval-required",
+        interactionMode: "default",
+        createdAt: "2026-01-01T00:00:00.000Z",
+      } as const;
+      for (const source of ["web", "mobile"] as const) {
+        for (const deferredWorktreeLaunch of [false, true]) {
+          yield* startThreadTurn({
+            threadId: ThreadId.make("draft"),
+            commandId: CommandId.make("creation"),
+            runtimeMode: createThread.runtimeMode,
+            interactionMode: createThread.interactionMode,
+            message: {
+              messageId: MessageId.make("initial"),
+              role: "user",
+              text: "Send",
+              attachments: [image],
+            },
+            bootstrap: {
+              createThread,
+              prepareWorktree: {
+                projectCwd: "/local/only",
+                baseBranch: "main",
+                branch: "notcodex/01234567",
+                startFromOrigin: true,
+              },
+              runSetupScript: true,
+            },
+            messageDispatchSource: source,
+            deferredWorktreeLaunch,
+          }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
+          const sent = dispatched.at(-1);
+          if (deferredWorktreeLaunch) {
+            expect(sent).toMatchObject({
+              type: "message.dispatch",
+              creationSource: source,
+              attachments: [image],
+              dispatchMode: {
+                type: "defer_start",
+                workspaceStrategy: {
+                  type: "worktree",
+                  baseRef: "main",
+                  branch: "notcodex/01234567",
+                  startFromOrigin: true,
+                },
+                createThread: { projectId: "project" },
+                runSetupScript: true,
+              },
+            });
+            expect(sent).not.toHaveProperty("bootstrap");
+            expect(sent).not.toHaveProperty("dispatchMode.workspaceStrategy.projectCwd");
+          } else {
+            expect(sent).toMatchObject({ type: "thread.turn.start", bootstrap: { createThread } });
+            expect(sent).not.toHaveProperty("deferredWorktreeLaunch");
+          }
+        }
+      }
+    }).pipe(Effect.provide(TEST_CRYPTO_LAYER)),
   );
 
   it.effect(

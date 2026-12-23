@@ -157,6 +157,43 @@ type DecideOrchestrationCommandResult =
   | PlannedOrchestrationEvent
   | ReadonlyArray<PlannedOrchestrationEvent>;
 
+const createThreadEvent = Effect.fn("createThreadEvent")(function* (
+  command: Extract<OrchestrationCommand, { type: "thread.create" }>,
+  readModel: OrchestrationReadModel,
+) {
+  yield* requireProject({
+    readModel,
+    command,
+    projectId: command.projectId,
+  });
+  yield* requireThreadAbsent({
+    readModel,
+    command,
+    threadId: command.threadId,
+  });
+  return {
+    ...(yield* withEventBase({
+      aggregateKind: "thread",
+      aggregateId: command.threadId,
+      occurredAt: command.createdAt,
+      commandId: command.commandId,
+    })),
+    type: "thread.created" as const,
+    payload: {
+      threadId: command.threadId,
+      projectId: command.projectId,
+      title: command.title,
+      modelSelection: command.modelSelection,
+      runtimeMode: command.runtimeMode,
+      interactionMode: command.interactionMode,
+      branch: command.branch,
+      worktreePath: command.worktreePath,
+      createdAt: command.createdAt,
+      updatedAt: command.createdAt,
+    },
+  };
+});
+
 const decideCommandSequence = Effect.fn("decideCommandSequence")(function* ({
   commands,
   readModel,
@@ -197,7 +234,9 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
   control,
   waitingMessage,
   preparationRequest,
+  launchPath,
 }: {
+  readonly launchPath?: string | undefined;
   readonly preparationRequest?:
     | Extract<OrchestrationEvent, { type: "thread.turn-start-requested" }>["payload"]
     | undefined;
@@ -336,39 +375,8 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
       };
     }
 
-    case "thread.create": {
-      yield* requireProject({
-        readModel,
-        command,
-        projectId: command.projectId,
-      });
-      yield* requireThreadAbsent({
-        readModel,
-        command,
-        threadId: command.threadId,
-      });
-      return {
-        ...(yield* withEventBase({
-          aggregateKind: "thread",
-          aggregateId: command.threadId,
-          occurredAt: command.createdAt,
-          commandId: command.commandId,
-        })),
-        type: "thread.created",
-        payload: {
-          threadId: command.threadId,
-          projectId: command.projectId,
-          title: command.title,
-          modelSelection: command.modelSelection,
-          runtimeMode: command.runtimeMode,
-          interactionMode: command.interactionMode,
-          branch: command.branch,
-          worktreePath: command.worktreePath,
-          createdAt: command.createdAt,
-          updatedAt: command.createdAt,
-        },
-      };
-    }
+    case "thread.create":
+      return yield* createThreadEvent(command, readModel);
 
     case "thread.delete": {
       yield* requireThread({
@@ -917,7 +925,50 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
       };
     }
 
-    case "message.dispatch":
+    case "message.dispatch": {
+      const launch = command.dispatchMode;
+      if (launch.type !== "defer_start") return yield* dispatchMessage(command, readModel);
+      const { createThread, workspaceStrategy } = launch;
+      const project = yield* requireProject({
+        command,
+        readModel,
+        projectId: createThread.projectId,
+      });
+      if (
+        !launchPath ||
+        project.deletedAt !== null ||
+        [workspaceStrategy.branch, workspaceStrategy.baseRef].some(
+          (ref) => ref.startsWith("-") || /[\p{Cc}\s]/u.test(ref),
+        )
+      ) {
+        return yield* new OrchestrationCommandInvariantError({
+          commandType: command.type,
+          detail: "Invalid project or Git reference for a worktree launch.",
+        });
+      }
+      const created = yield* createThreadEvent(
+        {
+          ...createThread,
+          type: "thread.create",
+          threadId: command.threadId,
+          commandId: command.commandId,
+          branch: workspaceStrategy.branch,
+          worktreePath: launchPath,
+        },
+        readModel,
+      );
+      const next = yield* projectEvent(readModel, {
+        ...created,
+        sequence: readModel.snapshotSequence + 1,
+      }).pipe(Effect.orDie);
+      const messages = yield* dispatchMessage(command, next, {
+        projectId: project.id,
+        projectRoot: project.workspaceRoot,
+        workspaceStrategy,
+        runSetupScript: launch.runSetupScript,
+      });
+      return [created, ...messages];
+    }
     case "thread.turn.start":
       return yield* dispatchMessage(command, readModel);
 
