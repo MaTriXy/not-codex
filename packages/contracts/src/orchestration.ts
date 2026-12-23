@@ -812,6 +812,26 @@ const ThreadTurnStartBootstrap = Schema.Struct({
 
 export type ThreadTurnStartBootstrap = typeof ThreadTurnStartBootstrap.Type;
 
+// Rolling out V2 incrementally requires rejecting unknown delivery options.
+// Silently dropping a queue, restart or fresh-context request would send a
+// prompt to the wrong session.
+const MessageCreationSource = Schema.Literals(["web", "mobile"]);
+export const OrchestrationV2MessageDispatch = Schema.Struct({
+  type: Schema.Literal("message.dispatch"),
+  createdBy: Schema.Literal("user"),
+  creationSource: MessageCreationSource,
+  commandId: CommandId,
+  threadId: ThreadId,
+  messageId: MessageId,
+  text: Schema.String,
+  attachments: Schema.Array(ChatAttachment),
+  titleSeed: Schema.optional(TrimmedNonEmptyString),
+  modelSelection: Schema.optional(ModelSelection),
+  sourcePlanRef: Schema.optional(SourceProposedPlanReference),
+  dispatchMode: Schema.Struct({ type: Schema.Literal("start_immediately") }),
+}).annotate({ parseOptions: { onExcessProperty: "error" } });
+export type OrchestrationV2MessageDispatch = typeof OrchestrationV2MessageDispatch.Type;
+
 export const ThreadTurnStartCommand = Schema.Struct({
   type: Schema.Literal("thread.turn.start"),
   commandId: CommandId,
@@ -917,6 +937,7 @@ const DispatchableClientOrchestrationCommand = Schema.Union([
   ThreadMetaUpdateCommand,
   ThreadRuntimeModeSetCommand,
   ThreadInteractionModeSetCommand,
+  OrchestrationV2MessageDispatch,
   ThreadTurnStartCommand,
   ThreadTurnInterruptCommand,
   ThreadApprovalRespondCommand,
@@ -945,6 +966,7 @@ export const ClientOrchestrationCommand = Schema.Union([
   ThreadMetaUpdateCommand,
   ThreadRuntimeModeSetCommand,
   ThreadInteractionModeSetCommand,
+  OrchestrationV2MessageDispatch,
   ClientThreadTurnStartCommand,
   ThreadTurnInterruptCommand,
   ThreadApprovalRespondCommand,
@@ -1235,6 +1257,7 @@ export const ThreadMessageSentPayload = Schema.Struct({
 });
 
 export const ThreadTurnStartRequestedPayload = Schema.Struct({
+  creationSource: Schema.optionalKey(MessageCreationSource),
   threadId: ThreadId,
   messageId: MessageId,
   modelSelection: Schema.optional(ModelSelection),

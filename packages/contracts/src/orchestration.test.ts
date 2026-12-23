@@ -1089,3 +1089,28 @@ it.effect("project favicon overrides accept only supported image files", () =>
     assert.strictEqual(invalid._tag, "Failure");
   }),
 );
+
+it("accepts immediate V2 sends and rejects unsupported intents or impersonation", () => {
+  const command = {
+    type: "message.dispatch",
+    commandId: "cmd",
+    threadId: "thread",
+    messageId: "message",
+    createdBy: "user",
+    creationSource: "web",
+    text: "hello",
+    attachments: [],
+    dispatchMode: { type: "start_immediately" },
+  };
+  const decode = Schema.decodeUnknownSync(ClientOrchestrationCommand);
+  assert.equal(decode(command).type, "message.dispatch");
+  for (const extra of [
+    { createdBy: "agent" },
+    { creationSource: "provider" },
+    { freshContext: true },
+    { explicitQueue: true },
+    { dispatchMode: { type: "restart_active", targetRunId: "run" } },
+  ]) {
+    assert.throws(() => decode({ ...command, ...extra }));
+  }
+});

@@ -1,0 +1,141 @@
+import type {
+  OrchestrationCommand,
+  OrchestrationEvent,
+  OrchestrationReadModel,
+} from "@notcodex/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import { OrchestrationCommandInvariantError } from "../orchestration/Errors.ts";
+import { requireThread, requireThreadNotArchived } from "../orchestration/commandInvariants.ts";
+import { withEventBase } from "../orchestration/eventBase.ts";
+
+type MessageCommand = Extract<
+  OrchestrationCommand,
+  { type: "message.dispatch" | "thread.turn.start" }
+>;
+
+// Both clients share the same plan validation, lifecycle changes and atomic
+// message/run commit. Modes always come from the target thread.
+export const dispatchMessage = Effect.fn("ThreadMessageIntake.dispatch")(function* (
+  command: MessageCommand,
+  readModel: OrchestrationReadModel,
+) {
+  const input =
+    command.type === "message.dispatch"
+      ? command
+      : { ...command.message, sourcePlanRef: command.sourceProposedPlan };
+  const createdAt =
+    command.type === "message.dispatch"
+      ? DateTime.formatIso(yield* DateTime.now)
+      : command.createdAt;
+  const targetThread = yield* requireThreadNotArchived({
+    readModel,
+    command,
+    threadId: command.threadId,
+  });
+  const sourceProposedPlan = input.sourcePlanRef;
+  const sourceThread = sourceProposedPlan
+    ? yield* requireThread({
+        readModel,
+        command,
+        threadId: sourceProposedPlan.threadId,
+      })
+    : null;
+  const sourcePlan =
+    sourceProposedPlan && sourceThread
+      ? sourceThread.proposedPlans.find((entry) => entry.id === sourceProposedPlan.planId)
+      : null;
+  if (sourceProposedPlan && !sourcePlan) {
+    return yield* new OrchestrationCommandInvariantError({
+      commandType: command.type,
+      detail: `Proposed plan '${sourceProposedPlan.planId}' does not exist on thread '${sourceProposedPlan.threadId}'.`,
+    });
+  }
+  if (sourceThread && sourceThread.projectId !== targetThread.projectId) {
+    return yield* new OrchestrationCommandInvariantError({
+      commandType: command.type,
+      detail: `Proposed plan '${sourceProposedPlan?.planId}' belongs to thread '${sourceThread.id}' in a different project.`,
+    });
+  }
+  const userMessageEvent: Omit<OrchestrationEvent, "sequence"> = {
+    ...(yield* withEventBase({
+      aggregateKind: "thread",
+      aggregateId: command.threadId,
+      occurredAt: createdAt,
+      commandId: command.commandId,
+    })),
+    type: "thread.message-sent",
+    payload: {
+      threadId: command.threadId,
+      messageId: input.messageId,
+      role: "user",
+      text: input.text,
+      attachments: input.attachments,
+      turnId: null,
+      streaming: false,
+      createdAt: createdAt,
+      updatedAt: createdAt,
+    },
+  };
+  const turnStartRequestedEvent: Omit<OrchestrationEvent, "sequence"> = {
+    ...(yield* withEventBase({
+      aggregateKind: "thread",
+      aggregateId: command.threadId,
+      occurredAt: createdAt,
+      commandId: command.commandId,
+    })),
+    causationEventId: userMessageEvent.eventId,
+    type: "thread.turn-start-requested",
+    payload: {
+      threadId: command.threadId,
+      messageId: input.messageId,
+      ...(command.type === "message.dispatch" ? { creationSource: command.creationSource } : {}),
+      ...(command.modelSelection !== undefined ? { modelSelection: command.modelSelection } : {}),
+      ...(command.titleSeed !== undefined ? { titleSeed: command.titleSeed } : {}),
+      runtimeMode: targetThread.runtimeMode,
+      interactionMode: targetThread.interactionMode,
+      ...(sourceProposedPlan !== undefined ? { sourceProposedPlan } : {}),
+      createdAt: createdAt,
+    },
+  };
+  // Real activity resets ANY override: it wakes an explicitly settled
+  // thread, and it clears a keep-active pin back to neutral so the
+  // thread can auto-settle again after this burst of work goes stale.
+  // A snooze clears the same way — sending a message to a snoozed
+  // thread is the user re-engaging, so the return ticket is spent.
+  const lifecycleResetEvents: Array<Omit<OrchestrationEvent, "sequence">> = [];
+  if (targetThread.settledOverride !== null) {
+    lifecycleResetEvents.push({
+      ...(yield* withEventBase({
+        aggregateKind: "thread",
+        aggregateId: command.threadId,
+        occurredAt: createdAt,
+        commandId: command.commandId,
+      })),
+      type: "thread.unsettled",
+      payload: {
+        threadId: command.threadId,
+        reason: "activity",
+        updatedAt: createdAt,
+      },
+    });
+  }
+  if (targetThread.snoozedUntil != null) {
+    lifecycleResetEvents.push({
+      ...(yield* withEventBase({
+        aggregateKind: "thread",
+        aggregateId: command.threadId,
+        occurredAt: createdAt,
+        commandId: command.commandId,
+      })),
+      type: "thread.unsnoozed",
+      payload: {
+        threadId: command.threadId,
+        reason: "activity",
+        updatedAt: createdAt,
+      },
+    });
+  }
+
+  return [...lifecycleResetEvents, userMessageEvent, turnStartRequestedEvent];
+});

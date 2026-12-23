@@ -8,7 +8,7 @@ import * as Option from "effect/Option";
 import * as HttpApiBuilder from "effect/unstable/httpapi/HttpApiBuilder";
 
 import { projectThreadDetailSnapshot } from "./ActivityPayloadProjection.ts";
-import { cleanupFailedUploadedAttachments, normalizeDispatchCommand } from "./Normalizer.ts";
+import { dispatchWithAttachmentCleanup, normalizeOrReplayDispatch } from "./Normalizer.ts";
 import {
   annotateEnvironmentRequest,
   failEnvironmentInternal,
@@ -91,13 +91,22 @@ export const orchestrationHttpApiLayer = HttpApiBuilder.group(
         Effect.fn("environment.orchestration.dispatch")(function* (args) {
           yield* annotateEnvironmentRequest(args.endpoint.name);
           yield* requireEnvironmentScope(AuthOrchestrationOperateScope);
-          const normalizedCommand = yield* normalizeDispatchCommand(args.payload).pipe(
-            Effect.catch(() => failEnvironmentInvalidRequest("invalid_command")),
-          );
-          return yield* orchestrationEngine.dispatch(normalizedCommand).pipe(
-            Effect.tapError(() =>
-              cleanupFailedUploadedAttachments(args.payload, normalizedCommand),
+          const intake = yield* normalizeOrReplayDispatch(args.payload, orchestrationEngine).pipe(
+            Effect.catch(
+              Effect.fnUntraced(function* (cause) {
+                if (cause._tag === "OrchestrationDispatchCommandError")
+                  return yield* failEnvironmentInvalidRequest("invalid_command");
+                return yield* failEnvironmentInternal("orchestration_dispatch_failed", cause);
+              }),
             ),
+          );
+          if (intake.sequence !== undefined) return { sequence: intake.sequence };
+          const normalizedCommand = intake.command;
+          return yield* dispatchWithAttachmentCleanup(
+            args.payload,
+            normalizedCommand,
+            orchestrationEngine.dispatch(normalizedCommand),
+          ).pipe(
             Effect.catch((cause) =>
               failEnvironmentInternal("orchestration_dispatch_failed", cause),
             ),

@@ -1,5 +1,6 @@
 import {
   CommandId,
+  MessageId,
   EnvironmentId,
   ORCHESTRATION_WS_METHODS,
   ProjectId,
@@ -25,6 +26,7 @@ import {
   archiveThread,
   createProject,
   settleThread,
+  startThreadTurn,
   stopThreadSession,
   unsettleThread,
 } from "./commands.ts";
@@ -73,6 +75,57 @@ const makeSupervisor = Effect.fn("TestEnvironmentCommands.makeSupervisor")(funct
 });
 
 describe("environment commands", () => {
+  it.effect(
+    "uses V2 on capable environments and preserves the old bootstrap and fallback commands",
+    () =>
+      Effect.gen(function* () {
+        const dispatched: ClientOrchestrationCommand[] = [];
+        const supervisor = yield* makeSupervisor(dispatched);
+        const input = {
+          commandId: CommandId.make("send-1"),
+          threadId: ThreadId.make("thread-1"),
+          message: {
+            messageId: MessageId.make("message-1"),
+            role: "user",
+            text: "send",
+            attachments: [],
+          },
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          titleSeed: "Title",
+          sourceProposedPlan: { threadId: ThreadId.make("source"), planId: "plan-1" },
+        } as const;
+        for (const options of [
+          {},
+          { messageDispatchSource: "web" },
+          { messageDispatchSource: "web", bootstrap: { runSetupScript: true } },
+        ] as const) {
+          yield* startThreadTurn({ ...input, ...options }).pipe(
+            Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+          );
+        }
+        expect(dispatched[0]).toMatchObject({ type: "thread.turn.start", message: input.message });
+        expect(dispatched[1]).toEqual({
+          type: "message.dispatch",
+          commandId: "send-1",
+          threadId: "thread-1",
+          messageId: "message-1",
+          text: "send",
+          attachments: [],
+          createdBy: "user",
+          creationSource: "web",
+          dispatchMode: { type: "start_immediately" },
+          titleSeed: "Title",
+          sourcePlanRef: input.sourceProposedPlan,
+        });
+        expect(dispatched[2]).toMatchObject({
+          type: "thread.turn.start",
+          bootstrap: { runSetupScript: true },
+        });
+        expect(dispatched[2]).not.toHaveProperty("messageDispatchSource");
+      }).pipe(Effect.provide(TEST_CRYPTO_LAYER)),
+  );
+
   it.effect("adds generated command metadata", () =>
     Effect.gen(function* () {
       const dispatched: ClientOrchestrationCommand[] = [];

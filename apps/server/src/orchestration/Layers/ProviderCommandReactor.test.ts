@@ -394,6 +394,7 @@ describe("ProviderCommandReactor", () => {
           get streamDomainEvents() {
             return engine.streamDomainEvents;
           },
+          replayCommand: engine.replayCommand,
           subscribeDomainEvents: engine.subscribeDomainEvents,
           latestSequence: engine.latestSequence,
         } satisfies OrchestrationEngineService["Service"];
@@ -797,6 +798,42 @@ describe("ProviderCommandReactor", () => {
     expect((await harness.history()).attempts).toMatchObject([
       { status: "failed", providerTurnId: null },
     ]);
+  });
+
+  it("delivers a native V2 message once and exposes it to legacy thread readers", async () => {
+    const harness = await createHarness();
+    const command = {
+      type: "message.dispatch",
+      threadId: ThreadId.make("thread-1"),
+      commandId: CommandId.make("v2-start"),
+      messageId: MessageId.make("v2-msg"),
+      createdBy: "user",
+      creationSource: "mobile",
+      text: "V2 prompt",
+      dispatchMode: { type: "start_immediately" },
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5-codex" },
+      attachments: [],
+    } as const;
+    const accepted = await harness.runEffect(harness.engine.dispatch(command));
+    const replay = await harness.runEffect(harness.engine.dispatch(command));
+    expect(replay).toEqual({ ...accepted, replayed: true });
+    await waitFor(async () => (await harness.history()).runs[0]?.status === "running");
+    expect(harness.sendTurn).toHaveBeenCalledTimes(1);
+    expect(harness.sendTurn.mock.calls[0]?.[0]).toMatchObject({
+      input: "V2 prompt",
+      modelSelection: command.modelSelection,
+    });
+    expect((await harness.readModel()).threads[0]?.messages).toMatchObject([
+      { id: "v2-msg", role: "user", text: "V2 prompt" },
+    ]);
+    expect((await harness.history()).runs).toMatchObject([{ userMessageId: "v2-msg" }]);
+    const events = await harness.runEffect(
+      Stream.runCollect(harness.engine.readEvents(accepted.sequence - 1, 1)),
+    );
+    expect(Array.from(events)[0]).toMatchObject({
+      type: "thread.turn-start-requested",
+      payload: { creationSource: "mobile" },
+    });
   });
 
   it("does not deliver a turn stopped while its provider session was opening", async () => {

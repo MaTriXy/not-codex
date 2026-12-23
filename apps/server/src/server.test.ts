@@ -157,6 +157,7 @@ import * as UsageService from "./usage/UsageService.ts";
 import * as AutomationService from "./automation/Services/AutomationService.ts";
 import * as Data from "effect/Data";
 
+import { makeRecordedTransferTurn } from "../integration/fixtures/transferBudget.ts";
 import { makeOrchestrationIntegrationHarness } from "../integration/OrchestrationEngineHarness.integration.ts";
 import {
   countingWsRpcProtocolLayer,
@@ -796,6 +797,7 @@ const buildAppUnderTest = (options?: {
           }),
           Layer.mock(OrchestrationEngine.OrchestrationEngineService)({
             readEvents: () => Stream.empty,
+            replayCommand: () => Effect.succeed(undefined),
             dispatch: () => Effect.succeed({ sequence: 0 }),
             streamDomainEvents: Stream.empty,
             ...options?.layers?.orchestrationEngine,
@@ -6096,6 +6098,137 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
       assert.equal(shellFetches.filter((id) => id === busyThreadId).length, 1);
       assert.equal(replayLimit, 50);
     }).pipe(Effect.provide(NodeHttpServer.layerTest), TestClock.withLive),
+  );
+
+  it.effect(
+    "sends a V2 message over WebSocket and reads the completed run and legacy transcript",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* Effect.acquireRelease(
+          makeOrchestrationIntegrationHarness(),
+          (h) => h.dispose,
+        );
+        const createdAt = "2026-01-01T00:00:00.000Z";
+        const provider = ProviderDriverKind.make("codex");
+        yield* harness.engine.dispatch({
+          type: "project.create",
+          projectId: defaultProjectId,
+          commandId: CommandId.make("web-v2-project"),
+          workspaceRoot: harness.workspaceDir,
+          title: "Project",
+          defaultModelSelection,
+          createdAt,
+        });
+        yield* harness.engine.dispatch({
+          type: "thread.create",
+          projectId: defaultProjectId,
+          commandId: CommandId.make("web-v2-thread"),
+          threadId: defaultThreadId,
+          title: "Test V2",
+          modelSelection: defaultModelSelection,
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          worktreePath: harness.workspaceDir,
+          branch: "main",
+          createdAt,
+        });
+        yield* harness.adapterHarness!.queueTurnResponseForNextSession(
+          makeRecordedTransferTurn(provider, 0),
+        );
+        const config = yield* buildAppUnderTest({
+          layers: {
+            orchestrationEngine: harness.engine,
+            projectionSnapshotQuery: harness.snapshotQuery,
+          },
+        });
+        const wsUrl = yield* getWsServerUrl("/ws");
+        yield* Effect.scoped(
+          withWsRpcClient(wsUrl, (client) =>
+            Effect.gen(function* () {
+              const fileSystem = yield* FileSystem.FileSystem;
+              const upload = yield* client[WS_METHODS.attachmentsCreateUploadUrl]({
+                name: "screenshot.png",
+                mimeType: "image/png",
+                sizeBytes: 6,
+              });
+              const uploadResponse = yield* HttpClient.post(upload.relativeUrl, {
+                body: HttpBody.uint8Array(new Uint8Array([1, 2, 3, 4, 5, 6]), "image/png"),
+              });
+              assert.equal(uploadResponse.status, 204);
+              const message = {
+                type: "message.dispatch",
+                threadId: defaultThreadId,
+                commandId: CommandId.make("web-v2-send"),
+                messageId: MessageId.make("web-v2-message"),
+                dispatchMode: { type: "start_immediately" },
+                createdBy: "user",
+                creationSource: "web",
+                modelSelection: defaultModelSelection,
+                text: "Test dispatch",
+                attachments: [
+                  {
+                    type: "image",
+                    id: upload.attachmentId,
+                    name: "screenshot.png",
+                    mimeType: "image/png",
+                    sizeBytes: 6,
+                  },
+                ],
+              } as const;
+              const first = yield* client[ORCHESTRATION_WS_METHODS.dispatchCommand](message);
+              const retry = yield* client[ORCHESTRATION_WS_METHODS.dispatchCommand](message);
+              assert.equal(first.sequence, retry.sequence);
+              const copies = yield* fileSystem.readDirectory(config.attachmentsDir);
+              assert.equal(copies.length, 2);
+              assert.include(copies, upload.attachmentId + ".png");
+              const rejected = {
+                ...message,
+                commandId: CommandId.make("web-v2-rejected"),
+                threadId: ThreadId.make("web-v2-missing"),
+              };
+              const send = client[ORCHESTRATION_WS_METHODS.dispatchCommand];
+              const firstError = yield* Effect.flip(send(rejected));
+              assert.include(firstError.message, "web-v2-missing");
+              const path = yield* Path.Path;
+              yield* fileSystem.remove(
+                path.join(config.attachmentsDir, upload.attachmentId + ".png"),
+              );
+              const retryError = yield* Effect.flip(send(rejected));
+              assert.include(retryError.message, "previously rejected");
+              assert.include(retryError.message, "web-v2-missing");
+              assert.deepEqual(yield* send(message), first);
+              const conflict = yield* Effect.flip(
+                send({ ...message, threadId: rejected.threadId }),
+              );
+              assert.include(conflict.message, "web-v2-send");
+              assert.equal((yield* fileSystem.readDirectory(config.attachmentsDir)).length, 1);
+              yield* harness.waitForReceipt(
+                (r) => r.type === "turn.processing.quiesced" && r.threadId === defaultThreadId,
+              );
+              const history = yield* client[ORCHESTRATION_WS_METHODS.getRunHistory]({
+                threadId: defaultThreadId,
+              });
+              assert.equal(history.runs.length, 1);
+              assert.equal(history.runs[0]?.status, "completed");
+              assert.equal(history.attempts.length, 1);
+              assert.equal(history.attempts[0]?.runId, history.runs[0]?.id);
+              assert.equal(history.attempts[0]?.status, "completed");
+              const snapshot = Option.getOrThrow(
+                yield* harness.snapshotQuery.getThreadDetailSnapshot(defaultThreadId),
+              );
+              const saved = snapshot.thread.messages.find((m) => m.role === "user")
+                ?.attachments?.[0];
+              assert.isDefined(saved);
+              assert.include(copies, saved?.id + ".png");
+              assert.equal(snapshot.thread.messages.filter((m) => m.role === "user").length, 1);
+              assert.isTrue(
+                snapshot.thread.messages.some((m) => m.role === "assistant" && m.text.length > 0),
+              );
+            }),
+          ),
+        );
+      }).pipe(Effect.provide(NodeHttpServer.layerTest), TestClock.withLive),
+    30_000,
   );
 
   it.effect("reads a single page of V2 run history through the authenticated connection", () =>

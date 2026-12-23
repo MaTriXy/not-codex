@@ -4882,7 +4882,7 @@
     {
       "sha": "de343914273eceb852a1d1d739cd1d38df7796ee",
       "disposition": "defer",
-      "notes": "Integrated the transactional event sink, typed receipts, per-thread provider execution, turn-start effect recovery and provider transition policy on the existing protocol. New turns also use run and attempt projections, paged history and runtime recovery. Continue with native provider session ownership, context handoff, checkpoints, V2 command intake and client event streams."
+      "notes": "Integrated the transactional event sink, typed receipts, per-thread provider execution, turn-start effect recovery and provider transition policy on the existing protocol. New turns also use run and attempt projections, paged history and runtime recovery. Web clients can negotiate immediate user message.dispatch with compatible servers. Continue with native provider session ownership, context handoff, checkpoints, additional V2 commands and client event streams."
     },
     {
       "sha": "fc480ea66a7c189bb83556c327eca0a161fca7b4",
@@ -4908,6 +4908,11 @@
       "sha": "1d3926b46ead40e053dc3d323e844958cddad3a0",
       "disposition": "defer",
       "notes": "Include unsupported-link handling with the inline HTML renderer from 677d1527c3 and document frame from 4fed6cfb35. Neither component exists in this client."
+    },
+    {
+      "sha": "0b05d9add688ac3f42d9dc506d3ae1a9937fcf24",
+      "disposition": "port",
+      "notes": "Replay the original V2 command receipt after an upload expires. Validate the command type and target thread, preserve rejections, and release duplicate attachment copies on retries."
     }
   ]
 }

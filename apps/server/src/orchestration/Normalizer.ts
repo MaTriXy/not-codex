@@ -17,6 +17,10 @@ import {
   parseThreadSegmentFromAttachmentId,
   resolveAttachmentPath,
 } from "../attachmentStore.ts";
+import type {
+  CommandDispatchResult,
+  OrchestrationEngineShape,
+} from "./Services/OrchestrationEngine.ts";
 import { ServerConfig } from "../config.ts";
 import { parseBase64DataUrl } from "../imageMime.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
@@ -129,13 +133,18 @@ export const normalizeDispatchCommand = (command: ClientOrchestrationCommand) =>
       } satisfies OrchestrationCommand;
     }
 
-    if (canonicalCommand.type !== "thread.turn.start") {
+    if (
+      canonicalCommand.type !== "thread.turn.start" &&
+      canonicalCommand.type !== "message.dispatch"
+    ) {
       return canonicalCommand as OrchestrationCommand;
     }
 
     const claimedAttachmentPaths: string[] = [];
     const normalizedAttachments = yield* Effect.forEach(
-      canonicalCommand.message.attachments,
+      canonicalCommand.type === "message.dispatch"
+        ? canonicalCommand.attachments
+        : canonicalCommand.message.attachments,
       (attachment) =>
         Effect.gen(function* () {
           if (!("dataUrl" in attachment)) {
@@ -259,6 +268,11 @@ export const normalizeDispatchCommand = (command: ClientOrchestrationCommand) =>
       { concurrency: 1 },
     ).pipe(Effect.tapError(() => removeClaimedAttachmentPaths(claimedAttachmentPaths)));
 
+    if (canonicalCommand.type === "message.dispatch")
+      return {
+        ...canonicalCommand,
+        attachments: normalizedAttachments,
+      } satisfies OrchestrationCommand;
     return {
       ...canonicalCommand,
       message: {
@@ -268,32 +282,82 @@ export const normalizeDispatchCommand = (command: ClientOrchestrationCommand) =>
     } satisfies OrchestrationCommand;
   });
 
-export const cleanupFailedUploadedAttachments = Effect.fn(
-  "Normalizer.cleanupFailedUploadedAttachments",
-)(function* (command: ClientOrchestrationCommand, normalizedCommand: OrchestrationCommand) {
-  if (command.type !== "thread.turn.start" || normalizedCommand.type !== "thread.turn.start") {
-    return;
-  }
+// The temporary upload may have expired since a previous dispatch. A failed
+// claim can only replay a persisted result, never start a new turn with raw IDs.
+export const normalizeOrReplayDispatch = Effect.fn("Normalizer.normalizeOrReplayDispatch")(
+  function* (
+    command: ClientOrchestrationCommand,
+    engine: Pick<OrchestrationEngineShape, "replayCommand">,
+  ) {
+    const normalized = yield* Effect.result(normalizeDispatchCommand(command));
+    if (normalized._tag === "Success") return { command: normalized.success } as const;
+    if (command.type === "message.dispatch" && command.attachments.length > 0) {
+      const replay = yield* engine.replayCommand(command);
+      if (replay) return { sequence: replay.sequence } as const;
+    }
+    return yield* normalized.failure;
+  },
+);
 
-  const serverConfig = yield* ServerConfig;
-  const claimedPaths: string[] = [];
-  for (const [index, attachment] of normalizedCommand.message.attachments.entries()) {
-    const original = command.message.attachments[index];
+export const cleanupUncommittedAttachments = Effect.fn("Normalizer.cleanupUncommittedAttachments")(
+  function* (
+    command: ClientOrchestrationCommand,
+    normalizedCommand: OrchestrationCommand,
+    reason: "rejected" | "replayed" = "rejected",
+  ) {
     if (
-      !original ||
-      "dataUrl" in original ||
-      parseThreadSegmentFromAttachmentId(original.id) !== PENDING_ATTACHMENT_THREAD_SEGMENT
-    ) {
-      continue;
-    }
+      (command.type !== "thread.turn.start" && command.type !== "message.dispatch") ||
+      (normalizedCommand.type !== "thread.turn.start" &&
+        normalizedCommand.type !== "message.dispatch")
+    )
+      return;
+    const originalAttachments =
+      command.type === "message.dispatch" ? command.attachments : command.message.attachments;
+    const normalizedAttachments =
+      normalizedCommand.type === "message.dispatch"
+        ? normalizedCommand.attachments
+        : normalizedCommand.message.attachments;
 
-    const claimedPath = resolveAttachmentPath({
-      attachmentsDir: serverConfig.attachmentsDir,
-      attachment,
-    });
-    if (claimedPath) {
-      claimedPaths.push(claimedPath);
+    const serverConfig = yield* ServerConfig;
+    const claimedPaths: string[] = [];
+    for (const [index, attachment] of normalizedAttachments.entries()) {
+      const original = originalAttachments[index];
+      if (
+        !original ||
+        ("dataUrl" in original
+          ? reason !== "replayed"
+          : parseThreadSegmentFromAttachmentId(original.id) !== PENDING_ATTACHMENT_THREAD_SEGMENT)
+      ) {
+        continue;
+      }
+
+      const claimedPath = resolveAttachmentPath({
+        attachmentsDir: serverConfig.attachmentsDir,
+        attachment,
+      });
+      if (claimedPath) {
+        claimedPaths.push(claimedPath);
+      }
     }
-  }
-  yield* removeClaimedAttachmentPaths(claimedPaths);
-});
+    yield* removeClaimedAttachmentPaths(claimedPaths);
+  },
+);
+
+// Normalization creates fresh files before the engine can look up a receipt.
+// Replays keep the files referenced by the original event. Keep this metadata
+// private so both transports still acknowledge the same sequence on a retry.
+export const dispatchWithAttachmentCleanup = <E, R>(
+  command: ClientOrchestrationCommand,
+  normalized: OrchestrationCommand,
+  dispatch: Effect.Effect<CommandDispatchResult, E, R>,
+) => {
+  return dispatch.pipe(
+    Effect.tapError(() => cleanupUncommittedAttachments(command, normalized)),
+    Effect.tap((result) =>
+      result.replayed
+        ? cleanupUncommittedAttachments(command, normalized, "replayed")
+        : Effect.void,
+    ),
+    Effect.map(({ sequence }) => ({ sequence })),
+  );
+};
