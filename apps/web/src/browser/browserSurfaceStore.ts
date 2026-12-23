@@ -26,6 +26,9 @@ export interface BrowserSurfaceContentPresentation {
 }
 
 interface BrowserSurfaceStoreState {
+  readonly activityByTabId: Record<string, number>;
+  readonly acquireActivity: (tabId: string) => () => void;
+
   readonly byTabId: Record<string, BrowserSurfacePresentation>;
   readonly claim: (tabId: string, owner: symbol) => void;
   readonly present: (
@@ -72,6 +75,28 @@ const rectEquals = (left: BrowserSurfaceRect | null, right: BrowserSurfaceRect):
 
 export const useBrowserSurfaceStore = create<BrowserSurfaceStoreState>()((set) => ({
   byTabId: {},
+  activityByTabId: {},
+  acquireActivity: (tabId) => {
+    let released = false;
+    set((state) => ({
+      activityByTabId: {
+        ...state.activityByTabId,
+        [tabId]: (state.activityByTabId[tabId] ?? 0) + 1,
+      },
+    }));
+    return () => {
+      if (released) return;
+      released = true;
+      set((state) => {
+        const count = state.activityByTabId[tabId] ?? 0;
+        const activityByTabId = { ...state.activityByTabId };
+        if (count <= 1) delete activityByTabId[tabId];
+        else activityByTabId[tabId] = count - 1;
+        return { activityByTabId };
+      });
+    };
+  },
+
   claim: (tabId, owner) =>
     set((state) => {
       const current = state.byTabId[tabId];
@@ -168,3 +193,6 @@ export function acquireBrowserSurface(tabId: string): BrowserSurfaceLease {
     },
   };
 }
+
+export const acquireBrowserSurfaceActivity = (tabId: string) =>
+  useBrowserSurfaceStore.getState().acquireActivity(tabId);

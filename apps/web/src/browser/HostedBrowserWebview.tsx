@@ -54,6 +54,7 @@ export function HostedBrowserWebview(props: {
       return {
         rect: resolveBrowserSurfacePanelRect(state.byTabId, tabId),
         visible: current?.visible ?? false,
+        busy: (state.activityByTabId[tabId] ?? 0) > 0,
       };
     }),
   );
@@ -75,7 +76,6 @@ export function HostedBrowserWebview(props: {
 
   const setWebviewRef = useCallback((node: HTMLElement | null) => {
     webviewRef.current = node as ElectronWebview | null;
-    if (node && !node.hasAttribute("allowpopups")) node.setAttribute("allowpopups", "true");
   }, []);
 
   useEffect(() => {
@@ -176,8 +176,10 @@ export function HostedBrowserWebview(props: {
 
   if (!config) return null;
 
+  const renderingActive = active || presentation.busy || activeRecordingTabId === tabId;
   const wrapperStyle = resolveHostedBrowserWebviewWrapperStyle({
     active,
+    renderingActive,
     rect: lastRect,
     hiddenSize,
   });
@@ -189,6 +191,7 @@ export function HostedBrowserWebview(props: {
       style={{ ...wrapperStyle, overscrollBehavior: "contain" }}
       onScroll={syncContentPresentation}
       data-preview-viewport={tabId}
+      data-preview-rendering={renderingActive ? "active" : "suspended"}
     >
       <div className="relative" style={{ width: layout.canvasWidth, height: layout.canvasHeight }}>
         {deviceToolbarVisible && effectiveViewport._tag !== "fill" ? (
@@ -202,6 +205,8 @@ export function HostedBrowserWebview(props: {
         ) : null}
         <webview
           ref={setWebviewRef}
+          // Electron reads this attribute on attach, before the ref runs.
+          {...({ allowpopups: "true" } as unknown as { readonly allowpopups?: boolean })}
           src={initialSrc}
           partition={config.partition}
           webpreferences={config.webPreferences}

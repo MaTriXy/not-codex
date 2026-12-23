@@ -531,9 +531,23 @@ current chat table spacing already protects the last column. The ledger
 records five deferred changes for the server screencast encoder, compact
 thread details, pasted text in forks, RTL label filters and Word previews.
 
+## Desktop preview through `0e2905eb78`
+
+Hidden tabs retain their viewport dimensions. While idle they suspend paint.
+Concurrent automation calls keep the guest active until the last call finishes,
+including failure and timeout paths. Status reads skip script execution in a
+sleeping tab. Recording still requires a visible tab and stops on hide.
+
+Scripted HTTP(S) sign-in popups retain their opener. Use isolated, sandboxed
+windows with Node integration disabled. Block nested popups and deny requests
+before registration. Ordinary web links still load inside the preview.
+
+The two reviewed commits advance the continuous audit. At the same public
+snapshot of `6e24a682aa`, 20,056 commits remain unclassified.
+
 ## Continuing the review
 
-Resume the [bounded audit](./t3code-sync.md#local-audit) at `ff1761012a`. The
+Resume the [bounded audit](./t3code-sync.md#local-audit) at `0009aacdf1`. The
 orchestration replacement in `de34391427` touches 1,907 files and changes provider
 ownership. Test migration and reconnects using isolated copies of older databases.
 Review hosted services, analytics and product identity separately.

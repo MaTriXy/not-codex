@@ -216,6 +216,14 @@ describe("PreviewManager", () => {
     withManager((manager) =>
       Effect.gen(function* () {
         const loadURL = vi.fn(async () => undefined);
+        const installHandler =
+          vi.fn<
+            (
+              handler: (
+                details: Pick<Electron.HandlerDetails, "url" | "disposition">,
+              ) => Electron.WindowOpenHandlerResponse,
+            ) => void
+          >();
         const listeners = new Map<string, (...args: never[]) => void>();
         fromId.mockReturnValue({
           id: 42,
@@ -234,7 +242,7 @@ describe("PreviewManager", () => {
           ipc: { on: vi.fn(), off: vi.fn() },
           send: webviewSend,
           navigationHistory: { canGoBack: () => false, canGoForward: () => false },
-          setWindowOpenHandler: vi.fn(),
+          setWindowOpenHandler: installHandler,
           debugger: {
             isAttached: () => false,
             attach: vi.fn(),
@@ -260,6 +268,40 @@ describe("PreviewManager", () => {
 
         expect(loadURL).toHaveBeenCalledOnce();
         expect(loadURL).toHaveBeenCalledWith("http://localhost:3200/");
+        const handler = installHandler.mock.calls[0]![0];
+        for (const url of ["https://example.com/oauth", "http://localhost:3200/auth"]) {
+          expect(handler({ url, disposition: "new-window" })).toMatchObject({
+            action: "allow",
+            overrideBrowserWindowOptions: {
+              webPreferences: {
+                sandbox: true,
+                contextIsolation: true,
+                nodeIntegration: false,
+                webviewTag: false,
+              },
+            },
+          });
+        }
+        expect(loadURL).toHaveBeenCalledOnce();
+        const childHandler = vi.fn();
+        listeners.get("did-create-window")?.({
+          webContents: { setWindowOpenHandler: childHandler },
+        } as never);
+        expect(childHandler.mock.calls[0]![0]()).toEqual({ action: "deny" });
+        for (const url of [
+          "about:blank",
+          "javascript:alert(1)",
+          "file:///etc/passwd",
+          "vscode://example",
+          "invalid",
+        ]) {
+          expect(handler({ url, disposition: "new-window" })).toEqual({ action: "deny" });
+        }
+        expect(handler({ url: "https://example.com/link", disposition: "foreground-tab" })).toEqual(
+          { action: "deny" },
+        );
+        yield* Effect.yieldNow;
+        expect(loadURL).toHaveBeenCalledWith("https://example.com/link");
       }),
     ),
   );

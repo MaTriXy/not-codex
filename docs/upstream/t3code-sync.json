@@ -12,7 +12,7 @@
     "sha": "e0806d726e7d0143f59094036b5ced62ea2ec069"
   },
   "lastAudited": {
-    "sha": "a40aef4ccbc10b7bcd7bc817151db8d5a9b1c257"
+    "sha": "0e2905eb783fd2385f358a95f0b25bbf07ff7122"
   },
   "lastIntegrated": {
     "sha": "1a6599437b6ad77330923819613cc28be3b33945"
@@ -5198,6 +5198,16 @@
       "sha": "6e24a682aaa5d921913527853c18888443b68b9d",
       "disposition": "defer",
       "notes": "Keep unqualified keycaps together when introducing the upstream Word glyph layout. Not Codex does not have its Word preview renderer."
+    },
+    {
+      "sha": "ff1761012af46ceb5f1ecc9b2be00aae288a1691",
+      "disposition": "port",
+      "notes": "Suspend paint for idle hidden previews. Wake guests for concurrent automation requests and keep the Not Codex recording lifecycle active until cleanup."
+    },
+    {
+      "sha": "0e2905eb783fd2385f358a95f0b25bbf07ff7122",
+      "disposition": "port",
+      "notes": "Allow isolated HTTP(S) sign-in popups while keeping ordinary links in the preview tab. Deny nested windows and unregistered guests."
     }
   ]
 }

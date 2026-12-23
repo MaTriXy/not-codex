@@ -257,6 +257,7 @@ export async function startBrowserRecording(tabId: string): Promise<string> {
     lifecycle: { phase: "starting" },
   };
   active = recording;
+  appAtomRegistry.set(activeBrowserRecordingTabIdAtom, tabId);
   try {
     try {
       unsubscribeFrames ??= bridge.recording.onFrame(drawFrame);
@@ -324,7 +325,6 @@ export async function startBrowserRecording(tabId: string): Promise<string> {
       throw recordingStartupCancelledError(recording);
     }
     recording.lifecycle = { phase: "recording" };
-    appAtomRegistry.set(activeBrowserRecordingTabIdAtom, tabId);
     return startedAt;
   } finally {
     settleStartup?.();
