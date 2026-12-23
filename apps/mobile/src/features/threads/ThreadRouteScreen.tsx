@@ -933,6 +933,7 @@ function ThreadRouteContent(
           onStopThread={handleStopThread}
           onSendMessage={composer.onSendMessage}
           canQueueMessage={composer.canQueueMessage}
+          cancelFreshSession={composer.cancelFreshSession}
           canRestartRun={composer.canRestartRun}
           onReconnectEnvironment={handleReconnectEnvironment}
           onUpdateThreadModelSelection={composer.onUpdateModelSelection}

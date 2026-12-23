@@ -327,6 +327,7 @@ function reduceThreadDetailEvent(
               {
                 runId,
                 messageId: event.payload.messageId,
+                ...(event.payload.freshContext ? { freshContext: true } : {}),
                 ...(thread.waitingRuns?.[0]?.queueHeld ? { queueHeld: true } : {}),
               },
             ],

@@ -175,6 +175,23 @@ const makeOrchestrationEngine = Effect.gen(function* () {
       if (existingReceipt.value.status === "accepted") {
         const originalEvent = () =>
           Stream.runHead(eventStore.readFromSequence(existingReceipt.value.resultSequence - 1, 1));
+        if (command.type === "thread.turn.start") {
+          const original = yield* originalEvent();
+          const payload =
+            Option.isSome(original) && original.value.type === "thread.turn-start-requested"
+              ? original.value.payload
+              : undefined;
+          if (!!payload?.freshContext !== !!command.freshContext)
+            return yield* new OrchestrationCommandIdConflictError({
+              commandId: command.commandId,
+              receiptCommandType: command.type,
+              commandType: command.type,
+              receiptAggregateKind: "message",
+              receiptAggregateId: payload?.messageId ?? "unknown",
+              commandAggregateKind: "message",
+              commandAggregateId: command.message.messageId,
+            });
+        }
         if (command.type === "message.dispatch") {
           const original = yield* originalEvent();
           const request =
@@ -223,6 +240,7 @@ const makeOrchestrationEngine = Effect.gen(function* () {
                     : "start_immediately");
           const requested = command.dispatchMode;
           if (
+            !!request?.freshContext !== !!command.freshContext ||
             messageId !== command.messageId ||
             (requested.type === "restart_active" &&
               ((command.modelSelection && restarted?.restart?.modelSelection
@@ -560,10 +578,20 @@ const makeOrchestrationEngine = Effect.gen(function* () {
           "orchestration.aggregate_id": aggregateRef.aggregateId,
         });
 
-        const replay = yield* replayCommand(envelope.command);
+        // A fresh turn never attaches to an active provider session. Normalize
+        // before checking receipts so a retry observes the same queue intent.
+        const requested = envelope.command;
+        const effective =
+          requested.type === "message.dispatch" &&
+          requested.freshContext &&
+          (requested.dispatchMode.type === "steer_active" ||
+            requested.dispatchMode.type === "restart_active")
+            ? { ...requested, dispatchMode: { type: "queue_after_active" as const } }
+            : requested;
+        const replay = yield* replayCommand(effective);
         if (replay) return replay;
 
-        const canonicalCommand = yield* workspaceIdentity.canonicalizeCommand(envelope.command);
+        const canonicalCommand = yield* workspaceIdentity.canonicalizeCommand(effective);
 
         if (
           canonicalCommand.type === "project.workspace.repair" ||
@@ -730,7 +758,7 @@ const makeOrchestrationEngine = Effect.gen(function* () {
                     : event,
                 );
           return yield* sink.writeWithEffects(
-            envelope.command,
+            effective,
             aggregateRef,
             eventBases,
             commandReadModel,

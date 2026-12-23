@@ -1194,10 +1194,12 @@ it("accepts immediate V2 sends and rejects unsupported intents or impersonation"
       request: command,
     }),
   );
+  const fresh = decode({ ...command, freshContext: true });
+  assert.isTrue(fresh.type === "message.dispatch" && fresh.freshContext === true);
   for (const extra of [
     { createdBy: "agent" },
     { creationSource: "provider" },
-    { freshContext: true },
+    { freshContext: "true" },
     { explicitQueue: true },
     { dispatchMode: { type: "restart_active" } },
     { dispatchMode: { type: "restart_active", targetTurnId: "" } },

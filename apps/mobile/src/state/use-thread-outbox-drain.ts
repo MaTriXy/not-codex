@@ -243,6 +243,7 @@ export function useThreadOutboxDrain(): void {
           messageId: queuedMessage.messageId,
           text: queuedMessage.text,
           attachments,
+          ...(queuedMessage.freshContext ? { freshContext: true } : {}),
           creationSource: "mobile" as const,
           modelSelection: settings.modelSelection,
         };
@@ -316,6 +317,7 @@ export function useThreadOutboxDrain(): void {
         environmentId: queuedMessage.environmentId,
         input: {
           commandId: queuedMessage.commandId,
+          ...(queuedMessage.freshContext ? { freshContext: true } : {}),
           messageDispatchSource: queuedMessage.messageDispatchSource,
           threadId: queuedMessage.threadId,
           message: {
@@ -432,6 +434,8 @@ export function useThreadOutboxDrain(): void {
         supportsRestart: capabilities?.restartActiveRun,
         sourceProviderInstanceId: nextQueuedMessage.sourceProviderInstanceId,
         supportsRestartWithProvider: capabilities?.restartWithProvider,
+        freshContext: nextQueuedMessage.freshContext,
+        supportsFreshContext: capabilities?.freshContext,
         queueAfterActive: nextQueuedMessage.queueAfterActive,
         supportsQueueAfterActive: capabilities?.queueAfterActive,
         hasInlineImages: nextQueuedMessage.attachments.length > 0,

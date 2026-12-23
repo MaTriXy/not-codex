@@ -68,6 +68,7 @@ import Migration0058 from "./Migrations/058_ClaudeForkPoints.ts";
 import Migration0059 from "./Migrations/059_NativeForkPoints.ts";
 import Migration0060 from "./Migrations/060_OpenProviderWork.ts";
 import Migration0061 from "./Migrations/061_PendingMergeBacks.ts";
+import Migration0062 from "./Migrations/062_ContextBoundaries.ts";
 import Migration0057 from "./Migrations/057_ThreadForks.ts";
 import Migration0056 from "./Migrations/056_WorkspaceCheckpointBases.ts";
 import Migration0049 from "./Migrations/049_OrchestrationV2.ts";
@@ -147,6 +148,7 @@ export const migrationEntries = [
   [59, "NativeForkPoints", Migration0059],
   [60, "OpenProviderWork", Migration0060],
   [61, "PendingMergeBacks", Migration0061],
+  [62, "ContextBoundaries", Migration0062],
 ] as const;
 
 export const makeMigrationLoader = (throughId?: number) =>

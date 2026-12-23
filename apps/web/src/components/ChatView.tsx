@@ -1,3 +1,9 @@
+import {
+  armFreshSession,
+  disarmFreshSession,
+  freshSessionArms,
+} from "@notcodex/client-runtime/state/threads";
+import { isClearComposerCommand } from "@notcodex/shared/composerTrigger";
 import { useStartSideChat } from "../hooks/useStartSideChat";
 import { parseSideChatCommand, quoteSideChatReply } from "../lib/sideChat";
 import { MergeBackButton } from "./chat/MergeBackButton";
@@ -2140,9 +2146,10 @@ function ChatViewContent(props: ChatViewProps) {
       ? null
       : JSON.stringify([id, latestCheckpointCompletedAt]);
   }, [threadActivities, latestCheckpointCompletedAt]);
+  const freshArm = useAtomValue(freshSessionArms).get(routeThreadKey);
   const activeContextWindow = useMemo(
-    () => deriveLatestContextWindowSnapshot(threadActivities),
-    [threadActivities],
+    () => (freshArm ? null : deriveLatestContextWindowSnapshot(threadActivities)),
+    [freshArm, threadActivities],
   );
   const agentSessionLive = phase !== "disconnected";
   const agentPanelModel = useMemo(
@@ -3029,6 +3036,7 @@ function ChatViewContent(props: ChatViewProps) {
       ? `${activeThread.id}:${activeContextWindow.updatedAt}`
       : null;
   const compactDisabled =
+    !!freshArm ||
     workspaceMissing ||
     !activeThread ||
     !activeProject ||
@@ -5016,6 +5024,11 @@ function ChatViewContent(props: ChatViewProps) {
     return result._tag !== "Failure";
   };
 
+  const freshContextAvailable =
+    !!workspaceCapabilities?.freshContext &&
+    !!serverThread &&
+    !serverThread.archivedAt &&
+    (!!serverThread.messages.length || !!threadDetail?.forkedFrom || !!threadDetail?.sideChatOf);
   const onSend = async (
     e?: { preventDefault: () => void },
     mode?: "queue" | "restart" | RestartProviderOption,
@@ -5023,9 +5036,18 @@ function ChatViewContent(props: ChatViewProps) {
     const sideQuestion = workspaceCapabilities?.sideChats
       ? parseSideChatCommand(promptRef.current)
       : null;
-    const queueAfterActive = sideQuestion === null && mode === "queue";
-    const target = sideQuestion === null && typeof mode === "object" ? mode : undefined;
-    const restart = sideQuestion === null && (mode === "restart" || !!target);
+    const freshToken =
+      sideQuestion === null ? appAtomRegistry.get(freshSessionArms).get(routeThreadKey) : undefined;
+    const queueAfterActive =
+      sideQuestion === null &&
+      (mode === "queue" ||
+        (!!freshToken &&
+          (mode === "restart" ||
+            typeof mode === "object" ||
+            serverThread?.session?.status === "running")));
+    const target =
+      !freshToken && sideQuestion === null && typeof mode === "object" ? mode : undefined;
+    const restart = !freshToken && sideQuestion === null && (mode === "restart" || !!target);
     e?.preventDefault();
     if ((workspaceMissing || phase === "connecting") && !activePendingProgress) return;
     if ((queueAfterActive && !canQueueMessage) || (restart && !restartTurnId)) return;
@@ -5072,6 +5094,36 @@ function ChatViewContent(props: ChatViewProps) {
       selectedPromptEffort: ctxSelectedPromptEffort,
       selectedModelSelection: draftSelection,
     } = sendCtx;
+    if (
+      freshContextAvailable &&
+      isClearComposerCommand(promptRef.current) &&
+      composerImages.length === 0 &&
+      composerFiles.length === 0 &&
+      composerTerminalContexts.length === 0 &&
+      composerElementContexts.length === 0 &&
+      composerPreviewAnnotations.length === 0 &&
+      composerReviewComments.length === 0
+    ) {
+      if (threadDetail?.pendingMergeBackFrom) {
+        setThreadError(
+          activeThread.id,
+          "Send a message with the merged context before using /clear.",
+        );
+        return;
+      }
+      armFreshSession(appAtomRegistry, routeThreadKey);
+      promptRef.current = "";
+      clearComposerDraftContent(composerDraftTarget);
+      composerRef.current?.resetCursorState();
+      return;
+    }
+    if (freshToken && !freshContextAvailable) {
+      setThreadError(
+        activeThread.id,
+        "Fresh sessions are unavailable. Cancel the fresh session to send normally.",
+      );
+      return;
+    }
     const ctxSelectedModelSelection = target?.selection ?? draftSelection;
     if (sideQuestion !== null && !canStartSideChat) {
       setThreadError(activeThread.id, "Start a side chat from an existing parent conversation.");
@@ -5095,6 +5147,7 @@ function ChatViewContent(props: ChatViewProps) {
     });
     if (
       sideQuestion === null &&
+      !freshToken &&
       showPlanFollowUpPrompt &&
       activeProposedPlan &&
       composerImages.length === 0 &&
@@ -5308,7 +5361,7 @@ function ChatViewContent(props: ChatViewProps) {
     });
     const steerTurnId = restart
       ? restartTurnId
-      : !queueAfterActive && canQueueMessage && serverThread
+      : !freshToken && !queueAfterActive && canQueueMessage && serverThread
         ? activeSteerTarget(
             serverThread,
             {
@@ -5578,6 +5631,7 @@ function ChatViewContent(props: ChatViewProps) {
                 messageId: messageIdForSend,
                 text: outgoingMessageText,
                 attachments: queuedAttachments,
+                ...(freshToken ? { freshContext: true } : {}),
                 creationSource: "web",
                 modelSelection: ctxSelectedModelSelection,
                 titleSeed: title,
@@ -5587,6 +5641,7 @@ function ChatViewContent(props: ChatViewProps) {
               environmentId,
               input: {
                 messageDispatchSource,
+                ...(freshToken ? { freshContext: true } : {}),
                 deferredWorktreeLaunch: capabilities?.deferredWorktreeLaunch,
                 deferredExistingWorktreeLaunch: capabilities?.deferredExistingWorktreeLaunch,
                 deferredRootLaunch: capabilities?.deferredRootLaunch,
@@ -5609,6 +5664,7 @@ function ChatViewContent(props: ChatViewProps) {
         failure = startResult;
       } else {
         turnStartSucceeded = true;
+        if (freshToken) disarmFreshSession(appAtomRegistry, routeThreadKey, freshToken);
         if (turnUsesAttachmentUploads) {
           releaseDraftAttachments(composerAttachmentsSnapshot);
         }
@@ -6904,6 +6960,26 @@ function ChatViewContent(props: ChatViewProps) {
                       ref={attachDraftHeroComposerAnchorRef}
                       className="relative z-10 mx-auto w-full max-w-3xl"
                     >
+                      {freshArm && (
+                        <div
+                          role="status"
+                          className="flex items-center justify-between gap-2 rounded-lg border bg-muted px-3 py-1 text-xs"
+                        >
+                          <span>
+                            The next message starts a fresh session. Earlier messages stay visible.
+                          </span>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            onClick={() =>
+                              disarmFreshSession(appAtomRegistry, routeThreadKey, freshArm)
+                            }
+                          >
+                            Cancel fresh session
+                          </Button>
+                        </div>
+                      )}
                       <ChatComposer
                         composerRef={composerRef}
                         bannerItems={visibleComposerBannerItems}
@@ -6967,10 +7043,11 @@ function ChatViewContent(props: ChatViewProps) {
                         composerFilesRef={composerFilesRef}
                         composerTerminalContextsRef={composerTerminalContextsRef}
                         composerElementContextsRef={composerElementContextsRef}
+                        freshContextAvailable={freshContextAvailable}
                         sideChatsAvailable={canStartSideChat}
                         onSend={onSend}
                         canQueueMessage={canQueueMessage}
-                        canRestartRun={!!restartTurnId}
+                        canRestartRun={!freshArm && !!restartTurnId}
                         restartProviders={
                           restartTurnId &&
                           currentInstance &&

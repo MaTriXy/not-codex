@@ -5209,6 +5209,7 @@ describe("ProviderCommandReactor", () => {
       providerInstanceId: ProviderInstanceId,
       answer?: string,
       nativeForkPoint?: { sessionId: string; messageId: string; sessionFile?: string },
+      freshContext = false,
     ) => {
       const id = prefix + index;
       const turnId = asTurnId("turn-" + id);
@@ -5216,6 +5217,7 @@ describe("ProviderCommandReactor", () => {
       await harness.runEffect(
         harness.engine.dispatch({
           ...queueAfterActive(id),
+          ...(freshContext ? { freshContext: true } : {}),
           threadId,
           dispatchMode: { type: "start_immediately" },
         }),
@@ -5470,6 +5472,226 @@ describe("ProviderCommandReactor", () => {
     threadId: ThreadId.make("side-thread"),
     createdAt: fork.createdAt,
   } as const;
+
+  it("protects a running legacy session without a V2 run from an immediate fresh context request", async () => {
+    const h = await createHarness();
+    const turn = turnFor("thread-1");
+    await h.runEffect(
+      h.engine.dispatch({
+        type: "thread.session.set",
+        threadId: turn.threadId,
+        commandId: CommandId.make("bind-legacy"),
+        createdAt: turn.createdAt,
+        session: {
+          threadId: turn.threadId,
+          providerName: "codex",
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          status: "running",
+          runtimeMode: "approval-required",
+          activeTurnId: asTurnId("legacy-turn"),
+          lastError: null,
+          updatedAt: turn.createdAt,
+        },
+      }),
+    );
+    await expect(h.runEffect(h.engine.dispatch({ ...turn, freshContext: true }))).rejects.toThrow(
+      /queue this message/i,
+    );
+    expect(h.startSession).not.toHaveBeenCalled();
+    expect(h.sendTurn).not.toHaveBeenCalled();
+  });
+
+  it.each(["steer_active", "restart_active"] as const)(
+    "queues a fresh context request instead of %s",
+    async (mode) => {
+      const h = await createHarness();
+      const turn = turnFor("thread-1");
+      await h.runEffect(h.engine.dispatch(turn));
+      await waitFor(async () => (await h.history()).runs[0]?.status === "running");
+      const turnId = asTurnId("turn-1");
+      const session = (running: boolean) =>
+        h.runEffect(
+          h.engine.dispatch({
+            type: "thread.session.set",
+            threadId: turn.threadId,
+            commandId: CommandId.make("bind-" + running),
+            createdAt: turn.createdAt,
+            session: {
+              threadId: turn.threadId,
+              providerName: "codex",
+              providerInstanceId: ProviderInstanceId.make("codex"),
+              status: running ? "running" : "ready",
+              runtimeMode: "approval-required",
+              activeTurnId: running ? turnId : null,
+              lastError: null,
+              updatedAt: turn.createdAt,
+            },
+          }),
+        );
+      await session(true);
+      const command = {
+        ...queueAfterActive("fresh"),
+        freshContext: true,
+        dispatchMode:
+          mode === "steer_active"
+            ? { type: "steer_active" as const, targetTurnId: turnId }
+            : { type: "restart_active" as const, targetTurnId: turnId },
+      } as const;
+      const ack = await h.runEffect(h.engine.dispatch(command));
+      expect(await h.runEffect(h.engine.dispatch(command))).toEqual({ ...ack, replayed: true });
+      const queued = (await h.history()).runs.at(-1)!;
+      expect(queued).toMatchObject({ status: "queued", freshContext: true });
+      expect((await h.detail())?.waitingRuns).toMatchObject([
+        { runId: queued.id, freshContext: true },
+      ]);
+      await expect(
+        h.runEffect(
+          h.engine.dispatch({
+            type: "queued-message.promote-to-steer",
+            threadId: turn.threadId,
+            commandId: CommandId.make("promote-fresh"),
+            queuedRunId: queued.id,
+            targetTurnId: turnId,
+          }),
+        ),
+      ).rejects.toThrow();
+      expect(h.sendTurn).toHaveBeenCalledTimes(1);
+      await session(false);
+      await waitFor(() => h.sendTurn.mock.calls.length === 2);
+      expect(h.startSession.mock.calls.at(-1)?.[1]).toMatchObject({ freshWorkspace: true });
+      expect(h.sendTurn.mock.calls.at(-1)?.[0]).toMatchObject({ input: "later fresh" });
+      expect(h.interruptTurn).not.toHaveBeenCalled();
+    },
+  );
+
+  it("persists fresh context across replay, provider switch and historical forks", async () => {
+    const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-fresh-"));
+    const options = { baseDir, fileBacked: true };
+    const h = await createHarness(options);
+    const codex = ProviderInstanceId.make("codex");
+    const { complete, threadId } = conversationFixture(h);
+    await complete(1, codex, "before clear");
+    await complete(2, codex, "after clear", undefined, true);
+    expect(h.startSession.mock.calls.at(-1)?.[1]).toMatchObject({ freshWorkspace: true });
+    expect(h.startSession.mock.calls.at(-1)?.[1]).not.toHaveProperty("resumeCursor");
+    expect(h.sendTurn.mock.calls[1]?.[0]).toMatchObject({ input: "later 2" });
+    expect(h.sendTurn.mock.calls[1]?.[0]).not.toHaveProperty("history");
+    expect((await h.detail())?.messages.map((m) => m.text).toSorted()).toEqual([
+      "after clear",
+      "before clear",
+      "later 1",
+      "later 2",
+    ]);
+    expect(
+      (await h.detail())?.activities.filter(
+        (activity) => activity.kind === "context.fresh-session",
+      ),
+    ).toMatchObject([{ turnId: "turn-2" }]);
+    expect((await h.history()).runs[1]?.freshContext).toBe(true);
+    await expect(
+      h.runEffect(
+        h.engine.dispatch({
+          ...queueAfterActive("2"),
+          dispatchMode: { type: "start_immediately" },
+        }),
+      ),
+    ).rejects.toThrow();
+    await closeHarness();
+    const db = new NodeSqlite.DatabaseSync(NodePath.join(h.stateDir, "state.sqlite"));
+    try {
+      db.exec("DELETE FROM projection_state");
+      const next = await createHarness(options);
+      await next.runEffect(next.engine.dispatch(fork));
+      await next.runEffect(next.engine.dispatch(sideChat));
+      const read = (id: ThreadId) =>
+        JSON.parse(
+          String(
+            db
+              .prepare("SELECT history_json FROM orchestration_v2_thread_forks WHERE thread_id=?")
+              .get(id)?.history_json,
+          ),
+        );
+      expect(read(fork.threadId)).toEqual([{ prompt: "later 1", answer: "before clear" }]);
+      expect(read(sideChat.threadId)).toEqual([{ prompt: "later 2", answer: "after clear" }]);
+      await next.runEffect(next.engine.dispatch(switchProvider));
+      await next.runEffect(next.engine.dispatch(turnFor(threadId)));
+      await waitFor(() => next.sendTurn.mock.calls.length === 1);
+      const sent = JSON.stringify(next.sendTurn.mock.calls[0]?.[0]);
+      expect(sent).toContain("after clear");
+      expect(sent).not.toMatch(/before clear|later 1/);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("respects fresh context in a fork and never merges pre-clear messages back", async () => {
+    const h = await createHarness();
+    const child = await setupMergeBack(h);
+    const codex = ProviderInstanceId.make("codex");
+    await child.complete(2, codex, "new result", undefined, true);
+    await h.runEffect(
+      h.engine.dispatch({ ...mergeBack, sourceTurnId: asTurnId("turn-fork-thread-2") }),
+    );
+    await expect(
+      h.runEffect(h.engine.dispatch({ ...turnFor("thread-1"), freshContext: true })),
+    ).rejects.toThrow(/without \/clear/i);
+    await conversationFixture(h, fork.sourceThreadId, 1).complete(2, codex);
+    const delivery = JSON.stringify(h.sendTurn.mock.calls.at(-1)?.[0]);
+    expect(delivery).toContain("new result");
+    expect(delivery).not.toMatch(/fork reply|inherited parent/);
+  });
+
+  it("discards pending fork history when the first send requests fresh context", async () => {
+    const h = await createHarness();
+    await conversationFixture(h).complete(1, ProviderInstanceId.make("codex"));
+    await h.runEffect(h.engine.dispatch(fork));
+    await h.runEffect(h.engine.dispatch({ ...turnFor(fork.threadId), freshContext: true }));
+    await waitFor(() => h.sendTurn.mock.calls.length === 2);
+    expect(h.startSession.mock.calls.at(-1)?.[2]).toBeUndefined();
+    expect(h.sendTurn.mock.calls[1]?.[0]).not.toHaveProperty("history");
+    expect(h.sendTurn.mock.calls[1]?.[0]).toMatchObject({ input: "message for fork-thread" });
+  });
+
+  it("restores earlier context after a rewind across a fresh context boundary", async () => {
+    const h = await createHarness();
+    const { threadId, complete } = conversationFixture(h);
+    const codex = ProviderInstanceId.make("codex");
+    for (const n of [1, 2]) {
+      await complete(n, codex, "result " + n, undefined, n === 2);
+      await h.runEffect(
+        h.engine.dispatch({
+          type: "thread.turn.diff.complete",
+          commandId: CommandId.make("checkpoint-" + n),
+          threadId,
+          turnId: asTurnId("turn-" + n),
+          checkpointTurnCount: n,
+          checkpointRef: CheckpointRef.make("refs/checkpoints/" + n),
+          status: "ready",
+          files: [],
+          completedAt: fork.createdAt,
+          createdAt: fork.createdAt,
+        }),
+      );
+    }
+    expect(await h.diffContext(threadId)).toMatchObject({
+      value: { crossesContextBoundary: true },
+    });
+    await h.runEffect(
+      h.engine.dispatch({
+        type: "thread.revert.complete",
+        threadId,
+        commandId: CommandId.make("rewind"),
+        turnCount: 1,
+        createdAt: fork.createdAt,
+      }),
+    );
+    await h.runEffect(h.engine.dispatch(turnFor(threadId)));
+    await waitFor(() => h.sendTurn.mock.calls.length === 3);
+    expect(h.startSession.mock.calls.at(-1)?.[1]).toMatchObject({ freshWorkspace: true });
+    expect(h.sendTurn.mock.calls.at(-1)?.[0]).toMatchObject({
+      history: [{ prompt: "later 1", answer: "result 1" }],
+    });
+  });
 
   it("opens a side chat before a stable turn and protects the shared folder", async () => {
     const h = await createHarness();

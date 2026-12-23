@@ -6,6 +6,7 @@ import * as SqlClient from "effect/unstable/sql/SqlClient";
 import { makeContextHandoffs } from "../../orchestration-v2/ContextHandoff.ts";
 import { runMigrations } from "../Migrations.ts";
 import * as NodeSqliteClient from "../NodeSqliteClient.ts";
+import createContextBoundaries from "./062_ContextBoundaries.ts";
 
 it.layer(NodeSqliteClient.layerMemory())("055_ProviderHandoffIndexes", (it) => {
   it.effect("reads the same recent history after upgrade without sorting the whole thread", () =>
@@ -31,6 +32,8 @@ it.layer(NodeSqliteClient.layerMemory())("055_ProviderHandoffIndexes", (it) => {
       yield* sql`INSERT INTO orchestration_v2_effect_outbox(effect_id,event_sequence,command_id,thread_id,effect_type,payload_json,status,available_at,created_at,updated_at)
         VALUES ('steer',1,'cmd',${threadId},'provider-turn.steer','{"runId":"turn-5","turnId":"turn-5","messageId":"follow"}','succeeded','now','now','now')`;
 
+      // The current reader requires this table even on the pre-index fixture.
+      yield* createContextBoundaries;
       const handoffs = yield* makeContextHandoffs;
       const before = yield* handoffs.prepare(threadId, "continue");
       assert.lengthOf(before?.history ?? [], PROVIDER_HISTORY_EXCHANGE_LIMIT);
@@ -38,6 +41,7 @@ it.layer(NodeSqliteClient.layerMemory())("055_ProviderHandoffIndexes", (it) => {
         before?.history?.slice(0, 3).map((item) => item.prompt),
         ["user-2", "user-3", "user-5\nfollow-up"],
       );
+      yield* sql`DROP TABLE orchestration_v2_context_boundaries`;
       yield* runMigrations();
       yield* runMigrations();
 

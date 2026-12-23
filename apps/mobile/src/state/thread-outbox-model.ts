@@ -33,6 +33,8 @@ const STEER_SCHEMA_VERSION = 6;
 const RESTART_SCHEMA_VERSION = 7;
 // Earlier clients must not drop the confirmed source of a provider transfer.
 const TRANSFER_SCHEMA_VERSION = 8;
+// Older clients must never strip the fresh-session intent and resume a conversation.
+const FRESH_SCHEMA_VERSION = 9;
 const THREAD_OUTBOX_MAX_RETRY_DELAY_MS = 16_000;
 
 const QueuedThreadCreationSchema = Schema.Struct({
@@ -57,6 +59,7 @@ export const QueuedThreadMessageSchema = Schema.Struct({
     STEER_SCHEMA_VERSION,
     RESTART_SCHEMA_VERSION,
     TRANSFER_SCHEMA_VERSION,
+    FRESH_SCHEMA_VERSION,
   ]),
   environmentId: EnvironmentId,
   threadId: ThreadId,
@@ -67,6 +70,7 @@ export const QueuedThreadMessageSchema = Schema.Struct({
   steerTurnId: Schema.optionalKey(TurnId),
   restartActive: Schema.optionalKey(Schema.Literal(true)),
   sourceProviderInstanceId: Schema.optionalKey(ProviderInstanceId),
+  freshContext: Schema.optionalKey(Schema.Literal(true)),
   queueAfterActive: Schema.optionalKey(Schema.Literal(true)),
   text: Schema.String,
   attachments: Schema.Array(DraftComposerAttachmentSchema),
@@ -79,6 +83,18 @@ export const QueuedThreadMessageSchema = Schema.Struct({
   createdAt: IsoDateTime,
 }).check(
   Schema.makeFilter((message) => {
+    if (message.freshContext || message.schemaVersion === FRESH_SCHEMA_VERSION)
+      return (
+        (message.schemaVersion === FRESH_SCHEMA_VERSION &&
+          !!message.freshContext &&
+          !message.creation &&
+          !message.steerTurnId &&
+          !message.restartActive &&
+          !message.sourceProviderInstanceId &&
+          (!message.queueAfterActive || message.messageDispatchSource === "mobile") &&
+          (message.text.trim().length > 0 || message.attachments.length > 0)) ||
+        "Fresh sessions need their own turn in an existing thread."
+      );
     if (
       message.sourceProviderInstanceId &&
       (!message.restartActive ||
@@ -142,6 +158,7 @@ export interface QueuedThreadMessage {
   readonly commandId: CommandId;
   readonly messageDispatchSource?: "mobile";
   readonly modelSelectionCommand?: true;
+  readonly freshContext?: true;
   readonly queueAfterActive?: true;
   readonly steerTurnId?: TurnId;
   readonly restartActive?: true;
@@ -189,17 +206,19 @@ export { modelSelectionsEqual } from "@notcodex/shared/model";
 export function encodeQueuedThreadMessage(message: QueuedThreadMessage): unknown {
   return encodeStoredQueuedThreadMessage({
     ...message,
-    schemaVersion: message.sourceProviderInstanceId
-      ? TRANSFER_SCHEMA_VERSION
-      : message.restartActive
-        ? RESTART_SCHEMA_VERSION
-        : message.steerTurnId
-          ? STEER_SCHEMA_VERSION
-          : message.queueAfterActive
-            ? message.attachments.length > 0
-              ? WAITING_IMAGE_SCHEMA_VERSION
-              : WAITING_MESSAGE_SCHEMA_VERSION
-            : THREAD_OUTBOX_SCHEMA_VERSION,
+    schemaVersion: message.freshContext
+      ? FRESH_SCHEMA_VERSION
+      : message.sourceProviderInstanceId
+        ? TRANSFER_SCHEMA_VERSION
+        : message.restartActive
+          ? RESTART_SCHEMA_VERSION
+          : message.steerTurnId
+            ? STEER_SCHEMA_VERSION
+            : message.queueAfterActive
+              ? message.attachments.length > 0
+                ? WAITING_IMAGE_SCHEMA_VERSION
+                : WAITING_MESSAGE_SCHEMA_VERSION
+              : THREAD_OUTBOX_SCHEMA_VERSION,
   });
 }
 
@@ -249,6 +268,8 @@ export function resolveThreadOutboxDeliveryAction(input: {
   readonly modelSelectionCommand?: boolean | undefined;
   readonly supportsModelSelectionCommand?: boolean | undefined;
   readonly supportsMessageDispatch?: boolean | undefined;
+  readonly freshContext?: boolean | undefined;
+  readonly supportsFreshContext?: boolean | undefined;
   readonly queueAfterActive?: boolean | undefined;
   readonly supportsQueueAfterActive?: boolean | undefined;
   readonly hasInlineImages?: boolean;
@@ -291,6 +312,7 @@ export function resolveThreadOutboxDeliveryAction(input: {
   }
   // A server can be downgraded while the client is offline. Preserve the
   // queued command until its protocol is available again.
+  if (input.freshContext && !input.supportsFreshContext) return "wait";
   if (input.modelSelectionCommand && !input.supportsModelSelectionCommand) return "wait";
   if (input.messageDispatchSource && !input.supportsMessageDispatch) return "wait";
   if (

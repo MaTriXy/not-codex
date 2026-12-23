@@ -4882,7 +4882,7 @@
     {
       "sha": "de343914273eceb852a1d1d739cd1d38df7796ee",
       "disposition": "defer",
-      "notes": "Integrated the transactional event sink, typed receipts, per-thread provider execution, turn-start effect recovery and provider transition policy on the existing protocol. New turns also use run and attempt projections, paged history and runtime recovery. Web and mobile clients can negotiate immediate user message.dispatch with compatible servers. Mobile persists the selected command for offline retries. Run history resolves existing Git checkpoints by provider turn. Named run interruption verifies active attempts, routes legacy Stop and preserves background controls. Recovery matches the live instance, native conversation and turn to the attempt. Queued-run cancellation checks the pending send and restores the preceding pending turn during replay. Explicit queue_after_active sends wait for completion and release in order with the same run identity. Web and mobile can queue and cancel waiting messages. Mobile persists the requested delivery mode across retries. Thread snapshots and event replay preserve explicit queue order. Reordering swaps delivery positions while retaining run identities. Web and mobile can explicitly switch an idle thread to another provider. The next eligible run claims a bounded inline handoff with its send, and stale provider events cannot take ownership. Web and mobile persist model changes within a selected instance through thread.model-selection.set. Older metadata writes cannot retarget a pending handoff. Provider sends await the Git baseline. Run history retains root and submodule checkpoint scopes. Codex switches now inject native history before turn start with an inline fallback for unknown methods. Mobile waiting messages also carry inline images when the server advertises support. Provider returns resume eligible native conversations and send only missed completed exchanges. Continue with independent project folders, additional V2 commands and client event streams. PRs #296 to #298 integrate durable project-root, new worktree and named existing-worktree launches. Detached checkouts still use the original bootstrap. Web and mobile can steer live Codex turns through the durable outbox. Named Codex runs can accept steering during startup through a durable queue promotion. On receipt-capable Codex servers, unread follow-ups return to their queue positions on normal completion. Stop and server restarts during delivery leave a warning outside collapsed turn work. Explicit restart_active on web and mobile preserves the run, previous attempts, pending queue and checkpoint history. Web and mobile can restart across instances with a verified native conversation ID or bounded text handoff. Waiting messages return to their original provider. Claude steering uses SDK prompt receipts, named targets and ordered recovery. Claude steers can move eligible foreground tools by ID. Direct and promoted Claude steers carry the selected model through delivery and unread recovery. PR #316 lets web and mobile promote one waiting message to the active Codex turn by ID, with retry checks and the existing unread recovery. Both RPC subscriptions now use scoped V2 live event budgets with typed overflow and cursor retry. Shell and thread replay now use a bounded per-aggregate log or scoped SQLite range, with snapshot fallback before emitting any oversized replay. Full stream protocol replacement is still outstanding. Added thread.fork with a stable turn boundary, portable context, durable provenance and first-send handoff across providers. Claude, Codex and Pi support native forks at selected replies. Web, desktop and mobile support side chats with first-send recovery. Deleted threads retire open provider work before recovery. Fork merge-back stages recent text from the selected reply through the next direct parent send. The remaining side chat navigation and cleanup work is open."
+      "notes": "Integrated the transactional event sink, typed receipts, per-thread provider execution, turn-start effect recovery and provider transition policy on the existing protocol. New turns also use run and attempt projections, paged history and runtime recovery. Web and mobile clients can negotiate immediate user message.dispatch with compatible servers. Mobile persists the selected command for offline retries. Run history resolves existing Git checkpoints by provider turn. Named run interruption verifies active attempts, routes legacy Stop and preserves background controls. Recovery matches the live instance, native conversation and turn to the attempt. Queued-run cancellation checks the pending send and restores the preceding pending turn during replay. Explicit queue_after_active sends wait for completion and release in order with the same run identity. Web and mobile can queue and cancel waiting messages. Mobile persists the requested delivery mode across retries. Thread snapshots and event replay preserve explicit queue order. Reordering swaps delivery positions while retaining run identities. Web and mobile can explicitly switch an idle thread to another provider. The next eligible run claims a bounded inline handoff with its send, and stale provider events cannot take ownership. Web and mobile persist model changes within a selected instance through thread.model-selection.set. Older metadata writes cannot retarget a pending handoff. Provider sends await the Git baseline. Run history retains root and submodule checkpoint scopes. Codex switches now inject native history before turn start with an inline fallback for unknown methods. Mobile waiting messages also carry inline images when the server advertises support. Provider returns resume eligible native conversations and send only missed completed exchanges. Continue with independent project folders, additional V2 commands and client event streams. PRs #296 to #298 integrate durable project-root, new worktree and named existing-worktree launches. Detached checkouts still use the original bootstrap. Web and mobile can steer live Codex turns through the durable outbox. Named Codex runs can accept steering during startup through a durable queue promotion. On receipt-capable Codex servers, unread follow-ups return to their queue positions on normal completion. Stop and server restarts during delivery leave a warning outside collapsed turn work. Explicit restart_active on web and mobile preserves the run, previous attempts, pending queue and checkpoint history. Web and mobile can restart across instances with a verified native conversation ID or bounded text handoff. Waiting messages return to their original provider. Claude steering uses SDK prompt receipts, named targets and ordered recovery. Claude steers can move eligible foreground tools by ID. Direct and promoted Claude steers carry the selected model through delivery and unread recovery. PR #316 lets web and mobile promote one waiting message to the active Codex turn by ID, with retry checks and the existing unread recovery. Both RPC subscriptions now use scoped V2 live event budgets with typed overflow and cursor retry. Shell and thread replay now use a bounded per-aggregate log or scoped SQLite range, with snapshot fallback before emitting any oversized replay. Full stream protocol replacement is still outstanding. Added thread.fork with a stable turn boundary, portable context, durable provenance and first-send handoff across providers. Claude, Codex and Pi support native forks at selected replies. Web, desktop and mobile support side chats with first-send recovery. Deleted threads retire open provider work before recovery. Fork merge-back stages recent text from the selected reply through the next direct parent send. The remaining side chat navigation and cleanup work is open. Interactive sends can start fresh sessions. The queue, fork handoffs and rewinds preserve the session boundary."
     },
     {
       "sha": "fc480ea66a7c189bb83556c327eca0a161fca7b4",
@@ -6392,7 +6392,52 @@
     {
       "sha": "854f02bc2d8320c3119018a86dc4ee0722a7f2cc",
       "disposition": "defer",
-      "notes": "Merge-back uses only completed visible fork exchanges, without inherited history. Explicit fresh-context boundaries for /clear across provider handoffs, forks and MCP remain open."
+      "notes": "Provider switches, fork handoffs, side chats and merge-back respect fresh session boundaries. The upstream MCP app context path remains open."
+    },
+    {
+      "sha": "99e361e4153fdf9fd361c5c0df279a3e5f2c56c6",
+      "disposition": "port",
+      "notes": "A standalone /clear marks the next send in one Not Codex thread for a fresh provider session. Keep the visible timeline. Preserve the intent across V2 dispatch, queued delivery and mobile offline retry."
+    },
+    {
+      "sha": "8ecb9ffb9cdce81e47ae4992723e0d3b44829ddd",
+      "disposition": "port",
+      "notes": "Stop the provider when a rewind crosses a fresh session. Remove discarded boundaries and rebuild context from retained exchanges."
+    },
+    {
+      "sha": "975b9577ab0739fa4c5bcc0ecf090db331410f47",
+      "disposition": "port",
+      "notes": "A fresh send drops the pending side chat handoff and excludes inherited context from later transfers."
+    },
+    {
+      "sha": "455a60aa3cebe9263dd485cae0cfa33817334647",
+      "disposition": "port",
+      "notes": "A fresh first send in a fork bypasses the native fork and text snapshot. Exercise this path with the provider reactor."
+    },
+    {
+      "sha": "6b8883d32f4e56d75bf449c516c4af30c289f081",
+      "disposition": "port",
+      "notes": "Keep queued message edits separate from the web composer send handler. A queued edit cannot arm a fresh session."
+    },
+    {
+      "sha": "a1e7ac2b24f53e372fa5f9bcdd53c55c607e74ea",
+      "disposition": "port",
+      "notes": "Disable Compact and hide prior context usage while the next send is marked for a fresh session."
+    },
+    {
+      "sha": "3eeec6f3a499f2a13dab6c50705cada9fcfdc0da",
+      "disposition": "port",
+      "notes": "Record the first provider turn in each fresh session. Reset the web context meter at this event until new usage arrives."
+    },
+    {
+      "sha": "86ae1747ad62e301307bcf7a7ce7a6f1fcae3d16",
+      "disposition": "port",
+      "notes": "Replace the native Claude session through the existing fresh workspace path. Verified with a simulated Claude process across a server restart. The next turn resumes the new session."
+    },
+    {
+      "sha": "0eab39a4a65d7734b99b09c50a1d933e305ee995",
+      "disposition": "already-present",
+      "notes": "WaitingThreadMessages sends edits through editQueuedRun on mobile. The composer command parser does not run for edits."
     }
   ]
 }

@@ -137,6 +137,7 @@ export interface ThreadDetailScreenProps {
   readonly onRemoveDraftImage: (imageId: string) => void;
   readonly onStopThread: () => void;
   readonly canQueueMessage: boolean;
+  readonly cancelFreshSession?: (() => void) | undefined;
   readonly canRestartRun: boolean;
   readonly onSendMessage: (
     mode?: "queue_after_active" | "restart_active" | RestartProviderOption,
@@ -824,6 +825,20 @@ export const ThreadDetailScreen = memo(function ThreadDetailScreen(props: Thread
               layout={LinearTransition.duration(220)}
               style={{ maxWidth: contentMaxWidth }}
             >
+              {props.cancelFreshSession && (
+                <View className="flex-row items-center gap-2 px-4 py-2">
+                  <Text className="flex-1 text-sm text-foreground">
+                    The next message starts a fresh session. Earlier messages stay visible.
+                  </Text>
+                  <Text
+                    className="py-2 text-foreground"
+                    accessibilityRole="button"
+                    onPress={props.cancelFreshSession}
+                  >
+                    Cancel fresh session
+                  </Text>
+                </View>
+              )}
               {props.onNewSideChat &&
                 props.onOpenSideChat &&
                 !props.activePendingApproval &&

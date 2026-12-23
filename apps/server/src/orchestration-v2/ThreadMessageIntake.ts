@@ -152,6 +152,7 @@ export const dispatchMessage = Effect.fn("ThreadMessageIntake.dispatch")(functio
         : {}),
       ...(waitForTurn && !steer ? { queuedFrom: { type: "start_immediately" as const } } : {}),
       ...(deferredLaunch ? { deferredLaunch } : {}),
+      ...(command.freshContext ? { freshContext: true } : {}),
       ...(command.type === "message.dispatch" ? { creationSource: command.creationSource } : {}),
       ...(command.modelSelection !== undefined ? { modelSelection: command.modelSelection } : {}),
       ...(command.titleSeed !== undefined ? { titleSeed: command.titleSeed } : {}),

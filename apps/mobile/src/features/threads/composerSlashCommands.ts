@@ -13,6 +13,7 @@ export function buildSlashCommandItems(
   canChangeMode: boolean,
   rangeStart = 0,
   sideChatsAvailable = false,
+  freshContextAvailable = false,
 ): ComposerCommandItem[] {
   const q = query.toLowerCase();
   const allBuiltIn = [
@@ -42,6 +43,15 @@ export function buildSlashCommandItems(
     (item) => item.command.includes(q) && (item.command === "model" || canChangeMode),
   );
 
+  const offerClear = hasThread && freshContextAvailable && rangeStart === 0;
+  if (offerClear && "clear".includes(q))
+    builtIn.push({
+      id: "cmd:clear",
+      type: "slash-command",
+      command: "clear",
+      label: "/clear",
+      description: "Start the next message in a fresh session",
+    });
   const offerSideChats = hasThread && sideChatsAvailable && rangeStart === 0;
   if (offerSideChats) {
     for (const command of ["side", "btw"]) {
@@ -58,6 +68,7 @@ export function buildSlashCommandItems(
   const providerCommands: ComposerCommandItem[] = [];
   for (const command of selectedProviderStatus?.slashCommands ?? []) {
     if (!command.name.toLowerCase().includes(q)) continue;
+    if (offerClear && command.name.toLowerCase() === "clear") continue;
     if (offerSideChats && /^(side|btw)$/i.test(command.name)) continue;
     // Codex feedback uploads an existing thread's session and logs.
     if (!hasThread && selectedProviderStatus?.driver === "codex" && command.name === "feedback") {

@@ -9,6 +9,7 @@ import type { ComposerDraft } from "./use-composer-drafts";
 
 const fixture = vi.hoisted(() => ({
   values: new Map<string, string>(),
+  arms: new Map<string, symbol>(),
   draft: undefined as ComposerDraft | undefined,
   child: undefined as OrchestrationThreadShell | undefined,
   create: vi.fn(),
@@ -56,7 +57,15 @@ vi.mock("./threads", () => ({
 vi.mock("./use-atom-command", () => ({ useAtomCommand: (cmd: unknown) => cmd }));
 vi.mock("./atom-registry", () => ({
   appAtomRegistry: {
-    get: (atom: string) => (atom === "shell" ? fixture.child : { "env:parent": fixture.draft }),
+    get: (atom: unknown) =>
+      atom === "shell"
+        ? fixture.child
+        : atom === "drafts"
+          ? { "env:parent": fixture.draft }
+          : fixture.arms,
+    set: (_atom: unknown, arms: Map<string, symbol>) => {
+      fixture.arms = arms;
+    },
   },
 }));
 vi.mock("./thread-outbox", async () => ({
@@ -80,7 +89,10 @@ vi.mock("../lib/attachmentUpload", () => ({
   releasePendingAttachmentUploads: fixture.release,
 }));
 
-vi.mock("@effect/atom-react", () => ({ useAtomValue: () => ({ "env:parent": fixture.draft }) }));
+vi.mock("@effect/atom-react", () => ({
+  useAtomValue: (atom: unknown) =>
+    atom === "drafts" ? { "env:parent": fixture.draft } : fixture.arms,
+}));
 vi.mock("./use-thread-selection", () => ({
   useThreadSelection: () => ({ selectedThread: fixture.parent() }),
 }));
@@ -111,6 +123,7 @@ beforeEach(() => {
   vi.resetModules();
   vi.resetAllMocks();
   fixture.values.clear();
+  fixture.arms.clear();
   fixture.draft = { text: "/side private question", attachments: [] };
   fixture.parent.mockReturnValue({
     ...source,
@@ -139,6 +152,27 @@ beforeEach(() => {
 });
 
 describe("mobile side chats", () => {
+  it("arms a fresh context without sending and preserves the intent after a storage failure", async () => {
+    const { useThreadComposerState } = await import("./use-thread-composer-state");
+    fixture.config.mockReturnValue({
+      environment: { capabilities: { messageDispatch: true, freshContext: true } },
+      providers: [],
+    });
+    fixture.draft = { text: " /clear ", attachments: [] };
+    await useThreadComposerState(vi.fn()).onSendMessage();
+    expect(fixture.enqueue).not.toHaveBeenCalled();
+    expect(fixture.arms.size).toBe(1);
+    fixture.draft = { text: "new question", attachments: [] };
+    fixture.enqueue.mockRejectedValueOnce(new Error("write failed"));
+    await useThreadComposerState(vi.fn()).onSendMessage();
+    expect(fixture.arms.size).toBe(1);
+    await useThreadComposerState(vi.fn()).onSendMessage();
+    expect(fixture.enqueue).toHaveBeenLastCalledWith(
+      expect.objectContaining({ text: "new question", freshContext: true }),
+    );
+    expect(fixture.arms.size).toBe(0);
+  });
+
   it("reuses a pending fork after restart if the upload failed before dispatch", async () => {
     fixture.upload.mockRejectedValueOnce(new Error("no connection"));
     await expect((await start())(parent, source, command)).rejects.toThrow("no connection");

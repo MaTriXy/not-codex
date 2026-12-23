@@ -43,6 +43,17 @@ const provider = {
   ],
 };
 
+it("exposes one clear action on supported threads and preserves provider commands on old servers", () => {
+  const advertised = { ...provider, slashCommands: [{ name: "clear" }] };
+  const commands = (fresh: boolean) =>
+    buildSlashCommandItems("clear", advertised, true, false, 0, false, fresh).map(
+      (item) => item.id,
+    );
+  expect(commands(false)).toEqual(["pcmd:clear"]);
+  expect(commands(true)).toEqual(["cmd:clear"]);
+  expect(buildSlashCommandItems("clear", provider, false, false, 0, false, true)).toEqual([]);
+});
+
 it("shows only available actions and enabled skills on a new task", () => {
   expect(buildSlashCommandItems("", provider, false, false).map((item) => item.id)).toEqual([
     "cmd:model",

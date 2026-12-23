@@ -753,7 +753,10 @@ const make = Effect.gen(function* () {
       });
       const numTurns = currentTurnCount - event.payload.turnCount;
       if (applied && numTurns > 0) {
-        yield* providerService.rollbackConversation({ threadId, numTurns });
+        // The old turns belong to another provider session. Rebuild from the
+        // retained exchanges after the revert instead of rolling past its start.
+        if (context.value.crossesContextBoundary) yield* providerService.stopSession({ threadId });
+        else yield* providerService.rollbackConversation({ threadId, numTurns });
       }
       return applied;
     }).pipe(Effect.scoped, Effect.ensuring(workspaceEntries.refresh(cwd)));
