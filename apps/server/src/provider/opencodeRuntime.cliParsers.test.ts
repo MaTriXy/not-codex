@@ -3,11 +3,24 @@ import * as NodeAssert from "node:assert/strict";
 import { describe, it } from "vite-plus/test";
 
 import {
+  parseServerUrlFromOutput,
   parseAgentListCliOutput,
   parseModelsCliOutput,
   parseSkillsCliOutput,
   toOpenCodeFileParts,
 } from "./opencodeRuntime.ts";
+
+describe("parseServerUrlFromOutput", () => {
+  it.each([
+    ["opencode server listening on http://127.0.0.1:4096", null],
+    ["opencode server listening on http://127.0.0.1:40961\n", "http://127.0.0.1:40961"],
+    ["warming up\nserver listening on http://127.0.0.1:45783\r\n", "http://127.0.0.1:45783"],
+    ["server listening on http://127.0.0.1:4578", null],
+    ["loaded from http://example.invalid\n", null],
+  ])("only reads complete listening lines %j", (output, expected) => {
+    NodeAssert.equal(parseServerUrlFromOutput(output), expected);
+  });
+});
 
 describe("parseModelsCliOutput", () => {
   it("parses models from multiple providers and tolerates CRLF", () => {

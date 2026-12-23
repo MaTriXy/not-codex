@@ -5238,6 +5238,16 @@
       "sha": "3dd7b33c786798cb52fff94e9c18f47ade02e123",
       "disposition": "port",
       "notes": "Name the current sidebar project filter, keep its favicon and clear it in one action. Return keyboard focus to the filter trigger."
+    },
+    {
+      "sha": "4408bf5a4fb0c97373d57abfdf6f541e315b1e67",
+      "disposition": "port",
+      "notes": "Recognize both OpenCode serve readiness messages. API generation routing is separate."
+    },
+    {
+      "sha": "5fa95d99af98f2f9928186acc409b583742d3df5",
+      "disposition": "port",
+      "notes": "Wait for a complete listening line before using its port. Test split writes and both generations."
     }
   ]
 }
