@@ -165,6 +165,7 @@ interface OpenCodeCancellation {
 }
 
 interface OpenCodeSessionContext {
+  readonly firstConnection: Deferred.Deferred<void, ProviderAdapterRequestError>;
   cancellation?: OpenCodeCancellation;
   interruptedTurnId?: TurnId;
   readonly pendingPrompts: Map<Deferred.Deferred<never, ProviderAdapterRequestError>, TurnId>;
@@ -523,6 +524,16 @@ function cancelSubmissions(context: OpenCodeSessionContext, turnId?: TurnId) {
   }
 }
 function releaseSessionWaiters(context: OpenCodeSessionContext) {
+  Deferred.doneUnsafe(
+    context.firstConnection,
+    Effect.fail(
+      new ProviderAdapterRequestError({
+        provider: PROVIDER,
+        method: "event.subscribe",
+        detail: "OpenCode session closed before the event stream connected.",
+      }),
+    ),
+  );
   cancelSubmissions(context);
   if (context.cancellation) {
     Deferred.doneUnsafe(
@@ -549,6 +560,7 @@ const abortForTeardown = (client: OpencodeClient, sessionID: string) =>
 
 const stopOpenCodeContext = Effect.fn("stopOpenCodeContext")(function* (
   context: OpenCodeSessionContext,
+  abortRemote = true,
 ) {
   // Race-safe one-shot: first caller flips the flag, everyone else no-ops.
   if (yield* Ref.getAndSet(context.stopped, true)) {
@@ -559,7 +571,7 @@ const stopOpenCodeContext = Effect.fn("stopOpenCodeContext")(function* (
   // Best-effort remote abort. The scope close below tears down the local
   // handles (event-pump fiber, server-exit fiber, event-subscribe fetch),
   // but we still want to tell OpenCode that this session is done.
-  yield* abortForTeardown(context.client, context.openCodeSessionId);
+  if (abortRemote) yield* abortForTeardown(context.client, context.openCodeSessionId);
 
   // Closing the session scope interrupts every fiber forked into it and
   // runs each finalizer we registered — the `AbortController.abort()` call,
@@ -594,6 +606,20 @@ export function makeOpenCodeAdapter(
       options?.nativeEventLogger === undefined ? nativeEventLogger : undefined;
     const runtimeEvents = yield* Queue.unbounded<ProviderRuntimeEvent>();
     const sessions = new Map<ThreadId, OpenCodeSessionContext>();
+    function deleteContextIfCurrent(context: OpenCodeSessionContext) {
+      if (sessions.get(context.session.threadId) === context)
+        sessions.delete(context.session.threadId);
+    }
+    const awaitReady = Effect.fn("OpenCode.awaitReady")(function* (
+      context: OpenCodeSessionContext,
+    ) {
+      yield* Deferred.await(context.firstConnection);
+      const threadId = context.session.threadId;
+      const current = yield* ensureSessionContext(sessions, threadId);
+      if (current !== context)
+        return yield* new ProviderAdapterSessionClosedError({ provider: PROVIDER, threadId });
+      return context.session;
+    });
     const randomUUIDv4 = crypto.randomUUIDv4.pipe(
       Effect.mapError(
         (cause) =>
@@ -687,7 +713,7 @@ export function makeOpenCodeAdapter(
       }
       releaseSessionWaiters(context);
       const turnId = context.activeTurnId;
-      sessions.delete(context.session.threadId);
+      deleteContextIfCurrent(context);
       // Emit lifecycle events BEFORE tearing down the scope. Both call sites
       // run this inside a fiber forked via `Effect.forkIn(context.sessionScope)`;
       // closing that scope triggers the fiber-interrupt finalizer, so any
@@ -1234,6 +1260,19 @@ export function makeOpenCodeAdapter(
       const handleSubscribedEvent = Effect.fn("OpenCode.handleSubscribedEvent")(function* (
         event: OpenCodeSubscribedEvent,
       ) {
+        if (event.type === "server.connected") {
+          if (yield* Deferred.isDone(context.firstConnection)) return;
+          const updatedAt = yield* nowIso;
+          if (
+            (yield* Ref.get(context.stopped)) ||
+            sessions.get(context.session.threadId) !== context
+          )
+            return;
+          context.session = { ...context.session, status: "ready", updatedAt };
+          yield* Deferred.succeed(context.firstConnection, undefined);
+          if (resumed) yield* restore.pipe(Effect.forkIn(context.sessionScope));
+          return;
+        }
         if (event.type === "session.created" || event.type === "session.updated") {
           const info = event.properties.info;
           if (info.parentID && context.relatedSessionIds.has(info.parentID))
@@ -1336,7 +1375,6 @@ export function makeOpenCodeAdapter(
         ),
         (subscription) =>
           Effect.gen(function* () {
-            if (resumed) yield* restore.pipe(Effect.forkIn(context.sessionScope));
             yield* Stream.fromAsyncIterable(
               subscription.stream,
               (cause) =>
@@ -1391,8 +1429,10 @@ export function makeOpenCodeAdapter(
         const resumeSessionId = parseOpenCodeResume(input.resumeCursor)?.sessionId;
         const existing = sessions.get(input.threadId);
         if (existing) {
+          if (existing.session.status === "connecting" && !(yield* Ref.get(existing.stopped)))
+            return yield* awaitReady(existing);
           yield* stopOpenCodeContext(existing);
-          sessions.delete(input.threadId);
+          deleteContextIfCurrent(existing);
         }
 
         const started = yield* Effect.gen(function* () {
@@ -1519,24 +1559,11 @@ export function makeOpenCodeAdapter(
           return startedExit.value;
         });
 
-        // Guard against a concurrent startSession call that may have raced
-        // and already inserted a session while we were awaiting async work.
-        const raceWinner = sessions.get(input.threadId);
-        if (raceWinner) {
-          // A resumed remote session may be shared by the winner, so only
-          // abort remote state created by this losing call.
-          if (started.created) {
-            yield* abortForTeardown(started.client, started.openCodeSession.id);
-          }
-          yield* Scope.close(started.sessionScope, Exit.void).pipe(Effect.ignore);
-          return raceWinner.session;
-        }
-
         const createdAt = yield* nowIso;
         const session: ProviderSession = {
           provider: PROVIDER,
           providerInstanceId: boundInstanceId,
-          status: "ready",
+          status: "connecting",
           runtimeMode: input.runtimeMode,
           cwd: directory,
           ...(input.modelSelection ? { model: input.modelSelection.model } : {}),
@@ -1567,11 +1594,38 @@ export function makeOpenCodeAdapter(
           activeTurnId: undefined,
           activeAgent: undefined,
           activeVariant: undefined,
+          firstConnection: Deferred.makeUnsafe<void, ProviderAdapterRequestError>(),
           stopped: yield* Ref.make(false),
           sessionScope: started.sessionScope,
         };
+        // Publish once, after all yielding setup. Concurrent starts share the
+        // same connection. A losing resume must never abort the shared remote.
+        const winner = sessions.get(input.threadId);
+        if (winner) {
+          yield* stopOpenCodeContext(context, started.created);
+          return yield* awaitReady(winner);
+        }
         sessions.set(input.threadId, context);
-        yield* startEventPump(context, !started.created);
+        const cleanup = stopOpenCodeContext(context, started.created).pipe(
+          Effect.ensuring(Effect.sync(() => deleteContextIfCurrent(context))),
+        );
+        yield* Effect.gen(function* () {
+          yield* startEventPump(context, !started.created);
+          yield* Deferred.await(context.firstConnection).pipe(
+            Effect.timeoutOrElse({
+              duration: "10 seconds",
+              orElse: () =>
+                Effect.fail(
+                  new ProviderAdapterRequestError({
+                    provider: PROVIDER,
+                    method: "event.subscribe",
+                    detail: "OpenCode event stream did not connect within 10 seconds.",
+                  }),
+                ),
+            }),
+          );
+          yield* awaitReady(context);
+        }).pipe(Effect.onError(() => cleanup));
 
         yield* emit({
           ...(yield* buildEventBase({ threadId: input.threadId })),
@@ -1588,12 +1642,13 @@ export function makeOpenCodeAdapter(
           },
         });
 
-        return session;
+        return context.session;
       },
     );
 
     const sendTurn: OpenCodeAdapterShape["sendTurn"] = Effect.fn("sendTurn")(function* (input) {
       const context = yield* ensureSessionContext(sessions, input.threadId);
+      yield* awaitReady(context);
       // Resolve the steering target only after the previous stop settles.
       if (context.cancellation) {
         yield* Deferred.await(context.cancellation.completion);
@@ -1845,7 +1900,8 @@ export function makeOpenCodeAdapter(
           });
         }
         const stopped = yield* stopOpenCodeContext(context);
-        sessions.delete(threadId);
+        if (sessions.get(threadId) !== context) return;
+        deleteContextIfCurrent(context);
         if (!stopped) {
           return;
         }
