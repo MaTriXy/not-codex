@@ -209,6 +209,24 @@ const makeOrchestrationEngine = Effect.gen(function* () {
             });
           }
         }
+        if (command.type === "queued-run.start" || command.type === "queue.resume") {
+          const original = yield* originalEvent();
+          const release =
+            Option.isSome(original) &&
+            original.value.type === "thread.meta-updated" &&
+            original.value.commandId === command.commandId
+              ? original.value.payload.queueRelease
+              : undefined;
+          const selected = command.type === "queued-run.start" ? command.runId : undefined;
+          if (!release || release.runId !== selected)
+            return yield* new OrchestrationCommandIdConflictError({
+              commandId: command.commandId,
+              receiptAggregateKind: "queue release",
+              receiptAggregateId: release?.runId ?? "queue",
+              commandAggregateKind: "queue release",
+              commandAggregateId: selected ?? "queue",
+            });
+        }
         if (command.type === "queued-run.reorder") {
           const original = yield* originalEvent();
           const move =
@@ -229,21 +247,32 @@ const makeOrchestrationEngine = Effect.gen(function* () {
             });
           }
         }
-        if (command.type === "run.interrupt" || command.type === "queued-run.cancel") {
+        if (
+          command.type === "run.interrupt" ||
+          command.type === "thread.turn.interrupt" ||
+          command.type === "queued-run.cancel"
+        ) {
           const original = yield* originalEvent();
-          const previousRunId =
+          const previous =
             Option.isSome(original) &&
             original.value.type === "thread.turn-interrupt-requested" &&
             original.value.commandId === command.commandId
-              ? original.value.payload.runId
+              ? original.value.payload
               : undefined;
-          if (previousRunId !== command.runId) {
+          const previousRunId = previous?.runId;
+          const target = command.type === "thread.turn.interrupt" ? command.turnId : command.runId;
+          if (
+            !previous ||
+            (command.type === "thread.turn.interrupt" ? previous.turnId : previousRunId) !==
+              target ||
+            (command.type !== "queued-run.cancel" && !!previous.holdQueue !== !!command.holdQueue)
+          ) {
             return yield* new OrchestrationCommandIdConflictError({
               commandId: command.commandId,
               receiptAggregateKind: "run",
-              receiptAggregateId: previousRunId ?? "unknown",
+              receiptAggregateId: previousRunId ?? previous?.turnId ?? "unknown",
               commandAggregateKind: "run",
-              commandAggregateId: command.runId,
+              commandAggregateId: target ?? "session",
             });
           }
         }

@@ -13,6 +13,7 @@ import {
 } from "@notcodex/contracts";
 import type { OrchestrationThread } from "@notcodex/contracts";
 
+import { waitingQueueControls } from "./threads.ts";
 import { applyThreadDetailEvent } from "./threadReducer.ts";
 
 const baseEventFields = {
@@ -108,6 +109,29 @@ describe("applyThreadDetailEvent", () => {
     ).toBe("unchanged");
     expect(applyThreadDetailEvent(b.thread, interrupt)).toMatchObject({
       thread: { waitingRuns: [] },
+    });
+    const held = applyThreadDetailEvent(b.thread, {
+      ...interrupt,
+      payload: { ...interrupt.payload, turnId: TurnId.make("active"), holdQueue: true },
+    });
+    if (held.kind !== "updated") throw new Error("Expected queue hold");
+    expect(held.thread.waitingRuns).toMatchObject([{ queueHeld: true }, { queueHeld: true }]);
+    const resumed = applyThreadDetailEvent(held.thread, {
+      ...event,
+      type: "thread.meta-updated",
+      payload: {
+        threadId: baseThread.id,
+        updatedAt: baseThread.createdAt,
+        queueRelease: { runId: RunId.make("second") },
+      },
+    });
+    expect(resumed).toMatchObject({
+      thread: {
+        waitingRuns: [
+          { runId: "second", queueHeld: false },
+          { runId: "event-1", queueHeld: false },
+        ],
+      },
     });
     const cancelled = applyThreadDetailEvent(b.thread, {
       ...interrupt,
@@ -1106,4 +1130,42 @@ it.each(["after", ""])("projects queued text %j with the retained image and live
       latestTurn: thread.latestTurn,
     },
   });
+});
+
+it("exposes queue controls only on capable servers and never releases into a running session", () => {
+  const runId = RunId.make("next");
+  const turnId = TurnId.make("active");
+  const waitingRuns = [{ runId, messageId: MessageId.make("message") }];
+  const thread = {
+    ...baseThread,
+    waitingRuns,
+    session: {
+      threadId: baseThread.id,
+      activeTurnId: turnId,
+      status: "running",
+      providerName: "codex",
+      runtimeMode: baseThread.runtimeMode,
+      lastError: null,
+      updatedAt: baseThread.updatedAt,
+    },
+  } as const;
+  const commands: unknown[] = [];
+  const send = (command: unknown) => commands.push(command);
+  expect(waitingQueueControls(thread, false, send)).toBeUndefined();
+  const live = waitingQueueControls(thread, true, send);
+  if (live?.kind !== "hold") throw new Error("Expected hold");
+  live.hold();
+  const held = { ...thread, waitingRuns: waitingRuns.map((r) => ({ ...r, queueHeld: true })) };
+  expect(waitingQueueControls(held, true, send)).toBeUndefined();
+  const idle = { ...held, session: null };
+  expect(waitingQueueControls(idle, false, send)).toBeUndefined();
+  const controls = waitingQueueControls(idle, true, send);
+  if (controls?.kind !== "resume") throw new Error("Expected resume");
+  controls.start(runId);
+  controls.resume();
+  expect(commands).toEqual([
+    { type: "thread.turn.interrupt", threadId: thread.id, turnId, holdQueue: true },
+    { type: "queued-run.start", threadId: thread.id, runId },
+    { type: "queue.resume", threadId: thread.id },
+  ]);
 });

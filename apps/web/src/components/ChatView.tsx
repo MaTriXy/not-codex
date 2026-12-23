@@ -221,6 +221,7 @@ import {
 import { terminalEnvironment } from "../state/terminal";
 import { threadEnvironment, useEnvironmentThread } from "../state/threads";
 import {
+  waitingQueueControls,
   type WaitingRunEdit,
   requestOlderThreadTurns,
   threadHasOlderTurns,
@@ -1184,6 +1185,7 @@ function ChatViewContent(props: ChatViewProps) {
   const editQueuedRun = useAtomCommand(threadEnvironment.editQueuedRun, {
     reportFailure: false,
   });
+  const controlQueue = useAtomCommand(threadEnvironment.controlQueue, { reportFailure: false });
   const reorderQueuedRun = useAtomCommand(threadEnvironment.reorderQueuedRun, {
     reportFailure: false,
   });
@@ -6391,6 +6393,22 @@ function ChatViewContent(props: ChatViewProps) {
                             ? (edit) => updateWaitingRun({ type: "edit", ...edit })
                             : undefined
                         }
+                        waitingControls={waitingQueueControls(
+                          serverThread,
+                          attachmentEnvironmentConfig?.environment.capabilities.queueHold === true,
+                          async (input) => {
+                            const result = await controlQueue({ environmentId, input });
+                            if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+                              const error = squashAtomCommandFailure(result);
+                              setThreadError(
+                                input.threadId,
+                                error instanceof Error
+                                  ? error.message
+                                  : "Could not update the queue.",
+                              );
+                            }
+                          },
+                        )}
                         onMoveWaiting={
                           attachmentEnvironmentConfig?.environment.capabilities.queuedRunReorder
                             ? (runId, beforeRunId) =>

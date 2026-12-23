@@ -24,11 +24,16 @@ export const makeQueuedRunOrder = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   // Recheck in the release transaction. A pending immediate send or a
   // previously released request may still be preparing its session.
-  const nextWaiting = Effect.fn("QueuedRunOrder.next")(function* (threadId: ThreadId) {
+  const nextWaiting = Effect.fn("QueuedRunOrder.next")(function* (
+    threadId: ThreadId,
+    includeHeld = false,
+  ) {
     const [row] = yield* sql<{ runId: RunId; sequence: number }>`
       SELECT w.effect_id AS "runId", w.event_sequence AS sequence
       FROM orchestration_v2_effect_outbox w
+      JOIN orchestration_v2_projection_runs waiting ON waiting.run_id=w.effect_id AND waiting.thread_id=w.thread_id AND waiting.status='queued'
       WHERE w.thread_id=${threadId} AND w.status='pending' AND w.effect_type='provider-turn.wait'
+        AND (${includeHeld ? 1 : 0}=1 OR COALESCE(json_extract(waiting.payload_json,'$.queueHeld'),0)=0)
         AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs r
           WHERE r.thread_id=${threadId} AND r.status IN ('starting','running'))
         AND NOT EXISTS (SELECT 1 FROM orchestration_v2_effect_outbox p
@@ -41,7 +46,7 @@ export const makeQueuedRunOrder = Effect.gen(function* () {
   // Exchange the occupied slots without changing event pointers or run
   // ordinals. Future messages always have a sequence above the last slot.
   const reorderWaiting = Effect.fn("QueuedRunOrder.reorder")(function* (
-    command: OrchestrationV2QueuedRunReorder,
+    command: Pick<OrchestrationV2QueuedRunReorder, "runId" | "threadId" | "beforeRunId">,
   ) {
     const rows = yield* sql<{ runId: RunId; position: number }>`
       SELECT effect_id AS "runId", COALESCE(json_extract(payload_json,'$.queuePosition'),event_sequence) AS position
@@ -63,5 +68,17 @@ export const makeQueuedRunOrder = Effect.gen(function* () {
       WHERE e.effect_id=json_extract(change.value,'$.runId')`;
     return true;
   });
-  return { nextWaiting, reorderWaiting };
+  // Persist the hold with the original run, leaving pending outbox work
+  // unclaimed. Recovery and normal delivery share the same eligibility query.
+  const setQueueHeld = Effect.fn("QueuedRunOrder.setQueueHeld")(function* (
+    threadId: ThreadId,
+    held: boolean,
+  ) {
+    yield* sql`UPDATE orchestration_v2_projection_runs
+      SET payload_json=json_set(payload_json,'$.queueHeld',json(${held ? "true" : "false"}))
+      WHERE thread_id=${threadId} AND status='queued' AND run_id IN (
+        SELECT effect_id FROM orchestration_v2_effect_outbox WHERE thread_id=${threadId}
+          AND effect_type='provider-turn.wait' AND status='pending')`;
+  });
+  return { nextWaiting, reorderWaiting, setQueueHeld };
 });

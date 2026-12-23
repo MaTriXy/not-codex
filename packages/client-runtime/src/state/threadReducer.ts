@@ -1,4 +1,8 @@
-import { moveWaitingRun, projectMessageText } from "@notcodex/shared/waitingRuns";
+import {
+  releaseWaitingRuns,
+  moveWaitingRun,
+  projectMessageText,
+} from "@notcodex/shared/waitingRuns";
 import { pipe } from "effect/Function";
 import * as Arr from "effect/Array";
 import * as O from "effect/Order";
@@ -226,6 +230,14 @@ export function applyThreadDetailEvent(
                     : event.payload.modelSelection.instanceId,
               }
             : {}),
+          ...(event.payload.queueRelease && thread.waitingRuns
+            ? {
+                waitingRuns: releaseWaitingRuns(
+                  thread.waitingRuns,
+                  event.payload.queueRelease.runId,
+                ),
+              }
+            : {}),
           ...(event.payload.queueMove && thread.waitingRuns
             ? {
                 waitingRuns:
@@ -281,7 +293,11 @@ export function applyThreadDetailEvent(
             ...thread,
             waitingRuns: [
               ...(thread.waitingRuns ?? []),
-              { runId, messageId: event.payload.messageId },
+              {
+                runId,
+                messageId: event.payload.messageId,
+                ...(thread.waitingRuns?.[0]?.queueHeld ? { queueHeld: true } : {}),
+              },
             ],
           },
         };
@@ -307,6 +323,11 @@ export function applyThreadDetailEvent(
       };
 
     case "thread.turn-interrupt-requested": {
+      const held =
+        event.payload.holdQueue && thread.waitingRuns?.length
+          ? { waitingRuns: thread.waitingRuns.map((run) => ({ ...run, queueHeld: true })) }
+          : undefined;
+
       if (event.payload.turnId === undefined) {
         if (thread.waitingRuns?.length) {
           const waitingRuns =
@@ -320,12 +341,13 @@ export function applyThreadDetailEvent(
       }
       const latestTurn = thread.latestTurn;
       if (latestTurn === null || latestTurn.turnId !== event.payload.turnId) {
-        return { kind: "unchanged" };
+        return held ? { kind: "updated", thread: { ...thread, ...held } } : { kind: "unchanged" };
       }
       return {
         kind: "updated",
         thread: {
           ...thread,
+          ...held,
           latestTurn: {
             ...latestTurn,
             state: "interrupted",

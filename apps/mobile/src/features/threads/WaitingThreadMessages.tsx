@@ -1,4 +1,5 @@
 import {
+  waitingQueueControls,
   waitingRunContent,
   waitingRunEdit,
   type WaitingRunEdit,
@@ -21,6 +22,7 @@ import { threadEnvironment } from "../../state/threads";
 export function WaitingThreadMessages(props: {
   environmentId: EnvironmentId;
   threadId: ThreadId;
+  canHold: boolean;
   canCancel: boolean;
   canMove: boolean;
   canEdit: boolean;
@@ -35,6 +37,12 @@ export function WaitingThreadMessages(props: {
   const content = useMemo(
     () => (runs?.length && messages ? waitingRunContent(runs, messages) : null),
     [runs, messages],
+  );
+  const control = useAtomCommand(threadEnvironment.controlQueue, "update message queue");
+  const controls = waitingQueueControls(
+    thread,
+    props.canHold,
+    (input) => void control({ environmentId: props.environmentId, input }),
   );
   const move = useAtomCommand(threadEnvironment.reorderQueuedRun, "reorder queued message");
   const cancel = useAtomCommand(threadEnvironment.cancelQueuedRun, "cancel queued message");
@@ -64,9 +72,23 @@ export function WaitingThreadMessages(props: {
       keyboardShouldPersistTaps="handled"
       nestedScrollEnabled
     >
-      {runs.map(({ runId, messageId }, index) => (
+      {controls ? (
+        <Pressable
+          accessibilityRole="button"
+          disabled={offline || editing}
+          onPress={controls.kind === "hold" ? controls.hold : controls.resume}
+          className="min-h-11 justify-center px-2 disabled:opacity-50"
+        >
+          <Text className="text-sm text-foreground">
+            {controls.kind === "hold" ? "Stop and hold queued messages" : "Resume queue"}
+          </Text>
+        </Pressable>
+      ) : null}
+      {runs.map(({ runId, messageId, queueHeld }, index) => (
         <View key={runId} className="min-h-10 flex-row items-center gap-2 px-2">
-          <Text className="text-xs text-foreground-muted">Queued {index + 1}</Text>
+          <Text className="text-xs text-foreground-muted">
+            {queueHeld ? "Held" : "Queued"} {index + 1}
+          </Text>
           {props.canEdit && draft?.runId === runId ? (
             <>
               <View className="min-w-0 flex-1">
@@ -207,6 +229,17 @@ export function WaitingThreadMessages(props: {
               <Text className="flex-1 text-sm text-foreground" numberOfLines={1}>
                 {content.get(messageId)?.label ?? "Message"}
               </Text>
+              {controls?.kind === "resume" ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Send queued message ${index + 1} first and resume queue`}
+                  disabled={offline || editing}
+                  className="min-h-11 justify-center px-1 disabled:opacity-50"
+                  onPress={() => controls.start(runId)}
+                >
+                  <Text className="text-xs text-foreground">Send first</Text>
+                </Pressable>
+              ) : null}
               {props.canEdit && content.has(messageId) ? (
                 <Pressable
                   accessibilityRole="button"

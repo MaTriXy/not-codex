@@ -9,6 +9,16 @@ the selected provider and project. Selecting a skill adds `$name` to your messag
 On web and desktop, turn off **Show skills in slash menu** in **Settings → General** to
 show only commands when you type `/`. The `$` shortcut still works.
 
+## Pause a queue
+
+On a server that supports queue controls, choose **Stop and hold** above the
+waiting messages to interrupt the current turn and pause delivery. The existing
+**Stop** action keeps its usual behavior. Paused messages survive a server restart.
+
+Once the turn stops, choose **Resume queue** to send messages in order. Choose
+**Send first** on a message to send it next and resume the rest in their current
+order. You can still edit, move or cancel individual waiting messages.
+
 ## Image attachments
 
 You can paste or drag images into the web and desktop composer. Images that exceed the provider

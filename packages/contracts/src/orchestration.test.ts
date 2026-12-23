@@ -1169,7 +1169,7 @@ it.effect("preserves exact Git paths in checkpoint summaries", () =>
   }),
 );
 
-it.effect("run interruption requires a run identity and rejects unsupported queue controls", () =>
+it.effect("run interruption accepts a boolean hold and requires a run identity", () =>
   Effect.gen(function* () {
     const input = {
       type: "run.interrupt",
@@ -1177,11 +1177,12 @@ it.effect("run interruption requires a run identity and rejects unsupported queu
       commandId: "stop",
       runId: "run",
       reason: "stop",
+      holdQueue: true,
     };
     assert.deepEqual<unknown>(yield* decodeClientOrchestrationCommand(input), input);
     for (const invalid of [
       { ...input, runId: undefined },
-      { ...input, holdQueue: true },
+      { ...input, holdQueue: "yes" },
       { ...input, stoppedBy: {} },
     ]) {
       assert.isTrue(Exit.isFailure(yield* Effect.exit(decodeClientOrchestrationCommand(invalid))));
@@ -1284,4 +1285,14 @@ it("accepts queued attachment edits and rejects empty messages and forged claims
     { modelSelection: {} },
   ])
     assert.throws(() => decode({ ...command, ...fields }));
+});
+
+it("queue delivery distinguishes resuming in order from starting one message first", () => {
+  const decode = Schema.decodeUnknownSync(ClientOrchestrationCommand);
+  const resume = { type: "queue.resume", commandId: "resume", threadId: "thread" };
+  const start = { ...resume, type: "queued-run.start", runId: "next" };
+  assert.deepEqual<unknown>(decode(resume), resume);
+  assert.deepEqual<unknown>(decode(start), start);
+  assert.throws(() => decode({ ...resume, runId: "next" }));
+  assert.throws(() => decode({ ...start, runId: undefined }));
 });

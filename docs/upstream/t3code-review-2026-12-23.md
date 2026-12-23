@@ -787,6 +787,25 @@ button and context menu. The local sidebar routes both pointer actions through
 `SidebarV2`. Keep the default off. A cancelled dialog leaves the thread pinned.
 The preference participates in settings reset and desktop persistence.
 
+## Holding a queue when stopping a turn
+
+Continue `de34391427` with the manual queue commands and adapt `96f09c6558`
+to Not Codex waiting messages. The separate **Stop and hold** action is
+available when the server advertises `queueHold`. Both the named run and
+the turn ID used by the clients must resolve to an active provider attempt.
+Preserve plain Stop, individual cancellation and the session stop command.
+
+Save the hold in the run projection in the interrupt transaction. A waiting
+message added to a held queue inherits it. The delivery check reads the same
+flag during normal operation and recovery. `queue.resume` releases the queue
+in order. `queued-run.start` also moves the selected run to the front within
+the same transaction. The original event and workspace remain authoritative
+for the provider claim. Test both paths after a file-backed SQLite restart.
+
+These controls apply to manually held user messages on stopped threads.
+Automatic holds for provider usage limits, worktree setup retries and
+delegated completions still need their corresponding V2 state machines.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `38154388d7`. The

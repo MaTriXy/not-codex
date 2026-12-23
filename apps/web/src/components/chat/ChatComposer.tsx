@@ -105,7 +105,7 @@ import {
   runtimeModeConfig,
   runtimeModeOptions,
 } from "./RuntimeModeMenuOption";
-import type { WaitingRunEdit } from "@notcodex/client-runtime/state/threads";
+import type { WaitingQueueControls, WaitingRunEdit } from "@notcodex/client-runtime/state/threads";
 import { WaitingRuns } from "./WaitingRuns";
 import { ComposerPrimaryActions } from "./ComposerPrimaryActions";
 import { ComposerPendingApprovalPanel } from "./ComposerPendingApprovalPanel";
@@ -516,6 +516,7 @@ export interface ChatComposerProps {
   canEditWaitingModel?: boolean;
   canEditWaitingAttachments?: boolean;
   onEditWaiting?: ((edit: WaitingRunEdit) => Promise<boolean>) | undefined;
+  waitingControls?: WaitingQueueControls | undefined;
   onMoveWaiting?: ((runId: RunId, beforeRunId: RunId | null) => void) | undefined;
   onCancelWaiting?: ((runId: RunId) => void) | undefined;
   onInterrupt: () => void;
@@ -2442,6 +2443,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               : undefined
           }
           editModel={canEditWaitingModel ? selectedModelSelection : undefined}
+          controls={props.waitingControls}
           onMove={onMoveWaiting}
           disabled={environmentUnavailable !== null || isConnecting}
         />

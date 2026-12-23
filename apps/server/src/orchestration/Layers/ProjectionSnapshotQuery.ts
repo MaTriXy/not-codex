@@ -502,10 +502,15 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
 
   const listWaitingRows = SqlSchema.findAll({
     Request: Schema.NullOr(ThreadId),
-    Result: Schema.Struct({ threadId: ThreadId, runId: RunId, messageId: MessageId }),
+    Result: Schema.Struct({
+      threadId: ThreadId,
+      runId: RunId,
+      messageId: MessageId,
+      held: Schema.Number,
+    }),
     execute: (threadId) => sql`
       SELECT e.thread_id AS "threadId", e.effect_id AS "runId",
-        json_extract(r.payload_json, '$.userMessageId') AS "messageId"
+        json_extract(r.payload_json, '$.userMessageId') AS "messageId", COALESCE(json_extract(r.payload_json,'$.queueHeld'),0) AS held
       FROM orchestration_v2_effect_outbox e
       JOIN orchestration_v2_projection_runs r ON r.run_id=e.effect_id
       WHERE e.status='pending' AND e.effect_type='provider-turn.wait'
@@ -999,14 +1004,14 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
             'thread.session-set'
           )
           OR (event_type = 'thread.meta-updated' AND (
-            json_extract(payload_json, '$.queueMove') IS NOT NULL
+            json_extract(payload_json, '$.queueMove') IS NOT NULL OR json_type(payload_json,'$.queueRelease')='object'
             OR json_type(payload_json, '$.modelSelection') = 'object'
           ))
           OR (event_type = 'thread.turn-start-requested' AND (
             json_extract(payload_json, '$.queueAfterActive') = 1
             OR json_extract(payload_json, '$.releasedRunId') IS NOT NULL
           ))
-          OR (event_type = 'thread.turn-interrupt-requested' AND json_extract(payload_json, '$.turnId') IS NULL))
+          OR (event_type = 'thread.turn-interrupt-requested' AND (json_extract(payload_json, '$.turnId') IS NULL OR json_extract(payload_json,'$.holdQueue')=1)))
       `,
   });
 
@@ -1425,11 +1430,11 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
             Effect.gen(function* () {
               const waitingByThread = new Map<
                 ThreadId,
-                Array<{ runId: RunId; messageId: MessageId }>
+                Array<{ runId: RunId; messageId: MessageId; queueHeld?: boolean }>
               >();
-              for (const { threadId, runId, messageId } of waiting) {
+              for (const { threadId, runId, messageId, held } of waiting) {
                 const queue = waitingByThread.get(threadId) ?? [];
-                queue.push({ runId, messageId });
+                queue.push({ runId, messageId, ...(held ? { queueHeld: true } : {}) });
                 waitingByThread.set(threadId, queue);
               }
               const messagesByThread = new Map<string, Array<OrchestrationMessage>>();
@@ -2520,7 +2525,13 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
         deletedAt: null,
         ...(targets.has(threadId) ? { providerSwitchTarget: targets.get(threadId) } : {}),
         ...(waiting.length > 0
-          ? { waitingRuns: waiting.map(({ runId, messageId }) => ({ runId, messageId })) }
+          ? {
+              waitingRuns: waiting.map(({ runId, messageId, held }) => ({
+                runId,
+                messageId,
+                ...(held ? { queueHeld: true } : {}),
+              })),
+            }
           : {}),
         messages: messageRows.map((row) => {
           const message = {

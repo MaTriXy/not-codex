@@ -1,6 +1,8 @@
+import type { ControlQueueInput } from "../operations/commands.ts";
 import {
   ORCHESTRATION_WS_METHODS,
   type EnvironmentId as EnvironmentIdType,
+  type RunId,
   type OrchestrationThread,
   type OrchestrationThreadDetailPage,
   type OrchestrationThreadDetailSnapshot,
@@ -568,6 +570,35 @@ export * from "./threadDetail.ts";
 export * from "./threadReducer.ts";
 export * from "./threadShell.ts";
 export * from "./threadState.ts";
+export type WaitingQueueControls =
+  | { kind: "hold"; hold: () => void }
+  | { kind: "resume"; resume: () => void; start: (runId: RunId) => void };
+
+/** Both clients wait for a stopped session before offering manual delivery. */
+export function waitingQueueControls(
+  thread: Pick<OrchestrationThread, "id" | "session" | "waitingRuns"> | null | undefined,
+  enabled: boolean,
+  dispatch: (input: ControlQueueInput) => void,
+): WaitingQueueControls | undefined {
+  if (!enabled || !thread?.waitingRuns?.length) return;
+  const threadId = thread.id;
+  const session = thread.session;
+  const turnId = session?.activeTurnId;
+  if (thread.waitingRuns[0]?.queueHeld) {
+    if (turnId || session?.status === "running" || session?.status === "starting") return;
+    return {
+      kind: "resume",
+      resume: () => dispatch({ type: "queue.resume", threadId }),
+      start: (runId) => dispatch({ type: "queued-run.start", runId, threadId }),
+    };
+  }
+  if (!turnId || session?.status !== "running") return;
+  return {
+    kind: "hold",
+    hold: () => dispatch({ type: "thread.turn.interrupt", threadId, turnId, holdQueue: true }),
+  };
+}
+
 export * from "./waitingRunEdit.ts";
 
 /** Match by message ID because delivery and display order may differ. */

@@ -19,6 +19,18 @@ export function moveWaitingRun<T extends { readonly runId: RunId }>(
   return reordered;
 }
 
+/** The selected message goes first, and all its neighbors keep their relative order. */
+export function releaseWaitingRuns<
+  T extends { readonly runId: RunId; readonly queueHeld?: boolean },
+>(runs: readonly T[], selected?: RunId) {
+  const first = runs[0];
+  const ordered =
+    selected && first && selected !== first.runId
+      ? (moveWaitingRun(runs, { runId: selected, beforeRunId: first.runId }) ?? runs)
+      : runs;
+  return ordered.map((run) => ({ ...run, queueHeld: false }));
+}
+
 /** Empty stream completions keep accumulated text. A queued file-only edit explicitly clears it. */
 export function projectMessageText(
   previous: string,

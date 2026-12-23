@@ -179,3 +179,53 @@ it("can replace a queued file without sending the composer or dropping edits on 
     vi.unstubAllGlobals();
   }
 });
+
+it("offers explicit hold or resume controls without submitting another prompt", () => {
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const runId = RunId.make("selected");
+  const runs = [{ runId, messageId: MessageId.make("message"), queueHeld: true }];
+  const onSubmit = vi.fn(),
+    resume = vi.fn(),
+    start = vi.fn(),
+    hold = vi.fn();
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  try {
+    const render = (
+      controls: React.ComponentProps<typeof WaitingRuns>["controls"],
+      disabled = false,
+    ) =>
+      act(() =>
+        root.render(
+          <form onSubmit={onSubmit}>
+            <WaitingRuns
+              runs={runs}
+              controls={controls}
+              messages={[]}
+              onCancel={undefined}
+              disabled={disabled}
+            />
+          </form>,
+        ),
+      );
+    const button = (label: string) =>
+      host.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`);
+    render(undefined);
+    expect(button("Resume queue")).toBeNull();
+    render({ kind: "hold", hold });
+    act(() => button("Stop and hold")!.click());
+    expect(hold).toHaveBeenCalledOnce();
+    render({ kind: "resume", resume, start }, true);
+    expect(button("Resume queue")?.disabled).toBe(true);
+    render({ kind: "resume", resume, start });
+    act(() => button("Send queued message 1 first")!.click());
+    expect(start).toHaveBeenCalledWith(runId);
+    expect(resume).not.toHaveBeenCalled();
+    act(() => button("Resume queue")!.click());
+    expect(resume).toHaveBeenCalledOnce();
+    expect(onSubmit).not.toHaveBeenCalled();
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});

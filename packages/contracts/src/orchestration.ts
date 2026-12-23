@@ -472,7 +472,13 @@ export const OrchestrationThread = Schema.Struct({
   providerSwitchTarget: Schema.optional(Schema.NullOr(ProviderInstanceId)),
   /** Only sends still waiting for release. Absent on older servers. */
   waitingRuns: Schema.optionalKey(
-    Schema.Array(Schema.Struct({ runId: RunId, messageId: MessageId })),
+    Schema.Array(
+      Schema.Struct({
+        runId: RunId,
+        messageId: MessageId,
+        queueHeld: Schema.optionalKey(Schema.Boolean),
+      }),
+    ),
   ),
   messages: Schema.Array(OrchestrationMessage),
   proposedPlans: Schema.Array(OrchestrationProposedPlan).pipe(
@@ -978,6 +984,17 @@ export const OrchestrationV2QueuedRunReorder = Schema.Struct({
 }).annotate({ parseOptions: { onExcessProperty: "error" } });
 export type OrchestrationV2QueuedRunReorder = typeof OrchestrationV2QueuedRunReorder.Type;
 
+const queueCommandFields = { commandId: CommandId, threadId: ThreadId };
+export const OrchestrationV2QueuedRunStart = Schema.Struct({
+  type: Schema.Literal("queued-run.start"),
+  ...queueCommandFields,
+  runId: RunId,
+}).annotate({ parseOptions: { onExcessProperty: "error" } });
+export const OrchestrationV2QueueResume = Schema.Struct({
+  type: Schema.Literal("queue.resume"),
+  ...queueCommandFields,
+}).annotate({ parseOptions: { onExcessProperty: "error" } });
+
 export const OrchestrationV2QueuedRunCancel = Schema.Struct({
   type: Schema.Literal("queued-run.cancel"),
   commandId: CommandId,
@@ -988,6 +1005,7 @@ export type OrchestrationV2QueuedRunCancel = typeof OrchestrationV2QueuedRunCanc
 
 export const OrchestrationV2RunInterrupt = Schema.Struct({
   type: Schema.Literal("run.interrupt"),
+  holdQueue: Schema.optionalKey(Schema.Boolean),
   commandId: CommandId,
   threadId: ThreadId,
   runId: RunId,
@@ -997,6 +1015,7 @@ export type OrchestrationV2RunInterrupt = typeof OrchestrationV2RunInterrupt.Typ
 
 const ThreadTurnInterruptCommand = Schema.Struct({
   type: Schema.Literal("thread.turn.interrupt"),
+  holdQueue: Schema.optionalKey(Schema.Boolean),
   commandId: CommandId,
   threadId: ThreadId,
   turnId: Schema.optional(TurnId),
@@ -1066,6 +1085,8 @@ const DispatchableClientOrchestrationCommand = Schema.Union([
   OrchestrationV2ProviderSwitch,
   OrchestrationV2QueuedRunEdit,
   OrchestrationV2QueuedRunReorder,
+  OrchestrationV2QueueResume,
+  OrchestrationV2QueuedRunStart,
   OrchestrationV2QueuedRunCancel,
   OrchestrationV2RunInterrupt,
   ThreadTurnInterruptCommand,
@@ -1101,6 +1122,8 @@ export const ClientOrchestrationCommand = Schema.Union([
   OrchestrationV2ProviderSwitch,
   ClientQueuedRunEdit,
   OrchestrationV2QueuedRunReorder,
+  OrchestrationV2QueueResume,
+  OrchestrationV2QueuedRunStart,
   OrchestrationV2QueuedRunCancel,
   OrchestrationV2RunInterrupt,
   ThreadTurnInterruptCommand,
@@ -1378,6 +1401,7 @@ export const ThreadPinReorderedPayload = Schema.Struct({
 
 export const ThreadMetaUpdatedPayload = Schema.Struct({
   providerSwitch: Schema.optionalKey(Schema.Literal(true)),
+  queueRelease: Schema.optionalKey(Schema.Struct({ runId: Schema.optionalKey(RunId) })),
   queueMove: Schema.optionalKey(WaitingRunMove),
   threadId: ThreadId,
   title: Schema.optional(TrimmedNonEmptyString),
@@ -1426,6 +1450,7 @@ export const ThreadMessageSentPayload = Schema.Struct({
 });
 
 export const ThreadTurnInterruptRequestedPayload = Schema.Struct({
+  holdQueue: Schema.optionalKey(Schema.Boolean),
   /** An unsent message, cancelled in the command transaction without a provider interrupt. */
   queuedMessageId: Schema.optionalKey(MessageId),
   /** Restore the legacy single pending turn on replay when the newest send is cancelled. */

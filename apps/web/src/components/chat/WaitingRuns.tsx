@@ -1,6 +1,7 @@
 import {
   waitingRunContent,
   waitingRunEdit,
+  type WaitingQueueControls,
   type WaitingRunEdit,
 } from "@notcodex/client-runtime/state/threads";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@notcodex/contracts";
@@ -16,6 +17,7 @@ import { useMemo, useState } from "react";
 export function WaitingRuns({
   runs,
   messages,
+  controls,
   onCancel,
   onMove,
   onEdit,
@@ -29,6 +31,7 @@ export function WaitingRuns({
   editModel?: ModelSelection | undefined;
   onEdit?: ((edit: WaitingRunEdit) => Promise<boolean>) | undefined;
   onMove?: ((runId: RunId, beforeRunId: RunId | null) => void) | undefined;
+  controls?: WaitingQueueControls | undefined;
   onCancel: ((runId: RunId) => void) | undefined;
   disabled: boolean;
 }) {
@@ -53,9 +56,25 @@ export function WaitingRuns({
       className={`mx-2 mb-1 overflow-y-auto rounded-xl border border-border/60 bg-background px-2 py-1 text-xs ${editing ? "max-h-56" : "max-h-28"}`}
       aria-label="Queued messages"
     >
-      {runs.map(({ runId, messageId }, index) => (
+      {controls && (
+        <li className="flex items-center justify-between gap-2 py-1 text-muted-foreground">
+          {controls.kind === "hold" ? "Keep queued messages when stopping" : "Queue paused"}
+          <button
+            type="button"
+            className="shrink-0 rounded-md px-2 py-1 text-foreground hover:bg-accent disabled:opacity-40"
+            aria-label={controls.kind === "hold" ? "Stop and hold" : "Resume queue"}
+            disabled={disabled || editing}
+            onClick={controls.kind === "hold" ? controls.hold : controls.resume}
+          >
+            {controls.kind === "hold" ? "Stop and hold" : "Resume queue"}
+          </button>
+        </li>
+      )}
+      {runs.map(({ runId, messageId, queueHeld }, index) => (
         <li key={runId} className="flex items-center gap-2 py-0.5">
-          <span className="shrink-0 text-muted-foreground">Queued {index + 1}</span>
+          <span className="shrink-0 text-muted-foreground">
+            {queueHeld ? "Held" : "Queued"} {index + 1}
+          </span>
           {onEdit && draft?.runId === runId ? (
             <>
               <div className="min-w-0 flex-1">
@@ -161,6 +180,18 @@ export function WaitingRuns({
               <span className="min-w-0 flex-1 truncate">
                 {content.get(messageId)?.label ?? "Message"}
               </span>
+              {controls?.kind === "resume" && (
+                <button
+                  type="button"
+                  aria-label={`Send queued message ${index + 1} first`}
+                  title="Send first and resume the queue"
+                  disabled={disabled || editing}
+                  className="shrink-0 rounded-md px-1 py-1 text-primary hover:bg-accent disabled:opacity-40"
+                  onClick={() => controls.start(runId)}
+                >
+                  Send first
+                </button>
+              )}
               {onEdit && content.has(messageId) ? (
                 <button
                   type="button"
