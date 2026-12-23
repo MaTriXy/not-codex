@@ -12,7 +12,7 @@
     "sha": "e0806d726e7d0143f59094036b5ced62ea2ec069"
   },
   "lastAudited": {
-    "sha": "0bbecfabf189349b16ad2d7e6558a95a98a3b196"
+    "sha": "ac3b2adf96e755580fc09e149b7c7eb057d0b282"
   },
   "lastIntegrated": {
     "sha": "1a6599437b6ad77330923819613cc28be3b33945"
@@ -3877,7 +3877,7 @@
     {
       "sha": "4a9edff4c1093c1d31b7c97d6d1f32489ea035bd",
       "disposition": "port",
-      "notes": "Port or semantically adapt upstream behavior: feat(web): collapse tool activity into one line (#7152)"
+      "notes": "Collapse interleaved progress and completion rows by tool call within a turn. Retain the local grouped subagent timeline. The upstream timeline layout needs separate review."
     },
     {
       "sha": "f708f63fa9bcd7e51f1f62531f6f9ed966b71807",
@@ -4247,7 +4247,7 @@
     {
       "sha": "fa219001dc2f14cfd9c7774c2c03c153359144be",
       "disposition": "port",
-      "notes": "Port or semantically adapt upstream behavior: perf(web): reuse work log rows during streaming (#8006)"
+      "notes": "Reuse derived work-log rows by immutable activity identity. Replacing the payload under the same event ID produces fresh output."
     },
     {
       "sha": "a9cd94eb935fed8e73b0d88e599c27048f2939c3",
@@ -5313,6 +5313,16 @@
       "sha": "0bbecfabf189349b16ad2d7e6558a95a98a3b196",
       "disposition": "replaced",
       "notes": "The temporary opt-in mode is superseded by 38154388d7. Keep the existing three-day inactivity default. Review the independent merge preference with its successor."
+    },
+    {
+      "sha": "b654911f8a1d07f8d74fb6dd58ab4f9884326ea2",
+      "disposition": "port",
+      "notes": "Verify unchanged activity row identities after appending to 20,000 tool calls. Do not depend on wall-clock performance in CI."
+    },
+    {
+      "sha": "ac3b2adf96e755580fc09e149b7c7eb057d0b282",
+      "disposition": "defer",
+      "notes": "Port the configured keyboard shortcut label with the composer stash command and menu. Neither exists in the current Not Codex composer."
     }
   ]
 }
