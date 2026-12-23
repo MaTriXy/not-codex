@@ -33,7 +33,6 @@ export function ProjectFaviconPickerDialog(props: {
   readonly projectName: string;
 }) {
   const [query, setQuery] = useState("");
-  const [highlightedItemValue, setHighlightedItemValue] = useState<string | null>(null);
   const result = useProjectFilePickerQuery(
     props.environmentId,
     props.cwd,
@@ -69,13 +68,7 @@ export function ProjectFaviconPickerDialog(props: {
             aria-label="Choose project icon"
             autoHighlight="always"
             mode="none"
-            onItemHighlighted={(value) => {
-              setHighlightedItemValue(typeof value === "string" ? value : null);
-            }}
-            onValueChange={(value) => {
-              setHighlightedItemValue(null);
-              setQuery(value);
-            }}
+            onValueChange={setQuery}
             value={query}
           >
             <CommandInput placeholder="Search image files…" />
@@ -86,7 +79,6 @@ export function ProjectFaviconPickerDialog(props: {
                     ? [{ value: "project-favicon-files", label: props.projectName, items }]
                     : []
                 }
-                highlightedItemValue={highlightedItemValue}
                 isActionsOnly={false}
                 keybindings={keybindings}
                 onExecuteItem={(item) => {

@@ -3,6 +3,7 @@ import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@notcode
 import type { Thread } from "../types";
 import {
   buildThreadActionItems,
+  filterBrowseEntries,
   filterCommandPaletteGroups,
   type CommandPaletteGroup,
 } from "./CommandPalette.logic";
@@ -177,5 +178,28 @@ describe("buildThreadActionItems", () => {
     });
 
     expect(items.map((item) => item.value)).toEqual(["thread:thread-active"]);
+  });
+});
+
+describe("filterBrowseEntries", () => {
+  const browseEntries = [
+    { name: "app", fullPath: "/app" },
+    { name: "apps", fullPath: "/apps" },
+    { name: ".cache", fullPath: "/.cache" },
+  ];
+
+  it("derives visible directories and an exact path from the query alone", () => {
+    expect(filterBrowseEntries({ browseEntries, browseFilterQuery: "app" })).toEqual({
+      filteredEntries: browseEntries.slice(0, 2),
+      exactEntry: browseEntries[0],
+    });
+    expect(filterBrowseEntries({ browseEntries, browseFilterQuery: "" })).toEqual({
+      filteredEntries: browseEntries.slice(0, 2),
+      exactEntry: null,
+    });
+    expect(filterBrowseEntries({ browseEntries, browseFilterQuery: ".C" })).toEqual({
+      filteredEntries: [browseEntries[2]],
+      exactEntry: null,
+    });
   });
 });

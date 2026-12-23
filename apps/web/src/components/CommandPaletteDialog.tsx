@@ -359,7 +359,8 @@ function OpenCommandPaletteDialog(props: {
   const [query, setQuery] = useState("");
   const deferredQuery = useDeferredValue(query);
   const isActionsOnly = deferredQuery.startsWith(">");
-  const [highlightedItemValue, setHighlightedItemValue] = useState<string | null>(null);
+  // Base UI highlights the row. Only crossing into or out of a browse result changes the footer.
+  const [hasHighlightedBrowseItem, setHasHighlightedBrowseItem] = useState(false);
   const clientSettings = useClientSettings();
   const createProject = useAtomCommand(projectEnvironment.create, {
     reportFailure: false,
@@ -544,8 +545,8 @@ function OpenCommandPaletteDialog(props: {
   const isBrowsePending = browseQuery.isPending;
   const browseEntries = browseResult?.entries ?? EMPTY_BROWSE_ENTRIES;
   const { filteredEntries: filteredBrowseEntries, exactEntry: exactBrowseEntry } = useMemo(
-    () => filterBrowseEntries({ browseEntries, browseFilterQuery, highlightedItemValue }),
-    [browseEntries, browseFilterQuery, highlightedItemValue],
+    () => filterBrowseEntries({ browseEntries, browseFilterQuery }),
+    [browseEntries, browseFilterQuery],
   );
 
   const openProjectFromSearch = useMemo(
@@ -665,7 +666,7 @@ function OpenCommandPaletteDialog(props: {
         ...(view.initialQuery ? { initialQuery: view.initialQuery } : {}),
       },
     ]);
-    setHighlightedItemValue(null);
+    setHasHighlightedBrowseItem(false);
     setQuery(view.initialQuery ?? "");
   }
 
@@ -683,12 +684,12 @@ function OpenCommandPaletteDialog(props: {
       setAddProjectEnvironmentId(null);
     }
     setViewStack((previousViews) => previousViews.slice(0, -1));
-    setHighlightedItemValue(null);
+    setHasHighlightedBrowseItem(false);
     setQuery("");
   }
 
   function handleQueryChange(nextQuery: string): void {
-    setHighlightedItemValue(null);
+    setHasHighlightedBrowseItem(false);
     setQuery(nextQuery);
     if (nextQuery === "" && currentView?.initialQuery) {
       popView();
@@ -1247,7 +1248,7 @@ function OpenCommandPaletteDialog(props: {
           repository: null,
           remoteUrl: rawRepository,
         });
-        setHighlightedItemValue(null);
+        setHasHighlightedBrowseItem(false);
         setQuery(destinationPath);
         setBrowseGeneration((generation) => generation + 1);
         return;
@@ -1284,7 +1285,7 @@ function OpenCommandPaletteDialog(props: {
         repository,
         remoteUrl: repository.sshUrl,
       });
-      setHighlightedItemValue(null);
+      setHasHighlightedBrowseItem(false);
       setQuery(destinationPath);
       setBrowseGeneration((generation) => generation + 1);
       return;
@@ -1351,7 +1352,7 @@ function OpenCommandPaletteDialog(props: {
 
   function browseTo(name: string): void {
     const nextQuery = appendBrowsePathSegment(query, name);
-    setHighlightedItemValue(null);
+    setHasHighlightedBrowseItem(false);
     setQuery(nextQuery);
     setBrowseGeneration((generation) => generation + 1);
   }
@@ -1362,7 +1363,7 @@ function OpenCommandPaletteDialog(props: {
       return;
     }
 
-    setHighlightedItemValue(null);
+    setHasHighlightedBrowseItem(false);
     setQuery(parentPath);
     setBrowseGeneration((generation) => generation + 1);
   }
@@ -1420,7 +1421,6 @@ function OpenCommandPaletteDialog(props: {
     remoteProjectInputPlaceholder(addProjectCloneFlow) ??
     getCommandPaletteInputPlaceholder(paletteMode);
   const isSubmenu = paletteMode === "submenu" || paletteMode === "submenu-browse";
-  const hasHighlightedBrowseItem = highlightedItemValue?.startsWith("browse:") ?? false;
   const canSubmitBrowsePath = isBrowsing && !relativePathNeedsActiveProject;
   const willCreateProjectPath =
     canSubmitBrowsePath &&
@@ -1674,7 +1674,7 @@ function OpenCommandPaletteDialog(props: {
         autoHighlight={isBrowsing || isRemoteProjectCloneFlow ? false : "always"}
         mode="none"
         onItemHighlighted={(value) => {
-          setHighlightedItemValue(typeof value === "string" ? value : null);
+          setHasHighlightedBrowseItem(typeof value === "string" && value.startsWith("browse:"));
         }}
         onValueChange={handleQueryChange}
         value={query}
@@ -1810,7 +1810,6 @@ function OpenCommandPaletteDialog(props: {
           ) : null}
           <CommandPaletteResults
             groups={displayedGroups}
-            highlightedItemValue={highlightedItemValue}
             isActionsOnly={isActionsOnly}
             keybindings={keybindings}
             onExecuteItem={executeItem}
