@@ -568,7 +568,10 @@ interface ComposerDraftStoreState {
     threadRef: ComposerThreadTarget,
     attachments: PersistedComposerImageAttachment[],
   ) => void;
-  clearComposerContent: (threadRef: ComposerThreadTarget) => void;
+  clearComposerContent: (
+    threadRef: ComposerThreadTarget,
+    options?: { keepContexts: boolean },
+  ) => void;
   /**
    * Moves the prompt text and image attachments from one composer target to
    * another. Used when a draft changes project: the new project gets its own
@@ -705,10 +708,11 @@ export function createEmptyThreadDraft(): ComposerThreadDraftState {
   };
 }
 
-function composerImageDedupKey(image: ComposerImageAttachment): string {
-  // Keep this independent from File.lastModified so dedupe is stable for hydrated
-  // images reconstructed from localStorage (which get a fresh lastModified value).
-  return `${image.mimeType}\u0000${image.sizeBytes}\u0000${image.name}`;
+export function composerAttachmentKey(
+  file: Pick<ComposerFileAttachment, "mimeType" | "sizeBytes" | "name">,
+): string {
+  // The last modified time changes when images are hydrated from storage.
+  return `${file.mimeType}\u0000${file.sizeBytes}\u0000${file.name}`;
 }
 
 function terminalContextDedupKey(context: TerminalContextDraft): string {
@@ -2240,7 +2244,7 @@ function hydratePersistedComposerImageAttachment(
   }
 }
 
-function hydrateImagesFromPersisted(
+export function hydrateImagesFromPersisted(
   attachments: ReadonlyArray<PersistedComposerImageAttachment>,
 ): ComposerImageAttachment[] {
   return attachments.flatMap((attachment) => {
@@ -3053,12 +3057,12 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             const existing = state.draftsByThreadKey[threadKey] ?? createEmptyThreadDraft();
             const existingIds = new Set(existing.images.map((image) => image.id));
             const existingDedupKeys = new Set(
-              existing.images.map((image) => composerImageDedupKey(image)),
+              existing.images.map((image) => composerAttachmentKey(image)),
             );
             const acceptedPreviewUrls = new Set(existing.images.map((image) => image.previewUrl));
             const dedupedIncoming: ComposerImageAttachment[] = [];
             for (const image of images) {
-              const dedupKey = composerImageDedupKey(image);
+              const dedupKey = composerAttachmentKey(image);
               if (existingIds.has(image.id) || existingDedupKeys.has(dedupKey)) {
                 // Avoid revoking a blob URL that's still referenced by an accepted image.
                 if (!acceptedPreviewUrls.has(image.previewUrl)) {
@@ -3138,17 +3142,14 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             const existing = state.draftsByThreadKey[threadKey] ?? createEmptyThreadDraft();
             const knownIds = new Set(existing.files.map((file) => file.id));
             const knownFiles = new Map<string, ComposerFileAttachment>(
-              existing.files.map((file) => [
-                `${file.mimeType}\u0000${file.sizeBytes}\u0000${file.name}`,
-                file,
-              ]),
+              existing.files.map((file) => [composerAttachmentKey(file), file]),
             );
             const accepted: ComposerFileAttachment[] = [];
             // Needs-reattach markers replaced in place by a re-pick, keyed by
             // the marker's id.
             const replacements = new Map<string, ComposerFileAttachment>();
             for (const file of files) {
-              const key = `${file.mimeType}\u0000${file.sizeBytes}\u0000${file.name}`;
+              const key = composerAttachmentKey(file);
               if (knownIds.has(file.id)) {
                 continue;
               }
@@ -3669,7 +3670,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             verifyPersistedAttachments(threadKey, attachments, set);
           });
         },
-        clearComposerContent: (threadRef) => {
+        clearComposerContent: (threadRef, options) => {
           const threadKey = resolveComposerDraftKey(get(), threadRef) ?? "";
           if (threadKey.length === 0) {
             return;
@@ -3679,17 +3680,26 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             if (!current) {
               return state;
             }
+            if (options?.keepContexts) {
+              for (const image of current.images) revokeObjectPreviewUrl(image.previewUrl);
+            }
             const nextDraft: ComposerThreadDraftState = {
               ...current,
-              prompt: "",
+              prompt: options?.keepContexts
+                ? ensureInlineTerminalContextPlaceholders("", current.terminalContexts.length)
+                : "",
               images: [],
               files: [],
               nonPersistedImageIds: [],
               persistedAttachments: [],
-              terminalContexts: [],
-              elementContexts: [],
-              previewAnnotations: [],
-              reviewComments: [],
+              ...(options?.keepContexts
+                ? {}
+                : {
+                    terminalContexts: [],
+                    elementContexts: [],
+                    previewAnnotations: [],
+                    reviewComments: [],
+                  }),
             };
             const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
             if (shouldRemoveDraft(nextDraft)) {
@@ -3722,17 +3732,13 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             // metadata key) stays behind instead of duplicating there.
             const destinationFileIds = new Set(destination.files.map((file) => file.id));
             const destinationFileKeys = new Set(
-              destination.files.map(
-                (file) => `${file.mimeType}\u0000${file.sizeBytes}\u0000${file.name}`,
-              ),
+              destination.files.map((file) => composerAttachmentKey(file)),
             );
             const transferableFiles = source.files.filter(
               (file) =>
                 (file.file !== null || file.uploadEnvironmentId === destinationEnvironmentId) &&
                 !destinationFileIds.has(file.id) &&
-                !destinationFileKeys.has(
-                  `${file.mimeType}\u0000${file.sizeBytes}\u0000${file.name}`,
-                ),
+                !destinationFileKeys.has(composerAttachmentKey(file)),
             );
             const remainingAttachmentSlots = Math.max(
               0,

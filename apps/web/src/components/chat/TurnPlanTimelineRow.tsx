@@ -1,6 +1,6 @@
 import { memo, useState } from "react";
 import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
-import type { ActivePlanState } from "../../session-logic";
+import { keyedTaskSteps, type ActivePlanState } from "../../session-logic";
 import { cn } from "~/lib/utils";
 
 export const TurnPlanTimelineRow = memo(function TurnPlanTimelineRow({
@@ -9,14 +9,7 @@ export const TurnPlanTimelineRow = memo(function TurnPlanTimelineRow({
   readonly steps: ActivePlanState["steps"];
 }) {
   const [expanded, setExpanded] = useState(false);
-  // Providers can repeat a task title. Count occurrences independently of
-  // status so a step keeps its identity when progress changes.
-  const occurrences = new Map<string, number>();
-  const entries = steps.map((step) => {
-    const index = occurrences.get(step.step) ?? 0;
-    occurrences.set(step.step, index + 1);
-    return { step, key: step.step + "-" + index };
-  });
+  const entries = keyedTaskSteps(steps);
   const completedCount = steps.filter(({ status }) => status === "completed").length;
   const allDone = completedCount === steps.length;
   const label =

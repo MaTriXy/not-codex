@@ -1287,9 +1287,27 @@ and explicit queue and restart controls. The separate iOS voice input
 port still needs its native module and recording controls. The integration
 checkpoint stays in place while earlier deferred work remains open.
 
+## Web activity and composer through `3f62e6fa65`
+
+Ported `30175a8af0`, `9842518c9a` and `3f62e6fa65` together. Group consecutive
+updates into a single expandable row, keep agent controls separate, and attach
+current tasks and sync state above the composer. Preserve local command normalization,
+completed task history, per-environment drafts, queue actions, provider restarts,
+compaction and the Not Codex theme. Keep the existing overlay measurement for the
+scroll button and the timeline. Both need the full height after the last spacing fix.
+
+The prompt stash uses its own Not Codex storage key. Uploaded files remain bound
+to their environment. A failed verification, thread change or full destination
+leaves the stash intact. Test the transfer by saving text, an image and a file,
+restarting a V2 run on a second provider instance, reloading and restoring the entry.
+The test uses isolated state and a simulated Codex peer.
+
+The public branch reached `5ee8ba2899` during this port. The contiguous integration
+checkpoint remains at `1a6599437b` while deferred work is outstanding.
+
 ## Continuing the review
 
-Resume the [bounded audit](./t3code-sync.md#local-audit) at `30175a8af0`. The
+Resume the [bounded audit](./t3code-sync.md#local-audit) at `3958111057`. The
 orchestration replacement in `de34391427` touches 1,907 files and changes provider
 ownership. Test migration and reconnects using isolated copies of older databases.
 Review hosted services, analytics and product identity separately.

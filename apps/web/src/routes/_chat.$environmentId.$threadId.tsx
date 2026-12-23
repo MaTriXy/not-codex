@@ -1,6 +1,7 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect } from "react";
 
+import { resolveThreadSyncPhase } from "../threadSync";
 import ChatView from "../components/ChatView";
 import { threadHasStarted } from "../components/ChatView.logic";
 import { finalizePromotedDraftThreadByRef, useComposerDraftStore } from "../composerDraftStore";
@@ -50,6 +51,11 @@ function ChatThreadRouteView() {
     serverThreadDetailArchived: serverThreadDetail?.archivedAt != null,
     draftThreadExists,
   });
+  const threadSyncPhase = resolveThreadSyncPhase({
+    detailExists: serverThreadDetail !== null,
+    shellExists: serverThreadShell !== null,
+    status: serverThreadStatus,
+  });
   const serverThreadStarted = threadHasStarted(serverThreadDetail);
   const environmentHasAnyThreads = environmentHasServerThreads || environmentHasDraftThreads;
 
@@ -70,7 +76,9 @@ function ChatThreadRouteView() {
     finalizePromotedDraftThreadByRef(threadRef);
   }, [draftThread, serverThreadStarted, threadRef]);
 
-  if (!threadRef || renderState !== "ready") {
+  const loadingShell =
+    renderState === "loading" && threadSyncPhase === "loading" && !draftThreadExists;
+  if (!threadRef || (renderState !== "ready" && !loadingShell)) {
     return null;
   }
 
@@ -80,6 +88,7 @@ function ChatThreadRouteView() {
         environmentId={threadRef.environmentId}
         threadId={threadRef.threadId}
         routeKind="server"
+        threadSyncPhase={draftThreadExists && !serverThreadDetail ? null : threadSyncPhase}
       />
     </SidebarInset>
   );

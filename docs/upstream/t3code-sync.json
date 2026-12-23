@@ -12,7 +12,7 @@
     "sha": "e0806d726e7d0143f59094036b5ced62ea2ec069"
   },
   "lastAudited": {
-    "sha": "f9137a0c89f6190d27813bb46dbb6d1bb796f080"
+    "sha": "3f62e6fa65c2a2a91a367be4ee95da1b50007bde"
   },
   "lastIntegrated": {
     "sha": "1a6599437b6ad77330923819613cc28be3b33945"
@@ -512,8 +512,8 @@
     },
     {
       "sha": "946b867666be94482e9e41015a304f55fe1e4754",
-      "disposition": "defer",
-      "notes": "Defer to a web product batch so the behavior can be reconciled with Not Codex UI state, Automations, Loopy, and multi-provider flows."
+      "disposition": "port",
+      "notes": "Constrain the minimap pointer target to the available gutter. Allow text selection in an expanded preview."
     },
     {
       "sha": "a135f2c2d32bcded09fca32d4147c06df90ec84d",
@@ -1006,8 +1006,8 @@
     },
     {
       "sha": "200fa826b02cf0503c6f6c2bd7250a58747bff2d",
-      "disposition": "defer",
-      "notes": "Defer to a web product batch so the behavior can be reconciled with Not Codex UI state, Automations, Loopy, and multi-provider flows."
+      "disposition": "port",
+      "notes": "Add the composer stash, its configurable shortcut and bounded browser storage using the later provider-independent format."
     },
     {
       "sha": "108e01746c585d98703df5fe76cb6c213ecb6b8f",
@@ -1217,8 +1217,8 @@
     },
     {
       "sha": "f2d2fb2f2444bcabc31bf906b5b334aee0d9d79c",
-      "disposition": "defer",
-      "notes": "Defer to a web product batch so the behavior can be reconciled with Not Codex UI state, Automations, Loopy, and multi-provider flows."
+      "disposition": "port",
+      "notes": "Retain the destination provider and model when restoring a prompt. Verify files against their original environment."
     },
     {
       "sha": "38a6e3ce65b1d4fa58788faa96ff9410a8c26ffe",
@@ -1292,8 +1292,8 @@
     },
     {
       "sha": "3137c2b162109640343a6ff88120609e061f3782",
-      "disposition": "defer",
-      "notes": "Defer to a web product batch so the behavior can be reconciled with Not Codex UI state, Automations, Loopy, and multi-provider flows."
+      "disposition": "port",
+      "notes": "Keep shell metadata visible during detail loading, suppress the empty state, block sending and show loading or syncing in the attached notice."
     },
     {
       "sha": "49c0d96edf280f1fe6750a83161a3a2cff0f25ef",
@@ -3877,7 +3877,7 @@
     {
       "sha": "4a9edff4c1093c1d31b7c97d6d1f32489ea035bd",
       "disposition": "port",
-      "notes": "Collapse interleaved progress and completion rows by tool call within a turn. Retain the local grouped subagent timeline. The upstream timeline layout needs separate review."
+      "notes": "Group live and settled work, scope tool identities to the turn and preserve subagent controls and normalized command details."
     },
     {
       "sha": "f708f63fa9bcd7e51f1f62531f6f9ed966b71807",
@@ -4817,7 +4817,7 @@
     {
       "sha": "bcb855a633566c2dc70239155ddcd28f0fa736c4",
       "disposition": "port",
-      "notes": "Web file intake, drafts, uploads, download actions and mixed sends adapted to both sidebars. Stash-specific flows remain with deferred 200fa826b0."
+      "notes": "Web file intake, drafts, uploads, download actions and mixed sends across both sidebars. Stash uploaded file references with their environment."
     },
     {
       "sha": "716069f40f000887cb01685099a16e19d9194307",
@@ -5321,8 +5321,8 @@
     },
     {
       "sha": "ac3b2adf96e755580fc09e149b7c7eb057d0b282",
-      "disposition": "defer",
-      "notes": "Port the configured keyboard shortcut label with the composer stash command and menu. Neither exists in the current Not Codex composer."
+      "disposition": "port",
+      "notes": "Display the configured stash shortcut and omit the hint when unbound."
     },
     {
       "sha": "22c311ddecfbab2e541a374a46f2df87d4fc6305",
@@ -5486,8 +5486,8 @@
     },
     {
       "sha": "d22709f759ced90b0ae7b7cb73d7ad22c2ce962b",
-      "disposition": "defer",
-      "notes": "Bring the mixed attachments shortcut prop with the stash menu in 200fa826b0. The local file composer has no ComposerStashMenu test."
+      "disposition": "port",
+      "notes": "Exercise the shortcut prop in the mixed image and file stash menu regression."
     },
     {
       "sha": "be218ac768d809087bfcea4d8f15c431f0d70e16",
@@ -5516,8 +5516,8 @@
     },
     {
       "sha": "660cddd3bc9801e089afcabba11c62f41aeac5c3",
-      "disposition": "defer",
-      "notes": "The spacing fixes depend on the stash and task tabs above the composer. Port the shared geometry with those controls and keep the existing inset and scroll anchor calculations."
+      "disposition": "port",
+      "notes": "Use shared task and stash tab spacing and the latest full-height scroll clearance from 30175a8af0."
     },
     {
       "sha": "72c44a847c0a76f33b0d21f47548125b7032ec35",
@@ -5823,6 +5823,21 @@
       "sha": "f9137a0c89f6190d27813bb46dbb6d1bb796f080",
       "disposition": "port",
       "notes": "Resolve normal and destructive native menu icon colors explicitly through the Not Codex theme. Preserve existing icon overrides, nested actions and the Android anchored menu."
+    },
+    {
+      "sha": "30175a8af04c0daa359652b5e8dc8230b40b462a",
+      "disposition": "port",
+      "notes": "Unify live activity and expandable summaries. Attach notices, approvals, questions, plans and stash controls while retaining local V2 queue and restart controls."
+    },
+    {
+      "sha": "9842518c9a0af14fb3a3e90993692a6e34032682",
+      "disposition": "port",
+      "notes": "Add focused notice disclosure, touch and Escape handling, update error details and per-attempt dismissal."
+    },
+    {
+      "sha": "3f62e6fa65c2a2a91a367be4ee95da1b50007bde",
+      "disposition": "port",
+      "notes": "Give sync notices the available width, keep the timer focused on elapsed time and show task progress above the composer."
     }
   ]
 }
