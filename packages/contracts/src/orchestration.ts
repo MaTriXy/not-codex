@@ -450,6 +450,10 @@ export const OrchestrationThread = Schema.Struct({
   // Pending-only state. Optional so older servers remain compatible.
   titleRegeneration: Schema.optional(Schema.NullOr(ThreadTitleRegeneration)),
   deletedAt: Schema.NullOr(IsoDateTime),
+  /** Only sends still waiting for release. Absent on older servers. */
+  waitingRuns: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ runId: RunId, messageId: MessageId })),
+  ),
   messages: Schema.Array(OrchestrationMessage),
   proposedPlans: Schema.Array(OrchestrationProposedPlan).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),

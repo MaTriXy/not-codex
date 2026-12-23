@@ -256,8 +256,14 @@ when the provider acknowledges a turn after completion.
 Waiting messages leave the current pending turn and checkpoint baseline
 alone. The release event activates the existing projections for older clients.
 Advertise queue and cancellation support separately from immediate dispatch.
-The current composer keeps its established send and steering behavior.
-Queue controls in the UI, manual reordering, steering restarts, automation
+On the web, Queue appears beside Stop while a compatible server is running a
+turn. It uses the current thread modes and the selected model. Waiting messages
+can include uploaded attachments. Recheck capabilities after upload and leave
+the draft intact when queueing is unavailable. Enter still sends immediately.
+The thread stream and snapshots restore the ordered waiting list on reconnect.
+Cancelling a waiting message targets its run ID and preserves the transcript.
+
+Mobile queue controls, manual reordering, steering restarts, automation
 notifications and delegated completion priority remain open.
 
 ## Continuing the review

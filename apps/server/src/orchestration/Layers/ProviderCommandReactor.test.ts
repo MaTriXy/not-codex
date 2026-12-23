@@ -536,6 +536,12 @@ describe("ProviderCommandReactor", () => {
     return {
       engine,
       readModel: () => Effect.runPromise(snapshotQuery.getSnapshot()),
+      detail: () =>
+        runEffect(
+          snapshotQuery
+            .getThreadDetailSnapshot(ThreadId.make("thread-1"))
+            .pipe(Effect.map((result) => (result._tag === "Some" ? result.value.thread : null))),
+        ),
       history: (afterOrdinal = 0) =>
         runEffect(
           snapshotQuery.getRunHistory({ threadId: ThreadId.make("thread-1"), afterOrdinal }),
@@ -756,6 +762,11 @@ describe("ProviderCommandReactor", () => {
       await harness.drain();
       expect(harness.sendTurn).toHaveBeenCalledTimes(1);
       const waiting = await harness.history();
+      const waitingRuns = waiting.runs
+        .slice(1)
+        .map((r) => ({ runId: r.id, messageId: r.userMessageId }));
+      expect((await harness.readModel()).threads[0]?.waitingRuns).toEqual(waitingRuns);
+      expect((await harness.detail())?.waitingRuns).toEqual(waitingRuns);
       expect(waiting.runs.slice(1).map((r) => r.status)).toEqual(["queued", "queued"]);
       const db = new NodeSqlite.DatabaseSync(NodePath.join(harness.stateDir, "state.sqlite"), {
         readOnly: true,
@@ -771,6 +782,7 @@ describe("ProviderCommandReactor", () => {
       await harness.runEffect(Deferred.succeed(gate, undefined));
       await waitFor(async () => (await harness.history()).runs[1]?.status === "running");
       expect(harness.sendTurn).toHaveBeenCalledTimes(2);
+      expect((await harness.detail())?.waitingRuns).toEqual(waitingRuns.slice(1));
       expect(await harness.runEffect(harness.engine.dispatch(first))).toMatchObject({
         sequence: enqueued.sequence,
         replayed: true,
@@ -779,6 +791,7 @@ describe("ProviderCommandReactor", () => {
       await session(2, false);
       await waitFor(async () => (await harness.history()).runs[2]?.status === "running");
       const final = await harness.history();
+      expect((await harness.detail())?.waitingRuns ?? []).toEqual([]);
       expect(final.runs.map((r) => r.id)).toEqual(waiting.runs.map((r) => r.id));
       expect(final.runs.map((r) => r.status)).toEqual(["completed", "completed", "running"]);
       expect(final.attempts.map((a) => a.providerTurnId)).toEqual(["turn-1", "turn-2", "turn-3"]);

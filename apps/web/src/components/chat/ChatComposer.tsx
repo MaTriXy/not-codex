@@ -32,6 +32,7 @@ import type {
   ProviderApprovalDecision,
   ProviderInteractionMode,
   ResolvedKeybindingsConfig,
+  RunId,
   RuntimeMode,
   ScopedThreadRef,
   ServerProvider,
@@ -103,6 +104,7 @@ import {
   runtimeModeConfig,
   runtimeModeOptions,
 } from "./RuntimeModeMenuOption";
+import { WaitingRuns } from "./WaitingRuns";
 import { ComposerPrimaryActions } from "./ComposerPrimaryActions";
 import { ComposerPendingApprovalPanel } from "./ComposerPendingApprovalPanel";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
@@ -320,6 +322,7 @@ const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryActions(
     isComplete: boolean;
   } | null;
   isRunning: boolean;
+  onQueue?: (() => void) | undefined;
   showPlanFollowUpPrompt: boolean;
   promptHasText: boolean;
   isSendBusy: boolean;
@@ -352,6 +355,7 @@ const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryActions(
         compact={props.compact}
         pendingAction={props.pendingAction}
         isRunning={props.isRunning}
+        onQueue={props.onQueue}
         showPlanFollowUpPrompt={props.showPlanFollowUpPrompt}
         promptHasText={props.promptHasText}
         isSendBusy={props.isSendBusy}
@@ -501,7 +505,9 @@ export interface ChatComposerProps {
   composerRef: React.RefObject<ChatComposerHandle | null>;
 
   // Callbacks
-  onSend: (e?: { preventDefault: () => void }) => void;
+  onSend: (e?: { preventDefault: () => void }, queueAfterActive?: boolean) => void;
+  canQueueMessage?: boolean;
+  onCancelWaiting?: ((runId: RunId) => void) | undefined;
   onInterrupt: () => void;
   onImplementPlanInNewThread: () => void;
   onRespondToApproval: (
@@ -594,6 +600,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     composerTerminalContextsRef,
     composerElementContextsRef,
     onSend,
+    canQueueMessage,
+    onCancelWaiting,
     onInterrupt,
     onImplementPlanInNewThread,
     onRespondToApproval,
@@ -1846,7 +1854,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   ]);
 
   const submitComposer = useCallback(
-    (event?: { preventDefault: () => void }) => {
+    (event?: { preventDefault: () => void }, queueAfterActive = false) => {
       if (
         isSendDisabled ||
         (activeThreadId && pendingImageCompressionsRef.current.has(activeThreadId))
@@ -1858,7 +1866,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         );
         return;
       }
-      onSend(event);
+      onSend(event, queueAfterActive);
       if (shouldBlurMobileComposerOnSubmit()) {
         blurMobileComposerAfterSend();
       }
@@ -2375,6 +2383,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       className="mx-auto w-full min-w-0 max-w-3xl"
       data-chat-composer-form="true"
     >
+      {activeThread?.waitingRuns?.length ? (
+        <WaitingRuns
+          runs={activeThread.waitingRuns}
+          messages={activeThread.messages}
+          onCancel={onCancelWaiting}
+          disabled={environmentUnavailable !== null || isConnecting}
+        />
+      ) : null}
       <div
         className={cn(
           "group rounded-[22px] p-px transition-colors duration-200",
@@ -3041,6 +3057,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   activeThreadProviderDisplayName={activeThreadProviderDisplayName}
                   pendingAction={pendingPrimaryAction}
                   isRunning={phase === "running"}
+                  onQueue={
+                    canQueueMessage &&
+                    (supportsAttachmentUploads ||
+                      composerImages.length + composerFiles.length === 0)
+                      ? () => submitComposer(undefined, true)
+                      : undefined
+                  }
                   showPlanFollowUpPrompt={pendingUserInputs.length === 0 && showPlanFollowUpPrompt}
                   promptHasText={prompt.trim().length > 0}
                   isSendBusy={isSendBusy}

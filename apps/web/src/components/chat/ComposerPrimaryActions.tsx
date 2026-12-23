@@ -1,5 +1,5 @@
 import { memo, type PointerEventHandler } from "react";
-import { ChevronDownIcon, ChevronLeftIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronLeftIcon, ListPlusIcon } from "lucide-react";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
@@ -27,6 +27,7 @@ interface ComposerPrimaryActionsProps {
   preserveComposerFocusOnPointerDown?: boolean;
   onPreviousPendingQuestion: () => void;
   onInterrupt: () => void;
+  onQueue?: (() => void) | undefined;
   onImplementPlanInNewThread: () => void;
 }
 
@@ -66,6 +67,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   preserveComposerFocusOnPointerDown = false,
   onPreviousPendingQuestion,
   onInterrupt,
+  onQueue,
   onImplementPlanInNewThread,
 }: ComposerPrimaryActionsProps) {
   const pointerFocusProps = preserveComposerFocusOnPointerDown
@@ -142,7 +144,27 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   }
 
   if (isRunning) {
-    return renderStopGenerationButton(false);
+    const stop = renderStopGenerationButton(false);
+    if (!onQueue || !hasSendableContent || showPlanFollowUpPrompt) return stop;
+    return (
+      <div className="flex items-center gap-1.5">
+        <Button
+          type="button"
+          size={compact ? "icon-sm" : "sm"}
+          variant="outline"
+          className="rounded-full"
+          {...pointerFocusProps}
+          aria-label="Queue after current run"
+          title="Queue after current run"
+          disabled={isSendBusy || isConnecting || isEnvironmentUnavailable || isPreparingWorktree}
+          onClick={onQueue}
+        >
+          <ListPlusIcon className="size-3.5" aria-hidden="true" />
+          {compact ? null : "Queue"}
+        </Button>
+        {stop}
+      </div>
+    );
   }
 
   if (showPlanFollowUpPrompt) {

@@ -16,6 +16,7 @@ import {
   GitCommandError,
   KeybindingRule,
   MessageId,
+  RunId,
   ExternalLauncherCommandNotFoundError,
   OrchestrationThreadDetailSnapshot,
   type OrchestrationThreadStreamItem,
@@ -6320,6 +6321,32 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
           updatedAt: "2026-01-01T00:00:01.000Z",
         },
       } satisfies Extract<OrchestrationEvent, { type: "thread.message-sent" }>;
+      const queued = {
+        ...messageEvent,
+        sequence: 3,
+        eventId: EventId.make("queued"),
+        type: "thread.turn-start-requested",
+        payload: {
+          threadId: defaultThreadId,
+          messageId: messageEvent.payload.messageId,
+          queueAfterActive: true,
+          runtimeMode: thread.runtimeMode,
+          interactionMode: thread.interactionMode,
+          createdAt: messageEvent.occurredAt,
+        },
+      } satisfies OrchestrationEvent;
+      const cancelled = {
+        ...messageEvent,
+        sequence: 4,
+        eventId: EventId.make("cancelled"),
+        type: "thread.turn-interrupt-requested",
+        payload: {
+          threadId: defaultThreadId,
+          queuedMessageId: messageEvent.payload.messageId,
+          runId: RunId.make(queued.eventId),
+          createdAt: messageEvent.occurredAt,
+        },
+      } satisfies OrchestrationEvent;
 
       yield* buildAppUnderTest({
         layers: {
@@ -6331,6 +6358,8 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
               Effect.gen(function* () {
                 yield* Effect.sleep("25 millis");
                 yield* PubSub.publish(liveEvents, messageEvent);
+                yield* PubSub.publish(liveEvents, queued);
+                yield* PubSub.publish(liveEvents, cancelled);
                 return Option.some({ snapshotSequence: 1, thread });
               }),
           },
@@ -6342,13 +6371,15 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
         withWsRpcClient(wsUrl, (client) =>
           client[ORCHESTRATION_WS_METHODS.subscribeThread]({
             threadId: defaultThreadId,
-          }).pipe(Stream.take(2), Stream.runCollect),
+          }).pipe(Stream.take(4), Stream.runCollect),
         ),
       ).pipe(Effect.timeout("2 seconds"));
 
       assert.equal(items[0]?.kind, "snapshot");
-      assert.equal(items[1]?.kind, "event");
-      assert.equal(items[1]?.kind === "event" ? items[1].event.sequence : null, 2);
+      assert.deepEqual(
+        items.slice(1).map((item) => (item.kind === "event" ? item.event.sequence : null)),
+        [2, 3, 4],
+      );
     }).pipe(Effect.provide(NodeHttpServer.layerTest), TestClock.withLive),
   );
 

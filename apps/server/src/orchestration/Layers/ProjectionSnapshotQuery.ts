@@ -4,6 +4,7 @@ import {
   CheckpointRef,
   IsoDateTime,
   MessageId,
+  RunId,
   NonNegativeInt,
   OrchestrationCheckpointFile,
   OrchestrationProposedPlanId,
@@ -480,6 +481,28 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
       `,
   });
 
+  const listWaitingRows = SqlSchema.findAll({
+    Request: Schema.NullOr(ThreadId),
+    Result: Schema.Struct({ threadId: ThreadId, runId: RunId, messageId: MessageId }),
+    execute: (threadId) => sql`
+      SELECT e.thread_id AS "threadId", e.effect_id AS "runId",
+        json_extract(r.payload_json, '$.userMessageId') AS "messageId"
+      FROM orchestration_v2_effect_outbox e
+      JOIN orchestration_v2_projection_runs r ON r.run_id=e.effect_id
+      WHERE e.status='pending' AND e.effect_type='provider-turn.wait'
+        ${threadId === null ? sql`` : sql`AND e.thread_id=${threadId}`}
+      ORDER BY e.event_sequence`,
+  });
+  const waitingRows = (threadId: ThreadId | null) =>
+    listWaitingRows(threadId).pipe(
+      Effect.mapError(
+        toPersistenceSqlOrDecodeError(
+          "ProjectionSnapshotQuery.waitingRuns:query",
+          "ProjectionSnapshotQuery.waitingRuns:decodeRows",
+        ),
+      ),
+    );
+
   const listThreadMessageRows = SqlSchema.findAll({
     Request: Schema.Void,
     Result: ProjectionThreadMessageDbRowSchema,
@@ -946,14 +969,21 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
         WHERE aggregate_kind = 'thread'
           AND stream_id = ${threadId}
           AND sequence <= ${maxSequence}
-          AND event_type IN (
+          AND (event_type IN (
             'thread.message-sent',
+            'thread.session-stop-requested',
+            'thread.archived',
             'thread.proposed-plan-upserted',
             'thread.activity-appended',
             'thread.turn-diff-completed',
             'thread.reverted',
             'thread.session-set'
           )
+          OR (event_type = 'thread.turn-start-requested' AND (
+            json_extract(payload_json, '$.queueAfterActive') = 1
+            OR json_extract(payload_json, '$.releasedRunId') IS NOT NULL
+          ))
+          OR (event_type = 'thread.turn-interrupt-requested' AND json_extract(payload_json, '$.turnId') IS NULL))
       `,
   });
 
@@ -1294,6 +1324,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
               ),
             ),
           ),
+          waitingRows(null),
           listThreadMessageRows(undefined).pipe(
             Effect.mapError(
               toPersistenceSqlOrDecodeError(
@@ -1357,6 +1388,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           ([
             projectRows,
             threadRows,
+            waiting,
             messageRows,
             proposedPlanRows,
             activityRows,
@@ -1366,6 +1398,15 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
             stateRows,
           ]) =>
             Effect.gen(function* () {
+              const waitingByThread = new Map<
+                ThreadId,
+                Array<{ runId: RunId; messageId: MessageId }>
+              >();
+              for (const { threadId, runId, messageId } of waiting) {
+                const queue = waitingByThread.get(threadId) ?? [];
+                queue.push({ runId, messageId });
+                waitingByThread.set(threadId, queue);
+              }
               const messagesByThread = new Map<string, Array<OrchestrationMessage>>();
               const proposedPlansByThread = new Map<string, Array<OrchestrationProposedPlan>>();
               const activitiesByThread = new Map<string, Array<OrchestrationThreadActivity>>();
@@ -1543,6 +1584,9 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
                 pinOrderKey: row.pinOrderKey ?? null,
                 titleRegeneration: mapTitleRegeneration(row),
                 deletedAt: row.deletedAt,
+                ...(waitingByThread.has(row.threadId)
+                  ? { waitingRuns: waitingByThread.get(row.threadId)! }
+                  : {}),
                 messages: messagesByThread.get(row.threadId) ?? [],
                 proposedPlans: proposedPlansByThread.get(row.threadId) ?? [],
                 activities: activitiesByThread.get(row.threadId) ?? [],
@@ -2322,6 +2366,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
     Effect.gen(function* () {
       const [
         threadRow,
+        waiting,
         messageRows,
         proposedPlanRows,
         activityRows,
@@ -2338,6 +2383,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
             ),
           ),
         ),
+        waitingRows(threadId),
         (bounds === undefined
           ? listThreadMessageRowsByThread({ threadId })
           : listThreadMessageRowsByThreadWindow({ threadId, ...bounds })
@@ -2442,6 +2488,9 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
         pinOrderKey: threadRow.value.pinOrderKey ?? null,
         titleRegeneration: mapTitleRegeneration(threadRow.value),
         deletedAt: null,
+        ...(waiting.length > 0
+          ? { waitingRuns: waiting.map(({ runId, messageId }) => ({ runId, messageId })) }
+          : {}),
         messages: messageRows.map((row) => {
           const message = {
             id: row.messageId,
