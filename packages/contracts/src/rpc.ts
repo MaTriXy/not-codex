@@ -1,9 +1,11 @@
 import {
+  ThreadWorkspaceStatus,
   OrchestrationV2RunHistory,
   OrchestrationV2RunHistoryInput,
   OrchestrationGetRunHistoryError,
 } from "./orchestrationV2.ts";
 import * as Schema from "effect/Schema";
+import { ThreadId } from "./baseSchemas.ts";
 import * as Rpc from "effect/unstable/rpc/Rpc";
 import * as RpcGroup from "effect/unstable/rpc/RpcGroup";
 
@@ -822,6 +824,15 @@ export const WsOrchestrationDispatchCommandRpc = Rpc.make(
   },
 );
 
+export const WsOrchestrationGetWorkspaceStatusRpc = Rpc.make(
+  ORCHESTRATION_WS_METHODS.getWorkspaceStatus,
+  {
+    payload: Schema.Struct({ threadId: ThreadId }),
+    success: Schema.NullOr(ThreadWorkspaceStatus),
+    error: EnvironmentAuthorizationError,
+  },
+);
+
 export const WsOrchestrationGetRunHistoryRpc = Rpc.make(ORCHESTRATION_WS_METHODS.getRunHistory, {
   payload: OrchestrationV2RunHistoryInput,
   success: OrchestrationV2RunHistory,
@@ -1254,6 +1265,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsSubscribeServerLifecycleRpc,
   WsSubscribeAuthAccessRpc,
   WsOrchestrationDispatchCommandRpc,
+  WsOrchestrationGetWorkspaceStatusRpc,
   WsOrchestrationGetRunHistoryRpc,
   WsOrchestrationGetWorkflowScriptRpc,
   WsOrchestrationGetTurnDiffRpc,

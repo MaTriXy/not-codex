@@ -108,3 +108,16 @@ export function foldLatinLowercase(text: string): string {
 export function foldSearchText(text: string): string {
   return foldLatinLowercase(text).replace(/ς/g, "σ");
 }
+
+// Keep the complete path in session errors so older clients can show it too.
+const MISSING_WORKSPACE_PREFIX =
+  "This thread's workspace folder no longer exists or is not a directory: ";
+
+export function missingWorkspaceMessage(path: string): string {
+  return MISSING_WORKSPACE_PREFIX + path;
+}
+
+export function isMissingWorkspaceError(message: string | null | undefined, path: string): boolean {
+  const expected = missingWorkspaceMessage(path);
+  return message === expected || message?.startsWith(expected + "\n") === true;
+}

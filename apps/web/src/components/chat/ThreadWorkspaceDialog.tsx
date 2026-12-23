@@ -39,7 +39,9 @@ function WorkspaceForm({ thread }: { thread: NonNullable<ReturnType<typeof readT
   const cwd = thread.worktreePath ?? source?.workspaceRoot;
   const supportsRepair = supportsProjectRepair(thread.environmentId);
   const [originalRoot] = useState(target?.workspaceRoot);
-  const [repairing, setRepairing] = useState(false);
+  const [repairing, setRepairing] = useState(
+    () => useWorkspaceMove.getState().repair && supportsRepair && thread.worktreePath === null,
+  );
   const showRepair =
     supportsRepair && thread.worktreePath === null && projectId === thread.projectId;
   const input = repairing

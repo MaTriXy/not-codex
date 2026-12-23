@@ -1,4 +1,5 @@
-import { resolveWorkspaceDirectory } from "../../orchestration-v2/WorkspaceActivity.ts";
+import { missingWorkspaceMessage } from "@notcodex/shared/path";
+import { workspaceDirectoryStatus } from "../../orchestration-v2/WorkspaceActivity.ts";
 import { isSteeringProvider } from "@notcodex/shared/waitingRuns";
 import { restartFailureActivity } from "../../orchestration-v2/ActiveRestart.ts";
 import { restoreWorktree } from "../../orchestration-v2/LaunchWorkspace.ts";
@@ -468,6 +469,16 @@ const make = Effect.gen(function* () {
       return;
     }
     const session = thread.session;
+    let lastError = input.detail;
+    // A failed checkout of an existing branch can leave its original
+    // directory absent. Preserve Git's reason and the explicit setup retry.
+    if (
+      input.preparation &&
+      !input.preparation.event.payload.deferredLaunch &&
+      (yield* workspaceDirectoryStatus(fileSystem, input.preparation.worktreePath)) === "missing"
+    ) {
+      lastError = missingWorkspaceMessage(input.preparation.worktreePath) + "\n" + input.detail;
+    }
     const failure = {
       threadId: input.threadId,
       session: {
@@ -479,7 +490,7 @@ const make = Effect.gen(function* () {
         }),
         status: !input.preparation && session?.status === "stopped" ? "stopped" : "error",
         activeTurnId: null,
-        lastError: input.detail,
+        lastError,
         updatedAt: input.createdAt,
       },
       createdAt: input.createdAt,
@@ -738,10 +749,19 @@ const make = Effect.gen(function* () {
       projects: project ? [project] : [],
     });
 
-    if (
-      options?.freshWorkspace &&
-      (!effectiveCwd || !(yield* resolveWorkspaceDirectory(fileSystem, effectiveCwd)))
-    ) {
+    // Check even a live provider before reusing it. A renamed directory can
+    // still be open in the process while its original path no longer exists.
+    const folder = effectiveCwd
+      ? yield* workspaceDirectoryStatus(fileSystem, effectiveCwd)
+      : "unknown";
+    if (effectiveCwd && (folder === "missing" || folder === "not-directory")) {
+      return yield* new ProviderAdapterRequestError({
+        provider: preferredProvider,
+        method: "thread.turn.start",
+        detail: missingWorkspaceMessage(effectiveCwd),
+      });
+    }
+    if (options?.freshWorkspace && folder !== "directory") {
       return yield* new ProviderAdapterRequestError({
         provider: preferredProvider,
         method: "thread.turn.start",

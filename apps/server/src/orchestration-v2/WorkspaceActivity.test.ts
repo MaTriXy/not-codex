@@ -1,7 +1,15 @@
+import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
+import * as PlatformError from "effect/PlatformError";
+import * as TestClock from "effect/testing/TestClock";
 import { ThreadId } from "@notcodex/contracts";
 import * as Effect from "effect/Effect";
 import { expect, it } from "@effect/vitest";
-import { makeWorkspaceActivity } from "./WorkspaceActivity.ts";
+import {
+  makeWorkspaceActivity,
+  workspaceDirectoryStatus,
+  workspaceIsMissing,
+} from "./WorkspaceActivity.ts";
 
 it.effect("excludes checkpoint work during a move and rejects old queue entries after commit", () =>
   Effect.gen(function* () {
@@ -36,5 +44,28 @@ it.effect("releases a failed move without retiring queued work", () =>
     const id = ThreadId.make("thread");
     expect(yield* Effect.flip(activity.move(id, Effect.fail("write" as const)))).toContain("write");
     expect(activity.reserve(id, { sequence: 1 })).toBeTypeOf("function");
+  }),
+);
+
+it.effect("does not treat a denied or stalled stat as a missing workspace", () =>
+  Effect.gen(function* () {
+    const denied = FileSystem.makeNoop({
+      stat: (path) =>
+        Effect.fail(
+          PlatformError.systemError({
+            _tag: "PermissionDenied",
+            module: "FileSystem",
+            method: "stat",
+            pathOrDescriptor: path,
+            description: "Access denied",
+          }),
+        ),
+    });
+    expect(yield* workspaceDirectoryStatus(denied, "/unreadable")).toBe("unknown");
+    expect(yield* workspaceIsMissing(denied, "/unreadable")).toBe(false);
+    const stalled = FileSystem.makeNoop({ stat: () => Effect.never });
+    const check = yield* Effect.forkChild(workspaceDirectoryStatus(stalled, "/stalled"));
+    yield* TestClock.adjust("3 seconds");
+    expect(yield* Fiber.join(check)).toBe("unknown");
   }),
 );

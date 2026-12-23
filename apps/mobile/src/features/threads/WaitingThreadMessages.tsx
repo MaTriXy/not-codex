@@ -22,6 +22,7 @@ import { threadEnvironment } from "../../state/threads";
 export function WaitingThreadMessages(props: {
   environmentId: EnvironmentId;
   threadId: ThreadId;
+  workspaceMissing?: boolean;
   canRetryPreparation: boolean;
   canHold: boolean;
   canPromote: boolean;
@@ -52,6 +53,7 @@ export function WaitingThreadMessages(props: {
       preparedRunRetry: props.canRetryPreparation,
     },
     (input) => void control({ environmentId: props.environmentId, input }),
+    props.workspaceMissing,
   );
   const move = useAtomCommand(threadEnvironment.reorderQueuedRun, "reorder queued message");
   const cancel = useAtomCommand(threadEnvironment.cancelQueuedRun, "cancel queued message");

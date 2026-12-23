@@ -1,3 +1,11 @@
+import {
+  workspaceRecoveryTitle,
+  workspaceRecoveryInput,
+  workspaceRecoveryState,
+} from "@notcodex/client-runtime/state/filesystem";
+import { filesystemEnvironment } from "../../state/filesystem";
+import { useEnvironmentQuery } from "../../state/query";
+import { useWorkspaceMove } from "./ThreadWorkspaceSheet";
 import { SymbolView } from "../../components/AppSymbol";
 import { ComposerAttachmentButton } from "../../components/ComposerAttachmentButton";
 import { composerFileUploadLimit } from "../../lib/composerImages";
@@ -286,7 +294,25 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
   // Opening and presentation count as active so the composer stays expanded
   // while focus moves between its native editor and the settings picker.
   const isExpanded = isFocused || settingsSheetPresentation.isActive;
-  const canSend = hasContent;
+  const capabilities = props.serverConfig?.environment.capabilities;
+  const recoveryInput = workspaceRecoveryInput(
+    props.selectedThread,
+    props.projectCwd,
+    capabilities?.threadWorkspaceRecovery,
+  );
+  const recoveryQuery = useEnvironmentQuery(
+    recoveryInput
+      ? filesystemEnvironment.workspaceRecovery({
+          environmentId: props.environmentId,
+          input: recoveryInput,
+        })
+      : null,
+  );
+  const folderStatus = workspaceRecoveryState(recoveryInput, recoveryQuery);
+  const workspaceMissing = folderStatus !== null && folderStatus !== "directory";
+  const scopedThread = { ...props.selectedThread, environmentId: props.environmentId };
+  const openMove = useWorkspaceMove(scopedThread);
+  const canSend = hasContent && !workspaceMissing;
 
   // Notify the parent from the derived value, not focus events: the parent
   // sizes the feed inset from this, and blur-during-sheet would otherwise
@@ -367,7 +393,7 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
   const submitMessage = useCallback(
     async (mode?: "queue_after_active" | "restart_active" | RestartProviderOption) => {
       const threadKey = scopedThreadKey(props.environmentId, props.selectedThread.id);
-      if (inFlightThreadIdsRef.current.has(threadKey)) return;
+      if (workspaceMissing || inFlightThreadIdsRef.current.has(threadKey)) return;
       inFlightThreadIdsRef.current.add(threadKey);
       try {
         if (!(await onSendMessage(mode))) return;
@@ -386,6 +412,7 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
     },
     [
       onSendMessage,
+      workspaceMissing,
       props.environmentId,
       props.environmentLabel,
       props.selectedThread.id,
@@ -568,7 +595,51 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
           />
         ) : null}
 
+        {workspaceMissing && recoveryInput && (
+          <View accessibilityRole="alert" className="rounded-2xl bg-card px-3 pt-3">
+            <Text className="font-notcodex-medium">{workspaceRecoveryTitle(folderStatus)}</Text>
+            <Text
+              className="text-xs text-foreground-secondary"
+              numberOfLines={2}
+              ellipsizeMode="middle"
+            >
+              {recoveryInput.path}
+            </Text>
+            <View className="flex-row flex-wrap gap-x-4">
+              <Pressable
+                accessibilityRole="button"
+                disabled={recoveryQuery.isPending}
+                className="min-h-11 justify-center"
+                onPress={recoveryQuery.refresh}
+              >
+                <Text>Check again</Text>
+              </Pressable>
+              {openMove && (
+                <Pressable
+                  accessibilityRole="button"
+                  className="min-h-11 justify-center"
+                  onPress={() => openMove(scopedThread)}
+                >
+                  <Text>Move thread…</Text>
+                </Pressable>
+              )}
+              {openMove &&
+                folderStatus === "missing" &&
+                capabilities?.projectWorkspaceRepair &&
+                scopedThread.worktreePath === null && (
+                  <Pressable
+                    accessibilityRole="button"
+                    className="min-h-11 justify-center"
+                    onPress={() => openMove(scopedThread, true)}
+                  >
+                    <Text>Repair project…</Text>
+                  </Pressable>
+                )}
+            </View>
+          </View>
+        )}
         <WaitingThreadMessages
+          workspaceMissing={workspaceMissing}
           environmentId={props.environmentId}
           threadId={props.selectedThread.id}
           canEdit={props.serverConfig?.environment.capabilities.queuedRunEdit === true}

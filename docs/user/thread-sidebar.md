@@ -66,3 +66,17 @@ They keep their messages and run history.
 They lose the old branch and pull request links.
 Their next messages start new provider sessions.
 Separate worktrees, files and open terminals stay unchanged.
+
+## Recover after a folder disappears
+
+If Not Codex cannot find your working folder, it shows **Workspace folder missing**.
+You can keep editing your draft.
+
+- Restore the folder at the same path and select **Check again**.
+- Select **Move thread…** to use another folder for this thread.
+- Select **Repair project…** to change the missing project folder for all threads that use it.
+
+Not Codex tries to restore a Git worktree from its branch first.
+If Git fails, you can retry worktree setup.
+A folder check never sends a message or resumes the queue.
+Review your draft and waiting messages before you send them.

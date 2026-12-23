@@ -3,9 +3,13 @@ import { create } from "zustand";
 import { readThreadShell, supportsWorkspaceMove } from "./entities";
 
 type Target = NonNullable<ReturnType<typeof readThreadShell>>;
-export const useWorkspaceMove = create<{ thread: Target | null }>(() => ({ thread: null }));
+export const useWorkspaceMove = create<{ thread: Target | null; repair: boolean }>(() => ({
+  thread: null,
+  repair: false,
+}));
 
-export function openWorkspaceMove(ref: ScopedThreadRef) {
+export function openWorkspaceMove(ref: ScopedThreadRef, repair = false) {
   const thread = readThreadShell(ref);
-  if (thread && supportsWorkspaceMove(ref.environmentId)) useWorkspaceMove.setState({ thread });
+  if (thread && supportsWorkspaceMove(ref.environmentId))
+    useWorkspaceMove.setState({ thread, repair });
 }

@@ -1,6 +1,6 @@
 import { projectEnvironment } from "../../state/projects";
 import { useAtomValue } from "@effect/atom-react";
-import { createContext, use, useState, type PropsWithChildren } from "react";
+import { createContext, use, useCallback, useState, type PropsWithChildren } from "react";
 import {
   KeyboardAvoidingView,
   Modal,
@@ -22,7 +22,9 @@ import { environmentServerConfigsAtom } from "../../state/server";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 
-const MoveContext = createContext<((thread: EnvironmentThreadShell) => void) | null>(null);
+const MoveContext = createContext<
+  ((thread: EnvironmentThreadShell, repair?: boolean) => void) | null
+>(null);
 
 export function useWorkspaceMove(thread: EnvironmentThreadShell) {
   const open = use(MoveContext);
@@ -35,20 +37,34 @@ export function useWorkspaceMove(thread: EnvironmentThreadShell) {
 }
 
 export function ThreadWorkspaceProvider({ children }: PropsWithChildren) {
-  const [thread, setThread] = useState<EnvironmentThreadShell | null>(null);
+  const [target, setTarget] = useState<{ thread: EnvironmentThreadShell; repair: boolean } | null>(
+    null,
+  );
+  const open = useCallback(
+    (thread: EnvironmentThreadShell, repair = false) => setTarget({ thread, repair }),
+    [],
+  );
   return (
-    <MoveContext value={setThread}>
+    <MoveContext value={open}>
       {children}
-      {thread ? <ThreadWorkspaceSheet thread={thread} close={() => setThread(null)} /> : null}
+      {target ? (
+        <ThreadWorkspaceSheet
+          thread={target.thread}
+          repairProject={target.repair}
+          close={() => setTarget(null)}
+        />
+      ) : null}
     </MoveContext>
   );
 }
 
 function ThreadWorkspaceSheet({
   thread,
+  repairProject,
   close,
 }: {
   thread: EnvironmentThreadShell;
+  repairProject: boolean;
   close: () => void;
 }) {
   const projects = useProjects().filter((p) => p.environmentId === thread.environmentId);
@@ -63,7 +79,9 @@ function ThreadWorkspaceSheet({
       configs.get(thread.environmentId)?.environment.capabilities.projectWorkspaceRepair === true,
   );
   const [originalRoot] = useState(target?.workspaceRoot);
-  const [repairing, setRepairing] = useState(false);
+  const [repairing, setRepairing] = useState(
+    repairProject && supportsRepair && thread.worktreePath === null,
+  );
   const showRepair =
     supportsRepair && thread.worktreePath === null && projectId === thread.projectId;
   const input = repairing

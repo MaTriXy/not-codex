@@ -478,6 +478,7 @@ export interface ChatComposerProps {
   isConnecting: boolean;
   isSendBusy: boolean;
   isPreparingWorktree: boolean;
+  workspaceMissing?: boolean;
   environmentUnavailable: {
     readonly label: string;
     readonly connection: EnvironmentConnectionPresentation;
@@ -613,6 +614,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     isSendBusy,
     isPreparingWorktree,
     environmentUnavailable,
+    workspaceMissing,
     activePendingApproval,
     pendingApprovals,
     pendingUserInputs,
@@ -717,7 +719,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             environmentId,
           })
       : null);
-  const sendDisabledReason = activePendingProgress ? null : attachmentBlockReason;
+  const sendDisabledReason = activePendingProgress
+    ? null
+    : workspaceMissing
+      ? "Restore or change the workspace folder before sending"
+      : attachmentBlockReason;
   const isSendDisabled = sendDisabledReason !== null;
 
   const setComposerDraftPrompt = useComposerDraftStore((store) => store.setPrompt);

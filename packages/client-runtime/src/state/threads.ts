@@ -600,18 +600,20 @@ export function threadDeliveryControls(
       }
     | undefined,
   dispatch: (input: ControlQueueInput) => void,
+  workspaceMissing = false,
 ) {
   const runId = thread?.failedPreparationRunId;
   const session = thread?.session;
   return {
     waitingControls: waitingQueueControls(
       thread,
-      capabilities?.queueHold === true,
+      !workspaceMissing && capabilities?.queueHold === true,
       dispatch,
       capabilities?.promoteQueuedMessage === true &&
         !thread?.archivedAt &&
         (session?.providerName !== "claudeAgent" || capabilities.claudeActiveSteering === true),
     ),
+    // Setup retry can recreate a missing worktree without sending into it.
     retryPreparation:
       capabilities?.preparedRunRetry &&
       thread &&

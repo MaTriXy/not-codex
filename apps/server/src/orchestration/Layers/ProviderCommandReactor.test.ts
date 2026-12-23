@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off
+import { missingWorkspaceMessage, isMissingWorkspaceError } from "@notcodex/shared/path";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -171,6 +172,8 @@ describe("ProviderCommandReactor", () => {
     const baseDir =
       input?.baseDir ?? NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-reactor-"));
     createdBaseDirs.add(baseDir);
+    const projectRoot = input?.projectRoot ?? NodePath.join(baseDir, "project");
+    if (!input?.projectRoot) NodeFS.mkdirSync(projectRoot, { recursive: true });
     const { stateDir } = deriveServerPathsSync(baseDir, undefined);
     createdStateDirs.add(stateDir);
     const runtimeEventPubSub = Effect.runSync(PubSub.unbounded<ProviderRuntimeEvent>());
@@ -292,14 +295,18 @@ describe("ProviderCommandReactor", () => {
     const pruneWorktrees = vi.fn((_: { readonly cwd: string }) => Effect.void);
     const createWorktree = vi.fn(
       (input: { readonly refName: string; readonly path: string | null }) =>
-        Effect.succeed({
-          worktree: {
-            path: input.path ?? "",
-            refName:
-              "newRefName" in input && typeof input.newRefName === "string"
-                ? input.newRefName
-                : input.refName,
-          },
+        Effect.sync(() => {
+          if (input.path && input.path.startsWith(baseDir + NodePath.sep))
+            NodeFS.mkdirSync(input.path, { recursive: true });
+          return {
+            worktree: {
+              path: input.path ?? "",
+              refName:
+                "newRefName" in input && typeof input.newRefName === "string"
+                  ? input.newRefName
+                  : input.refName,
+            },
+          };
         }),
     );
     const refreshStatus = vi.fn((_: string) =>
@@ -525,7 +532,7 @@ describe("ProviderCommandReactor", () => {
         commandId: CommandId.make("cmd-project-create"),
         projectId: asProjectId("project-1"),
         title: "Provider Project",
-        workspaceRoot: input?.projectRoot ?? "/tmp/provider-project",
+        workspaceRoot: projectRoot,
         defaultModelSelection: modelSelection,
         createdAt: now,
       }),
@@ -642,6 +649,7 @@ describe("ProviderCommandReactor", () => {
       stateDir,
       drain,
       liveness,
+      projectRoot,
       runEffect,
       get titleRegenerationCompletionDispatchAttempts() {
         return titleRegenerationCompletionDispatchAttempts;
@@ -2096,7 +2104,7 @@ describe("ProviderCommandReactor", () => {
     await waitFor(() => harness.sendTurn.mock.calls.length === 1);
     expect(harness.startSession.mock.calls[0]?.[0]).toEqual(ThreadId.make("thread-1"));
     expect(harness.startSession.mock.calls[0]?.[1]).toMatchObject({
-      cwd: "/tmp/provider-project",
+      cwd: harness.projectRoot,
       modelSelection: {
         instanceId: ProviderInstanceId.make("codex"),
         model: "gpt-5-codex",
@@ -2392,7 +2400,7 @@ describe("ProviderCommandReactor", () => {
 
     expect(harness.generateThreadTitle).toHaveBeenCalledTimes(1);
     expect(harness.generateThreadTitle.mock.calls[0]?.[0]).toMatchObject({
-      cwd: "/tmp/provider-project",
+      cwd: harness.projectRoot,
       previousTitle: "Investigate reconnect regressions",
       message: [
         "USER:",
@@ -3083,7 +3091,7 @@ describe("ProviderCommandReactor", () => {
         commandId: CommandId.make("cmd-thread-branch"),
         threadId: ThreadId.make("thread-1"),
         branch: "notcodex/1234abcd",
-        worktreePath: "/tmp/provider-project-worktree",
+        worktreePath: NodePath.join(harness.stateDir, "provider-project-worktree"),
       }),
     );
 
@@ -3124,7 +3132,9 @@ describe("ProviderCommandReactor", () => {
     expect(harness.generateBranchName.mock.calls[0]?.[0]).toMatchObject({
       message: "Add a safer reconnect backoff.",
     });
-    expect(harness.refreshStatus.mock.calls[0]?.[0]).toBe("/tmp/provider-project-worktree");
+    expect(harness.refreshStatus.mock.calls[0]?.[0]).toBe(
+      NodePath.join(harness.stateDir, "provider-project-worktree"),
+    );
   });
 
   it.each([false, true])(
@@ -3290,7 +3300,7 @@ describe("ProviderCommandReactor", () => {
     await waitFor(() => h.sendTurn.mock.calls.length === 1, 2000);
     expect(h.pruneWorktrees).toHaveBeenCalledOnce();
     expect(h.createWorktree).toHaveBeenCalledWith({
-      cwd: "/tmp/provider-project",
+      cwd: h.projectRoot,
       path,
       refName: "topic",
     });
@@ -3351,7 +3361,7 @@ describe("ProviderCommandReactor", () => {
       expect(next.deletionFence).toHaveBeenCalledWith(accepted.sequence);
       expect(next.createWorktree).not.toHaveBeenCalled();
       expect(next.setupScript).not.toHaveBeenCalled();
-      expect(next.startSession.mock.calls[0]?.[1]).toMatchObject({ cwd: "/tmp/provider-project" });
+      expect(next.startSession.mock.calls[0]?.[1]).toMatchObject({ cwd: next.projectRoot });
       expect((await next.history(0, cmd.threadId)).attempts).toMatchObject([{ runId: run?.id }]);
     },
   );
@@ -3409,7 +3419,7 @@ describe("ProviderCommandReactor", () => {
     ).rejects.toThrow();
     await waitFor(() => second.sendTurn.mock.calls.length === 1, 2500);
     expect(second.createWorktree).toHaveBeenCalledWith({
-      cwd: "/tmp/provider-project",
+      cwd: second.projectRoot,
       refName: "remote-base",
       newRefName: thread?.branch,
       baseRefName: "main",
@@ -3679,7 +3689,10 @@ describe("ProviderCommandReactor", () => {
       }),
     );
     harness.createWorktree.mockImplementationOnce(() =>
-      Deferred.await(gate).pipe(Effect.as({ worktree: { path: worktreePath, refName: branch } })),
+      Deferred.await(gate).pipe(
+        Effect.tap(() => Effect.sync(() => NodeFS.mkdirSync(worktreePath, { recursive: true }))),
+        Effect.as({ worktree: { path: worktreePath, refName: branch } }),
+      ),
     );
     await harness.runEffect(harness.engine.dispatch(turn));
     await waitFor(() => harness.createWorktree.mock.calls.length === 1);
@@ -3869,7 +3882,7 @@ describe("ProviderCommandReactor", () => {
     const restarted = await createHarness(options);
     await waitFor(async () => (await restarted.history()).runs[0]?.status === "running");
     expect(restarted.createWorktree).toHaveBeenCalledWith({
-      cwd: "/tmp/provider-project",
+      cwd: restarted.projectRoot,
       refName: "retry-branch",
       path: worktreePath,
     });
@@ -3999,8 +4012,10 @@ describe("ProviderCommandReactor", () => {
     expect(harness.startSession).not.toHaveBeenCalled();
     expect(harness.sendTurn).not.toHaveBeenCalled();
     expect((await harness.history()).attempts).toHaveLength(0);
-    expect((await harness.readModel()).threads[0]?.session?.lastError).toContain(
-      "worktree creation failed",
+    const failure = (await harness.readModel()).threads[0]?.session?.lastError;
+    expect(failure).toContain("worktree creation failed");
+    expect(isMissingWorkspaceError(failure, NodePath.join(harness.stateDir, "unavailable"))).toBe(
+      true,
     );
     await harness.drain();
     expect((await harness.detail())?.waitingRuns).toMatchObject([{ queueHeld: true }]);
@@ -4015,7 +4030,7 @@ describe("ProviderCommandReactor", () => {
     await waitFor(() => harness.sendTurn.mock.calls.length === 1);
     expect(harness.createWorktree).toHaveBeenCalledTimes(2);
     expect(harness.createWorktree).toHaveBeenLastCalledWith({
-      cwd: "/tmp/provider-project",
+      cwd: harness.projectRoot,
       refName: "feature/missing",
       path: NodePath.join(harness.stateDir, "unavailable"),
     });
@@ -4081,9 +4096,9 @@ describe("ProviderCommandReactor", () => {
     );
 
     await waitFor(() => harness.startSession.mock.calls.length === 1);
-    expect(harness.pruneWorktrees).toHaveBeenCalledWith({ cwd: "/tmp/provider-project" });
+    expect(harness.pruneWorktrees).toHaveBeenCalledWith({ cwd: harness.projectRoot });
     expect(harness.createWorktree).toHaveBeenCalledWith({
-      cwd: "/tmp/provider-project",
+      cwd: harness.projectRoot,
       refName: "feature/restore",
       path: worktreePath,
     });
@@ -4593,15 +4608,16 @@ describe("ProviderCommandReactor", () => {
     await waitFor(() => harness.startSession.mock.calls.length === 1);
     await waitFor(() => harness.sendTurn.mock.calls.length === 1);
     expect(harness.startSession.mock.calls[0]?.[1]).toMatchObject({
-      cwd: "/tmp/provider-project",
+      cwd: harness.projectRoot,
     });
 
+    NodeFS.mkdirSync(NodePath.join(harness.stateDir, "provider-project-worktree"));
     await Effect.runPromise(
       harness.engine.dispatch({
         type: "thread.meta.update",
         commandId: CommandId.make("cmd-thread-worktree-change"),
         threadId: ThreadId.make("thread-1"),
-        worktreePath: "/tmp/provider-project-worktree",
+        worktreePath: NodePath.join(harness.stateDir, "provider-project-worktree"),
       }),
     );
 
@@ -4627,7 +4643,7 @@ describe("ProviderCommandReactor", () => {
     expect(harness.stopSession.mock.calls.length).toBe(0);
     expect(harness.startSession.mock.calls[1]?.[1]).toMatchObject({
       threadId: ThreadId.make("thread-1"),
-      cwd: "/tmp/provider-project-worktree",
+      cwd: NodePath.join(harness.stateDir, "provider-project-worktree"),
       resumeCursor: { opaque: "resume-1" },
       modelSelection: {
         instanceId: ProviderInstanceId.make("claudeAgent"),
@@ -5204,6 +5220,29 @@ describe("ProviderCommandReactor", () => {
       },
     );
 
+  it("stops before opening a provider for a missing project folder and recovers after restoration", async () => {
+    const h = await createHarness();
+    NodeFS.rmdirSync(h.projectRoot);
+    const turn = turnFor("thread-1");
+    await h.runEffect(h.engine.dispatch(turn));
+    await waitFor(async () => (await h.history()).runs[0]?.status === "failed");
+    expect((await h.detail())?.session?.lastError).toBe(missingWorkspaceMessage(h.projectRoot));
+    expect(h.startSession).not.toHaveBeenCalled();
+    expect(h.sendTurn).not.toHaveBeenCalled();
+    expect(NodeFS.existsSync(h.projectRoot)).toBe(false);
+    NodeFS.mkdirSync(h.projectRoot);
+    await h.runEffect(
+      h.engine.dispatch({
+        ...turn,
+        commandId: CommandId.make("restored"),
+        message: { ...turn.message, messageId: asMessageId("restored") },
+      }),
+    );
+    await waitFor(() => h.sendTurn.mock.calls.length === 1);
+    expect(h.startSession.mock.calls[0]?.[1]).toMatchObject({ cwd: h.projectRoot });
+    expect((await h.detail())?.session?.lastError).toBeNull();
+  });
+
   it("resolves workspace links once and refuses to send into a missing destination", async () => {
     const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-move-"));
     const h = await createHarness({ baseDir });
@@ -5225,6 +5264,9 @@ describe("ProviderCommandReactor", () => {
     expect(h.startSession).not.toHaveBeenCalled();
     expect(h.sendTurn).not.toHaveBeenCalled();
     expect(NodeFS.existsSync(destination)).toBe(false);
+    expect((await h.detail())?.session?.lastError).toBe(
+      missingWorkspaceMessage(NodePath.join(NodeFS.realpathSync(baseDir), "target")),
+    );
   });
 
   it("rejects invalid workspace moves, checkpoints and queued work without changing the thread", async () => {
@@ -7831,7 +7873,7 @@ describe("ProviderCommandReactor", () => {
       status: "ready",
       runtimeMode: "approval-required",
       threadId: ThreadId.make("thread-1"),
-      cwd: "/tmp/provider-project",
+      cwd: harness.projectRoot,
       resumeCursor: { opaque: "resume-without-instance" },
       createdAt: now,
       updatedAt: now,

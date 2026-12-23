@@ -26,6 +26,12 @@ import {
 } from "./orchestration.ts";
 import { ProviderInstanceId } from "./providerInstance.ts";
 
+export const ThreadWorkspaceStatus = Schema.Struct({
+  path: Schema.String,
+  status: Schema.Literals(["directory", "missing", "not-directory", "unknown"]),
+});
+export type ThreadWorkspaceStatus = typeof ThreadWorkspaceStatus.Type;
+
 // V2 run history at the existing Not Codex wire boundary.
 export const OrchestrationV2RunStatus = Schema.Literals([
   "preparing",

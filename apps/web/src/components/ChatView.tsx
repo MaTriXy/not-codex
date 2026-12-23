@@ -1,3 +1,10 @@
+import {
+  workspaceRecoveryTitle,
+  workspaceRecoveryInput,
+  workspaceRecoveryState,
+} from "@notcodex/client-runtime/state/filesystem";
+import { filesystemEnvironment } from "~/state/filesystem";
+import { openWorkspaceMove } from "~/state/threadWorkspace";
 import type { ThreadSyncPhase } from "../threadSync";
 import {
   ComposerServerUpdateIcon,
@@ -1978,6 +1985,22 @@ function ChatViewContent(props: ChatViewProps) {
   const pullRequestsCapabilityKnown = serverConfig !== null;
   const supportsPullRequests = serverConfig?.environment.capabilities.pullRequests === true;
   const attachmentEnvironmentConfig = environmentById.get(environmentId)?.serverConfig ?? null;
+  const workspaceCapabilities = attachmentEnvironmentConfig?.environment.capabilities;
+  const recoveryInput = workspaceRecoveryInput(
+    serverThread,
+    activeProject?.workspaceRoot,
+    workspaceCapabilities?.threadWorkspaceRecovery,
+  );
+  const recoveryQuery = useEnvironmentQuery(
+    recoveryInput
+      ? filesystemEnvironment.workspaceRecovery({
+          environmentId,
+          input: recoveryInput,
+        })
+      : null,
+  );
+  const folderStatus = workspaceRecoveryState(recoveryInput, recoveryQuery);
+  const workspaceMissing = folderStatus !== null && folderStatus !== "directory";
   const messageDispatchSource =
     attachmentEnvironmentConfig?.environment.capabilities.messageDispatch === true
       ? "web"
@@ -2910,6 +2933,7 @@ function ChatViewContent(props: ChatViewProps) {
       ? `${activeThread.id}:${activeContextWindow.updatedAt}`
       : null;
   const compactDisabled =
+    workspaceMissing ||
     !activeThread ||
     !activeProject ||
     !isServerThread ||
@@ -4871,6 +4895,7 @@ function ChatViewContent(props: ChatViewProps) {
     const target = typeof mode === "object" ? mode : undefined;
     const restart = mode === "restart" || !!target;
     e?.preventDefault();
+    if (workspaceMissing && !activePendingProgress) return;
     if ((queueAfterActive && !canQueueMessage) || (restart && !restartTurnId)) return;
     if (!activeThread || isSendBusy || isConnecting || sendInFlightRef.current) {
       return;
@@ -6398,8 +6423,55 @@ function ChatViewContent(props: ChatViewProps) {
 
         {/* Error banner */}
         <ProviderStatusBanner status={activeProviderStatus} />
+        {workspaceMissing && recoveryInput && activeThreadRef && (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center gap-2 border-b bg-muted/60 px-4 py-2 text-sm"
+          >
+            <div className="min-w-0 flex-1 basis-52">
+              <p className="font-medium">{workspaceRecoveryTitle(folderStatus)}</p>
+              <p className="break-all text-xs text-muted-foreground">{recoveryInput.path}</p>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={recoveryQuery.isPending}
+              onClick={recoveryQuery.refresh}
+            >
+              Check again
+            </Button>
+            {workspaceCapabilities?.threadWorkspaceMove && !serverThread?.archivedAt && (
+              <>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => openWorkspaceMove(activeThreadRef)}
+                >
+                  Move thread…
+                </Button>
+                {workspaceCapabilities.projectWorkspaceRepair &&
+                  folderStatus === "missing" &&
+                  serverThread?.worktreePath === null && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={() => openWorkspaceMove(activeThreadRef, true)}
+                    >
+                      Repair project…
+                    </Button>
+                  )}
+              </>
+            )}
+          </div>
+        )}
         <ThreadErrorBanner
-          error={visibleThreadError}
+          error={
+            folderStatus !== null && visibleThreadError === serverThread?.session?.lastError
+              ? null
+              : visibleThreadError
+          }
           onDismiss={() => {
             setThreadError(activeThread.id, null);
             dismissThreadErrorBannerForSession(threadErrorBannerKey);
@@ -6556,6 +6628,7 @@ function ChatViewContent(props: ChatViewProps) {
                         isConnecting={isConnecting}
                         isSendBusy={isSendBusy}
                         isPreparingWorktree={isPreparingWorktree}
+                        workspaceMissing={workspaceMissing}
                         environmentUnavailable={activeEnvironmentUnavailableState}
                         activePendingApproval={activePendingApproval}
                         pendingApprovals={pendingApprovals}
@@ -6631,6 +6704,7 @@ function ChatViewContent(props: ChatViewProps) {
                               );
                             }
                           },
+                          workspaceMissing,
                         )}
                         onMoveWaiting={
                           attachmentEnvironmentConfig?.environment.capabilities.queuedRunReorder
