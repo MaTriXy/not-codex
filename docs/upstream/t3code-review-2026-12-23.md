@@ -969,6 +969,15 @@ The running tool labels already avoid animated background repaints. Review
 the mixed native and delegated task ordering change with the provider-core
 instructions when its delegation tools are integrated.
 
+## GitHub review verdicts
+
+Adapted `5941d0e241691953ec943a159e9c7a031cb3063f` for both PR listing
+paths. Read the latest reviews and the latest reviews with verdicts so a
+later comment does not erase a bot approval. Exclude minimized reviews and
+preserve GitHub's explicit decisions. A visible approval cannot clear a
+required review. The single-repository path reuses the existing avatar
+lookup. Older Enterprise servers can fall back to the summary.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `4669eab8e0`. The

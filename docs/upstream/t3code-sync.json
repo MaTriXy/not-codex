@@ -5453,6 +5453,11 @@
       "sha": "97fe3948ddd0131c37abc6635d200630d41afdba",
       "disposition": "port",
       "notes": "Allow Tailscale HTTPS setup from local-only mode without enabling LAN access first. Preserve the desktop detection guard and explicit confirmation. Retain the disable action while disconnected."
+    },
+    {
+      "sha": "5941d0e241691953ec943a159e9c7a031cb3063f",
+      "disposition": "port",
+      "notes": "Combine visible latest and opinionated reviews for GitHub search and single-repository PR rows. Preserve GitHub verdicts and review requirements. Reuse the avatar batch and retain a fallback for older Enterprise schemas."
     }
   ]
 }

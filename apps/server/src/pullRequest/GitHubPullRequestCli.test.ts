@@ -277,6 +277,124 @@ layer("GitHubPullRequestCli.layer", (it) => {
     }),
   );
 
+  it.effect(
+    "retains a bot's verdict after a later comment without overriding GitHub or hidden reviews",
+    () =>
+      Effect.gen(function* () {
+        const row = searchItem(7, "acme/web", "2026-07-03T00:00:00Z");
+        const withVerdict = {
+          ...row,
+          latestReviews: { nodes: [{ state: "COMMENTED" }] },
+          latestOpinionatedReviews: { nodes: [{ state: "APPROVED" }] },
+        };
+        mockedExecute.mockReturnValue(
+          Effect.succeed(
+            searchPage([
+              withVerdict,
+              { ...withVerdict, reviewDecision: "REVIEW_REQUIRED" },
+              { ...withVerdict, reviewDecision: "CHANGES_REQUESTED" },
+              {
+                ...withVerdict,
+                latestOpinionatedReviews: {
+                  nodes: [{ state: "APPROVED", isMinimized: true }, null],
+                },
+              },
+              { ...withVerdict, latestReviews: { nodes: [{ state: "CHANGES_REQUESTED" }] } },
+              {
+                ...withVerdict,
+                latestReviews: { nodes: [{ state: "APPROVED" }] },
+                latestOpinionatedReviews: null,
+              },
+              {
+                ...withVerdict,
+                reviewDecision: "APPROVED",
+                latestReviews: { nodes: [{ state: "CHANGES_REQUESTED" }] },
+              },
+            ]),
+          ),
+        );
+        const cli = yield* GitHubPullRequestCli.GitHubPullRequestCli;
+        const batch = yield* cli.searchPullRequests({
+          cwd: "/w",
+          host: "github.com",
+          repositories: ["acme/web"],
+          state: "open",
+          involvement: "all",
+          viewer: "bilal",
+          limit: 10,
+        });
+        expect(batch.items.map((item) => item.reviewDecision)).toEqual([
+          "approved",
+          "review-required",
+          "changes-requested",
+          null,
+          "changes-requested",
+          "approved",
+          "approved",
+        ]);
+        expect(mockedExecute.mock.calls[0]?.[0].stdin).toContain("latestOpinionatedReviews");
+        expect(mockedExecute).toHaveBeenCalledOnce();
+      }),
+  );
+  it.effect("batches author avatars and prior verdicts for single-repository rows", () =>
+    Effect.gen(function* () {
+      const cli = yield* GitHubPullRequestCli.GitHubPullRequestCli;
+      mockedExecute.mockReturnValue(
+        Effect.succeed(
+          output(
+            `{"data":{"nodes":[
+              {"id":"PR1","author":{"login":"person","avatarUrl":"https://avatars/person"},
+               "latestReviews":{"nodes":[{"state":"COMMENTED"}]},
+               "latestOpinionatedReviews":{"nodes":[{"state":"APPROVED"}]}},
+              {"login":"legacy","avatarUrl":"https://avatars/legacy"},null
+            ]}}`,
+          ),
+        ),
+      );
+      const data = yield* cli.listRowMetadata({
+        cwd: "/w",
+        repository: "acme/web",
+        host: "github.com",
+        ids: ["PR1", "legacy"],
+      });
+      expect(data.avatarsByLogin.get("person")).toBe("https://avatars/person");
+      expect(data.avatarsByLogin.get("legacy")).toBe("https://avatars/legacy");
+      expect(data.verdicts.get("PR1")).toBe("approved");
+      expect(mockedExecute).toHaveBeenCalledOnce();
+      expect(mockedExecute.mock.calls[0]?.[0].args.join(" ")).toContain("latestOpinionatedReviews");
+    }),
+  );
+
+  it.effect("keeps the listing available on an older Enterprise schema", () =>
+    Effect.gen(function* () {
+      mockedExecute.mockReturnValueOnce(
+        Effect.fail(
+          new GitHubCli.GitHubCliCommandError({
+            command: "gh",
+            cwd: "/w",
+            cause: new Error("Unknown field isMinimized"),
+          }),
+        ),
+      );
+      mockedExecute.mockReturnValueOnce(
+        Effect.succeed(searchPage([searchItem(7, "acme/web", "2026-07-03T00:00:00Z")])),
+      );
+      const cli = yield* GitHubPullRequestCli.GitHubPullRequestCli;
+      const batch = yield* cli.searchPullRequests({
+        cwd: "/w",
+        host: "git.corp.example",
+        repositories: ["acme/web"],
+        state: "open",
+        involvement: "all",
+        viewer: "bilal",
+        limit: 10,
+      });
+      expect(batch.items).toHaveLength(1);
+      expect(mockedExecute.mock.calls[1]?.[0].stdin).not.toContain("latestOpinionatedReviews");
+      expect(searchQueryOfCall(0)).toEqual(searchQueryOfCall(1));
+    }),
+  );
+
   it.effect("carries every repository and every qualifier into one search", () =>
     Effect.gen(function* () {
       mockedExecute.mockReturnValue(Effect.succeed(searchPage([])));
@@ -1589,14 +1707,15 @@ layer("GitHubPullRequestCli.layer", (it) => {
     Effect.gen(function* () {
       const cli = yield* GitHubPullRequestCli.GitHubPullRequestCli;
 
-      const avatars = yield* cli.listActorAvatars({
+      const metadata = yield* cli.listRowMetadata({
         cwd: "/w",
         repository: "acme/web",
         host: "github.com",
         ids: [],
       });
 
-      assert.strictEqual(avatars.size, 0);
+      assert.strictEqual(metadata.avatarsByLogin.size, 0);
+      assert.strictEqual(metadata.verdicts.size, 0);
       assert.strictEqual(mockedExecute.mock.calls.length, 0);
     }),
   );
