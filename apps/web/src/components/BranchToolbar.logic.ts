@@ -158,15 +158,11 @@ export function resolveBranchSelectionTarget(input: {
 
 export function shouldIncludeBranchPickerItem(input: {
   itemValue: string;
-  normalizedQuery: string;
+  matchesRef: (name: string) => boolean;
   createBranchItemValue: string | null;
   checkoutPullRequestItemValue: string | null;
 }): boolean {
-  const { itemValue, normalizedQuery, createBranchItemValue, checkoutPullRequestItemValue } = input;
-
-  if (normalizedQuery.length === 0) {
-    return true;
-  }
+  const { itemValue, matchesRef, createBranchItemValue, checkoutPullRequestItemValue } = input;
 
   if (createBranchItemValue && itemValue === createBranchItemValue) {
     return true;
@@ -176,5 +172,5 @@ export function shouldIncludeBranchPickerItem(input: {
     return true;
   }
 
-  return itemValue.toLowerCase().includes(normalizedQuery);
+  return matchesRef(itemValue);
 }

@@ -25,7 +25,10 @@ import {
   type ReviewDiffPreviewSource,
   type VcsRef,
 } from "@notcodex/contracts";
-import { dedupeRemoteBranchesWithLocalMatches } from "@notcodex/shared/git";
+import {
+  dedupeRemoteBranchesWithLocalMatches,
+  filterBranchesForListQuery,
+} from "@notcodex/shared/git";
 import { compactTraceAttributes } from "@notcodex/shared/observability";
 import { decodeJsonResult } from "@notcodex/shared/schemaJson";
 import { gitCommandDuration, gitCommandsTotal, withMetrics } from "../observability/Metrics.ts";
@@ -178,18 +181,6 @@ function parseBranchLine(line: string): { name: string; current: boolean } | nul
     name,
     current: trimmed.startsWith("* "),
   };
-}
-
-function filterBranchesForListQuery(
-  refs: ReadonlyArray<VcsRef>,
-  query?: string,
-): ReadonlyArray<VcsRef> {
-  if (!query) {
-    return refs;
-  }
-
-  const normalizedQuery = query.toLowerCase();
-  return refs.filter((refName) => refName.name.toLowerCase().includes(normalizedQuery));
 }
 
 function paginateBranches(input: {

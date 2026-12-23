@@ -171,6 +171,15 @@ a partial list. The diff panel now retains leading spaces in Git file names.
 Nested scopes and context handoff remain open. At public head `45282bb549`,
 20,076 commits remain unclassified and 240 decisions are deferred.
 
+## Branch search and the latest upstream changes
+
+At `45282bb549`, branch search matches accented names before server pagination
+and during local filtering on web and mobile. Matching leaves actual Git names,
+Not Codex branch prefixes and checkout actions intact. The remaining four changes
+since `1d3926b46e` depend on the device hosts, Forgejo project cloning, the agent
+thread-management toolkit and V2 Claude polling. Those integrations remain
+deferred. This leaves 20,071 unclassified commits and 244 deferred decisions.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `ff1761012a`. The

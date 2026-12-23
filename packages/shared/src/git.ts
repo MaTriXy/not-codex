@@ -8,6 +8,7 @@ import type {
 } from "@notcodex/contracts";
 import * as Arr from "effect/Array";
 import * as Result from "effect/Result";
+import { foldSearchText } from "./path.ts";
 import { detectSourceControlProviderFromRemoteUrl } from "./sourceControl.ts";
 
 export const WORKTREE_BRANCH_PREFIX = "notcodex";
@@ -284,4 +285,45 @@ export function applyGitStatusStreamEvent(
       }
       return mergeGitStatusParts(toLocalStatusPart(current), event.remote);
   }
+}
+
+// Lowercasing a query that ends in Σ yields final ς, while the longer ref name keeps σ.
+function foldRefSearchText(value: string): string {
+  return value.toLowerCase().replace(/ς/g, "σ");
+}
+
+export function refSearchMatches(name: string, query: string): boolean {
+  return refSearchMatcher(query)(name);
+}
+
+const ASCII_TEXT = /^\p{ASCII}*$/u;
+
+// NFD makes composed and decomposed accents equal, but its mark reordering can split a
+// literal match (`café` in `café` + U+0327), so both comparisons count. `foldSearchText` finds
+// names typed without accents, but alone it would lose partial letters (`하` in `한`, `и` in `й`).
+export function refSearchMatcher(query: string): (name: string) => boolean {
+  const literal = foldRefSearchText(query);
+  const decomposed = foldRefSearchText(query.normalize("NFD"));
+  const unaccented = foldSearchText(query);
+  return (name) => {
+    // `literal` and `decomposed` can match an ASCII name only when they equal `unaccented`.
+    if (ASCII_TEXT.test(name)) return name.toLowerCase().includes(unaccented);
+    return (
+      foldRefSearchText(name).includes(literal) ||
+      foldRefSearchText(name.normalize("NFD")).includes(decomposed) ||
+      foldSearchText(name).includes(unaccented)
+    );
+  };
+}
+
+export function filterBranchesForListQuery(
+  refs: ReadonlyArray<VcsRef>,
+  query?: string,
+): ReadonlyArray<VcsRef> {
+  if (!query) {
+    return refs;
+  }
+
+  const matches = refSearchMatcher(query);
+  return refs.filter((ref) => matches(ref.name));
 }

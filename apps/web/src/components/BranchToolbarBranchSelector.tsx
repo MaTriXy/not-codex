@@ -1,3 +1,4 @@
+import { refSearchMatcher } from "@notcodex/shared/git";
 import { scopeProjectRef, scopeThreadRef } from "@notcodex/client-runtime/environment";
 import {
   isAtomCommandInterrupted,
@@ -260,7 +261,10 @@ export function BranchToolbarBranchSelector({
     () => new Map(refs.map((refName) => [refName.name, refName] as const)),
     [refs],
   );
-  const normalizedDeferredBranchQuery = deferredTrimmedBranchQuery.toLowerCase();
+  const matchesRef = useMemo(
+    () => refSearchMatcher(deferredTrimmedBranchQuery),
+    [deferredTrimmedBranchQuery],
+  );
   const prReference = parsePullRequestReference(trimmedBranchQuery);
   const isSelectingWorktreeBase =
     effectiveEnvMode === "worktree" && !envLocked && !activeWorktreePath;
@@ -283,12 +287,12 @@ export function BranchToolbarBranchSelector({
   }, [branchNames, checkoutPullRequestItemValue, createBranchItemValue, hasExactBranchMatch]);
   const filteredBranchPickerItems = useMemo(
     () =>
-      normalizedDeferredBranchQuery.length === 0
+      deferredTrimmedBranchQuery.length === 0
         ? branchPickerItems
         : branchPickerItems.filter((itemValue) =>
             shouldIncludeBranchPickerItem({
               itemValue,
-              normalizedQuery: normalizedDeferredBranchQuery,
+              matchesRef,
               createBranchItemValue,
               checkoutPullRequestItemValue,
             }),
@@ -297,7 +301,8 @@ export function BranchToolbarBranchSelector({
       branchPickerItems,
       checkoutPullRequestItemValue,
       createBranchItemValue,
-      normalizedDeferredBranchQuery,
+      deferredTrimmedBranchQuery,
+      matchesRef,
     ],
   );
   const [resolvedActiveBranch, setOptimisticBranch] = useOptimistic(

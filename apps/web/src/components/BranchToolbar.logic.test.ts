@@ -1,3 +1,4 @@
+import { refSearchMatcher } from "@notcodex/shared/git";
 import { EnvironmentId, type VcsRef } from "@notcodex/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import {
@@ -400,7 +401,7 @@ describe("shouldIncludeBranchPickerItem", () => {
     expect(
       shouldIncludeBranchPickerItem({
         itemValue: "__checkout_pull_request__:1359",
-        normalizedQuery: "gh pr checkout 1359",
+        matchesRef: refSearchMatcher("gh pr checkout 1359"),
         createBranchItemValue: "__create_new_branch__:gh pr checkout 1359",
         checkoutPullRequestItemValue: "__checkout_pull_request__:1359",
       }),
@@ -411,8 +412,19 @@ describe("shouldIncludeBranchPickerItem", () => {
     expect(
       shouldIncludeBranchPickerItem({
         itemValue: "__create_new_branch__:feature/demo",
-        normalizedQuery: "feature/demo",
+        matchesRef: refSearchMatcher("feature/demo"),
         createBranchItemValue: "__create_new_branch__:feature/demo",
+        checkoutPullRequestItemValue: null,
+      }),
+    ).toBe(true);
+  });
+
+  it("keeps an accented branch returned by the server for an ASCII query", () => {
+    expect(
+      shouldIncludeBranchPickerItem({
+        itemValue: "feat/café-bar",
+        matchesRef: refSearchMatcher("cafe-bar"),
+        createBranchItemValue: null,
         checkoutPullRequestItemValue: null,
       }),
     ).toBe(true);
@@ -422,7 +434,7 @@ describe("shouldIncludeBranchPickerItem", () => {
     expect(
       shouldIncludeBranchPickerItem({
         itemValue: "main",
-        normalizedQuery: "gh pr checkout 1359",
+        matchesRef: refSearchMatcher("gh pr checkout 1359"),
         createBranchItemValue: "__create_new_branch__:gh pr checkout 1359",
         checkoutPullRequestItemValue: "__checkout_pull_request__:1359",
       }),
