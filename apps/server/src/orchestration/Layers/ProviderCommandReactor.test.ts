@@ -4945,7 +4945,7 @@ describe("ProviderCommandReactor", () => {
       index: number,
       providerInstanceId: ProviderInstanceId,
       answer?: string,
-      claudeForkPoint?: { sessionId: string; messageId: string },
+      nativeForkPoint?: { sessionId: string; messageId: string; sessionFile?: string },
     ) => {
       const id = String(index);
       const turnId = asTurnId("turn-" + id);
@@ -4963,8 +4963,8 @@ describe("ProviderCommandReactor", () => {
             type: "thread.session.set",
             threadId,
             commandId: CommandId.make("session-" + id + status),
-            ...(status === "ready" && claudeForkPoint
-              ? { completedTurnId: turnId, claudeForkPoint }
+            ...(status === "ready" && nativeForkPoint
+              ? { completedTurnId: turnId, nativeForkPoint }
               : {}),
             createdAt,
             session: {
@@ -5168,6 +5168,41 @@ describe("ProviderCommandReactor", () => {
       if (mode === "copied") expect(sent.input).toBe(turn.message.text);
       else expect(sent.input).toContain("selected reply");
       expect(sent.input).not.toContain("later reply");
+    },
+  );
+
+  it.each(["codex", "pi"] as const)(
+    "passes the selected %s reply to a new session without replaying text",
+    async (provider) => {
+      const instanceId = ProviderInstanceId.make(provider);
+      const cursor = (id: string) => (provider === "pi" ? { sessionId: id } : { threadId: id });
+      const h = await createHarness({
+        threadModelSelection: {
+          instanceId,
+          model: provider === "pi" ? "anthropic/claude-sonnet" : "gpt-5-codex",
+        },
+        startSessionEffect: (session) =>
+          Effect.succeed(
+            session.threadId === fork.sourceThreadId
+              ? { ...session, resumeCursor: cursor("parent") }
+              : { ...session, resumeCursor: cursor("child"), nativeForkId: "child" },
+          ),
+      });
+      const { complete } = conversationFixture(h);
+      const point = {
+        sessionId: "parent",
+        messageId: "first",
+        ...(provider === "pi" ? { sessionFile: "/tmp/source.jsonl" } : {}),
+      };
+      await complete(1, instanceId, "selected reply", point);
+      await complete(2, instanceId, "later reply", { ...point, messageId: "second" });
+      await h.runEffect(h.engine.dispatch(fork));
+      const turn = turnFor(fork.threadId);
+      await h.runEffect(h.engine.dispatch(turn));
+      await waitFor(() => h.sendTurn.mock.calls.length === 3);
+      expect(h.startSession.mock.calls.at(-1)?.[2]).toMatchObject(point);
+      expect(h.sendTurn.mock.calls.at(-1)?.[0]).toMatchObject({ input: turn.message.text });
+      expect(h.sendTurn.mock.calls.at(-1)?.[0]).not.toHaveProperty("history");
     },
   );
 

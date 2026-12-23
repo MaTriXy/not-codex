@@ -6237,7 +6237,37 @@
     {
       "sha": "3f48896580eb404ae72b5f02e0af61bf16b69adf",
       "disposition": "defer",
-      "notes": "A Claude native copy always specifies an exact message UUID and requires a visible completed source run. Cover other native providers and inherited fork points after undo before closing the general case."
+      "notes": "Bind Claude, Pi and Codex copies to a completed run with an explicit inclusive message or turn ID. Check inherited points after undo before closing this case."
+    },
+    {
+      "sha": "23c339e8be81e7660a192f8fd11f66c5b4a0de7e",
+      "disposition": "port",
+      "notes": "Fork a completed Codex run with its stored native turn ID even when a later run is active. Verify the new session before skipping portable text."
+    },
+    {
+      "sha": "b125e897682dc380f362925be5f9c4efaa02b0d2",
+      "disposition": "port",
+      "notes": "Send excludeTurns with lastTurnId on bounded Codex forks. Use portable text on incompatible servers without retrying an unrestricted fork."
+    },
+    {
+      "sha": "33369749ea81d5e87c98339aeb9bf9b57def2bdf",
+      "disposition": "port",
+      "notes": "Pass the selected model_reasoning_effort in the Codex resume and fork requests. Keep the existing per-turn option."
+    },
+    {
+      "sha": "7e85ea2ad689a6051135774fda17653ce3f357a0",
+      "disposition": "port",
+      "notes": "Stream the selected Pi JSONL prefix for native forks. Ask for the tail after the last stored entry on resume or rollback and use the previous leaf on later turns."
+    },
+    {
+      "sha": "9c8942480e84cf07edae0ea8eb554e44c9503f6d",
+      "disposition": "defer",
+      "notes": "Keep the source archive state unchanged. Use portable text if Codex refuses a fork. Review an explicit restore action before changing another client's archive."
+    },
+    {
+      "sha": "5b20416c1bf9e472abacc4aab8f676135149ea5e",
+      "disposition": "port",
+      "notes": "Keep fork, copy and revert actions visible on touch screens and while their tooltip has an active trigger. Use one reveal style for both timeline rows."
     }
   ]
 }

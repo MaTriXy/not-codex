@@ -1,4 +1,5 @@
 import { codexSharingErrorMessage } from "../CodexSharingError.ts";
+import { supportsCodexVersion } from "./CodexVersion.ts";
 import { makeCodexSteerReceipts } from "./CodexSteerReceipts.ts";
 import { historyResponseItems, renderInlineHistory } from "../HandoffHistory.ts";
 import {
@@ -12,6 +13,7 @@ import {
   type ProviderEvent,
   type ProviderInteractionMode,
   type ProviderRequestKind,
+  type NativeForkPoint,
   type ProviderSession,
   type ProviderSendTurnInput,
   type ProviderHistoryExchange,
@@ -106,6 +108,8 @@ type CodexThreadItem =
   | EffectCodexSchema.V2ThreadRollbackResponse["thread"]["turns"][number]["items"][number];
 
 export interface CodexSessionRuntimeOptions {
+  readonly fork?: NativeForkPoint;
+  readonly reasoningEffort?: string | undefined;
   readonly threadId: ThreadId;
   readonly providerInstanceId?: ProviderInstanceId;
   readonly binaryPath: string;
@@ -144,7 +148,10 @@ export interface CodexThreadSnapshot {
 }
 
 export interface CodexSessionRuntimeShape {
-  readonly start: () => Effect.Effect<ProviderSession, CodexSessionRuntimeError>;
+  readonly start: () => Effect.Effect<
+    ProviderSession & { readonly nativeForkId?: string },
+    CodexSessionRuntimeError
+  >;
   readonly getSession: Effect.Effect<ProviderSession>;
   readonly sendTurn: (
     input: CodexSessionRuntimeSendTurnInput,
@@ -320,6 +327,42 @@ function buildThreadStartParams(input: {
   };
 }
 
+function codexEffortConfig(reasoningEffort: string | undefined) {
+  return reasoningEffort ? { config: { model_reasoning_effort: reasoningEffort } } : {};
+}
+
+// The generated client predates lastTurnId. An older server could silently
+// ignore the cutoff and copy subsequent messages, so require a known version.
+const isForkResponse = Schema.is(
+  Schema.Struct({
+    thread: Schema.Struct({ id: Schema.NonEmptyString, turns: Schema.Tuple([]) }),
+    cwd: Schema.String,
+    model: Schema.String,
+  }),
+);
+
+export function tryForkCodexThread<E>(
+  userAgent: string,
+  point: NativeForkPoint,
+  params: EffectCodexSchema.V2ThreadStartParams,
+  reasoningEffort: string | undefined,
+  request: (params: Record<string, unknown>) => Effect.Effect<unknown, E>,
+) {
+  if (!supportsCodexVersion(userAgent, 156)) return Effect.succeed(undefined);
+  return request({
+    ...params,
+    threadId: point.sessionId,
+    lastTurnId: point.messageId,
+    excludeTurns: true,
+    ...codexEffortConfig(reasoningEffort),
+  }).pipe(
+    Effect.map((result) =>
+      isForkResponse(result) && result.thread.id !== point.sessionId ? result : undefined,
+    ),
+    Effect.catch(() => Effect.succeed(undefined)),
+  );
+}
+
 function runtimeModeToTurnSandboxPolicy(
   input: RuntimeMode,
 ): EffectCodexSchema.V2TurnStartParams__SandboxPolicy {
@@ -463,6 +506,7 @@ export const openCodexThread = (input: {
   readonly cwd: string;
   readonly requestedModel: string | undefined;
   readonly serviceTier: CodexServiceTier | undefined;
+  readonly reasoningEffort?: string | undefined;
   readonly resumeThreadId: string | undefined;
 }): Effect.Effect<CodexThreadOpenResponse, CodexErrors.CodexAppServerError> => {
   const resumeThreadId = input.resumeThreadId;
@@ -481,6 +525,7 @@ export const openCodexThread = (input: {
     .request("thread/resume", {
       threadId: resumeThreadId,
       ...startParams,
+      ...codexEffortConfig(input.reasoningEffort),
     })
     .pipe(
       Effect.catchIf(isRecoverableThreadResumeError, (error) =>
@@ -1972,15 +2017,33 @@ export const makeCodexSessionRuntime = (
 
       const requestedModel = normalizeCodexModelSlug(options.model);
 
-      const opened = yield* openCodexThread({
-        client,
-        threadId: options.threadId,
-        runtimeMode: options.runtimeMode,
-        cwd: options.cwd,
-        requestedModel,
-        serviceTier: options.serviceTier,
-        resumeThreadId: readResumeCursorThreadId(options.resumeCursor),
-      });
+      const forked =
+        options.fork && !options.resumeCursor
+          ? yield* tryForkCodexThread(
+              userAgent,
+              options.fork,
+              buildThreadStartParams({
+                cwd: options.cwd,
+                runtimeMode: options.runtimeMode,
+                model: requestedModel,
+                serviceTier: options.serviceTier,
+              }),
+              options.reasoningEffort,
+              (params) => client.raw.request("thread/fork", params),
+            )
+          : undefined;
+      const opened =
+        forked ??
+        (yield* openCodexThread({
+          client,
+          threadId: options.threadId,
+          runtimeMode: options.runtimeMode,
+          cwd: options.cwd,
+          requestedModel,
+          serviceTier: options.serviceTier,
+          reasoningEffort: options.reasoningEffort,
+          resumeThreadId: readResumeCursorThreadId(options.resumeCursor),
+        }));
 
       const providerThreadId = opened.thread.id;
       const session = {
@@ -1993,7 +2056,7 @@ export const makeCodexSessionRuntime = (
       } satisfies ProviderSession;
       yield* Ref.set(sessionRef, session);
       yield* emitSessionEvent("session/ready", "Codex App Server session ready.");
-      return session;
+      return forked ? { ...session, nativeForkId: providerThreadId } : session;
     });
 
     const readProviderThreadId = Effect.gen(function* () {

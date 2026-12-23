@@ -2444,7 +2444,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       payload: {
         state: status,
         ...(status === "completed" && turnState.forkPoint
-          ? { claudeForkPoint: turnState.forkPoint }
+          ? { nativeForkPoint: turnState.forkPoint }
           : {}),
         ...(unreadSteerIds?.length ? { unreadSteerIds } : {}),
         ...(result?.stop_reason !== undefined ? { stopReason: result.stop_reason } : {}),
@@ -3937,7 +3937,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
   };
 
   const startSession: ClaudeAdapterShape["startSession"] = Effect.fn("startSession")(
-    function* (input) {
+    function* (input, fork) {
       if (input.provider !== undefined && input.provider !== PROVIDER) {
         return yield* new ProviderAdapterValidationError({
           provider: PROVIDER,
@@ -3977,7 +3977,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       const startedAt = yield* nowIso;
       const resumeState = readClaudeResumeState(input.resumeCursor);
       const threadId = input.threadId;
-      const existingResumeSessionId = resumeState?.resume;
+      const nativeForkId =
+        fork && input.cwd && !resumeState
+          ? yield* forkClaudeSession(fork, input.cwd, claudeEnvironment)
+          : undefined;
+      const existingResumeSessionId = nativeForkId ?? resumeState?.resume;
       const newSessionId = existingResumeSessionId === undefined ? yield* randomUUIDv4 : undefined;
       const sessionId = existingResumeSessionId ?? newSessionId;
 
@@ -4622,6 +4626,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
 
       return {
         ...session,
+        ...(nativeForkId ? { nativeForkId } : {}),
       };
     },
   );
@@ -4993,7 +4998,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     capabilities: {
       sessionModelSwitch: "in-session",
     },
-    forkClaudeSession: (point, cwd) => forkClaudeSession(point, cwd, claudeEnvironment),
     startSession,
     sendTurn,
     interruptTurn,

@@ -214,12 +214,12 @@ function makeFakeCodexAdapter(provider: ProviderDriverKind = CODEX_DRIVER) {
     capabilities: {
       sessionModelSwitch: "in-session",
     },
-    ...(provider === CLAUDE_AGENT_DRIVER
-      ? {
-          forkClaudeSession: () => Effect.succeed("native-child"),
-        }
-      : {}),
-    startSession,
+    startSession: (input, fork) =>
+      fork && provider === CLAUDE_AGENT_DRIVER
+        ? startSession({ ...input, resumeCursor: { resume: "native-child" } }).pipe(
+            Effect.map((session) => ({ ...session, nativeForkId: "native-child" })),
+          )
+        : startSession(input),
     sendTurn,
     interruptTurn,
     respondToRequest,

@@ -1049,6 +1049,12 @@ function mapToRuntimeEvents(
         type: "turn.completed",
         payload: {
           state: toTurnStatus(payload.turn.status),
+          ...(payload.turn.status === "completed" &&
+          payload.turn.id &&
+          payload.threadId &&
+          event.turnId === payload.turn.id
+            ? { nativeForkPoint: { sessionId: payload.threadId, messageId: payload.turn.id } }
+            : {}),
           ...(event.unreadSteerIds ? { unreadSteerIds: event.unreadSteerIds } : {}),
           ...(errorMessage ? { errorMessage } : {}),
         },
@@ -1647,7 +1653,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
   const runtimeEventQueue = yield* Queue.unbounded<ProviderRuntimeEvent>();
   const sessions = new Map<ThreadId, CodexAdapterSessionContext>();
 
-  const startSession: CodexAdapterShape["startSession"] = (input) =>
+  const startSession: CodexAdapterShape["startSession"] = (input, fork) =>
     Effect.scoped(
       Effect.gen(function* () {
         if (input.provider !== undefined && input.provider !== PROVIDER) {
@@ -1667,8 +1673,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           input.modelSelection?.instanceId === boundInstanceId
             ? getCodexServiceTierOptionValue(input.modelSelection)
             : undefined;
+        const reasoningEffort =
+          input.modelSelection?.instanceId === boundInstanceId
+            ? getModelSelectionStringOptionValue(input.modelSelection, "reasoningEffort")
+            : undefined;
         const mcpSession = McpProviderSession.readMcpProviderSession(input.threadId);
         const runtimeInput: CodexSessionRuntimeOptions = {
+          ...(fork ? { fork } : {}),
+          ...(reasoningEffort ? { reasoningEffort } : {}),
           threadId: input.threadId,
           providerInstanceId: boundInstanceId,
           cwd: input.cwd ?? process.cwd(),
@@ -1680,7 +1692,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             : {}),
           runtimeMode: input.runtimeMode,
           ...(input.modelSelection?.instanceId === boundInstanceId
-            ? { model: input.modelSelection.model }
+            ? {
+                model: input.modelSelection.model,
+              }
             : {}),
           ...(serviceTier ? { serviceTier } : {}),
           ...(mcpSession

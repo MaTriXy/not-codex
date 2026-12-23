@@ -966,6 +966,11 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
   );
 });
 
+// A tooltip renders outside the message row. Keep its actions visible
+// when the pointer moves from a trigger onto the popup.
+const messageActionStyles =
+  "flex items-center text-xs tabular-nums opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 has-[[data-popup-open]]:opacity-100";
+
 function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const ctx = use(TimelineRowCtx);
   // The attachment union has an open member, so guards (not literal type
@@ -1099,13 +1104,18 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
           markdownCwd={ctx.markdownCwd}
         />
       </div>
-      <div className="flex w-full max-w-[80%] items-center justify-end pe-1 text-xs tabular-nums opacity-0 transition-opacity duration-200 focus-within:opacity-100 group-hover:opacity-100">
+      <div
+        className={cn(
+          messageActionStyles,
+          "w-full max-w-[80%] justify-end pe-1 group-hover:opacity-100",
+        )}
+      >
         <div className="flex shrink-0 items-center gap-2">
           <Tooltip>
             <TooltipTrigger render={<p className="text-muted-foreground text-xs tabular-nums" />}>
               {formatShortTimestamp(row.message.createdAt, ctx.timestampFormat)}
             </TooltipTrigger>
-            <TooltipPopup>
+            <TooltipPopup className="data-open:pointer-events-auto">
               {formatChatTimestampTooltip(row.message.createdAt, ctx.timestampFormat)}
             </TooltipPopup>
           </Tooltip>
@@ -1141,7 +1151,9 @@ function RevertUserMessageButton({ messageId }: { messageId: MessageId }) {
       >
         <Undo2Icon className="size-3" />
       </TooltipTrigger>
-      <TooltipPopup side="top">Revert to this message</TooltipPopup>
+      <TooltipPopup className="data-open:pointer-events-auto" side="top">
+        Revert to this message
+      </TooltipPopup>
     </Tooltip>
   );
 }
@@ -1190,7 +1202,9 @@ function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "mess
           onOpenTurnDiff={ctx.onOpenTurnDiff}
         />
         {row.showAssistantMeta ? (
-          <div className="mt-1.5 flex items-center gap-2 text-xs tabular-nums opacity-0 transition-opacity duration-200 focus-within:opacity-100 group-hover/assistant:opacity-100">
+          <div
+            className={cn(messageActionStyles, "mt-1.5 gap-2 group-hover/assistant:opacity-100")}
+          >
             <AssistantCopyButton row={row} />
             {ctx.onForkTurn && row.message.turnId && !row.message.streaming && (
               <Tooltip>
@@ -1209,7 +1223,9 @@ function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "mess
                 >
                   <GitForkIcon className="size-3.5" />
                 </TooltipTrigger>
-                <TooltipPopup side="top">Fork thread from here</TooltipPopup>
+                <TooltipPopup className="data-open:pointer-events-auto" side="top">
+                  Fork thread from here
+                </TooltipPopup>
               </Tooltip>
             )}
             {!row.message.streaming && (
@@ -1219,7 +1235,7 @@ function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "mess
                 >
                   {formatShortTimestamp(row.message.updatedAt, ctx.timestampFormat)}
                 </TooltipTrigger>
-                <TooltipPopup>
+                <TooltipPopup className="data-open:pointer-events-auto">
                   {formatChatTimestampTooltip(row.message.updatedAt, ctx.timestampFormat)}
                 </TooltipPopup>
               </Tooltip>

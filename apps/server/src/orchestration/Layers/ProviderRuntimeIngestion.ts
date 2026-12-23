@@ -1655,10 +1655,8 @@ const make = Effect.gen(function* () {
             ...(event.type === "turn.completed" && eventTurnId
               ? {
                   completedTurnId: eventTurnId,
-                  ...(event.provider === "claudeAgent" &&
-                  event.payload.state === "completed" &&
-                  event.payload.claudeForkPoint
-                    ? { claudeForkPoint: event.payload.claudeForkPoint }
+                  ...(event.payload.state === "completed" && event.payload.nativeForkPoint
+                    ? { nativeForkPoint: event.payload.nativeForkPoint }
                     : {}),
                 }
               : {}),

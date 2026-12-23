@@ -18,7 +18,7 @@ import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../../config.ts";
 import { PiRuntime, type PiRuntimeShape } from "../piRuntime.ts";
-import { makePiAdapter } from "./PiAdapter.ts";
+import { makePiAdapter, matchesPiForkTail } from "./PiAdapter.ts";
 
 const settings = Schema.decodeSync(PiSettings)({ enabled: true });
 const threadId = ThreadId.make("pi-adapter-test");
@@ -64,6 +64,24 @@ function makeFakeRuntime(events: Queue.Queue<PiRpcEvent>) {
 }
 
 describe("PiAdapter", () => {
+  it("verifies the Pi fork leaf through startup settings and rejects another branch", () => {
+    const setting = { id: "setting", parentId: "selected", type: "thinking_level_change" };
+    expect(matchesPiForkTail({ entries: [], leafId: "selected" }, "selected")).toBe(true);
+    expect(matchesPiForkTail({ entries: [setting], leafId: "setting" }, "selected")).toBe(true);
+    expect(matchesPiForkTail({ entries: [], leafId: "different" }, "selected")).toBe(false);
+    expect(
+      matchesPiForkTail(
+        { entries: [{ ...setting, parentId: "other" }], leafId: "setting" },
+        "selected",
+      ),
+    ).toBe(false);
+    expect(
+      matchesPiForkTail(
+        { entries: [{ ...setting, type: "message" }], leafId: "setting" },
+        "selected",
+      ),
+    ).toBe(false);
+  });
   it.effect("maps Pi RPC streaming and settlement into canonical events", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -115,6 +133,15 @@ describe("PiAdapter", () => {
           "content.delta",
           "turn.completed",
         ]);
+        expect(canonical[4]).toMatchObject({
+          payload: {
+            nativeForkPoint: {
+              sessionId: "pi-session-1",
+              sessionFile: "/tmp/pi-session-1.jsonl",
+              messageId: "leaf-1",
+            },
+          },
+        });
         expect(canonical[3]).toMatchObject({
           turnId: turn.turnId,
           payload: { streamKind: "assistant_text", delta: "Hello" },

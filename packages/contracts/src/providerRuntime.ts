@@ -369,8 +369,16 @@ export const ClaudeForkPoint = Schema.Struct({
 });
 export type ClaudeForkPoint = typeof ClaudeForkPoint.Type;
 
+// The message ID is inclusive. Pi also needs the session file to open the selected tree.
+export const NativeForkPoint = Schema.Struct({
+  sessionId: TrimmedNonEmptyStringSchema,
+  messageId: TrimmedNonEmptyStringSchema,
+  sessionFile: Schema.optionalKey(TrimmedNonEmptyStringSchema),
+});
+export type NativeForkPoint = typeof NativeForkPoint.Type;
+
 const TurnCompletedPayload = Schema.Struct({
-  claudeForkPoint: Schema.optionalKey(ClaudeForkPoint),
+  nativeForkPoint: Schema.optionalKey(NativeForkPoint),
   unreadSteerIds: Schema.optionalKey(Schema.Array(TrimmedNonEmptyStringSchema)),
   state: RuntimeTurnState,
   stopReason: Schema.optional(Schema.NullOr(TrimmedNonEmptyStringSchema)),

@@ -1636,6 +1636,27 @@ path. Test project root changes (`543ee27fa8`) and inherited history after
 undo (`3f48896580`) separately. Existing turns without a recorded UUID
 retain the portable path.
 
+### Native Codex and Pi forks
+
+Migration 059 keeps pending Claude copies and completed UUIDs. V2 checks the
+provider session ID against the original run before it records a fork point.
+The adapter must confirm a different child session. Only the first eligible
+send can replace the text snapshot with that session.
+
+Codex 0.156 and later receive the selected turn as `lastTurnId` even if a
+newer turn is running (`23c339e8be`). Use `excludeTurns` to keep the
+response small (`b125e89768`). Resume and fork requests carry the selected
+reasoning effort (`33369749ea`). If Codex rejects an archived source,
+keep its archive state and use text (`9c8942480e`).
+
+Pi reads persisted entries as a stream (`7e85ea2ad6`). It receives a temporary
+copy up to the selected entry. Check the child session and request entries
+after that point. Allow only model and thinking level changes there.
+The temporary file is removed after startup. Use the source link in Not Codex
+for navigation because Pi records the temporary path as its parent.
+A restored session requests entries after the last saved ID. Later turns
+use the previous leaf. A missing cursor can use the full listing.
+
 ## Worktree startup and desktop previews
 
 The first provider turn can run while the branch name generator waits
