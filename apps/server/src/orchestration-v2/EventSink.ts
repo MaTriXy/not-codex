@@ -46,7 +46,19 @@ export const makeEventSink = Effect.gen(function* () {
             nextCommandReadModel = yield* projectEvent(nextCommandReadModel, savedEvent);
             const cleanup = yield* projectionPipeline.projectEventDeferred(savedEvent);
             attachmentCleanups.push(cleanup);
+            if (savedEvent.type === "thread.turn-start-requested") {
+              const thread = nextCommandReadModel.threads.find(
+                (candidate) => candidate.id === savedEvent.payload.threadId,
+              );
+              if (!thread)
+                return yield* new OrchestrationCommandInvariantError({
+                  commandType: command.type,
+                  detail: "Turn request has no thread.",
+                });
+              yield* outbox.runs.enqueue(savedEvent, thread.modelSelection);
+            }
             yield* outbox.record(savedEvent);
+            yield* outbox.runs.project(savedEvent);
             committedEvents.push(savedEvent);
           }
 

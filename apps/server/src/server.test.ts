@@ -824,6 +824,7 @@ const buildAppUnderTest = (options?: {
           getProjectShellById: () => Effect.succeed(Option.none()),
           getThreadShellById: () => Effect.succeed(Option.none()),
           getThreadDetailById: () => Effect.succeed(Option.none()),
+          getRunHistory: () => Effect.succeed({ runs: [], attempts: [], nextAfterOrdinal: null }),
           getThreadDetailSnapshot: () => Effect.succeed(Option.none()),
           getCounts: () => Effect.succeed({ projectCount: 0, threadCount: 0 }),
           getActiveProjectByWorkspaceRoot: () => Effect.succeed(Option.none()),
@@ -6095,6 +6096,33 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
       assert.equal(shellFetches.filter((id) => id === busyThreadId).length, 1);
       assert.equal(replayLimit, 50);
     }).pipe(Effect.provide(NodeHttpServer.layerTest), TestClock.withLive),
+  );
+
+  it.effect("reads a single page of V2 run history through the authenticated connection", () =>
+    Effect.gen(function* () {
+      let requested: unknown;
+      yield* buildAppUnderTest({
+        layers: {
+          projectionSnapshotQuery: {
+            getRunHistory: (input) => {
+              requested = input;
+              return Effect.succeed({ runs: [], attempts: [], nextAfterOrdinal: null });
+            },
+          },
+        },
+      });
+      const wsUrl = yield* getWsServerUrl("/ws");
+      const page = yield* Effect.scoped(
+        withWsRpcClient(wsUrl, (client) =>
+          client[ORCHESTRATION_WS_METHODS.getRunHistory]({
+            threadId: defaultThreadId,
+            afterOrdinal: 12,
+          }),
+        ),
+      );
+      assert.deepEqual(requested, { threadId: defaultThreadId, afterOrdinal: 12 });
+      assert.deepEqual(page, { runs: [], attempts: [], nextAfterOrdinal: null });
+    }).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
 
   it.effect("subscribeThread replaces a large replay gap with a fresh snapshot", () =>

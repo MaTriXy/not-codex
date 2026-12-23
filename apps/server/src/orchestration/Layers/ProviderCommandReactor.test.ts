@@ -531,6 +531,10 @@ describe("ProviderCommandReactor", () => {
     return {
       engine,
       readModel: () => Effect.runPromise(snapshotQuery.getSnapshot()),
+      history: (afterOrdinal = 0) =>
+        runEffect(
+          snapshotQuery.getRunHistory({ threadId: ThreadId.make("thread-1"), afterOrdinal }),
+        ),
       startSession,
       sendTurn,
       interruptTurn,
@@ -574,11 +578,13 @@ describe("ProviderCommandReactor", () => {
     await waitFor(() => second.sendTurn.mock.calls.length === 1);
     await second.drain();
     expect(second.sendTurn.mock.calls[0]?.[0]).toMatchObject({ input: "recover me" });
+    expect((await second.history()).attempts).toHaveLength(1);
     await closeHarness();
     const third = await createHarness({ baseDir, fileBacked: true, secondThread: true });
     await third.runEffect(third.engine.dispatch(turnFor("thread-2")));
     await waitFor(() => third.sendTurn.mock.calls.length > 0);
     await third.drain();
+    expect((await third.history()).attempts).toHaveLength(1);
     expect(third.sendTurn.mock.calls.map(([input]) => input)).toEqual([
       expect.objectContaining({ threadId: "thread-2" }),
     ]);
@@ -595,6 +601,10 @@ describe("ProviderCommandReactor", () => {
     await second.runEffect(second.engine.dispatch(turnFor("thread-2")));
     await waitFor(() => second.sendTurn.mock.calls.length > 0);
     await second.drain();
+    expect(await second.history()).toMatchObject({
+      runs: [{ status: "interrupted", activeAttemptId: null }],
+      attempts: [{ status: "interrupted", providerTurnId: null }],
+    });
     expect(second.sendTurn.mock.calls.map(([input]) => input)).toEqual([
       expect.objectContaining({ threadId: "thread-2" }),
     ]);
@@ -616,6 +626,162 @@ describe("ProviderCommandReactor", () => {
       createdAt: "2026-01-01T00:00:00.000Z",
     } as const;
   }
+
+  it("keeps both queued requests and creates no attempts when stopped before activation", async () => {
+    const harness = await createHarness({ turnBeforeStart: true, serverActivation: Effect.never });
+    const turn = turnFor("thread-1");
+    await harness.runEffect(harness.engine.dispatch(turn));
+    await harness.runEffect(harness.engine.dispatch(turn));
+    const history = await harness.history();
+    expect(history.runs).toMatchObject([
+      {
+        ordinal: 1,
+        userMessageId: "before-start-message",
+        status: "queued",
+        modelSelection: { model: "gpt-5-codex" },
+      },
+      { ordinal: 2, userMessageId: "msg-thread-1", status: "queued" },
+    ]);
+    expect(history.attempts).toEqual([]);
+    await harness.runEffect(
+      harness.engine.dispatch({
+        type: "thread.session.stop",
+        threadId: turn.threadId,
+        commandId: CommandId.make("stop-queued"),
+        createdAt: turn.createdAt,
+      }),
+    );
+    expect((await harness.history()).runs.map((run) => run.status)).toEqual([
+      "cancelled",
+      "cancelled",
+    ]);
+    expect(harness.sendTurn).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])(
+    "correlates the original run when completion precedes the provider response %s",
+    async (late) => {
+      const harness = await createHarness();
+      const turn = turnFor("thread-1");
+      const gate = Deferred.makeUnsafe<void>();
+      const turnId = asTurnId("provider-42");
+      harness.sendTurn.mockImplementation(() =>
+        Deferred.await(gate).pipe(Effect.as({ threadId: turn.threadId, turnId })),
+      );
+      await harness.runEffect(harness.engine.dispatch(turn));
+      await waitFor(() => harness.sendTurn.mock.calls.length === 1);
+      const started = await harness.history();
+      expect(started.runs).toMatchObject([
+        { status: "starting", activeAttemptId: started.attempts[0]?.id },
+      ]);
+      expect(started.attempts).toMatchObject([
+        {
+          status: "pending",
+          reason: "initial",
+          runId: started.runs[0]?.id,
+          startedModes: { runtimeMode: "approval-required", interactionMode: "default" },
+        },
+      ]);
+      if (!late) {
+        await harness.runEffect(Deferred.succeed(gate, undefined));
+        await waitFor(async () => (await harness.history()).runs[0]?.status === "running");
+      }
+      for (const status of ["running", "ready"] as const) {
+        await harness.runEffect(
+          harness.engine.dispatch({
+            type: "thread.session.set",
+            threadId: turn.threadId,
+            commandId: CommandId.make("session-" + status),
+            createdAt: turn.createdAt,
+            session: {
+              threadId: turn.threadId,
+              status,
+              providerName: "codex",
+              runtimeMode: "approval-required",
+              activeTurnId: status === "running" ? turnId : null,
+              lastError: null,
+              updatedAt: turn.createdAt,
+            },
+          }),
+        );
+      }
+      if (late) await harness.runEffect(Deferred.succeed(gate, undefined));
+      await waitFor(async () => (await harness.history()).runs[0]?.status === "completed");
+      const history = await harness.history();
+      expect(history.runs).toMatchObject([
+        { status: "completed", activeAttemptId: null, id: started.runs[0]?.id },
+      ]);
+      expect(history.attempts).toMatchObject([
+        { status: "completed", providerTurnId: turnId, runId: started.runs[0]?.id },
+      ]);
+    },
+  );
+
+  it("paginates queued runs by ordinal and rolls back the removed prompts", async () => {
+    const harness = await createHarness({ serverActivation: Effect.never });
+    const turn = turnFor("thread-1");
+    for (let i = 1; i <= 101; i++) {
+      await harness.runEffect(
+        harness.engine.dispatch({
+          ...turn,
+          commandId: CommandId.make("page-" + i),
+          message: { ...turn.message, messageId: asMessageId("msg-" + i) },
+        }),
+      );
+    }
+    const first = await harness.history();
+    expect(first.runs).toHaveLength(100);
+    expect(first.nextAfterOrdinal).toBe(100);
+    const second = await harness.history(100);
+    expect(second.runs).toMatchObject([
+      { ordinal: 101, userMessageId: "msg-101", status: "queued" },
+    ]);
+    expect(second.nextAfterOrdinal).toBeNull();
+    await harness.runEffect(
+      harness.engine.dispatch({
+        type: "thread.revert.complete",
+        turnCount: 0,
+        threadId: turn.threadId,
+        createdAt: turn.createdAt,
+        commandId: CommandId.make("rollback-queue"),
+      }),
+    );
+    expect((await harness.history(100)).runs).toMatchObject([
+      { ordinal: 101, status: "rolled_back" },
+    ]);
+    expect(harness.sendTurn).not.toHaveBeenCalled();
+  });
+
+  it("preserves a queued model across a later thread settings edit", async () => {
+    const gate = Deferred.makeUnsafe<void>();
+    const harness = await createHarness({
+      turnBeforeStart: true,
+      serverActivation: Deferred.await(gate),
+    });
+    await harness.runEffect(
+      harness.engine.dispatch({
+        type: "thread.meta.update",
+        threadId: ThreadId.make("thread-1"),
+        commandId: CommandId.make("later-selection"),
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.1-codex" },
+      }),
+    );
+    await harness.runEffect(Deferred.succeed(gate, undefined));
+    await waitFor(() => harness.sendTurn.mock.calls.length === 1);
+    expect(harness.sendTurn.mock.calls[0]?.[0]).toMatchObject({
+      modelSelection: { model: "gpt-5-codex" },
+    });
+  });
+
+  it("marks the run and attempt failed when a provider rejects the send", async () => {
+    const harness = await createHarness();
+    harness.sendTurn.mockImplementation(() => Effect.die(new Error("provider rejected input")));
+    await harness.runEffect(harness.engine.dispatch(turnFor("thread-1")));
+    await waitFor(async () => (await harness.history()).runs[0]?.status === "failed");
+    expect((await harness.history()).attempts).toMatchObject([
+      { status: "failed", providerTurnId: null },
+    ]);
+  });
 
   it("does not deliver a turn stopped while its provider session was opening", async () => {
     const gate = Deferred.makeUnsafe<void>();
@@ -694,6 +860,7 @@ describe("ProviderCommandReactor", () => {
     await harness.runEffect(Deferred.succeed(gate, undefined));
     await waitFor(() => harness.sendTurn.mock.calls.length > 0);
     await harness.drain();
+    expect(await harness.history()).toEqual({ runs: [], attempts: [], nextAfterOrdinal: null });
     expect(harness.sendTurn.mock.calls.map(([input]) => input)).toEqual([
       expect.objectContaining({ threadId: "thread-2" }),
     ]);

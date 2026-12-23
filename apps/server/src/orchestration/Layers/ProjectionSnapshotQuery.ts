@@ -1,3 +1,4 @@
+import { makeRunProjection } from "../../orchestration-v2/RunProjection.ts";
 import {
   ChatAttachment,
   CheckpointRef,
@@ -305,6 +306,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
   const threadBackgroundLiveness = yield* ThreadBackgroundLivenessService;
   const threadPlanProgress = yield* ThreadPlanProgressService;
   const sql = yield* SqlClient.SqlClient;
+  const runs = yield* makeRunProjection;
   const repositoryIdentityResolver = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
   const repositoryIdentityResolutionConcurrency = 4;
   const resolveRepositoryIdentitiesForProjects = Effect.fn(
@@ -2635,6 +2637,16 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
     getFullThreadDiffContext,
     getThreadShellById,
     getThreadDetailById,
+    getRunHistory: ({ threadId, afterOrdinal }) =>
+      runs
+        .history(threadId, afterOrdinal)
+        .pipe(
+          Effect.mapError((error) =>
+            isPersistenceError(error)
+              ? error
+              : toPersistenceSqlError("ProjectionSnapshotQuery.getRunHistory")(error),
+          ),
+        ),
     getThreadDetailSnapshot,
   } satisfies ProjectionSnapshotQueryShape;
 });

@@ -96,11 +96,30 @@ The transition policy compares driver, continuation identity, workspace, runtime
 model options. Incompatible sessions still need an explicit context handoff before
 they can change providers. The server continues to serve existing web, desktop,
 mobile, automation and connector clients through the current event protocol.
-Further work includes V2 run and attempt history, provider session ownership,
-checkpoints, context handoff and client events.
+Further work includes native provider session ownership, checkpoints, context
+handoff, V2 command intake and client event streams.
 
 The SQLite fix from `fc480ea66a` preserves option arrays during migration 026.
 Migration 050 repairs affected model selections for databases already upgraded.
+
+## Run history and startup recovery
+
+Migration 051 stores one V2 run per new turn request. An attempt starts when the
+provider send is claimed. The run records the selected provider and model before
+a later edit can change the thread defaults. The provider turn ID joins each
+acknowledged attempt to its lifecycle, including a completion that arrived before
+the acknowledgment. Reverting a thread rolls back runs whose messages disappeared.
+Deleting the thread clears its run history before the ID can be reused.
+
+A restart interrupts attempts whose provider is gone. Unacknowledged sends keep
+an explicit unknown delivery outcome and are never automatically resent. Unclaimed
+requests resume in sequence. Existing transcripts retain their original event
+history, with no synthetic attempts for earlier work.
+
+The authenticated `orchestration.getRunHistory` query reads up to 100 runs and
+their attempts in one SQLite transaction. Pass `nextAfterOrdinal` as the next
+`afterOrdinal` until the cursor is null. The existing thread subscriptions and
+message formats remain available. This query is a compatibility API for Not Codex.
 
 ## Continuing the review
 

@@ -1,3 +1,8 @@
+import {
+  OrchestrationV2RunHistory,
+  OrchestrationV2RunHistoryInput,
+  OrchestrationGetRunHistoryError,
+} from "./orchestrationV2.ts";
 import * as Schema from "effect/Schema";
 import * as Rpc from "effect/unstable/rpc/Rpc";
 import * as RpcGroup from "effect/unstable/rpc/RpcGroup";
@@ -817,6 +822,12 @@ export const WsOrchestrationDispatchCommandRpc = Rpc.make(
   },
 );
 
+export const WsOrchestrationGetRunHistoryRpc = Rpc.make(ORCHESTRATION_WS_METHODS.getRunHistory, {
+  payload: OrchestrationV2RunHistoryInput,
+  success: OrchestrationV2RunHistory,
+  error: Schema.Union([OrchestrationGetRunHistoryError, EnvironmentAuthorizationError]),
+});
+
 export const WsOrchestrationGetWorkflowScriptRpc = Rpc.make(
   ORCHESTRATION_WS_METHODS.getWorkflowScript,
   {
@@ -1243,6 +1254,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsSubscribeServerLifecycleRpc,
   WsSubscribeAuthAccessRpc,
   WsOrchestrationDispatchCommandRpc,
+  WsOrchestrationGetRunHistoryRpc,
   WsOrchestrationGetWorkflowScriptRpc,
   WsOrchestrationGetTurnDiffRpc,
   WsOrchestrationGetFullThreadDiffRpc,

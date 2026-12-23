@@ -19,6 +19,7 @@ export * from "./vcs.ts";
 export * from "./sourceControl.ts";
 export * from "./pullRequest.ts";
 export * from "./orchestration.ts";
+export * from "./orchestrationV2.ts";
 export * from "./automation.ts";
 export * from "./integrations.ts";
 export * from "./editor.ts";
