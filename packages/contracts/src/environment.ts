@@ -54,8 +54,10 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   /** Accepts user message.dispatch with start_immediately and stored attachments. */
   messageDispatch: Schema.optionalKey(Schema.Boolean),
   runInterrupt: Schema.optionalKey(Schema.Boolean),
-  /** Server can delay message.dispatch until the active turn finishes. */
+  /** Explicit provider handoffs and changes to the current instance's model. */
   providerSwitch: Schema.optionalKey(Schema.Boolean),
+  threadModelSelection: Schema.optionalKey(Schema.Boolean),
+  /** Server can delay message.dispatch until the active turn finishes. */
   queueAfterActive: Schema.optionalKey(Schema.Boolean),
   queuedRunReorder: Schema.optionalKey(Schema.Boolean),
   queuedRunCancel: Schema.optionalKey(Schema.Boolean),

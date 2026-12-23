@@ -341,6 +341,21 @@ arguments in the thread CLI, reject unknown delegation target keys in MCP
 and restrict secret request polling to the selected run. At this head
 20,069 commits remain unclassified. The audit baseline has not advanced.
 
+## Model selection in V2
+
+When a server advertises `threadModelSelection`, the web and mobile clients
+use `thread.model-selection.set` to persist changes within the selected
+instance. A model change leaves existing queued runs on their original
+models. Switching to an incompatible provider still requires a separate
+`provider.switch` command. A stale settings write cannot replace a pending
+destination, including from an older client using `thread.meta.update`.
+
+Mobile records the command choice with the outgoing message. A reconnect
+to an older server waits for support before retrying that command. Both
+clients compare provider options by ID and value so reordered settings do
+not cause an extra write. The thread stream and its pagination cursor
+include model changes.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `ff1761012a`. The

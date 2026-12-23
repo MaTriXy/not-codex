@@ -323,7 +323,7 @@ export function isThreadDetailEvent(event: OrchestrationEvent): event is Extract
   return (
     event.type === "thread.message-sent" ||
     (event.type === "thread.meta-updated" &&
-      (event.payload.queueMove !== undefined || event.payload.providerSwitch === true)) ||
+      (event.payload.queueMove !== undefined || event.payload.modelSelection !== undefined)) ||
     (event.type === "thread.turn-start-requested" &&
       (event.payload.queueAfterActive === true || event.payload.releasedRunId !== undefined)) ||
     (event.type === "thread.turn-interrupt-requested" && event.payload.turnId === undefined) ||
@@ -1149,7 +1149,8 @@ const makeWsRpcLayer = (
 
         return startup
           .enqueueCommand(
-            normalizedCommand.type === "provider.switch"
+            normalizedCommand.type === "provider.switch" ||
+              normalizedCommand.type === "thread.model-selection.set"
               ? Effect.gen(function* () {
                   const target = (yield* providerRegistry.getProviders).find(
                     (provider) =>

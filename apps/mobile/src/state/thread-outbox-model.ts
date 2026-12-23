@@ -51,6 +51,7 @@ export const QueuedThreadMessageSchema = Schema.Struct({
   messageId: MessageId,
   commandId: CommandId,
   messageDispatchSource: Schema.optionalKey(Schema.Literal("mobile")),
+  modelSelectionCommand: Schema.optionalKey(Schema.Literal(true)),
   queueAfterActive: Schema.optionalKey(Schema.Literal(true)),
   text: Schema.String,
   attachments: Schema.Array(DraftComposerImageAttachmentSchema),
@@ -95,6 +96,7 @@ export interface QueuedThreadMessage {
   readonly messageId: MessageId;
   readonly commandId: CommandId;
   readonly messageDispatchSource?: "mobile";
+  readonly modelSelectionCommand?: true;
   readonly queueAfterActive?: true;
   readonly text: string;
   readonly attachments: ReadonlyArray<DraftComposerImageAttachment>;
@@ -131,13 +133,7 @@ export function resolveQueuedThreadSettings(
   };
 }
 
-export function modelSelectionsEqual(left: ModelSelectionType, right: ModelSelectionType): boolean {
-  return (
-    left.instanceId === right.instanceId &&
-    left.model === right.model &&
-    JSON.stringify(left.options ?? null) === JSON.stringify(right.options ?? null)
-  );
-}
+export { modelSelectionsEqual } from "@notcodex/shared/model";
 
 export function encodeQueuedThreadMessage(message: QueuedThreadMessage): unknown {
   return encodeStoredQueuedThreadMessage({
@@ -191,6 +187,8 @@ export function resolveThreadOutboxDeliveryAction(input: {
   readonly environmentConnected: boolean;
   readonly threadBusy: boolean;
   readonly messageDispatchSource?: "mobile" | undefined;
+  readonly modelSelectionCommand?: boolean | undefined;
+  readonly supportsModelSelectionCommand?: boolean | undefined;
   readonly supportsMessageDispatch?: boolean | undefined;
   readonly queueAfterActive?: boolean | undefined;
   readonly supportsQueueAfterActive?: boolean | undefined;
@@ -212,6 +210,7 @@ export function resolveThreadOutboxDeliveryAction(input: {
   }
   // A server can be downgraded while the client is offline. Preserve the
   // queued command until its protocol is available again.
+  if (input.modelSelectionCommand && !input.supportsModelSelectionCommand) return "wait";
   if (input.messageDispatchSource && !input.supportsMessageDispatch) return "wait";
   if (input.queueAfterActive && !input.supportsQueueAfterActive) return "wait";
   return input.environmentConnected ? "send" : "wait";

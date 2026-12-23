@@ -915,6 +915,7 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
         payload: { ...request, threadId: command.threadId, releasedRunId: command.runId },
       };
     }
+    case "thread.model-selection.set":
     case "provider.switch": {
       const thread = yield* requireThreadNotArchived({
         readModel,
@@ -923,10 +924,20 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
       });
       const updatedAt = yield* nowIso;
       if (
-        thread.session?.status === "starting" ||
-        thread.session?.status === "running" ||
-        thread.session?.activeTurnId != null ||
-        hasOpenBlockingRequest(thread)
+        command.type === "thread.model-selection.set" &&
+        command.modelSelection.instanceId !== thread.modelSelection.instanceId
+      ) {
+        return yield* new OrchestrationCommandInvariantError({
+          commandType: command.type,
+          detail: "Use provider.switch to change the selected provider instance.",
+        });
+      }
+      if (
+        command.type === "provider.switch" &&
+        (thread.session?.status === "starting" ||
+          thread.session?.status === "running" ||
+          thread.session?.activeTurnId != null ||
+          hasOpenBlockingRequest(thread))
       ) {
         return yield* new OrchestrationCommandInvariantError({
           commandType: command.type,
@@ -944,7 +955,7 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
         payload: {
           threadId: command.threadId,
           modelSelection: command.modelSelection,
-          providerSwitch: true,
+          ...(command.type === "provider.switch" ? { providerSwitch: true as const } : {}),
           updatedAt,
         },
       };

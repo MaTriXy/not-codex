@@ -43,6 +43,20 @@ export const makeEventSink = Effect.gen(function* () {
 
           for (const nextEvent of eventBases) {
             let event = nextEvent;
+            if (
+              (command.type === "thread.meta.update" ||
+                command.type === "thread.model-selection.set") &&
+              command.modelSelection !== undefined
+            ) {
+              const pending = yield* outbox.handoffs.pending(command.threadId);
+              if (pending && pending.target !== command.modelSelection.instanceId) {
+                return yield* new OrchestrationCommandInvariantError({
+                  commandType: command.type,
+                  detail:
+                    "The selected provider changed. Refresh the thread before updating its model.",
+                });
+              }
+            }
             if (command.type === "provider.switch") {
               const thread = nextCommandReadModel.threads.find(
                 (candidate) => candidate.id === command.threadId,

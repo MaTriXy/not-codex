@@ -38,6 +38,7 @@ import {
 } from "@notcodex/client-runtime/environment";
 import {
   applyClaudePromptEffortPrefix,
+  modelSelectionsEqual,
   needsProviderHandoff,
   providerHandoffPrompt,
   createModelSelection,
@@ -1171,6 +1172,9 @@ function ChatViewContent(props: ChatViewProps) {
   });
   const startThreadTurn = useAtomCommand(threadEnvironment.startTurn, { reportFailure: false });
   const queueThreadMessage = useAtomCommand(threadEnvironment.queueMessage, {
+    reportFailure: false,
+  });
+  const setThreadModelSelection = useAtomCommand(threadEnvironment.setModelSelection, {
     reportFailure: false,
   });
   const switchThreadProvider = useAtomCommand(threadEnvironment.switchProvider, {
@@ -3797,13 +3801,15 @@ function ChatViewContent(props: ChatViewProps) {
       let result: AtomCommandResult<void, unknown> = AsyncResult.success(undefined);
       if (
         input.modelSelection !== undefined &&
-        (input.modelSelection.model !== serverThread.modelSelection.model ||
-          input.modelSelection.instanceId !== serverThread.modelSelection.instanceId ||
-          JSON.stringify(input.modelSelection.options ?? null) !==
-            JSON.stringify(serverThread.modelSelection.options ?? null))
+        !modelSelectionsEqual(input.modelSelection, serverThread.modelSelection)
       ) {
+        const setModel =
+          serverConfig?.environment.capabilities.threadModelSelection &&
+          input.modelSelection.instanceId === serverThread.modelSelection.instanceId
+            ? setThreadModelSelection
+            : updateThreadMetadata;
         result = mapAtomCommandResult(
-          await updateThreadMetadata({
+          await setModel({
             environmentId,
             input: {
               threadId: input.threadId,
@@ -3854,6 +3860,8 @@ function ChatViewContent(props: ChatViewProps) {
       serverThread,
       setThreadInteractionMode,
       setThreadRuntimeMode,
+      serverConfig?.environment.capabilities.threadModelSelection,
+      setThreadModelSelection,
       updateThreadMetadata,
     ],
   );

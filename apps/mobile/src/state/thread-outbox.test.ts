@@ -44,6 +44,28 @@ function queuedMessage(input: {
 }
 
 describe("thread outbox", () => {
+  it("retains the model command across reconnects and waits during a server downgrade", () => {
+    const message = {
+      ...queuedMessage({ messageId: "model", createdAt: "2026-06-08T10:00:01.000Z" }),
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+      modelSelectionCommand: true,
+    } as const;
+    const stored = decodeQueuedThreadMessage(encodeQueuedThreadMessage(message));
+    expect(stored).toEqual(message);
+    const input = {
+      isCreation: false,
+      threadExists: true,
+      shellStatus: "live",
+      environmentConnected: true,
+      threadBusy: false,
+      modelSelectionCommand: stored.modelSelectionCommand,
+    } as const;
+    expect(resolveThreadOutboxDeliveryAction(input)).toBe("wait");
+    expect(
+      resolveThreadOutboxDeliveryAction({ ...input, supportsModelSelectionCommand: true }),
+    ).toBe("send");
+  });
+
   it("keeps explicit waiting sends separate from ordinary messages across restarts", () => {
     const message = queuedMessage({ messageId: "later", createdAt: "2026-06-08T10:00:01.000Z" });
     const waiting = {
@@ -207,6 +229,10 @@ describe("thread outbox", () => {
     } as const;
 
     expect(modelSelectionsEqual(base, base)).toBe(true);
+    const options = [...base.options, { id: "fastMode", value: true }];
+    expect(
+      modelSelectionsEqual({ ...base, options }, { ...base, options: options.toReversed() }),
+    ).toBe(true);
     expect(
       modelSelectionsEqual(base, {
         ...base,

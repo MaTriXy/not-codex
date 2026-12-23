@@ -1,5 +1,9 @@
 import { Alert } from "react-native";
-import { needsProviderHandoff, providerHandoffPrompt } from "@notcodex/shared/model";
+import {
+  needsProviderHandoff,
+  providerHandoffPrompt,
+  modelSelectionsEqual,
+} from "@notcodex/shared/model";
 import { threadEnvironment } from "./threads";
 import { useAtomCommand } from "./use-atom-command";
 import { useAtomValue } from "@effect/atom-react";
@@ -186,6 +190,12 @@ export function useThreadComposerState() {
           (draft.interactionMode ?? thread.interactionMode) !== selectedThreadShell.interactionMode)
       )
         return null;
+      const outgoingModel = resolveDraftModel(draft.modelSelection, thread.modelSelection);
+      const modelSelectionCommand =
+        !queueAfterActive &&
+        capabilities?.threadModelSelection &&
+        outgoingModel.instanceId === thread.modelSelection.instanceId &&
+        !modelSelectionsEqual(outgoingModel, thread.modelSelection);
       const metadata = makeQueuedMessageMetadata();
       const messageId = MessageId.make(metadata.messageId);
       try {
@@ -198,7 +208,8 @@ export function useThreadComposerState() {
           ...(queueAfterActive ? { queueAfterActive: true as const } : {}),
           text,
           attachments,
-          modelSelection: resolveDraftModel(draft.modelSelection, thread.modelSelection),
+          modelSelection: outgoingModel,
+          ...(modelSelectionCommand ? { modelSelectionCommand: true as const } : {}),
           runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
           interactionMode: draft.interactionMode ?? thread.interactionMode,
           createdAt: metadata.createdAt,
@@ -216,6 +227,7 @@ export function useThreadComposerState() {
       selectedThreadDetail,
       selectedThreadShell,
       supportsMessageDispatch,
+      capabilities?.threadModelSelection,
       canQueueMessage,
       resolveDraftModel,
     ],
