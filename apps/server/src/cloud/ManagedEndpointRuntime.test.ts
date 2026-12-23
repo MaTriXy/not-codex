@@ -98,6 +98,28 @@ describe("CloudManagedEndpointRuntime", () => {
     ).toBe("debug");
   });
 
+  it("only silences known browser cancellations from cloudflared", () => {
+    const classify = ManagedEndpointRuntime.classifyRelayClientOutput;
+    for (const prefix of ["", "Request failed "]) {
+      for (const message of [
+        "Incoming request ended abruptly: context canceled",
+        "stream 109 canceled by remote with error code 0",
+      ]) {
+        expect(classify(`ERR ${prefix}error="${message}" connIndex=1`)).toBe("debug");
+      }
+    }
+    for (const line of [
+      'ERR error="stream 5 canceled by remote with error code 1"',
+      'ERR error="stream 5 canceled by remote with error code 01"',
+      'ERR error="Incoming request ended abruptly: context deadline exceeded"',
+      'ERR Failed to serve tunnel connection error="context canceled"',
+      'FTL error="Incoming request ended abruptly: context canceled"',
+      'PNC error="stream 1 canceled by remote with error code 0"',
+      "WRN Incorrect tunnel configuration",
+    ])
+      expect(classify(line)).toBe("warning");
+  });
+
   it.effect("starts, deduplicates, rotates, and stops the Cloudflare connector", () =>
     Effect.gen(function* () {
       const spawned: Array<ChildProcess.StandardCommand> = [];

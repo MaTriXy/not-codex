@@ -1669,8 +1669,8 @@
     },
     {
       "sha": "5192f777fe54c2a2a359f6c25ecf5fbde46d49b0",
-      "disposition": "defer",
-      "notes": "Defer to a Not Codex Connect and relay review; hosted-service identity, limits, and deployment behavior require independent configuration."
+      "disposition": "port",
+      "notes": "Report fatal and panic output from the relay connector at warning level. Keep Not Codex Connect settings and hosted services unchanged."
     },
     {
       "sha": "64bf0161919ec0e41470af3304928d9fc8711bf4",
@@ -6133,6 +6133,16 @@
       "sha": "8c10bef71a3bf7a4afae44e131323e96310cb87d",
       "disposition": "defer",
       "notes": "Review GitLab reviewer state, continuation and cache invalidation together. This fork uses the server GitLab CLI provider without the upstream shared provider page contract."
+    },
+    {
+      "sha": "c8c210203c48875a1249b1f6d299a43a1f220835",
+      "disposition": "port",
+      "notes": "Log the exact cloudflared canceled HTTP request at debug level. Retain warnings for deadlines and transport failures."
+    },
+    {
+      "sha": "aa0864ea861fbf24c6375e6de9ca54d5053a48db",
+      "disposition": "port",
+      "notes": "Log normal remote stream cancellation with code zero at debug level. Retain warnings for other codes and fatal output."
     }
   ]
 }
