@@ -35,7 +35,7 @@ import {
   ClientOrchestrationCommand,
   DispatchResult,
   OrchestrationReadModel,
-  OrchestrationShellSnapshot,
+  OrchestrationShellWireSnapshot,
   OrchestrationThreadDetailSnapshot,
 } from "./orchestration.ts";
 import {
@@ -513,7 +513,11 @@ export class EnvironmentOrchestrationHttpApi extends HttpApiGroup.make("orchestr
   .add(
     HttpApiEndpoint.get("shellSnapshot", "/api/orchestration/shell", {
       headers: OptionalBearerHeaders,
-      success: OrchestrationShellSnapshot,
+      payload: {
+        compactShell: Schema.optionalKey(Schema.Literal("1")),
+        compactIds: Schema.optionalKey(Schema.Literal("1")),
+      },
+      success: OrchestrationShellWireSnapshot,
       error: EnvironmentOrchestrationSnapshotErrors,
     }).middleware(EnvironmentAuthenticatedAuth),
   )

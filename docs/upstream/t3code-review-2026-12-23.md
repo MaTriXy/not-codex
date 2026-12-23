@@ -1457,6 +1457,22 @@ measure both raw and projected data against separate 1 MiB budgets.
 Live events start after the captured replay or snapshot sequence. Queue
 holds and releases reach active and reconnecting clients alike.
 
+## Compact shell delivery
+
+Adapt `005e265698` to the Not Codex sidebar. Web and mobile request compact
+initial and archived snapshots and live rows. Reconstruct required defaults
+and repeated strings before validating the original schemas. Preserve the
+distinction between absent and cleared fields for pins, snoozes, plan
+progress and background activity. Existing clients continue to get complete
+rows without the new flags.
+
+Diff coalesced thread rows per subscription. Retain up to 2,048 baselines.
+Send a complete row on first delivery, after eviction or removal, when an
+optional field disappears or when more than 12 fields change. Keep every
+sequence and timestamp update for optimistic command acknowledgements.
+A patch without a baseline forces a fresh snapshot. Older settled paging
+depends on the separate projection migration.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `31c1c5996f`. The

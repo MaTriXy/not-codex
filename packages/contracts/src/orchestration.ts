@@ -1,3 +1,4 @@
+import { withShellWire } from "./orchestrationShellWire.ts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -572,9 +573,74 @@ export const OrchestrationShellSnapshot = Schema.Struct({
 });
 export type OrchestrationShellSnapshot = typeof OrchestrationShellSnapshot.Type;
 
+// Sparse updates replace whole fields. Omitted fields, including those with
+// decoding defaults on a full row, must leave the current value untouched.
+export const OrchestrationThreadShellPatch = Schema.Struct({
+  projectId: Schema.optionalKey(OrchestrationThreadShell.fields.projectId),
+  title: Schema.optionalKey(OrchestrationThreadShell.fields.title),
+  modelSelection: Schema.optionalKey(OrchestrationThreadShell.fields.modelSelection),
+  runtimeMode: Schema.optionalKey(OrchestrationThreadShell.fields.runtimeMode),
+  interactionMode: Schema.optionalKey(
+    Schema.toType(OrchestrationThreadShell.fields.interactionMode),
+  ),
+  branch: Schema.optionalKey(OrchestrationThreadShell.fields.branch),
+  worktreePath: Schema.optionalKey(OrchestrationThreadShell.fields.worktreePath),
+  linkedPullRequest: OrchestrationThreadShell.fields.linkedPullRequest,
+  latestTurn: Schema.optionalKey(OrchestrationThreadShell.fields.latestTurn),
+  createdAt: Schema.optionalKey(OrchestrationThreadShell.fields.createdAt),
+  updatedAt: Schema.optionalKey(OrchestrationThreadShell.fields.updatedAt),
+  archivedAt: Schema.optionalKey(Schema.toType(OrchestrationThreadShell.fields.archivedAt)),
+  settledOverride: Schema.optionalKey(
+    Schema.toType(OrchestrationThreadShell.fields.settledOverride),
+  ),
+  settledAt: Schema.optionalKey(Schema.toType(OrchestrationThreadShell.fields.settledAt)),
+  unsettledAt: OrchestrationThreadShell.fields.unsettledAt,
+  snoozedUntil: OrchestrationThreadShell.fields.snoozedUntil,
+  snoozedAt: OrchestrationThreadShell.fields.snoozedAt,
+  pinnedAt: OrchestrationThreadShell.fields.pinnedAt,
+  pinOrderKey: OrchestrationThreadShell.fields.pinOrderKey,
+  titleRegeneration: OrchestrationThreadShell.fields.titleRegeneration,
+  session: Schema.optionalKey(OrchestrationThreadShell.fields.session),
+  latestUserMessageAt: Schema.optionalKey(OrchestrationThreadShell.fields.latestUserMessageAt),
+  hasPendingApprovals: Schema.optionalKey(OrchestrationThreadShell.fields.hasPendingApprovals),
+  hasPendingUserInput: Schema.optionalKey(OrchestrationThreadShell.fields.hasPendingUserInput),
+  hasActionableProposedPlan: Schema.optionalKey(
+    OrchestrationThreadShell.fields.hasActionableProposedPlan,
+  ),
+  backgroundLiveness: OrchestrationThreadShell.fields.backgroundLiveness,
+  planProgress: OrchestrationThreadShell.fields.planProgress,
+} satisfies Record<Exclude<keyof OrchestrationThreadShell, "id">, Schema.Top>);
+export type OrchestrationThreadShellPatch = typeof OrchestrationThreadShellPatch.Type;
+
+const ShellWireOptions = {
+  compactShell: Schema.optionalKey(Schema.Boolean),
+  compactIds: Schema.optionalKey(Schema.Boolean),
+};
+const ShellWireMarkers = {
+  compactShell: Schema.optionalKey(Schema.Literal(true)),
+  idTable: Schema.optionalKey(Schema.Literal(true)),
+};
+export const OrchestrationShellWireSnapshot = withShellWire(
+  Schema.Struct({
+    ...OrchestrationShellSnapshot.fields,
+    ...ShellWireMarkers,
+  }),
+);
+
 export const OrchestrationShellStreamEvent = Schema.Union([
   Schema.Struct({
+    kind: Schema.Literal("cursor"),
+    sequence: NonNegativeInt,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("thread.patched"),
+    sequence: NonNegativeInt,
+    threadId: ThreadId,
+    patch: OrchestrationThreadShellPatch,
+  }),
+  Schema.Struct({
     kind: Schema.Literal("project-upserted"),
+    compactShell: ShellWireMarkers.compactShell,
     sequence: NonNegativeInt,
     project: OrchestrationProjectShell,
   }),
@@ -585,6 +651,7 @@ export const OrchestrationShellStreamEvent = Schema.Union([
   }),
   Schema.Struct({
     kind: Schema.Literal("thread-upserted"),
+    compactShell: ShellWireMarkers.compactShell,
     sequence: NonNegativeInt,
     thread: OrchestrationThreadShell,
   }),
@@ -596,16 +663,22 @@ export const OrchestrationShellStreamEvent = Schema.Union([
 ]);
 export type OrchestrationShellStreamEvent = typeof OrchestrationShellStreamEvent.Type;
 
-export const OrchestrationShellStreamItem = Schema.Union([
-  Schema.Struct({
-    kind: Schema.Literal("snapshot"),
-    snapshot: OrchestrationShellSnapshot,
-  }),
-  OrchestrationShellStreamEvent,
-]);
+export const OrchestrationShellStreamItem = withShellWire(
+  Schema.Union([
+    Schema.Struct({
+      kind: Schema.Literal("snapshot"),
+      snapshot: OrchestrationShellSnapshot,
+      ...ShellWireMarkers,
+    }),
+    OrchestrationShellStreamEvent,
+  ]),
+);
 export type OrchestrationShellStreamItem = typeof OrchestrationShellStreamItem.Type;
 
 export const OrchestrationSubscribeShellInput = Schema.Struct({
+  ...ShellWireOptions,
+  /** Only send field patches when the subscriber can retain and update a full row. */
+  acceptShellDeltas: Schema.optionalKey(Schema.Boolean),
   /**
    * When provided, the server skips the initial full shell snapshot and instead
    * replays shell events after this sequence before streaming live events.
@@ -2006,8 +2079,8 @@ export const OrchestrationRpcSchemas = {
     output: OrchestrationGetFullThreadDiffResult,
   },
   getArchivedShellSnapshot: {
-    input: Schema.Struct({}),
-    output: OrchestrationShellSnapshot,
+    input: Schema.Struct(ShellWireOptions),
+    output: OrchestrationShellWireSnapshot,
   },
   subscribeThread: {
     input: OrchestrationSubscribeThreadInput,

@@ -49,6 +49,29 @@ const stubThread = {
 } as const;
 
 describe("applyShellStreamEvent", () => {
+  it("applies a sparse field update to an existing row and retains its other Not Codex state", () => {
+    const original = {
+      ...stubThread,
+      interactionMode: "plan" as const,
+      settledOverride: "active" as const,
+      pinnedAt: baseSnapshot.updatedAt,
+      backgroundLiveness: "monitoring" as const,
+    };
+    const start = { ...baseSnapshot, threads: [original] };
+    const event = {
+      kind: "thread.patched" as const,
+      threadId: original.id,
+      sequence: 1,
+      patch: { title: "New title", pinnedAt: null },
+    };
+    const next = applyShellStreamEvent(start, event);
+    expect(next.threads).toEqual([{ ...original, title: "New title", pinnedAt: null }]);
+    expect(applyShellStreamEvent(next, event)).toBe(next);
+    const heartbeat = applyShellStreamEvent(next, { kind: "cursor", sequence: 2 });
+    expect(heartbeat.threads).toBe(next.threads);
+    expect(heartbeat.snapshotSequence).toBe(2);
+    expect(applyShellStreamEvent(baseSnapshot, event)).toBe(baseSnapshot);
+  });
   it("ignores stale project upserts without mutating the snapshot", () => {
     const snapshotWithProject: OrchestrationShellSnapshot = {
       ...baseSnapshot,
