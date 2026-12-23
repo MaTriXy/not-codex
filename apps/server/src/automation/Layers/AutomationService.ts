@@ -58,12 +58,18 @@ function definitionSnapshot(
 function nextRunAt(
   definition: Pick<AutomationDefinition, "enabled" | "schedule">,
   now: DateTime.Utc,
+  lastScheduledFor?: string | null,
 ) {
   if (!definition.enabled) {
     return Effect.succeed(null);
   }
   return Effect.try({
-    try: () => nextAutomationRunAt(definition.schedule, now),
+    try: () =>
+      nextAutomationRunAt(
+        definition.schedule,
+        now,
+        lastScheduledFor ? DateTime.makeUnsafe(lastScheduledFor) : undefined,
+      ),
     catch: (cause) =>
       requestError(
         "invalid-schedule",
@@ -185,7 +191,7 @@ const makeAutomationService = Effect.gen(function* () {
   const advanceSchedule: AutomationServiceShape["advanceSchedule"] = ({ definition, after }) =>
     Effect.gen(function* () {
       const afterDateTime = DateTime.makeUnsafe(after);
-      const next = yield* nextRunAt(definition, afterDateTime);
+      const next = yield* nextRunAt(definition, afterDateTime, definition.nextRunAt);
       const updated: AutomationDefinition = {
         ...definition,
         enabled: definition.schedule.type === "once" && next === null ? false : definition.enabled,

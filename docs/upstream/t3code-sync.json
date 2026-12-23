@@ -5048,6 +5048,31 @@
       "sha": "05541bb566e82eb3d4e3e2663d61fe2ff0b3f8e7",
       "disposition": "already-present",
       "notes": "The in-memory command model omits completed run and request history. V2 active turn, pending start and assigned turn queries already filter on unfinished statuses in SQL."
+    },
+    {
+      "sha": "cc01e83622ddb5aa7c5b309ff8909ea3fe4e294c",
+      "disposition": "port",
+      "notes": "Share turn disclosure state between web and mobile. Only auto-expanded interruptions close on the next turn. Preserve manual expansions and the existing scroll anchors."
+    },
+    {
+      "sha": "e36e8426200aa38e848e5e9a3cf70fba7b7ec72d",
+      "disposition": "defer",
+      "notes": "Apply blank project validation with the upstream thread start and list CLI commands. The local project management commands have a different interface."
+    },
+    {
+      "sha": "9b4a7f2402613afb6edf6a5c8f7320915ec67a2b",
+      "disposition": "defer",
+      "notes": "Validate nested target keys including JSON text when adding the delegate_task MCP tool. The local MCP server does not expose this tool."
+    },
+    {
+      "sha": "ce9b60078923f519a6cd412e7fe457f7255d8d59",
+      "disposition": "port",
+      "notes": "Keep Not Codex calendar schedules anchored to their explicit IANA zone. Skip a repeated wall-clock slot even when the scheduler polls late and the first run has finished. Local machine zone changes do not move these schedules."
+    },
+    {
+      "sha": "a7224e44c5de650a7c6f718a8dc20bcbd67f62dd",
+      "disposition": "defer",
+      "notes": "Scope secret_request polling to one run with the upstream orchestrator MCP service. No such polling loop is active here."
     }
   ]
 }

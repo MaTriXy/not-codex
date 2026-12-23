@@ -299,8 +299,8 @@ unclassified commits and 254 deferred decisions at this head.
 
 The audit at `ce9b60078923f519a6cd412e7fe457f7255d8d59` found 20,073
 unclassified commits. The following work continues the engine port from
-`de343914273eceb852a1d1d739cd1d38df7796ee`. The four commits after
-`05541bb566` remain in the review queue.
+`de343914273eceb852a1d1d739cd1d38df7796ee`. The next review covers the four commits after
+`05541bb566` and the following MCP change.
 
 An idle thread can change providers from the web or mobile model picker
 when the server advertises `providerSwitch`. Compatible instances retain
@@ -324,6 +324,22 @@ do not inherit implicit cursors or runtime payloads. Delayed lifecycle and
 checkpoint events from a retired instance cannot overwrite the new owner.
 Native context injection, incremental handoffs when revisiting a provider
 and nested checkpoint scopes still need integration.
+
+## Public head at `a7224e44c5`
+
+Web and mobile now distinguish a turn opened by the reader from one opened
+automatically after an interruption. Only the latter closes on the next run.
+A reader who closes and reopens an interrupted turn keeps it expanded.
+
+Not Codex stores an explicit time zone with every calendar schedule. Changing
+the machine zone leaves that schedule intact. When a local hour repeats,
+the scheduler also checks the last scheduled slot. A late poll after the
+first occurrence no longer schedules another run in the repeated hour.
+
+Three fixes depend on services still to be ported. Validate blank project
+arguments in the thread CLI, reject unknown delegation target keys in MCP
+and restrict secret request polling to the selected run. At this head
+20,069 commits remain unclassified. The audit baseline has not advanced.
 
 ## Continuing the review
 

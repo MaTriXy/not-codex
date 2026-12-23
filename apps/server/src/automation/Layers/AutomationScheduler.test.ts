@@ -77,6 +77,38 @@ const prepare = Effect.gen(function* () {
 });
 
 it.layer(NodeServices.layer)("AutomationScheduler", (it) => {
+  it.effect("does not repeat a calendar slot when polling late across the fall-back hour", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(DateTime.toEpochMillis(DateTime.makeUnsafe("2026-11-01T05:33:00Z")));
+      yield* prepare;
+      const repository = yield* AutomationRepository;
+      const scheduler = yield* AutomationScheduler;
+      yield* repository.upsertDefinition(
+        decodeDefinition({
+          ...definition,
+          schedule: {
+            type: "calendar",
+            timeZone: "America/New_York",
+            localTime: "01:30",
+            weekdays: [0, 1, 2, 3, 4, 5, 6],
+          },
+          nextRunAt: "2026-11-01T05:30:00.000Z",
+        }),
+      );
+      assert.equal(yield* scheduler.tick, 1);
+      const [run] = yield* repository.listRuns({ automationId: definition.id, limit: 1 });
+      assert.isDefined(run);
+      yield* repository.upsertRun({
+        ...run!,
+        status: "succeeded",
+        finishedAt: "2026-11-01T05:35:00.000Z",
+      });
+      yield* TestClock.setTime(DateTime.toEpochMillis(DateTime.makeUnsafe("2026-11-01T06:33:00Z")));
+      assert.equal(yield* scheduler.tick, 0);
+      const advanced = Option.getOrThrow(yield* repository.getDefinition(definition.id));
+      assert.equal(advanced.nextRunAt, "2026-11-02T06:30:00.000Z");
+    }).pipe(Effect.provide(schedulerLayer)),
+  );
   it.effect("queues a due slot once and advances from the current clock", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(
