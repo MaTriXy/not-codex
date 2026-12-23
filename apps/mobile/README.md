@@ -28,6 +28,9 @@ Start Metro for the dev client:
 vp run dev:client
 ```
 
+Metro reuses its cache on startup. Run `vp run dev:client:reset` for a clean
+start if Metro serves stale modules after a dependency or configuration change.
+
 Build and run the local iOS dev client:
 
 ```bash

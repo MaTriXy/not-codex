@@ -329,6 +329,18 @@ export function applyPreviewDesktopState(
   overlay: DesktopPreviewOverlay | null,
 ): void {
   updateThreadPreviewState(ref, (current) => {
+    const previous = current.desktopByTabId[tabId] ?? null;
+    if (
+      previous === overlay ||
+      (previous &&
+        overlay &&
+        previous.canGoBack === overlay.canGoBack &&
+        previous.canGoForward === overlay.canGoForward &&
+        previous.loading === overlay.loading &&
+        previous.zoomFactor === overlay.zoomFactor &&
+        previous.controller === overlay.controller)
+    )
+      return current;
     const desktopByTabId = { ...current.desktopByTabId };
     if (overlay) desktopByTabId[tabId] = overlay;
     else delete desktopByTabId[tabId];

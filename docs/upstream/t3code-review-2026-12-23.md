@@ -1028,9 +1028,26 @@ for a steer. Retrying after release cannot enqueue a second copy or change
 the target. Legacy clients and the other provider adapters keep their
 existing paths.
 
+## Continuous review through `7980dfddb1`
+
+The next ten commits include a composer banner rewrite and its revert.
+Their combined web diff is empty. Keep the local terminal font helpers
+because the settings preview and terminal drawer still use them.
+
+Repeated desktop overlay notifications now preserve the preview state
+object. Each tab still receives changes to navigation, loading, zoom and
+control. Screen recording retains every frame. The sidebar shows each wake
+time once, including Sunday mornings when both calendar choices point at
+Monday and afternoons when a relative preset lands on the evening preset.
+
+Metro can reuse its cache. The mobile client retains its custom schemes,
+showcase port and runtime fingerprints. Use `vp run dev:client:reset` for a
+clean start. Native performance changes, composer tabs, nested Markdown
+images, mobile transitions and video playback remain in the review ledger.
+
 ## Continuing the review
 
-Resume the [bounded audit](./t3code-sync.md#local-audit) at `660cddd3bc`. The
+Resume the [bounded audit](./t3code-sync.md#local-audit) at `7880a6e583`. The
 orchestration replacement in `de34391427` touches 1,907 files and changes provider
 ownership. Test migration and reconnects using isolated copies of older databases.
 Review hosted services, analytics and product identity separately.

@@ -32,6 +32,15 @@ describe("resolveSnoozePresets", () => {
     expect(nextWeekDate.getDate()).toBe(13);
   });
 
+  it("offers a single Monday morning and evening on Sunday at 3pm", () => {
+    const presets = resolveSnoozePresets(localDate(2026, 8, 30, 15));
+    expect(presets.map((preset) => preset.id)).toEqual(["hour", "three-hours", "tomorrow"]);
+    expect(new Date(presets.at(-1)!.snoozedUntil)).toEqual(localDate(2026, 8, 31, 9));
+    expect(resolveSnoozePresets(localDate(2026, 8, 30, 15, 1)).map((p) => p.id)).toContain(
+      "evening",
+    );
+  });
+
   it("whenLabel complements the label instead of repeating it", () => {
     const presets = resolveSnoozePresets(localDate(2026, 4, 8, 10), "locale");
     for (const preset of presets) {
