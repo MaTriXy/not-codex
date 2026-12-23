@@ -16,9 +16,11 @@ import { cn } from "~/lib/utils";
 import { readLocalApi } from "~/localApi";
 import { NOT_CODEX_PIERRE_ICONS } from "~/pierre-icons";
 
+import { useWorkspaceMutationRefresh } from "~/hooks/useWorkspaceMutationRefresh";
 import { useProjectEntriesQuery } from "./projectFilesQueryState";
 
 interface FileBrowserPanelProps {
+  workspaceMutationId: string | null;
   environmentId: EnvironmentId;
   cwd: string;
   projectName: string;
@@ -46,10 +48,16 @@ export default function FileBrowserPanel({
   cwd,
   projectName,
   onOpenFile,
+  workspaceMutationId,
 }: FileBrowserPanelProps) {
   const { resolvedTheme } = useTheme();
   const composerRef = useComposerHandleContext();
   const entriesQuery = useProjectEntriesQuery(environmentId, cwd);
+  useWorkspaceMutationRefresh({
+    mutationId: workspaceMutationId,
+    refresh: entriesQuery.refresh,
+    resourceKey: JSON.stringify([environmentId, cwd]),
+  });
   const entries = entriesQuery.data?.entries ?? [];
   const entryKinds = useMemo(
     () => new Map(entries.map((entry) => [entry.path, entry.kind] as const)),

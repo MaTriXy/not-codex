@@ -40,6 +40,7 @@ import { projectEnvironment } from "~/state/projects";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
 
+import { useWorkspaceMutationRefresh } from "~/hooks/useWorkspaceMutationRefresh";
 import FileBrowserPanel from "./FileBrowserPanel";
 import {
   type FileCommentAnnotationEntry,
@@ -65,6 +66,8 @@ import {
 } from "./projectFilesQueryState";
 
 interface FilePreviewPanelProps {
+  selectedFilePending: boolean;
+  workspaceMutationId: string | null;
   environmentId: EnvironmentId;
   cwd: string;
   projectName: string;
@@ -602,6 +605,8 @@ export default function FilePreviewPanel({
   revealRequestId,
   onOpenFile,
   onPendingChange,
+  selectedFilePending,
+  workspaceMutationId,
 }: FilePreviewPanelProps) {
   const { resolvedTheme } = useTheme();
   const wordWrap = useClientSettings((settings) => settings.wordWrap);
@@ -615,6 +620,12 @@ export default function FilePreviewPanel({
     reportFailure: false,
   });
   const file = useProjectFileQuery(environmentId, cwd, relativePath);
+  useWorkspaceMutationRefresh({
+    enabled: relativePath !== null && !selectedFilePending,
+    mutationId: workspaceMutationId,
+    refresh: file.refresh,
+    resourceKey: JSON.stringify([environmentId, cwd, relativePath]),
+  });
   const [explorerOpen, setExplorerOpen] = useState(initialExplorerOpen);
   const [markdownView, setMarkdownView] = useState<{
     path: string | null;
@@ -877,6 +888,7 @@ export default function FilePreviewPanel({
               key={`${environmentId}:${cwd}`}
               environmentId={environmentId}
               cwd={cwd}
+              workspaceMutationId={workspaceMutationId}
               projectName={projectName}
               onOpenFile={onOpenFile}
             />

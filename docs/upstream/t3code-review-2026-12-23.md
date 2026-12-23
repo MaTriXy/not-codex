@@ -1101,9 +1101,19 @@ retains delegated questions and held answers across restarts. Carry those
 two changes into the CLI thread resolver and V2 task service when porting
 their respective data models.
 
+## Workspace refresh after agent edits
+
+Adapt `e09b88b6a5` to the Not Codex environment queries. Completed file
+changes and shell commands refresh the Git status, live diff and open file
+browser. A checkpoint also triggers a refresh when a provider omits tool
+activity. A selected file with a pending local save waits for that save to
+finish, then reads the latest version once. Historical checkpoint diffs
+stay pinned. The existing text preview has no separate workspace image
+endpoint to invalidate.
+
 ## Continuing the review
 
-Resume the [bounded audit](./t3code-sync.md#local-audit) at `e09b88b6a5`. The
+Resume the [bounded audit](./t3code-sync.md#local-audit) at `c1e70b5f8c`. The
 orchestration replacement in `de34391427` touches 1,907 files and changes provider
 ownership. Test migration and reconnects using isolated copies of older databases.
 Review hosted services, analytics and product identity separately.
