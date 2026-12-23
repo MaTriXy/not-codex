@@ -416,6 +416,86 @@ describe("PreviewManager", () => {
     ),
   );
 
+  effectIt.effect("detaches a destroyed guest without dropping its tab or its replacement", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const url = "http://localhost:5733/";
+        let destroyed = false;
+        let loading = true;
+        const setZoomFactor = vi.fn();
+        const listeners = new Map<string, (...args: unknown[]) => void>();
+        const guest = {
+          id: 42,
+          isDestroyed: () => destroyed,
+          getType: () => "webview",
+          getURL: () => url,
+          getTitle: () => "localhost:5733",
+          isLoading: () => loading,
+          getZoomFactor: () => 1.5,
+          setZoomFactor,
+          on: vi.fn((event: string, listener: (...args: unknown[]) => void) => {
+            listeners.set(event, listener);
+          }),
+          off: vi.fn(),
+          ipc: { on: vi.fn(), off: vi.fn() },
+          send: webviewSend,
+          navigationHistory: { canGoBack: () => false, canGoForward: () => false },
+          setWindowOpenHandler: vi.fn(),
+          debugger: {
+            isAttached: () => false,
+            attach: vi.fn(),
+            sendCommand: vi.fn(async () => undefined),
+            on: vi.fn(),
+            off: vi.fn(),
+          },
+        };
+        fromId.mockReturnValue(guest as never);
+        const states: PreviewManager.PreviewTabState[] = [];
+        yield* manager.subscribeStateChanges((_tabId, state) =>
+          Effect.sync(() => {
+            states.push(state);
+          }),
+        );
+        yield* manager.createTab("recover");
+        yield* manager.registerWebview("recover", 42);
+        expect(states.at(-1)?.navStatus.kind).toBe("Loading");
+        const notify = listeners.get("destroyed")!;
+        destroyed = true;
+        notify();
+        yield* Effect.yieldNow;
+        expect(states.at(-1)).toMatchObject({
+          webContentsId: null,
+          navStatus: { kind: "Success", url },
+          zoomFactor: 1.5,
+        });
+        expect(Exit.isFailure(yield* Effect.exit(manager.refresh("recover")))).toBe(true);
+        destroyed = false;
+        loading = false;
+        fromId.mockReturnValue({ ...guest, id: 43 } as never);
+        yield* manager.registerWebview("recover", 43);
+        expect(setZoomFactor).toHaveBeenCalledWith(1.5);
+        notify();
+        yield* Effect.yieldNow;
+        expect(states.at(-1)?.webContentsId).toBe(43);
+        // Navigation can discover a missing guest before Electron reports its destruction.
+        const late = listeners.get("destroyed")!;
+        fromId.mockReturnValue(null);
+        yield* manager.navigate("recover", "localhost:4000");
+        late();
+        yield* Effect.yieldNow;
+        expect(states.at(-1)).toMatchObject({
+          webContentsId: null,
+          navStatus: { kind: "Loading", url: "http://localhost:4000/" },
+        });
+        yield* manager.closeTab("recover");
+        const count = states.length;
+        listeners.get("destroyed")?.();
+        yield* Effect.yieldNow;
+        expect(states).toHaveLength(count);
+      }),
+    ),
+  );
+
   effectIt.effect("keeps a main-frame load failure visible until a retry starts", () =>
     withManager((manager) =>
       Effect.gen(function* () {

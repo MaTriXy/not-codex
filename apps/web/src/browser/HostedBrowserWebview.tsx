@@ -5,12 +5,18 @@ import type { PreviewViewportSetting, ScopedThreadRef } from "@notcodex/contract
 import { useShallow } from "zustand/react/shallow";
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { previewBridge } from "~/components/preview/previewBridge";
+import { guestReloads, previewBridge } from "~/components/preview/previewBridge";
 import { usePreviewBridge } from "~/components/preview/usePreviewBridge";
 import { cn, isMacPlatform } from "~/lib/utils";
 
 import { useActiveBrowserRecordingTabIds } from "./browserRecording";
-import { resolveBrowserSurfacePanelRect, useBrowserSurfaceStore } from "./browserSurfaceStore";
+import { createGuestRecovery } from "./webviewCrashRecovery";
+import { leaveBrowserSurface } from "./browserSurfaceFocus";
+import {
+  browserSurfaceElementId,
+  resolveBrowserSurfacePanelRect,
+  useBrowserSurfaceStore,
+} from "./browserSurfaceStore";
 import { browserViewportSettingKey } from "./browserViewportLayout";
 import { BrowserDeviceToolbar } from "./BrowserDeviceToolbar";
 import { BrowserViewportResizeHandles } from "./BrowserViewportResizeHandles";
@@ -44,7 +50,12 @@ export function HostedBrowserWebview(props: {
   const { threadRef, tabId: serverTabId, initialUrl, viewport, zoomFactor } = props;
   const tabId = previewRuntimeTabId(threadRef, serverTabId);
   const config = usePreviewWebviewConfig(threadRef.environmentId);
-  const [initialSrc] = useState(() => initialUrl ?? "about:blank");
+  const [guest, setGuest] = useState(() => ({ generation: 0, src: initialUrl ?? "about:blank" }));
+  const [recovery] = useState(() =>
+    createGuestRecovery((src) => {
+      setGuest((current) => ({ generation: current.generation + 1, src }));
+    }),
+  );
   const tabLeaseRef = useRef<AcquiredDesktopTab | null>(null);
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const webviewRef = useRef<ElectronWebview | null>(null);
@@ -60,16 +71,19 @@ export function HostedBrowserWebview(props: {
       };
     }),
   );
-  usePreviewBridge({ threadRef, tabId: serverTabId });
+  usePreviewBridge({ threadRef, tabId: serverTabId, observeGuest: recovery.observe });
 
   useEffect(() => {
     const lease = acquireDesktopTab(tabId);
     tabLeaseRef.current = lease;
+    guestReloads.set(tabId, recovery.retry);
     return () => {
       if (tabLeaseRef.current === lease) tabLeaseRef.current = null;
+      guestReloads.delete(tabId);
+      recovery.cancel();
       lease.release();
     };
-  }, [tabId]);
+  }, [tabId, recovery]);
 
   const setWebviewRef = useCallback((node: HTMLElement | null) => {
     webviewRef.current = node as ElectronWebview | null;
@@ -92,6 +106,7 @@ export function HostedBrowserWebview(props: {
           if (disposed || webviewRef.current !== webview) return;
           const webContentsId = webview.getWebContentsId();
           if (Number.isInteger(webContentsId) && webContentsId > 0) {
+            recovery.attaching(webContentsId, webview.src);
             await bridge.registerWebview(tabId, webContentsId);
           }
         } catch {
@@ -99,15 +114,20 @@ export function HostedBrowserWebview(props: {
         }
       })();
     };
+    const destroyed = () => recovery.destroyed(webview.src);
+    webview.addEventListener("destroyed", destroyed);
+    webview.addEventListener("render-process-gone", recovery.recover);
     webview.addEventListener("did-attach", register);
     webview.addEventListener("dom-ready", register);
     register();
     return () => {
       disposed = true;
+      webview.removeEventListener("destroyed", destroyed);
+      webview.removeEventListener("render-process-gone", recovery.recover);
       webview.removeEventListener("did-attach", register);
       webview.removeEventListener("dom-ready", register);
     };
-  }, [config, tabId]);
+  }, [config, tabId, guest.generation, recovery]);
 
   const active = presentation.visible && presentation.rect !== null;
   const lastRect = presentation.rect;
@@ -185,12 +205,15 @@ export function HostedBrowserWebview(props: {
   return (
     <div
       ref={wrapperRef}
+      id={browserSurfaceElementId(tabId)}
+      inert={!active}
       className="fixed overflow-hidden bg-muted/35"
       style={{ ...wrapperStyle, overscrollBehavior: "contain" }}
       onScroll={syncContentPresentation}
       data-preview-viewport={tabId}
       data-preview-rendering={renderingActive ? "active" : "suspended"}
     >
+      {active ? <BrowserSurfaceGuard tabId={tabId} edge={-1} /> : null}
       <div className="relative" style={{ width: layout.canvasWidth, height: layout.canvasHeight }}>
         {deviceToolbarVisible && effectiveViewport._tag !== "fill" ? (
           <BrowserDeviceToolbar
@@ -205,7 +228,8 @@ export function HostedBrowserWebview(props: {
           ref={setWebviewRef}
           // Electron reads this attribute on attach, before the ref runs.
           {...({ allowpopups: "true" } as unknown as { readonly allowpopups?: boolean })}
-          src={initialSrc}
+          key={guest.generation}
+          src={guest.src}
           partition={config.partition}
           webpreferences={config.webPreferences}
           {...(config.preloadUrl ? { preload: config.preloadUrl } : {})}
@@ -259,6 +283,22 @@ export function HostedBrowserWebview(props: {
           </>
         ) : null}
       </div>
+      {active ? <BrowserSurfaceGuard tabId={tabId} edge={1} /> : null}
     </div>
+  );
+}
+
+/** Invisible tab stop at one edge of a page, where focus crosses between it and its slot. */
+function BrowserSurfaceGuard({ tabId, edge }: { readonly tabId: string; readonly edge: 1 | -1 }) {
+  return (
+    <span
+      aria-hidden
+      tabIndex={0}
+      className="pointer-events-none fixed top-0 left-0 size-px opacity-0"
+      onFocus={(event) => leaveBrowserSurface(event, tabId, edge)}
+      // The guest takes focus a frame late; focus recovery would read that as lost focus.
+      onBlur={(event) => event.stopPropagation()}
+      data-browser-surface-guard=""
+    />
   );
 }

@@ -1617,6 +1617,26 @@ The portable path does not copy a provider session, credentials, tool output
 or attachments. Native provider forks, token usage, side chats, relationship
 groups and merging a fork back still need integration.
 
+## Worktree startup and desktop previews
+
+The first provider turn can run while the branch name generator waits
+for a provider update. The test for `6c5a94b4ee` also checks that the
+rename starts only after the prepared run claims its original branch.
+The Claude SDK owns its child process. The local adapter adds no exit
+listeners (`35a2c9f09d`).
+
+The desktop app releases a destroyed guest without closing the tab.
+It keeps the current address and zoom. A replacement gets a new guest ID.
+Events from an old guest cannot detach its replacement. This covers
+`7ef0558f75` and `0ab4c232bb` in the scoped Not Codex tab model.
+The picker preload ignores scripted close requests in the preview.
+Separate sign-in windows keep their own close behavior.
+
+Keyboard navigation follows the visible browser slot (`6cfeaf5d83`).
+Test Tab from the toolbar into a page and Shift+Tab back to the toolbar.
+Then destroy the guest and crash its replacement. Check that the same
+tab reopens the address after each failure.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `c50b0b4ef8`. The

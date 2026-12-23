@@ -2,7 +2,8 @@
 
 import { useLayoutEffect, useRef } from "react";
 
-import { acquireBrowserSurface } from "./browserSurfaceStore";
+import { connectBrowserSurfaceFocus } from "./browserSurfaceFocus";
+import { acquireBrowserSurface, browserSurfaceElementId } from "./browserSurfaceStore";
 
 export function BrowserSurfaceSlot(props: {
   readonly tabId: string;
@@ -33,7 +34,9 @@ export function BrowserSurfaceSlot(props: {
     observer.observe(element);
     window.addEventListener("resize", update);
     window.addEventListener("scroll", update, true);
+    const disconnectFocus = visible ? connectBrowserSurfaceFocus(element, tabId) : undefined;
     return () => {
+      disconnectFocus?.();
       observer.disconnect();
       window.removeEventListener("resize", update);
       window.removeEventListener("scroll", update, true);
@@ -41,5 +44,13 @@ export function BrowserSurfaceSlot(props: {
     };
   }, [tabId, visible]);
 
-  return <div ref={elementRef} className={className} data-browser-surface-slot={tabId} />;
+  return (
+    <div
+      ref={elementRef}
+      className={className}
+      data-browser-surface-slot={tabId}
+      data-browser-surface-visible={visible ? "" : undefined}
+      aria-owns={visible ? browserSurfaceElementId(tabId) : undefined}
+    />
+  );
 }

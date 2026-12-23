@@ -9,6 +9,15 @@ the selected provider and project. Selecting a skill adds `$name` to your messag
 On web and desktop, turn off **Show skills in slash menu** in **Settings → General** to
 show only commands when you type `/`. The `$` shortcut still works.
 
+## Navigate a browser preview
+
+In the desktop app, press **Tab** from the last toolbar control to enter the page.
+Press **Shift+Tab** from the first page control to return to the toolbar.
+
+If the page crashes, Not Codex tries to reopen it up to three times in 30 seconds.
+Select **Refresh** to try again or enter another address.
+A reload can clear unsaved form data.
+
 ## Record a browser preview
 
 In the desktop app, hold **Shift** and click the camera in a browser preview.

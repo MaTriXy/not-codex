@@ -20,8 +20,12 @@ import { previewBridge } from "./previewBridge";
  * Mirrors low-latency desktop state into the store and reflects navigation
  * events back to the server. Webview lifetime is owned by ElectronBrowserHost.
  */
-export function usePreviewBridge(input: { threadRef: ScopedThreadRef; tabId: string }): void {
-  const { threadRef, tabId } = input;
+export function usePreviewBridge(input: {
+  threadRef: ScopedThreadRef;
+  tabId: string;
+  observeGuest: (state: DesktopPreviewTabState) => void;
+}): void {
+  const { threadRef, tabId, observeGuest } = input;
   const clearBrowserPointer = useBrowserPointerStore((state) => state.clear);
   const reportStatus = useAtomCommand(previewEnvironment.reportStatus, "preview status report");
   const bridge = previewBridge;
@@ -39,6 +43,7 @@ export function usePreviewBridge(input: { threadRef: ScopedThreadRef; tabId: str
     const runtimeId = previewRuntimeTabId(threadRef, tabId);
     const unsubscribe = bridge.onStateChange((changedTabId, state) => {
       if (changedTabId !== runtimeId) return;
+      observeGuest(state);
       if (shouldClearBrowserPointer(lastDesktopNavStatus.current, state.navStatus)) {
         clearBrowserPointer(runtimeId);
       }
@@ -60,7 +65,7 @@ export function usePreviewBridge(input: { threadRef: ScopedThreadRef; tabId: str
       });
     });
     return unsubscribe;
-  }, [bridge, clearBrowserPointer, reportStatus, tabId, threadRef]);
+  }, [bridge, clearBrowserPointer, reportStatus, tabId, threadRef, observeGuest]);
 }
 
 function shouldClearBrowserPointer(
