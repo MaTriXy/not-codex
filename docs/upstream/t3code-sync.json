@@ -4888,6 +4888,11 @@
       "sha": "fc480ea66a7c189bb83556c327eca0a161fca7b4",
       "disposition": "port",
       "notes": "Preserve model option arrays across SQLite subqueries in migration 026 and repair affected Not Codex databases in 050. Keep the existing runtime pin."
+    },
+    {
+      "sha": "2df0ccd63f1e80619529578fdbe7e84dac593873",
+      "disposition": "port",
+      "notes": "Bind queued turns to the projected workspace, recheck before delivery, interrupt if the checkout changed and report failed worktree recreation. Older outbox entries use workspace edit history. The existing clients surface the interruption as a turn start error."
     }
   ]
 }

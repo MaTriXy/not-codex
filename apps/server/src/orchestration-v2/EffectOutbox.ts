@@ -1,15 +1,59 @@
 import { makeRunProjection } from "./RunProjection.ts";
 import type { OrchestrationEvent, ModelSelection, RuntimeMode, TurnId } from "@notcodex/contracts";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 
 export type TurnStart = Extract<OrchestrationEvent, { type: "thread.turn-start-requested" }>;
+
+export class TurnWorkspaceChanged extends Schema.TaggedErrorClass<TurnWorkspaceChanged>()(
+  "TurnWorkspaceChanged",
+  {},
+) {
+  override get message() {
+    return "The workspace changed while this message was waiting. Check the current checkout and retry the message.";
+  }
+}
 
 // Use the committed event as the effect payload. This keeps credentials, messages
 // and attachment bodies out of the queue and preserves the original provider choice.
 export const makeEffectOutbox = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const runs = yield* makeRunProjection;
+  // Resolve from the projections inside the same transaction as the event or
+  // claim. A queued worktree message must never fall back to the project root.
+  const currentWorkspace = (event: TurnStart) => sql`(
+    SELECT COALESCE(t.worktree_path,p.workspace_root)
+    FROM projection_threads t JOIN projection_projects p ON t.project_id=p.project_id
+    WHERE t.thread_id=${event.payload.threadId} AND t.deleted_at IS NULL AND p.deleted_at IS NULL
+  )`;
+  const validateWorkspace = Effect.fn("EffectOutbox.validateWorkspace")(function* (
+    event: TurnStart,
+    openedWorkspace?: string,
+  ) {
+    const [row] = yield* sql<{ requested: string | null; current: string | null; legacy: number }>`
+      SELECT json_extract(payload_json,'$.workspace') AS requested, ${currentWorkspace(event)} AS current,
+        json_type(payload_json,'$.workspace') IS NULL AS legacy
+      FROM orchestration_v2_effect_outbox WHERE effect_id=${event.eventId} AND status='pending'`;
+    if (!row) return false;
+    // Older queued effects contain only an event pointer. Refuse to recover
+    // after a workspace edit when their original destination is unknown.
+    if (
+      !row.current ||
+      (openedWorkspace !== undefined && openedWorkspace !== row.current) ||
+      (!row.legacy && row.requested !== row.current)
+    )
+      return yield* new TurnWorkspaceChanged({});
+    if (row.legacy) {
+      const changed = yield* sql`SELECT 1 FROM orchestration_events
+        WHERE sequence>${event.sequence} AND (
+          (stream_id=${event.payload.threadId} AND event_type='thread.meta-updated' AND json_type(payload_json,'$.worktreePath') IS NOT NULL) OR
+          (stream_id=(SELECT project_id FROM projection_threads WHERE thread_id=${event.payload.threadId}) AND event_type='project.meta-updated' AND json_type(payload_json,'$.workspaceRoot') IS NOT NULL)
+        ) LIMIT 1`;
+      if (changed.length) return yield* new TurnWorkspaceChanged({});
+    }
+    return true;
+  });
   const record = Effect.fn("EffectOutbox.record")(function* (event: OrchestrationEvent) {
     switch (event.type) {
       case "thread.turn-start-requested":
@@ -17,7 +61,7 @@ export const makeEffectOutbox = Effect.gen(function* () {
           INSERT INTO orchestration_v2_effect_outbox
             (effect_id,event_sequence,command_id,thread_id,effect_type,payload_json,status,available_at,created_at,updated_at)
           VALUES (${event.eventId},${event.sequence},${event.commandId ?? event.eventId},${event.payload.threadId},
-          'provider-turn.start',json_object('eventSequence',${event.sequence}),'pending',${event.occurredAt},${event.occurredAt},${event.occurredAt})
+          'provider-turn.start',json_object('eventSequence',${event.sequence},'workspace',${currentWorkspace(event)}),'pending',${event.occurredAt},${event.occurredAt},${event.occurredAt})
         `;
         return;
       case "thread.archived":
@@ -53,9 +97,15 @@ export const makeEffectOutbox = Effect.gen(function* () {
 
   // Only one consumer may cross the external send boundary. An interrupted
   // send has an unknown outcome, so never replay a running effect blindly.
-  const claim = (event: TurnStart, selection: ModelSelection, runtimeMode: RuntimeMode) =>
+  const claim = (
+    event: TurnStart,
+    selection: ModelSelection,
+    runtimeMode: RuntimeMode,
+    openedWorkspace: string | undefined,
+  ) =>
     sql.withTransaction(
       Effect.gen(function* () {
+        if (!(yield* validateWorkspace(event, openedWorkspace))) return false;
         const [row] = yield* sql<{ updated_at: string }>`
         UPDATE orchestration_v2_effect_outbox
         SET status='running',attempt_count=attempt_count+1,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
@@ -69,12 +119,17 @@ export const makeEffectOutbox = Effect.gen(function* () {
     );
   const finish = (
     event: TurnStart,
-    outcome: "failed" | "cancelled" | { turnId: TurnId },
+    outcome: "failed" | "cancelled" | "interrupted" | { turnId: TurnId },
     expected: "running" | "pending",
   ) =>
     sql.withTransaction(
       Effect.gen(function* () {
-        const status = typeof outcome === "string" ? outcome : "succeeded";
+        const status =
+          typeof outcome !== "string"
+            ? "succeeded"
+            : outcome === "interrupted"
+              ? "cancelled"
+              : outcome;
         const [row] = yield* sql<{ updated_at: string }>`
         UPDATE orchestration_v2_effect_outbox
         SET status=${status},updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'), completed_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
@@ -84,5 +139,5 @@ export const makeEffectOutbox = Effect.gen(function* () {
         else yield* runs.acknowledge(event, outcome.turnId, row.updated_at);
       }),
     );
-  return { record, pending, isPending, claim, finish, runs };
+  return { record, pending, isPending, claim, finish, runs, validateWorkspace };
 });
