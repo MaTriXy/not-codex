@@ -931,6 +931,17 @@ bootstrap for older servers. The public workspace model, including tracked
 worktrees, multiple repositories and cross-environment launches, still
 requires separate integration and migration tests.
 
+## New threads in the project root
+
+The project-root strategy in `de343914273eceb852a1d1d739cd1d38df7796ee`
+now uses the same atomic message and run intake as a new worktree. A separate
+`deferredRootLaunch` capability keeps clients compatible with servers that
+can only prepare new worktrees. Resolve the path from the project and retain
+its optional branch. Wait for earlier thread deletion to finish, then check
+the destination before opening a session. Root launches do not start project
+setup scripts. Keep the existing bootstrap for drafts pointing to an existing
+worktree until their path checks and recovery are integrated.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `4669eab8e0`. The

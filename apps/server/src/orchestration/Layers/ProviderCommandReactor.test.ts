@@ -3168,6 +3168,64 @@ describe("ProviderCommandReactor", () => {
       },
     }) as const;
 
+  const rootLaunch = (branch?: string) => {
+    const cmd = deferredLaunch();
+    return {
+      ...cmd,
+      dispatchMode: {
+        ...cmd.dispatchMode,
+        workspaceStrategy: { type: "root", ...(branch ? { branch } : {}) },
+        runSetupScript: false,
+      },
+    } as const;
+  };
+
+  it.each(["main", undefined])(
+    "persists a project root launch with branch %s before provider startup and recovers once",
+    async (branch) => {
+      const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-root-"));
+      const options = { baseDir, fileBacked: true };
+      const cmd = rootLaunch(branch);
+      const h = await createHarness({ ...options, serverActivation: Effect.never });
+      const accepted = await h.runEffect(h.engine.dispatch(cmd));
+      const thread = (await h.readModel()).threads.find((t) => t.id === cmd.threadId);
+      expect(thread).toMatchObject({
+        branch: branch ?? null,
+        worktreePath: null,
+        messages: [{ id: cmd.messageId, text: cmd.text }],
+      });
+      const [run] = (await h.history(0, cmd.threadId)).runs;
+      expect(run).toMatchObject({ workspacePreparation: cmd.dispatchMode.workspaceStrategy });
+      expect(h.sendTurn).not.toHaveBeenCalled();
+      await closeHarness();
+      const next = await createHarness(options);
+      expect(await next.runEffect(next.engine.dispatch(cmd))).toMatchObject({
+        sequence: accepted.sequence,
+        replayed: true,
+      });
+      await expect(next.runEffect(next.engine.dispatch(rootLaunch("another")))).rejects.toThrow();
+      await expect(next.runEffect(next.engine.dispatch(deferredLaunch()))).rejects.toThrow();
+      await waitFor(() => next.sendTurn.mock.calls.length === 1, 2500);
+      expect(next.deletionFence).toHaveBeenCalledWith(accepted.sequence);
+      expect(next.createWorktree).not.toHaveBeenCalled();
+      expect(next.setupScript).not.toHaveBeenCalled();
+      expect(next.startSession.mock.calls[0]?.[1]).toMatchObject({ cwd: "/tmp/provider-project" });
+      expect((await next.history(0, cmd.threadId)).attempts).toMatchObject([{ runId: run?.id }]);
+    },
+  );
+
+  it("rejects a project root launch with a setup script and leaves no draft behind", async () => {
+    const h = await createHarness();
+    const cmd = rootLaunch();
+    await expect(
+      h.runEffect(
+        h.engine.dispatch({ ...cmd, dispatchMode: { ...cmd.dispatchMode, runSetupScript: true } }),
+      ),
+    ).rejects.toThrow();
+    expect((await h.readModel()).threads.some((t) => t.id === cmd.threadId)).toBe(false);
+    expect(h.startSession).not.toHaveBeenCalled();
+  });
+
   it("commits a deferred launch before Git and recovers the same run across a restart", async () => {
     const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-launch-"));
     const options = { baseDir, fileBacked: true };

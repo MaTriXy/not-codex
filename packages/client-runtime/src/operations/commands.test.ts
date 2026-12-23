@@ -132,6 +132,67 @@ describe("environment commands", () => {
       }).pipe(Effect.provide(TEST_CRYPTO_LAYER)),
   );
 
+  it.effect("sends a project root launch only for new root drafts on capable servers", () =>
+    Effect.gen(function* () {
+      const dispatched: ClientOrchestrationCommand[] = [];
+      const supervisor = yield* makeSupervisor(dispatched);
+      for (const source of ["mobile", "web"] as const) {
+        for (const [deferredRootLaunch, worktreePath] of [
+          [true, null],
+          [false, null],
+          [true, "/tmp/existing"],
+        ] as const) {
+          yield* startThreadTurn({
+            threadId: ThreadId.make("root-draft"),
+            commandId: CommandId.make("root-turn"),
+            runtimeMode: "approval-required",
+            interactionMode: "default",
+            message: {
+              messageId: MessageId.make("root-message"),
+              role: "user",
+              text: "Hello",
+              attachments: [],
+            },
+            messageDispatchSource: source,
+            deferredRootLaunch,
+            bootstrap: {
+              createThread: {
+                projectId: ProjectId.make("p"),
+                title: "Root",
+                branch: "main",
+                worktreePath,
+                modelSelection: {
+                  instanceId: ProviderInstanceId.make("codex"),
+                  model: "gpt-5-codex",
+                },
+                runtimeMode: "approval-required",
+                interactionMode: "default",
+                createdAt: "2026-01-01T00:00:00.000Z",
+              },
+            },
+          }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
+          const sent = dispatched.at(-1);
+          if (deferredRootLaunch && !worktreePath)
+            expect(sent).toMatchObject({
+              type: "message.dispatch",
+              creationSource: source,
+              dispatchMode: {
+                type: "defer_start",
+                workspaceStrategy: { type: "root", branch: "main" },
+                runSetupScript: false,
+              },
+            });
+          else
+            expect(sent).toMatchObject({
+              type: "thread.turn.start",
+              bootstrap: { createThread: { worktreePath } },
+            });
+          expect(sent).not.toHaveProperty("deferredRootLaunch");
+        }
+      }
+    }).pipe(Effect.provide(TEST_CRYPTO_LAYER)),
+  );
+
   it.effect("defers new worktrees only when advertised and preserves mobile images", () =>
     Effect.gen(function* () {
       const dispatched: ClientOrchestrationCommand[] = [];

@@ -56,12 +56,13 @@ export function useCreateProjectThread() {
         return AsyncResult.failure(Cause.fail(validationError));
       }
 
+      const capabilities = serverConfigs.get(input.project.environmentId)?.environment.capabilities;
       const result = await startTurn({
         environmentId: input.project.environmentId,
         input: buildProjectThreadStartTurnInput({
           projectId: input.project.id,
-          deferredWorktreeLaunch: serverConfigs.get(input.project.environmentId)?.environment
-            .capabilities.deferredWorktreeLaunch,
+          deferredWorktreeLaunch: capabilities?.deferredWorktreeLaunch,
+          deferredRootLaunch: capabilities?.deferredRootLaunch,
           projectCwd: input.project.workspaceRoot,
           threadId: metadata.threadId,
           commandId: metadata.commandId,
