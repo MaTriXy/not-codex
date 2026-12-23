@@ -157,6 +157,26 @@ const makeOrchestrationEngine = Effect.gen(function* () {
             });
           }
         }
+        if (command.type === "queued-run.reorder") {
+          const original = yield* originalEvent();
+          const move =
+            Option.isSome(original) &&
+            original.value.type === "thread.meta-updated" &&
+            original.value.commandId === command.commandId
+              ? original.value.payload.queueMove
+              : undefined;
+          if (move?.runId !== command.runId || move.beforeRunId !== command.beforeRunId) {
+            return yield* new OrchestrationCommandIdConflictError({
+              commandId: command.commandId,
+              receiptAggregateKind: "queue move",
+              receiptAggregateId: move
+                ? `${move.runId} before ${move.beforeRunId ?? "end"}`
+                : "unknown",
+              commandAggregateKind: "queue move",
+              commandAggregateId: `${command.runId} before ${command.beforeRunId ?? "end"}`,
+            });
+          }
+        }
         if (command.type === "run.interrupt" || command.type === "queued-run.cancel") {
           const original = yield* originalEvent();
           const previousRunId =

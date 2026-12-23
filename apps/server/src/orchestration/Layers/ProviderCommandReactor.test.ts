@@ -837,6 +837,87 @@ describe("ProviderCommandReactor", () => {
     expect(harness.sendTurn).not.toHaveBeenCalled();
   });
 
+  it("reorders only waiting runs and preserves receipt, history and delivery order on restart", async () => {
+    const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-reorder-"));
+    const first = await createHarness({
+      baseDir,
+      fileBacked: true,
+      serverActivation: Effect.never,
+    });
+    for (const id of ["a", "b", "c"])
+      await first.runEffect(first.engine.dispatch(queueAfterActive(id)));
+    const [a, b, c] = (await first.history()).runs;
+    if (!a || !b || !c) throw new Error("Missing waiting runs");
+    const move = {
+      type: "queued-run.reorder",
+      commandId: CommandId.make("move-c"),
+      runId: c.id,
+      beforeRunId: a.id,
+      threadId: c.threadId,
+    } as const;
+    const receipt = await first.runEffect(first.engine.dispatch(move));
+    expect((await first.detail())?.waitingRuns?.map((r) => r.runId)).toEqual([c.id, a.id, b.id]);
+    await first.runEffect(
+      first.engine.dispatch({
+        ...move,
+        commandId: CommandId.make("move-a"),
+        runId: a.id,
+        beforeRunId: null,
+      }),
+    );
+    expect(await first.runEffect(first.engine.dispatch(move))).toMatchObject({
+      sequence: receipt.sequence,
+      replayed: true,
+    });
+    await expect(
+      first.runEffect(first.engine.dispatch({ ...move, beforeRunId: b.id })),
+    ).rejects.toThrow(/already used/);
+    await expect(
+      first.runEffect(
+        first.engine.dispatch({ ...move, commandId: CommandId.make("same"), beforeRunId: c.id }),
+      ),
+    ).rejects.toThrow(/distinct waiting/);
+    await first.runEffect(first.engine.dispatch(queueAfterActive("d")));
+    expect((await first.readModel()).threads[0]?.waitingRuns?.map((r) => r.messageId)).toEqual([
+      "queued-c",
+      "queued-b",
+      "queued-a",
+      "queued-d",
+    ]);
+    await closeHarness();
+    const second = await createHarness({ baseDir, fileBacked: true });
+    await waitFor(async () => (await second.history()).runs[2]?.status === "running");
+    expect(second.sendTurn.mock.calls).toMatchObject([[{ input: "later c" }]]);
+    expect((await second.detail())?.waitingRuns?.map((r) => r.messageId)).toEqual([
+      "queued-b",
+      "queued-a",
+      "queued-d",
+    ]);
+    expect((await second.history()).runs.map((r) => r.userMessageId)).toEqual([
+      "queued-a",
+      "queued-b",
+      "queued-c",
+      "queued-d",
+    ]);
+    await expect(
+      second.runEffect(second.engine.dispatch({ ...move, commandId: CommandId.make("too-late") })),
+    ).rejects.toThrow(/distinct waiting/);
+    await expect(
+      second.runEffect(
+        second.engine.dispatch({
+          ...move,
+          runId: a.id,
+          beforeRunId: c.id,
+          commandId: CommandId.make("stale-target"),
+        }),
+      ),
+    ).rejects.toThrow(/distinct waiting/);
+    expect(await second.runEffect(second.engine.dispatch(move))).toMatchObject({
+      sequence: receipt.sequence,
+      replayed: true,
+    });
+  });
+
   it("starts an idle queue once on restart and leaves a cancelled neighbor unsent", async () => {
     const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-waiting-"));
     const first = await createHarness({

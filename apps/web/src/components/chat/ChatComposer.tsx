@@ -507,6 +507,7 @@ export interface ChatComposerProps {
   // Callbacks
   onSend: (e?: { preventDefault: () => void }, queueAfterActive?: boolean) => void;
   canQueueMessage?: boolean;
+  onMoveWaiting?: ((runId: RunId, beforeRunId: RunId | null) => void) | undefined;
   onCancelWaiting?: ((runId: RunId) => void) | undefined;
   onInterrupt: () => void;
   onImplementPlanInNewThread: () => void;
@@ -602,6 +603,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     onSend,
     canQueueMessage,
     onCancelWaiting,
+    onMoveWaiting,
     onInterrupt,
     onImplementPlanInNewThread,
     onRespondToApproval,
@@ -2388,6 +2390,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           runs={activeThread.waitingRuns}
           messages={activeThread.messages}
           onCancel={onCancelWaiting}
+          onMove={onMoveWaiting}
           disabled={environmentUnavailable !== null || isConnecting}
         />
       ) : null}

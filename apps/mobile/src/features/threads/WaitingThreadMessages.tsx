@@ -12,6 +12,7 @@ export function WaitingThreadMessages(props: {
   environmentId: EnvironmentId;
   threadId: ThreadId;
   canCancel: boolean;
+  canMove: boolean;
   connected: boolean;
 }) {
   const detail = useThreadDetail({ environmentId: props.environmentId, threadId: props.threadId });
@@ -22,6 +23,7 @@ export function WaitingThreadMessages(props: {
     () => (runs?.length && messages ? waitingRunLabels(runs, messages) : null),
     [runs, messages],
   );
+  const move = useAtomCommand(threadEnvironment.reorderQueuedRun, "reorder queued message");
   const cancel = useAtomCommand(threadEnvironment.cancelQueuedRun, "cancel queued message");
   if (!runs?.length || !labels) return null;
   return (
@@ -32,6 +34,22 @@ export function WaitingThreadMessages(props: {
           <Text className="flex-1 text-sm text-foreground" numberOfLines={1}>
             {labels.get(messageId) ?? "Message"}
           </Text>
+          {props.canMove && index > 0 ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Move queued message ${index + 1} up`}
+              className="min-h-11 justify-center px-2 disabled:opacity-50"
+              disabled={!props.connected || detail.status !== "live"}
+              onPress={() =>
+                void move({
+                  environmentId: props.environmentId,
+                  input: { threadId: props.threadId, runId, beforeRunId: runs[index - 1]!.runId },
+                })
+              }
+            >
+              <Text className="text-xs text-foreground-muted">Move up</Text>
+            </Pressable>
+          ) : null}
           {props.canCancel ? (
             <Pressable
               accessibilityRole="button"

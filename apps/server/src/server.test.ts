@@ -6335,9 +6335,20 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
           createdAt: messageEvent.occurredAt,
         },
       } satisfies OrchestrationEvent;
-      const cancelled = {
+      const move = {
         ...messageEvent,
         sequence: 4,
+        eventId: EventId.make("move"),
+        type: "thread.meta-updated",
+        payload: {
+          threadId: defaultThreadId,
+          queueMove: { runId: RunId.make(queued.eventId), beforeRunId: null },
+          updatedAt: messageEvent.occurredAt,
+        },
+      } satisfies OrchestrationEvent;
+      const cancelled = {
+        ...messageEvent,
+        sequence: 5,
         eventId: EventId.make("cancelled"),
         type: "thread.turn-interrupt-requested",
         payload: {
@@ -6359,6 +6370,7 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
                 yield* Effect.sleep("25 millis");
                 yield* PubSub.publish(liveEvents, messageEvent);
                 yield* PubSub.publish(liveEvents, queued);
+                yield* PubSub.publish(liveEvents, move);
                 yield* PubSub.publish(liveEvents, cancelled);
                 return Option.some({ snapshotSequence: 1, thread });
               }),
@@ -6371,14 +6383,20 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
         withWsRpcClient(wsUrl, (client) =>
           client[ORCHESTRATION_WS_METHODS.subscribeThread]({
             threadId: defaultThreadId,
-          }).pipe(Stream.take(4), Stream.runCollect),
+          }).pipe(Stream.take(5), Stream.runCollect),
         ),
       ).pipe(Effect.timeout("2 seconds"));
 
       assert.equal(items[0]?.kind, "snapshot");
       assert.deepEqual(
         items.slice(1).map((item) => (item.kind === "event" ? item.event.sequence : null)),
-        [2, 3, 4],
+        [2, 3, 4, 5],
+      );
+      assert.deepEqual(
+        items[3]?.kind === "event" && items[3].event.type === "thread.meta-updated"
+          ? items[3].event.payload.queueMove
+          : undefined,
+        move.payload.queueMove,
       );
     }).pipe(Effect.provide(NodeHttpServer.layerTest), TestClock.withLive),
   );

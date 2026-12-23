@@ -28,7 +28,7 @@ export class TurnWorkspaceChanged extends Schema.TaggedErrorClass<TurnWorkspaceC
 export const makeEffectOutbox = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const runs = yield* makeRunProjection;
-  const nextWaiting = yield* makeQueuedRunOrder;
+  const { nextWaiting, reorderWaiting } = yield* makeQueuedRunOrder;
   // Resolve from the projections inside the same transaction as the event or
   // claim. A queued worktree message must never fall back to the project root.
   const currentWorkspace = (event: TurnStart) => sql`(
@@ -182,6 +182,7 @@ export const makeEffectOutbox = Effect.gen(function* () {
   return {
     record,
     nextWaiting,
+    reorderWaiting,
     cancelQueued,
     pending,
     isPending,

@@ -308,6 +308,7 @@ export function isThreadDetailEvent(event: OrchestrationEvent): event is Extract
   {
     type:
       | "thread.message-sent"
+      | "thread.meta-updated"
       | "thread.turn-start-requested"
       | "thread.turn-interrupt-requested"
       | "thread.session-stop-requested"
@@ -321,6 +322,7 @@ export function isThreadDetailEvent(event: OrchestrationEvent): event is Extract
 > {
   return (
     event.type === "thread.message-sent" ||
+    (event.type === "thread.meta-updated" && event.payload.queueMove !== undefined) ||
     (event.type === "thread.turn-start-requested" &&
       (event.payload.queueAfterActive === true || event.payload.releasedRunId !== undefined)) ||
     (event.type === "thread.turn-interrupt-requested" && event.payload.turnId === undefined) ||

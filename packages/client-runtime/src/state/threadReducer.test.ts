@@ -82,6 +82,19 @@ describe("applyThreadDetailEvent", () => {
       { runId: "event-1", messageId: "a" },
       { runId: "second", messageId: "b" },
     ]);
+    const reordered = applyThreadDetailEvent(b.thread, {
+      ...event,
+      sequence: 3,
+      type: "thread.meta-updated",
+      payload: {
+        threadId: baseThread.id,
+        updatedAt: baseThread.createdAt,
+        queueMove: { runId: RunId.make("second"), beforeRunId: RunId.make("event-1") },
+      },
+    });
+    expect(reordered).toMatchObject({
+      thread: { waitingRuns: [{ runId: "second" }, { runId: "event-1" }] },
+    });
     const interrupt = {
       ...event,
       type: "thread.turn-interrupt-requested",

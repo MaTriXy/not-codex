@@ -43,6 +43,12 @@ export const makeEventSink = Effect.gen(function* () {
 
           for (const nextEvent of eventBases) {
             let event = nextEvent;
+            if (command.type === "queued-run.reorder" && !(yield* outbox.reorderWaiting(command))) {
+              return yield* new OrchestrationCommandInvariantError({
+                commandType: command.type,
+                detail: "Both positions must refer to distinct waiting runs on this thread.",
+              });
+            }
             if (command.type === "thread.queued-turn.release") {
               const waiting = yield* outbox.nextWaiting(command.threadId);
               if (waiting?.runId !== command.runId)
