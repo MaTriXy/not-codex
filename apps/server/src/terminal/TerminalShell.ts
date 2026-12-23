@@ -30,7 +30,8 @@ function normalizeShellCommand(
   if (trimmed.length === 0) return null;
 
   if (platform === "win32") {
-    return trimmed;
+    // node-pty looks up the exact file name. Preserve explicit paths and extensions.
+    return /[:.\\/]/.test(trimmed) ? trimmed : trimmed + ".exe";
   }
 
   const firstToken = trimmed.split(/\s+/g)[0]?.trim();

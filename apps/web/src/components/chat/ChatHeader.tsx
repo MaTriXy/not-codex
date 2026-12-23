@@ -210,7 +210,7 @@ export const ChatHeader = memo(function ChatHeader({
             thread lives in is priority zero, and the thread title alone
             doesn't answer it. */}
         {activeProjectName ? (
-          <span className="inline-flex shrink-0 items-center gap-2">
+          <span className="inline-flex min-w-0 max-w-[55%] shrink-0 items-center gap-2">
             <span className="inline-flex min-w-0 items-center gap-1.5">
               <ProjectFavicon
                 environmentId={activeThreadEnvironmentId}
@@ -250,7 +250,7 @@ export const ChatHeader = memo(function ChatHeader({
                   aria-label={`Thread actions for ${activeThreadTitle}`}
                   aria-haspopup="menu"
                   onClick={openMenuFromTitle}
-                  className="group/thread-title inline-flex min-w-0 cursor-pointer items-center gap-1 rounded-sm text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+                  className="group/thread-title inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 rounded-sm text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
                 />
               }
             >

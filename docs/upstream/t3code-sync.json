@@ -12,7 +12,7 @@
     "sha": "e0806d726e7d0143f59094036b5ced62ea2ec069"
   },
   "lastAudited": {
-    "sha": "ef84bc9873a6c4565fbeb64dce3f552570e95a2d"
+    "sha": "929f7e6479d00754dee4e4554b24b25478b8064d"
   },
   "lastIntegrated": {
     "sha": "1a6599437b6ad77330923819613cc28be3b33945"
@@ -6043,6 +6043,51 @@
       "sha": "80455376f01f19c10a06dc08b0629486c017bf79",
       "disposition": "port",
       "notes": "Apply repeated ID tables per HTTP history page, initial thread snapshot and WebSocket fallback. Share the shell dictionary codec. Only visit direct fields on known Not Codex records, leaving attachment metadata, arbitrary activity payloads and provider options intact."
+    },
+    {
+      "sha": "31c1c5996f88e3acf1566adc11c9b51ac7561554",
+      "disposition": "defer",
+      "notes": "Port single-range HTTP delivery for video assets with full-file and invalid-range fallback. Defer native playback, local sharing, thumbnails and mobile navigation until the Not Codex native module and attachment flows can support them together."
+    },
+    {
+      "sha": "f47e74004af232f0e3df8dc10093601d1c2c3ea3",
+      "disposition": "port",
+      "notes": "Keep the Not Codex project-first header and mobile context selector. Bound project and locked worktree labels and let the branch selector shrink on narrow layouts."
+    },
+    {
+      "sha": "6d15c5bbc3f3c331a7466bb94c17413a35f7b659",
+      "disposition": "port",
+      "notes": "Use path containment when pruning the usage scan cache to retain entries under similarly named sibling directories."
+    },
+    {
+      "sha": "f8e4accf27415eb9f7f4106087d2a1b0186d66b9",
+      "disposition": "defer",
+      "notes": "Native image and PDF presentation depends on the local attachment cache and presentation flows from 31c1c5996f. Retain the existing image and workspace viewers until those are integrated."
+    },
+    {
+      "sha": "41adccc83e819c286dcdf32cd8b5f55af8bb0b49",
+      "disposition": "port",
+      "notes": "Raise the HTTP parameter limit to 512 for long escaped MCP handoff IDs and test the authenticated thread snapshot route."
+    },
+    {
+      "sha": "929f7e6479d00754dee4e4554b24b25478b8064d",
+      "disposition": "port",
+      "notes": "Append known CLI directories after shell and inherited Windows PATH entries."
+    },
+    {
+      "sha": "057c693a9c636ca81c97a59ecbd5fd695e645873",
+      "disposition": "port",
+      "notes": "Normalize bare Windows shell names in the Not Codex shell resolver before node-pty launch. Preserve extensions and explicit paths."
+    },
+    {
+      "sha": "aaccfe0e4ba2532c80b9c3f56962fe350e716e2b",
+      "disposition": "port",
+      "notes": "Control the model picker combobox query so opening it and pressing Enter preserves the active selection."
+    },
+    {
+      "sha": "e44e64781956cc5d470eda5e98d028151d5b8535",
+      "disposition": "defer",
+      "notes": "The Not Codex file viewer lacks the upstream office spreadsheet surface. Review signed local number formats with formula escaping when porting that viewer."
     }
   ]
 }

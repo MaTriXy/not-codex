@@ -24,6 +24,21 @@ describe("resolveShellCandidates", () => {
     ]);
   });
 
+  it("resolves bare Windows commands while keeping explicit paths and extensions", () => {
+    const first = (command: string) => resolveShellCandidates(() => command, "win32", {})[0];
+    expect(first(" pwsh ")).toEqual({ shell: "pwsh.exe", args: ["-NoLogo"] });
+    expect(first("nu")).toEqual({ shell: "nu.exe" });
+    for (const name of [
+      "nu.exe",
+      "custom.cmd",
+      "D:\\Program Files\\Shell",
+      "bin/custom",
+      "C:custom",
+    ]) {
+      expect(first(name)).toEqual({ shell: name });
+    }
+  });
+
   it("includes absolute Windows fallbacks from the configured system root", () => {
     expect(
       resolveShellCandidates(() => "pwsh.exe", "win32", {
