@@ -28,7 +28,7 @@ const asCheckpointRef = (value: string): CheckpointRef => CheckpointRef.make(val
 
 const projectionSnapshotLayer = it.layer(
   OrchestrationProjectionSnapshotQueryLive.pipe(
-    Layer.provide(ThreadBackgroundLiveness.layer),
+    Layer.provideMerge(ThreadBackgroundLiveness.layer),
     Layer.provideMerge(RepositoryIdentityResolver.layer),
     Layer.provideMerge(SqlitePersistenceMemory),
     Layer.provideMerge(NodeServices.layer),
@@ -473,6 +473,7 @@ projectionSnapshotLayer("ProjectionSnapshotQuery", (it) => {
           hasPendingUserInput: false,
           hasActionableProposedPlan: false,
           backgroundLiveness: null,
+          backgroundTasks: null,
         },
       ]);
 
@@ -1867,6 +1868,31 @@ projectionSnapshotLayer("ProjectionSnapshotQuery paginated thread detail", (it) 
       yield* sql`INSERT INTO projection_thread_activities(activity_id,thread_id,turn_id,tone,kind,summary,payload_json,sequence,created_at)
         VALUES ('tasks-old','thread-page','turn-1','info','turn.plan.updated','Tasks','{"claudeTaskInstanceId":"work","plan":[{"step":"old","status":"pending"}]}',NULL,'2026-08-01T00:00:01.000Z'),
         ('tasks-latest','thread-page','turn-2','info','turn.plan.updated','Tasks','{"claudeTaskInstanceId":"work","plan":[{"step":"new","status":"pending"}]}',NULL,'2026-08-01T00:00:02.000Z')`;
+      const live = yield* ThreadBackgroundLiveness.ThreadBackgroundLivenessService;
+      const startedAt = "2026-08-01T00:00:00.000Z";
+      yield* sql`UPDATE projection_thread_activities SET kind='task.started',payload_json='{"taskId":"build","backgroundCommand":"vp run build"}' WHERE activity_id='activity-0001'`;
+      live.recordTaskLiveness({
+        threadId,
+        taskId: "build",
+        taskType: "local_bash",
+        kind: "started",
+        status: undefined,
+        createdAt: startedAt,
+        activityId: asEventId("activity-0001"),
+      });
+      const tracked = yield* snapshotQuery.getThreadShellById(threadId);
+      assert.equal(tracked._tag, "Some");
+      if (tracked._tag === "Some") {
+        assert.equal(tracked.value.backgroundLiveness, "monitoring");
+        assert.deepEqual(tracked.value.backgroundTasks, [
+          {
+            taskId: "build",
+            taskType: "local_bash",
+            activityId: asEventId("activity-0001"),
+            startedAt,
+          },
+        ]);
+      }
       const withPinnedRequests = yield* snapshotQuery.getThreadDetailSnapshot(threadId, {
         turnLimit: 2,
       });
@@ -1875,17 +1901,21 @@ projectionSnapshotLayer("ProjectionSnapshotQuery paginated thread detail", (it) 
         const ids = new Set(
           withPinnedRequests.value.thread.activities.map((activity) => activity.id),
         );
-        assert.equal(withPinnedRequests.value.thread.activities.length, 503);
+        assert.equal(withPinnedRequests.value.thread.activities.length, 504);
+        assert.isTrue(ids.has(asEventId("activity-0001")));
         assert.equal(ids.has(asEventId("tasks-old")), false);
         assert.equal(ids.has(asEventId("tasks-latest")), true);
         assert.equal(ids.has(asEventId("approval-old")), true);
         assert.equal(ids.has(asEventId("user-input-old")), true);
         assert.equal(ids.has(asEventId("user-input-closed")), false);
       }
+      live.clearThreadLiveness(threadId);
       yield* sql`INSERT INTO projection_thread_activities(activity_id,thread_id,turn_id,tone,kind,summary,payload_json,sequence,created_at)
         VALUES ('tasks-clear','thread-page','turn-2','info','turn.plan.updated','Tasks','{"claudeTaskInstanceId":"work","plan":[]}',NULL,'2026-08-01T00:00:03.000Z')`;
       const cleared = yield* snapshotQuery.getThreadDetailSnapshot(threadId, { turnLimit: 2 });
       assert.equal(cleared._tag, "Some");
+      if (cleared._tag === "Some")
+        assert.isFalse(cleared.value.thread.activities.some((row) => row.id === "activity-0001"));
       if (cleared._tag === "Some")
         assert.isFalse(
           cleared.value.thread.activities.some((row) => row.kind === "turn.plan.updated"),

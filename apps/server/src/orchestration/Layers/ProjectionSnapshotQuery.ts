@@ -1187,6 +1187,8 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           LIMIT 1
         ),
         pinned_activity_ids AS (
+          SELECT value AS activity_id FROM json_each(${JSON.stringify(threadBackgroundLiveness.getBackgroundTasks(threadId)?.map((task) => task.activityId) ?? [])})
+          UNION ALL
           SELECT activity_id FROM latest_plan
           WHERE json_type(payload_json,'$.claudeTaskInstanceId')='text'
             AND EXISTS (SELECT 1 FROM json_each(payload_json,'$.plan') AS step
@@ -1214,6 +1216,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
         FROM pinned_activity_ids AS pinned
         INNER JOIN projection_thread_activities AS activity
           ON activity.activity_id = pinned.activity_id
+          AND activity.thread_id = ${threadId}
         ORDER BY activity.created_at ASC, activity.activity_id ASC
       `,
   });
@@ -2034,6 +2037,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
                       backgroundLiveness: threadBackgroundLiveness.getThreadBackgroundLiveness(
                         row.threadId,
                       ),
+                      backgroundTasks: threadBackgroundLiveness.getBackgroundTasks(row.threadId),
                       planProgress: threadPlanProgress.getThreadPlanProgress(row.threadId),
                     } satisfies OrchestrationThreadShell)
                   : Result.failVoid,
@@ -2184,6 +2188,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
                   backgroundLiveness: threadBackgroundLiveness.getThreadBackgroundLiveness(
                     row.threadId,
                   ),
+                  backgroundTasks: threadBackgroundLiveness.getBackgroundTasks(row.threadId),
                   planProgress: threadPlanProgress.getThreadPlanProgress(row.threadId),
                 }),
               ),
@@ -2445,6 +2450,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
         backgroundLiveness: threadBackgroundLiveness.getThreadBackgroundLiveness(
           threadRow.value.threadId,
         ),
+        backgroundTasks: threadBackgroundLiveness.getBackgroundTasks(threadRow.value.threadId),
         planProgress: threadPlanProgress.getThreadPlanProgress(threadRow.value.threadId),
       } satisfies OrchestrationThreadShell);
     });

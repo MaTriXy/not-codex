@@ -2503,6 +2503,213 @@ describe("ClaudeAdapterLive", () => {
     );
   });
 
+  it.effect(
+    "reconciles Claude background commands after init without reviving finished work",
+    () => {
+      const harness = makeHarness();
+      return Effect.gen(function* () {
+        const adapter = yield* ClaudeAdapter;
+        const seen = yield* adapter.streamEvents.pipe(
+          Stream.takeUntil((e) => e.type === "turn.completed"),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        const { threadId } = yield* adapter.startSession({
+          threadId: THREAD_ID,
+          provider: ProviderDriverKind.make("claudeAgent"),
+          runtimeMode: "full-access",
+        });
+        yield* adapter.sendTurn({ threadId, input: "Build", attachments: [] });
+        const oldId = "550e8400-e29b-41d4-a716-446655440000";
+        const session = "550e8400-e29b-41d4-a716-446655440001";
+        let n = 0;
+        const emit = (event: Record<string, unknown>) =>
+          harness.query.emit({
+            type: "system",
+            uuid: "frame-" + n++,
+            session_id: session,
+            ...event,
+          } as unknown as SDKMessage);
+        emit({ subtype: "init", model: "claude-sonnet-4-6", session_id: oldId });
+        emit({
+          type: "assistant",
+          parent_tool_use_id: null,
+          session_id: oldId,
+          message: {
+            role: "assistant",
+            content: [
+              {
+                type: "tool_use",
+                id: "tool-build",
+                name: "Bash",
+                input: { command: "vp run build" },
+              },
+            ],
+          },
+        });
+        const shell = { task_id: "shell", task_type: "local_bash", description: "Build" };
+        emit({
+          ...shell,
+          subtype: "task_started",
+          tool_use_id: "tool-build",
+          is_backgrounded: false,
+          session_id: oldId,
+        });
+        emit({ subtype: "init", model: "claude-sonnet-4-6" });
+        const mcp = { task_id: "fetch", task_type: "mcp_task", description: "Fetch" };
+        const agent = { task_id: "agent", task_type: "local_agent", description: "Review" };
+        emit({ ...agent, subtype: "task_started" });
+        const level = (tasks: unknown) =>
+          emit({ subtype: "background_tasks_changed", tasks, session_id: oldId });
+        level([shell, shell, mcp, agent]);
+        level([shell, mcp, agent]);
+        level("bad");
+        level([null, {}]);
+        level([shell, null]);
+        emit({
+          type: "assistant",
+          parent_tool_use_id: null,
+          session_id: oldId,
+          message: { role: "assistant", content: [] },
+        });
+        level([mcp]);
+        emit({
+          subtype: "task_notification",
+          task_id: "shell",
+          status: "completed",
+          summary: "built",
+          session_id: oldId,
+        });
+        emit({
+          subtype: "task_notification",
+          task_id: "shell",
+          status: "completed",
+          summary: "built",
+          session_id: oldId,
+        });
+        level([shell, mcp]);
+        level([]);
+        emit({
+          subtype: "task_notification",
+          task_id: "fetch",
+          status: "failed",
+          summary: "no network",
+        });
+        emit({
+          subtype: "task_notification",
+          task_id: "agent",
+          status: "completed",
+          summary: "reviewed",
+        });
+        emit({ ...agent, subtype: "task_started", tool_use_id: "resume" });
+        emit({
+          subtype: "task_notification",
+          task_id: "agent",
+          status: "completed",
+          summary: "reviewed again",
+        });
+        emit({
+          type: "result",
+          subtype: "success",
+          is_error: false,
+          errors: [],
+          session_id: oldId,
+        });
+        const events = Array.from(yield* Fiber.join(seen));
+        const tasks = events.flatMap((e) =>
+          e.type === "task.started" || e.type === "task.updated" || e.type === "task.completed"
+            ? [e]
+            : [],
+        );
+        assert.deepEqual(
+          tasks.map((e) => [
+            e.payload.taskId,
+            e.type === "task.started" ? "started" : e.payload.status,
+          ]),
+          [
+            ["agent", "started"],
+            ["shell", "started"],
+            ["fetch", "started"],
+            ["shell", "idle"],
+            ["shell", "completed"],
+            ["fetch", "idle"],
+            ["fetch", "failed"],
+            ["agent", "completed"],
+            ["agent", "started"],
+            ["agent", "completed"],
+          ],
+        );
+        const build = tasks.find((e) => e.payload.taskId === "shell");
+        assert.equal(build?.payload.backgroundCommand, "vp run build");
+        assert.equal(build?.payload.toolUseId, "tool-build");
+        assert.deepEqual(
+          events.filter((e) => e.type === "thread.started").map((e) => e.payload.providerThreadId),
+          [oldId, session],
+        );
+        const [active] = yield* adapter.listSessions();
+        assert.equal((active?.resumeCursor as { resume?: string } | undefined)?.resume, session);
+        assert.notProperty(active?.resumeCursor, "resumeSessionAt");
+      }).pipe(Effect.provide(harness.layer));
+    },
+  );
+
+  it.effect("keeps Claude background work after a failed turn and stops it on session exit", () => {
+    const harness = makeHarness();
+    return Effect.gen(function* () {
+      const adapter = yield* ClaudeAdapter;
+      const all = yield* adapter.streamEvents.pipe(
+        Stream.takeUntil((e) => e.type === "session.exited"),
+        Stream.runCollect,
+        Effect.forkChild,
+      );
+      const { threadId } = yield* adapter.startSession({
+        threadId: THREAD_ID,
+        provider: ProviderDriverKind.make("claudeAgent"),
+        runtimeMode: "full-access",
+      });
+      yield* adapter.sendTurn({ threadId, input: "Build", attachments: [] });
+      const emit = (event: Record<string, unknown>) =>
+        harness.query.emit({
+          type: "system",
+          session_id: "session",
+          ...event,
+        } as unknown as SDKMessage);
+      emit({
+        subtype: "background_tasks_changed",
+        uuid: "bg",
+        tasks: [
+          { task_id: "watch", task_type: "local_bash", description: "Watch" },
+          {
+            task_id: "nested",
+            task_type: "mcp_task",
+            parent_task_id: "worker",
+            description: "Nested",
+          },
+        ],
+      });
+      emit({
+        type: "result",
+        uuid: "failed",
+        subtype: "error_during_execution",
+        is_error: true,
+        errors: ["Turn failed"],
+      });
+      harness.query.finish();
+      const events = Array.from(yield* Fiber.join(all));
+      const ended = events.filter((e) => e.type === "task.completed");
+      assert.deepEqual(
+        ended.map((e) => String(e.payload.taskId)),
+        ["watch", "nested"],
+      );
+      assert.equal(ended[1]?.payload.agentId, "worker");
+      assert.isTrue(ended.every((e) => e.payload.status === "stopped"));
+      assert.isAbove(
+        events.findIndex((e) => e.type === "task.completed"),
+        events.findIndex((e) => e.type === "turn.completed"),
+      );
+    }).pipe(Effect.provide(harness.layer));
+  });
+
   it.effect("interruptTurn settles live tasks and closes the provider session", () => {
     const harness = makeHarness();
     return Effect.gen(function* () {

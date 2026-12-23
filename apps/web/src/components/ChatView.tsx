@@ -281,6 +281,7 @@ import {
 import { environmentShell } from "../state/shell";
 import { ChatComposer, type ChatComposerHandle } from "./chat/ChatComposer";
 import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
+import { BackgroundTasks } from "./chat/BackgroundTasks";
 import { ExpandedImageDialog } from "./chat/ExpandedImageDialog";
 import { PullRequestThreadDialog } from "./PullRequestThreadDialog";
 import { useLinkedThreadPullRequest } from "./ThreadStatusIndicators";
@@ -2185,6 +2186,7 @@ function ChatViewContent(props: ChatViewProps) {
     );
     return lastVisitedMs < wokeAtMs;
   }, [activeLatestTurn?.completedAt, activeThreadLastVisitedAt, activeThreadWokeAt]);
+  const backgroundTasks = activeThreadShell?.backgroundTasks;
   const activeBackgroundLiveness =
     phase !== "running" && activeThread ? (activeThreadShell?.backgroundLiveness ?? null) : null;
   const [isStoppingBackgroundWork, setIsStoppingBackgroundWork] = useState(false);
@@ -2389,14 +2391,19 @@ function ChatViewContent(props: ChatViewProps) {
             : "Background work running"
           : "Monitoring in the background",
         actions: (
-          <Button
-            size="xs"
-            variant="outline"
-            disabled={isStoppingBackgroundWork}
-            onClick={() => void handleStopBackgroundWork()}
-          >
-            {isStoppingBackgroundWork ? "Stopping..." : "Stop"}
-          </Button>
+          <>
+            {backgroundTasks?.length ? (
+              <BackgroundTasks tasks={backgroundTasks} activities={threadActivities} />
+            ) : null}
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={isStoppingBackgroundWork}
+              onClick={() => void handleStopBackgroundWork()}
+            >
+              {isStoppingBackgroundWork ? "Stopping..." : "Stop"}
+            </Button>
+          </>
         ),
       });
     }
@@ -2413,6 +2420,8 @@ function ChatViewContent(props: ChatViewProps) {
     return items.toSorted((left, right) => priority(left) - priority(right));
   }, [
     activeBackgroundLiveness,
+    backgroundTasks,
+    threadActivities,
     activeEnvironmentUnavailableState,
     reconnectWarningGraceElapsed,
     activeThread,

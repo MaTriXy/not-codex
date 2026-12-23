@@ -11,6 +11,15 @@ a restart or `/clear`. New forks and side chats get their own lists.
 If you set `CLAUDE_CODE_TASK_LIST_ID`, Claude uses that list instead.
 Threads with the same list ID and Claude configuration directory share tasks.
 
+## Background work
+
+Claude can keep a shell command or an MCP task running after a reply.
+In the web or desktop app, select **Details** in the background work banner.
+The list shows elapsed time and the command when Claude provides it.
+
+Select **Stop** to end the session and stop all its background work.
+Reloading the page keeps the list while the same Claude process runs.
+
 ## Reduce Context Usage
 
 In Settings, open a Claude provider and set **Auto-compact after** to a token count between

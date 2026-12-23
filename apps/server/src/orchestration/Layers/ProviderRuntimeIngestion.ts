@@ -335,6 +335,8 @@ function taskLinkageActivityFields(payload: Record<string, unknown>): Record<str
     }),
   };
   for (const key of [
+    "backgroundCommand",
+    "backgroundStartedAt",
     "taskType",
     "agentId",
     "title",
@@ -2021,6 +2023,8 @@ const make = Effect.gen(function* () {
             agentId?: string;
           };
           threadBackgroundLiveness.recordTaskLiveness({
+            activityId: event.eventId,
+            createdAt: event.payload.backgroundStartedAt ?? event.createdAt,
             threadId: thread.id,
             taskId: payload.taskId,
             taskType: payload.taskType,
