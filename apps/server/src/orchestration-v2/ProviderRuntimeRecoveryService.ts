@@ -1,4 +1,4 @@
-import type { OrchestrationEvent } from "@notcodex/contracts";
+import type { OrchestrationEvent, ThreadId } from "@notcodex/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -6,6 +6,7 @@ import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 import { OrchestrationEngineService } from "../orchestration/Services/OrchestrationEngine.ts";
 import { ProviderService } from "../provider/Services/ProviderService.ts";
+import { nativeThreadIdForSession } from "./ProviderAttemptIdentity.ts";
 import { makeEffectOutbox } from "./EffectOutbox.ts";
 
 export const makeProviderRuntimeRecovery = Effect.gen(function* () {
@@ -14,22 +15,44 @@ export const makeProviderRuntimeRecovery = Effect.gen(function* () {
   const providerService = yield* ProviderService;
   const outbox = yield* makeEffectOutbox;
 
-  // Already claimed sends can have an external outcome even without a local
-  // acknowledgment. Only close the local attempt when its provider is gone.
+  // A restarted adapter can reuse an app thread for a different native
+  // conversation. A claimed send without an acknowledgement cannot be
+  // attributed to a live turn. Retire it locally without stopping or resending.
   const interruptOrphans = Effect.fn("ProviderRuntimeRecovery.interruptOrphans")(function* (
     through: number,
   ) {
-    const active = yield* sql<{ thread_id: string; run_id: string }>`
-      SELECT r.thread_id,r.run_id FROM orchestration_v2_projection_runs r
+    const active = yield* sql<{
+      thread_id: ThreadId;
+      run_id: string;
+      provider_instance_id: string;
+      provider_turn_id: string | null;
+      native_thread_id: string | null;
+    }>`SELECT r.thread_id,r.run_id,r.provider_instance_id,a.provider_turn_id,
+        json_extract(a.payload_json,'$.nativeThreadId') AS native_thread_id
+      FROM orchestration_v2_projection_runs r
       JOIN orchestration_v2_effect_outbox e ON e.effect_id=r.run_id
+      LEFT JOIN orchestration_v2_projection_run_attempts a
+        ON a.attempt_id=json_extract(r.payload_json,'$.activeAttemptId')
+        AND a.run_id=r.run_id AND a.status='running'
       WHERE r.status IN ('starting','running') AND e.event_sequence<=${through}`;
     if (!active.length) return;
-    const live = new Set<string>(
-      (yield* providerService.listSessions()).map((session) => session.threadId),
+    const live = new Map(
+      (yield* providerService.listSessions())
+        .filter((session) => session.status === "running")
+        .map((session) => [session.threadId, session]),
     );
     const now = DateTime.formatIso(yield* DateTime.now);
     for (const row of active) {
-      if (live.has(row.thread_id)) continue;
+      const session = live.get(row.thread_id);
+      if (
+        session &&
+        session.providerInstanceId === row.provider_instance_id &&
+        row.provider_turn_id !== null &&
+        session.activeTurnId === row.provider_turn_id &&
+        (row.native_thread_id === null ||
+          nativeThreadIdForSession(session) === row.native_thread_id)
+      )
+        continue;
       yield* sql.withTransaction(
         Effect.gen(function* () {
           yield* outbox.runs.settle(row.run_id, "interrupted", now);

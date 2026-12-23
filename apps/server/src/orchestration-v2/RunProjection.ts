@@ -79,6 +79,7 @@ export const makeRunProjection = Effect.gen(function* () {
     selection: ModelSelection,
     runtimeMode: RuntimeMode,
     now: string,
+    nativeThreadId: string | undefined,
   ) {
     // A pending effect can predate migration 051. Give it an identity only
     // when the original durable claim succeeds.
@@ -97,6 +98,7 @@ export const makeRunProjection = Effect.gen(function* () {
       providerInstanceId,
       providerThreadId,
       providerTurnId: null,
+      ...(nativeThreadId === undefined ? {} : { nativeThreadId }),
       reason: "initial",
       status: "pending",
       startedAt: now,

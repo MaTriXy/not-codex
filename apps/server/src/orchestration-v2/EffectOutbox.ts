@@ -102,6 +102,7 @@ export const makeEffectOutbox = Effect.gen(function* () {
     selection: ModelSelection,
     runtimeMode: RuntimeMode,
     openedWorkspace: string | undefined,
+    nativeThreadId: string | undefined,
   ) =>
     sql.withTransaction(
       Effect.gen(function* () {
@@ -113,7 +114,7 @@ export const makeEffectOutbox = Effect.gen(function* () {
           AND thread_id=${event.payload.threadId} AND status='pending' AND effect_type='provider-turn.start'
         RETURNING updated_at`;
         if (!row) return false;
-        yield* runs.start(event, selection, runtimeMode, row.updated_at);
+        yield* runs.start(event, selection, runtimeMode, row.updated_at, nativeThreadId);
         return true;
       }),
     );
