@@ -11,6 +11,7 @@ import {
   createModelCapabilities,
   createModelSelection,
   modelSelectionsEqual,
+  needsProviderHandoff,
   getModelSelectionBooleanOptionValue,
   getModelSelectionStringOptionValue,
   getProviderOptionDescriptors,
@@ -208,4 +209,30 @@ it("compares complete model selections independent of option ordering", () => {
     }),
   ).toBe(false);
   expect(modelSelectionsEqual(left, { ...reordered, model: "gpt-5.5" })).toBe(false);
+});
+
+describe("provider handoff", () => {
+  const shared = { driver: ProviderDriverKind.make("codex"), continuation: { groupKey: "home" } };
+  const home = { ...shared, instanceId: ProviderInstanceId.make("home") };
+  const alias = { ...shared, instanceId: ProviderInstanceId.make("alias") };
+  const work = {
+    ...shared,
+    instanceId: ProviderInstanceId.make("work"),
+    continuation: { groupKey: "work" },
+  };
+  const other = {
+    ...shared,
+    instanceId: ProviderInstanceId.make("other"),
+    driver: ProviderDriverKind.make("claudeAgent"),
+  };
+  const providers = [home, alias, work, other];
+  it("keeps compatible instance switches on native resume", () => {
+    expect(needsProviderHandoff(providers, home.instanceId, home.instanceId)).toBe(false);
+    expect(needsProviderHandoff(providers, home.instanceId, alias.instanceId)).toBe(false);
+  });
+  it("requires confirmation across providers, accounts and unknown continuation groups", () => {
+    expect(needsProviderHandoff(providers, home.instanceId, work.instanceId)).toBe(true);
+    expect(needsProviderHandoff(providers, home.instanceId, other.instanceId)).toBe(true);
+    expect(needsProviderHandoff([], home.instanceId, alias.instanceId)).toBe(true);
+  });
 });

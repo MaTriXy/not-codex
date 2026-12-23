@@ -53,6 +53,7 @@ export type QueueThreadMessageInput = Omit<
   CommandInput<"message.dispatch">,
   "createdBy" | "dispatchMode"
 >;
+export type SwitchThreadProviderInput = CommandInput<"provider.switch">;
 export type ReorderQueuedRunInput = CommandInput<"queued-run.reorder">;
 export type CancelQueuedRunInput = CommandInput<"queued-run.cancel">;
 export type InterruptRunInput = CommandInput<"run.interrupt">;
@@ -317,6 +318,16 @@ export const queueThreadMessage: (input: QueueThreadMessageInput) => CommandEffe
     type: "message.dispatch",
     createdBy: "user",
     dispatchMode: { type: "queue_after_active" },
+    commandId: yield* commandId(input),
+  });
+});
+
+export const switchThreadProvider: (input: SwitchThreadProviderInput) => CommandEffect = Effect.fn(
+  "EnvironmentCommands.switchThreadProvider",
+)(function* (input) {
+  return yield* dispatch({
+    ...input,
+    type: "provider.switch",
     commandId: yield* commandId(input),
   });
 });

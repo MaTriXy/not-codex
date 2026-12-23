@@ -567,33 +567,24 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
           );
         }
         const persistedBinding = Option.getOrUndefined(yield* directory.getBinding(threadId));
-        const effectiveResumeCursor =
-          input.resumeCursor ??
-          (persistedBinding?.providerInstanceId === resolvedInstanceId
-            ? persistedBinding.resumeCursor
-            : undefined);
-        const effectiveCwd =
-          input.cwd ??
-          (persistedBinding?.providerInstanceId === resolvedInstanceId
-            ? readPersistedCwd(persistedBinding.runtimePayload)
-            : undefined);
+        const previous =
+          persistedBinding?.provider === resolvedProvider &&
+          persistedBinding.providerInstanceId === resolvedInstanceId
+            ? persistedBinding
+            : undefined;
+        const effectiveResumeCursor = input.resumeCursor ?? previous?.resumeCursor ?? undefined;
+        const effectiveCwd = input.cwd ?? readPersistedCwd(previous?.runtimePayload);
         yield* Effect.annotateCurrentSpan({
           "provider.kind": resolvedProvider,
           "provider.resume_cursor.source":
             input.resumeCursor !== undefined
               ? "request"
-              : effectiveResumeCursor !== undefined &&
-                  persistedBinding?.providerInstanceId === resolvedInstanceId
+              : effectiveResumeCursor !== undefined
                 ? "persisted"
                 : "none",
           "provider.resume_cursor.present": effectiveResumeCursor !== undefined,
           "provider.cwd.source":
-            input.cwd !== undefined
-              ? "request"
-              : effectiveCwd !== undefined &&
-                  persistedBinding?.providerInstanceId === resolvedInstanceId
-                ? "persisted"
-                : "none",
+            input.cwd !== undefined ? "request" : effectiveCwd !== undefined ? "persisted" : "none",
           "provider.cwd.effective": effectiveCwd ?? "",
         });
         const adapter = yield* registry.getByInstance(resolvedInstanceId);
@@ -713,6 +704,12 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
         operation: "ProviderService.sendTurn",
         allowRecovery: true,
       });
+      if (input.modelSelection && input.modelSelection.instanceId !== routed.instanceId) {
+        return yield* toValidationError(
+          "ProviderService.sendTurn",
+          "The requested provider no longer owns this thread.",
+        );
+      }
       metricProvider = routed.adapter.provider;
       metricModel = input.modelSelection?.model;
       yield* Effect.annotateCurrentSpan({
@@ -932,33 +929,22 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
         ),
       );
       const activeSessions = sessionsByProvider.flatMap((sessions) => sessions);
-      const persistedBindings = yield* directory.listThreadIds().pipe(
-        Effect.flatMap((threadIds) =>
-          Effect.forEach(
-            threadIds,
-            (threadId) =>
-              directory
-                .getBinding(threadId)
-                .pipe(
-                  Effect.orElseSucceed(() =>
-                    Option.none<ProviderSessionDirectory.ProviderRuntimeBinding>(),
-                  ),
-                ),
-            { concurrency: "unbounded" },
-          ),
-        ),
-        Effect.orElseSucceed(
-          () => [] as Array<Option.Option<ProviderSessionDirectory.ProviderRuntimeBinding>>,
-        ),
+      const persistedBindings = yield* directory
+        .listBindings()
+        .pipe(Effect.orElseSucceed(() => []));
+      const bindingsByThreadId = new Map(
+        persistedBindings.map((binding) => [binding.threadId, binding]),
       );
-      const bindingsByThreadId = new Map<
-        ThreadId,
-        ProviderSessionDirectory.ProviderRuntimeBinding
-      >();
-      for (const bindingOption of persistedBindings) {
-        const binding = Option.getOrUndefined(bindingOption);
-        if (binding) {
-          bindingsByThreadId.set(binding.threadId, binding);
+      // An adapter can remain visible briefly after stopSession, or if its
+      // shutdown failed. Only suppress a mismatch if the real owner is live.
+      const liveOwners = new Set<ThreadId>();
+      for (const session of activeSessions) {
+        const binding = bindingsByThreadId.get(session.threadId);
+        if (
+          binding?.provider === session.provider &&
+          binding.providerInstanceId === session.providerInstanceId
+        ) {
+          liveOwners.add(session.threadId);
         }
       }
 
@@ -979,6 +965,12 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
           "ProviderService.listSessions",
           binding,
         );
+        if (
+          liveOwners.has(session.threadId) &&
+          (binding.provider !== session.provider ||
+            overrides.providerInstanceId !== session.providerInstanceId)
+        )
+          continue;
         if (binding.provider !== session.provider) {
           return yield* Effect.die(
             new Error(
@@ -1071,16 +1063,7 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
   const runStopAll = Effect.fn("runStopAll")(function* () {
     const threadIds = yield* directory.listThreadIds();
     const currentAdapters = yield* getAdapterEntries;
-    const activeSessions = yield* Effect.forEach(currentAdapters, ([instanceId, adapter]) =>
-      adapter.listSessions().pipe(
-        Effect.map((sessions) =>
-          sessions.map((session) => ({
-            ...session,
-            providerInstanceId: instanceId,
-          })),
-        ),
-      ),
-    ).pipe(Effect.map((sessionsByAdapter) => sessionsByAdapter.flatMap((sessions) => sessions)));
+    const activeSessions = yield* listSessions();
     yield* Effect.forEach(activeSessions, (session) =>
       Effect.flatMap(nowIso, (lastRuntimeEventAt) =>
         upsertSessionBinding(session, session.threadId, {

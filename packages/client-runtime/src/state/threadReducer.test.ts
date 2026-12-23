@@ -368,6 +368,26 @@ describe("applyThreadDetailEvent", () => {
   });
 
   describe("thread.meta-updated", () => {
+    it("only marks explicitly requested provider transfers", () => {
+      const modelSelection = { instanceId: ProviderInstanceId.make("work"), model: "new" };
+      const event = {
+        ...baseEventFields,
+        sequence: 4,
+        occurredAt: baseThread.createdAt,
+        aggregateKind: "thread",
+        aggregateId: baseThread.id,
+        type: "thread.meta-updated",
+        payload: { threadId: baseThread.id, modelSelection, updatedAt: baseThread.createdAt },
+      } as const;
+      const ordinary = applyThreadDetailEvent(baseThread, event);
+      expect(ordinary.kind === "updated" && ordinary.thread.providerSwitchTarget).toBeUndefined();
+      const result = applyThreadDetailEvent(baseThread, {
+        ...event,
+        payload: { ...event.payload, providerSwitch: true },
+      });
+      expect(result.kind === "updated" && result.thread.providerSwitchTarget).toBe("work");
+    });
+
     it("patches title and branch", () => {
       const result = applyThreadDetailEvent(baseThread, {
         ...baseEventFields,

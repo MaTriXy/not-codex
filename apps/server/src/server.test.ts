@@ -6138,6 +6138,23 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
         );
         const config = yield* buildAppUnderTest({
           layers: {
+            providerRegistry: {
+              getProviders: Effect.succeed([
+                {
+                  instanceId: ProviderInstanceId.make("work"),
+                  driver: ProviderDriverKind.make("claudeAgent"),
+                  enabled: true,
+                  installed: true,
+                  version: "1.0.0",
+                  status: "ready",
+                  auth: { status: "authenticated" },
+                  checkedAt: createdAt,
+                  models: [],
+                  slashCommands: [],
+                  skills: [],
+                },
+              ]),
+            },
             orchestrationEngine: harness.engine,
             projectionSnapshotQuery: harness.snapshotQuery,
           },
@@ -6225,6 +6242,34 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
               assert.isTrue(
                 snapshot.thread.messages.some((m) => m.role === "assistant" && m.text.length > 0),
               );
+              const change = {
+                type: "provider.switch",
+                commandId: CommandId.make("web-v2-switch"),
+                threadId: defaultThreadId,
+                modelSelection: {
+                  instanceId: ProviderInstanceId.make("work"),
+                  model: "claude-sonnet-4-6",
+                },
+              } as const;
+              const invalid = yield* Effect.flip(
+                send({ ...change, modelSelection: defaultModelSelection }),
+              );
+              assert.include(invalid.message, "installed, enabled");
+              const switched = yield* send(change);
+              assert.deepEqual(yield* send(change), switched);
+              const updated = Option.getOrThrow(
+                yield* harness.snapshotQuery.getThreadDetailSnapshot(defaultThreadId, {
+                  turnLimit: 2,
+                }),
+              );
+              assert.equal(updated.thread.modelSelection.instanceId, "work");
+              assert.equal(updated.thread.providerSwitchTarget, "work");
+              assert.equal(updated.page?.threadSequence, switched.sequence);
+              const liveEvent = Option.getOrThrow(
+                yield* Stream.runHead(harness.engine.readEvents(switched.sequence - 1, 1)),
+              );
+              assert.isTrue(isThreadDetailEvent(liveEvent));
+              assert.deepEqual(updated.thread.messages, snapshot.thread.messages);
             }),
           ),
         );

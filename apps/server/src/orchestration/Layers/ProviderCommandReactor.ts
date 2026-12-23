@@ -18,6 +18,7 @@ import * as Exit from "effect/Exit";
 import {
   makeEffectOutbox,
   TurnWorkspaceChanged,
+  ContextHandoffChanged,
   type TurnStart,
 } from "../../orchestration-v2/EffectOutbox.ts";
 import { nativeThreadIdForSession } from "../../orchestration-v2/ProviderAttemptIdentity.ts";
@@ -533,6 +534,7 @@ const make = Effect.gen(function* () {
     options?: {
       readonly modelSelection?: ModelSelection;
       readonly pendingTurnStart?: boolean;
+      readonly contextHandoff?: boolean;
     },
   ) {
     const thread = yield* resolveThread(threadId);
@@ -569,23 +571,10 @@ const make = Effect.gen(function* () {
       activeSession !== undefined &&
       activeSession.providerInstanceId !== undefined
         ? activeSession.providerInstanceId
-        : thread.modelSelection.instanceId;
+        : (thread.session?.providerInstanceId ?? thread.modelSelection.instanceId);
     const desiredModelSelection = requestedModelSelection ?? thread.modelSelection;
     const desiredInstanceId = desiredModelSelection.instanceId;
-    const currentInfo = yield* providerService.getInstanceInfo(currentInstanceId).pipe(
-      Effect.mapError(
-        () =>
-          new ProviderAdapterRequestError({
-            provider: providerErrorLabelFromInstanceHint({
-              instanceId: String(currentInstanceId),
-              modelSelectionInstanceId: String(thread.modelSelection.instanceId),
-              sessionProvider: thread.session?.providerName ?? undefined,
-            }),
-            method: "thread.turn.start",
-            detail: `Thread '${threadId}' references unknown provider instance '${currentInstanceId}'. The instance is not configured in this build.`,
-          }),
-      ),
-    );
+    const replacing = options?.contextHandoff === true && currentInstanceId !== desiredInstanceId;
     const desiredInfo = yield* providerService.getInstanceInfo(desiredInstanceId).pipe(
       Effect.mapError(
         () =>
@@ -598,6 +587,23 @@ const make = Effect.gen(function* () {
           }),
       ),
     );
+    const currentInfo =
+      replacing || currentInstanceId === desiredInstanceId
+        ? desiredInfo
+        : yield* providerService.getInstanceInfo(currentInstanceId).pipe(
+            Effect.mapError(
+              () =>
+                new ProviderAdapterRequestError({
+                  provider: providerErrorLabelFromInstanceHint({
+                    instanceId: String(currentInstanceId),
+                    modelSelectionInstanceId: String(thread.modelSelection.instanceId),
+                    sessionProvider: thread.session?.providerName ?? undefined,
+                  }),
+                  method: "thread.turn.start",
+                  detail: `Thread '${threadId}' references unknown provider instance '${currentInstanceId}'. The instance is not configured in this build.`,
+                }),
+            ),
+          );
     const desiredDriverKind = desiredInfo.driverKind;
     if (!isProviderDriverKind(desiredDriverKind)) {
       return yield* new ProviderAdapterRequestError({
@@ -614,23 +620,7 @@ const make = Effect.gen(function* () {
         detail: `Requested provider instance '${desiredInstanceId}' is disabled.`,
       });
     }
-    if (options?.pendingTurnStart === true && thread.session?.status !== "running") {
-      yield* setThreadSession({
-        threadId,
-        session: {
-          threadId,
-          status: "starting",
-          providerName: activeSession?.provider ?? preferredProvider,
-          providerInstanceId: activeSession?.providerInstanceId ?? desiredInstanceId,
-          runtimeMode: desiredRuntimeMode,
-          activeTurnId: null,
-          lastError: null,
-          updatedAt: createdAt,
-        },
-        createdAt,
-      });
-    }
-    if (thread.session !== null) {
+    if (!replacing && thread.session !== null) {
       yield* rejectStartedThreadModelChangeIfRequired({
         threadId,
         currentModelSelection:
@@ -644,11 +634,7 @@ const make = Effect.gen(function* () {
         requestedModelSelection,
       });
     }
-    if (
-      thread.session !== null &&
-      requestedModelSelection !== undefined &&
-      requestedModelSelection.instanceId !== currentInstanceId
-    ) {
+    if (!replacing && thread.session !== null && desiredInstanceId !== currentInstanceId) {
       if (currentInfo.driverKind !== desiredInfo.driverKind) {
         return yield* new ProviderAdapterRequestError({
           provider: preferredProvider,
@@ -666,6 +652,26 @@ const make = Effect.gen(function* () {
           detail: `Thread '${threadId}' cannot switch from instance '${currentInstanceId}' to '${desiredInstanceId}' because their provider resume state is incompatible.`,
         });
       }
+    }
+    if (options?.pendingTurnStart === true && thread.session?.status !== "running") {
+      yield* setThreadSession({
+        threadId,
+        session: {
+          threadId,
+          status: "starting",
+          providerName: replacing
+            ? preferredProvider
+            : (activeSession?.provider ?? preferredProvider),
+          providerInstanceId: replacing
+            ? desiredInstanceId
+            : (activeSession?.providerInstanceId ?? desiredInstanceId),
+          runtimeMode: desiredRuntimeMode,
+          activeTurnId: null,
+          lastError: null,
+          updatedAt: createdAt,
+        },
+        createdAt,
+      });
     }
     const project = yield* resolveProject(thread.projectId);
     const effectiveCwd = resolveThreadWorkspaceCwd({
@@ -718,7 +724,7 @@ const make = Effect.gen(function* () {
         });
       });
 
-    if (activeThreadSession && activeSession) {
+    if (!replacing && activeThreadSession && activeSession) {
       const existingSessionThreadId = thread.id;
       const previousSelection = threadModelSelections.get(threadId);
       const selection = {
@@ -745,7 +751,9 @@ const make = Effect.gen(function* () {
         target: {
           driver: preferredProvider,
           continuationIdentity: desiredInfo.continuationIdentity,
-          modelSelection: requestedModelSelection ?? selection,
+          modelSelection:
+            requestedModelSelection ??
+            (currentInstanceId === desiredInstanceId ? selection : desiredModelSelection),
           workspace: effectiveCwd,
           runtimeMode: desiredRuntimeMode,
           interactionMode: thread.interactionMode,
@@ -814,6 +822,7 @@ const make = Effect.gen(function* () {
   const buildSendTurnRequestForThread = Effect.fnUntraced(function* (input: {
     readonly threadId: ThreadId;
     readonly messageText: string;
+    readonly contextHandoff: boolean;
     readonly attachments?: ReadonlyArray<ChatAttachment>;
     readonly modelSelection?: ModelSelection;
     readonly interactionMode?: "default" | "plan";
@@ -828,6 +837,7 @@ const make = Effect.gen(function* () {
     const session = yield* ensureSessionForThread(input.threadId, input.createdAt, {
       ...(input.modelSelection !== undefined ? { modelSelection: input.modelSelection } : {}),
       pendingTurnStart: true,
+      contextHandoff: input.contextHandoff,
     });
     if (input.modelSelection !== undefined) {
       threadModelSelections.set(input.threadId, input.modelSelection);
@@ -1272,12 +1282,20 @@ const make = Effect.gen(function* () {
       (run && !modelSelectionsEqual(run.modelSelection, thread.modelSelection)
         ? run.modelSelection
         : undefined);
+    const handoff = yield* prepare(outbox.handoffs.prepare(thread.id, message.text));
+    if (handoff === false) return;
+    const selection = selected ?? thread.modelSelection;
+    if (handoff && handoff.target !== selection.instanceId) {
+      yield* prepare(Effect.fail(new ContextHandoffChanged({})));
+      return;
+    }
     const sendTurnRequest = yield* prepare(
       buildSendTurnRequestForThread({
         threadId: event.payload.threadId,
-        messageText: message.text,
+        messageText: handoff?.input ?? message.text,
+        contextHandoff: handoff !== undefined,
         ...(message.attachments !== undefined ? { attachments: message.attachments } : {}),
-        ...(selected !== undefined ? { modelSelection: selected } : {}),
+        ...(handoff || selected ? { modelSelection: selection } : {}),
         interactionMode: event.payload.interactionMode,
         createdAt: event.payload.createdAt,
       }),
@@ -1294,6 +1312,7 @@ const make = Effect.gen(function* () {
           sendTurnRequest.session.runtimeMode,
           sendTurnRequest.session.workspace,
           sendTurnRequest.nativeThreadId,
+          handoff?.consume ? handoff.id : undefined,
         ),
       ))
     )
@@ -1580,6 +1599,7 @@ const make = Effect.gen(function* () {
         if (!thread?.session || thread.session.status === "stopped") {
           return;
         }
+        if (yield* outbox.handoffs.pending(thread.id)) return;
         const cachedModelSelection = threadModelSelections.get(event.payload.threadId);
         yield* ensureSessionForThread(
           event.payload.threadId,

@@ -55,6 +55,7 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   messageDispatch: Schema.optionalKey(Schema.Boolean),
   runInterrupt: Schema.optionalKey(Schema.Boolean),
   /** Server can delay message.dispatch until the active turn finishes. */
+  providerSwitch: Schema.optionalKey(Schema.Boolean),
   queueAfterActive: Schema.optionalKey(Schema.Boolean),
   queuedRunReorder: Schema.optionalKey(Schema.Boolean),
   queuedRunCancel: Schema.optionalKey(Schema.Boolean),

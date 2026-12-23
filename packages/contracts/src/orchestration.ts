@@ -450,6 +450,8 @@ export const OrchestrationThread = Schema.Struct({
   // Pending-only state. Optional so older servers remain compatible.
   titleRegeneration: Schema.optional(Schema.NullOr(ThreadTitleRegeneration)),
   deletedAt: Schema.NullOr(IsoDateTime),
+  /** Explicit destination while an older native session still owns the thread. */
+  providerSwitchTarget: Schema.optional(Schema.NullOr(ProviderInstanceId)),
   /** Only sends still waiting for release. Absent on older servers. */
   waitingRuns: Schema.optionalKey(
     Schema.Array(Schema.Struct({ runId: RunId, messageId: MessageId })),
@@ -880,6 +882,14 @@ const ClientThreadTurnStartCommand = Schema.Struct({
   createdAt: IsoDateTime,
 });
 
+export const OrchestrationV2ProviderSwitch = Schema.Struct({
+  type: Schema.Literal("provider.switch"),
+  commandId: CommandId,
+  threadId: ThreadId,
+  modelSelection: ModelSelection,
+}).annotate({ parseOptions: { onExcessProperty: "error" } });
+export type OrchestrationV2ProviderSwitch = typeof OrchestrationV2ProviderSwitch.Type;
+
 const WaitingRunMove = Schema.Struct({
   runId: RunId,
   beforeRunId: Schema.NullOr(RunId),
@@ -976,6 +986,7 @@ const DispatchableClientOrchestrationCommand = Schema.Union([
   ThreadInteractionModeSetCommand,
   OrchestrationV2MessageDispatch,
   ThreadTurnStartCommand,
+  OrchestrationV2ProviderSwitch,
   OrchestrationV2QueuedRunReorder,
   OrchestrationV2QueuedRunCancel,
   OrchestrationV2RunInterrupt,
@@ -1008,6 +1019,7 @@ export const ClientOrchestrationCommand = Schema.Union([
   ThreadInteractionModeSetCommand,
   OrchestrationV2MessageDispatch,
   ClientThreadTurnStartCommand,
+  OrchestrationV2ProviderSwitch,
   OrchestrationV2QueuedRunReorder,
   OrchestrationV2QueuedRunCancel,
   OrchestrationV2RunInterrupt,
@@ -1284,6 +1296,7 @@ export const ThreadPinReorderedPayload = Schema.Struct({
 });
 
 export const ThreadMetaUpdatedPayload = Schema.Struct({
+  providerSwitch: Schema.optionalKey(Schema.Literal(true)),
   queueMove: Schema.optionalKey(WaitingRunMove),
   threadId: ThreadId,
   title: Schema.optional(TrimmedNonEmptyString),

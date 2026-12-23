@@ -1,3 +1,4 @@
+import { isRetiredProviderEvent } from "../../orchestration-v2/ProviderSessionTransitionPolicy.ts";
 import {
   CommandId,
   type CheckpointRef,
@@ -360,7 +361,7 @@ const make = Effect.gen(function* () {
       }
 
       const thread = yield* resolveThreadDetail(event.threadId);
-      if (!thread) {
+      if (!thread || isRetiredProviderEvent(thread.session, event)) {
         return;
       }
 
@@ -487,7 +488,7 @@ const make = Effect.gen(function* () {
       }
 
       const thread = yield* resolveThreadDetail(event.threadId);
-      if (!thread) {
+      if (!thread || isRetiredProviderEvent(thread.session, event)) {
         return;
       }
 

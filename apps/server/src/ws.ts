@@ -322,7 +322,8 @@ export function isThreadDetailEvent(event: OrchestrationEvent): event is Extract
 > {
   return (
     event.type === "thread.message-sent" ||
-    (event.type === "thread.meta-updated" && event.payload.queueMove !== undefined) ||
+    (event.type === "thread.meta-updated" &&
+      (event.payload.queueMove !== undefined || event.payload.providerSwitch === true)) ||
     (event.type === "thread.turn-start-requested" &&
       (event.payload.queueAfterActive === true || event.payload.releasedRunId !== undefined)) ||
     (event.type === "thread.turn-interrupt-requested" && event.payload.turnId === undefined) ||
@@ -1147,7 +1148,22 @@ const makeWsRpcLayer = (
               );
 
         return startup
-          .enqueueCommand(dispatchEffect)
+          .enqueueCommand(
+            normalizedCommand.type === "provider.switch"
+              ? Effect.gen(function* () {
+                  const target = (yield* providerRegistry.getProviders).find(
+                    (provider) =>
+                      provider.instanceId === normalizedCommand.modelSelection.instanceId,
+                  );
+                  if (!target?.enabled || !target.installed) {
+                    return yield* new OrchestrationDispatchCommandError({
+                      message: "Select an installed, enabled provider instance.",
+                    });
+                  }
+                  return yield* dispatchEffect;
+                })
+              : dispatchEffect,
+          )
           .pipe(
             Effect.mapError((cause) =>
               toDispatchCommandError(cause, "Failed to dispatch orchestration command"),

@@ -38,6 +38,8 @@ import {
 } from "@notcodex/client-runtime/environment";
 import {
   applyClaudePromptEffortPrefix,
+  needsProviderHandoff,
+  providerHandoffPrompt,
   createModelSelection,
   resolvePromptInjectedEffort,
 } from "@notcodex/shared/model";
@@ -1171,6 +1173,9 @@ function ChatViewContent(props: ChatViewProps) {
   const queueThreadMessage = useAtomCommand(threadEnvironment.queueMessage, {
     reportFailure: false,
   });
+  const switchThreadProvider = useAtomCommand(threadEnvironment.switchProvider, {
+    reportFailure: false,
+  });
   const reorderQueuedRun = useAtomCommand(threadEnvironment.reorderQueuedRun, {
     reportFailure: false,
   });
@@ -1918,7 +1923,7 @@ function ChatViewContent(props: ChatViewProps) {
     activeThread?.modelSelection.instanceId ??
     activeProject?.defaultModelSelection?.instanceId ??
     null;
-  const lockedProvider = deriveLockedProvider({
+  const sessionProvider = deriveLockedProvider({
     thread: activeThread,
     selectedProvider: selectedProviderByThreadId,
     threadProvider,
@@ -2196,6 +2201,23 @@ function ChatViewContent(props: ChatViewProps) {
     versionMismatchServerLabel,
   ]);
   const providerStatuses = serverConfig?.providers ?? EMPTY_PROVIDERS;
+  const supportsProviderSwitch =
+    isServerThread &&
+    sessionProvider !== null &&
+    serverConfig?.environment.capabilities.providerSwitch === true;
+  // The previous provider owns its native session until the next turn starts.
+  // Display the committed destination even after a reload in that interval.
+  const currentInstance =
+    activeThread?.session?.providerInstanceId ?? activeThread?.modelSelection.instanceId;
+  const switchTarget =
+    supportsProviderSwitch &&
+    activeThread?.providerSwitchTarget &&
+    activeThread.providerSwitchTarget !== currentInstance
+      ? providerStatuses.find(
+          (provider) => provider.instanceId === activeThread.providerSwitchTarget,
+        )
+      : undefined;
+  const lockedProvider = switchTarget?.driver ?? sessionProvider;
   const unlockedSelectedProvider = resolveSelectableProvider(
     providerStatuses,
     selectedProviderByThreadId ?? threadProvider ?? ProviderDriverKind.make("codex"),
@@ -2677,6 +2699,7 @@ function ChatViewContent(props: ChatViewProps) {
     providerStatuses.find((status) => status.instanceId === selectedProviderByThreadId)
       ?.instanceId ?? null;
   const activeProviderInstanceId =
+    switchTarget?.instanceId ??
     selectedProviderInstanceId ??
     activeThread?.session?.providerInstanceId ??
     activeThread?.modelSelection.instanceId ??
@@ -5705,11 +5728,31 @@ function ChatViewContent(props: ChatViewProps) {
     composerRef,
   ]);
 
+  const requiresSwitch = useCallback(
+    (instanceId: ProviderInstanceId) => {
+      if (!supportsProviderSwitch || !currentInstance) return false;
+      if (switchTarget) return instanceId !== switchTarget.instanceId;
+      return needsProviderHandoff(providerStatuses, currentInstance, instanceId);
+    },
+    [currentInstance, providerStatuses, supportsProviderSwitch, switchTarget],
+  );
+  const switchBlocked =
+    isWorking ||
+    activeEnvironmentUnavailable ||
+    pendingApprovals.length > 0 ||
+    pendingUserInputs.length > 0 ||
+    (serverThread?.waitingRuns?.length ?? 0) > 0;
+
   const getModelDisabledReason = useCallback(
     (instanceId: ProviderInstanceId, model: string): string | null => {
       if (!activeThread) {
         return null;
       }
+      if (requiresSwitch(instanceId))
+        return switchBlocked
+          ? "Finish pending work and reconnect before switching providers."
+          : null;
+      if (switchTarget) return null;
       const reason = getStartedThreadModelChangeBlockReason({
         providers: providerStatuses,
         hasStartedSession: activeThread.session !== null,
@@ -5719,18 +5762,21 @@ function ChatViewContent(props: ChatViewProps) {
       });
       return reason ? `${reason.description} Start a new thread to use this model.` : null;
     },
-    [activeThread, providerStatuses],
+    [activeThread, providerStatuses, requiresSwitch, switchBlocked, switchTarget],
   );
 
   const onProviderModelSelect = useCallback(
-    (instanceId: ProviderInstanceId, model: string) => {
+    async (instanceId: ProviderInstanceId, model: string) => {
       if (!activeThread) return;
       // Look up the configured instance so model normalization and custom
       // model lookup stay scoped to that exact instance. Unknown instance ids
       // are rejected by returning early; the server remains authoritative too.
       const entry = providerStatuses.find((snapshot) => snapshot.instanceId === instanceId);
-      const resolvedDriverKind = entry?.driver ?? null;
+      const handoff = requiresSwitch(instanceId);
+      if (!entry || (handoff && switchBlocked)) return;
+      const resolvedDriverKind = entry.driver;
       if (
+        !handoff &&
         lockedProvider !== null &&
         resolvedDriverKind !== null &&
         resolvedDriverKind !== lockedProvider
@@ -5738,7 +5784,12 @@ function ChatViewContent(props: ChatViewProps) {
         scheduleComposerFocus();
         return;
       }
-      if (lockedProvider !== null && activeThread.session?.providerInstanceId) {
+      if (
+        !handoff &&
+        !switchTarget &&
+        lockedProvider !== null &&
+        activeThread.session?.providerInstanceId
+      ) {
         const currentEntry = providerStatuses.find(
           (snapshot) => snapshot.instanceId === activeThread.session?.providerInstanceId,
         );
@@ -5765,13 +5816,16 @@ function ChatViewContent(props: ChatViewProps) {
         instanceId,
         model: resolvedModel,
       };
-      const modelChangeBlockReason = getStartedThreadModelChangeBlockReason({
-        providers: providerStatuses,
-        hasStartedSession: activeThread.session !== null,
-        currentModelSelection: activeThread.modelSelection,
-        currentProviderInstanceId: activeThread.session?.providerInstanceId ?? null,
-        nextModelSelection,
-      });
+      const modelChangeBlockReason =
+        handoff || switchTarget
+          ? null
+          : getStartedThreadModelChangeBlockReason({
+              providers: providerStatuses,
+              hasStartedSession: activeThread.session !== null,
+              currentModelSelection: activeThread.modelSelection,
+              currentProviderInstanceId: activeThread.session?.providerInstanceId ?? null,
+              nextModelSelection,
+            });
       if (modelChangeBlockReason) {
         toastManager.add({
           type: "warning",
@@ -5780,6 +5834,27 @@ function ChatViewContent(props: ChatViewProps) {
         });
         scheduleComposerFocus();
         return;
+      }
+      if (handoff) {
+        const localApi = readLocalApi();
+        if (!localApi) return;
+        const returning = instanceId === currentInstance;
+        const confirmed = await localApi.dialogs.confirm(providerHandoffPrompt(entry, returning));
+        if (!confirmed) return;
+        const result = await switchThreadProvider({
+          environmentId: activeThread.environmentId,
+          input: { threadId: activeThread.id, modelSelection: nextModelSelection },
+        });
+        if (result._tag === "Failure") {
+          if (!isAtomCommandInterrupted(result)) {
+            const error = squashAtomCommandFailure(result);
+            setThreadError(
+              activeThread.id,
+              error instanceof Error ? error.message : "Could not switch providers.",
+            );
+          }
+          return;
+        }
       }
       setComposerDraftModelSelection(
         scopeThreadRef(activeThread.environmentId, activeThread.id),
@@ -5791,6 +5866,12 @@ function ChatViewContent(props: ChatViewProps) {
     [
       activeThread,
       lockedProvider,
+      requiresSwitch,
+      switchBlocked,
+      switchTarget,
+      switchThreadProvider,
+      currentInstance,
+      setThreadError,
       scheduleComposerFocus,
       setComposerDraftModelSelection,
       setStickyComposerModelSelection,
@@ -6251,6 +6332,8 @@ function ChatViewContent(props: ChatViewProps) {
                         runtimeMode={runtimeMode}
                         interactionMode={interactionMode}
                         lockedProvider={lockedProvider}
+                        supportsProviderSwitch={supportsProviderSwitch}
+                        switchTargetId={switchTarget?.instanceId}
                         providerStatuses={providerStatuses as ServerProvider[]}
                         activeProjectDefaultModelSelection={activeProject?.defaultModelSelection}
                         activeThreadModelSelection={activeThread?.modelSelection}

@@ -5,6 +5,7 @@ import { ProviderInstanceId, type ServerConfig } from "@notcodex/contracts";
 import {
   buildModelOptions,
   groupByProvider,
+  threadModelGroups,
   resolveDefaultableModelSelection,
   resolveSelectableModelSelection,
 } from "./modelOptions";
@@ -220,4 +221,22 @@ describe("mobile model options", () => {
     // Offline: nothing to validate against, selection passes through.
     expect(resolveDefaultableModelSelection(null, legacy)).toBe(legacy);
   });
+});
+
+it("only offers other providers on connected idle threads with provider switching enabled", () => {
+  const groups = ["home", "work"].map((providerKey) => ({
+    providerKey,
+    providerLabel: providerKey,
+    models: [],
+  }));
+  const ready = { connected: true, busy: false, queued: 0, supported: true };
+  expect(threadModelGroups(groups, "home", ready)).toBe(groups);
+  for (const blocked of [
+    { connected: false },
+    { busy: true },
+    { queued: 1 },
+    { supported: false },
+  ]) {
+    expect(threadModelGroups(groups, "home", { ...ready, ...blocked })).toEqual([groups[0]]);
+  }
 });

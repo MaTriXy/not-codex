@@ -188,3 +188,13 @@ export function groupByProvider(options: ReadonlyArray<ModelOption>): ReadonlyAr
     models: group.models,
   }));
 }
+
+export function threadModelGroups(
+  groups: readonly ProviderGroup[],
+  currentId: string,
+  state: { supported: boolean; connected: boolean; busy: boolean; queued: number },
+) {
+  return state.supported && state.connected && !state.busy && state.queued === 0
+    ? groups
+    : groups.filter((group) => group.providerKey === currentId);
+}

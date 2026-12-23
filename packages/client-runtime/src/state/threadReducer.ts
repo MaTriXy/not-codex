@@ -218,6 +218,14 @@ export function applyThreadDetailEvent(
         kind: "updated",
         thread: {
           ...thread,
+          ...(event.payload.providerSwitch && event.payload.modelSelection
+            ? {
+                providerSwitchTarget:
+                  event.payload.modelSelection.instanceId === thread.session?.providerInstanceId
+                    ? null
+                    : event.payload.modelSelection.instanceId,
+              }
+            : {}),
           ...(event.payload.queueMove && thread.waitingRuns
             ? {
                 waitingRuns:
@@ -469,6 +477,10 @@ export function applyThreadDetailEvent(
         thread: {
           ...thread,
           session: event.payload.session,
+          ...(thread.providerSwitchTarget &&
+          thread.providerSwitchTarget === event.payload.session.providerInstanceId
+            ? { providerSwitchTarget: null }
+            : {}),
           latestTurn,
           updatedAt: event.occurredAt,
         },
