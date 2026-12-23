@@ -1614,8 +1614,27 @@ linked pull request keeps its reference. This covers the applicable changes
 in `8670378049`, `7f005d4d8d`, `25caf625e5` and `d4004c5e8d`.
 
 The portable path does not copy a provider session, credentials, tool output
-or attachments. Native provider forks, token usage, side chats, relationship
-groups and merging a fork back still need integration.
+or attachments. Other native providers, token usage, side chats,
+relationship groups and merging a fork back still need integration.
+
+### Native Claude forks
+
+Migration 058 stores the parent assistant UUID for a completed Claude turn.
+The V2 transaction checks the native session against the run attempt.
+It records the provider identity from the original send. A later turn
+or a subagent reply cannot replace the selected point. The fork keeps its
+own copy of that point and the text snapshot after source deletion.
+
+The first send checks the original handoff, provider identity, model,
+runtime mode and workspace. The server runs the Claude SDK in a worker
+with the selected provider home (`04013723ef`). It supplies the exact
+message UUID even if the source is busy (`2904c397ad`). It only omits
+the text snapshot when the new session ID matches the SDK result.
+
+A missing transcript, unknown UUID or changed identity uses the portable
+path. Test project root changes (`543ee27fa8`) and inherited history after
+undo (`3f48896580`) separately. Existing turns without a recorded UUID
+retain the portable path.
 
 ## Worktree startup and desktop previews
 

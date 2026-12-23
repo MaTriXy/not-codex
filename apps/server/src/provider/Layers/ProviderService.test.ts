@@ -214,6 +214,11 @@ function makeFakeCodexAdapter(provider: ProviderDriverKind = CODEX_DRIVER) {
     capabilities: {
       sessionModelSwitch: "in-session",
     },
+    ...(provider === CLAUDE_AGENT_DRIVER
+      ? {
+          forkClaudeSession: () => Effect.succeed("native-child"),
+        }
+      : {}),
     startSession,
     sendTurn,
     interruptTurn,
@@ -1195,6 +1200,42 @@ routing.layer("ProviderServiceLive routing", (it) => {
         providerInstanceId: codexInstanceId,
         runtimeMode: "full-access",
       });
+    }),
+  );
+
+  it.effect("resumes only a copied Claude session when the provider home still matches", () =>
+    Effect.gen(function* () {
+      const provider = yield* ProviderService.ProviderService;
+      const info = yield* provider.getInstanceInfo(claudeAgentInstanceId);
+      const point = {
+        sessionId: "56b47629-23f2-4b9b-8c4a-7d9b4886e934",
+        messageId: "933cf065-8298-4de8-85ac-79b11416df20",
+      };
+      for (const match of [true, false]) {
+        const threadId = asThreadId(match ? "child" : "changed-home");
+        const result = yield* provider.startSession(
+          threadId,
+          {
+            threadId,
+            provider: CLAUDE_AGENT_DRIVER,
+            providerInstanceId: claudeAgentInstanceId,
+            cwd: "/tmp/claude-fork",
+            runtimeMode: "approval-required",
+            freshWorkspace: true,
+          },
+          {
+            ...point,
+            continuationKey: match ? info.continuationIdentity.continuationKey : "different",
+          },
+        );
+        if (match) {
+          assert.equal(result.nativeForkId, "native-child");
+          assert.deepEqual(result.resumeCursor, { resume: "native-child" });
+        } else {
+          assert.equal(result.nativeForkId, undefined);
+          assert.deepEqual(result.resumeCursor, { opaque: "resume-changed-home" });
+        }
+      }
     }),
   );
 

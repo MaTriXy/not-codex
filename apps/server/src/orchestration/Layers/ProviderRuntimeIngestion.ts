@@ -1653,7 +1653,14 @@ const make = Effect.gen(function* () {
             type: "thread.session.set",
             commandId: yield* providerCommandId(event, "thread-session-set"),
             ...(event.type === "turn.completed" && eventTurnId
-              ? { completedTurnId: eventTurnId }
+              ? {
+                  completedTurnId: eventTurnId,
+                  ...(event.provider === "claudeAgent" &&
+                  event.payload.state === "completed" &&
+                  event.payload.claudeForkPoint
+                    ? { claudeForkPoint: event.payload.claudeForkPoint }
+                    : {}),
+                }
               : {}),
             ...(event.type === "turn.completed" &&
             isSteeringProvider(event.provider) &&

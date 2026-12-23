@@ -363,7 +363,14 @@ const TurnStartedPayload = Schema.Struct({
 });
 export type TurnStartedPayload = typeof TurnStartedPayload.Type;
 
+export const ClaudeForkPoint = Schema.Struct({
+  sessionId: Schema.String.check(Schema.isUUID()),
+  messageId: Schema.String.check(Schema.isUUID()),
+});
+export type ClaudeForkPoint = typeof ClaudeForkPoint.Type;
+
 const TurnCompletedPayload = Schema.Struct({
+  claudeForkPoint: Schema.optionalKey(ClaudeForkPoint),
   unreadSteerIds: Schema.optionalKey(Schema.Array(TrimmedNonEmptyStringSchema)),
   state: RuntimeTurnState,
   stopReason: Schema.optional(Schema.NullOr(TrimmedNonEmptyStringSchema)),

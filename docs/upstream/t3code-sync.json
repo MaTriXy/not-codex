@@ -6218,6 +6218,26 @@
       "sha": "6cfeaf5d836c97d32022cbecc8df0f43d1d7d430",
       "disposition": "port",
       "notes": "Connect the visible browser slot to the fixed Electron guest in keyboard order. Route Tab and Shift+Tab through the toolbar and page. Exclude inactive surfaces from keyboard navigation."
+    },
+    {
+      "sha": "04013723ef112ce052f97aa97b759644e6e7c0d1",
+      "disposition": "port",
+      "notes": "Use the installed Claude SDK forkSession API in a worker with the selected provider home. Verify separate CLAUDE_CONFIG_DIR values with real SDK transcript files. The SDK receives only the source session, exact message and working directory."
+    },
+    {
+      "sha": "2904c397ad4e247eb5b77857ab629e5d4fd19426",
+      "disposition": "port",
+      "notes": "Use the last parent reply UUID from the requested completed turn even while another Claude turn runs. Preserve the source process. Verify a native fork while the source stays running."
+    },
+    {
+      "sha": "543ee27fa8e890cf0f6ce9e7f6a2d53dd3b1a7af",
+      "disposition": "defer",
+      "notes": "A changed workspace or provider identity uses the saved text. Native forks across project root moves need a verified mapping to the original transcript directory."
+    },
+    {
+      "sha": "3f48896580eb404ae72b5f02e0af61bf16b69adf",
+      "disposition": "defer",
+      "notes": "A Claude native copy always specifies an exact message UUID and requires a visible completed source run. Cover other native providers and inherited fork points after undo before closing the general case."
     }
   ]
 }

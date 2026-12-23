@@ -12,6 +12,7 @@
  * @module ProviderService
  */
 import type {
+  ClaudeForkPoint,
   ProviderInterruptTurnInput,
   ProviderInstanceId,
   ProviderRespondToRequestInput,
@@ -42,7 +43,8 @@ export interface ProviderServiceShape {
   readonly startSession: (
     threadId: ThreadId,
     input: ProviderSessionStartInput,
-  ) => Effect.Effect<ProviderSession, ProviderServiceError>;
+    fork?: ClaudeForkPoint & { readonly continuationKey: string },
+  ) => Effect.Effect<ProviderSession & { readonly nativeForkId?: string }, ProviderServiceError>;
 
   /**
    * Send a provider turn.

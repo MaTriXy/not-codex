@@ -158,6 +158,7 @@ describe("ProviderCommandReactor", () => {
     readonly titleRegenerationCompletionDispatchFailures?: number;
     readonly fileBacked?: boolean;
     readonly codexHome?: string;
+    readonly claudeHome?: string;
     readonly secondThread?: boolean;
     readonly liveSessions?: ReadonlyArray<ProviderSession>;
     readonly turnBeforeStart?: boolean;
@@ -186,7 +187,7 @@ describe("ProviderCommandReactor", () => {
       model: "gpt-5-codex",
     };
     const startSessionEffect = input?.startSessionEffect;
-    const startSession = vi.fn((_: unknown, input: unknown) => {
+    const startSession = vi.fn((_: unknown, input: unknown, _fork?: unknown) => {
       const sessionIndex = nextSessionIndex++;
       const resumeCursor =
         typeof input === "object" && input !== null && "resumeCursor" in input
@@ -392,7 +393,9 @@ describe("ProviderCommandReactor", () => {
             continuationKey:
               driverKind === ProviderDriverKind.make("codex")
                 ? (input?.codexHome ?? "codex:home:/shared-codex")
-                : `${driverKind}:instance:${instanceId}`,
+                : driverKind === ProviderDriverKind.make("claudeAgent") && input?.claudeHome
+                  ? input.claudeHome
+                  : `${driverKind}:instance:${instanceId}`,
           },
         });
       },
@@ -4942,6 +4945,7 @@ describe("ProviderCommandReactor", () => {
       index: number,
       providerInstanceId: ProviderInstanceId,
       answer?: string,
+      claudeForkPoint?: { sessionId: string; messageId: string },
     ) => {
       const id = String(index);
       const turnId = asTurnId("turn-" + id);
@@ -4959,6 +4963,9 @@ describe("ProviderCommandReactor", () => {
             type: "thread.session.set",
             threadId,
             commandId: CommandId.make("session-" + id + status),
+            ...(status === "ready" && claudeForkPoint
+              ? { completedTurnId: turnId, claudeForkPoint }
+              : {}),
             createdAt,
             session: {
               threadId,
@@ -5091,6 +5098,78 @@ describe("ProviderCommandReactor", () => {
       history: [{ prompt: "later 1", answer: "answer 1" }],
     });
   });
+
+  it.each(["copied", "missing", "changed", "wrong session", "different mode"] as const)(
+    "uses an exact Claude cut point after restart and handles %s native history",
+    async (mode) => {
+      const sessionId = "971176b2-55bd-4dd2-8d28-c7e7d105ef32";
+      const child = "971176b2-55bd-4dd2-8d28-c7e7d105ef33";
+      const messageId = "971176b2-55bd-4dd2-8d28-c7e7d105ef34";
+      const instanceId = ProviderInstanceId.make("claudeAgent");
+      const config = {
+        baseDir: NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-native-")),
+        fileBacked: true,
+        threadModelSelection: { instanceId, model: "claude-sonnet-4-6" },
+      };
+      const h = await createHarness({
+        ...config,
+        startSessionEffect: (session) =>
+          Effect.succeed({ ...session, resumeCursor: { resume: sessionId } }),
+      });
+      const { complete } = conversationFixture(h);
+      await complete(1, instanceId, "selected reply", {
+        sessionId: mode === "wrong session" ? child : sessionId,
+        messageId,
+      });
+      await complete(2, instanceId, "later reply", { sessionId, messageId: child });
+      await h.runEffect(h.engine.dispatch(fork));
+      await h.runEffect(
+        h.engine.dispatch({
+          type: "thread.delete",
+          commandId: CommandId.make("remove-claude-source"),
+          threadId: fork.sourceThreadId,
+        }),
+      );
+      await closeHarness();
+      const restarted = await createHarness({
+        ...config,
+        ...(mode === "changed" ? { claudeHome: "other-account" } : {}),
+        startSessionEffect: (session) =>
+          Effect.succeed(
+            mode === "copied"
+              ? { ...session, nativeForkId: child, resumeCursor: { resume: child } }
+              : session,
+          ),
+      });
+      if (mode === "different mode") {
+        await restarted.runEffect(
+          restarted.engine.dispatch({
+            type: "thread.runtime-mode.set",
+            commandId: CommandId.make("fork-change-mode"),
+            threadId: fork.threadId,
+            runtimeMode: "full-access",
+            createdAt: fork.createdAt,
+          }),
+        );
+      }
+      const turn = turnFor(fork.threadId);
+      await restarted.runEffect(
+        restarted.engine.dispatch({
+          ...turn,
+          runtimeMode: mode === "different mode" ? "full-access" : turn.runtimeMode,
+        }),
+      );
+      await waitFor(() => restarted.sendTurn.mock.calls.length === 1);
+      const request = restarted.startSession.mock.calls[0]?.[2];
+      if (mode === "changed" || mode === "wrong session" || mode === "different mode")
+        expect(request).toBeUndefined();
+      else expect(request).toMatchObject({ sessionId, messageId });
+      const sent = restarted.sendTurn.mock.calls[0]?.[0] as { input: string };
+      if (mode === "copied") expect(sent.input).toBe(turn.message.text);
+      else expect(sent.input).toContain("selected reply");
+      expect(sent.input).not.toContain("later reply");
+    },
+  );
 
   it("bounds fork context at a Unicode boundary before encoding the snapshot", async () => {
     const h = await createHarness();
