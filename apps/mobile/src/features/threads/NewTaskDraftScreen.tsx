@@ -13,6 +13,7 @@ import {
   usePreventRemove,
 } from "@react-navigation/native";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { parseSideChatCommand } from "@notcodex/shared/sideChat";
 import { Alert, Platform, Pressable, ScrollView, View, useColorScheme } from "react-native";
 import {
   KeyboardController,
@@ -750,6 +751,15 @@ export function NewTaskDraftScreen(props: {
       ? (draft.interactionMode ?? flow.interactionMode)
       : "default";
     const initialMessageText = draft.text.trim();
+    if (
+      parseSideChatCommand(initialMessageText, flow.selectedProviderStatus?.slashCommands) !== null
+    ) {
+      Alert.alert(
+        "Side chat unavailable",
+        "Send the first message in the parent thread before starting a side chat.",
+      );
+      return;
+    }
 
     if (
       !modelSelection ||

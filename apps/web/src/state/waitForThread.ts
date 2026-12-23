@@ -1,3 +1,4 @@
+import { waitForThreadState as waitForState } from "@notcodex/client-runtime/state/runtime";
 import type { ScopedThreadRef } from "@notcodex/contracts";
 import type { Atom } from "effect/unstable/reactivity";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -18,42 +19,5 @@ export async function waitForThreadState<A>(
   ready: (thread: A) => boolean,
   timeoutMs: number,
 ): Promise<boolean> {
-  const getThread = () => appAtomRegistry.get(threadAtom);
-  const thread = getThread();
-
-  if (ready(thread)) {
-    return true;
-  }
-
-  return await new Promise<boolean>((resolve) => {
-    let settled = false;
-    let timeoutId: ReturnType<typeof globalThis.setTimeout> | null = null;
-    const finish = (result: boolean) => {
-      if (settled) {
-        return;
-      }
-      settled = true;
-      if (timeoutId !== null) {
-        globalThis.clearTimeout(timeoutId);
-      }
-      unsubscribe();
-      resolve(result);
-    };
-
-    const unsubscribe = appAtomRegistry.subscribe(threadAtom, (thread) => {
-      if (!ready(thread)) {
-        return;
-      }
-      finish(true);
-    });
-
-    if (ready(getThread())) {
-      finish(true);
-      return;
-    }
-
-    timeoutId = globalThis.setTimeout(() => {
-      finish(false);
-    }, timeoutMs);
-  });
+  return waitForState(appAtomRegistry, threadAtom, ready, timeoutMs);
 }

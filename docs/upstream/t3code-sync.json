@@ -6306,8 +6306,8 @@
     },
     {
       "sha": "4cd2f0fcee2dadb5b09a1aa4388a9525e2f01494",
-      "disposition": "defer",
-      "notes": "Web and desktop check the original thread and message in V2 run history. An unconfirmed retry requires explicit dismissal before another send. Mobile has fork recovery but still lacks inline side chat commands."
+      "disposition": "port",
+      "notes": "Both clients run the same fork and first-message recovery. A matching V2 run confirms an uncertain send. An explicit choice is required to forget it."
     },
     {
       "sha": "31d0c2fb51335ffd52a1d36fb2c1c6f3e4d404ea",
@@ -6338,6 +6338,26 @@
       "sha": "401585c314a0e9e42a8911268e66c68fb50ca43f",
       "disposition": "port",
       "notes": "Resend the original side chat creation command on up to two replacement connections. Preserve the command ID, thread ID and timestamp for the server receipt."
+    },
+    {
+      "sha": "0f28f6f6a00130e71e127e849d8e01cd46668588",
+      "disposition": "port",
+      "notes": "Mobile routes /side and /btw to a child before any parent outbox, queue, steering or restart logic. Offer the commands only at the start of an active parent composer."
+    },
+    {
+      "sha": "9dff4aa7d28482bc470105042c3914db5c1da921",
+      "disposition": "port",
+      "notes": "Persist a random child ID and stage in the mobile SQLite key-value store under a digest. Synchronous removal prevents an earlier cleanup from deleting a new attempt. Check the first run on retry after restart."
+    },
+    {
+      "sha": "e455200077ce60806a01c8f28435b58860dcfc74",
+      "disposition": "port",
+      "notes": "Apply the mobile composer model and permission settings to the side question only. Reject changed permission settings on a recovered child. Desktop checks the inherited modes before sending."
+    },
+    {
+      "sha": "052ca497cf1103b001327bcd964188a71dfec213",
+      "disposition": "defer",
+      "notes": "Mobile side questions send ordered attachments, file references and review text. Desktop preserves its terminal, preview and review context. Dedicated structured mobile context records remain open."
     }
   ]
 }

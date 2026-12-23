@@ -11,6 +11,10 @@
       "types": "./src/threadEnvMode.ts",
       "import": "./src/threadEnvMode.ts"
     },
+    "./sideChat": {
+      "types": "./src/sideChat.ts",
+      "import": "./src/sideChat.ts"
+    },
     "./model": {
       "types": "./src/model.ts",
       "import": "./src/model.ts"

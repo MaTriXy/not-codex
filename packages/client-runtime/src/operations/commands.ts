@@ -508,7 +508,7 @@ export const deliverSideChatTurn = Effect.fn("EnvironmentCommands.deliverSideCha
     if (Option.isSome(result.value)) return true;
     return yield* confirmSideChatTurn(threadId, input.turn.message.messageId);
   }
-  if (!isLostTransportCause(result.cause)) return yield* result;
+  if (!isLostTransportCause(result.cause)) return yield* Effect.failCause(result.cause);
   if (!(yield* waitForReplacement(original.value))) return false;
   return yield* confirmSideChatTurn(threadId, input.turn.message.messageId);
 });

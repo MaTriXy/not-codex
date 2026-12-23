@@ -13,7 +13,8 @@ import {
 import type { ChatAttachment, ModelSelection, EnvironmentId, ThreadId } from "@notcodex/contracts";
 import * as Option from "effect/Option";
 import { useMemo, useState } from "react";
-import { Pressable, ScrollView, View } from "react-native";
+import { parseSideChatCommand } from "@notcodex/shared/sideChat";
+import { Alert, Pressable, ScrollView, View } from "react-native";
 import { AppText as Text, AppTextInput } from "../../components/AppText";
 import { useThreadDetail } from "../../state/use-thread-detail";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -30,6 +31,7 @@ export function WaitingThreadMessages(props: {
   canCancel: boolean;
   canMove: boolean;
   canEdit: boolean;
+  sideChatsAvailable: boolean;
   canEditAttachments: boolean;
   editModel?: ModelSelection | undefined;
   connected: boolean;
@@ -214,6 +216,10 @@ export function WaitingThreadMessages(props: {
                 disabled={offline || draft.saving || draft.picking || !editInput}
                 onPress={async () => {
                   if (!editInput) return;
+                  if (props.sideChatsAvailable && parseSideChatCommand(draft.text) !== null) {
+                    Alert.alert("Queued message", "Use the main composer to ask a side question.");
+                    return;
+                  }
                   setDraft({ ...draft, saving: true });
                   const result = await edit({
                     environmentId: props.environmentId,

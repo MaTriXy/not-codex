@@ -78,3 +78,17 @@ it("keeps provider and built-in commands but excludes slash skills on later line
     "pcmd:review",
   ]);
 });
+
+describe("side chat shortcuts", () => {
+  it("offers leading commands only in supported parent threads without requiring plan mode", () => {
+    expect(
+      buildSlashCommandItems("sid", null, true, false, 0, true).map((item) => item.label),
+    ).toEqual(["/side"]);
+    expect(
+      buildSlashCommandItems("bt", null, true, false, 0, true).map((item) => item.label),
+    ).toEqual(["/btw"]);
+    expect(buildSlashCommandItems("sid", null, true, true, 1, true)).toEqual([]);
+    expect(buildSlashCommandItems("sid", null, false, true, 0, true)).toEqual([]);
+    expect(buildSlashCommandItems("sid", null, true, true)).toEqual([]);
+  });
+});

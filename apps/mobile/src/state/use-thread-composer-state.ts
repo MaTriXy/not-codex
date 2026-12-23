@@ -1,3 +1,5 @@
+import { parseSideChatCommand } from "@notcodex/shared/sideChat";
+import { useStartSideChat } from "./use-start-side-chat";
 import { validateDraftFileAttachments } from "../lib/attachmentUpload";
 import { activeSteerTarget } from "@notcodex/shared/waitingRuns";
 import { Alert } from "react-native";
@@ -10,7 +12,7 @@ import {
 import { threadEnvironment } from "./threads";
 import { useAtomCommand } from "./use-atom-command";
 import { useAtomValue } from "@effect/atom-react";
-import { useCallback, useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 
 import {
   CommandId,
@@ -86,7 +88,11 @@ export function useThreadDraftForThread(input: {
   };
 }
 
-export function useThreadComposerState() {
+export function useThreadComposerState(
+  onOpenSideChat: (environmentId: EnvironmentId, threadId: ThreadId, title?: string) => void,
+) {
+  const startSideChat = useStartSideChat();
+  const starting = useRef(false);
   const { selectedThread: selectedThreadShell } = useThreadSelection();
   const selectedThreadDetail = useSelectedThreadDetail();
   const config = useEnvironmentServerConfig(selectedThreadShell?.environmentId ?? null);
@@ -175,6 +181,54 @@ export function useThreadComposerState() {
     !selectedThreadShell?.hasPendingUserInput
       ? currentSession.activeTurnId
       : null;
+  const onNewSideChat = useCallback(
+    async (question?: string) => {
+      const source = selectedThreadShell;
+      if (!source || starting.current) return;
+      if (!capabilities?.sideChats || source.sideChatOf || source.archivedAt) {
+        Alert.alert(
+          "Side chat unavailable",
+          capabilities?.sideChats
+            ? "Open an active parent thread to start a side chat."
+            : "Connect to a server that supports side chats.",
+        );
+        return;
+      }
+      starting.current = true;
+      try {
+        const { environmentId, id: threadId } = source;
+        const draft = getComposerDraftSnapshot(scopedThreadKey(environmentId, threadId));
+        const result = await startSideChat(
+          { environmentId, threadId },
+          source,
+          question === undefined
+            ? undefined
+            : {
+                text: question,
+                modelSelection: resolveDraftModel(draft.modelSelection, source.modelSelection),
+                messageDispatch: supportsMessageDispatch,
+              },
+        );
+        onOpenSideChat(environmentId, result.threadId, result.title);
+      } catch (error) {
+        Alert.alert(
+          "Side chat not started",
+          error instanceof Error ? error.message : "Check your connection and try again.",
+        );
+      } finally {
+        starting.current = false;
+      }
+    },
+    [
+      capabilities?.sideChats,
+      selectedThreadShell,
+      startSideChat,
+      onOpenSideChat,
+      resolveDraftModel,
+      supportsMessageDispatch,
+    ],
+  );
+
   const onSendMessage = useCallback(
     async (mode?: "queue_after_active" | "restart_active" | RestartProviderOption) => {
       if (!selectedThreadShell) {
@@ -195,6 +249,25 @@ export function useThreadComposerState() {
         return null;
       }
 
+      // Older environments can expose a provider command with the same name.
+      const question = parseSideChatCommand(
+        text,
+        capabilities?.sideChats
+          ? undefined
+          : config?.providers.find(
+              (provider) => provider.instanceId === thread.modelSelection.instanceId,
+            )?.slashCommands,
+      );
+
+      if (question !== null) {
+        if (!question && !attachments.length) {
+          Alert.alert("Ask a side question", "Type a question after /side or /btw.");
+          return null;
+        }
+        await onNewSideChat(question);
+        // The parent feed must not anchor or arm a Live Activity for a child message.
+        return null;
+      }
       const queueAfterActive = mode === "queue_after_active";
       const target = typeof mode === "object" ? mode : undefined;
       if (
@@ -282,6 +355,7 @@ export function useThreadComposerState() {
       capabilities,
       canQueueMessage,
       restartTurnId,
+      onNewSideChat,
       resolveDraftModel,
     ],
   );
@@ -459,6 +533,7 @@ export function useThreadComposerState() {
     onNativePasteImages,
     onRemoveDraftImage,
     onSendMessage,
+    onNewSideChat,
     onUpdateModelSelection,
     onUpdateRuntimeMode,
     onUpdateInteractionMode,
