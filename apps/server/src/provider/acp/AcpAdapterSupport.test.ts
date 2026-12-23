@@ -5,6 +5,31 @@ import { ProviderDriverKind, ThreadId } from "@notcodex/contracts";
 import { acpPermissionOutcome, mapAcpToAdapterError } from "./AcpAdapterSupport.ts";
 
 describe("AcpAdapterSupport", () => {
+  it.each(["cursor", "grok"])(
+    "explains blocked %s command sandboxes on open and prompt without exposing native details",
+    (provider) => {
+      const nested = new Error("sandboxing is not supported on private-host");
+      for (const details of [
+        { method: "session/new", data: { details: "sandboxing is not supported on private-host" } },
+        { method: "session/prompt", cause: new Error("wrapped", { cause: nested }) },
+      ]) {
+        const error = mapAcpToAdapterError(
+          ProviderDriverKind.make(provider),
+          ThreadId.make("t"),
+          details.method,
+          new EffectAcpErrors.AcpRequestError({
+            code: -32603,
+            errorMessage: "private-host",
+            ...details,
+          }),
+        );
+        expect(error.message).toContain("command sandbox");
+        expect(error.message).toContain("reconnect");
+        expect(error.message).not.toContain("private-host");
+        expect("cause" in error ? error.cause : undefined).toBeUndefined();
+      }
+    },
+  );
   it("maps ACP approval decisions to permission outcomes", () => {
     expect(acpPermissionOutcome("accept")).toBe("allow-once");
     expect(acpPermissionOutcome("acceptForSession")).toBe("allow-always");

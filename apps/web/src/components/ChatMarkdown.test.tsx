@@ -1,3 +1,4 @@
+import ChatMarkdown from "./ChatMarkdown";
 import { renderToStaticMarkup } from "react-dom/server";
 import { PullRequestMarkdown, PullRequestPageContext } from "./pullRequest/PullRequestMarkdown";
 import { EnvironmentId } from "@notcodex/contracts";
@@ -102,6 +103,62 @@ describe("shouldUseMarkdownFileBrowserPrimaryAction", () => {
 
 describe("Markdown in GitHub pull requests", () => {
   const page = "https://github.com/acme/web/pull/7";
+  it("links GitHub issues, commits, users and teams only in PR prose", () => {
+    const text = "Closes #123 and other/project#9. GH-26 @julius @team/mobile abc1234abcdef";
+    const render = (url?: string) =>
+      renderToStaticMarkup(
+        <ChatMarkdown
+          text={text}
+          githubPageUrl={url}
+          cwd="/repo"
+          environmentId={EnvironmentId.make("env")}
+        />,
+      );
+    const html = render(page);
+    for (const path of [
+      "acme/web/issues/123",
+      "other/project/issues/9",
+      "acme/web/issues/26",
+      "julius",
+      "orgs/team/teams/mobile",
+      "acme/web/commit/abc1234abcdef",
+    ]) {
+      expect(html).toContain(`href="https://github.com/${path}"`);
+    }
+    expect(render()).not.toContain("github.com");
+    expect(render("https://user:secret@github.com/acme/repo/pull/1")).not.toContain("github.com");
+  });
+
+  it("leaves code, escapes, emails, packages, decorators, bots and existing links alone", () => {
+    const text = [
+      "renovate[bot]@users.noreply.github.com @pytest.mark.skip @angular/* @renovate[bot] #ff00aa80 deadbeef.png",
+      "\\#123 `#12` [#45](https://example.org/) <a href='https://example.com/'>@user</a>",
+      "```\n#678\n```",
+    ].join("\n\n");
+    const html = renderToStaticMarkup(
+      <ChatMarkdown
+        text={text}
+        githubPageUrl={page}
+        cwd="/repo"
+        environmentId={EnvironmentId.make("env")}
+      />,
+    );
+    expect(html).not.toContain("github.com/acme");
+    expect(html).not.toMatch(/href="https:\/\/github\.com\//u);
+    expect(html).toContain('href="https://example.org/"');
+  });
+  it("respects escapes per occurrence of a repeated reference", () => {
+    const html = renderToStaticMarkup(
+      <ChatMarkdown
+        githubPageUrl={page}
+        text={"\\#123 #123 and #1234"}
+        cwd="/repo"
+        environmentId={EnvironmentId.make("env")}
+      />,
+    );
+    expect(html.match(/href="https:\/\/github.com\/acme\/web\/issues\/123"/gu)).toHaveLength(1);
+    expect(html).toContain('href="https://github.com/acme/web/issues/1234"');
+  });
   it("renders links and images in the PR body with the same page context", () => {
     const body = renderToStaticMarkup(
       <PullRequestPageContext.Provider value={page}>

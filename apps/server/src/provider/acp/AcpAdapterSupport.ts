@@ -28,6 +28,28 @@ function isMcpStartupFailure(error: EffectAcpErrors.AcpRequestError, method: str
   return typeof data.details === "string" && /^MCP .+ initialize failed:/u.test(data.details);
 }
 
+// Cursor and Grok can report sandbox startup failures during session open
+// or lazily on the first command. ACP sometimes wraps the original cause.
+function unsupportedCommandSandbox(error: EffectAcpErrors.AcpRequestError) {
+  const seen = new Set<object>();
+  const unsupported = (value: unknown) =>
+    typeof value === "string" && value.includes("sandboxing is not supported");
+  if (
+    error.data &&
+    typeof error.data === "object" &&
+    "details" in error.data &&
+    unsupported(error.data.details)
+  )
+    return true;
+  let current: unknown = error;
+  while (current instanceof Error && !seen.has(current)) {
+    if (unsupported(current.message)) return true;
+    seen.add(current);
+    current = current.cause;
+  }
+  return false;
+}
+
 export function mapAcpToAdapterError(
   provider: ProviderDriverKind,
   threadId: ThreadId,
@@ -49,6 +71,18 @@ export function mapAcpToAdapterError(
       method,
       detail:
         "The agent could not initialize an MCP server. Check the agent's MCP server settings and reconnect.",
+    });
+  }
+  if (
+    (provider === "cursor" || provider === "grok") &&
+    isAcpRequestError(error) &&
+    unsupportedCommandSandbox(error)
+  ) {
+    return new ProviderAdapterRequestError({
+      provider,
+      method,
+      detail:
+        "The agent could not start its command sandbox. Check that the provider CLI supports sandboxing on this host and that your system policy allows its sandbox helper, then reconnect.",
     });
   }
   return new ProviderAdapterRequestError({

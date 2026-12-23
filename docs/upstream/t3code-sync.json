@@ -5108,6 +5108,36 @@
       "sha": "474fe55e413ec40033753bb26d885f272b3f6652",
       "disposition": "port",
       "notes": "Load offline project orchestration and the full server only on demand. Live commands keep the local SQLite-backed administrative authentication flow. Test CLI construction with a fresh Node module graph."
+    },
+    {
+      "sha": "47060ed799bedcad567f6922e7e228d23e225c4b",
+      "disposition": "port",
+      "notes": "Restrict GitHub commit references in PR Markdown to avoid false positives in UUIDs, filenames, paths, ranges and tags."
+    },
+    {
+      "sha": "316e7fe4e4679ca8d4987ac58b909aa1fff2633b",
+      "disposition": "port",
+      "notes": "Resolve GH-prefixed references against the current GitHub repository."
+    },
+    {
+      "sha": "2f81838734273fd9ffa52e9b9a506646eb9124f2",
+      "disposition": "port",
+      "notes": "Exclude hash-prefixed hexadecimal colors from GitHub commit links."
+    },
+    {
+      "sha": "55b04fda64d3496b3c99ae3526b5bae96ec61849",
+      "disposition": "port",
+      "notes": "Keep GitHub bot mentions out of user profile links."
+    },
+    {
+      "sha": "fb04ce514a86468ece9488316344edd2428336e9",
+      "disposition": "port",
+      "notes": "Adapt the GitHub reference parser and its tests for sanitized PR Markdown. Skip email fragments, decorators and package scopes. Preserve explicit links, escapes, code and ordinary chat."
+    },
+    {
+      "sha": "bd8b923852ee92e8930b6d2bfdf77ac964a2dbce",
+      "disposition": "port",
+      "notes": "Map wrapped sandbox failures from Cursor and Grok ACP to a private, actionable diagnostic. Keep the selected access mode. The upstream SDK and its unsandboxed text generation retry are absent here."
     }
   ]
 }
