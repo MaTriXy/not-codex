@@ -903,6 +903,7 @@ it.live("reverts to an earlier checkpoint and trims checkpoint projections + git
         NodeFS.readFileSync(NodePath.join(harness.workspaceDir, "README.md"), "utf8"),
         "v2\n",
       );
+      yield* harness.drainCheckpointReactor;
       assert.equal(
         gitRefExists(harness.workspaceDir, checkpointRefForThreadTurn(THREAD_ID, 2)),
         false,
@@ -1460,6 +1461,7 @@ it.live("reverts claudeAgent turns and rolls back provider conversation state", 
           gitRefExists(harness.workspaceDir, checkpointRefForThreadTurn(THREAD_ID, 1)),
           true,
         );
+        yield* harness.drainCheckpointReactor;
         assert.equal(
           gitRefExists(harness.workspaceDir, checkpointRefForThreadTurn(THREAD_ID, 2)),
           false,

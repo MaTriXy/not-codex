@@ -67,6 +67,8 @@ export class CheckpointStore extends Context.Service<
       input: Omit<RestoreCheckpointInput, "fallbackToHead">,
     ) => Effect.Effect<boolean, CheckpointStoreError>;
 
+    readonly rewindCheckpoint: VcsCheckpointOps["rewindCheckpoint"];
+
     /**
      * Restore workspace and staging state to a checkpoint.
      *
@@ -161,6 +163,10 @@ export const make = Effect.gen(function* () {
     isGitRepository,
     captureCheckpoint,
     hasCheckpointRef,
+    rewindCheckpoint: Effect.fn("rewindCheckpoint")(function* (input) {
+      const checkpoints = yield* resolveCheckpoints("CheckpointStore.rewindCheckpoint", input.cwd);
+      return yield* checkpoints.rewindCheckpoint(input);
+    }),
     restoreCheckpoint,
     diffCheckpoints,
     deleteCheckpointRefs,

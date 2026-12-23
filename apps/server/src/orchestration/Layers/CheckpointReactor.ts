@@ -709,11 +709,19 @@ const make = Effect.gen(function* () {
       return;
     }
 
-    const restored = yield* checkpointStore.restoreCheckpoint({
-      cwd: sessionRuntime.value.cwd,
-      checkpointRef: targetCheckpointRef,
-      fallbackToHead: event.payload.turnCount === 0,
-    });
+    const { cwd, threadId } = sessionRuntime.value;
+    const restored = yield* Effect.gen(function* () {
+      const applied = yield* checkpointStore.rewindCheckpoint({
+        cwd,
+        checkpointRef: targetCheckpointRef,
+        fallbackToHead: event.payload.turnCount === 0,
+      });
+      const numTurns = currentTurnCount - event.payload.turnCount;
+      if (applied && numTurns > 0) {
+        yield* providerService.rollbackConversation({ threadId, numTurns });
+      }
+      return applied;
+    }).pipe(Effect.scoped, Effect.ensuring(workspaceEntries.refresh(cwd)));
     if (!restored) {
       yield* appendRevertFailureActivity({
         threadId: event.payload.threadId,
@@ -724,18 +732,15 @@ const make = Effect.gen(function* () {
       return;
     }
 
-    // Refresh the workspace entry index so the @-mention file picker
-    // reflects the reverted filesystem state.
-    yield* workspaceEntries.refresh(sessionRuntime.value.cwd);
+    yield* orchestrationEngine.dispatch({
+      type: "thread.revert.complete",
+      commandId: yield* serverCommandId("checkpoint-revert-complete"),
+      threadId: event.payload.threadId,
+      turnCount: event.payload.turnCount,
+      createdAt: now,
+    });
 
-    const rolledBackTurns = Math.max(0, currentTurnCount - event.payload.turnCount);
-    if (rolledBackTurns > 0) {
-      yield* providerService.rollbackConversation({
-        threadId: sessionRuntime.value.threadId,
-        numTurns: rolledBackTurns,
-      });
-    }
-
+    // Only retire refs once the durable timeline no longer references them.
     const staleCheckpointRefs: Array<CheckpointRef> = [];
     for (const checkpoint of thread.checkpoints) {
       if (checkpoint.checkpointTurnCount > event.payload.turnCount) {
@@ -744,31 +749,13 @@ const make = Effect.gen(function* () {
     }
 
     if (staleCheckpointRefs.length > 0) {
-      yield* checkpointStore.deleteCheckpointRefs({
-        cwd: sessionRuntime.value.cwd,
-        checkpointRefs: staleCheckpointRefs,
-      });
+      yield* checkpointStore
+        .deleteCheckpointRefs({
+          cwd,
+          checkpointRefs: staleCheckpointRefs,
+        })
+        .pipe(Effect.ignore({ log: "Warn" }));
     }
-
-    yield* orchestrationEngine
-      .dispatch({
-        type: "thread.revert.complete",
-        commandId: yield* serverCommandId("checkpoint-revert-complete"),
-        threadId: event.payload.threadId,
-        turnCount: event.payload.turnCount,
-        createdAt: now,
-      })
-      .pipe(
-        Effect.catch((error) =>
-          appendRevertFailureActivity({
-            threadId: event.payload.threadId,
-            turnCount: event.payload.turnCount,
-            detail: error.message,
-            createdAt: now,
-          }),
-        ),
-        Effect.asVoid,
-      );
   });
 
   const processDomainEvent = Effect.fn("processDomainEvent")(function* (event: OrchestrationEvent) {

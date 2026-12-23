@@ -5138,6 +5138,16 @@
       "sha": "bd8b923852ee92e8930b6d2bfdf77ac964a2dbce",
       "disposition": "port",
       "notes": "Map wrapped sandbox failures from Cursor and Grok ACP to a private, actionable diagnostic. Keep the selected access mode. The upstream SDK and its unsandboxed text generation retry are absent here."
+    },
+    {
+      "sha": "8c250e67f41718ccc207f907c7a19144d8a63c53",
+      "disposition": "port",
+      "notes": "Protect staging and working files during a rewind across the parent and populated submodules. Keep recovery data if Git prevents compensation and delete stale refs only after timeline persistence."
+    },
+    {
+      "sha": "65564c6f2d63658863d71678c6fa4792ae9c7861",
+      "disposition": "defer",
+      "notes": "Handle line breaks within hyphenated PDF search terms with the upstream PDF text viewer. The local client does not yet have this search layer."
     }
   ]
 }

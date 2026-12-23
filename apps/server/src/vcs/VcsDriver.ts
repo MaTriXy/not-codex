@@ -1,4 +1,5 @@
 import * as Context from "effect/Context";
+import type * as Scope from "effect/Scope";
 import type * as Effect from "effect/Effect";
 
 import type {
@@ -51,6 +52,10 @@ export interface VcsCheckpointOps {
   readonly hasCheckpointRef: (
     input: Omit<VcsRestoreCheckpointInput, "fallbackToHead">,
   ) => Effect.Effect<boolean, VcsError>;
+  /** Restore now and undo the restore if the enclosing rewind scope fails. */
+  readonly rewindCheckpoint: (
+    input: VcsRestoreCheckpointInput,
+  ) => Effect.Effect<boolean, VcsError, Scope.Scope>;
   readonly restoreCheckpoint: (
     input: VcsRestoreCheckpointInput,
   ) => Effect.Effect<boolean, VcsError>;

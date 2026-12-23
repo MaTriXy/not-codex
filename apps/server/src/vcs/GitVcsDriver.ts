@@ -3,6 +3,10 @@ import * as NodeCrypto from "node:crypto";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Result from "effect/Result";
+import type * as Scope from "effect/Scope";
+import { CHECKPOINT_REFS_PREFIX } from "../checkpointing/Utils.ts";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -10,6 +14,7 @@ import * as Path from "effect/Path";
 import { ChildProcessSpawner } from "effect/unstable/process";
 
 import {
+  CheckpointRef,
   GitCommandError,
   VcsProcessExitError,
   type VcsError,
@@ -665,7 +670,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
   // Gitlinks store the child HEAD, never its uncommitted edits. Enumerate the
   // populated modules in the index even if .gitmodules was deleted this turn.
   const checkpointSubmodules = Effect.fn("GitVcsDriver.checkpointSubmodules")(
-    function* (cwd: string) {
+    function* (cwd: string, required = false) {
       const operation = "GitVcsDriver.checkpoints.listSubmodules";
       const modes = yield* execute({
         operation,
@@ -683,6 +688,14 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         cwd,
         args: ["submodule", "foreach", "--quiet", 'printf "%s\\0%s\\0" "$displaypath" "$sm_path"'],
       });
+      if (required && result.stdoutTruncated)
+        return yield* new VcsProcessExitError({
+          operation,
+          command: "git submodule foreach",
+          cwd,
+          exitCode: 1,
+          detail: "Incomplete submodule listing.",
+        });
       const fields = splitNullSeparatedPaths(result.stdout, result.stdoutTruncated);
       const root = yield* fileSystem.realPath(cwd);
       const modules: Array<{ cwd: string; repositoryPath: string }> = [];
@@ -696,12 +709,22 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       }
       return modules;
     },
-    (effect, cwd) =>
+    (effect, cwd, required) =>
       effect.pipe(
         Effect.catch((cause) =>
-          Effect.logWarning("Could not list submodule checkpoints", { cwd, cause }).pipe(
-            Effect.as([]),
-          ),
+          required
+            ? Effect.fail(
+                new VcsProcessExitError({
+                  operation: "GitVcsDriver.checkpoints.listSubmodules",
+                  command: "git submodule foreach",
+                  cwd,
+                  exitCode: 1,
+                  detail: cause.message,
+                }),
+              )
+            : Effect.logWarning("Could not list submodule checkpoints", { cwd, cause }).pipe(
+                Effect.as([]),
+              ),
         ),
       ),
   );
@@ -777,7 +800,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     if (result.stdoutTruncated) return result.stdout;
     const patches = [result.stdout];
     let available = remaining - Buffer.byteLength(result.stdout);
-    for (const { cwd, repositoryPath } of yield* checkpointSubmodules(input.cwd)) {
+    for (const { cwd, repositoryPath } of yield* checkpointSubmodules(input.cwd, false)) {
       if (available <= 0) break;
       // A pre-upgrade checkpoint may have no matching child snapshot.
       if (
@@ -796,88 +819,267 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     return patches.join("");
   });
 
+  const captureFiles = Effect.fn("GitVcsDriver.captureFiles")(function* (
+    input: VcsDriver.VcsCaptureCheckpointInput,
+    indexCopy?: string,
+  ) {
+    const operation = "GitVcsDriver.checkpoints.captureCheckpoint";
+    const gitCommonDir = yield* resolveGitCommonDir(input.cwd);
+    const tempIndexPath = path.join(
+      gitCommonDir,
+      `notcodex-checkpoint-index-${NodeCrypto.randomUUID()}`,
+    );
+    const commitEnv: NodeJS.ProcessEnv = {
+      ...process.env,
+      GIT_INDEX_FILE: tempIndexPath,
+      GIT_AUTHOR_NAME: "Not Codex",
+      GIT_AUTHOR_EMAIL: "notcodex@users.noreply.github.com",
+      GIT_COMMITTER_NAME: "Not Codex",
+      GIT_COMMITTER_EMAIL: "notcodex@users.noreply.github.com",
+    };
+
+    const cleanupTempIndex = fileSystem.remove(tempIndexPath, { force: true }).pipe(Effect.ignore);
+
+    return yield* Effect.gen(function* () {
+      if (indexCopy) {
+        yield* fileSystem.copyFile(indexCopy, tempIndexPath).pipe(
+          Effect.mapError(
+            (cause) =>
+              new VcsProcessExitError({
+                operation,
+                cwd: input.cwd,
+                command: "git index copy",
+                exitCode: 1,
+                detail: cause.message,
+              }),
+          ),
+        );
+      } else if (yield* hasHeadCommit(input.cwd)) {
+        yield* execute({
+          operation,
+          cwd: input.cwd,
+          args: ["read-tree", "HEAD"],
+          env: commitEnv,
+        });
+      }
+
+      yield* execute({
+        operation,
+        cwd: input.cwd,
+        args: ["add", "-A", "--", "."],
+        env: commitEnv,
+      });
+
+      const writeTreeResult = yield* execute({
+        operation,
+        cwd: input.cwd,
+        args: ["write-tree"],
+        env: commitEnv,
+      });
+      const treeOid = writeTreeResult.stdout.trim();
+      if (treeOid.length === 0) {
+        return yield* new VcsProcessExitError({
+          operation,
+          command: "git write-tree",
+          cwd: input.cwd,
+          exitCode: 0,
+          detail: "git write-tree returned an empty tree oid.",
+        });
+      }
+
+      const message = `notcodex checkpoint ref=${input.checkpointRef}`;
+      const commitTreeResult = yield* execute({
+        operation,
+        cwd: input.cwd,
+        args: ["commit-tree", treeOid, "-m", message],
+        env: commitEnv,
+      });
+      const commitOid = commitTreeResult.stdout.trim();
+      if (commitOid.length === 0) {
+        return yield* new VcsProcessExitError({
+          operation,
+          command: "git commit-tree",
+          cwd: input.cwd,
+          exitCode: 0,
+          detail: "git commit-tree returned an empty commit oid.",
+        });
+      }
+
+      yield* execute({
+        operation,
+        cwd: input.cwd,
+        args: ["update-ref", input.checkpointRef, commitOid],
+      });
+      return commitOid;
+    }).pipe(Effect.ensuring(cleanupTempIndex));
+  });
+
+  const resolveRestoreTarget = Effect.fn("GitVcsDriver.resolveRestoreTarget")(function* (
+    input: VcsDriver.VcsRestoreCheckpointInput,
+  ) {
+    let commitOid = yield* resolveCheckpointCommit(input.cwd, input.checkpointRef);
+
+    if (!commitOid && input.fallbackToHead === true) {
+      commitOid = yield* resolveHeadCommit(input.cwd);
+    }
+
+    return commitOid;
+  });
+
+  const restoreFiles = Effect.fn("GitVcsDriver.restoreFiles")(function* (
+    cwd: string,
+    commitOid: string,
+  ) {
+    const operation = "GitVcsDriver.checkpoints.restoreCheckpoint";
+    yield* execute({
+      operation,
+      cwd,
+      args: [
+        "restore",
+        "--no-recurse-submodules",
+        "--source",
+        commitOid,
+        "--worktree",
+        "--staged",
+        "--",
+        ".",
+      ],
+    });
+    yield* execute({
+      operation,
+      cwd,
+      args: ["clean", "-fd", "--", "."],
+    });
+
+    const headExists = yield* hasHeadCommit(cwd);
+    if (headExists) {
+      yield* execute({
+        operation,
+        cwd,
+        args: ["reset", "--quiet", "--", "."],
+      });
+    }
+  });
+
+  // A commit can hold file contents, but cannot represent partial staging,
+  // intent-to-add, conflicts or index flags. Keep both until the provider agrees.
+  const prepareRewind = Effect.fn("GitVcsDriver.prepareRewind")(
+    function* (cwd: string, target: string) {
+      const operation = "GitVcsDriver.checkpoints.rewindCheckpoint";
+      const ref = CheckpointRef.make(
+        `${CHECKPOINT_REFS_PREFIX}/pre-rewind/${NodeCrypto.randomUUID()}`,
+      );
+      const fail = (detail: string) =>
+        new VcsProcessExitError({ operation, command: "git restore", cwd, exitCode: 1, detail });
+      const located = yield* execute({
+        operation,
+        cwd,
+        args: ["rev-parse", "--git-path", "index"],
+      });
+      const index = path.resolve(
+        yield* fileSystem.realPath(cwd),
+        located.stdout.replace(/\n$/, ""),
+      );
+      const lock = index + ".lock";
+      if (yield* fileSystem.exists(lock)) return yield* fail("The Git index is locked.");
+      let retain = false;
+      const directory = yield* Effect.acquireRelease(
+        fileSystem.makeTempDirectory({
+          directory: path.dirname(index),
+          prefix: "notcodex-pre-rewind-",
+        }),
+        (dir) =>
+          retain
+            ? Effect.void
+            : fileSystem.remove(dir, { recursive: true }).pipe(Effect.ignore({ log: "Warn" })),
+      );
+      const copy = path.join(directory, "index");
+      const existed = yield* fileSystem.exists(index);
+      if (existed) {
+        const mtime = (yield* fileSystem.stat(index)).mtime;
+        yield* fileSystem.copyFile(index, copy);
+        // Avoid hiding racy changes. A split index must survive shared-index expiry.
+        if (Option.isSome(mtime)) {
+          const at = Math.floor(mtime.value.getTime() / 1000);
+          yield* fileSystem.utimes(copy, at, at);
+        }
+        yield* execute({
+          operation,
+          cwd,
+          args: ["-c", "core.splitIndex=false", "update-index", "--no-split-index"],
+          env: { ...process.env, GIT_INDEX_FILE: copy },
+        });
+      }
+      let changed = false;
+      yield* Effect.addFinalizer((exit) =>
+        Effect.gen(function* () {
+          if (changed && Exit.isFailure(exit)) {
+            const files = yield* Effect.result(restoreFiles(cwd, original));
+            const staging = yield* Effect.result(
+              Effect.acquireUseRelease(
+                fileSystem.writeFileString(lock, "", { flag: "wx" }),
+                () =>
+                  existed
+                    ? fileSystem.rename(copy, index)
+                    : fileSystem.remove(index, { force: true }),
+                () => fileSystem.remove(lock, { force: true }).pipe(Effect.ignore),
+              ),
+            );
+            if (Result.isFailure(files) || Result.isFailure(staging)) {
+              retain = true;
+              return yield* Effect.logError(
+                "Rewind recovery incomplete. Retained Git recovery data.",
+                { cwd, ref, directory, files, staging },
+              );
+            }
+          }
+          yield* execute({ operation, cwd, args: ["update-ref", "-d", ref] }).pipe(
+            Effect.ignore({ log: "Warn" }),
+          );
+        }),
+      );
+      const original = yield* captureFiles({ cwd, checkpointRef: ref }, existed ? copy : undefined);
+      return {
+        apply: Effect.suspend(() => {
+          changed = true;
+          return restoreFiles(cwd, target);
+        }),
+      };
+    },
+    (effect, cwd) =>
+      effect.pipe(
+        Effect.mapError(
+          (cause) =>
+            new VcsProcessExitError({
+              operation: "GitVcsDriver.checkpoints.rewindCheckpoint",
+              command: "git index backup",
+              cwd,
+              exitCode: 1,
+              detail: cause.message,
+            }),
+        ),
+      ),
+  );
+
+  // Freeze the participating repositories before changing any index. The target
+  // itself may remove a gitlink. Older checkpoints can lack child refs.
+  const planRewind = Effect.fn("GitVcsDriver.planRewind")(function* (
+    input: VcsDriver.VcsRestoreCheckpointInput,
+  ): Effect.fn.Return<Array<Effect.Effect<void, VcsError>>, VcsError, Scope.Scope> {
+    const target = yield* resolveRestoreTarget(input);
+    if (!target) return [];
+    const plan = [(yield* prepareRewind(input.cwd, target)).apply];
+    for (const { cwd } of yield* checkpointSubmodules(input.cwd, true)) {
+      plan.push(...(yield* planRewind({ ...input, cwd, fallbackToHead: false })));
+    }
+    return plan;
+  });
+
   const checkpoints: VcsDriver.VcsCheckpointOps = {
     captureCheckpoint: Effect.fn("GitVcsDriver.checkpoints.captureCheckpoint")(function* (input) {
-      const operation = "GitVcsDriver.checkpoints.captureCheckpoint";
-      const gitCommonDir = yield* resolveGitCommonDir(input.cwd);
-      const tempIndexPath = path.join(
-        gitCommonDir,
-        `notcodex-checkpoint-index-${NodeCrypto.randomUUID()}`,
-      );
-      const commitEnv: NodeJS.ProcessEnv = {
-        ...process.env,
-        GIT_INDEX_FILE: tempIndexPath,
-        GIT_AUTHOR_NAME: "Not Codex",
-        GIT_AUTHOR_EMAIL: "notcodex@users.noreply.github.com",
-        GIT_COMMITTER_NAME: "Not Codex",
-        GIT_COMMITTER_EMAIL: "notcodex@users.noreply.github.com",
-      };
-
-      const cleanupTempIndex = fileSystem
-        .remove(tempIndexPath, { force: true })
-        .pipe(Effect.ignore);
-
-      yield* Effect.gen(function* () {
-        const headExists = yield* hasHeadCommit(input.cwd);
-        if (headExists) {
-          yield* execute({
-            operation,
-            cwd: input.cwd,
-            args: ["read-tree", "HEAD"],
-            env: commitEnv,
-          });
-        }
-
-        yield* execute({
-          operation,
-          cwd: input.cwd,
-          args: ["add", "-A", "--", "."],
-          env: commitEnv,
-        });
-
-        const writeTreeResult = yield* execute({
-          operation,
-          cwd: input.cwd,
-          args: ["write-tree"],
-          env: commitEnv,
-        });
-        const treeOid = writeTreeResult.stdout.trim();
-        if (treeOid.length === 0) {
-          return yield* new VcsProcessExitError({
-            operation,
-            command: "git write-tree",
-            cwd: input.cwd,
-            exitCode: 0,
-            detail: "git write-tree returned an empty tree oid.",
-          });
-        }
-
-        const message = `notcodex checkpoint ref=${input.checkpointRef}`;
-        const commitTreeResult = yield* execute({
-          operation,
-          cwd: input.cwd,
-          args: ["commit-tree", treeOid, "-m", message],
-          env: commitEnv,
-        });
-        const commitOid = commitTreeResult.stdout.trim();
-        if (commitOid.length === 0) {
-          return yield* new VcsProcessExitError({
-            operation,
-            command: "git commit-tree",
-            cwd: input.cwd,
-            exitCode: 0,
-            detail: "git commit-tree returned an empty commit oid.",
-          });
-        }
-
-        yield* execute({
-          operation,
-          cwd: input.cwd,
-          args: ["update-ref", input.checkpointRef, commitOid],
-        });
-      }).pipe(Effect.ensuring(cleanupTempIndex));
+      yield* captureFiles(input);
       const repositories: VcsDriver.CapturedRepository[] = [];
-      for (const { cwd, repositoryPath } of yield* checkpointSubmodules(input.cwd)) {
+      for (const { cwd, repositoryPath } of yield* checkpointSubmodules(input.cwd, false)) {
         const children = yield* checkpoints.captureCheckpoint({ ...input, cwd }).pipe(
           Effect.catch((cause) =>
             Effect.gen(function* () {
@@ -903,50 +1105,18 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         Effect.map((commit) => commit !== null),
       ),
 
+    rewindCheckpoint: Effect.fn("GitVcsDriver.checkpoints.rewindCheckpoint")(function* (input) {
+      const plan = yield* planRewind(input);
+      yield* Effect.all(plan, { discard: true, concurrency: 1 });
+      return plan.length > 0;
+    }),
+
     restoreCheckpoint: Effect.fn("GitVcsDriver.checkpoints.restoreCheckpoint")(function* (input) {
-      const operation = "GitVcsDriver.checkpoints.restoreCheckpoint";
-
-      let commitOid = yield* resolveCheckpointCommit(input.cwd, input.checkpointRef);
-
-      if (!commitOid && input.fallbackToHead === true) {
-        commitOid = yield* resolveHeadCommit(input.cwd);
-      }
-
-      if (!commitOid) {
-        return false;
-      }
-
-      yield* execute({
-        operation,
-        cwd: input.cwd,
-        args: [
-          "restore",
-          "--no-recurse-submodules",
-          "--source",
-          commitOid,
-          "--worktree",
-          "--staged",
-          "--",
-          ".",
-        ],
-      });
-      yield* execute({
-        operation,
-        cwd: input.cwd,
-        args: ["clean", "-fd", "--", "."],
-      });
-
-      const headExists = yield* hasHeadCommit(input.cwd);
-      if (headExists) {
-        yield* execute({
-          operation,
-          cwd: input.cwd,
-          args: ["reset", "--quiet", "--", "."],
-        });
-      }
-
+      const commitOid = yield* resolveRestoreTarget(input);
+      if (!commitOid) return false;
+      yield* restoreFiles(input.cwd, commitOid);
       // Do not let a missing snapshot reset a child repository to HEAD.
-      for (const { cwd } of yield* checkpointSubmodules(input.cwd)) {
+      for (const { cwd } of yield* checkpointSubmodules(input.cwd, false)) {
         yield* checkpoints
           .restoreCheckpoint({ ...input, cwd, fallbackToHead: false })
           .pipe(
@@ -973,7 +1143,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             }),
           { discard: true },
         );
-        for (const { cwd } of yield* checkpointSubmodules(input.cwd)) {
+        for (const { cwd } of yield* checkpointSubmodules(input.cwd, false)) {
           yield* checkpoints
             .deleteCheckpointRefs({ ...input, cwd })
             .pipe(
