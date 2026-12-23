@@ -414,6 +414,28 @@ describe("buildThreadFeed", () => {
       expanded: false,
     });
 
+    const withWarning = buildThreadFeed({
+      ...thread,
+      activities: [
+        ...thread.activities,
+        makeActivity({
+          id: EventId.make("unconfirmed"),
+          turnId,
+          createdAt: "2026-04-01T00:00:19.000Z",
+          tone: "error",
+          kind: "provider.turn.steer.unconfirmed",
+          summary: "Delivery unconfirmed",
+          payload: { detail: "Check before resending." },
+        }),
+      ],
+    });
+    expect(
+      deriveThreadFeedPresentation(withWarning, thread.latestTurn, new Set()).at(-1),
+    ).toMatchObject({
+      type: "activity-group",
+      activities: [{ id: "unconfirmed" }],
+    });
+
     const expanded = deriveThreadFeedPresentation(feed, thread.latestTurn, new Set([turnId]));
     expect(expanded.map((entry) => entry.id)).toEqual([
       "turn-fold:turn-1",

@@ -6054,12 +6054,53 @@ describe("ProviderCommandReactor", () => {
           matching ? [[{ input: "later pending", steer: { expectedTurnId: "turn-1" } }]] : [],
         );
         expect(next.startSession).not.toHaveBeenCalled();
+        const warnings = (await next.detail())?.activities.filter(
+          (a) => a.kind === "provider.turn.steer.unconfirmed",
+        );
+        expect(warnings).toMatchObject([
+          {
+            turnId: "turn-1",
+            payload: { messageId: "queued-unknown", detail: expect.stringMatching(/restarted/) },
+          },
+        ]);
         expect((await next.history()).runs).toMatchObject([
           { status: matching ? "running" : "interrupted" },
           { status: "cancelled" },
         ]);
       } finally {
         db.close();
+      }
+      await closeHarness();
+      // Recreate a crash immediately after publishing the warning.
+      const interrupted = new NodeSqlite.DatabaseSync(NodePath.join(next.stateDir, "state.sqlite"));
+      try {
+        interrupted.exec(
+          "UPDATE orchestration_v2_effect_outbox SET status='running', completed_at=NULL WHERE effect_type='provider-turn.steer' AND json_extract(payload_json,'$.messageId')='queued-unknown'",
+        );
+      } finally {
+        interrupted.close();
+      }
+      const third = await createHarness(options);
+      const reopened = new NodeSqlite.DatabaseSync(NodePath.join(third.stateDir, "state.sqlite"), {
+        readOnly: true,
+      });
+      try {
+        await waitFor(
+          () =>
+            !reopened
+              .prepare(
+                "SELECT 1 FROM orchestration_v2_effect_outbox WHERE effect_type='provider-turn.steer' AND status='running'",
+              )
+              .get(),
+        );
+        expect(
+          (await third.detail())?.activities.filter(
+            (a) => a.kind === "provider.turn.steer.unconfirmed",
+          ),
+        ).toHaveLength(1);
+        expect(third.sendTurn).not.toHaveBeenCalled();
+      } finally {
+        reopened.close();
       }
     },
   );

@@ -751,6 +751,26 @@ describe("deriveWorkLogEntries", () => {
     expect(entries.map((entry) => entry.id)).toEqual(["tool-complete"]);
   });
 
+  it("keeps unconfirmed follow-ups outside collapsed work without changing the activity", () => {
+    const activity = makeActivity({
+      id: "unconfirmed",
+      turnId: "turn-1",
+      tone: "error",
+      kind: "provider.turn.steer.unconfirmed",
+      summary: "Delivery unconfirmed",
+      payload: { detail: "Check before resending." },
+    });
+    expect(deriveWorkLogEntries([activity])).toMatchObject([
+      {
+        turnId: null,
+        tone: "error",
+        label: "Delivery unconfirmed",
+        detail: "Check before resending.",
+      },
+    ]);
+    expect(activity.turnId).toBe("turn-1");
+  });
+
   it("drops runtime warnings with no displayable content, keeps ones with a preview", () => {
     const activities: OrchestrationThreadActivity[] = [
       makeActivity({
