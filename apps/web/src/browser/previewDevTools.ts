@@ -1,3 +1,4 @@
+import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
 import { scopedThreadKey } from "@notcodex/client-runtime/environment";
 import type { ScopedThreadRef } from "@notcodex/contracts";
 import * as Option from "effect/Option";
@@ -24,7 +25,11 @@ function threadClosed(ref: ScopedThreadRef) {
   });
 }
 
-export async function toggleDesktopTabDevTools(ref: ScopedThreadRef, tabId: string): Promise<void> {
+export async function toggleDesktopTabDevTools(
+  ref: ScopedThreadRef,
+  serverTabId: string,
+): Promise<void> {
+  const tabId = previewRuntimeTabId(ref, serverTabId);
   if (!previewBridge) return;
   const bridge = previewBridge;
   if (!watchers.has(tabId)) {
@@ -39,7 +44,7 @@ export async function toggleDesktopTabDevTools(ref: ScopedThreadRef, tabId: stri
       if (
         !panel?.isOpen ||
         !panel.surfaces.some(
-          (surface) => surface.kind === "preview" && surface.resourceId === tabId,
+          (surface) => surface.kind === "preview" && surface.resourceId === serverTabId,
         )
       )
         close();

@@ -31,6 +31,7 @@ import {
   normalizePreviewUrl,
 } from "@notcodex/shared/preview";
 import * as Context from "effect/Context";
+import * as Random from "effect/Random";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -139,6 +140,7 @@ const buildIdleSnapshot = (input: {
 
 export const make = Effect.gen(function* PreviewManagerMake() {
   const stateRef = yield* SynchronizedRef.make<ManagerState>(initialState);
+  const serverEpoch = (yield* Random.next).toString(36).slice(2).padStart(12, "0");
   // Unbounded PubSub is fine here — events are tiny and we don't want to
   // block publishers if a subscriber is slow. WS clients backpressure on
   // their own queues downstream.
@@ -196,7 +198,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
 
   const open: PreviewManager["Service"]["open"] = Effect.fn("PreviewManager.open")(
     function* (input) {
-      const tabId = newPreviewTabId();
+      const tabId = newPreviewTabId(serverEpoch);
       const updatedAt = yield* currentIsoTimestamp;
       const snapshot = input.url
         ? buildLoadingSnapshot({

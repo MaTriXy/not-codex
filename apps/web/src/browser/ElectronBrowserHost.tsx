@@ -1,5 +1,6 @@
 "use client";
 
+import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
 import { parseScopedThreadKey } from "@notcodex/client-runtime/environment";
 import { FILL_PREVIEW_VIEWPORT } from "@notcodex/contracts";
 import { useEffect, useMemo } from "react";
@@ -78,7 +79,7 @@ export function ElectronBrowserHost() {
         const url = snapshot.navStatus._tag === "Idle" ? null : snapshot.navStatus.url;
         return (
           <HostedBrowserWebview
-            key={snapshot.tabId}
+            key={previewRuntimeTabId(threadRef, snapshot.tabId)}
             threadRef={threadRef}
             tabId={snapshot.tabId}
             initialUrl={url}

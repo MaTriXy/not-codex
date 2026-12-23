@@ -32,7 +32,11 @@ import {
   settlePromise,
   squashAtomCommandFailure,
 } from "@notcodex/client-runtime/state/runtime";
-import { DEFAULT_UNIFIED_SETTINGS } from "@notcodex/contracts/settings";
+import {
+  BROWSER_RECORDING_FRAME_RATES,
+  DEFAULT_BROWSER_RECORDING_FRAME_RATE,
+  DEFAULT_UNIFIED_SETTINGS,
+} from "@notcodex/contracts/settings";
 import { createModelSelection } from "@notcodex/shared/model";
 import * as Arr from "effect/Array";
 import * as Duration from "effect/Duration";
@@ -460,6 +464,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     () => [
       ...(theme !== "system" ? ["Theme"] : []),
       ...(themeHalves !== null ? ["Theme mix"] : []),
+      ...(settings.browserRecordingFrameRate !== DEFAULT_BROWSER_RECORDING_FRAME_RATE
+        ? ["Browser recording frame rate"]
+        : []),
       ...(settings.timestampFormat !== DEFAULT_UNIFIED_SETTINGS.timestampFormat
         ? ["Time format"]
         : []),
@@ -530,6 +537,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       settings.enableProviderUpdateChecks,
       settings.sidebarProjectGroupingMode,
       settings.sidebarThreadPreviewCount,
+      settings.browserRecordingFrameRate,
       settings.timestampFormat,
       settings.wordWrap,
       settings.fontFamilySans,
@@ -558,6 +566,7 @@ export function useSettingsRestore(onRestored?: () => void) {
 
     setTheme("system");
     updateSettings({
+      browserRecordingFrameRate: DEFAULT_BROWSER_RECORDING_FRAME_RATE,
       timestampFormat: DEFAULT_UNIFIED_SETTINGS.timestampFormat,
       wordWrap: DEFAULT_UNIFIED_SETTINGS.wordWrap,
       diffIgnoreWhitespace: DEFAULT_UNIFIED_SETTINGS.diffIgnoreWhitespace,
@@ -731,6 +740,46 @@ export function GeneralSettingsPanel() {
           }
         />
 
+        {typeof window !== "undefined" && window.desktopBridge?.preview && (
+          <SettingsRow
+            title="Browser recording frame rate"
+            description="Choose 30 fps to save CPU and storage or 60 fps for smoother motion. Applies to new preview recordings."
+            resetAction={
+              settings.browserRecordingFrameRate !== DEFAULT_BROWSER_RECORDING_FRAME_RATE ? (
+                <SettingResetButton
+                  label="browser recording frame rate"
+                  onClick={() =>
+                    updateSettings({
+                      browserRecordingFrameRate: DEFAULT_BROWSER_RECORDING_FRAME_RATE,
+                    })
+                  }
+                />
+              ) : null
+            }
+            control={
+              <Select
+                value={String(settings.browserRecordingFrameRate)}
+                onValueChange={(value) => {
+                  const next = BROWSER_RECORDING_FRAME_RATES.find((rate) => String(rate) === value);
+                  if (next !== undefined) {
+                    updateSettings({ browserRecordingFrameRate: next });
+                  }
+                }}
+              >
+                <SelectTrigger className="w-full sm:w-40" aria-label="Browser recording frame rate">
+                  <SelectValue>{settings.browserRecordingFrameRate} fps</SelectValue>
+                </SelectTrigger>
+                <SelectPopup align="end" alignItemWithTrigger={false}>
+                  {BROWSER_RECORDING_FRAME_RATES.map((rate) => (
+                    <SelectItem hideIndicator key={rate} value={String(rate)}>
+                      {rate} fps
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+            }
+          />
+        )}
         <SettingsRow
           title="Time format"
           description="System default follows your browser or OS clock preference."

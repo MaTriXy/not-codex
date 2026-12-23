@@ -5,13 +5,13 @@
  * elements live in the renderer; we only attach listeners and forward state
  * here). Single layer-scoped browser session partition.
  */
+import { DESKTOP_PREVIEW_RECORDING_CAPTURE_TRIGGER } from "@notcodex/contracts";
 import type {
   DesktopPreviewAnnotationTheme,
   DesktopPreviewPointerEvent,
   PreviewAnnotationPayload,
   PreviewAnnotationRect,
   DesktopPreviewRecordingArtifact,
-  DesktopPreviewRecordingFrame,
   DesktopPreviewScreenshotArtifact,
   PreviewAutomationClickInput,
   PreviewAutomationActionEvent,
@@ -284,7 +284,6 @@ const nextZoomLevel = (current: number, direction: "in" | "out"): number => {
 };
 
 type Listener = (tabId: string, state: PreviewTabState) => Effect.Effect<void>;
-type RecordingFrameListener = (frame: DesktopPreviewRecordingFrame) => Effect.Effect<void>;
 
 type PreviewInputSignal =
   | { readonly kind: "pointer"; readonly x: number; readonly y: number; readonly button: number }
@@ -396,9 +395,6 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   const attachedRef = yield* Ref.make<ReadonlyMap<number, ManagedListeners>>(new Map());
   const listenersRef = yield* Ref.make<ReadonlySet<Listener>>(new Set());
   const pointerEventListenersRef = yield* Ref.make<ReadonlySet<PointerEventListener>>(new Set());
-  const recordingFrameListenersRef = yield* Ref.make<ReadonlySet<RecordingFrameListener>>(
-    new Set(),
-  );
   const pickSessionsRef = yield* Ref.make<ReadonlyMap<string, PickSession>>(new Map());
   const controlSessionsRef = yield* SynchronizedRef.make<
     ReadonlyMap<number, BrowserControlSession>
@@ -413,7 +409,19 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   >(new Map());
   const actionSequenceRef = yield* Ref.make(0);
   const pointerSequenceRef = yield* Ref.make(0);
-  const recordingTabIdRef = yield* Ref.make<Option.Option<string>>(Option.none());
+  const displayMediaSessions = new Set<Session>();
+  const pendingStarts = new Map<string, symbol>();
+  let pendingRecording: {
+    readonly tabId: string;
+    readonly guest: Electron.WebContents;
+    readonly host: Electron.WebContents;
+    readonly frame: Electron.WebFrameMain;
+  } | null = null;
+  let recordingSequence = 0;
+  const cancelRecordingStart = (tabId: string) => {
+    pendingStarts.delete(tabId);
+    if (pendingRecording?.tabId === tabId) pendingRecording = null;
+  };
 
   const attempt = <A>(errorContext: PreviewOperationContext, evaluate: () => A) =>
     Effect.try({
@@ -446,7 +454,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   };
 
   const deliverEvent = (
-    eventKind: "state-change" | "recording-frame" | "pointer-event",
+    eventKind: "state-change" | "pointer-event",
     tabId: string,
     delivery: () => Effect.Effect<void>,
   ) =>
@@ -536,15 +544,6 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           : Effect.succeed(resolvedPath),
       ),
     );
-
-  const tabIdForWebContents = Effect.fn("PreviewManager.tabIdForWebContents")(function* (
-    webContentsId: number,
-  ) {
-    const tabs = yield* SynchronizedRef.get(tabsRef);
-    return (
-      Array.from(tabs.entries()).find(([, tab]) => tab.webContentsId === webContentsId)?.[0] ?? null
-    );
-  });
 
   const pushBounded = <A>(buffer: ReadonlyArray<A>, entry: A): ReadonlyArray<A> =>
     [...buffer, entry].slice(-DIAGNOSTIC_BUFFER_LIMIT);
@@ -729,42 +728,6 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           const scope = yield* Scope.fork(parentScope, "sequential");
           const handleDebuggerMessage = Effect.fn("PreviewManager.handleDebuggerMessage")(
             function* (method: string, params: Record<string, unknown>) {
-              if (method === "Page.screencastFrame") {
-                const sessionId = params["sessionId"];
-                if (typeof sessionId === "number") {
-                  yield* attemptPromise(
-                    {
-                      operation: "ackScreencastFrame",
-                      webContentsId: wc.id,
-                    },
-                    () => wc.debugger.sendCommand("Page.screencastFrameAck", { sessionId }),
-                  ).pipe(Effect.ignore);
-                }
-                const tabId = yield* tabIdForWebContents(wc.id);
-                const metadata =
-                  typeof params["metadata"] === "object" && params["metadata"] !== null
-                    ? (params["metadata"] as Record<string, unknown>)
-                    : {};
-                if (tabId && typeof params["data"] === "string") {
-                  const receivedAt = yield* currentIso;
-                  const listeners = yield* Ref.get(recordingFrameListenersRef);
-                  const frame: DesktopPreviewRecordingFrame = {
-                    tabId,
-                    data: params["data"],
-                    width:
-                      typeof metadata["deviceWidth"] === "number" ? metadata["deviceWidth"] : 0,
-                    height:
-                      typeof metadata["deviceHeight"] === "number" ? metadata["deviceHeight"] : 0,
-                    receivedAt,
-                  };
-                  yield* Effect.forEach(
-                    listeners,
-                    (listener) =>
-                      deliverEvent("recording-frame", frame.tabId, () => listener(frame)),
-                    { discard: true },
-                  );
-                }
-              }
               yield* captureDiagnosticMessage(wc.id, method, params);
             },
           );
@@ -1297,6 +1260,8 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   const setMainWindow = Effect.fn("PreviewManager.setMainWindow")(function* (
     window: BrowserWindow,
   ) {
+    pendingRecording = null;
+    pendingStarts.clear();
     yield* Ref.set(mainWindowRef, Option.some(window));
   });
 
@@ -1348,6 +1313,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   const closeTab = Effect.fn("PreviewManager.closeTab")(function* (tabId: string) {
     const tab = (yield* SynchronizedRef.get(tabsRef)).get(tabId);
     if (!tab) return;
+    cancelRecordingStart(tabId);
     yield* cancelPickElement(tabId);
     if (tab.webContentsId != null) {
       yield* Effect.all(
@@ -1407,6 +1373,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     const replacedWebContentsId =
       tab.webContentsId != null && tab.webContentsId !== webContentsId ? tab.webContentsId : null;
     if (replacedWebContentsId !== null) {
+      cancelRecordingStart(tabId);
       yield* Effect.all(
         [
           detachControlSession(replacedWebContentsId),
@@ -1785,41 +1752,100 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     };
   });
 
-  const startScreencast = Effect.fn("PreviewManager.startScreencast")(function* (
-    send: SendCommand,
-  ) {
-    yield* send("Page.enable");
-    yield* send("Page.startScreencast", {
-      format: "jpeg",
-      quality: 80,
-      maxWidth: 1600,
-      maxHeight: 1200,
-      everyNthFrame: 1,
+  // Only the trusted renderer that owns the guest can redeem a single video
+  // request. Never grant audio, desktop sources, or a different guest.
+  const installDisplayMediaHandler = (session: Session) => {
+    if (displayMediaSessions.has(session)) return;
+    session.setDisplayMediaRequestHandler((request, respond) => {
+      const armed = pendingRecording;
+      if (
+        !armed ||
+        !request.videoRequested ||
+        request.audioRequested ||
+        request.frame !== armed.frame ||
+        armed.host.isDestroyed() ||
+        armed.host.session !== session ||
+        armed.host.mainFrame !== armed.frame ||
+        armed.guest.isDestroyed() ||
+        armed.guest.hostWebContents !== armed.host
+      ) {
+        respond({});
+        return;
+      }
+      pendingRecording = null;
+      respond({ video: armed.guest.mainFrame });
     });
-  });
+    displayMediaSessions.add(session);
+  };
 
   const startRecording = Effect.fn("PreviewManager.startRecording")(function* (tabId: string) {
-    const recordingTabId = yield* Ref.get(recordingTabIdRef);
-    if (Option.isSome(recordingTabId) && recordingTabId.value !== tabId) {
-      return yield* new PreviewRecordingAlreadyActiveError({
-        requestedTabId: tabId,
-        activeTabId: recordingTabId.value,
+    const guest = yield* requireWebContents(tabId);
+    const host = guest.hostWebContents;
+    const target = { tabId, webContentsId: guest.id };
+    const unavailable = () => new PreviewRecordingCaptureUnavailableError(target);
+    const window = yield* Ref.get(mainWindowRef);
+    if (!host || host.isDestroyed() || Option.isNone(window) || window.value.webContents !== host)
+      return yield* unavailable();
+    if (pendingStarts.has(tabId) || pendingRecording?.tabId === tabId) return yield* unavailable();
+    const token = Symbol();
+    pendingStarts.set(tabId, token);
+    return yield* Effect.gen(function* () {
+      // A cold Chromium surface can be blank until the first paint. Keep
+      // this best-effort warmup bounded even when capturePage stalls.
+      yield* Effect.tryPromise({
+        try: (_signal) => guest.capturePage(),
+        catch: () => unavailable(),
+      }).pipe(Effect.timeout(1000), Effect.retry({ times: 1 }), Effect.ignore);
+      if (
+        (yield* requireWebContents(tabId)) !== guest ||
+        pendingStarts.get(tabId) !== token ||
+        guest.isDestroyed() ||
+        host.isDestroyed() ||
+        guest.hostWebContents !== host
+      )
+        return yield* unavailable();
+      if (pendingRecording)
+        return yield* new PreviewRecordingArmConflictError({
+          ...target,
+          armedTabId: pendingRecording.tabId,
+        });
+      const armed = yield* attempt({ operation: "recording.arm", ...target }, () => {
+        installDisplayMediaHandler(host.session);
+        const slot = { tabId, guest, host, frame: host.mainFrame };
+        pendingRecording = slot;
+        return slot;
       });
-    }
-    const wc = yield* requireWebContents(tabId);
-    yield* withControlSession(tabId, wc, "recording.start", startScreencast);
-    yield* Ref.set(recordingTabIdRef, Option.some(tabId));
+      const disarm = () => {
+        if (pendingRecording === armed) pendingRecording = null;
+      };
+      yield* Effect.sleep(5000).pipe(
+        Effect.andThen(Effect.sync(disarm)),
+        Effect.forkIn(parentScope),
+      );
+      // getDisplayMedia needs transient activation. Invoke the waiting renderer
+      // synchronously under a gesture, without evaluating any guest content.
+      const context = { operation: "recording.encode", ...target };
+      const trigger = yield* encodeJson(context, DESKTOP_PREVIEW_RECORDING_CAPTURE_TRIGGER);
+      const id = yield* encodeJson(context, tabId);
+      const script = `globalThis[${trigger}]?.(${id}) === true`;
+      yield* attemptPromise({ operation: "recording.requestCapture", ...target }, () =>
+        host.executeJavaScript(script, true),
+      ).pipe(
+        Effect.timeout(5000),
+        Effect.catchTag("TimeoutError", () => Effect.fail(unavailable())),
+        Effect.flatMap((started) => (started === true ? Effect.void : Effect.fail(unavailable()))),
+        Effect.onError(() => Effect.sync(disarm)),
+      );
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          if (pendingStarts.get(tabId) === token) pendingStarts.delete(tabId);
+        }),
+      ),
+    );
   });
 
-  const stopRecording = Effect.fn("PreviewManager.stopRecording")(function* (tabId: string) {
-    const recordingTabId = yield* Ref.get(recordingTabIdRef);
-    if (Option.isNone(recordingTabId) || recordingTabId.value !== tabId) return;
-    const wc = yield* requireWebContents(tabId);
-    yield* withControlSession(tabId, wc, "recording.stop", (send) =>
-      send("Page.stopScreencast").pipe(Effect.asVoid),
-    );
-    yield* Ref.set(recordingTabIdRef, Option.none());
-  });
+  const stopRecording = (tabId: string) => Effect.sync(() => cancelRecordingStart(tabId));
 
   const saveRecording = Effect.fn("PreviewManager.saveRecording")(function* (
     tabId: string,
@@ -1827,7 +1853,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     data: Uint8Array,
   ) {
     const [createdAt, millis] = yield* Effect.all([currentIso, currentMillis]);
-    const id = `browser-recording-${millis.toString(36)}`;
+    const id = `browser-recording-${millis.toString(36)}-${++recordingSequence}`;
     const extension = mimeType.includes("mp4") ? "mp4" : "webm";
     const artifactPath = path.join(resolvedArtifactDirectory, `${id}.${extension}`);
     yield* fileSystem.makeDirectory(resolvedArtifactDirectory, { recursive: true }).pipe(
@@ -2533,6 +2559,10 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     ).pipe(Effect.asVoid);
 
   const destroy = Effect.fn("PreviewManager.destroy")(function* () {
+    pendingRecording = null;
+    pendingStarts.clear();
+    for (const session of displayMediaSessions) session.setDisplayMediaRequestHandler(null);
+    displayMediaSessions.clear();
     const tabs = yield* SynchronizedRef.get(tabsRef);
     yield* Effect.forEach(tabs.keys(), closeTab, { discard: true });
     yield* Effect.all(
@@ -2540,7 +2570,6 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         Ref.set(listenersRef, new Set()),
         Ref.set(expectedAgentInputsRef, new Map()),
         Ref.set(pointerEventListenersRef, new Set()),
-        Ref.set(recordingFrameListenersRef, new Set()),
       ],
       { discard: true },
     );
@@ -2580,8 +2609,6 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     stopRecording,
     subscribePointerEvents: (listener: PointerEventListener) =>
       subscribe(pointerEventListenersRef, listener),
-    subscribeRecordingFrames: (listener: RecordingFrameListener) =>
-      subscribe(recordingFrameListenersRef, listener),
     subscribeStateChanges: (listener: Listener) => subscribe(listenersRef, listener),
     zoomIn: (tabId: string) => applyZoom(tabId, (current) => nextZoomLevel(current, "in")),
     zoomOut: (tabId: string) => applyZoom(tabId, (current) => nextZoomLevel(current, "out")),
@@ -2662,15 +2689,28 @@ export class PreviewArtifactImageLoadError extends Schema.TaggedErrorClass<Previ
   }
 }
 
-export class PreviewRecordingAlreadyActiveError extends Schema.TaggedErrorClass<PreviewRecordingAlreadyActiveError>()(
-  "PreviewRecordingAlreadyActiveError",
+export class PreviewRecordingArmConflictError extends Schema.TaggedErrorClass<PreviewRecordingArmConflictError>()(
+  "PreviewRecordingArmConflictError",
   {
-    requestedTabId: Schema.String,
-    activeTabId: Schema.String,
+    tabId: Schema.String,
+    webContentsId: Schema.Number,
+    armedTabId: Schema.String,
   },
 ) {
   override get message(): string {
-    return `Cannot record preview tab ${this.requestedTabId} while tab ${this.activeTabId} is already recording`;
+    return `Preview tab ${this.armedTabId} is still claiming the capture stream, so recording could not start for tab ${this.tabId}`;
+  }
+}
+
+export class PreviewRecordingCaptureUnavailableError extends Schema.TaggedErrorClass<PreviewRecordingCaptureUnavailableError>()(
+  "PreviewRecordingCaptureUnavailableError",
+  {
+    tabId: Schema.String,
+    webContentsId: Schema.Number,
+  },
+) {
+  override get message(): string {
+    return `Preview recording capture is unavailable for tab ${this.tabId} in WebContents ${this.webContentsId}`;
   }
 }
 
@@ -2836,7 +2876,8 @@ export const PreviewManagerError = Schema.Union([
   PreviewOperationError,
   PreviewArtifactPathOutsideDirectoryError,
   PreviewArtifactImageLoadError,
-  PreviewRecordingAlreadyActiveError,
+  PreviewRecordingArmConflictError,
+  PreviewRecordingCaptureUnavailableError,
   PreviewAutomationDevToolsOpenError,
   PreviewAutomationDebuggerAttachedError,
   PreviewAutomationEvaluationError,
@@ -2937,9 +2978,6 @@ export class PreviewManager extends Context.Service<
     readonly subscribePointerEvents: (
       listener: PointerEventListener,
     ) => Effect.Effect<void, never, Scope.Scope>;
-    readonly subscribeRecordingFrames: (
-      listener: RecordingFrameListener,
-    ) => Effect.Effect<void, never, Scope.Scope>;
   }
 >()("@notcodex/desktop/preview/Manager/PreviewManager") {}
 
@@ -3017,7 +3055,6 @@ export const make = Effect.gen(function* PreviewManagerMake() {
     automationWaitFor: operations.automationWaitFor,
     subscribeStateChanges: operations.subscribeStateChanges,
     subscribePointerEvents: operations.subscribePointerEvents,
-    subscribeRecordingFrames: operations.subscribeRecordingFrames,
   });
 }).pipe(Effect.withSpan("PreviewManager.make"));
 

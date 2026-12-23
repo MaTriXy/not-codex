@@ -1,14 +1,15 @@
 "use client";
 
+import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
 import type { PreviewViewportSetting, ScopedThreadRef } from "@notcodex/contracts";
 import { useShallow } from "zustand/react/shallow";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { previewBridge } from "~/components/preview/previewBridge";
 import { usePreviewBridge } from "~/components/preview/usePreviewBridge";
-import { cn } from "~/lib/utils";
+import { cn, isMacPlatform } from "~/lib/utils";
 
-import { stopBrowserRecording, useActiveBrowserRecordingTabId } from "./browserRecording";
+import { useActiveBrowserRecordingTabIds } from "./browserRecording";
 import { resolveBrowserSurfacePanelRect, useBrowserSurfaceStore } from "./browserSurfaceStore";
 import { browserViewportSettingKey } from "./browserViewportLayout";
 import { BrowserDeviceToolbar } from "./BrowserDeviceToolbar";
@@ -40,14 +41,15 @@ export function HostedBrowserWebview(props: {
   readonly viewport: PreviewViewportSetting;
   readonly zoomFactor: number;
 }) {
-  const { threadRef, tabId, initialUrl, viewport, zoomFactor } = props;
+  const { threadRef, tabId: serverTabId, initialUrl, viewport, zoomFactor } = props;
+  const tabId = previewRuntimeTabId(threadRef, serverTabId);
   const config = usePreviewWebviewConfig(threadRef.environmentId);
   const [initialSrc] = useState(() => initialUrl ?? "about:blank");
   const tabLeaseRef = useRef<AcquiredDesktopTab | null>(null);
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const webviewRef = useRef<ElectronWebview | null>(null);
   const [aspectRatioLocked, setAspectRatioLocked] = useState(false);
-  const activeRecordingTabId = useActiveBrowserRecordingTabId();
+  const activeRecordingTabIds = useActiveBrowserRecordingTabIds();
   const presentation = useBrowserSurfaceStore(
     useShallow((state) => {
       const current = state.byTabId[tabId];
@@ -58,12 +60,7 @@ export function HostedBrowserWebview(props: {
       };
     }),
   );
-  usePreviewBridge({ threadRef, tabId });
-
-  useEffect(() => {
-    if (presentation.visible || activeRecordingTabId !== tabId) return;
-    void stopBrowserRecording(tabId).catch(() => undefined);
-  }, [activeRecordingTabId, presentation.visible, tabId]);
+  usePreviewBridge({ threadRef, tabId: serverTabId });
 
   useEffect(() => {
     const lease = acquireDesktopTab(tabId);
@@ -176,10 +173,11 @@ export function HostedBrowserWebview(props: {
 
   if (!config) return null;
 
-  const renderingActive = active || presentation.busy || activeRecordingTabId === tabId;
+  const renderingActive = active || presentation.busy || activeRecordingTabIds.has(tabId);
   const wrapperStyle = resolveHostedBrowserWebviewWrapperStyle({
     active,
     renderingActive,
+    keepPaintableWhenInactive: isMacPlatform(navigator.platform),
     rect: lastRect,
     hiddenSize,
   });

@@ -9,6 +9,16 @@ the selected provider and project. Selecting a skill adds `$name` to your messag
 On web and desktop, turn off **Show skills in slash menu** in **Settings → General** to
 show only commands when you type `/`. The `$` shortcut still works.
 
+## Record a browser preview
+
+In the desktop app, hold **Shift** and click the camera in a browser preview.
+Switching tabs keeps the recording running. Return to the same tab and click
+**Stop recording** to save the video locally. The recording contains the preview
+without audio. If you resize the preview, the video keeps its initial dimensions.
+
+Under **Settings → General → Browser recording frame rate**, choose 30 fps
+for smaller files or 60 fps for smoother motion. The setting applies to new recordings.
+
 ## Activity and notices
 
 On web and desktop, the timer shows elapsed time for the current turn. Select a live

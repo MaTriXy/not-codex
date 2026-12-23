@@ -1,5 +1,6 @@
 "use client";
 
+import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
 import { scopedThreadKey } from "@notcodex/client-runtime/environment";
 import { squashAtomCommandFailure } from "@notcodex/client-runtime/state/runtime";
 import {
@@ -51,9 +52,10 @@ import { usePreviewSession } from "./usePreviewSession";
 import { ZoomIndicator } from "./ZoomIndicator";
 import { AgentBrowserCursor } from "./AgentBrowserCursor";
 import {
+  isBrowserRecordingStartCancelledError,
   startBrowserRecording,
   stopBrowserRecording,
-  useActiveBrowserRecordingTabId,
+  useActiveBrowserRecordingTabIds,
 } from "~/browser/browserRecording";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 
@@ -73,7 +75,7 @@ const localApi = typeof window === "undefined" ? null : ensureLocalApi();
 export function PreviewView({ threadRef, tabId: requestedTabId, configuredUrls, visible }: Props) {
   const [focusUrlNonce, setFocusUrlNonce] = useState<number | undefined>(undefined);
   const [pickActive, setPickActive] = useState(false);
-  const activeRecordingTabId = useActiveBrowserRecordingTabId();
+  const activeRecordingTabIds = useActiveBrowserRecordingTabIds();
   const pickActiveRef = useRef(false);
   const isMountedRef = useRef(true);
   const threadRefRef = useRef(threadRef);
@@ -102,9 +104,10 @@ export function PreviewView({ threadRef, tabId: requestedTabId, configuredUrls, 
     };
   }, []);
 
-  const tabId = requestedTabId ?? previewState.activeTabId;
-  const snapshot = tabId ? (previewState.sessions[tabId] ?? null) : null;
-  const desktopOverlay = tabId ? (previewState.desktopByTabId[tabId] ?? null) : null;
+  const serverTabId = requestedTabId ?? previewState.activeTabId;
+  const tabId = serverTabId ? previewRuntimeTabId(threadRef, serverTabId) : null;
+  const snapshot = serverTabId ? (previewState.sessions[serverTabId] ?? null) : null;
+  const desktopOverlay = serverTabId ? (previewState.desktopByTabId[serverTabId] ?? null) : null;
   const navStatus = snapshot?.navStatus ?? { _tag: "Idle" as const };
   const url = navStatus._tag === "Idle" ? "" : navStatus.url;
   const loading = desktopOverlay?.loading ?? navStatus._tag === "Loading";
@@ -182,12 +185,12 @@ export function PreviewView({ threadRef, tabId: requestedTabId, configuredUrls, 
 
   const handleViewportChange = useCallback(
     async (nextViewport: PreviewViewportSetting) => {
-      if (!tabId) return;
+      if (!serverTabId) return;
       const result = await resize({
         environmentId: threadRef.environmentId,
         input: {
           threadId: threadRef.threadId,
-          tabId,
+          tabId: serverTabId,
           viewport: nextViewport,
         },
       });
@@ -202,7 +205,7 @@ export function PreviewView({ threadRef, tabId: requestedTabId, configuredUrls, 
       }
       updatePreviewServerSnapshot(threadRef, result.value);
     },
-    [resize, tabId, threadRef],
+    [resize, serverTabId, threadRef],
   );
 
   const handleToggleDeviceToolbar = () => {
@@ -240,9 +243,9 @@ export function PreviewView({ threadRef, tabId: requestedTabId, configuredUrls, 
 
   const handleCapture = useCallback(
     (record: boolean) => {
-      if (!previewBridge || !tabId) return;
+      if (!previewBridge || !tabId || !serverTabId) return;
       const bridge = previewBridge;
-      const recordingThisTab = activeRecordingTabId === tabId;
+      const recordingThisTab = activeRecordingTabIds.has(tabId);
       if (recordingThisTab) {
         void stopBrowserRecording(tabId).then(
           (artifact) => {
@@ -336,15 +339,8 @@ export function PreviewView({ threadRef, tabId: requestedTabId, configuredUrls, 
         return;
       }
       if (record) {
-        if (activeRecordingTabId !== null) {
-          toastManager.add({
-            type: "warning",
-            title: "Another preview is recording",
-            description: "Stop the active recording before starting a new one.",
-          });
-          return;
-        }
-        void startBrowserRecording(tabId).catch((error) => {
+        void startBrowserRecording(tabId, threadRef, serverTabId).catch((error: unknown) => {
+          if (isBrowserRecordingStartCancelledError(error)) return;
           toastManager.add({
             type: "error",
             title: "Unable to start recording",
@@ -483,7 +479,7 @@ export function PreviewView({ threadRef, tabId: requestedTabId, configuredUrls, 
         },
       );
     },
-    [activeRecordingTabId, tabId],
+    [activeRecordingTabIds, tabId, serverTabId, threadRef],
   );
 
   const handlePickElement = useCallback(() => {
@@ -605,7 +601,7 @@ export function PreviewView({ threadRef, tabId: requestedTabId, configuredUrls, 
         onOpenInBrowser={tabId ? handleOpenInBrowser : undefined}
         onCapture={previewBridge && tabId ? handleCapture : undefined}
         captureDisabled={!desktopOverlay || isUnreachable}
-        recording={tabId !== null && activeRecordingTabId === tabId}
+        recording={tabId !== null && activeRecordingTabIds.has(tabId)}
         onPickElement={previewBridge && tabId ? handlePickElement : undefined}
         pickActive={pickActive}
         // Disable when there's no tab (nothing to pick on) OR the page
@@ -619,7 +615,7 @@ export function PreviewView({ threadRef, tabId: requestedTabId, configuredUrls, 
           previewBridge ? (
             <PreviewMoreMenu
               threadRef={threadRef}
-              tabId={tabId}
+              tabId={serverTabId}
               hasWebContents={desktopOverlay !== null}
               zoomFactor={desktopOverlay?.zoomFactor ?? 1}
               deviceToolbarVisible={viewport._tag !== "fill"}
