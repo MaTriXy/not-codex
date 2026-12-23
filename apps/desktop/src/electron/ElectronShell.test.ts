@@ -4,7 +4,7 @@ import { beforeEach, vi } from "vite-plus/test";
 
 const { openExternalMock, writeTextMock } = vi.hoisted(() => ({
   openExternalMock: vi.fn(),
-  writeTextMock: vi.fn(),
+  writeTextMock: vi.fn(async (_text: string) => undefined),
 }));
 
 vi.mock("electron", () => ({
@@ -103,6 +103,16 @@ describe("ElectronShell", () => {
       const result = yield* electronShell.openExternal("https://example.com/path");
 
       assert.equal(result, false);
+    }).pipe(Effect.provide(ElectronShell.layer)),
+  );
+
+  it.effect("reports rejected clipboard writes without including copied text", () =>
+    Effect.gen(function* () {
+      writeTextMock.mockRejectedValueOnce(new Error("Clipboard unavailable"));
+      const electronShell = yield* ElectronShell.ElectronShell;
+      const error = yield* Effect.flip(electronShell.copyText("private selection"));
+      assert.equal(error._tag, "ElectronClipboardWriteError");
+      assert.notInclude(error.message, "private selection");
     }).pipe(Effect.provide(ElectronShell.layer)),
   );
 

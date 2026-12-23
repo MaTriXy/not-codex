@@ -3,6 +3,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
 import * as Electron from "electron";
 
@@ -39,11 +40,20 @@ export function parseSafeExternalUrl(rawUrl: unknown): Option.Option<string> {
   }
 }
 
+export class ElectronClipboardWriteError extends Schema.TaggedErrorClass<ElectronClipboardWriteError>()(
+  "ElectronClipboardWriteError",
+  { cause: Schema.Defect() },
+) {
+  override get message(): string {
+    return "Could not copy text to the clipboard.";
+  }
+}
+
 export class ElectronShell extends Context.Service<
   ElectronShell,
   {
     readonly openExternal: (rawUrl: unknown) => Effect.Effect<boolean>;
-    readonly copyText: (text: string) => Effect.Effect<void>;
+    readonly copyText: (text: string) => Effect.Effect<void, ElectronClipboardWriteError>;
   }
 >()("@notcodex/desktop/electron/ElectronShell") {}
 
@@ -60,8 +70,9 @@ export const make = ElectronShell.of({
         ),
     }),
   copyText: (text) =>
-    Effect.sync(() => {
-      Electron.clipboard.writeText(text);
+    Effect.tryPromise({
+      try: () => Electron.clipboard.writeText(text),
+      catch: (cause) => new ElectronClipboardWriteError({ cause }),
     }),
 });
 
