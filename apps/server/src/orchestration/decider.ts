@@ -997,6 +997,7 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
           ...waitingMessage,
           threadId: command.threadId,
           editedQueuedRunId: command.runId,
+          ...(command.modelSelection ? { editedQueuedModelSelection: command.modelSelection } : {}),
           queueAfterActive: true,
           role: "user",
           text: command.text,

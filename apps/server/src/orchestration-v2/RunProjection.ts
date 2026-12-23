@@ -43,10 +43,33 @@ export const makeRunProjection = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const checkpointsForPage = yield* makeCheckpointProjection;
 
-  const get = Effect.fn("RunProjection.get")(function* (event: TurnStart) {
+  const getById = Effect.fn("RunProjection.getById")(function* (runId: RunId) {
     const [row] =
-      yield* sql<Row>`SELECT payload_json FROM orchestration_v2_projection_runs WHERE run_id=${runIdForTurn(event)}`;
+      yield* sql<Row>`SELECT payload_json FROM orchestration_v2_projection_runs WHERE run_id=${runId}`;
     return row ? yield* decodeRun(row.payload_json).pipe(Effect.mapError(invalidRun)) : undefined;
+  });
+
+  const get = (event: TurnStart) => getById(runIdForTurn(event));
+
+  // EventSink checks outbox ownership in the same transaction. Never move a
+  // queued run to a new provider, which would bypass the handoff policy.
+  const editWaitingModel = Effect.fn("RunProjection.editWaitingModel")(function* (
+    threadId: ThreadId,
+    runId: RunId,
+    modelSelection: ModelSelection,
+  ) {
+    const run = yield* getById(runId);
+    if (
+      !run ||
+      run.status !== "queued" ||
+      run.threadId !== threadId ||
+      run.providerInstanceId !== modelSelection.instanceId
+    )
+      return false;
+    const payload = yield* encodeRun({ ...run, modelSelection }).pipe(Effect.mapError(invalidRun));
+    yield* sql`UPDATE orchestration_v2_projection_runs SET payload_json=${payload}
+      WHERE run_id=${runId} AND thread_id=${threadId} AND status='queued'`;
+    return true;
   });
 
   const enqueue = Effect.fn("RunProjection.enqueue")(function* (
@@ -335,6 +358,8 @@ export const makeRunProjection = Effect.gen(function* () {
   return {
     threadControl,
     get,
+    getById,
+    editWaitingModel,
     enqueue,
     start,
     settle,

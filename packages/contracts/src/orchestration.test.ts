@@ -1244,6 +1244,11 @@ it("accepts text edits by run ID and rejects unsupported replacements", () => {
     text: "  keep spaces  ",
   };
   assert.deepEqual<unknown>(decode(command), command);
+  const replacement = {
+    ...command,
+    modelSelection: { instanceId: "codex", model: "gpt-5.1-codex" },
+  };
+  assert.deepEqual<unknown>(decode(replacement), replacement);
   for (const fields of [
     { attachments: [] },
     { text: "  " },

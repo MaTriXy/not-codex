@@ -61,6 +61,7 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   queueAfterActive: Schema.optionalKey(Schema.Boolean),
   /** Accepts inline images on waiting messages from the mobile outbox. */
   queuedImages: Schema.optionalKey(Schema.Boolean),
+  queuedRunModelEdit: Schema.optionalKey(Schema.Boolean),
   queuedRunEdit: Schema.optionalKey(Schema.Boolean),
   queuedRunReorder: Schema.optionalKey(Schema.Boolean),
   queuedRunCancel: Schema.optionalKey(Schema.Boolean),

@@ -105,6 +105,20 @@ export const makeEventSink = Effect.gen(function* () {
                 detail: "This message is no longer waiting on this thread.",
               });
             }
+            if (
+              command.type === "queued-run.edit" &&
+              command.modelSelection &&
+              !(yield* outbox.runs.editWaitingModel(
+                command.threadId,
+                command.runId,
+                command.modelSelection,
+              ))
+            ) {
+              return yield* new OrchestrationCommandInvariantError({
+                commandType: command.type,
+                detail: "A queued edit must keep the original provider instance.",
+              });
+            }
             if (command.type === "queued-run.reorder" && !(yield* outbox.reorderWaiting(command))) {
               return yield* new OrchestrationCommandInvariantError({
                 commandType: command.type,
@@ -118,6 +132,28 @@ export const makeEventSink = Effect.gen(function* () {
                   commandType: command.type,
                   detail: "The queued run is no longer eligible for delivery.",
                 });
+              // A concurrent edit can commit after the reactor reads the
+              // original start event. Resolve the selection at release time.
+              const run = yield* outbox.runs.getById(command.runId);
+              if (
+                !run ||
+                run.threadId !== command.threadId ||
+                run.status !== "queued" ||
+                nextEvent.type !== "thread.turn-start-requested" ||
+                !("releasedRunId" in nextEvent.payload) ||
+                nextEvent.payload.releasedRunId !== command.runId ||
+                nextEvent.payload.messageId !== run.userMessageId
+              )
+                return yield* new OrchestrationCommandInvariantError({
+                  commandType: command.type,
+                  detail: "The waiting run no longer matches this message.",
+                });
+              // Pin even a selection equal to the thread default. Otherwise
+              // the previous active session's model can win at dispatch.
+              event = {
+                ...nextEvent,
+                payload: { ...nextEvent.payload, modelSelection: run.modelSelection },
+              };
             }
             if (
               command.type === "queued-run.cancel" &&
