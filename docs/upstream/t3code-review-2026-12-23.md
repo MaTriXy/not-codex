@@ -650,6 +650,22 @@ its ready line alone does not make the 1.x SDK support 2.x sessions.
 The remaining client refresh, 2.x protocol and wider provider work need
 separate review.
 
+## OpenCode 2 discovery
+
+Adapt version detection and the directory catalog from the public tree at
+`58deeea244`, including default model selection from `b5b9a38d6a`. A legacy
+health route that serves HTML or reports a missing path triggers a separate
+JSON server identity check. Require a positive PID and a valid 2.x or later
+version. Send credentials only to the configured server and stop on an
+authentication error. Try an empty model list again once, preserve slash
+delimiters in model IDs, keep custom models, and omit skill bodies.
+
+In isolated profiles, two concurrent reads shared a server and shut it down
+on release with both 1.15.13 and 2.5.1. The 2.5.1 run returned 13 models,
+four commands and three skills. The 2.x snapshot stays in warning status
+until the separate session and text generation adapters are integrated.
+No model turn was submitted. Keep the parent orchestration disposition open.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `cb49e5d720`. The

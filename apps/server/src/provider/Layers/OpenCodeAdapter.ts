@@ -45,6 +45,7 @@ import {
   buildOpenCodePermissionRules,
   OpenCodeRuntime,
   OpenCodeRuntimeError,
+  requireOpenCodeSessionApi,
   openCodeQuestionId,
   openCodeRuntimeErrorDetail,
   parseOpenCodeModelSlug,
@@ -1408,6 +1409,7 @@ export function makeOpenCodeAdapter(
                 ...(serverPassword ? { serverPassword } : {}),
                 ...(options?.environment ? { environment: options.environment } : {}),
               });
+              yield* requireOpenCodeSessionApi(server.version);
               const client = openCodeRuntime.createOpenCodeSdkClient({
                 baseUrl: server.url,
                 directory,
