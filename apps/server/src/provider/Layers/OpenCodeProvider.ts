@@ -23,10 +23,12 @@ import {
   MINIMUM_OPENCODE_VERSION,
   OpenCodeRuntime,
   openCodeRuntimeErrorDetail,
+  openCode2SessionNotice,
   type OpenCodeInventory,
 } from "../opencodeRuntime.ts";
+import * as OpenCode2Catalog from "../OpenCode2Catalog.ts";
 import * as OpenCodeServerOwner from "../OpenCodeServerOwner.ts";
-import type { Agent, ProviderListResponse } from "@opencode-ai/sdk/v2";
+import type { Agent } from "@opencode-ai/sdk/v2";
 
 const PROVIDER = ProviderDriverKind.make("opencode");
 const OPENCODE_PRESENTATION = {
@@ -177,10 +179,10 @@ const DEFAULT_OPENCODE_MODEL_CAPABILITIES: ModelCapabilities = createModelCapabi
 
 function openCodeCapabilitiesForModel(input: {
   readonly providerID: string;
-  readonly model: ProviderListResponse["all"][number]["models"][string];
+  readonly variants: readonly string[];
   readonly agents: ReadonlyArray<Agent>;
 }): ModelCapabilities {
-  const variantValues = Object.keys(input.model.variants ?? {});
+  const variantValues = input.variants;
   const defaultVariant = inferDefaultVariant(input.providerID, variantValues);
   const variantOptions = variantValues.map((value) =>
     defaultVariant === value
@@ -247,7 +249,7 @@ function flattenOpenCodeModels(input: OpenCodeInventory): ReadonlyArray<ServerPr
         isCustom: false,
         capabilities: openCodeCapabilitiesForModel({
           providerID: provider.id,
-          model,
+          variants: Object.keys(model.variants ?? {}),
           agents: input.agents,
         }),
       });
@@ -454,15 +456,39 @@ export const checkOpenCodeProviderStatus = Effect.fn("checkOpenCodeProviderStatu
     readonly serverPassword?: string;
     readonly version: string;
   }) =>
-    openCodeRuntime
-      .loadOpenCodeInventory(
+    Effect.gen(function* () {
+      if (OpenCode2Catalog.isOpenCode2(server.version)) {
+        const catalog = yield* OpenCode2Catalog.readCatalog(server, cwd);
+        const models = catalog.models
+          .map(({ providerID, variants, ...model }) => ({
+            ...model,
+            isCustom: false,
+            capabilities: openCodeCapabilitiesForModel({ providerID, variants, agents: [] }),
+          }))
+          .toSorted((a, b) => a.name.localeCompare(b.name));
+        return {
+          version: server.version,
+          models,
+          skills: catalog.skills,
+          slashCommands: catalog.slashCommands,
+          connectedCount: 0,
+        };
+      }
+      const inventory = yield* openCodeRuntime.loadOpenCodeInventory(
         openCodeRuntime.createOpenCodeSdkClient({
           baseUrl: server.url,
           directory: cwd,
           ...(server.serverPassword !== undefined ? { serverPassword: server.serverPassword } : {}),
         }),
-      )
-      .pipe(Effect.map((inventory) => ({ inventory, version: server.version })));
+      );
+      return {
+        version: server.version,
+        models: flattenOpenCodeModels(inventory),
+        skills: flattenOpenCodeSkills(inventory),
+        slashCommands: [],
+        connectedCount: inventory.providerList.connected.length,
+      };
+    });
   const inventoryEffect = isExternalServer
     ? openCodeRuntime
         .connectToOpenCodeServer({
@@ -489,19 +515,19 @@ export const checkOpenCodeProviderStatus = Effect.fn("checkOpenCodeProviderStatu
   version = inventoryExit.value.version;
 
   const models = providerModelsFromSettings(
-    flattenOpenCodeModels(inventoryExit.value.inventory),
+    inventoryExit.value.models,
     PROVIDER,
     customModels,
     DEFAULT_OPENCODE_MODEL_CAPABILITIES,
   );
-  const skills = flattenOpenCodeSkills(inventoryExit.value.inventory);
-  const connectedCount = inventoryExit.value.inventory.providerList.connected.length;
+  const { skills, slashCommands, connectedCount } = inventoryExit.value;
   return buildServerProvider({
     presentation: OPENCODE_PRESENTATION,
     enabled: true,
     checkedAt,
     models,
     skills,
+    slashCommands,
     probe: {
       installed: true,
       version,
@@ -510,8 +536,9 @@ export const checkOpenCodeProviderStatus = Effect.fn("checkOpenCodeProviderStatu
         status: connectedCount > 0 ? "authenticated" : "unknown",
         type: "opencode",
       },
-      message:
-        connectedCount > 0
+      message: OpenCode2Catalog.isOpenCode2(version)
+        ? openCode2SessionNotice
+        : connectedCount > 0
           ? `${connectedCount} upstream provider${connectedCount === 1 ? "" : "s"} connected through ${isExternalServer ? "the configured OpenCode server" : "OpenCode"}.`
           : isExternalServer
             ? "Connected to the configured OpenCode server, but it did not report any connected upstream providers."

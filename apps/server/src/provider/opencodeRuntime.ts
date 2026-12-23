@@ -30,6 +30,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/unstable/process";
 
+import * as OpenCode2Catalog from "./OpenCode2Catalog.ts";
 import { isWindowsCommandNotFound } from "../processRunner.ts";
 import { collectStreamAsString } from "./providerSnapshot.ts";
 import * as NetService from "@notcodex/shared/Net";
@@ -177,6 +178,15 @@ export const verifyOpenCodeServerVersion = Effect.fn("verifyOpenCodeServerVersio
   }
   return health.version;
 });
+
+export const openCode2SessionNotice =
+  "OpenCode 2 model discovery is available. Interactive sessions and text generation currently require an OpenCode 1.x server (v1.14.19 or newer).";
+export const requireOpenCodeSessionApi = (version: string) =>
+  OpenCode2Catalog.isOpenCode2(version)
+    ? Effect.fail(
+        new OpenCodeRuntimeError({ operation: "session.create", detail: openCode2SessionNotice }),
+      )
+    : Effect.void;
 
 export interface OpenCodeCommandResult {
   readonly stdout: string;
@@ -579,15 +589,23 @@ const makeOpenCodeRuntime = Effect.gen(function* () {
     createOpencodeClient({
       baseUrl: input.baseUrl,
       directory: input.directory,
-      ...(input.serverPassword
-        ? {
-            headers: {
-              Authorization: `Basic ${Buffer.from(`opencode:${input.serverPassword}`, "utf8").toString("base64")}`,
-            },
-          }
-        : {}),
+      headers: OpenCode2Catalog.openCodeAuthHeaders(input.serverPassword),
       throwOnError: true,
     });
+
+  const verifyServer = (url: string, directory: string, serverPassword?: string) => {
+    const auth = serverPassword !== undefined ? { serverPassword } : {};
+    return verifyOpenCodeServerVersion(
+      createOpenCodeSdkClient({ baseUrl: url, directory, ...auth }),
+    ).pipe(
+      Effect.catch((error) => {
+        // OpenCode 2 returns its web app for legacy paths. Don't retry a
+        // rejected password, timeout or invalid JSON as a different API.
+        if (!/text\/html|status=404\b/i.test(error.detail)) return Effect.fail(error);
+        return OpenCode2Catalog.verifyInfo({ url, ...auth }).pipe(Effect.mapError(() => error));
+      }),
+    );
+  };
 
   const startOpenCodeServerProcess: OpenCodeRuntimeShape["startOpenCodeServerProcess"] = (input) =>
     Effect.gen(function* () {
@@ -627,6 +645,7 @@ const makeOpenCodeRuntime = Effect.gen(function* () {
             env: {
               ...input.environment,
               OPENCODE_SERVER_PASSWORD: serverPassword,
+              OPENCODE_PASSWORD: serverPassword,
               // Respect an OPENCODE_CONFIG_CONTENT provided by the caller or
               // the inherited process environment, only falling back to the
               // empty config when neither is set. Setting it unconditionally
@@ -788,14 +807,7 @@ const makeOpenCodeRuntime = Effect.gen(function* () {
           detail: "OpenCode reported a different address than its assigned local endpoint.",
         });
       }
-      const version = yield* verifyOpenCodeServerVersion(
-        createOpenCodeSdkClient({
-          baseUrl: url,
-          directory: input.directory,
-          serverPassword,
-        }),
-      );
-
+      const version = yield* verifyServer(url, input.directory, serverPassword);
       return {
         url,
         serverPassword,
@@ -815,13 +827,7 @@ const makeOpenCodeRuntime = Effect.gen(function* () {
         external: true,
         ...(input.serverPassword !== undefined ? { serverPassword: input.serverPassword } : {}),
       });
-      return verifyOpenCodeServerVersion(
-        createOpenCodeSdkClient({
-          baseUrl: serverUrl,
-          directory: input.directory,
-          ...(serverPassword !== undefined ? { serverPassword } : {}),
-        }),
-      ).pipe(
+      return verifyServer(serverUrl, input.directory, serverPassword).pipe(
         Effect.map((version) => ({
           url: serverUrl,
           ...(serverPassword !== undefined ? { serverPassword } : {}),
