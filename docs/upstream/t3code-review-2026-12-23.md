@@ -802,9 +802,21 @@ in order. `queued-run.start` also moves the selected run to the front within
 the same transaction. The original event and workspace remain authoritative
 for the provider claim. Test both paths after a file-backed SQLite restart.
 
-These controls apply to manually held user messages on stopped threads.
-Automatic holds for provider usage limits, worktree setup retries and
-delegated completions still need their corresponding V2 state machines.
+## Pausing waiting messages on provider failure
+
+Continue the queue safeguards from `de34391427`. Hold pending user messages
+when a provider start fails or the session enters the error state. A rejected
+send must commit its hold before freeing the active slot. A session error can
+arrive before the provider acknowledges the turn, so it also applies the hold
+in the session event transaction. Include the server decision in the event
+for connected clients. Snapshots read the same state after a restart.
+
+Local adapters can report usage limits as ordinary errors. Pause on errors
+without parsing translated provider text. This also pauses on a validation
+error reported through those paths. The user can edit or cancel a waiting
+message and explicitly resume once the problem is resolved. Provider-specific
+reset timers, automatic continuations, worktree setup retries and delegated
+completions still need their corresponding V2 state machines.
 
 ## Saving settings and expanding running tool groups
 
