@@ -1,3 +1,4 @@
+import { backgroundWait } from "@notcodex/shared/backgroundTasks";
 import { StoredForkSource } from "../../orchestration-v2/ContextHandoff.ts";
 import { threadDetailPredicate } from "../../persistence/ThreadDetailPredicate.ts";
 import { failedPreparations } from "../../orchestration-v2/PreparedRun.ts";
@@ -2786,6 +2787,8 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
       );
 
   return {
+    getBackgroundWait: (id: ThreadId) =>
+      backgroundWait(threadBackgroundLiveness.getBackgroundTasks(id)),
     hasBackgroundWork: (id: ThreadId) =>
       threadBackgroundLiveness.getThreadBackgroundLiveness(id) !== null,
     getCommandReadModel,

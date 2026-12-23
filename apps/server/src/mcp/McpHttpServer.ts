@@ -23,6 +23,7 @@ import {
   PreviewStandardToolkit,
 } from "./toolkits/preview/tools.ts";
 import { LoopyToolkit } from "./toolkits/loopy/tools.ts";
+import { BackgroundWaitRegistrationLive } from "./toolkits/orchestrator/backgroundWait.ts";
 import { LoopyToolkitHandlersLive } from "./toolkits/loopy/handlers.ts";
 
 const unauthorized = HttpServerResponse.jsonUnsafe(
@@ -226,6 +227,7 @@ const McpTransportLive = McpServer.layerHttp({
 }).pipe(Layer.provide(McpAuthMiddlewareLive));
 
 export const layer = Layer.mergeAll(
+  BackgroundWaitRegistrationLive,
   PreviewToolkitRegistrationLive,
   LoopyToolkitRegistrationLive,
 ).pipe(Layer.provideMerge(McpTransportLive));

@@ -33,6 +33,32 @@ describe("ThreadBackgroundLiveness", () => {
     expect(service.getThreadBackgroundLiveness("t")).toBeNull();
   });
 
+  it("holds only awaited commands through progress and clears input on release", () => {
+    const state = ThreadBackgroundLiveness.make();
+    const task = { threadId: "t", taskId: "s", taskType: "local_bash", status: undefined };
+    const record = state.recordTaskLiveness;
+    record({
+      ...task,
+      kind: "started",
+      activityId: EventId.make("start"),
+      createdAt: "2026-12-23T00:00:00Z",
+    });
+    expect(state.getThreadBackgroundLiveness("t")).toBe("monitoring");
+    record({ ...task, kind: "updated", wait: "input" });
+    record({ ...task, kind: "progress" });
+    expect(state.getThreadBackgroundLiveness("t")).toBe("working");
+    expect(state.getBackgroundTasks("t")?.[0]?.wait).toBe("input");
+    record({ ...task, kind: "updated", wait: null });
+    expect(state.getThreadBackgroundLiveness("t")).toBe("monitoring");
+    expect(state.getBackgroundTasks("t")?.[0]?.wait).toBeUndefined();
+    record({ ...task, kind: "updated", wait: "working" });
+    expect(state.getThreadBackgroundLiveness("t")).toBe("working");
+    record({ ...task, kind: "completed" });
+    record({ ...task, kind: "updated", wait: "input" });
+    expect(state.getBackgroundTasks("t")).toBeNull();
+    expect(state.getThreadBackgroundLiveness("t")).toBeNull();
+  });
+
   it("keeps an MCP job working until completion and leaves child work under its owner", () => {
     const liveness = ThreadBackgroundLiveness.make();
     const task = { threadId: "thread", taskId: "export", taskType: "mcp_task", status: undefined };

@@ -11,12 +11,14 @@ it("shows only commands owned by the listed task and removes completed work whil
   const startedAt = new Date(Date.now() - 130_000).toISOString();
   const shell = {
     taskId: "build",
+    wait: "input",
     taskType: "local_bash",
     activityId: EventId.make("a"),
     startedAt,
   } as const;
   const mcp = {
     taskId: "report",
+    wait: "working",
     taskType: "mcp_task",
     activityId: EventId.make("b"),
     startedAt,
@@ -48,12 +50,15 @@ it("shows only commands owned by the listed task and removes completed work whil
     const list = document.querySelector('[aria-label="Background work"]');
     expect(list?.querySelectorAll("li")).toHaveLength(2);
     expect(list?.textContent).toContain("Build project");
+    expect(list?.textContent).toContain("Needs your input");
     expect(list?.querySelector("code")?.textContent).toBe("vp run build");
     expect(list?.querySelector("time")?.textContent).toBe("2m");
     expect(list?.textContent).not.toContain("unrelated");
     await act(async () => render([mcp]));
     expect(list?.querySelectorAll("li")).toHaveLength(1);
     expect(list?.textContent).toContain("MCP task");
+    expect(list?.textContent).toContain("Waiting for completion");
+    expect(list?.textContent).not.toContain("Needs your input");
     expect(list?.querySelector("code")).toBeNull();
   } finally {
     await act(async () => root.unmount());

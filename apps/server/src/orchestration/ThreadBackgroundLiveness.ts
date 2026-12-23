@@ -17,6 +17,7 @@
  */
 import {
   type BackgroundTaskRef,
+  type BackgroundTaskWait,
   type EventId,
   classifyTaskAgentKind,
   INERT_TASK_TYPES,
@@ -63,6 +64,7 @@ export class ThreadBackgroundLivenessService extends Context.Service<
       readonly threadId: string;
       readonly taskId: string;
       readonly activityId?: EventId;
+      readonly wait?: BackgroundTaskWait | null | undefined;
       readonly createdAt?: string;
       readonly taskType: string | undefined;
       readonly status: string | undefined;
@@ -167,9 +169,18 @@ export function make(): ThreadBackgroundLivenessService["Service"] {
             activityId: input.activityId,
           });
         }
+        const task = state.tasks.get(input.taskId);
+        if (task && input.wait !== undefined) {
+          const { wait: _previous, ...ref } = task;
+          state.tasks.set(input.taskId, input.wait ? { ...ref, wait: input.wait } : ref);
+        }
       } else state.tasks.delete(input.taskId);
       const bucket =
-        taskType !== undefined && MONITOR_TASK_TYPES.has(taskType) ? state.monitors : state.working;
+        taskType !== undefined &&
+        MONITOR_TASK_TYPES.has(taskType) &&
+        !state.tasks.get(input.taskId)?.wait
+          ? state.monitors
+          : state.working;
       bucket.add(input.taskId);
     },
 

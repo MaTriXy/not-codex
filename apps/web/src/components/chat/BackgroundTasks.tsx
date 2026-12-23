@@ -51,6 +51,11 @@ function TaskRows({ tasks, activities }: Props) {
               {formatElapsedDurationLabel(row.startedAt, now)}
             </time>
           </div>
+          {row.wait && (
+            <div className="mt-1 text-xs text-muted-foreground">
+              {row.wait === "input" ? "Needs your input" : "Waiting for completion"}
+            </div>
+          )}
           {row.command && row.command !== row.title && (
             <code className="mt-1 block whitespace-pre-wrap break-all text-xs text-muted-foreground">
               {row.command}

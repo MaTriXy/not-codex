@@ -1,5 +1,6 @@
 import {
   ProjectId,
+  EventId,
   ProviderInstanceId,
   ThreadId,
   TurnId,
@@ -9,6 +10,8 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   canSettle,
+  canSnooze,
+  effectiveSnoozed,
   effectiveSettled,
   hasQueuedTurnStart,
   threadLastActivityAt,
@@ -69,6 +72,35 @@ function makeShell(input: {
     hasActionableProposedPlan: false,
   };
 }
+
+it("keeps awaited work visible and raises a snoozed thread only when the user must act", () => {
+  const shell = {
+    taskId: "shell",
+    activityId: EventId.make("start"),
+    startedAt: "2026-01-01T00:00:00Z",
+    taskType: "local_bash",
+  } as const;
+  const options = { now: NOW };
+  const idle = {
+    ...makeShell({ activityAt: STALE, settledOverride: "settled" }),
+    snoozedUntil: "2027-01-01T00:00:00Z",
+    snoozedAt: FRESH,
+  };
+  const working = { ...idle, backgroundTasks: [{ ...shell, wait: "working" }] } as const;
+  const input = {
+    ...idle,
+    backgroundTasks: [...working.backgroundTasks, { ...shell, taskId: "login", wait: "input" }],
+  } as const;
+  expect(canSettle(idle, options)).toBe(true);
+  for (const thread of [working, input]) {
+    expect(canSettle(thread, options)).toBe(false);
+    expect(effectiveSettled(thread, { ...options, autoSettleAfterDays: 1 })).toBe(false);
+  }
+  expect(canSnooze(working, options)).toBe(true);
+  expect(effectiveSnoozed(working, options)).toBe(true);
+  expect(canSnooze(input, options)).toBe(false);
+  expect(effectiveSnoozed(input, options)).toBe(false);
+});
 
 describe("threadLastActivityAt", () => {
   it("returns the latest real user or turn activity and ignores thread/session updates", () => {

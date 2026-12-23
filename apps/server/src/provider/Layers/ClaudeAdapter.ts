@@ -292,6 +292,8 @@ interface ClaudeSessionContext {
   readonly startedAt: string;
   readonly basePermissionMode: PermissionMode | undefined;
   readonly sendLock: Semaphore.Semaphore;
+  readonly backgroundLock: Semaphore.Semaphore;
+  unbindBackgroundWait?: () => void;
   selection: ReturnType<typeof compileClaudeSelection>;
   selectionUncertain: boolean;
   inPlanMode: boolean;
@@ -3143,6 +3145,54 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     }
   });
 
+  const changeBackgroundWait = Effect.fn("ClaudeAdapter.changeBackgroundWait")(function* (
+    context: ClaudeSessionContext,
+    request: McpProviderSession.BackgroundWaitRequest,
+  ) {
+    const background = context.background;
+    const threadId = context.session.threadId;
+    const waiting = request.waiting !== false;
+    const next = waiting ? (request.needsUserAction ? "input" : "working") : null;
+    const matched = [...new Set(request.taskIds)].filter(
+      (id) =>
+        (background.active(id) || (!waiting && background.waitFor(id))) &&
+        !context.taskAgents.get(id)?.owningAgentId,
+    );
+    if (waiting && !matched.length)
+      return yield* Effect.fail(
+        "No matching live background task. Use task IDs from this session.",
+      );
+    const changes = matched.filter((id) => (background.waitFor(id) ?? null) !== next);
+    const stamps = yield* Effect.forEach(changes, makeEventStamp).pipe(
+      Effect.mapError(() => "Could not record a background wait."),
+    );
+    if (context.stopped || sessions.get(threadId) !== context)
+      return yield* Effect.fail("Claude session is no longer active.");
+
+    // Publish the changed rows together. An HTTP cancellation cannot leave
+    // half the selected tasks marked or interleave a native completion.
+    changes.forEach((id, index) => {
+      const release = !background.active(id);
+      background.setWait(id, next);
+      if (release) context.liveTaskIds.delete(id);
+      Queue.offerUnsafe(runtimeEventQueue, {
+        ...stamps[index]!,
+        type: "task.updated",
+        threadId,
+        provider: PROVIDER,
+        providerRefs: nativeProviderRefs(context),
+        ...(context.turnState ? { turnId: asCanonicalTurnId(context.turnState.turnId) } : {}),
+        payload: {
+          taskId: RuntimeTaskId.make(id),
+          backgroundWait: next,
+          ...(release ? { status: "idle" as const, isBackgrounded: false } : {}),
+          ...taskLinkageFor(context.taskAgents, id),
+        },
+      });
+    });
+    return { matched, unmatched: request.taskIds.filter((id) => !matched.includes(id)) };
+  });
+
   const handleSystemMessage = Effect.fn("handleSystemMessage")(function* (
     context: ClaudeSessionContext,
     message: SDKMessage,
@@ -3205,15 +3255,17 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           });
         }
         for (const id of removed) {
-          context.liveTaskIds.delete(id);
+          const pending = context.background.waitFor(id);
+          if (!pending) context.liveTaskIds.delete(id);
           yield* offerRuntimeEvent({
             ...base,
             eventId: yield* nextEventId,
             type: "task.updated",
             payload: {
               taskId: RuntimeTaskId.make(id),
-              status: "idle",
-              isBackgrounded: false,
+              ...(pending
+                ? { backgroundWait: pending }
+                : { status: "idle" as const, isBackgrounded: false }),
               ...taskLinkageFor(context.taskAgents, id),
             },
           });
@@ -3732,7 +3784,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         yield* handleResultMessage(context, message);
         return;
       case "system":
-        yield* handleSystemMessage(context, message);
+        yield* context.backgroundLock.withPermits(1)(handleSystemMessage(context, message));
         return;
       case "tool_progress":
       case "tool_use_summary":
@@ -3840,6 +3892,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     });
 
     context.stopped = true;
+    context.unbindBackgroundWait?.();
 
     for (const taskId of Array.from(context.liveTaskIds)) {
       if (!context.liveTaskIds.delete(taskId)) {
@@ -4448,7 +4501,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           type: "preset",
           preset: "claude_code",
           append:
-            'When a tool reports "Manually backgrounded by user", Not Codex may have moved it to deliver a follow-up message.',
+            'When a tool reports "Manually backgrounded by user", Not Codex may have moved it to deliver a follow-up message.' +
+            (mcpSession
+              ? " Before ending a turn that waits on a background shell or Monitor, call mcp__notcodex__background_wait with its taskIds. Set needsUserAction to true only if the user must act, such as signing in. Do not wait on dev servers or subagents."
+              : ""),
         },
         settingSources: [...CLAUDE_SETTING_SOURCES],
         // `ultracode` is a Claude Code setting, not an API effort level. It is
@@ -4474,6 +4530,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         ...(Object.keys(extraArgs).length > 0 ? { extraArgs } : {}),
         ...(mcpSession
           ? {
+              allowedTools: ["mcp__notcodex__background_wait"],
               mcpServers: {
                 notcodex: {
                   type: "http",
@@ -4556,6 +4613,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         startedAt,
         basePermissionMode: permissionMode,
         sendLock: yield* Semaphore.make(1),
+        backgroundLock: yield* Semaphore.make(1),
         selection,
         selectionUncertain: false,
         inPlanMode: false,
@@ -4580,6 +4638,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       };
       yield* Ref.set(contextRef, context);
       sessions.set(threadId, context);
+      if (mcpSession) {
+        context.unbindBackgroundWait = McpProviderSession.bindBackgroundWait(
+          mcpSession,
+          (request) =>
+            context.backgroundLock.withPermits(1)(changeBackgroundWait(context, request)),
+        );
+      }
 
       const sessionStartedStamp = yield* makeEventStamp();
       yield* offerRuntimeEvent({

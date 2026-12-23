@@ -37,6 +37,7 @@ import {
   OrchestrationLatestTurn,
   ProjectId,
   ProviderInstanceId,
+  EventId,
   ThreadId,
 } from "@notcodex/contracts";
 import {
@@ -606,6 +607,27 @@ describe("resolveSidebarV2Status", () => {
   };
 
   const idle = { hasPendingApprovals: false, hasPendingUserInput: false };
+
+  it("shows background input between turns without overriding a live turn or approval", () => {
+    const pending = {
+      ...idle,
+      session: null,
+      backgroundLiveness: "working",
+      backgroundTasks: [
+        {
+          taskId: "login",
+          taskType: "local_bash",
+          activityId: EventId.make("job"),
+          startedAt: session.updatedAt,
+          wait: "input",
+        },
+      ],
+    } as const;
+    expect(resolveSidebarV2Status(pending)).toBe("input");
+    expect(resolveSidebarV2Status({ ...pending, session })).toBe("working");
+    expect(resolveSidebarV2Status({ ...pending, hasPendingApprovals: true })).toBe("approval");
+    expect(resolveSidebarV2Status({ ...pending, backgroundTasks: null })).toBe("working");
+  });
 
   it("prioritizes approval over a running session", () => {
     expect(resolveSidebarV2Status({ ...idle, hasPendingApprovals: true, session })).toBe(

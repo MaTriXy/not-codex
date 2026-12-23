@@ -2,9 +2,16 @@ import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@notcodex/client-runtime/state/shell";
-import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@notcodex/contracts";
+import {
+  EnvironmentId,
+  EventId,
+  ProjectId,
+  ProviderInstanceId,
+  ThreadId,
+} from "@notcodex/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
+import { resolveThreadStatus } from "../threads/threadPresentation";
 import { buildHomeThreadGroups } from "./homeThreadList";
 
 function makeProject(
@@ -67,6 +74,29 @@ function buildGroups(
     ...overrides,
   });
 }
+
+it("shows background waits on phone and tablet thread rows", () => {
+  const shell = {
+    taskId: "shell",
+    activityId: EventId.make("start"),
+    startedAt: "2026-01-01T00:00:00Z",
+    taskType: "local_bash",
+  } as const;
+  const thread = makeThread({
+    environmentId: EnvironmentId.make("local"),
+    id: ThreadId.make("one"),
+    projectId: ProjectId.make("p"),
+    title: "Build",
+  });
+  expect(resolveThreadStatus({ ...thread, backgroundTasks: [shell] })).toBeNull();
+  const waiting = { ...thread, backgroundTasks: [{ ...shell, wait: "working" }] } as const;
+  expect(resolveThreadStatus(waiting)?.kind).toBe("working");
+  const pending = { ...thread, backgroundTasks: [{ ...shell, wait: "input" }] } as const;
+  expect(resolveThreadStatus(pending)?.kind).toBe("awaiting-input");
+  expect(resolveThreadStatus({ ...pending, hasPendingApprovals: true })?.kind).toBe(
+    "pending-approval",
+  );
+});
 
 describe("buildHomeThreadGroups", () => {
   it("places pinned threads in one durable cross-project shelf", () => {

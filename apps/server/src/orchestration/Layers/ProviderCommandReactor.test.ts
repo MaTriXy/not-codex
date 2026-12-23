@@ -1056,6 +1056,40 @@ describe("ProviderCommandReactor", () => {
     },
   );
 
+  it("rejects stale settle and snooze commands for live background waits", async () => {
+    const h = await createHarness();
+    const threadId = ThreadId.make("thread-1");
+    const task = { threadId, taskId: "wait", taskType: "local_bash", status: undefined };
+    const record = h.liveness.recordTaskLiveness;
+    record({
+      ...task,
+      kind: "started",
+      createdAt: "2026-01-01T00:00:00Z",
+      activityId: EventId.make("start"),
+    });
+    const settle = {
+      type: "thread.settle",
+      threadId,
+      commandId: CommandId.make("settle-wait"),
+    } as const;
+    record({ ...task, kind: "updated", wait: "working" });
+    await expect(h.runEffect(h.engine.dispatch(settle))).rejects.toThrow(/background work/);
+    record({ ...task, kind: "updated", wait: "input" });
+    await expect(
+      h.runEffect(
+        h.engine.dispatch({
+          type: "thread.snooze",
+          threadId,
+          commandId: CommandId.make("snooze-wait"),
+          snoozedUntil: "2099-01-01T00:00:00Z",
+        }),
+      ),
+    ).rejects.toThrow(/needs your input/);
+    record({ ...task, kind: "updated", wait: null });
+    await h.runEffect(h.engine.dispatch({ ...settle, commandId: CommandId.make("after-wait") }));
+    expect((await h.detail())?.settledOverride).toBe("settled");
+  });
+
   it("keeps a waiting run visible across restart even without in-memory messages", async () => {
     const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-control-"));
     const options = { baseDir, fileBacked: true, serverActivation: Effect.never };

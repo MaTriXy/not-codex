@@ -1,4 +1,4 @@
-import { NativeForkPoint } from "./providerRuntime.ts";
+import { BackgroundTaskWait, NativeForkPoint } from "./providerRuntime.ts";
 import { withThreadWire } from "./orchestrationThreadWire.ts";
 import { withShellWire } from "./orchestrationShellWire.ts";
 import * as Effect from "effect/Effect";
@@ -538,6 +538,7 @@ export type OrchestrationProjectShell = typeof OrchestrationProjectShell.Type;
 
 // The shell contains references only. Commands stay in thread detail.
 export const BackgroundTaskRef = Schema.Struct({
+  wait: Schema.optional(BackgroundTaskWait),
   taskId: TrimmedNonEmptyString,
   taskType: Schema.Literals(["local_bash", "mcp_task"]),
   activityId: EventId,

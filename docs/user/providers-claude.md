@@ -17,6 +17,14 @@ Claude can keep a shell command or an MCP task running after a reply.
 In the web or desktop app, select **Details** in the background work banner.
 The list shows elapsed time and the command when Claude provides it.
 
+Claude can mark a command that must finish before it can continue.
+The thread shows **Working** between replies. If you must act, such as
+signing in, the sidebar shows **Input** or **Awaiting Input**.
+Select **Details** to identify the command that needs attention.
+
+You can snooze a waiting thread unless it needs your input.
+You can settle the thread after Claude releases the wait or the task ends.
+
 Select **Stop** to end the session and stop all its background work.
 Reloading the page keeps the list while the same Claude process runs.
 

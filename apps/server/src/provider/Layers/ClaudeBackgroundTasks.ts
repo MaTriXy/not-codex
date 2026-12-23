@@ -1,4 +1,4 @@
-import { CLAUDE_MCP_TASK_TYPE } from "@notcodex/contracts";
+import { type BackgroundTaskWait, CLAUDE_MCP_TASK_TYPE } from "@notcodex/contracts";
 
 export function isClaudeBackgroundTask(type: unknown): type is "local_bash" | "mcp_task" {
   return type === "local_bash" || type === CLAUDE_MCP_TASK_TYPE;
@@ -29,6 +29,7 @@ function remember<T>(entries: Map<string, T>, id: string, value: T, limit: numbe
 // during init without replacing that process or the commands running in it.
 export function makeClaudeBackgroundTasks() {
   const active = new Set<string>();
+  const waits = new Map<string, BackgroundTaskWait>();
   const launches = new Map<string, { command: string; parent: string | undefined }>();
   const ended = new Map<string, "terminal" | "notified">();
 
@@ -49,6 +50,7 @@ export function makeClaudeBackgroundTasks() {
   };
   const finish = (id: string, notification: boolean) => {
     active.delete(id);
+    waits.delete(id);
     if (ended.get(id) === "notified") return false;
     remember(ended, id, notification ? "notified" : "terminal", 1024);
     return true;
@@ -84,6 +86,9 @@ export function makeClaudeBackgroundTasks() {
       // liveness now and retain the identity for the real result.
       if (!listed.has(id)) {
         active.delete(id);
+        // A native result can trail the empty roster. The user no longer
+        // needs to act while we wait for that notification.
+        if (waits.has(id)) waits.set(id, "working");
         removed.push(id);
       }
     }
@@ -97,6 +102,14 @@ export function makeClaudeBackgroundTasks() {
     launch: (id: string | undefined) => (id ? launches.get(id) : undefined),
     ended: (id: string) => ended.has(id),
     active: (id: string) => active.has(id),
-    pause: (id: string) => active.delete(id),
+    waitFor: (id: string) => waits.get(id),
+    setWait: (id: string, wait: BackgroundTaskWait | null) => {
+      if (wait) waits.set(id, wait);
+      else waits.delete(id);
+    },
+    pause: (id: string) => {
+      waits.delete(id);
+      active.delete(id);
+    },
   };
 }

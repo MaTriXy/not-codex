@@ -648,7 +648,11 @@ export type TaskProgressPayload = typeof TaskProgressPayload.Type;
  * previously dropped). killed→cancelled and paused→idle are mapped at the
  * adapter so the wire only carries the shared vocabulary.
  */
+export const BackgroundTaskWait = Schema.Literals(["working", "input"]);
+export type BackgroundTaskWait = typeof BackgroundTaskWait.Type;
+
 const TaskUpdatedPayload = Schema.Struct({
+  backgroundWait: Schema.optional(Schema.NullOr(BackgroundTaskWait)),
   taskId: RuntimeTaskId,
   status: Schema.optional(RuntimeTaskStatus),
   description: Schema.optional(TrimmedNonEmptyStringSchema),
