@@ -1432,6 +1432,15 @@ transition. Show connected mobile submissions with the existing live work
 label. Offline submissions retain their queue controls. Filter routine
 setup notices in the shared work log while keeping errors and retry actions.
 
+## Long-thread provider switches
+
+Adapt `c0d02a7b37` to the existing Not Codex handoff query. Our projection
+already omits tool payloads and reads up to 24 exchanges. Migration 55
+adds an index for turns in thread order and partial indexes for superseded
+attempts and delivered steers. The query can stop at the history limit
+without sorting the full thread. Verify the plan against the SQL issued by
+the handoff service and compare history before and after the upgrade.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `31c1c5996f`. The
