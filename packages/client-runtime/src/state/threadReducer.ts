@@ -351,8 +351,10 @@ function reduceThreadDetailEvent(
           const waitingRuns =
             event.payload.queuedMessageId === undefined
               ? []
-              : thread.waitingRuns.filter((run) => run.runId !== event.payload.runId);
-          if (waitingRuns.length !== thread.waitingRuns.length)
+              : (held?.waitingRuns ?? thread.waitingRuns).filter(
+                  (run) => run.runId !== event.payload.runId,
+                );
+          if (held || waitingRuns.length !== thread.waitingRuns.length)
             return { kind: "updated", thread: { ...thread, waitingRuns } };
         }
         return { kind: "unchanged" };

@@ -484,25 +484,29 @@ const make = Effect.gen(function* () {
    * worktree makes every later turn fail as a bogus "session not found".
    * Failure stops this turn and holds waiting messages before provider setup.
    */
-  const ensureThreadWorktree = Effect.fnUntraced(function* (thread: {
-    readonly id: ThreadId;
-    readonly projectId: ProjectId;
-    readonly branch: string | null;
-    readonly worktreePath: string | null;
-  }) {
+  const ensureThreadWorktree = Effect.fnUntraced(function* (
+    event: TurnStart,
+    thread: {
+      readonly id: ThreadId;
+      readonly projectId: ProjectId;
+      readonly branch: string | null;
+      readonly worktreePath: string | null;
+    },
+  ) {
     const { worktreePath, branch } = thread;
     if (!worktreePath || !branch) {
-      return;
+      return true;
     }
     const exists = yield* fileSystem.exists(worktreePath);
     if (exists) {
-      return;
+      return true;
     }
     const project = yield* resolveProject(thread.projectId);
     if (!project) {
       return yield* new TurnWorkspaceChanged({});
     }
     const cwd = project.workspaceRoot;
+    if (!(yield* outbox.prepareWorktree(event, branch, worktreePath, cwd))) return false;
     yield* Effect.logWarning("provider command reactor recreating missing worktree", {
       threadId: thread.id,
       worktreePath,
@@ -515,6 +519,9 @@ const make = Effect.gen(function* () {
       .pipe(
         Effect.andThen(gitWorkflow.createWorktree({ cwd, refName: branch, path: worktreePath })),
       );
+    // Git may finish after a cancel, a workspace edit or a server takeover.
+    // Recheck before creating a provider session, as well as at send time.
+    return yield* outbox.validateWorkspace(event, worktreePath);
   });
 
   const resolveThread = Effect.fnUntraced(function* (threadId: ThreadId) {
@@ -1290,8 +1297,9 @@ const make = Effect.gen(function* () {
         }),
       );
     if (!(yield* prepare(outbox.validateWorkspace(event)))) return;
-    if ((yield* prepare(ensureThreadWorktree(thread), true)) === false) return;
+    if (!(yield* prepare(ensureThreadWorktree(event, thread), true))) return;
 
+    const run = yield* outbox.runs.get(event);
     let renameAfterClaim: Effect.Effect<void> | undefined;
     const isFirstUserMessageTurn =
       thread.messages.filter((entry) => entry.role === "user").length === 1;
@@ -1314,8 +1322,8 @@ const make = Effect.gen(function* () {
         worktreePath: thread.worktreePath,
         ...generationInput,
       });
-      // A retry must still match the original branch at claim time.
-      if (event.payload.preparationRetry) renameAfterClaim = rename;
+      // A prepared run must still match the original branch at claim time.
+      if (run?.workspacePreparation) renameAfterClaim = rename;
       else yield* rename.pipe(Effect.forkScoped);
 
       if (canReplaceThreadTitle(thread.title, event.payload.titleSeed)) {
@@ -1328,7 +1336,6 @@ const make = Effect.gen(function* () {
     }
 
     // A queued request retains its provider selection across restarts and later edits.
-    const run = yield* outbox.runs.get(event);
     const selected =
       event.payload.modelSelection ??
       (run && !modelSelectionsEqual(run.modelSelection, thread.modelSelection)

@@ -195,6 +195,17 @@ describe("applyThreadDetailEvent", () => {
         ],
       },
     });
+    expect(
+      applyThreadDetailEvent(b.thread, {
+        ...interrupt,
+        payload: {
+          ...interrupt.payload,
+          runId: RunId.make("preparing"),
+          queuedMessageId: MessageId.make("preparing"),
+          holdQueue: true,
+        },
+      }),
+    ).toMatchObject({ thread: { waitingRuns: [{ queueHeld: true }, { queueHeld: true }] } });
     const cancelled = applyThreadDetailEvent(b.thread, {
       ...interrupt,
       payload: {

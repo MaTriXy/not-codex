@@ -232,16 +232,26 @@ export const makeEventSink = Effect.gen(function* () {
                 payload: { ...nextEvent.payload, modelSelection: run.modelSelection },
               };
             }
+            const turnId =
+              nextEvent.type === "thread.turn-interrupt-requested" && "turnId" in nextEvent.payload
+                ? (nextEvent.payload.turnId ?? undefined)
+                : undefined;
             if (
-              command.type === "queued-run.cancel" &&
-              nextEvent.type === "thread.turn-interrupt-requested"
+              nextEvent.type === "thread.turn-interrupt-requested" &&
+              (command.type === "queued-run.cancel" ||
+                (command.type === "run.interrupt" && turnId === undefined))
             ) {
               const queuedMessageId = yield* outbox.cancelQueued(command, nextEvent.occurredAt);
               if (!queuedMessageId)
                 return yield* new OrchestrationCommandInvariantError({
                   commandType: command.type,
-                  detail: "The requested run is not queued on this thread.",
+                  detail:
+                    command.type === "run.interrupt"
+                      ? "The requested run is no longer the active run."
+                      : "The requested run is not queued on this thread.",
                 });
+              if (command.type === "run.interrupt" && command.holdQueue)
+                yield* outbox.setQueueHeld(command.threadId, true);
               const restoredPendingStart = yield* outbox.runs.latestPendingStart(command.threadId);
               event = {
                 ...nextEvent,
@@ -251,15 +261,12 @@ export const makeEventSink = Effect.gen(function* () {
                   ...(restoredPendingStart ? { restoredPendingStart } : {}),
                 },
               };
-            }
-            if (
+            } else if (
               nextEvent.type === "thread.turn-interrupt-requested" &&
               (command.type === "thread.turn.interrupt" || command.type === "run.interrupt")
             ) {
               // Resolve legacy Stop requests too. A session-only stop still
               // targets background work even when no attempt is running.
-              const turnId =
-                "turnId" in nextEvent.payload ? (nextEvent.payload.turnId ?? undefined) : undefined;
               const activeRunId = yield* outbox.runs.activeRunId(command.threadId, turnId);
               if (command.type === "run.interrupt" && command.runId !== activeRunId) {
                 return yield* new OrchestrationCommandInvariantError({

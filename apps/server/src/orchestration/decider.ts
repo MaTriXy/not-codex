@@ -1082,11 +1082,8 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
           commandType: command.type,
           detail: "The requested turn is no longer the active turn.",
         });
-      if (command.type === "run.interrupt" && turnId === undefined)
-        return yield* new OrchestrationCommandInvariantError({
-          commandType: command.type,
-          detail: "The requested run is no longer the active run.",
-        });
+      // A preparing run has no provider turn. EventSink verifies the run ID
+      // and cancels the pending effect in the event transaction.
       return {
         ...(yield* withEventBase({
           aggregateKind: "thread",

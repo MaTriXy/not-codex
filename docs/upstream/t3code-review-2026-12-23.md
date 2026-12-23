@@ -890,6 +890,20 @@ It reads visibility after asynchronous viewport and page status calls. The
 existing Electron host uses surface ownership. The server browser's streamed
 viewer lifecycle still needs review when that transport is integrated.
 
+## Preparation progress and cancellation
+
+For an existing worktree that needs recreation, the V2 run enters `preparing`
+before Git runs. Record its branch, project root and worktree path together.
+Revalidate the destination after Git finishes and at provider claim. On
+restart, resume the same run and skip worktree creation if the path already
+exists. A targeted interrupt before claim can hold queued messages without
+interrupting the provider. Clients still using queued cancellation can cancel
+the pending send during preparation.
+
+This adapts the preparation lifecycle in `de34391427` using the local outbox.
+New worktree launch, setup-script progress and the public deferred dispatch
+contract remain separate migration steps.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `4669eab8e0`. The

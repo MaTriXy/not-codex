@@ -3084,6 +3084,116 @@ describe("ProviderCommandReactor", () => {
     },
   );
 
+  async function blockWorktreePreparation(baseDir?: string) {
+    const harness = await createHarness(baseDir ? { baseDir, fileBacked: true } : {});
+    const gate = Deferred.makeUnsafe<void>();
+    const turn = turnFor("thread-1");
+    const worktreePath = NodePath.join(harness.stateDir, "in-progress");
+    const branch = "feature/preparing";
+    await harness.runEffect(
+      harness.engine.dispatch({
+        type: "thread.meta.update",
+        commandId: CommandId.make("prepare-branch"),
+        threadId: turn.threadId,
+        worktreePath,
+        branch,
+      }),
+    );
+    harness.createWorktree.mockImplementationOnce(() =>
+      Deferred.await(gate).pipe(Effect.as({ worktree: { path: worktreePath, refName: branch } })),
+    );
+    await harness.runEffect(harness.engine.dispatch(turn));
+    await waitFor(() => harness.createWorktree.mock.calls.length === 1);
+    const run = (await harness.history()).runs[0]!;
+    const release = () => harness.runEffect(Deferred.succeed(gate, undefined));
+    return { harness, turn, worktreePath, branch, run, release };
+  }
+
+  it("shows the preparing workspace before a provider attempt, then claims the same run", async () => {
+    const { harness, run, branch, worktreePath, release } = await blockWorktreePreparation();
+    expect(run).toMatchObject({
+      status: "preparing",
+      workspacePreparation: { type: "existing_worktree", branch, worktreePath },
+    });
+    expect((await harness.history()).attempts).toHaveLength(0);
+    expect(harness.startSession).not.toHaveBeenCalled();
+    await release();
+    await waitFor(async () => (await harness.history()).runs[0]?.status === "running");
+    expect((await harness.history()).attempts).toMatchObject([{ runId: run.id }]);
+    expect(harness.sendTurn).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([true, false])(
+    "recovers a preparing workspace across restart when already created is %s",
+    async (created) => {
+      const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-worktree-"));
+      const { run, worktreePath } = await blockWorktreePreparation(baseDir);
+      await closeHarness();
+      if (created) NodeFS.mkdirSync(worktreePath);
+      const next = await createHarness({ baseDir, fileBacked: true });
+      await waitFor(async () => (await next.history()).runs[0]?.status === "running", 2000);
+      expect(next.createWorktree).toHaveBeenCalledTimes(created ? 0 : 1);
+      expect(next.sendTurn).toHaveBeenCalledTimes(1);
+      expect((await next.history()).attempts).toMatchObject([{ runId: run.id }]);
+    },
+  );
+
+  it("refuses to open a provider if the branch changes during worktree creation", async () => {
+    const { harness, turn, release } = await blockWorktreePreparation();
+    await harness.runEffect(
+      harness.engine.dispatch({
+        type: "thread.meta.update",
+        commandId: CommandId.make("switch-during-create"),
+        threadId: turn.threadId,
+        branch: "other",
+      }),
+    );
+    await release();
+    await harness.drain();
+    expect(harness.startSession).not.toHaveBeenCalled();
+    expect(harness.sendTurn).not.toHaveBeenCalled();
+    expect((await harness.history()).runs[0]?.status).toBe("interrupted");
+    expect((await harness.detail())?.failedPreparationRunId).toBeUndefined();
+  });
+
+  it.each(["run.interrupt", "queued-run.cancel"] as const)(
+    "cancels only the preparing worktree with %s",
+    async (type) => {
+      const { harness, turn, release, run } = await blockWorktreePreparation();
+      const input = {
+        threadId: turn.threadId,
+        commandId: CommandId.make("stop-preparing"),
+        runId: run.id,
+      };
+      const stop =
+        type === "run.interrupt" ? { type, ...input, holdQueue: true } : { type, ...input };
+      if (type === "run.interrupt")
+        await harness.runEffect(harness.engine.dispatch(queueAfterActive("behind")));
+      await expect(
+        harness.runEffect(
+          harness.engine.dispatch({
+            ...stop,
+            commandId: CommandId.make("wrong"),
+            runId: RunId.make("wrong"),
+          }),
+        ),
+      ).rejects.toThrow();
+      const receipt = await harness.runEffect(harness.engine.dispatch(stop));
+      await release();
+      await harness.drain();
+      expect(await harness.runEffect(harness.engine.dispatch(stop))).toMatchObject({
+        sequence: receipt.sequence,
+        replayed: true,
+      });
+      expect((await harness.history()).runs[0]?.status).toBe("cancelled");
+      if (type === "run.interrupt")
+        expect((await harness.detail())?.waitingRuns).toMatchObject([{ queueHeld: true }]);
+      expect(harness.startSession).not.toHaveBeenCalled();
+      expect(harness.sendTurn).not.toHaveBeenCalled();
+      expect(harness.interruptTurn).not.toHaveBeenCalled();
+    },
+  );
+
   async function failedPreparation(fixture: { branch?: string; alone?: boolean } = {}) {
     const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-preparation-"));
     const options = { baseDir, fileBacked: true };
