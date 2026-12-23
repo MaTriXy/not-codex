@@ -3,7 +3,23 @@ import { CheckpointRef, ProjectId, type ThreadId } from "@notcodex/contracts";
 
 export const CHECKPOINT_REFS_PREFIX = "refs/notcodex/checkpoints";
 
-export function checkpointRefForThreadTurn(threadId: ThreadId, turnCount: number): CheckpointRef {
+export interface WorkspaceCheckpointBase {
+  readonly turnCount: number;
+  readonly ref: CheckpointRef;
+}
+
+export function workspaceBaseRef(threadId: ThreadId, eventId: string): CheckpointRef {
+  return CheckpointRef.make(
+    `${CHECKPOINT_REFS_PREFIX}/${Encoding.encodeBase64Url(threadId)}/workspace/${Encoding.encodeBase64Url(eventId)}`,
+  );
+}
+
+export function checkpointRefForThreadTurn(
+  threadId: ThreadId,
+  turnCount: number,
+  base?: WorkspaceCheckpointBase,
+): CheckpointRef {
+  if (base?.turnCount === turnCount) return base.ref;
   return CheckpointRef.make(
     `${CHECKPOINT_REFS_PREFIX}/${Encoding.encodeBase64Url(threadId)}/turn/${turnCount}`,
   );

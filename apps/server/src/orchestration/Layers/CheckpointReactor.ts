@@ -238,7 +238,15 @@ const make = Effect.gen(function* () {
     readonly createdAt: string;
   }) {
     const fromTurnCount = Math.max(0, input.turnCount - 1);
-    const fromCheckpointRef = checkpointRefForThreadTurn(input.threadId, fromTurnCount);
+    const context = yield* projectionSnapshotQuery.getFullThreadDiffContext(
+      input.threadId,
+      fromTurnCount,
+    );
+    if (Option.isNone(context)) return;
+    const { workspaceBase: base, worktreePath, workspaceRoot } = context.value;
+    if (base && (fromTurnCount < base.turnCount || (worktreePath ?? workspaceRoot) !== input.cwd))
+      return;
+    const fromCheckpointRef = checkpointRefForThreadTurn(input.threadId, fromTurnCount, base);
     const targetCheckpointRef = checkpointRefForThreadTurn(input.threadId, input.turnCount);
 
     const fromCheckpointExists = yield* checkpointStore.hasCheckpointRef({
@@ -494,7 +502,11 @@ const make = Effect.gen(function* () {
       const { worktreePath, workspaceRoot, latestCheckpointTurnCount } = context.value;
       const cwd = worktreePath ?? workspaceRoot;
       if (!cwd || !isGitWorkspace(cwd)) return;
-      const checkpointRef = checkpointRefForThreadTurn(threadId, latestCheckpointTurnCount);
+      const checkpointRef = checkpointRefForThreadTurn(
+        threadId,
+        latestCheckpointTurnCount,
+        context.value.workspaceBase,
+      );
       if (yield* checkpointStore.hasCheckpointRef({ cwd, checkpointRef })) return;
       yield* checkpointStore.captureCheckpoint({ cwd, checkpointRef });
       yield* receiptBus.publish({
@@ -692,12 +704,34 @@ const make = Effect.gen(function* () {
       return;
     }
 
+    const context = yield* projectionSnapshotQuery.getFullThreadDiffContext(
+      thread.id,
+      event.payload.turnCount,
+    );
+    const base = Option.getOrUndefined(context)?.workspaceBase;
+    if (
+      Option.isNone(context) ||
+      (base &&
+        (event.payload.turnCount < base.turnCount ||
+          currentTurnCount <= base.turnCount ||
+          (context.value.worktreePath ?? context.value.workspaceRoot) !== sessionRuntime.value.cwd))
+    ) {
+      yield* appendRevertFailureActivity({
+        threadId: thread.id,
+        turnCount: event.payload.turnCount,
+        detail: "The selected checkpoint is outside this thread's current workspace.",
+        createdAt: now,
+      }).pipe(Effect.catch(() => Effect.void));
+      return;
+    }
     const targetCheckpointRef =
-      event.payload.turnCount === 0
-        ? checkpointRefForThreadTurn(event.payload.threadId, 0)
-        : thread.checkpoints.find(
-            (checkpoint) => checkpoint.checkpointTurnCount === event.payload.turnCount,
-          )?.checkpointRef;
+      base?.turnCount === event.payload.turnCount
+        ? base.ref
+        : event.payload.turnCount === 0
+          ? checkpointRefForThreadTurn(event.payload.threadId, 0)
+          : thread.checkpoints.find(
+              (checkpoint) => checkpoint.checkpointTurnCount === event.payload.turnCount,
+            )?.checkpointRef;
 
     if (!targetCheckpointRef) {
       yield* appendRevertFailureActivity({
@@ -714,7 +748,7 @@ const make = Effect.gen(function* () {
       const applied = yield* checkpointStore.rewindCheckpoint({
         cwd,
         checkpointRef: targetCheckpointRef,
-        fallbackToHead: event.payload.turnCount === 0,
+        fallbackToHead: !base && event.payload.turnCount === 0,
       });
       const numTurns = currentTurnCount - event.payload.turnCount;
       if (applied && numTurns > 0) {
@@ -851,15 +885,20 @@ const make = Effect.gen(function* () {
       }),
     );
 
-  const worker = yield* makeDrainableWorker((input: ReactorInput) => {
-    const threadId =
-      input.source === "runtime"
-        ? input.event.threadId
-        : "threadId" in input.event.payload
-          ? input.event.payload.threadId
-          : undefined;
-    return threadId ? withThread(threadId, processInputSafely(input)) : processInputSafely(input);
-  });
+  const worker = yield* makeDrainableWorker(
+    (item: { input: ReactorInput; threadId: ThreadId; release?: () => void }) =>
+      withThread(item.threadId, processInputSafely(item.input)).pipe(
+        Effect.ensuring(Effect.sync(() => item.release?.())),
+      ),
+  );
+  const enqueue = (threadId: ThreadId, input: ReactorInput) =>
+    Effect.uninterruptible(
+      Effect.suspend(() => {
+        const release = orchestrationEngine.workspaceActivity?.reserve(threadId, input.event);
+        if (release === null) return Effect.void;
+        return worker.enqueue({ input, threadId, ...(release ? { release } : {}) });
+      }),
+    );
 
   const start: CheckpointReactorShape["start"] = Effect.fn("start")(function* () {
     yield* forkParked(
@@ -872,7 +911,7 @@ const make = Effect.gen(function* () {
         ) {
           return Effect.void;
         }
-        return worker.enqueue({ source: "domain", event });
+        return enqueue(event.payload.threadId, { source: "domain", event });
       }),
     );
 
@@ -881,7 +920,7 @@ const make = Effect.gen(function* () {
         if (event.type !== "turn.started" && event.type !== "turn.completed") {
           return Effect.void;
         }
-        return worker.enqueue({ source: "runtime", event });
+        return enqueue(event.threadId, { source: "runtime", event });
       }),
     );
   });

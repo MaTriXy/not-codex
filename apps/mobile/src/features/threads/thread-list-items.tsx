@@ -1,3 +1,4 @@
+import { useWorkspaceMove } from "./ThreadWorkspaceSheet";
 import { useRecyclingState } from "@legendapp/list/react-native";
 import type {
   EnvironmentProject,
@@ -463,6 +464,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   const pinTintColor = useThemeColor("--color-foreground-muted");
 
   const { thread, onSelectThread, onArchiveThread, onDeleteThread } = props;
+  const openWorkspaceMove = useWorkspaceMove(thread);
   const status = resolveThreadStatus(thread);
   const pr = useThreadPr(thread, props.projectCwd);
   const timestamp = relativeTime(
@@ -516,6 +518,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       if (nativeEvent.event === "unpin") handleUnpin();
       if (nativeEvent.event === "move-pin-up") handleMovePinnedUp();
       if (nativeEvent.event === "move-pin-down") handleMovePinnedDown();
+      if (nativeEvent.event === "move-workspace") openWorkspaceMove?.(thread);
       if (nativeEvent.event === "regenerate-title") handleRegenerateTitle();
     },
     [
@@ -525,6 +528,8 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       handleMovePinnedUp,
       handlePin,
       handleRegenerateTitle,
+      openWorkspaceMove,
+      thread,
       handleUnpin,
     ],
   );
@@ -556,6 +561,9 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     return [
       { id: "archive", title: "Archive", image: "archivebox" },
       ...pinActions,
+      ...(openWorkspaceMove
+        ? [{ id: "move-workspace", title: "Move thread…", image: "folder" }]
+        : []),
       ...buildThreadTitleRegenerationMenuItems({
         supported: props.titleRegenerationSupported,
         isRegenerating: thread.titleRegeneration != null,
@@ -563,6 +571,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       { id: "delete", title: "Delete", image: "trash", attributes: { destructive: true } },
     ];
   }, [
+    openWorkspaceMove,
     props.canMovePinnedDown,
     props.canMovePinnedUp,
     props.pinReorderSupported,

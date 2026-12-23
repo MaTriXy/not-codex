@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   CheckpointRef,
   CommandId,
+  EnvironmentId,
   EventId,
   MessageId,
   ProjectId,
@@ -13,7 +14,7 @@ import {
 } from "@notcodex/contracts";
 import type { OrchestrationThread } from "@notcodex/contracts";
 
-import { threadDeliveryControls, waitingQueueControls } from "./threads.ts";
+import { threadDeliveryControls, waitingQueueControls, workspaceMoveInput } from "./threads.ts";
 import { applyThreadDetailEvent } from "./threadReducer.ts";
 
 const baseEventFields = {
@@ -483,6 +484,54 @@ describe("applyThreadDetailEvent", () => {
   });
 
   describe("thread.meta-updated", () => {
+    it("moves the open thread and clears the previous session while keeping its history", () => {
+      const projectId = ProjectId.make("destination");
+      const result = applyThreadDetailEvent(
+        {
+          ...baseThread,
+          branch: "old",
+          session: {
+            threadId: baseThread.id,
+            status: "ready",
+            providerName: "codex",
+            runtimeMode: "full-access",
+            activeTurnId: null,
+            updatedAt: baseThread.createdAt,
+            lastError: null,
+          },
+        },
+        {
+          ...baseEventFields,
+          sequence: 2,
+          occurredAt: baseThread.createdAt,
+          aggregateKind: "thread",
+          aggregateId: baseThread.id,
+          type: "thread.meta-updated",
+          payload: {
+            threadId: baseThread.id,
+            workspaceMove: {
+              projectId,
+              worktreePath: "/link",
+              expectedProjectId: baseThread.projectId,
+              expectedWorktreePath: null,
+            },
+            worktreePath: "/real",
+            branch: null,
+            linkedPullRequest: null,
+            updatedAt: baseThread.createdAt,
+          },
+        },
+      );
+      expect(result.kind === "updated" && result.thread).toMatchObject({
+        projectId,
+        worktreePath: "/real",
+        branch: null,
+        session: null,
+        providerSwitchTarget: "codex",
+        messages: baseThread.messages,
+      });
+    });
+
     it("only marks explicitly requested provider transfers", () => {
       const modelSelection = { instanceId: ProviderInstanceId.make("work"), model: "new" };
       const event = {
@@ -1321,4 +1370,32 @@ it("exposes queue controls only on capable servers and never releases into a run
     { type: "queued-run.start", threadId: thread.id, runId },
     { type: "queue.resume", threadId: thread.id },
   ]);
+});
+
+describe("workspaceMoveInput", () => {
+  const environmentId = EnvironmentId.make("current");
+  const thread = { ...baseThread, environmentId };
+  const project = { id: thread.projectId, environmentId, workspaceRoot: "/project" };
+  it("excludes other environments and unchanged destinations", () => {
+    expect(workspaceMoveInput(thread, undefined, "")).toBeNull();
+    expect(
+      workspaceMoveInput(
+        thread,
+        { ...project, environmentId: EnvironmentId.make("other") },
+        "/new",
+      ),
+    ).toBeNull();
+    expect(workspaceMoveInput(thread, project, "   /project ")).toBeNull();
+  });
+  it("keeps the expected source folder for a stale move check", () => {
+    const source = { ...thread, worktreePath: "/old" };
+    expect(workspaceMoveInput(source, project, " ")).toEqual({
+      threadId: thread.id,
+      projectId: thread.projectId,
+      expectedProjectId: thread.projectId,
+      expectedWorktreePath: "/old",
+      worktreePath: null,
+    });
+    expect(workspaceMoveInput(source, project, "  /new ")?.worktreePath).toBe("/new");
+  });
 });

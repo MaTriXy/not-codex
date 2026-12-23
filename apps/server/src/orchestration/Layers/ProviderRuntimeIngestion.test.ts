@@ -324,6 +324,35 @@ describe("ProviderRuntimeIngestion", () => {
     };
   }
 
+  it("ignores delayed events from a detached workspace session", async () => {
+    const harness = await createHarness();
+    const threadId = asThreadId("thread-1");
+    const projectId = asProjectId("project-1");
+    const destination = makeTempDir("notcodex-move-");
+    await harness.dispatch({
+      type: "thread.workspace.move",
+      commandId: CommandId.make("move"),
+      threadId,
+      projectId,
+      expectedProjectId: projectId,
+      expectedWorktreePath: null,
+      worktreePath: destination,
+    });
+    harness.emit({
+      type: "turn.started",
+      eventId: asEventId("late-turn"),
+      provider: ProviderDriverKind.make("codex"),
+      threadId,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      turnId: asTurnId("old-turn"),
+    });
+    await harness.drain();
+    expect((await harness.readModel()).threads[0]).toMatchObject({
+      session: null,
+      worktreePath: NodeFS.realpathSync(destination),
+    });
+  });
+
   it("maps turn started/completed events into thread session updates", async () => {
     const harness = await createHarness();
     const now = "2026-01-01T00:00:00.000Z";

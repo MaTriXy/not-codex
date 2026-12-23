@@ -161,6 +161,7 @@ export const make = Effect.gen(function* () {
       restartWithProvider: true,
       runInterrupt: true,
       providerSwitch: true,
+      threadWorkspaceMove: true,
       threadModelSelection: true,
       queueAfterActive: true,
       queuedImages: true,

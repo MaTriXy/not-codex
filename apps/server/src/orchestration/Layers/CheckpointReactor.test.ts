@@ -1139,6 +1139,78 @@ describe("CheckpointReactor", () => {
     ).toBe(true);
   });
 
+  effectIt.effect(
+    "keeps rollback inside a moved worktree even when both folders share Git refs",
+    () =>
+      Effect.gen(function* () {
+        const parent = NodeFS.mkdtempSync(
+          NodePath.join(NodeOS.tmpdir(), "notcodex-checkpoint-move-"),
+        );
+        tempDirs.push(parent);
+        const destination = NodePath.join(NodeFS.realpathSync(parent), "destination");
+        const h = yield* Effect.promise(() => createHarness({ providerSessionCwd: destination }));
+        runGit(h.cwd, ["worktree", "add", "--detach", destination, "HEAD"]);
+        const readme = NodePath.join(destination, "README.md");
+        NodeFS.writeFileSync(readme, "local changes\n");
+        const threadId = ThreadId.make("thread-1");
+        const projectId = asProjectId("project-1");
+        const createdAt = "2026-01-01T00:00:00.000Z";
+        const complete = (n: number) =>
+          h.engine.dispatch({
+            type: "thread.turn.diff.complete",
+            commandId: CommandId.make("diff-" + n),
+            threadId,
+            turnId: asTurnId("turn-" + n),
+            completedAt: createdAt,
+            checkpointRef: checkpointRefForThreadTurn(threadId, n),
+            status: "ready",
+            files: [],
+            checkpointTurnCount: n,
+            createdAt,
+          });
+        const revert = (turnCount: number) =>
+          h.engine.dispatch({
+            type: "thread.checkpoint.revert",
+            commandId: CommandId.make("revert-" + turnCount),
+            threadId,
+            turnCount,
+            createdAt,
+          });
+        yield* complete(1);
+        yield* Effect.promise(h.drain);
+        yield* h.engine.dispatch({
+          type: "thread.workspace.move",
+          threadId,
+          projectId,
+          expectedProjectId: projectId,
+          expectedWorktreePath: h.cwd,
+          worktreePath: destination,
+          commandId: CommandId.make("new-workspace"),
+        });
+        yield* h.reactor.prepareBaseline(threadId, createdAt);
+        expect(gitShowFileAtRef(h.cwd, checkpointRefForThreadTurn(threadId, 1), "README.md")).toBe(
+          "v2\n",
+        );
+        NodeFS.writeFileSync(readme, "next turn\n");
+        yield* complete(2);
+        yield* revert(0);
+        yield* Effect.promise(() =>
+          waitForThread(h.readModel, (t) =>
+            t.activities.some((a) => a.kind === "checkpoint.revert.failed"),
+          ),
+        );
+        expect(h.provider.rollbackConversation).not.toHaveBeenCalled();
+        expect(NodeFS.readFileSync(readme, "utf8")).toBe("next turn\n");
+        yield* revert(1);
+        yield* Effect.promise(() =>
+          waitForEvent(h.engine, (event) => event.type === "thread.reverted"),
+        );
+        expect(NodeFS.readFileSync(readme, "utf8")).toBe("local changes\n");
+        expect(NodeFS.readFileSync(NodePath.join(h.cwd, "README.md"), "utf8")).toBe("v3\n");
+        expect(h.provider.rollbackConversation).toHaveBeenCalledWith({ threadId, numTurns: 1 });
+      }),
+  );
+
   it("executes provider revert and emits thread.reverted for checkpoint revert requests", async () => {
     const harness = await createHarness();
     const createdAt = "2026-01-01T00:00:00.000Z";

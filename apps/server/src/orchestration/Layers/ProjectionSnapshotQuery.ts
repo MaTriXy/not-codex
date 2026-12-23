@@ -155,7 +155,16 @@ const ProjectionProjectLookupRowSchema = ProjectionProjectDbRowSchema;
 const ProjectionThreadIdLookupRowSchema = Schema.Struct({
   threadId: ThreadId,
 });
+const workspaceBaseFields = {
+  baseTurn: Schema.NullOr(NonNegativeInt),
+  baseRef: Schema.NullOr(CheckpointRef),
+};
+function readWorkspaceBase(row: { baseTurn: number | null; baseRef: CheckpointRef | null }) {
+  if (row.baseTurn === null || row.baseRef === null) return {};
+  return { workspaceBase: { turnCount: row.baseTurn, ref: row.baseRef } };
+}
 const ProjectionThreadCheckpointContextThreadRowSchema = Schema.Struct({
+  ...workspaceBaseFields,
   threadId: ThreadId,
   projectId: ProjectId,
   workspaceRoot: Schema.String,
@@ -166,6 +175,7 @@ const FullThreadDiffContextLookupInput = Schema.Struct({
   checkpointTurnCount: NonNegativeInt,
 });
 const ProjectionFullThreadDiffContextRowSchema = Schema.Struct({
+  ...workspaceBaseFields,
   threadId: ThreadId,
   projectId: ProjectId,
   workspaceRoot: Schema.String,
@@ -852,11 +862,13 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
     execute: ({ threadId }) =>
       sql`
         SELECT
+          base.turn_count AS "baseTurn", base.checkpoint_ref AS "baseRef",
           threads.thread_id AS "threadId",
           threads.project_id AS "projectId",
           projects.workspace_root AS "workspaceRoot",
           threads.worktree_path AS "worktreePath"
         FROM projection_threads AS threads
+        LEFT JOIN orchestration_v2_workspace_checkpoint_bases AS base ON base.thread_id=threads.thread_id
         INNER JOIN projection_projects AS projects
           ON projects.project_id = threads.project_id
         WHERE threads.thread_id = ${threadId}
@@ -1290,6 +1302,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
     execute: ({ threadId, checkpointTurnCount }) =>
       sql`
         SELECT
+          base.turn_count AS "baseTurn", base.checkpoint_ref AS "baseRef",
           threads.thread_id AS "threadId",
           threads.project_id AS "projectId",
           projects.workspace_root AS "workspaceRoot",
@@ -1308,6 +1321,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
             LIMIT 1
           ) AS "toCheckpointRef"
         FROM projection_threads AS threads
+        LEFT JOIN orchestration_v2_workspace_checkpoint_bases AS base ON base.thread_id=threads.thread_id
         INNER JOIN projection_projects AS projects
           ON projects.project_id = threads.project_id
         WHERE threads.thread_id = ${threadId}
@@ -2267,6 +2281,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
         projectId: threadRow.value.projectId,
         workspaceRoot: threadRow.value.workspaceRoot,
         worktreePath: threadRow.value.worktreePath,
+        ...readWorkspaceBase(threadRow.value),
         checkpoints: checkpointRows.map(
           (row): OrchestrationCheckpointSummary => ({
             turnId: row.turnId,
@@ -2305,6 +2320,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
         projectId: row.value.projectId,
         workspaceRoot: row.value.workspaceRoot,
         worktreePath: row.value.worktreePath,
+        ...readWorkspaceBase(row.value),
         latestCheckpointTurnCount: row.value.latestCheckpointTurnCount ?? 0,
         toCheckpointRef: row.value.toCheckpointRef,
       });

@@ -412,6 +412,7 @@ describe("ProviderCommandReactor", () => {
       Effect.gen(function* () {
         const engine = yield* OrchestrationEngineService;
         return {
+          workspaceActivity: engine.workspaceActivity!,
           readEvents: engine.readEvents,
           dispatch: (command, dispatchOptions) => {
             if (command.type === "thread.title.regeneration.complete") {
@@ -4890,6 +4891,204 @@ describe("ProviderCommandReactor", () => {
     const thread = readModel.threads.find((entry) => entry.id === ThreadId.make("thread-1"));
     expect(thread?.session?.threadId).toBe("thread-1");
     expect(thread?.session?.runtimeMode).toBe("full-access");
+  });
+
+  const moveWorkspace = {
+    type: "thread.workspace.move",
+    threadId: ThreadId.make("thread-1"),
+    commandId: CommandId.make("move-workspace"),
+    expectedProjectId: asProjectId("project-1"),
+    expectedWorktreePath: null,
+    projectId: asProjectId("project-2"),
+    worktreePath: null,
+  } as const;
+  const createDestination = (workspaceRoot: string) =>
+    ({
+      type: "project.create",
+      commandId: CommandId.make("new-destination"),
+      projectId: moveWorkspace.projectId,
+      title: "Moved Project",
+      workspaceRoot,
+      defaultModelSelection: null,
+      createdAt: "2026-03-01T00:00:00.000Z",
+    }) as const;
+
+  for (const restart of [false, true])
+    it(
+      "moves an idle workspace without resuming the old native thread, restart=" + restart,
+      async () => {
+        const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-move-"));
+        const source = { instanceId: ProviderInstanceId.make("codex") };
+        const options = { baseDir, fileBacked: true };
+        const harness = await createHarness(options);
+        const destination = NodePath.join(baseDir, "destination");
+        NodeFS.mkdirSync(destination);
+        await harness.runEffect(harness.engine.dispatch(createDestination(destination)));
+        const turn = turnFor("thread-1");
+        const { threadId, createdAt } = turn;
+        const turnId = asTurnId("turn-1");
+        await harness.runEffect(harness.engine.dispatch(turn));
+        await waitFor(async () => (await harness.history()).runs[0]?.status === "running");
+        for (const status of ["running", "ready"] as const) {
+          await harness.runEffect(
+            harness.engine.dispatch({
+              type: "thread.session.set",
+              commandId: CommandId.make("session-" + status),
+              threadId,
+              createdAt,
+              session: {
+                threadId,
+                providerName: source.instanceId,
+                providerInstanceId: source.instanceId,
+                status,
+                runtimeMode: "approval-required",
+                activeTurnId: status === "running" ? turnId : null,
+                lastError: null,
+                updatedAt: createdAt,
+              },
+            }),
+          );
+        }
+        const messageId = asMessageId("original-assistant");
+        await harness.runEffect(
+          harness.engine.dispatch({
+            type: "thread.message.assistant.delta",
+            commandId: CommandId.make("assistant"),
+            messageId,
+            threadId,
+            turnId,
+            delta: "Use /compact after the build.",
+            createdAt,
+          }),
+        );
+        await harness.runEffect(
+          harness.engine.dispatch({
+            type: "thread.message.assistant.complete",
+            commandId: CommandId.make("assistant-done"),
+            messageId,
+            threadId,
+            turnId,
+            createdAt,
+          }),
+        );
+
+        const result = await harness.runEffect(harness.engine.dispatch(moveWorkspace));
+        await harness.drain();
+        expect(await harness.detail()).toMatchObject({
+          projectId: moveWorkspace.projectId,
+          session: null,
+          branch: null,
+          worktreePath: null,
+        });
+        expect((await harness.detail())?.linkedPullRequest ?? null).toBeNull();
+        expect((await harness.readModel()).threads[0]?.projectId).toBe(moveWorkspace.projectId);
+        expect(harness.stopSession).toHaveBeenCalledTimes(1);
+        if (restart) await closeHarness();
+        const target = restart ? await createHarness(options) : harness;
+        const replay = await target.runEffect(
+          target.engine.replayThread(moveWorkspace.threadId, result.sequence - 1, result.sequence),
+        );
+        expect(replay).toMatchObject([
+          {
+            type: "thread.meta-updated",
+            sequence: result.sequence,
+            payload: {
+              workspaceMove: {
+                projectId: moveWorkspace.projectId,
+                expectedProjectId: moveWorkspace.expectedProjectId,
+              },
+            },
+          },
+        ]);
+        expect(await target.runEffect(target.engine.dispatch(moveWorkspace))).toEqual({
+          ...result,
+          replayed: true,
+        });
+        await expect(
+          target.runEffect(target.engine.dispatch({ ...moveWorkspace, worktreePath: baseDir })),
+        ).rejects.toThrow();
+        await expect(
+          target.runEffect(
+            target.engine.dispatch({ ...moveWorkspace, commandId: CommandId.make("stale") }),
+          ),
+        ).rejects.toThrow(/workspace changed/);
+        await target.runEffect(
+          target.engine.dispatch({
+            ...queueAfterActive("moved"),
+            dispatchMode: { type: "start_immediately" },
+          }),
+        );
+        const offset = restart ? 0 : 1;
+        await waitFor(() => target.sendTurn.mock.calls.length === offset + 1);
+        expect(target.startSession.mock.calls[offset]?.[1]).toMatchObject({
+          cwd: destination,
+          freshWorkspace: true,
+        });
+        expect(target.startSession.mock.calls[offset]?.[1]).not.toHaveProperty("resumeCursor");
+        expect(target.sendTurn.mock.calls[offset]?.[0]).toMatchObject({
+          history: [
+            { prompt: "message for thread-1", answer: "Use /\u2060compact after the build." },
+          ],
+        });
+        expect((await target.detail())?.projectId).toBe(moveWorkspace.projectId);
+        expect((await target.history()).runs).toHaveLength(2);
+      },
+    );
+
+  it("resolves workspace links once and refuses to send into a missing destination", async () => {
+    const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-move-"));
+    const h = await createHarness({ baseDir });
+    const destination = NodePath.join(baseDir, "target");
+    const link = NodePath.join(baseDir, "chosen");
+    NodeFS.mkdirSync(destination);
+    NodeFS.symlinkSync(destination, link, "junction");
+    const cmd = {
+      ...moveWorkspace,
+      projectId: moveWorkspace.expectedProjectId,
+      worktreePath: link,
+    };
+    await h.runEffect(h.engine.dispatch(cmd));
+    expect((await h.detail())?.worktreePath).toBe(NodeFS.realpathSync(destination));
+    NodeFS.rmdirSync(destination);
+    expect((await h.runEffect(h.engine.dispatch(cmd))).replayed).toBe(true);
+    await h.runEffect(h.engine.dispatch(turnFor("thread-1")));
+    await waitFor(async () => (await h.history()).runs[0]?.status === "failed");
+    expect(h.startSession).not.toHaveBeenCalled();
+    expect(h.sendTurn).not.toHaveBeenCalled();
+    expect(NodeFS.existsSync(destination)).toBe(false);
+  });
+
+  it("rejects invalid workspace moves, checkpoints and queued work without changing the thread", async () => {
+    const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-move-"));
+    const harness = await createHarness({ baseDir, serverActivation: Effect.never });
+    const move = (suffix: string, worktreePath: string | null = null) =>
+      harness.runEffect(
+        harness.engine.dispatch({
+          ...moveWorkspace,
+          worktreePath,
+          commandId: CommandId.make("move-" + suffix),
+        }),
+      );
+    await expect(move("absent")).rejects.toThrow(/unavailable/);
+    await harness.runEffect(harness.engine.dispatch(createDestination(baseDir)));
+    await expect(move("relative", "../other")).rejects.toThrow(/absolute/);
+    await expect(move("missing", NodePath.join(baseDir, "missing"))).rejects.toThrow(/unavailable/);
+    const file = NodePath.join(baseDir, "file");
+    NodeFS.writeFileSync(file, "data");
+    await expect(move("file", file)).rejects.toThrow(/unavailable/);
+    const release = harness.engine.workspaceActivity!.reserve(moveWorkspace.threadId, {
+      sequence: 1,
+    });
+    expect(release).not.toBeNull();
+    await expect(move("checkpoint")).rejects.toThrow(/checkpoint/);
+    release!();
+    await harness.runEffect(harness.engine.dispatch(turnFor("thread-1")));
+    await expect(move("busy")).rejects.toThrow(/queued/);
+    expect(await harness.detail()).toMatchObject({
+      projectId: moveWorkspace.expectedProjectId,
+      worktreePath: null,
+    });
+    expect(harness.stopSession).not.toHaveBeenCalled();
   });
 
   const switchProvider = {

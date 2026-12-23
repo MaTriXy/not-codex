@@ -15,6 +15,7 @@ export type ThreadActionMenuId =
   | "snooze"
   | `snooze:${string}`
   | "unsnooze"
+  | "move-workspace"
   | "rename"
   | "regenerate-title"
   | "mark-unread"
@@ -31,6 +32,7 @@ export interface ThreadActionMenuState {
   readonly canSnoozeNow: boolean;
   readonly isRegeneratingTitle: boolean;
   readonly supports: {
+    readonly workspaceMove?: boolean;
     readonly settlement: boolean;
     readonly snooze: boolean;
     readonly pinning: boolean;
@@ -89,6 +91,9 @@ export function buildThreadActionMenuItems(
         ]
       : []),
     { id: "rename", label: "Rename thread" },
+    ...(state.supports.workspaceMove
+      ? [{ id: "move-workspace" as const, label: "Move thread…" }]
+      : []),
     ...(state.supports.titleRegeneration
       ? [
           {

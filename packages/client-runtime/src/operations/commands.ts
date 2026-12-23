@@ -64,6 +64,7 @@ export type SteerThreadMessageInput = QueueThreadMessageInput & {
   readonly sourceProviderInstanceId?: ProviderInstanceId;
 };
 export type SetThreadModelSelectionInput = CommandInput<"thread.model-selection.set">;
+export type MoveThreadWorkspaceInput = CommandInput<"thread.workspace.move">;
 export type SwitchThreadProviderInput = CommandInput<"provider.switch">;
 export type EditQueuedRunInput = CommandInput<"queued-run.edit">;
 export type ControlQueueInput =
@@ -426,6 +427,16 @@ export const setThreadModelSelection: (input: SetThreadModelSelectionInput) => C
       commandId: yield* commandId(input),
     });
   });
+
+export const moveThreadWorkspace: (input: MoveThreadWorkspaceInput) => CommandEffect = Effect.fn(
+  "EnvironmentCommands.moveThreadWorkspace",
+)(function* (input) {
+  return yield* dispatch({
+    ...input,
+    type: "thread.workspace.move",
+    commandId: yield* commandId(input),
+  });
+});
 
 export const switchThreadProvider: (input: SwitchThreadProviderInput) => CommandEffect = Effect.fn(
   "EnvironmentCommands.switchThreadProvider",

@@ -1,3 +1,4 @@
+import { ThreadWorkspaceDialog } from "../components/chat/ThreadWorkspaceDialog";
 import { type ServerLifecycleWelcomePayload } from "@notcodex/contracts";
 import { scopedProjectKey, scopeProjectRef } from "@notcodex/client-runtime/environment";
 import { squashAtomCommandFailure } from "@notcodex/client-runtime/state/runtime";
@@ -149,6 +150,7 @@ function RootRouteView() {
         {primaryEnvironmentAuthenticated ? <AuthenticatedTracingBootstrap /> : null}
         <SshPasswordPromptDialog />
         <ConfirmDialogHost />
+        <ThreadWorkspaceDialog />
         <RootDialogsCoordinator />
         <SlowRpcRequestToastCoordinator />
         {primaryEnvironmentAuthenticated ? <AutomationNotificationCoordinator /> : null}

@@ -1,3 +1,5 @@
+import { openWorkspaceMove } from "~/state/threadWorkspace";
+import { supportsWorkspaceMove } from "~/state/entities";
 import { releaseProjectDraftUploads } from "../lib/composerDraftUploads";
 import {
   ArchiveIcon,
@@ -2157,6 +2159,9 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
       const clicked = await api.contextMenu.show(
         [
           { id: "rename", label: "Rename thread" },
+          ...(supportsWorkspaceMove(threadRef.environmentId)
+            ? [{ id: "move-workspace", label: "Move thread…" }]
+            : []),
           { id: "mark-unread", label: "Mark unread" },
           { id: "copy-path", label: "Copy Path" },
           { id: "copy-thread-id", label: "Copy Thread ID" },
@@ -2165,6 +2170,10 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
         position,
       );
 
+      if (clicked === "move-workspace") {
+        openWorkspaceMove(threadRef);
+        return;
+      }
       if (clicked === "rename") {
         startThreadRename(threadKey, thread.title);
         return;

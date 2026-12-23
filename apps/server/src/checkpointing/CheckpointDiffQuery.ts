@@ -137,12 +137,17 @@ export const make = Effect.gen(function* () {
         });
       }
 
+      const base = threadContext.value.workspaceBase;
       const fromCheckpointRef =
-        input.fromTurnCount === 0
-          ? checkpointRefForThreadTurn(input.threadId, 0)
-          : threadContext.value.checkpoints.find(
-              (checkpoint) => checkpoint.checkpointTurnCount === input.fromTurnCount,
-            )?.checkpointRef;
+        base && input.fromTurnCount < base.turnCount
+          ? undefined
+          : base?.turnCount === input.fromTurnCount
+            ? base.ref
+            : input.fromTurnCount === 0
+              ? checkpointRefForThreadTurn(input.threadId, 0)
+              : threadContext.value.checkpoints.find(
+                  (checkpoint) => checkpoint.checkpointTurnCount === input.fromTurnCount,
+                )?.checkpointRef;
       if (!fromCheckpointRef) {
         return yield* new CheckpointRefUnavailableError({
           operation,
@@ -245,7 +250,8 @@ export const make = Effect.gen(function* () {
       });
     }
 
-    if (!threadContext.value.toCheckpointRef) {
+    const base = threadContext.value.workspaceBase;
+    if (!threadContext.value.toCheckpointRef || (base && input.toTurnCount <= base.turnCount)) {
       return yield* new CheckpointRefUnavailableError({
         operation,
         threadId: input.threadId,
@@ -257,7 +263,7 @@ export const make = Effect.gen(function* () {
     const diff = yield* checkpointStore
       .diffCheckpoints({
         cwd: workspaceCwd,
-        fromCheckpointRef: checkpointRefForThreadTurn(input.threadId, 0),
+        fromCheckpointRef: base?.ref ?? checkpointRefForThreadTurn(input.threadId, 0),
         toCheckpointRef: threadContext.value.toCheckpointRef as CheckpointRef,
         fallbackFromToHead: false,
         ignoreWhitespace,

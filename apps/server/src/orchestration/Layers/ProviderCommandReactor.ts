@@ -1,3 +1,4 @@
+import { resolveWorkspaceDirectory } from "../../orchestration-v2/WorkspaceActivity.ts";
 import { isSteeringProvider } from "@notcodex/shared/waitingRuns";
 import { restartFailureActivity } from "../../orchestration-v2/ActiveRestart.ts";
 import { restoreWorktree } from "../../orchestration-v2/LaunchWorkspace.ts";
@@ -588,6 +589,7 @@ const make = Effect.gen(function* () {
       readonly modelSelection?: ModelSelection;
       readonly pendingTurnStart?: boolean;
       readonly contextHandoff?: boolean;
+      readonly freshWorkspace?: boolean | undefined;
       readonly restartSource?: { instanceId: string; nativeThreadId: string | null } | undefined;
       readonly returnTo?: ProviderReturn | undefined;
     },
@@ -629,7 +631,9 @@ const make = Effect.gen(function* () {
         : (thread.session?.providerInstanceId ?? thread.modelSelection.instanceId);
     const desiredModelSelection = requestedModelSelection ?? thread.modelSelection;
     const desiredInstanceId = desiredModelSelection.instanceId;
-    const replacing = options?.contextHandoff === true && currentInstanceId !== desiredInstanceId;
+    const replacing =
+      options?.freshWorkspace === true ||
+      (options?.contextHandoff === true && currentInstanceId !== desiredInstanceId);
     const desiredInfo = yield* providerService.getInstanceInfo(desiredInstanceId).pipe(
       Effect.mapError(
         () =>
@@ -734,6 +738,17 @@ const make = Effect.gen(function* () {
       projects: project ? [project] : [],
     });
 
+    if (
+      options?.freshWorkspace &&
+      (!effectiveCwd || !(yield* resolveWorkspaceDirectory(fileSystem, effectiveCwd)))
+    ) {
+      return yield* new ProviderAdapterRequestError({
+        provider: preferredProvider,
+        method: "thread.turn.start",
+        detail:
+          "The destination folder is unavailable. Move this thread to an existing folder and try again.",
+      });
+    }
     const identity = yield* providerReturnIdentity(
       crypto,
       desiredInfo,
@@ -759,6 +774,7 @@ const make = Effect.gen(function* () {
         ...(thread.title ? { title: thread.title } : {}),
         modelSelection: desiredModelSelection,
         ...(input?.resumeCursor !== undefined ? { resumeCursor: input.resumeCursor } : {}),
+        ...(options?.freshWorkspace ? { freshWorkspace: true } : {}),
         runtimeMode: desiredRuntimeMode,
       });
 
@@ -887,6 +903,7 @@ const make = Effect.gen(function* () {
     let restartId: string | undefined;
     if (
       replacing &&
+      !options?.freshWorkspace &&
       source?.nativeThreadId &&
       activeSession &&
       source.instanceId === currentInstanceId &&
@@ -925,6 +942,7 @@ const make = Effect.gen(function* () {
     readonly threadId: ThreadId;
     readonly messageText: string;
     readonly contextHandoff: boolean;
+    readonly freshWorkspace: boolean | undefined;
     readonly restartSource: { instanceId: string; nativeThreadId: string | null } | undefined;
     readonly returnTo: ProviderReturn | undefined;
     readonly history: ReadonlyArray<ProviderHistoryExchange> | undefined;
@@ -943,6 +961,7 @@ const make = Effect.gen(function* () {
       ...(input.modelSelection !== undefined ? { modelSelection: input.modelSelection } : {}),
       pendingTurnStart: true,
       contextHandoff: input.contextHandoff,
+      freshWorkspace: input.freshWorkspace,
       restartSource: input.restartSource,
       returnTo: input.returnTo,
     });
@@ -1431,6 +1450,7 @@ const make = Effect.gen(function* () {
         restartSource: handoff?.source,
         returnTo: handoff?.returnTo,
         contextHandoff: handoff !== undefined,
+        freshWorkspace: handoff?.freshWorkspace,
         ...(message.attachments !== undefined ? { attachments: message.attachments } : {}),
         ...(handoff || selected ? { modelSelection: selection } : {}),
         interactionMode: event.payload.interactionMode,
@@ -1879,6 +1899,15 @@ const make = Effect.gen(function* () {
     });
     switch (event.type) {
       case "thread.meta-updated":
+        if (event.payload.workspaceMove) {
+          const threadId = event.payload.threadId;
+          threadModelSelections.delete(threadId);
+          if (
+            (yield* providerService.listSessions()).some((session) => session.threadId === threadId)
+          )
+            yield* providerService.stopSession({ threadId });
+          return;
+        }
         if (event.payload.queueMove || event.payload.queueRelease)
           yield* advanceQueue(event.payload.threadId);
         else yield* threadTitleRegenerationWorker.enqueue(event);
@@ -1969,7 +1998,8 @@ const make = Effect.gen(function* () {
     const processEvent = Effect.fn("processEvent")(function* (event: OrchestrationEvent) {
       if (
         (event.type === "thread.meta-updated" &&
-          (event.payload.regenerateTitle === true ||
+          (event.payload.workspaceMove !== undefined ||
+            event.payload.regenerateTitle === true ||
             event.payload.queueMove !== undefined ||
             event.payload.queueRelease !== undefined)) ||
         event.type === "thread.runtime-mode-set" ||

@@ -241,6 +241,13 @@ function reduceThreadDetailEvent(
         kind: "updated",
         thread: {
           ...thread,
+          ...(event.payload.workspaceMove
+            ? {
+                projectId: event.payload.workspaceMove.projectId,
+                session: null,
+                providerSwitchTarget: thread.modelSelection.instanceId,
+              }
+            : {}),
           ...(event.payload.providerSwitch && event.payload.modelSelection
             ? {
                 providerSwitchTarget:

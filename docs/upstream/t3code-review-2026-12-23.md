@@ -1500,6 +1500,34 @@ use full files for unsupported ranges and reject out-of-bounds reads.
 The native video player, local attachment cache and image and PDF
 presentation from `31c1c5996f` and `f8e4accf27` remain deferred.
 
+## Moving threads between workspaces
+
+The Not Codex command engine now accepts `thread.workspace.move` from clients
+that detect `threadWorkspaceMove`. Web, desktop and mobile share the same
+destination checks. Choose **Move thread…** from a thread menu. Select a
+project on the same environment. Leave the folder blank to use the project
+root, or enter an existing absolute folder on that machine.
+
+The move keeps the thread ID, messages and run history. It clears the old
+branch, linked pull request and provider session. Files and terminals stay
+in place. The next turn starts a fresh session with recent conversation
+context. A restart between the move and the next turn preserves this rule.
+
+The server checks the expected project and folder. It rejects moves during
+active work, pending requests, queued runs and checkpoint capture. Tests
+cover delayed provider events, replay after restart, symbolic links and a
+folder that disappears after a move.
+
+Migration 56 records the starting checkpoint for each moved thread. Git
+worktrees can share refs. The destination gets its own baseline so rollback
+preserves any local changes that existed when the first new turn started.
+Earlier checkpoints stay in history. Rollback cannot cross the move.
+
+The ports of `cb1ea9a213` and `56d114d516` remain partial. Scratch projects
+and automatic prompts for missing folders still need integration. Changing
+a shared project root requires checks across all affected threads, including
+checkpoint captures on archived threads.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `c50b0b4ef8`. The

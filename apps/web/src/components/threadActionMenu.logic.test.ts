@@ -20,6 +20,13 @@ function ids(state: ThreadActionMenuState): string[] {
 }
 
 describe("buildThreadActionMenuItems", () => {
+  it("offers workspace moves only on supporting environments", () => {
+    expect(ids(baseState)).not.toContain("move-workspace");
+    expect(
+      ids({ ...baseState, supports: { ...baseState.supports, workspaceMove: true } }),
+    ).toContain("move-workspace");
+  });
+
   it("hides lifecycle items when the environment lacks the capabilities", () => {
     expect(
       ids({

@@ -1,3 +1,5 @@
+import { openWorkspaceMove } from "~/state/threadWorkspace";
+import { supportsWorkspaceMove } from "~/state/entities";
 import { releaseComposerDraftUploads } from "../lib/composerDraftUploads";
 import { autoAnimate } from "@formkit/auto-animate";
 import { useAtomValue } from "@effect/atom-react";
@@ -2621,6 +2623,9 @@ export default function SidebarV2() {
                   ]
                 : []),
               { id: "rename", label: "Rename thread" },
+              ...(supportsWorkspaceMove(threadRef.environmentId)
+                ? [{ id: "move-workspace", label: "Move thread…" }]
+                : []),
               ...(supportsTitleRegeneration
                 ? [
                     {
@@ -2682,6 +2687,9 @@ export default function SidebarV2() {
             return;
           case "unpin":
             attemptUnpin(threadRef);
+            return;
+          case "move-workspace":
+            openWorkspaceMove(threadRef);
             return;
           case "rename":
             startThreadRename(threadRef, thread.title);
