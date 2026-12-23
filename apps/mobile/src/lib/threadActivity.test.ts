@@ -616,6 +616,11 @@ describe("buildThreadFeed", () => {
     });
 
     const expanded = deriveThreadFeedPresentation(feed, null, new Set(), new Set(["work-group-1"]));
+    expect(expanded.slice(0, 3)).toMatchObject([
+      { revealedByExpansion: true },
+      { revealedByExpansion: true },
+      { revealedByExpansion: false },
+    ]);
     expect(expanded.map((entry) => entry.id)).toEqual([
       "activity-1",
       "activity-2",

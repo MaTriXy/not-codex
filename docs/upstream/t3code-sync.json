@@ -5333,6 +5333,46 @@
       "sha": "96f09c6558b098f05ad0c027afa3846209c03d4f",
       "disposition": "port",
       "notes": "Offer selected-first delivery for an explicitly held user queue after a stop. Preserve the run IDs, resume neighbors in order and keep workspace and provider checks at claim time. Automatic usage-limit holds remain part of the parent orchestrator review."
+    },
+    {
+      "sha": "1f71c57a3d505f6a4633da0cf539ac5ee5760689",
+      "disposition": "defer",
+      "notes": "Include ASX and PLS text overrides with MIME-based attachment previews. Local workspace preview routing only selects browser and image extensions."
+    },
+    {
+      "sha": "38ca15979313b1e4369a968dd1b8f9e88276ad22",
+      "disposition": "defer",
+      "notes": "Include Gradle test source sets and testFixtures in the pending diff category breakdown. The local diff has no file kind aggregation yet."
+    },
+    {
+      "sha": "c66d3f8aa7aff2b8a07141145a6cc8bf22ec3c88",
+      "disposition": "port",
+      "notes": "Present mobile tool rows revealed by a work group immediately. Keep new row fades. Local feed has no nested list or delayed disclosure layout."
+    },
+    {
+      "sha": "6ca8d4d0e56331854e82d71a8cf21f27d9824096",
+      "disposition": "defer",
+      "notes": "Include case-insensitive Pester .Tests.ps1 names with the pending diff category breakdown."
+    },
+    {
+      "sha": "70a416e5bf0bdd6c0919b326bffa50f78869a8cb",
+      "disposition": "defer",
+      "notes": "Review retry and reclamation against local temporary Git indexes. A pre-rewind backup can be intentionally retained for recovery and must never be swept as scratch."
+    },
+    {
+      "sha": "719a641eda87658a0775f12934f82979340f8ecf",
+      "disposition": "defer",
+      "notes": "Include case-sensitive Verify and ApprovalTests snapshots as mocks with the pending diff category breakdown."
+    },
+    {
+      "sha": "3033cb57e195102937b10ce6160ce59404cfbfe3",
+      "disposition": "defer",
+      "notes": "Review completion routing alongside side chats and relay notifications. Preserve local child-thread and background task notification policy."
+    },
+    {
+      "sha": "c8f9d13bc74f1afaababda9aa7c213cd9e3e21b4",
+      "disposition": "port",
+      "notes": "Wait for earlier settings writes before starting a server upgrade. Keep later writes available throughout the download and serialize updates independently per environment."
     }
   ]
 }

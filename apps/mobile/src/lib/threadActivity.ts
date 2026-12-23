@@ -104,6 +104,7 @@ export type ThreadFeedEntry =
   | Extract<RawThreadFeedEntry, { type: "message" }>
   | {
       readonly type: "activity-group";
+      readonly revealedByExpansion?: boolean;
       readonly id: string;
       readonly createdAt: string;
       readonly turnId: TurnId | null;
@@ -1283,13 +1284,14 @@ function appendPresentedFeedEntry(
   const hiddenCount = activities.length - MAX_VISIBLE_WORK_LOG_ENTRIES;
   const visibleActivities = expanded ? activities : activities.slice(-MAX_VISIBLE_WORK_LOG_ENTRIES);
 
-  for (const activity of visibleActivities) {
+  for (const [index, activity] of visibleActivities.entries()) {
     result.push({
       type: "activity-group",
       id: activity.id,
       createdAt: activity.createdAt,
       turnId: activity.turnId,
       activities: [activity],
+      revealedByExpansion: expanded && index < hiddenCount,
     });
   }
   result.push({

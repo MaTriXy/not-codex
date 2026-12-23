@@ -806,6 +806,19 @@ These controls apply to manually held user messages on stopped threads.
 Automatic holds for provider usage limits, worktree setup retries and
 delegated completions still need their corresponding V2 state machines.
 
+## Saving settings and expanding running tool groups
+
+Reviewed eight more public commits through `c8f9d13bc74f1afaababda9aa7c213cd9e3e21b4`.
+The server update waits for previous writes in its environment. Settings saves
+can then proceed during the download. The separate update scheduler still
+serializes upgrades through reconnect. On mobile, expanding a work group
+shows the revealed rows immediately and keeps the fade for new events.
+
+Track the remaining six changes with their respective features in the ledger.
+In particular, local Git pre-rewind backups can be the only recovery copy of
+the index. Keep these out of automatic scratch cleanup. The contiguous review
+boundary is unchanged. At this snapshot 20,043 commits remain unclassified.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `38154388d7`. The

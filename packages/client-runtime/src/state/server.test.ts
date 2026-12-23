@@ -7,6 +7,9 @@ import {
 } from "@notcodex/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
+import * as Deferred from "effect/Deferred";
+import { AtomRegistry } from "effect/unstable/reactivity";
+import { createAtomCommandScheduler, scheduleAtomCommandEffect } from "./runtime.ts";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -30,6 +33,7 @@ import * as Persistence from "../platform/persistence.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import {
+  scheduleServerUpdate,
   applyServerConfigProjection,
   isLegacyUpdateHandoffLoss,
   makeEnvironmentServerConfigState,
@@ -75,6 +79,47 @@ function session(client: WsRpcProtocolClient): RpcSession {
     closed: Effect.never,
   };
 }
+
+it.effect("saves settings during a download after earlier writes have settled", () =>
+  Effect.gen(function* () {
+    const registry = AtomRegistry.make();
+    const scheduler = createAtomCommandScheduler();
+    const downloading = yield* Deferred.make<void>();
+    const finish = yield* Deferred.make<void>();
+    const steps: string[] = [];
+    const save = (label: string) =>
+      scheduleAtomCommandEffect(
+        registry,
+        scheduler,
+        { mode: "serial", key: (target: typeof TARGET) => target.environmentId },
+        TARGET,
+        Effect.sync(() => {
+          steps.push(label);
+        }),
+      );
+    const before = yield* save("before").pipe(Effect.forkChild);
+    yield* Effect.yieldNow;
+    const update = yield* scheduleServerUpdate(
+      registry,
+      scheduler,
+      TARGET,
+      Effect.gen(function* () {
+        steps.push("downloading");
+        yield* Deferred.succeed(downloading, undefined);
+        yield* Deferred.await(finish);
+        steps.push("complete");
+      }),
+    ).pipe(Effect.forkChild);
+    yield* Deferred.await(downloading);
+    yield* Fiber.join(before);
+    yield* Effect.yieldNow;
+    const sent = yield* save("during").pipe(Effect.timeoutOption("1 second"), TestClock.withLive);
+    yield* Deferred.succeed(finish, undefined);
+    yield* Fiber.join(update);
+    expect(Option.isSome(sent)).toBe(true);
+    expect(steps).toEqual(["before", "downloading", "during", "complete"]);
+  }),
+);
 
 describe("update restart reconnect nudges", () => {
   it.effect("retries once per backoff entry instead of only the first", () =>
