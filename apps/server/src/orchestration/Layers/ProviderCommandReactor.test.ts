@@ -6891,6 +6891,161 @@ describe("ProviderCommandReactor", () => {
       },
     );
 
+  it("resumes an unsent workspace request once after repair and restart", async () => {
+    const { h, options, repair, workspaceRoot } = await repairFixture();
+    const turn = turnFor("thread-1");
+    await h.runEffect(h.engine.dispatch(turn));
+    await waitFor(async () => (await h.history()).runs[0]?.status === "failed");
+    const source = (await h.history()).runs[0]!;
+    expect((await h.detail())?.resumableRunId).toBe(source.id);
+    const resume = {
+      type: "run.resume",
+      threadId: turn.threadId,
+      runId: source.id,
+      commandId: CommandId.make("resume"),
+    } as const;
+    await expect(
+      h.runEffect(
+        h.engine.dispatch({
+          ...resume,
+          threadId: ThreadId.make("thread-2"),
+          commandId: CommandId.make("foreign"),
+        }),
+      ),
+    ).rejects.toThrow(/resum/i);
+    await h.runEffect(h.engine.dispatch(repair));
+    expect(h.sendTurn).not.toHaveBeenCalled();
+    await closeHarness();
+    const next = await createHarness(options);
+    expect((await next.detail())?.resumableRunId).toBe(source.id);
+    const receipt = await next.runEffect(next.engine.dispatch(resume));
+    expect(await next.runEffect(next.engine.dispatch(resume))).toEqual({
+      ...receipt,
+      replayed: true,
+    });
+    await expect(
+      next.runEffect(next.engine.dispatch({ ...resume, runId: RunId.make("other") })),
+    ).rejects.toThrow();
+    await expect(
+      next.runEffect(next.engine.dispatch({ ...resume, commandId: CommandId.make("late") })),
+    ).rejects.toThrow(/resum/i);
+    await waitFor(async () => (await next.history()).runs[1]?.status === "running");
+    expect(next.sendTurn).toHaveBeenCalledTimes(1);
+    expect(next.sendTurn.mock.calls[0]?.[0]).toMatchObject({ input: turn.message.text });
+    expect(next.startSession.mock.calls[0]?.[1]).toMatchObject({
+      cwd: workspaceRoot,
+      freshWorkspace: true,
+    });
+    expect((await next.history()).runs).toMatchObject([
+      { status: "failed" },
+      { manualContinuationOfRunId: source.id, userMessageId: turn.message.messageId },
+    ]);
+    const thread = await next.detail();
+    expect(thread?.messages.filter((m) => m.role === "user")).toHaveLength(1);
+    expect(thread?.resumableRunId).toBeUndefined();
+  });
+
+  it("resumes an unsent workspace attachment before releasing held messages", async () => {
+    const { h, options, projectRoot } = await repairFixture(true);
+    const image = {
+      type: "image",
+      id: "thread-1-screenshot",
+      name: "screenshot.png",
+      mimeType: "image/png",
+      sizeBytes: 6,
+    } as const;
+    const request = {
+      ...queueAfterActive("attachment"),
+      text: "",
+      attachments: [image],
+      dispatchMode: { type: "start_immediately" },
+    } as const;
+    await h.runEffect(h.engine.dispatch(request));
+    await h.runEffect(h.engine.dispatch(queueAfterActive("neighbor")));
+    await closeHarness();
+    const restarted = await createHarness({ ...options, serverActivation: Effect.void });
+    await waitFor(async () => (await restarted.history()).runs[0]?.status === "failed");
+    const source = (await restarted.history()).runs[0]!;
+    expect((await restarted.detail())?.waitingRuns).toMatchObject([{ queueHeld: true }]);
+    NodeFS.mkdirSync(projectRoot);
+    await restarted.runEffect(
+      restarted.engine.dispatch({
+        type: "run.resume",
+        threadId: request.threadId,
+        commandId: CommandId.make("resume-file"),
+        runId: source.id,
+      }),
+    );
+    await waitFor(async () => (await restarted.history()).runs[2]?.status === "running");
+    await restarted.drain();
+    expect(restarted.sendTurn).toHaveBeenCalledTimes(1);
+    expect(restarted.sendTurn.mock.calls[0]?.[0]).toMatchObject({ attachments: [image] });
+    expect((await restarted.history()).runs[1]).toMatchObject({
+      status: "queued",
+      queueHeld: false,
+    });
+  });
+
+  it("only resumes the latest unsent workspace request and rejects stale retries", async () => {
+    const h = await createHarness();
+    NodeFS.rmdirSync(h.projectRoot);
+    const turn = turnFor("thread-1");
+    await h.runEffect(h.engine.dispatch(turn));
+    await waitFor(async () => (await h.history()).runs[0]?.status === "failed");
+    const first = (await h.history()).runs[0]!;
+    const resume = {
+      type: "run.resume",
+      threadId: turn.threadId,
+      runId: first.id,
+      commandId: CommandId.make("resume"),
+    } as const;
+    await h.runEffect(h.engine.dispatch(resume));
+    await waitFor(async () => (await h.history()).runs[1]?.status === "failed");
+    const second = (await h.history()).runs[1]!;
+    expect((await h.detail())?.resumableRunId).toBe(second.id);
+    NodeFS.mkdirSync(h.projectRoot);
+    await expect(
+      h.runEffect(h.engine.dispatch({ ...resume, commandId: CommandId.make("old") })),
+    ).rejects.toThrow(/resum/i);
+    await h.runEffect(
+      h.engine.dispatch({ ...resume, commandId: CommandId.make("next"), runId: second.id }),
+    );
+    await waitFor(() => h.sendTurn.mock.calls.length === 1);
+    expect(h.sendTurn.mock.calls[0]?.[0]).toMatchObject({ input: turn.message.text });
+    expect((await h.detail())?.messages.filter((m) => m.role === "user")).toHaveLength(1);
+  });
+
+  it("does not resume an offered request when the provider reports the same missing folder text", async () => {
+    const h = await createHarness();
+    const turn = turnFor("thread-1");
+    h.sendTurn.mockImplementationOnce(() =>
+      Effect.fail(
+        new ProviderAdapterRequestError({
+          provider: "codex",
+          method: "turn/start",
+          detail: missingWorkspaceMessage(h.projectRoot),
+        }),
+      ),
+    );
+    await h.runEffect(h.engine.dispatch(turn));
+    await waitFor(async () => (await h.history()).runs[0]?.status === "failed");
+    await h.drain();
+    const history = await h.history();
+    expect(history.attempts).toHaveLength(1);
+    expect((await h.detail())?.resumableRunId).toBeUndefined();
+    await expect(
+      h.runEffect(
+        h.engine.dispatch({
+          type: "run.resume",
+          threadId: turn.threadId,
+          runId: history.runs[0]!.id,
+          commandId: CommandId.make("disallowed"),
+        }),
+      ),
+    ).rejects.toThrow(/resum/i);
+    expect(h.sendTurn).toHaveBeenCalledTimes(1);
+  });
+
   it("stops before opening a provider for a missing project folder and recovers after restoration", async () => {
     const h = await createHarness();
     NodeFS.rmdirSync(h.projectRoot);
@@ -6912,6 +7067,7 @@ describe("ProviderCommandReactor", () => {
     await waitFor(() => h.sendTurn.mock.calls.length === 1);
     expect(h.startSession.mock.calls[0]?.[1]).toMatchObject({ cwd: h.projectRoot });
     expect((await h.detail())?.session?.lastError).toBeNull();
+    expect((await h.detail())?.resumableRunId).toBeUndefined();
   });
 
   it("resolves workspace links once and refuses to send into a missing destination", async () => {

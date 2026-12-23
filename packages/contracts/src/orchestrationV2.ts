@@ -56,6 +56,7 @@ export const OrchestrationV2Run = Schema.Struct({
       taskIds: Schema.Array(RuntimeTaskId),
     }),
   ),
+  manualContinuationOfRunId: Schema.optionalKey(RunId),
   freshContext: Schema.optionalKey(Schema.Boolean),
   id: RunId,
   threadId: ThreadId,

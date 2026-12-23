@@ -81,6 +81,15 @@ If Git fails, you can retry worktree setup.
 A folder check never sends a message or resumes the queue.
 Review your draft and waiting messages before you send them.
 
+### Resume an unsent message
+
+If the folder disappeared before the provider received your last message,
+select **Resume unsent message** after you restore, move or repair the folder.
+Not Codex sends the original message and its attachments to the provider.
+It keeps your current draft. Held messages can follow the resumed request.
+
+Sending a different message first removes the resume option.
+
 ## Start a thread without a project
 
 Select **Add project** and then **No project** on a supported server.

@@ -60,6 +60,7 @@ export class ProviderAdapterRequestError extends Schema.TaggedErrorClass<Provide
     provider: Schema.String,
     method: Schema.String,
     detail: Schema.String,
+    workspaceMissing: Schema.optionalKey(Schema.Literal(true)),
     // The terminal event owns recovery for a steer that never reached the CLI.
     reportedUnread: Schema.optionalKey(Schema.Literal(true)),
     cause: Schema.optional(Schema.Defect()),

@@ -2,6 +2,7 @@ import type {
   OrchestrationCommand,
   OrchestrationEvent,
   OrchestrationReadModel,
+  OrchestrationThread,
 } from "@notcodex/contracts";
 import { canSteerMessage, isSteeringProvider } from "@notcodex/shared/waitingRuns";
 import * as DateTime from "effect/DateTime";
@@ -162,48 +163,59 @@ export const dispatchMessage = Effect.fn("ThreadMessageIntake.dispatch")(functio
       createdAt: createdAt,
     },
   };
-  // Real activity resets ANY override: it wakes an explicitly settled
-  // thread, and it clears a keep-active pin back to neutral so the
-  // thread can auto-settle again after this burst of work goes stale.
-  // A snooze clears the same way — sending a message to a snoozed
-  // thread is the user re-engaging, so the return ticket is spent.
-  const lifecycleResetEvents: Array<Omit<OrchestrationEvent, "sequence">> = [];
-  if (targetThread.settledOverride !== null) {
-    lifecycleResetEvents.push({
-      ...(yield* withEventBase({
-        aggregateKind: "thread",
-        aggregateId: command.threadId,
-        occurredAt: createdAt,
-        commandId: command.commandId,
-      })),
-      type: "thread.unsettled",
-      payload: {
-        threadId: command.threadId,
-        reason: "activity",
-        updatedAt: createdAt,
-      },
-    });
-  }
-  if (targetThread.snoozedUntil != null) {
-    lifecycleResetEvents.push({
-      ...(yield* withEventBase({
-        aggregateKind: "thread",
-        aggregateId: command.threadId,
-        occurredAt: createdAt,
-        commandId: command.commandId,
-      })),
-      type: "thread.unsnoozed",
-      payload: {
-        threadId: command.threadId,
-        reason: "activity",
-        updatedAt: createdAt,
-      },
-    });
-  }
-
+  const lifecycleResetEvents = yield* threadActivityEvents(command, targetThread, createdAt);
   return [
     ...lifecycleResetEvents,
     userMessageEvent,
     ...(restart || (steer && !waitForTurn) ? [] : [turnStartRequestedEvent]),
   ];
 });
+
+export const threadActivityEvents = Effect.fn("ThreadMessageIntake.threadActivityEvents")(
+  function* (
+    command: Pick<MessageCommand, "commandId" | "threadId">,
+    targetThread: OrchestrationThread,
+    createdAt: string,
+  ) {
+    // Real activity resets ANY override: it wakes an explicitly settled
+    // thread, and it clears a keep-active pin back to neutral so the
+    // thread can auto-settle again after this burst of work goes stale.
+    // A snooze clears the same way — sending a message to a snoozed
+    // thread is the user re-engaging, so the return ticket is spent.
+    const lifecycleResetEvents: Array<Omit<OrchestrationEvent, "sequence">> = [];
+    if (targetThread.settledOverride !== null) {
+      lifecycleResetEvents.push({
+        ...(yield* withEventBase({
+          aggregateKind: "thread",
+          aggregateId: command.threadId,
+          occurredAt: createdAt,
+          commandId: command.commandId,
+        })),
+        type: "thread.unsettled",
+        payload: {
+          threadId: command.threadId,
+          reason: "activity",
+          updatedAt: createdAt,
+        },
+      });
+    }
+    if (targetThread.snoozedUntil != null) {
+      lifecycleResetEvents.push({
+        ...(yield* withEventBase({
+          aggregateKind: "thread",
+          aggregateId: command.threadId,
+          occurredAt: createdAt,
+          commandId: command.commandId,
+        })),
+        type: "thread.unsnoozed",
+        payload: {
+          threadId: command.threadId,
+          reason: "activity",
+          updatedAt: createdAt,
+        },
+      });
+    }
+
+    return lifecycleResetEvents;
+  },
+);

@@ -445,14 +445,17 @@ const makeOrchestrationEngine = Effect.gen(function* () {
             });
           }
         }
-        if (command.type === "prepared-run.retry") {
+        if (command.type === "prepared-run.retry" || command.type === "run.resume") {
           const original = yield* originalEvent();
           const retried =
             Option.isSome(original) &&
             original.value.type === "thread.turn-start-requested" &&
-            original.value.commandId === command.commandId &&
-            original.value.payload.preparationRetry
-              ? original.value.payload.releasedRunId
+            original.value.commandId === command.commandId
+              ? command.type === "run.resume"
+                ? original.value.payload.manualContinuationOfRunId
+                : original.value.payload.preparationRetry
+                  ? original.value.payload.releasedRunId
+                  : undefined
               : undefined;
           if (retried !== command.runId)
             return yield* new OrchestrationCommandIdConflictError({
@@ -722,7 +725,7 @@ const makeOrchestrationEngine = Effect.gen(function* () {
                 : undefined,
           control,
           preparationRequest:
-            canonicalCommand.type === "prepared-run.retry"
+            canonicalCommand.type === "prepared-run.retry" || canonicalCommand.type === "run.resume"
               ? yield* sink.preparationRequest(canonicalCommand)
               : undefined,
           parkSteer:

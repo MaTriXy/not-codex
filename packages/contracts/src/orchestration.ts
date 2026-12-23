@@ -493,6 +493,7 @@ export const OrchestrationThread = Schema.Struct({
   /** Explicit destination while an older native session still owns the thread. */
   providerSwitchTarget: Schema.optional(Schema.NullOr(ProviderInstanceId)),
   /** Only sends still waiting for release. Absent on older servers. */
+  resumableRunId: Schema.optional(RunId),
   failedPreparationRunId: Schema.optional(RunId),
   waitingRuns: Schema.optionalKey(
     Schema.Array(
@@ -1209,6 +1210,12 @@ export const OrchestrationV2QueuedRunStart = Schema.Struct({
   ...queueCommandFields,
   runId: RunId,
 }).annotate({ parseOptions: { onExcessProperty: "error" } });
+export const OrchestrationV2RunResume = Schema.Struct({
+  type: Schema.Literal("run.resume"),
+  commandId: CommandId,
+  threadId: ThreadId,
+  runId: RunId,
+}).annotate({ parseOptions: { onExcessProperty: "error" } });
 export const OrchestrationV2PreparedRunRetry = Schema.Struct({
   type: Schema.Literal("prepared-run.retry"),
   commandId: CommandId,
@@ -1332,6 +1339,7 @@ const DispatchableClientOrchestrationCommand = Schema.Union([
   OrchestrationV2ProviderSwitch,
   OrchestrationV2QueuedRunEdit,
   OrchestrationV2QueuedRunReorder,
+  OrchestrationV2RunResume,
   OrchestrationV2PreparedRunRetry,
   OrchestrationV2QueueResume,
   OrchestrationV2QueuedRunStart,
@@ -1376,6 +1384,7 @@ export const ClientOrchestrationCommand = Schema.Union([
   OrchestrationV2ProviderSwitch,
   ClientQueuedRunEdit,
   OrchestrationV2QueuedRunReorder,
+  OrchestrationV2RunResume,
   OrchestrationV2PreparedRunRetry,
   OrchestrationV2QueueResume,
   OrchestrationV2QueuedRunStart,
@@ -1415,6 +1424,7 @@ export const ThreadTurnStartRequestedPayload = Schema.Struct({
       runSetupScript: Schema.Boolean,
     }),
   ),
+  manualContinuationOfRunId: Schema.optionalKey(RunId),
   preparationRetry: Schema.optionalKey(Schema.Literal(true)),
   queueAfterActive: Schema.optionalKey(Schema.Literal(true)),
   releasedRunId: Schema.optionalKey(RunId),
@@ -1443,6 +1453,9 @@ const ReleaseQueuedTurnCommand = Schema.Struct({
 });
 
 const ThreadSessionSetCommand = Schema.Struct({
+  unsentWorkspaceRun: Schema.optionalKey(
+    Schema.Struct({ runId: RunId, requestSequence: PositiveInt }),
+  ),
   missingClaudeSessionId: Schema.optionalKey(TrimmedNonEmptyString),
   backgroundWake: Schema.optionalKey(ProviderBackgroundWake),
   nativeForkPoint: Schema.optionalKey(NativeForkPoint),
@@ -1826,6 +1839,7 @@ export const ThreadSessionStopRequestedPayload = Schema.Struct({
 
 export const ThreadSessionSetPayload = Schema.Struct({
   backgroundWake: Schema.optionalKey(ProviderBackgroundWake),
+  resumableRunId: Schema.optionalKey(RunId),
   failedPreparationRunId: Schema.optionalKey(RunId),
   holdQueue: Schema.optionalKey(Schema.Boolean),
   threadId: ThreadId,

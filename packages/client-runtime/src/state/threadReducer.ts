@@ -1,4 +1,5 @@
 import {
+  invalidatesUnsentRun,
   invalidatesPreparedRun,
   releaseWaitingRuns,
   moveWaitingRun,
@@ -79,8 +80,14 @@ export function applyThreadDetailEvent(
   thread: OrchestrationThread,
   event: OrchestrationEvent,
 ): ThreadDetailReducerResult {
-  if (thread.failedPreparationRunId && invalidatesPreparedRun(event)) {
-    const cleared = { ...thread, failedPreparationRunId: undefined };
+  const clearPreparation = thread.failedPreparationRunId && invalidatesPreparedRun(event);
+  const clearResume = thread.resumableRunId && invalidatesUnsentRun(event);
+  if (clearPreparation || clearResume) {
+    const cleared = {
+      ...thread,
+      ...(clearPreparation ? { failedPreparationRunId: undefined } : {}),
+      ...(clearResume ? { resumableRunId: undefined } : {}),
+    };
     const result = reduceThreadDetailEvent(cleared, event);
     return result.kind === "unchanged" ? { kind: "updated", thread: cleared } : result;
   }
@@ -341,13 +348,14 @@ function reduceThreadDetailEvent(
           ...(event.payload.modelSelection !== undefined
             ? { modelSelection: event.payload.modelSelection }
             : {}),
-          ...(event.payload.releasedRunId
+          ...(event.payload.releasedRunId || event.payload.manualContinuationOfRunId
             ? {
-                waitingRuns: event.payload.preparationRetry
-                  ? releaseWaitingRuns(thread.waitingRuns ?? [], undefined)
-                  : (thread.waitingRuns?.filter(
-                      (run) => run.runId !== event.payload.releasedRunId,
-                    ) ?? []),
+                waitingRuns:
+                  event.payload.preparationRetry || event.payload.manualContinuationOfRunId
+                    ? releaseWaitingRuns(thread.waitingRuns ?? [], undefined)
+                    : (thread.waitingRuns?.filter(
+                        (run) => run.runId !== event.payload.releasedRunId,
+                      ) ?? []),
               }
             : {}),
           runtimeMode: event.payload.runtimeMode,
@@ -538,6 +546,7 @@ function reduceThreadDetailEvent(
             ? { pendingMergeBackFrom: undefined }
             : {}),
           ...heldQueuePatch(thread, event.payload.holdQueue),
+          ...(event.payload.resumableRunId ? { resumableRunId: event.payload.resumableRunId } : {}),
           ...(event.payload.failedPreparationRunId
             ? { failedPreparationRunId: event.payload.failedPreparationRunId }
             : {}),

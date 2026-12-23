@@ -19,6 +19,7 @@ import {
   ThreadId,
   type ProviderSession,
   type ProviderHistoryExchange,
+  type RunId,
   type RuntimeMode,
   type TurnId,
 } from "@notcodex/contracts";
@@ -257,7 +258,7 @@ export function providerErrorLabelFromInstanceHint(input: {
 }
 
 function findProviderAdapterRequestError(
-  cause: Cause.Cause<ProviderServiceError>,
+  cause: Cause.Cause<unknown>,
 ): ProviderAdapterRequestError | undefined {
   const failReason = cause.reasons.find(Cause.isFailReason);
   return isProviderAdapterRequestError(failReason?.error) ? failReason.error : undefined;
@@ -433,18 +434,15 @@ const make = Effect.gen(function* () {
     );
 
   const formatFailureDetail = (cause: Cause.Cause<unknown>): string => {
-    const failReason = cause.reasons.find(Cause.isFailReason);
-    const providerError = isProviderAdapterRequestError(failReason?.error)
-      ? failReason.error
-      : undefined;
-    if (providerError) {
-      return providerError.detail;
-    }
-    return Cause.pretty(cause);
+    return findProviderAdapterRequestError(cause)?.detail ?? Cause.pretty(cause);
   };
 
   const setThreadSession = (input: {
     readonly threadId: ThreadId;
+    readonly unsentWorkspaceRun?: {
+      runId: RunId;
+      requestSequence: number;
+    };
     readonly session: OrchestrationSession;
     readonly createdAt: string;
   }) =>
@@ -454,6 +452,7 @@ const make = Effect.gen(function* () {
           type: "thread.session.set",
           commandId,
           threadId: input.threadId,
+          ...(input.unsentWorkspaceRun ? { unsentWorkspaceRun: input.unsentWorkspaceRun } : {}),
           session: input.session,
           createdAt: input.createdAt,
         }),
@@ -463,6 +462,7 @@ const make = Effect.gen(function* () {
   const setThreadSessionErrorOnTurnStartFailure = Effect.fnUntraced(function* (input: {
     readonly threadId: ThreadId;
     readonly detail: string;
+    readonly unsentWorkspace?: TurnStart;
     readonly preparation?: {
       readonly event: TurnStart;
       readonly branch: string;
@@ -486,6 +486,14 @@ const make = Effect.gen(function* () {
       lastError = missingWorkspaceMessage(input.preparation.worktreePath) + "\n" + input.detail;
     }
     const failure = {
+      ...(input.unsentWorkspace
+        ? {
+            unsentWorkspaceRun: {
+              runId: runIdForTurn(input.unsentWorkspace),
+              requestSequence: input.unsentWorkspace.sequence,
+            },
+          }
+        : {}),
       threadId: input.threadId,
       session: {
         ...(session ?? {
@@ -765,6 +773,7 @@ const make = Effect.gen(function* () {
       return yield* new ProviderAdapterRequestError({
         provider: preferredProvider,
         method: "thread.turn.start",
+        workspaceMissing: true,
         detail: missingWorkspaceMessage(effectiveCwd),
       });
     }
@@ -1387,6 +1396,9 @@ const make = Effect.gen(function* () {
             : failure.message
           : formatFailureDetail(cause);
       return setThreadSessionErrorOnTurnStartFailure({
+        ...(!worktreeFailed && findProviderAdapterRequestError(cause)?.workspaceMissing
+          ? { unsentWorkspace: event }
+          : {}),
         ...(worktreeFailed && thread.branch && thread.worktreePath
           ? { preparation: { event, branch: thread.branch, worktreePath: thread.worktreePath } }
           : {}),

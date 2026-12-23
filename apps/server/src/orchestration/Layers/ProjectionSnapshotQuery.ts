@@ -1,7 +1,7 @@
 import { backgroundWait } from "@notcodex/shared/backgroundTasks";
 import { StoredForkSource } from "../../orchestration-v2/ContextHandoff.ts";
 import { threadDetailPredicate } from "../../persistence/ThreadDetailPredicate.ts";
-import { failedPreparations } from "../../orchestration-v2/PreparedRun.ts";
+import { failedDeliveries } from "../../orchestration-v2/PreparedRun.ts";
 import { makeRunProjection } from "../../orchestration-v2/RunProjection.ts";
 import {
   ChatAttachment,
@@ -1405,8 +1405,8 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
             ),
           ),
           waitingRows(null),
-          failedPreparations(sql, null).pipe(
-            Effect.mapError(toPersistenceSqlError("ProjectionSnapshotQuery.failedPreparations")),
+          failedDeliveries(sql, null).pipe(
+            Effect.mapError(toPersistenceSqlError("ProjectionSnapshotQuery.failedDeliveries")),
           ),
           switchTargets(null),
           listThreadMessageRows(undefined).pipe(
@@ -1672,9 +1672,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
                 ...(targets.has(row.threadId)
                   ? { providerSwitchTarget: targets.get(row.threadId) }
                   : {}),
-                ...(preparations.has(row.threadId)
-                  ? { failedPreparationRunId: preparations.get(row.threadId) }
-                  : {}),
+                ...preparations.get(row.threadId),
                 ...(waitingByThread.has(row.threadId)
                   ? { waitingRuns: waitingByThread.get(row.threadId)! }
                   : {}),
@@ -2487,8 +2485,8 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           ),
         ),
         waitingRows(threadId),
-        failedPreparations(sql, threadId).pipe(
-          Effect.mapError(toPersistenceSqlError("ProjectionSnapshotQuery.failedPreparations")),
+        failedDeliveries(sql, threadId).pipe(
+          Effect.mapError(toPersistenceSqlError("ProjectionSnapshotQuery.failedDeliveries")),
         ),
         switchTargets(threadId),
         (bounds === undefined
@@ -2597,9 +2595,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
         titleRegeneration: mapTitleRegeneration(threadRow.value),
         deletedAt: null,
         ...(targets.has(threadId) ? { providerSwitchTarget: targets.get(threadId) } : {}),
-        ...(preparations.has(threadId)
-          ? { failedPreparationRunId: preparations.get(threadId) }
-          : {}),
+        ...preparations.get(threadId),
         ...(waiting.length > 0
           ? {
               waitingRuns: waiting.map(({ run }) => run),

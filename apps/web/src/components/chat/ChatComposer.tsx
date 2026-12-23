@@ -556,6 +556,7 @@ export interface ChatComposerProps {
   canEditWaitingAttachments?: boolean;
   onEditWaiting?: ((edit: WaitingRunEdit) => Promise<boolean>) | undefined;
   waitingControls?: WaitingQueueControls | undefined;
+  resumeUnsentRun?: (() => void) | undefined;
   retryPreparation?: (() => void) | undefined;
   onMoveWaiting?: ((runId: RunId, beforeRunId: RunId | null) => void) | undefined;
   onCancelWaiting?: ((runId: RunId) => void) | undefined;
@@ -2613,14 +2614,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       className="chat-composer-glass-shell mx-auto w-full min-w-0 max-w-3xl [--chat-composer-drawer-inset:1.375rem] [--glass-blur:16px] [--glass-saturation:135%]"
       data-chat-composer-form="true"
     >
-      {props.retryPreparation ? (
+      {props.retryPreparation || props.resumeUnsentRun ? (
         <button
           type="button"
           className="mb-2 rounded-lg border border-border px-3 py-1.5 text-sm hover:bg-accent disabled:opacity-50"
           disabled={environmentUnavailable !== null || isConnecting}
-          onClick={props.retryPreparation}
+          onClick={props.retryPreparation ?? props.resumeUnsentRun}
         >
-          Retry worktree setup
+          {props.retryPreparation ? "Retry worktree setup" : "Resume unsent message"}
         </button>
       ) : null}
       {activeThread?.waitingRuns?.length ? (

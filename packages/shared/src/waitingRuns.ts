@@ -96,6 +96,14 @@ export function activeSteerTarget(
     : undefined;
 }
 
+// Repairing or moving the folder is precisely what makes an undelivered
+// prompt usable again. Changing providers still invalidates it.
+export function invalidatesUnsentRun(event: OrchestrationEvent): boolean {
+  if (event.type === "thread.meta-updated")
+    return event.payload.providerSwitch === true || event.payload.queueRelease !== undefined;
+  return invalidatesPreparedRun(event);
+}
+
 /** A retry belongs to one failed setup, never to a later send or workspace. */
 export function invalidatesPreparedRun(event: OrchestrationEvent): boolean {
   switch (event.type) {

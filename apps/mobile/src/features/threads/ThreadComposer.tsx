@@ -664,6 +664,7 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
               ? currentModelSelection
               : undefined
           }
+          canResumeUnsentRun={props.serverConfig?.environment.capabilities.resumeUnsentRun === true}
           canRetryPreparation={
             props.serverConfig?.environment.capabilities.preparedRunRetry === true
           }

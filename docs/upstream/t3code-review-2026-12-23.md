@@ -1903,6 +1903,32 @@ Ordinary launches ignore inherited instructions to resume an interrupted
 turn. Review `7b47a2173d` with manual continuation. Test `ddc4f57602`
 when a provider change fails before Claude receives a prompt.
 
+## Resume after workspace repair
+
+Port `91aefe9295` to the Not Codex V2 run and outbox tables. Use the
+workspace check before a provider receives the request. Mark the failed
+start and hold waiting messages in the same transaction. Keep the marker
+through a folder repair, a move or a restart.
+
+The clients send `run.resume` with the saved run ID. The server checks
+that delivery never started and that the request still belongs to this
+thread. A new run links to the failed run through `manualContinuationOfRunId`.
+It uses the original user message and stored attachments. Keep the current
+draft separate. A later send or a provider switch invalidates the marker.
+
+This covers requests blocked by a missing folder. Continuing work that
+already reached the provider still needs native session support.
+
+### Native continuation check
+
+For `9e19b7f7e1`, Codex CLI 0.179.0 accepted `turn/start` with an empty
+input array after `turn/interrupt`. The local test endpoint saw the original
+prompt once in the second request. The second turn had a new ID and completed.
+
+Keep this operation separate from retrying an unsent message. Check the
+native thread ID and provider instance before offering native continuation.
+A new or replaced session cannot continue the original turn this way.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `c50b0b4ef8`. The

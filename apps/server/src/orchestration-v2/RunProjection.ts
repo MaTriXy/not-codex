@@ -85,6 +85,7 @@ export const makeRunProjection = Effect.gen(function* () {
       | "requestedAt"
       | "status"
       | "backgroundWake"
+      | "manualContinuationOfRunId"
       | "freshContext"
       | "queueHeld"
       | "steerWhenReadyRunId"
@@ -141,6 +142,9 @@ export const makeRunProjection = Effect.gen(function* () {
       SELECT 1 FROM orchestration_v2_projection_runs WHERE thread_id=${threadId}
         AND status='queued' AND json_extract(payload_json,'$.queueHeld')=1 LIMIT 1`).length > 0;
     return yield* insertRun({
+      ...(event.payload.manualContinuationOfRunId
+        ? { manualContinuationOfRunId: event.payload.manualContinuationOfRunId }
+        : {}),
       ...(event.payload.freshContext ? { freshContext: true } : {}),
       id: runIdForTurn(event),
       threadId,
