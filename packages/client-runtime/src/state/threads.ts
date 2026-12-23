@@ -1,6 +1,11 @@
+import { isWindowsAbsolutePath } from "@notcodex/shared/path";
 import type { EnvironmentProject, EnvironmentThreadShell } from "./shell.ts";
 import { canSteerMessage, isSteeringProvider } from "@notcodex/shared/waitingRuns";
-import type { ControlQueueInput, MoveThreadWorkspaceInput } from "../operations/commands.ts";
+import type {
+  ControlQueueInput,
+  MoveThreadWorkspaceInput,
+  RepairProjectWorkspaceInput,
+} from "../operations/commands.ts";
 import {
   ORCHESTRATION_WS_METHODS,
   type EnvironmentId as EnvironmentIdType,
@@ -717,4 +722,25 @@ export function workspaceMoveInput(
     projectId: target.id,
     worktreePath,
   };
+}
+
+export function workspaceRepairInput(
+  thread: Parameters<typeof workspaceMoveInput>[0],
+  target: Parameters<typeof workspaceMoveInput>[1],
+  originalRoot: string | undefined,
+  folder: string,
+): RepairProjectWorkspaceInput | null {
+  const workspaceRoot = folder.trim();
+  if (
+    !target ||
+    !originalRoot ||
+    target.workspaceRoot !== originalRoot ||
+    target.environmentId !== thread.environmentId ||
+    target.id !== thread.projectId ||
+    thread.worktreePath !== null ||
+    workspaceRoot === originalRoot ||
+    !(workspaceRoot.startsWith("/") || isWindowsAbsolutePath(workspaceRoot))
+  )
+    return null;
+  return { projectId: target.id, expectedMissingWorkspaceRoot: originalRoot, workspaceRoot };
 }

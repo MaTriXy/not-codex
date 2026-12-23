@@ -27,23 +27,25 @@ export function makeWorkspaceActivity() {
       else busy.delete(threadId);
     };
   }
-  function move<A, E, R>(threadId: ThreadId, write: Effect.Effect<A, E, R>) {
+  function move<A, E, R>(target: ThreadId | readonly ThreadId[], write: Effect.Effect<A, E, R>) {
+    const ids = typeof target === "string" ? [target] : target;
     return Effect.acquireUseRelease(
       Effect.suspend(() => {
-        if (busy.has(threadId) || moving.has(threadId))
+        if (ids.some((threadId) => busy.has(threadId) || moving.has(threadId)))
           return Effect.fail(
             new OrchestrationCommandInvariantError({
-              commandType: "thread.workspace.move",
-              detail: "This thread is saving a checkpoint. Try again after it finishes.",
+              commandType:
+                typeof target === "string" ? "thread.workspace.move" : "project.workspace.repair",
+              detail: "A thread is saving a checkpoint. Try again after it finishes.",
             }),
           );
-        moving.add(threadId);
+        for (const id of ids) moving.add(id);
         return Effect.void;
       }),
       () => write,
       () =>
         Effect.sync(() => {
-          moving.delete(threadId);
+          for (const id of ids) moving.delete(id);
         }),
     );
   }
@@ -64,4 +66,16 @@ export const resolveWorkspaceDirectory = (fs: FileSystem.FileSystem, selected: s
     Effect.orElseSucceed(() => undefined),
     Effect.timeoutOption("3 seconds"),
     Effect.map(Option.getOrUndefined),
+  );
+
+// A timeout, an unreadable directory or a file in place of a directory
+// does not prove that a shared workspace disappeared.
+export const workspaceIsMissing = (fs: FileSystem.FileSystem, root: string) =>
+  fs.stat(root).pipe(
+    Effect.match({
+      onSuccess: () => false,
+      onFailure: (error) => error.reason._tag === "NotFound",
+    }),
+    Effect.timeoutOption("3 seconds"),
+    Effect.map((result) => Option.isSome(result) && result.value),
   );

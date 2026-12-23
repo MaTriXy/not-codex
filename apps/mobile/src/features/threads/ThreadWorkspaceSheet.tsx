@@ -1,8 +1,17 @@
+import { projectEnvironment } from "../../state/projects";
 import { useAtomValue } from "@effect/atom-react";
 import { createContext, use, useState, type PropsWithChildren } from "react";
-import { KeyboardAvoidingView, Modal, Pressable, ScrollView, TextInput, View } from "react-native";
+import {
+  KeyboardAvoidingView,
+  Modal,
+  Pressable,
+  ScrollView,
+  Switch,
+  TextInput,
+  View,
+} from "react-native";
 import type { EnvironmentThreadShell } from "@notcodex/client-runtime/state/shell";
-import { workspaceMoveInput } from "@notcodex/client-runtime/state/threads";
+import { workspaceMoveInput, workspaceRepairInput } from "@notcodex/client-runtime/state/threads";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -48,13 +57,31 @@ function ThreadWorkspaceSheet({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const target = projects.find((p) => p.id === projectId);
-  const input = workspaceMoveInput(thread, target, folder);
+  const supportsRepair = useAtomValue(
+    environmentServerConfigsAtom,
+    (configs) =>
+      configs.get(thread.environmentId)?.environment.capabilities.projectWorkspaceRepair === true,
+  );
+  const [originalRoot] = useState(target?.workspaceRoot);
+  const [repairing, setRepairing] = useState(false);
+  const showRepair =
+    supportsRepair && thread.worktreePath === null && projectId === thread.projectId;
+  const input = repairing
+    ? showRepair
+      ? workspaceRepairInput(thread, target, originalRoot, folder)
+      : null
+    : workspaceMoveInput(thread, target, folder);
+  const repair = useAtomCommand(projectEnvironment.repairWorkspace, { reportFailure: false });
   const move = useAtomCommand(threadEnvironment.moveWorkspace, { reportFailure: false });
   const submit = async () => {
     if (!input || saving) return;
     setSaving(true);
     setError(null);
-    const result = await move({ environmentId: thread.environmentId, input });
+    const environmentId = thread.environmentId;
+    const result =
+      "workspaceRoot" in input
+        ? await repair({ environmentId, input })
+        : await move({ environmentId, input });
     setSaving(false);
     if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) {
@@ -62,7 +89,7 @@ function ThreadWorkspaceSheet({
         setError(
           reason instanceof Error
             ? reason.message
-            : "Could not move this thread. Check the folder and try again.",
+            : "Could not change the working folder. Check the folder and try again.",
         );
       }
       return;
@@ -100,6 +127,7 @@ function ThreadWorkspaceSheet({
                 disabled={saving}
                 onPress={() => {
                   setProjectId(project.id);
+                  setRepairing(false);
                   setFolder("");
                   setError(null);
                 }}
@@ -118,6 +146,27 @@ function ThreadWorkspaceSheet({
                 </Text>
               </Pressable>
             ))}
+            {showRepair && (
+              <View className="mt-3 flex-row items-center justify-between gap-2">
+                <Text className="flex-1">Repair missing project folder</Text>
+                <Switch
+                  accessibilityLabel="Repair missing project folder"
+                  disabled={saving}
+                  value={repairing}
+                  onValueChange={(value) => {
+                    setRepairing(value);
+                    setError(null);
+                  }}
+                />
+              </View>
+            )}
+            {repairing && (
+              <Text className="mt-2 text-sm text-foreground-secondary">
+                All threads that use this project folder will start new sessions. They keep their
+                history and lose their branch and pull request links. Separate worktrees, files and
+                terminals stay unchanged.
+              </Text>
+            )}
             <Text className="mt-3 mb-2 font-notcodex-medium">Working folder</Text>
             <TextInput
               accessibilityLabel="Working folder"
@@ -134,7 +183,9 @@ function ThreadWorkspaceSheet({
               placeholderTextColorClassName="accent-placeholder"
             />
             <Text className="mt-1 text-xs text-foreground-secondary">
-              Leave blank for the project root or enter an absolute path on this environment.
+              {repairing
+                ? "Enter the absolute path of the replacement folder."
+                : "Leave blank for the project root or enter an absolute path on this environment."}
             </Text>
             {error ? (
               <Text accessibilityRole="alert" className="mt-2 text-danger-foreground">
@@ -160,7 +211,13 @@ function ThreadWorkspaceSheet({
               <Text
                 className={saving || !input ? "text-foreground-secondary" : "font-notcodex-medium"}
               >
-                {saving ? "Moving…" : "Move thread"}
+                {repairing
+                  ? saving
+                    ? "Repairing…"
+                    : "Repair project"
+                  : saving
+                    ? "Moving…"
+                    : "Move thread"}
               </Text>
             </Pressable>
           </View>

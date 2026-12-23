@@ -1542,10 +1542,18 @@ worktrees can share refs. The destination gets its own baseline so rollback
 preserves any local changes that existed when the first new turn started.
 Earlier checkpoints stay in history. Rollback cannot cross the move.
 
-The ports of `cb1ea9a213` and `56d114d516` remain partial. Scratch projects
-and automatic prompts for missing folders still need integration. Changing
-a shared project root requires checks across all affected threads, including
-checkpoint captures on archived threads.
+### Repairing a missing project folder
+
+The `projectWorkspaceRepair` capability enables explicit repair from the
+move dialog. The server verifies that the original folder is missing and
+resolves the replacement directory. An unreadable path or a timeout stops
+the repair. The server stores the requested paths for retries after restart.
+
+The repair changes all threads that use the project folder in one transaction.
+Separate worktrees keep their sessions. Background work, pending requests,
+queued runs and checkpoint captures can block the change. The checkpoint
+guard includes archived threads, completing `56d114d516`. Scratch projects
+and automatic prompts from `cb1ea9a213` still need integration.
 
 ## Continuing the review
 

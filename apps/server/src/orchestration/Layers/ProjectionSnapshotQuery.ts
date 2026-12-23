@@ -2729,6 +2729,8 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
       );
 
   return {
+    hasBackgroundWork: (id: ThreadId) =>
+      threadBackgroundLiveness.getThreadBackgroundLiveness(id) !== null,
     getCommandReadModel,
     getSnapshot,
     getShellSnapshot,

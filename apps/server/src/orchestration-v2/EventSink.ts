@@ -115,6 +115,19 @@ export const makeEventSink = Effect.gen(function* () {
           const committedEvents: OrchestrationEvent[] = [];
           const attachmentCleanups: Effect.Effect<void>[] = [];
           let nextCommandReadModel = commandReadModel;
+          if (command.type === "project.workspace.repair") {
+            const [blocked] = yield* sql<{ title: string }>`SELECT title FROM projection_threads
+              WHERE project_id=${command.projectId} AND deleted_at IS NULL AND worktree_path IS NULL
+              AND (pending_approval_count>0 OR pending_user_input_count>0) LIMIT 1`;
+            if (blocked)
+              return yield* new OrchestrationCommandInvariantError({
+                commandType: command.type,
+                detail:
+                  "Answer pending requests in “" +
+                  blocked.title +
+                  "” before changing the project folder.",
+              });
+          }
 
           // Immediate delivery cannot pre-empt a checkout which has not
           // finished preparing. Explicitly queued follow-ups wait as usual.
@@ -317,14 +330,17 @@ export const makeEventSink = Effect.gen(function* () {
                 });
               }
             }
-            if (command.type === "thread.workspace.move") {
-              const thread = nextCommandReadModel.threads.find(
-                (row) => row.id === command.threadId,
-              );
+            if (
+              nextEvent.type === "thread.meta-updated" &&
+              "workspaceMove" in nextEvent.payload &&
+              nextEvent.payload.workspaceMove
+            ) {
+              const { threadId } = nextEvent.payload;
+              const thread = nextCommandReadModel.threads.find((row) => row.id === threadId);
               if (
                 !thread ||
                 !(yield* outbox.handoffs.schedule(
-                  command.threadId,
+                  threadId,
                   nextEvent.eventId,
                   thread.modelSelection.instanceId,
                   undefined,
@@ -335,14 +351,14 @@ export const makeEventSink = Effect.gen(function* () {
                   detail: "Finish active or queued work before changing workspace.",
                 });
               }
-              yield* outbox.handoffs.invalidate(command.threadId);
+              yield* outbox.handoffs.invalidate(threadId);
               yield* sql`INSERT INTO orchestration_v2_workspace_checkpoint_bases (thread_id, turn_count, checkpoint_ref)
-                SELECT ${command.threadId}, COALESCE(MAX(checkpoint_turn_count),0), ${workspaceBaseRef(command.threadId, nextEvent.eventId)}
-                FROM projection_turns WHERE thread_id=${command.threadId}
+                SELECT ${threadId}, COALESCE(MAX(checkpoint_turn_count),0), ${workspaceBaseRef(threadId, nextEvent.eventId)}
+                FROM projection_turns WHERE thread_id=${threadId}
                 ON CONFLICT(thread_id) DO UPDATE SET turn_count=excluded.turn_count,checkpoint_ref=excluded.checkpoint_ref`;
               // The next turn must start in the destination even after a crash before
               // the live adapter receives its stop. Keep the binding for routing that stop.
-              yield* sql`UPDATE provider_session_runtime SET resume_cursor_json=NULL,status='stopped',runtime_payload_json=NULL WHERE thread_id=${command.threadId}`;
+              yield* sql`UPDATE provider_session_runtime SET resume_cursor_json=NULL,status='stopped',runtime_payload_json=NULL WHERE thread_id=${threadId}`;
             }
             if (command.type === "provider.switch") {
               const thread = nextCommandReadModel.threads.find(

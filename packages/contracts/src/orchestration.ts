@@ -749,6 +749,16 @@ export const ProjectCreateCommand = Schema.Struct({
   createdAt: IsoDateTime,
 });
 
+const ProjectWorkspaceRepairFields = {
+  expectedMissingWorkspaceRoot: TrimmedNonEmptyString,
+  workspaceRoot: TrimmedNonEmptyString,
+};
+export const ProjectWorkspaceRepairCommand = Schema.Struct({
+  type: Schema.Literal("project.workspace.repair"),
+  commandId: CommandId,
+  projectId: ProjectId,
+  ...ProjectWorkspaceRepairFields,
+}).annotate({ parseOptions: { onExcessProperty: "error" } });
 const ProjectMetaUpdateCommand = Schema.Struct({
   type: Schema.Literal("project.meta.update"),
   commandId: CommandId,
@@ -1234,6 +1244,7 @@ const ThreadSessionStopCommand = Schema.Struct({
 const DispatchableClientOrchestrationCommand = Schema.Union([
   ProjectCreateCommand,
   ProjectMetaUpdateCommand,
+  ProjectWorkspaceRepairCommand,
   ProjectDeleteCommand,
   ThreadCreateCommand,
   ThreadDeleteCommand,
@@ -1274,6 +1285,7 @@ export type DispatchableClientOrchestrationCommand =
 export const ClientOrchestrationCommand = Schema.Union([
   ProjectCreateCommand,
   ProjectMetaUpdateCommand,
+  ProjectWorkspaceRepairCommand,
   ProjectDeleteCommand,
   ThreadCreateCommand,
   ThreadDeleteCommand,
@@ -1555,6 +1567,7 @@ export const ProjectCreatedPayload = Schema.Struct({
 });
 
 export const ProjectMetaUpdatedPayload = Schema.Struct({
+  workspaceRepair: Schema.optionalKey(Schema.Struct(ProjectWorkspaceRepairFields)),
   projectId: ProjectId,
   title: Schema.optional(TrimmedNonEmptyString),
   workspaceRoot: Schema.optional(TrimmedNonEmptyString),
