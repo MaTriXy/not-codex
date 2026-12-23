@@ -42,6 +42,7 @@ export const QueuedThreadMessageSchema = Schema.Struct({
   threadId: ThreadId,
   messageId: MessageId,
   commandId: CommandId,
+  messageDispatchSource: Schema.optionalKey(Schema.Literal("mobile")),
   text: Schema.String,
   attachments: Schema.Array(DraftComposerImageAttachmentSchema),
   modelSelection: Schema.optional(ModelSelection),
@@ -71,6 +72,7 @@ export interface QueuedThreadMessage {
   readonly threadId: ThreadId;
   readonly messageId: MessageId;
   readonly commandId: CommandId;
+  readonly messageDispatchSource?: "mobile";
   readonly text: string;
   readonly attachments: ReadonlyArray<DraftComposerImageAttachment>;
   readonly modelSelection?: ModelSelectionType;
@@ -78,6 +80,15 @@ export interface QueuedThreadMessage {
   readonly interactionMode?: ProviderInteractionModeType;
   readonly creation?: QueuedThreadCreation;
   readonly createdAt: string;
+}
+
+// Choose the command before the durable write. Recomputing it at delivery
+// could reuse an acknowledged command ID for a different type after reconnect.
+export function mobileMessageDispatchSource(
+  supported: boolean | undefined,
+  inlineImageCount: number,
+): "mobile" | undefined {
+  return supported === true && inlineImageCount === 0 ? "mobile" : undefined;
 }
 
 export interface ThreadSettingsSnapshot {
@@ -154,6 +165,8 @@ export function resolveThreadOutboxDeliveryAction(input: {
   readonly shellStatus: EnvironmentShellStatus;
   readonly environmentConnected: boolean;
   readonly threadBusy: boolean;
+  readonly messageDispatchSource?: "mobile" | undefined;
+  readonly supportsMessageDispatch?: boolean | undefined;
 }): ThreadOutboxDeliveryAction {
   if (input.isCreation) {
     // A pending task creates its thread on delivery. If the thread already
@@ -169,6 +182,9 @@ export function resolveThreadOutboxDeliveryAction(input: {
   if (!input.threadExists) {
     return input.shellStatus === "live" ? "remove" : "wait";
   }
+  // A server can be downgraded while the client is offline. Preserve the
+  // queued command until its protocol is available again.
+  if (input.messageDispatchSource && !input.supportsMessageDispatch) return "wait";
   return input.environmentConnected ? "send" : "wait";
 }
 

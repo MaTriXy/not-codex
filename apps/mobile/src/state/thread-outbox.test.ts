@@ -11,6 +11,7 @@ import { AtomRegistry } from "effect/unstable/reactivity";
 
 import {
   decodeQueuedThreadMessage,
+  mobileMessageDispatchSource,
   encodeQueuedThreadMessage,
   groupQueuedThreadMessages,
   isQueuedThreadCreationSendable,
@@ -43,6 +44,40 @@ function queuedMessage(input: {
 }
 
 describe("thread outbox", () => {
+  it("persists the V2 text command for retries while old messages and image uploads stay legacy", () => {
+    const message = queuedMessage({ messageId: "queued-1", createdAt: "2026-06-08T10:00:01.000Z" });
+    expect(mobileMessageDispatchSource(false, 0)).toBeUndefined();
+    expect(mobileMessageDispatchSource(undefined, 0)).toBeUndefined();
+    expect(mobileMessageDispatchSource(true, 1)).toBeUndefined();
+    const source = mobileMessageDispatchSource(true, 0);
+    expect(source).toBe("mobile");
+    const restored = decodeQueuedThreadMessage(
+      encodeQueuedThreadMessage({ ...message, messageDispatchSource: source }),
+    );
+    expect(restored).toEqual({ ...message, messageDispatchSource: "mobile" });
+    for (const schemaVersion of [1, 2, 3]) {
+      expect(decodeQueuedThreadMessage({ ...message, schemaVersion })).toEqual(message);
+    }
+  });
+
+  it("retains a V2 retry until its environment advertises support again", () => {
+    const input = {
+      isCreation: false,
+      threadExists: true,
+      shellStatus: "live",
+      environmentConnected: true,
+      threadBusy: true,
+      messageDispatchSource: "mobile",
+    } as const;
+    expect(resolveThreadOutboxDeliveryAction(input)).toBe("wait");
+    expect(resolveThreadOutboxDeliveryAction({ ...input, supportsMessageDispatch: false })).toBe(
+      "wait",
+    );
+    expect(resolveThreadOutboxDeliveryAction({ ...input, supportsMessageDispatch: true })).toBe(
+      "send",
+    );
+  });
+
   it("groups messages by scoped thread and preserves creation order", () => {
     const later = queuedMessage({
       messageId: "message-2",

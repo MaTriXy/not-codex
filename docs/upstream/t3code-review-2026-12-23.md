@@ -234,6 +234,16 @@ without requiring accents. Issue tracker cleanup and transient extension status
 events await their respective upstream services. The ledger has 20,069
 unclassified commits and 246 deferred decisions.
 
+## Mobile message delivery
+
+For text sent to an existing thread, persist the mobile V2 source with the
+queued message when the selected server advertises `messageDispatch`. Keep
+the same command ID and type after a reconnect. A queued V2 retry waits if
+the connected server no longer supports the command. Old outbox records,
+inline images, offline drafts with unknown server capabilities and new-thread
+bootstrap keep the original protocol. Existing busy-thread sends still reach
+the adapter.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `ff1761012a`. The

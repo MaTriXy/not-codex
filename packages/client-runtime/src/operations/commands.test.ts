@@ -129,6 +129,53 @@ describe("environment commands", () => {
       }).pipe(Effect.provide(TEST_CRYPTO_LAYER)),
   );
 
+  it.effect(
+    "uses the mobile creation source and preserves inline mobile images on the original protocol",
+    () =>
+      Effect.gen(function* () {
+        const dispatched: ClientOrchestrationCommand[] = [];
+        const supervisor = yield* makeSupervisor(dispatched);
+        const base = {
+          threadId: ThreadId.make("thread"),
+          runtimeMode: "approval-required",
+          interactionMode: "plan",
+          messageDispatchSource: "mobile",
+        } as const;
+        const image = {
+          type: "image",
+          name: "test.png",
+          mimeType: "image/png",
+          sizeBytes: 1,
+          dataUrl: "data:image/png;base64,AA==",
+        } as const;
+        for (const attachments of [[], [image]]) {
+          const name = attachments.length ? "image" : "text";
+          yield* startThreadTurn({
+            ...base,
+            commandId: CommandId.make(name),
+            message: {
+              messageId: MessageId.make(name),
+              role: "user",
+              text: "test",
+              attachments,
+            },
+          }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
+        }
+        expect(dispatched[0]).toMatchObject({
+          type: "message.dispatch",
+          commandId: "text",
+          messageId: "text",
+          creationSource: "mobile",
+        });
+        expect(dispatched[1]).toMatchObject({
+          type: "thread.turn.start",
+          commandId: "image",
+          message: { attachments: [image] },
+        });
+        expect(dispatched[1]).not.toHaveProperty("messageDispatchSource");
+      }).pipe(Effect.provide(TEST_CRYPTO_LAYER)),
+  );
+
   it.effect("cancels a queued run by id without interrupting the provider", () =>
     Effect.gen(function* () {
       const dispatched: ClientOrchestrationCommand[] = [];
