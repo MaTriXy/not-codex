@@ -5418,6 +5418,26 @@
       "sha": "de7f64b0533d372993c9cc01c1d6a66cf1d15858",
       "disposition": "port",
       "notes": "Restore unsent file comments from the active composer, verify quoted lines on each contents change and preserve unsent draft remapping. Normalize editor line breaks."
+    },
+    {
+      "sha": "fc262f1a28d8305951c751f2486da6ca72e6c1d1",
+      "disposition": "port",
+      "notes": "Retry automatic first-turn title generation twice with exponential backoff while keeping manual rename checks and a single provider send."
+    },
+    {
+      "sha": "f34ba437a5dec23a205ef5f670f7b10439ae98eb",
+      "disposition": "port",
+      "notes": "Omit Claude Code synthetic placeholder usage on transcript read and cache restore without suppressing other providers or dropping valid history."
+    },
+    {
+      "sha": "2e95770b141cdf9bae99a32edf11a2b006e6fad0",
+      "disposition": "defer",
+      "notes": "Bring accent-insensitive translated bundle searches with the third-party license browser. The shared foldSearchText helper exists, the bundle catalog and search UI do not."
+    },
+    {
+      "sha": "5c789c2fab8a14f7000d32d56bdc6d7405d46241",
+      "disposition": "defer",
+      "notes": "Include the faux provider exclusion in the Pi transcript scanner and cache together. The local usage service accepts Claude, Codex and Grok only. See f34ba437a5 for the equivalent Claude fix."
     }
   ]
 }

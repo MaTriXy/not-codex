@@ -37,6 +37,20 @@ function cacheWith(entries: readonly [string, number, readonly UsageRecord[]][])
 }
 
 describe("scan cache round trip", () => {
+  it("discards synthetic Claude rows from cached transcripts and keeps real usage", () => {
+    const placeholder = record({ model: "<synthetic>" });
+    const real = record({ dedupeKey: "real" });
+    const original = cacheWith([
+      ["mixed", 1, [placeholder, real]],
+      ["empty", 2, [placeholder]],
+    ]);
+    const codex = record({ model: "<synthetic>", provider: "codex" });
+    original.set("codex", { size: 10, mtimeMs: 3, provider: "codex", records: [codex] });
+    const restored = decodeScanCache(encodeScanCache(original));
+    expect(restored.get("mixed")?.records).toEqual([real]);
+    expect(restored.get("empty")?.records).toEqual([]);
+    expect(restored.get("codex")?.records).toEqual([codex]);
+  });
   it("restores records unchanged", () => {
     const original = cacheWith([
       ["/a.jsonl", 100, [record(), record({ dedupeKey: "msg_2:", model: "claude-opus-5" })]],

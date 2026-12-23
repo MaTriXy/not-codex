@@ -37,6 +37,14 @@ function claudeLine(overrides: {
 }
 
 describe("parseClaudeLine", () => {
+  it("ignores synthetic Claude placeholders without filtering similarly named models", () => {
+    const message = { messageId: "placeholder", contentType: "text" };
+    expect(parseClaudeLine(claudeLine({ ...message, model: "<synthetic>" }))).toBeNull();
+    expect(parseClaudeLine(claudeLine({ ...message, model: "synthetic-test" }))?.model).toBe(
+      "synthetic-test",
+    );
+  });
+
   it("extracts token totals and a dedupe key", () => {
     const record = parseClaudeLine(claudeLine({ messageId: "msg_1", contentType: "text" }));
 
