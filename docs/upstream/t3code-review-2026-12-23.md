@@ -563,9 +563,20 @@ Model, context and attachment replacement remain separate work. Reject these
 fields on this command until the server can apply and replay them together.
 The larger engine port remains open.
 
+## Timeline tasks through `0009aacdf1`
+
+The upstream composer drawer later moved out of the composer in `bd3287b640`.
+Apply its small-screen behavior to the Not Codex timeline. Preserve the
+separate plan sidebar. The expanded list supports keyboard scrolling and
+fits within 40 percent of the viewport height. Repeated step titles remain
+distinct. Long plans use one progress bar and keep the current step visible.
+
+At `6e24a682aa`, 20,055 commits remain unclassified. Earlier deferred work
+continues to hold the integration checkpoint.
+
 ## Continuing the review
 
-Resume the [bounded audit](./t3code-sync.md#local-audit) at `0009aacdf1`. The
+Resume the [bounded audit](./t3code-sync.md#local-audit) at `cb49e5d720`. The
 orchestration replacement in `de34391427` touches 1,907 files and changes provider
 ownership. Test migration and reconnects using isolated copies of older databases.
 Review hosted services, analytics and product identity separately.
