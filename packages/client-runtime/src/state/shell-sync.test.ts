@@ -1,6 +1,7 @@
 import {
   EnvironmentId,
   ORCHESTRATION_WS_METHODS,
+  OrchestrationGetSnapshotError,
   type OrchestrationShellSnapshot,
   type OrchestrationShellStreamItem,
 } from "@notcodex/contracts";
@@ -10,6 +11,7 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import {
@@ -147,14 +149,24 @@ describe("environment shell synchronization", () => {
         threads: [],
         updatedAt: "2026-06-06T00:00:00.000Z",
       };
-      const events = yield* Queue.unbounded<OrchestrationShellStreamItem>();
+      const events = yield* Queue.unbounded<
+        OrchestrationShellStreamItem | OrchestrationGetSnapshotError
+      >();
       const wakeups = yield* Queue.unbounded<ConnectionWakeups.ConnectionWakeup>();
       const subscribeInputs = yield* Queue.unbounded<{ readonly afterSequence?: number }>();
       const loaderCalls = yield* Ref.make(0);
       const client = {
         [ORCHESTRATION_WS_METHODS.subscribeShell]: (input: { readonly afterSequence?: number }) =>
           Stream.unwrap(
-            Queue.offer(subscribeInputs, input).pipe(Effect.as(Stream.fromQueue(events))),
+            Queue.offer(subscribeInputs, input).pipe(
+              Effect.as(
+                Stream.fromQueue(events).pipe(
+                  Stream.mapEffect((item) =>
+                    "kind" in item ? Effect.succeed(item) : Effect.fail(item),
+                  ),
+                ),
+              ),
+            ),
           ),
       } as unknown as WsRpcProtocolClient;
       const supervisorState = yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE);
@@ -216,6 +228,19 @@ describe("environment shell synchronization", () => {
       yield* Queue.offer(wakeups, "application-active");
       const resumedInput = yield* Queue.take(subscribeInputs);
       expect(resumedInput.afterSequence).toBe(9);
+      expect(yield* Ref.get(loaderCalls)).toBe(1);
+
+      // A buffer overflow must reuse the socket and the same authoritative cursor.
+      yield* Queue.offer(
+        events,
+        new OrchestrationGetSnapshotError({ message: "The live event buffer is full." }),
+      );
+      yield* SubscriptionRef.changes(shellState).pipe(
+        Stream.filter((value) => Option.isSome(value.error)),
+        Stream.runHead,
+      );
+      yield* TestClock.adjust("250 millis");
+      expect((yield* Queue.take(subscribeInputs)).afterSequence).toBe(9);
       expect(yield* Ref.get(loaderCalls)).toBe(1);
     }),
   );
