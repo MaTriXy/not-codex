@@ -1,3 +1,4 @@
+import { gitHubPullRequestBrowserUrl } from "~/lib/openPullRequestLink";
 import { scopedThreadKey, scopeProjectRef } from "@notcodex/client-runtime/environment";
 import { squashAtomCommandFailure } from "@notcodex/client-runtime/state/runtime";
 import type {
@@ -560,6 +561,21 @@ export function PullRequestDetailPanel({
   const newThread = useNewThreadHandler();
   const { environments } = useEnvironments();
   const projects = useProjects();
+  const unavailableGitHubUrl = useMemo(() => {
+    if (!detailQuery.error || detail) return null;
+    const identity = projects.find(
+      (project) => project.id === reference.projectId && project.environmentId === environmentId,
+    )?.repositoryIdentity;
+    return gitHubPullRequestBrowserUrl(identity, reference.repository, reference.number);
+  }, [
+    detailQuery.error,
+    detail,
+    environmentId,
+    projects,
+    reference.number,
+    reference.projectId,
+    reference.repository,
+  ]);
   // Beside a thread there is nothing to pick: the hand-offs land in that thread's composer, and
   // the thread is already on one server's copy of the branch.
   const pickableEnvironments = useMemo(
@@ -1770,7 +1786,11 @@ export function PullRequestDetailPanel({
             <PullRequestDetailGhost />
           )
         ) : detailQuery.error && !detail ? (
-          <PullRequestsUnavailableState error={detailQuery.error} onRetry={refreshDetail} />
+          <PullRequestsUnavailableState
+            error={detailQuery.error}
+            onRetry={refreshDetail}
+            {...(unavailableGitHubUrl ? { gitHubUrl: unavailableGitHubUrl } : {})}
+          />
         ) : detail ? (
           <>
             {mountedTabs.has("summary") ? (

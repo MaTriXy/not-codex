@@ -1,0 +1,40 @@
+# T3 Code review for December 23, 2026
+
+## Scope
+
+The public main branch reached `1485db88bf4f17aba7f22fb9a38bc98d9f868804`, 20,129 commits
+after the August 26 audit. The upstream application, package and script directories alone
+changed in 11,647 files. Upstream also tracks reference repositories under `.repos/`.
+Keep these out of Not Codex source and release artifacts.
+
+The [ledger](./t3code-sync.json) covers every commit from
+`b0a0281269156295e2202d31198829bd3b500bdf` through
+`49f6241ddeee2a5d20ec181b5b94ec0a9ac72f7b`. The 24 decisions include 11 adapted ports,
+one existing fix, eight rejected changes and four deferrals. Another 22 ports from later
+in the history are recorded individually. This leaves 20,083 unclassified commits at the
+December snapshot. Earlier deferred work still holds back `lastIntegrated`.
+
+## Compatibility decisions
+
+- The re-entry timestamp uses migration 048. The fork already uses 043 through 047 for
+  other columns and indexes. Older servers can omit the new field. The desktop and web
+  active sidebar uses it while mobile keeps its user-selected ordering.
+- The Codex transport follows the December reader, write failure and process exit behavior.
+  The local schema generator still supports thread rollback. It accepts the newer account,
+  agent, asynchronous question and error payloads covered by the tests. The asynchronous
+  question schema from `d76b24dd15` is only part of the corresponding UI feature.
+- The Grok port uses the local ACP adapter and the three existing runtime modes. The
+  usage scanner distinguishes turns that reuse prompt IDs after a restart, adapting
+  `47e24f6cc2`. The later Grok SDK transition in `2576936451` remains separate.
+- The release pipeline, authenticated preview distribution, icons and provider settings
+  architecture stay local. The ledger records the provider editor and native header
+  prerequisites for follow-up.
+
+## Continuing the review
+
+Use the [bounded audit](./t3code-sync.md#local-audit) to resume at `88be5631ff`.
+Review the next attachment changes across server and client together. The orchestration
+replacement in `de34391427` touches 1,907 files and changes provider ownership. Before
+moving to it, map the fork’s automation, Loopy, LoopAny, multi-provider and persisted
+session behavior to the replacement. Test migration and reconnects using isolated copies
+of older databases. Review hosted services, analytics and product identity separately.

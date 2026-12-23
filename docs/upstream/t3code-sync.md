@@ -17,8 +17,25 @@ vp run upstream:t3:sync
 vp run upstream:t3:audit
 ```
 
-Use `vp run upstream:t3:audit -- --json` for machine-readable output. The audit is read-only: it
-does not modify the state file, create commits, or update Git remotes. It audits the configured
+For a smaller review, select the last commit to include from the upstream history.
+
+```bash
+base=$(node -p "require('./docs/upstream/t3code-sync.json').lastAudited.sha")
+through=$(git -C .repos/t3code-upstream rev-list --first-parent --reverse "$base..origin/main" | sed -n '25p')
+if test -n "$through"; then
+  vp run upstream:t3:audit --through "$through"
+fi
+```
+
+The example selects 25 first-parent commits when at least 25 remain. Otherwise run the full audit.
+The report also includes any side branches merged in the selected range. The endpoint must be a
+full commit SHA between the last audit and the configured upstream branch. The merge simulation
+uses the same endpoint. Git inspects batches of 128 commits concurrently and retains revision order
+and both sides of copies and renames.
+
+Use `node scripts/audit-t3code-upstream.ts --json` to pipe the report to a JSON parser.
+Running the script directly keeps the task runner’s command banner out of stdout. The audit
+leaves the state file, commits and Git remotes unchanged. It audits the configured
 `source.branch` remote-tracking ref directly, independent of the reference clone's checked-out
 branch or detached `HEAD`. Its private local audit ref is replaceable after a valid upstream history
 rewrite. Both report formats emit full, ledger-compatible commit SHAs.

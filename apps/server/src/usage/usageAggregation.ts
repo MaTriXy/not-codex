@@ -17,13 +17,9 @@ import type { UsageBucket, UsageDay, UsageResolution, UsageTokenTotals } from "@
 import { addTotals, EMPTY_TOTALS, type UsageRecord } from "./usageTranscripts.ts";
 import { cacheSavingsUsd, priceUsage, type RateTable } from "./usagePricing.ts";
 
-/**
- * Formats an instant as a `YYYY-MM-DD` day in `timeZone`.
- *
- * `en-CA` yields ISO-ordered parts, which is why it is used here rather than
- * assembling the day from `Date` getters (those are host-local only).
- */
-export function makeDayFormatter(timeZone: string): (timestampMs: number) => string {
+import { formatUsageDay } from "@notcodex/shared/usageFormat";
+
+export function makeDayFormatter(timeZone: string): (timestampMs: number) => string | null {
   let format: Intl.DateTimeFormat;
   try {
     format = new Intl.DateTimeFormat("en-CA", {
@@ -33,7 +29,6 @@ export function makeDayFormatter(timeZone: string): (timestampMs: number) => str
       day: "2-digit",
     });
   } catch {
-    // An unknown zone should degrade to UTC rather than fail the whole scan.
     format = new Intl.DateTimeFormat("en-CA", {
       timeZone: "UTC",
       year: "numeric",
@@ -41,9 +36,72 @@ export function makeDayFormatter(timeZone: string): (timestampMs: number) => str
       day: "2-digit",
     });
   }
-  return (timestampMs) => format.format(new Date(timestampMs));
+  // Cache quarter-hour slots to avoid per-record Intl calls; fixed-offset midnight can split slots and needs exact formatting.
+  // UTC midnight always aligns with whole epoch days.
+  const slotMs = timeZone === "UTC" ? 24 * HOUR_MS : QUARTER_HOUR_MS;
+  const days = new Map<number, string | null>();
+  let wallClock: Intl.DateTimeFormat | undefined;
+  const offsetAt = (timestampMs: number) => {
+    wallClock ??= new Intl.DateTimeFormat("en-CA", {
+      timeZone: format.resolvedOptions().timeZone,
+      hourCycle: "h23",
+      year: "numeric",
+      month: "numeric",
+      day: "numeric",
+      hour: "numeric",
+      minute: "numeric",
+      second: "numeric",
+    });
+    const parts: Record<string, number> = {};
+    for (const part of wallClock.formatToParts(new Date(timestampMs))) {
+      parts[part.type] = Number(part.value);
+    }
+    const { year = NaN, month = NaN, day = NaN, hour = NaN, minute = NaN, second = NaN } = parts;
+    // Callers pass whole seconds, which the wall clock reproduces exactly.
+    const offsetMs = Date.UTC(year, month - 1, day, hour, minute, second) - timestampMs;
+    return { year, month, day, offsetMs };
+  };
+  // Fills every slot of the local day containing the slot when the UTC offset is the same at the
+  // day's first second, the slot and its last second. Any offset change (DST, a rollback that
+  // re-enters the previous date) falls back to the exact slot check for that day.
+  let unverifiedDay = { start: 0, end: 0 };
+  const fillLocalDay = (slot: number): string | undefined => {
+    const slotStart = slot * slotMs;
+    if (unverifiedDay.start <= slotStart && slotStart < unverifiedDay.end) return undefined;
+    const { year, month, day, offsetMs } = offsetAt(slotStart);
+    const start = Date.UTC(year, month - 1, day) - offsetMs;
+    const end = Date.UTC(year, month - 1, day + 1) - offsetMs;
+    if (!(start >= -MAX_DATE_MS && end <= MAX_DATE_MS && slotStart + slotMs <= end))
+      return undefined;
+    if (offsetAt(start).offsetMs !== offsetMs || offsetAt(end - 1000).offsetMs !== offsetMs) {
+      unverifiedDay = { start, end };
+      return undefined;
+    }
+    const label = formatUsageDay(format, start);
+    for (let s = Math.ceil(start / slotMs); (s + 1) * slotMs <= end; s++) days.set(s, label);
+    return label;
+  };
+  return (timestampMs) => {
+    if (!Number.isFinite(timestampMs) || Math.abs(timestampMs) > MAX_DATE_MS) {
+      return null;
+    }
+    const slot = Math.floor(timestampMs / slotMs);
+    let day = days.get(slot);
+    if (day === undefined && slotMs === QUARTER_HOUR_MS) {
+      day = fillLocalDay(slot);
+    }
+    if (day === undefined) {
+      const first = formatUsageDay(format, Math.max(-MAX_DATE_MS, slot * slotMs));
+      const last = formatUsageDay(format, Math.min(MAX_DATE_MS, (slot + 1) * slotMs - 1));
+      day = first === last ? first : null;
+      days.set(slot, day);
+    }
+    return day ?? formatUsageDay(format, timestampMs);
+  };
 }
 
+const MAX_DATE_MS = 8_640_000_000_000_000;
+const QUARTER_HOUR_MS = 15 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
 
 interface MutableBucket {
@@ -84,7 +142,7 @@ export interface AggregateResult {
 export class UsageAggregator {
   readonly #buckets = new Map<string, MutableBucket>();
   readonly #seen = new Set<string>();
-  readonly #toDay: (timestampMs: number) => string;
+  readonly #toDay: (timestampMs: number) => string | null;
   readonly #hourlyWindow: { readonly sinceTimeMs: number; readonly untilTimeMs: number } | null;
   readonly #options: AggregateOptions;
   #duplicatesDropped = 0;
@@ -131,8 +189,9 @@ export class UsageAggregator {
 
     const day = this.#toDay(record.timestampMs);
     if (
-      this.#hourlyWindow === null &&
-      (day < this.#options.sinceDay || day > this.#options.untilDay)
+      day === null ||
+      (this.#hourlyWindow === null &&
+        (day < this.#options.sinceDay || day > this.#options.untilDay))
     ) {
       this.#outOfWindow += 1;
       return false;

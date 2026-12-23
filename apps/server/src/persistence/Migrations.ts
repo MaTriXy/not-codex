@@ -60,6 +60,7 @@ import Migration0044 from "./Migrations/044_ProjectionProjectFaviconPath.ts";
 import Migration0045 from "./Migrations/045_ProjectionProjectsDefaultThreadEnvMode.ts";
 import Migration0046 from "./Migrations/046_ProjectionThreadTitleRegeneration.ts";
 import Migration0047 from "./Migrations/047_ProjectionThreadLinkedPullRequest.ts";
+import Migration0048 from "./Migrations/048_ProjectionThreadsUnsettledAt.ts";
 
 /**
  * Migration loader with all migrations defined inline.
@@ -119,6 +120,7 @@ export const migrationEntries = [
   [45, "ProjectionProjectsDefaultThreadEnvMode", Migration0045],
   [46, "ProjectionThreadTitleRegeneration", Migration0046],
   [47, "ProjectionThreadLinkedPullRequest", Migration0047],
+  [48, "ProjectionThreadsUnsettledAt", Migration0048],
 ] as const;
 
 export const makeMigrationLoader = (throughId?: number) =>

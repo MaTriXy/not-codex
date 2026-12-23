@@ -584,5 +584,6 @@ describe("MessagesTimeline", () => {
 
     expect(markup).toContain("lucide-x");
     expect(markup).toContain('aria-label="Tool call failed"');
+    expect(markup).not.toContain("text-destructive");
   });
 });

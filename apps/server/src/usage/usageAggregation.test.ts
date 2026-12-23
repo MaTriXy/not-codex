@@ -1,6 +1,6 @@
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it, vi } from "@effect/vitest";
 
-import { UsageAggregator } from "./usageAggregation.ts";
+import { makeDayFormatter, UsageAggregator } from "./usageAggregation.ts";
 import type { RateTable } from "./usagePricing.ts";
 import type { UsageRecord } from "./usageTranscripts.ts";
 
@@ -201,4 +201,35 @@ describe("UsageAggregator", () => {
 
     expect(result.buckets).toHaveLength(3);
   });
+});
+
+describe("makeDayFormatter", () => {
+  it("reuses Intl results across a non-UTC day", () => {
+    const dayStart = Date.UTC(2026, 9, 14);
+    const timestamps = Array.from({ length: 96 }, (_, i) => dayStart + i * 15 * 60 * 1000 + 1000);
+    const toDay = makeDayFormatter("America/New_York");
+    using format = vi.spyOn(Intl.DateTimeFormat.prototype, "formatToParts");
+    const labels = timestamps.map(toDay);
+    expect(new Set(labels)).toEqual(new Set(["2026-10-13", "2026-10-14"]));
+    expect(format.mock.calls.length).toBeGreaterThan(0);
+    expect(format.mock.calls.length).toBeLessThanOrEqual(8);
+  });
+
+  it("keeps exact labels when a clock rollback crosses back over midnight", () => {
+    // St. John's fell back from 00:01 to 23:01 on 2010-11-07, re-entering November 6.
+    const toDay = makeDayFormatter("America/St_Johns");
+    expect(toDay(Date.parse("2010-11-07T02:35:00Z"))).toBe("2010-11-06");
+    expect(toDay(Date.parse("2010-11-07T02:00:00Z"))).toBe("2010-11-06");
+    expect(toDay(Date.parse("2010-11-07T02:30:30Z"))).toBe("2010-11-07");
+  });
+});
+
+it("skips invalid transcript times without losing valid usage", () => {
+  const { buckets } = aggregate([
+    record({ timestampMs: Number.NaN }),
+    record({ timestampMs: 9e15 }),
+    record(),
+  ]);
+  expect(buckets).toHaveLength(1);
+  expect(buckets[0]?.records).toBe(1);
 });

@@ -4,6 +4,8 @@ Pin a thread from its context menu to keep it in the pinned section above your a
 Pinned threads are shown independently of their project, including when you connect to more than
 one environment.
 
+When you return a settled thread to the active list in the web or desktop sidebar, it appears at the top. Other threads keep their positions.
+
 Right-click a pull request link in a thread and choose **Link to thread** to show that pull request
 in the sidebar. The thread settles when the linked pull request merges if automatic settlement is
 enabled. Right-click the same link and choose **Unlink from thread** to remove it.

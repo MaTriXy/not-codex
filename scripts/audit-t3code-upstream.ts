@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 
+import * as NodeOS from "node:os";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Arr from "effect/Array";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -92,6 +94,16 @@ export interface AuditT3CodeUpstreamOptions {
   readonly rootDir?: string | undefined;
   readonly upstreamDir?: string | undefined;
   readonly statePath?: string | undefined;
+  readonly through?: string | undefined;
+}
+
+export class InvalidAuditBoundaryError extends Schema.TaggedErrorClass<InvalidAuditBoundaryError>()(
+  "InvalidAuditBoundaryError",
+  {},
+) {
+  override get message(): string {
+    return "Pass a full 40-character upstream commit SHA to --through.";
+  }
 }
 
 export class T3CodeUpstreamStateError extends Schema.TaggedErrorClass<T3CodeUpstreamStateError>()(
@@ -405,6 +417,37 @@ const readState = Effect.fn("auditT3CodeUpstream.readState")(function* (statePat
   );
 });
 
+// Copy detection compares new files against the entire tree at each commit.
+// Partition the ordered SHA list, not the range, so merges never duplicate a side branch.
+const readUpstreamLog = Effect.fn("auditT3CodeUpstream.readUpstreamLog")(function* (
+  upstreamDir: string,
+  range: string,
+) {
+  const revisions = yield* runGitScoped("list-upstream-revisions", upstreamDir, [
+    "rev-list",
+    "--reverse",
+    range,
+  ]);
+  const shas = revisions.stdout.split(/\r?\n/).filter(Boolean);
+  const batches = yield* Effect.forEach(
+    Arr.chunksOf(shas, 128),
+    (batch) =>
+      runGitScoped("list-upstream-commits", upstreamDir, [
+        "log",
+        "--no-walk=unsorted",
+        "--diff-merges=first-parent",
+        "--format=NC-COMMIT%x00%H%x00%s%x00",
+        "--name-status",
+        "--find-renames",
+        "--find-copies-harder",
+        "-z",
+        ...batch,
+      ]).pipe(Effect.map(({ stdout }) => parseUpstreamGitLog(stdout))),
+    { concurrency: Math.min(12, NodeOS.availableParallelism()) },
+  );
+  return batches.flat();
+});
+
 export const auditT3CodeUpstream = Effect.fn("auditT3CodeUpstream")(function* (
   options: AuditT3CodeUpstreamOptions = {},
 ) {
@@ -429,6 +472,18 @@ export const auditT3CodeUpstream = Effect.fn("auditT3CodeUpstream")(function* (
     "--verify",
     `${upstreamBranchRef}^{commit}`,
   ]);
+  const through = options.through ?? upstreamHead.stdout;
+  if (options.through !== undefined) {
+    if (!/^[0-9a-f]{40}$/.test(through)) {
+      return yield* new InvalidAuditBoundaryError({});
+    }
+    yield* runGitScoped("verify-upstream-boundary", upstreamDir, [
+      "merge-base",
+      "--is-ancestor",
+      through,
+      upstreamHead.stdout,
+    ]);
+  }
   const auditRef = "refs/notcodex/upstream/t3code/audit";
   yield* runGitScoped("import-upstream-history", rootDir, [
     "fetch",
@@ -442,7 +497,7 @@ export const auditT3CodeUpstream = Effect.fn("auditT3CodeUpstream")(function* (
         "merge-base",
         "--is-ancestor",
         state.lastAudited.sha,
-        upstreamHead.stdout,
+        through,
       ]),
       runGitScoped("verify-classified-range", upstreamDir, [
         "merge-base",
@@ -470,20 +525,10 @@ export const auditT3CodeUpstream = Effect.fn("auditT3CodeUpstream")(function* (
     });
   }
 
-  const range = `${state.lastAudited.sha}..${upstreamHead.stdout}`;
+  const range = `${state.lastAudited.sha}..${through}`;
   const [log, localHead, localBaselinePathsOutput, localImportPathsOutput] = yield* Effect.all(
     [
-      runGitScoped("list-upstream-commits", upstreamDir, [
-        "log",
-        "--reverse",
-        "--diff-merges=first-parent",
-        "--format=NC-COMMIT%x00%H%x00%s%x00",
-        "--name-status",
-        "--find-renames",
-        "--find-copies-harder",
-        "-z",
-        range,
-      ]),
+      readUpstreamLog(upstreamDir, range),
       runGitScoped("resolve-local-head", rootDir, ["rev-parse", "HEAD"]),
       runGitScoped("list-local-baseline-paths", rootDir, [
         "diff",
@@ -507,11 +552,11 @@ export const auditT3CodeUpstream = Effect.fn("auditT3CodeUpstream")(function* (
   const mergeTree = yield* runGitScoped(
     "simulate-merge",
     rootDir,
-    ["merge-tree", "--write-tree", `--merge-base=${state.importBaseline.sha}`, "HEAD", auditRef],
+    ["merge-tree", "--write-tree", `--merge-base=${state.importBaseline.sha}`, "HEAD", through],
     [0, 1],
   );
 
-  const commits = applyCommitDispositions(parseUpstreamGitLog(log.stdout), state);
+  const commits = applyCommitDispositions(log, state);
   const upstreamPaths = collectCommitPaths(commits);
   const localBaselinePaths = parseNameStatusPaths(localBaselinePathsOutput.stdout);
   const localImportPaths = parseNameStatusPaths(localImportPathsOutput.stdout);
@@ -524,7 +569,7 @@ export const auditT3CodeUpstream = Effect.fn("auditT3CodeUpstream")(function* (
     branch: state.source.branch,
     localHead: localHead.stdout,
     from: state.lastAudited.sha,
-    to: upstreamHead.stdout,
+    to: through,
     commitCount: commits.length,
     unclassifiedCommitCount: commits.filter((commit) => commit.disposition === "unclassified")
       .length,
@@ -555,13 +600,22 @@ export const auditT3CodeUpstreamCommand = Command.make(
       Flag.withDescription("Workspace root containing Not Codex and the ignored upstream clone."),
       Flag.optional,
     ),
+    through: Flag.string("through").pipe(
+      Flag.withDescription(
+        "End the audit at this full commit SHA on the configured upstream branch.",
+      ),
+      Flag.optional,
+    ),
     json: Flag.boolean("json").pipe(
       Flag.withDescription("Print the audit report as JSON instead of Markdown."),
       Flag.withDefault(false),
     ),
   },
-  ({ root, json }) =>
-    auditT3CodeUpstream({ rootDir: Option.getOrUndefined(root) }).pipe(
+  ({ root, json, through }) =>
+    auditT3CodeUpstream({
+      rootDir: Option.getOrUndefined(root),
+      through: Option.getOrUndefined(through),
+    }).pipe(
       Effect.flatMap((report) =>
         Console.log(json ? JSON.stringify(report, null, 2) : renderT3CodeUpstreamAudit(report)),
       ),
