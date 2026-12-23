@@ -3135,6 +3135,31 @@ it.layer(GitManagerTestLayer)("GitManager", (it) => {
         "--show-current",
       ])).stdout.trim();
       expect(worktreeBranch).toBe("feature/pr-worktree");
+      const missing = result.worktreePath!;
+      const away = NodePath.join(yield* makeTempDir("notcodex-away-"), "gone");
+      yield* runGit(repoDir, ["worktree", "add", "-b", "unmounted", away]);
+      NodeFS.renameSync(away, away + "-moved");
+      NodeFS.rmSync(missing, { recursive: true });
+      const restored = yield* preparePullRequestThread(manager, {
+        cwd: repoDir,
+        reference: "77",
+        mode: "worktree",
+      });
+      expect(restored.worktreePath).toBe(missing);
+      expect(NodeFS.readFileSync(NodePath.join(missing, "worktree.txt"), "utf8")).toBe(
+        "worktree\n",
+      );
+      NodeFS.renameSync(away + "-moved", away);
+      expect((yield* runGit(away, ["branch", "--show-current"])).stdout.trim()).toBe("unmounted");
+      yield* runGit(repoDir, ["worktree", "lock", missing]);
+      NodeFS.rmSync(missing, { recursive: true });
+      const locked = yield* Effect.result(
+        preparePullRequestThread(manager, { cwd: repoDir, reference: "77", mode: "worktree" }),
+      );
+      expect(locked._tag).toBe("Failure");
+      expect((yield* runGit(repoDir, ["worktree", "list", "--porcelain"])).stdout).toContain(
+        "locked",
+      );
     }),
   );
 

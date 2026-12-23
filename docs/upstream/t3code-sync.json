@@ -12,7 +12,7 @@
     "sha": "e0806d726e7d0143f59094036b5ced62ea2ec069"
   },
   "lastAudited": {
-    "sha": "7980dfddb193864e07a5bcc013b0ccb93fb4300c"
+    "sha": "7880a6e583f8a04db2eaeef2366ce9c81c3f7bec"
   },
   "lastIntegrated": {
     "sha": "1a6599437b6ad77330923819613cc28be3b33945"
@@ -5563,6 +5563,36 @@
       "sha": "7980dfddb193864e07a5bcc013b0ccb93fb4300c",
       "disposition": "port",
       "notes": "Deduplicate matching sidebar wake times in local time while retaining timestamp preferences. The current mobile client has no equivalent preset menu."
+    },
+    {
+      "sha": "7880a6e583f8a04db2eaeef2366ce9c81c3f7bec",
+      "disposition": "port",
+      "notes": "Expose the existing ACP model selector in an open Grok thread. The adapter test changes models on the same native session."
+    },
+    {
+      "sha": "b7869e32f16a730ea11fcc066b8b542f864b3b8f",
+      "disposition": "port",
+      "notes": "Release a missing PR checkout only for its exact prunable, unlocked branch entry. Retry materialization or worktree creation once. Verify unrelated unavailable worktrees and locked reservations survive."
+    },
+    {
+      "sha": "05e91c9ba0c9efe1e19c2eaf574ee961a5209f05",
+      "disposition": "defer",
+      "notes": "Bring over rendered MathML word ranges with the thread search highlighter and its markdown word index. The current renderer lacks that index."
+    },
+    {
+      "sha": "48bf633def38c69db06c7c64686750b7ae750f88",
+      "disposition": "port",
+      "notes": "Recheck transient GitLab merge status for a viewer allowed to merge. Return the last successful detail if a recheck fails and leave permission reads fast."
+    },
+    {
+      "sha": "a32e16c82b6b1612593c3135655bd9d0b64865a0",
+      "disposition": "defer",
+      "notes": "The Cursor account history reader is not installed here. Include the bounded full-scope retry for incomplete event pages with that usage source."
+    },
+    {
+      "sha": "71a6a2f8e2450cb4e8648827c04379e3e771df97",
+      "disposition": "defer",
+      "notes": "Carry WAL and normal synchronous settings into the workflow test harness when adopting its migrations. Local automations use a separate harness."
     }
   ]
 }

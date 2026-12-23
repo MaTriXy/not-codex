@@ -110,6 +110,23 @@ export const make = Effect.gen(function* () {
       cause: error,
     });
 
+  // The first read can start GitLab's conflict check. Only detail pages
+  // need the result. Permission-only requests should never wait for it.
+  const readDetail = Effect.fn("GitLabPullRequestProvider.readDetail")(function* (
+    input: Parameters<typeof cli.getMergeRequestDetail>[0],
+  ) {
+    let detail = yield* cli.getMergeRequestDetail(input);
+    for (const delay of ["500 millis", "1 second", "2 seconds"] as const) {
+      if (!detail.mergeabilityPending || !detail.viewerCanMerge) break;
+      yield* Effect.sleep(delay);
+      const next = yield* Effect.result(cli.getMergeRequestDetail(input));
+      if (next._tag === "Failure") break;
+      detail = next.success;
+    }
+    const { mergeabilityPending: _, ...publicDetail } = detail;
+    return publicDetail;
+  });
+
   const provider: PullRequestProviderApi = {
     kind: "gitlab",
     capabilities: CAPABILITIES,
@@ -139,7 +156,7 @@ export const make = Effect.gen(function* () {
     getChangeRequest: (input) =>
       Effect.all(
         [
-          cli.getMergeRequestDetail(input),
+          readDetail(input),
           cli.getProjectMergeCapabilities({ cwd: input.cwd, repository: input.repository }),
         ],
         { concurrency: 2 },

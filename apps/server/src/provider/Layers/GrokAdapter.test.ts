@@ -276,6 +276,17 @@ it.layer(grokAdapterTestLayer)("GrokAdapterLive", (it) => {
         assert.equal(delta.payload.delta, "hello from mock");
       }
 
+      // Changing the selected model must preserve the ACP conversation.
+      yield* adapter.sendTurn({
+        threadId,
+        input: "switch model",
+        attachments: [],
+        modelSelection: { instanceId: ProviderInstanceId.make("grok"), model: "grok-build" },
+      });
+      const switched = (yield* adapter.listSessions()).find((item) => item.threadId === threadId);
+      assert.equal(switched?.model, "grok-build");
+      assert.deepStrictEqual(switched?.resumeCursor, session.resumeCursor);
+
       yield* adapter.stopSession(threadId);
     }),
   );

@@ -1045,9 +1045,27 @@ showcase port and runtime fingerprints. Use `vp run dev:client:reset` for a
 clean start. Native performance changes, composer tabs, nested Markdown
 images, mobile transitions and video playback remain in the review ledger.
 
+## Grok model changes and PR checkout recovery
+
+Through `7880a6e583`, Grok can select a different model on the next turn
+without losing its native session. The adapter already supports this choice.
+Remove the restriction from discovery and test the original resume cursor.
+
+The five new commits through `71a6a2f8e2` include two applicable PR fixes.
+A deleted checkout can still reserve its branch. Git can refuse the fetch
+before it attempts to create the replacement worktree. Check the exact
+branch after either failure and retry only after releasing a missing,
+unlocked, prunable entry. Keep other checkouts registered.
+
+The GitLab detail page waits up to three times for a pending conflict check
+when the viewer can merge. A failed recheck retains the last successful
+response. Separate permission and reviewer requests avoid this wait.
+The remaining changes depend on the workflow test harness, Cursor account
+history and rendered formula search.
+
 ## Continuing the review
 
-Resume the [bounded audit](./t3code-sync.md#local-audit) at `7880a6e583`. The
+Resume the [bounded audit](./t3code-sync.md#local-audit) at `86c9a9288b`. The
 orchestration replacement in `de34391427` touches 1,907 files and changes provider
 ownership. Test migration and reconnects using isolated copies of older databases.
 Review hosted services, analytics and product identity separately.

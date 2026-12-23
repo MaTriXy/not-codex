@@ -461,6 +461,23 @@ describe("decodeMergeRequestDiffsJson", () => {
 });
 
 describe("merge request viewer fields", () => {
+  it("flags only open, unresolved GitLab conflict checks", () => {
+    for (const merge_status of [
+      "unchecked",
+      " CHECKING ",
+      "cannot_be_merged_recheck",
+      "cannot_be_merged_rechecking",
+    ]) {
+      const read = (extra: Record<string, unknown>) =>
+        expectSuccess(decodeMergeRequestDetailJson(detailJson({ merge_status, ...extra })));
+      expect(read({}).mergeabilityPending).toBe(true);
+      expect(read({ has_conflicts: true }).mergeabilityPending).toBeUndefined();
+      expect(read({ state: "closed" }).mergeabilityPending).toBeUndefined();
+    }
+    expect(
+      expectSuccess(decodeMergeRequestDetailJson(detailJson({}))).mergeabilityPending,
+    ).toBeUndefined();
+  });
   it("carries GitLab's own answer for whether this viewer can merge", () => {
     expect(
       expectSuccess(decodeMergeRequestDetailJson(detailJson({ user: { can_merge: false } })))
