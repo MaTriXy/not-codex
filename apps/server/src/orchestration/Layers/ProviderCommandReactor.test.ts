@@ -3845,16 +3845,20 @@ describe("ProviderCommandReactor", () => {
       ...options,
       startSessionEffect: (session) => Deferred.await(gate).pipe(Effect.as(session)),
     });
+    const providerUpdate = Deferred.makeUnsafe<void>();
     next.generateBranchName.mockImplementation(() =>
-      Effect.succeed({ branch: "feature/generated" }),
+      Deferred.await(providerUpdate).pipe(Effect.as({ branch: "feature/generated" })),
     );
     await next.runEffect(next.engine.dispatch(retry));
     await waitFor(() => next.startSession.mock.calls.length === 1);
     expect(next.generateBranchName).not.toHaveBeenCalled();
     await next.runEffect(Deferred.succeed(gate, undefined));
-    await waitFor(() => next.renameBranch.mock.calls.length === 1);
+    await waitFor(() => next.generateBranchName.mock.calls.length === 1);
     await waitFor(async () => (await next.history()).runs[0]?.status === "running");
     expect(next.sendTurn).toHaveBeenCalledTimes(1);
+    expect(next.renameBranch).not.toHaveBeenCalled();
+    await next.runEffect(Deferred.succeed(providerUpdate, undefined));
+    await waitFor(() => next.renameBranch.mock.calls.length === 1);
   });
 
   it("retries the same prepared run before its held neighbor across two restarts", async () => {

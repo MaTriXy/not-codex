@@ -6188,6 +6188,36 @@
       "sha": "d4004c5e8dd2718435fb4ab8022fb17b728ba921",
       "disposition": "port",
       "notes": "Copy only ThreadLinkedPullRequest metadata with the fork. No source watch ownership or review state is transferred."
+    },
+    {
+      "sha": "6c5a94b4ee7df707546d733b661d0af98ea28917",
+      "disposition": "already-present",
+      "notes": "Not Codex forks branch generation into a scoped background task after a prepared run claims the worktree. A regression test holds generation open across the first provider send and confirms a single send before the rename."
+    },
+    {
+      "sha": "35a2c9f09dca62f1f0474fddf3d3003ec3ec81fe",
+      "disposition": "replaced",
+      "notes": "The local Claude adapter delegates CLI process management to the SDK. It installs no child exit listeners. Recheck the listener count if Not Codex adds a custom spawn hook."
+    },
+    {
+      "sha": "0dd9c1b03167a6562c3ca90b34bc12f1ca2eac1e",
+      "disposition": "defer",
+      "notes": "Implement tool_search ranking and match counts with upstream deferred MCP tool discovery and pull request tools. The current server exposes preview and Loopy toolkits directly."
+    },
+    {
+      "sha": "7ef0558f758882628d4aa5a68796ce7c374f90e1",
+      "disposition": "port",
+      "notes": "Serialize preview registration, teardown and navigation state per scoped tab. Release the dead guest and keep its last address and zoom. Ignore late events from a previous guest."
+    },
+    {
+      "sha": "0ab4c232bb8efd88ab604654dd094e968ecc12ec",
+      "disposition": "port",
+      "notes": "Ignore scripted closes in preview tabs. Recover after destruction or renderer crashes with bounded retries and allow manual refresh and navigation. Preserve independent sign-in windows."
+    },
+    {
+      "sha": "6cfeaf5d836c97d32022cbecc8df0f43d1d7d430",
+      "disposition": "port",
+      "notes": "Connect the visible browser slot to the fixed Electron guest in keyboard order. Route Tab and Shift+Tab through the toolbar and page. Exclude inactive surfaces from keyboard navigation."
     }
   ]
 }

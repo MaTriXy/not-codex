@@ -196,3 +196,6 @@ export function acquireBrowserSurface(tabId: string): BrowserSurfaceLease {
 
 export const acquireBrowserSurfaceActivity = (tabId: string) =>
   useBrowserSurfaceStore.getState().acquireActivity(tabId);
+
+export const browserSurfaceElementId = (tabId: string): string =>
+  `browser-surface-${encodeURIComponent(tabId)}`;
