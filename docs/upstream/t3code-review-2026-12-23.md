@@ -1848,7 +1848,11 @@ and `53d5d58190`. Restart notes, OpenCode waits and relay reporting remain open.
 ## Claude background replies
 
 Claude can send a reply without a new user prompt when a background task
-finishes. Start a run on the first root assistant message in an idle session.
+finishes. After a task notification, start a run when the main Claude session
+sends `init`. Keep the thread working until the result arrives. A subagent
+cannot start the parent run. If Claude omits `init`, use its first root
+assistant message. See `5bf19d12b0`.
+
 Attach the completed task IDs, native session ID and live model when available.
 Record the provider turn as delivered. Do not send another prompt.
 
