@@ -38,6 +38,7 @@ import {
   type OrchestrationShellStreamEvent,
   type OrchestrationThreadStreamItem,
   OrchestrationGetFullThreadDiffError,
+  OrchestrationGetRunHistoryError,
   OrchestrationGetSnapshotError,
   OrchestrationGetTurnDiffError,
   ORCHESTRATION_WS_METHODS,
@@ -381,6 +382,7 @@ const RPC_REQUIRED_SCOPE = new Map<string, AuthEnvironmentScope>([
   [INTEGRATION_WS_METHODS.resumeRun, AuthOrchestrationOperateScope],
   [INTEGRATION_WS_METHODS.retryRun, AuthOrchestrationOperateScope],
   [ORCHESTRATION_WS_METHODS.dispatchCommand, AuthOrchestrationOperateScope],
+  [ORCHESTRATION_WS_METHODS.getRunHistory, AuthOrchestrationReadScope],
   [ORCHESTRATION_WS_METHODS.getWorkflowScript, AuthOrchestrationReadScope],
   [ORCHESTRATION_WS_METHODS.getTurnDiff, AuthOrchestrationReadScope],
   [ORCHESTRATION_WS_METHODS.getFullThreadDiff, AuthOrchestrationReadScope],
@@ -1517,6 +1519,19 @@ const makeWsRpcLayer = (
                     }),
               ),
             ),
+            { "rpc.aggregate": "orchestration" },
+          ),
+        [ORCHESTRATION_WS_METHODS.getRunHistory]: (input) =>
+          observeRpcEffect(
+            ORCHESTRATION_WS_METHODS.getRunHistory,
+            projectionSnapshotQuery
+              .getRunHistory(input)
+              .pipe(
+                Effect.mapError(
+                  () =>
+                    new OrchestrationGetRunHistoryError({ message: "Failed to load run history" }),
+                ),
+              ),
             { "rpc.aggregate": "orchestration" },
           ),
         [ORCHESTRATION_WS_METHODS.getWorkflowScript]: (input) =>

@@ -1,4 +1,5 @@
-import type { OrchestrationEvent } from "@notcodex/contracts";
+import { makeRunProjection } from "./RunProjection.ts";
+import type { OrchestrationEvent, ModelSelection, RuntimeMode, TurnId } from "@notcodex/contracts";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 
@@ -8,6 +9,7 @@ export type TurnStart = Extract<OrchestrationEvent, { type: "thread.turn-start-r
 // and attachment bodies out of the queue and preserves the original provider choice.
 export const makeEffectOutbox = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  const runs = yield* makeRunProjection;
   const record = Effect.fn("EffectOutbox.record")(function* (event: OrchestrationEvent) {
     switch (event.type) {
       case "thread.turn-start-requested":
@@ -26,11 +28,13 @@ export const makeEffectOutbox = Effect.gen(function* () {
         // An interrupt targeting a concrete running turn must not cancel a later message.
         if (event.type === "thread.turn-interrupt-requested" && event.payload.turnId !== undefined)
           return;
-        yield* sql`
+        const cancelled = yield* sql<{ effect_id: string }>`
           UPDATE orchestration_v2_effect_outbox
           SET status='cancelled',updated_at=${event.occurredAt},completed_at=${event.occurredAt}
-          WHERE thread_id=${event.payload.threadId} AND status='pending' AND effect_type='provider-turn.start'
+          WHERE thread_id=${event.payload.threadId} AND status='pending' AND effect_type='provider-turn.start' RETURNING effect_id
         `;
+        for (const row of cancelled)
+          yield* runs.settle(row.effect_id, "cancelled", event.occurredAt);
     }
   });
   const pending = (after: number, through: number) => sql<{
@@ -49,23 +53,36 @@ export const makeEffectOutbox = Effect.gen(function* () {
 
   // Only one consumer may cross the external send boundary. An interrupted
   // send has an unknown outcome, so never replay a running effect blindly.
-  const claim = (event: TurnStart) =>
-    sql`
-    UPDATE orchestration_v2_effect_outbox
-    SET status='running',attempt_count=attempt_count+1,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
-    WHERE effect_id=${event.eventId} AND event_sequence=${event.sequence}
-      AND thread_id=${event.payload.threadId} AND status='pending' AND effect_type='provider-turn.start'
-    RETURNING effect_id
-  `.pipe(Effect.map((rows) => rows.length === 1));
+  const claim = (event: TurnStart, selection: ModelSelection, runtimeMode: RuntimeMode) =>
+    sql.withTransaction(
+      Effect.gen(function* () {
+        const [row] = yield* sql<{ updated_at: string }>`
+        UPDATE orchestration_v2_effect_outbox
+        SET status='running',attempt_count=attempt_count+1,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+        WHERE effect_id=${event.eventId} AND event_sequence=${event.sequence}
+          AND thread_id=${event.payload.threadId} AND status='pending' AND effect_type='provider-turn.start'
+        RETURNING updated_at`;
+        if (!row) return false;
+        yield* runs.start(event, selection, runtimeMode, row.updated_at);
+        return true;
+      }),
+    );
   const finish = (
     event: TurnStart,
-    status: "succeeded" | "failed" | "cancelled",
+    outcome: "failed" | "cancelled" | { turnId: TurnId },
     expected: "running" | "pending",
   ) =>
-    sql`
-    UPDATE orchestration_v2_effect_outbox
-    SET status=${status},updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'), completed_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
-    WHERE effect_id=${event.eventId} AND status=${expected}
-  `.pipe(Effect.asVoid);
-  return { record, pending, isPending, claim, finish };
+    sql.withTransaction(
+      Effect.gen(function* () {
+        const status = typeof outcome === "string" ? outcome : "succeeded";
+        const [row] = yield* sql<{ updated_at: string }>`
+        UPDATE orchestration_v2_effect_outbox
+        SET status=${status},updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'), completed_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+        WHERE effect_id=${event.eventId} AND status=${expected} RETURNING updated_at`;
+        if (!row) return;
+        if (typeof outcome === "string") yield* runs.settle(event.eventId, outcome, row.updated_at);
+        else yield* runs.acknowledge(event, outcome.turnId, row.updated_at);
+      }),
+    );
+  return { record, pending, isPending, claim, finish, runs };
 });

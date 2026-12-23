@@ -62,6 +62,7 @@ import Migration0046 from "./Migrations/046_ProjectionThreadTitleRegeneration.ts
 import Migration0047 from "./Migrations/047_ProjectionThreadLinkedPullRequest.ts";
 import Migration0048 from "./Migrations/048_ProjectionThreadsUnsettledAt.ts";
 import Migration0049 from "./Migrations/049_OrchestrationV2.ts";
+import Migration0051 from "./Migrations/051_OrchestrationV2Runs.ts";
 import Migration0050 from "./Migrations/050_RepairModelOptionArrays.ts";
 
 /**
@@ -125,6 +126,7 @@ export const migrationEntries = [
   [48, "ProjectionThreadsUnsettledAt", Migration0048],
   [49, "OrchestrationV2", Migration0049],
   [50, "RepairModelOptionArrays", Migration0050],
+  [51, "OrchestrationV2Runs", Migration0051],
 ] as const;
 
 export const makeMigrationLoader = (throughId?: number) =>

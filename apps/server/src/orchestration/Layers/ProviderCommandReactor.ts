@@ -13,8 +13,10 @@ import {
   type TurnId,
 } from "@notcodex/contracts";
 import { isTemporaryWorktreeBranch, WORKTREE_BRANCH_PREFIX } from "@notcodex/shared/git";
+import { modelSelectionsEqual } from "@notcodex/shared/model";
 import * as Exit from "effect/Exit";
 import { makeEffectOutbox, type TurnStart } from "../../orchestration-v2/EffectOutbox.ts";
+import { makeProviderRuntimeRecovery } from "../../orchestration-v2/ProviderRuntimeRecoveryService.ts";
 import { makeThreadCommandExecutor } from "../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as Cause from "effect/Cause";
 import * as Crypto from "effect/Crypto";
@@ -293,9 +295,10 @@ const make = Effect.gen(function* () {
     crypto.randomUUIDv4.pipe(Effect.map((uuid) => CommandId.make(`server:${tag}:${uuid}`)));
   const serverEventId = () => crypto.randomUUIDv4.pipe(Effect.map(EventId.make));
   const outbox = yield* makeEffectOutbox;
+  const recovery = yield* makeProviderRuntimeRecovery;
   const finishStart = (
     event: TurnStart,
-    status: "succeeded" | "failed" | "cancelled",
+    status: { turnId: TurnId } | "failed" | "cancelled",
     expected: "running" | "pending" = "pending",
   ) =>
     outbox.finish(event, status, expected).pipe(
@@ -1198,13 +1201,18 @@ const make = Effect.gen(function* () {
         ),
       );
 
+    // A queued request retains its provider selection across restarts and later edits.
+    const run = yield* outbox.runs.get(event);
+    const selected =
+      event.payload.modelSelection ??
+      (run && !modelSelectionsEqual(run.modelSelection, thread.modelSelection)
+        ? run.modelSelection
+        : undefined);
     const sendTurnRequest = yield* buildSendTurnRequestForThread({
       threadId: event.payload.threadId,
       messageText: message.text,
       ...(message.attachments !== undefined ? { attachments: message.attachments } : {}),
-      ...(event.payload.modelSelection !== undefined
-        ? { modelSelection: event.payload.modelSelection }
-        : {}),
+      ...(selected !== undefined ? { modelSelection: selected } : {}),
       interactionMode: event.payload.interactionMode,
       createdAt: event.payload.createdAt,
     }).pipe(
@@ -1222,10 +1230,17 @@ const make = Effect.gen(function* () {
 
     // Session setup is recoverable. Fence the actual provider send against
     // cancellation and the overlap between startup recovery and live events.
-    if (!(yield* outbox.claim(event))) return;
+    if (!(yield* outbox.claim(event, selected ?? thread.modelSelection, thread.runtimeMode)))
+      return;
     yield* providerService.sendTurn(sendTurnRequest.value).pipe(
       Effect.onExit((exit) =>
-        finishStart(event, Exit.isSuccess(exit) ? "succeeded" : "failed", "running"),
+        Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)
+          ? Effect.void
+          : finishStart(
+              event,
+              Exit.isSuccess(exit) ? { turnId: exit.value.turnId } : "failed",
+              "running",
+            ),
       ),
       Effect.catchCause(recoverTurnStartFailure),
       Effect.forkScoped,
@@ -1544,42 +1559,11 @@ const make = Effect.gen(function* () {
     // Subscribe before returning, even while event handling waits for server activation.
     const domainEvents = yield* orchestrationEngine.subscribeDomainEvents;
     const through = yield* orchestrationEngine.latestSequence;
-    const recoverPending = Effect.gen(function* () {
-      let cursor = 0;
-      while (cursor < through) {
-        const pending = yield* outbox.pending(cursor, through).pipe(Effect.retry({ times: 2 }));
-        if (pending.length === 0) break;
-        for (const row of pending) {
-          cursor = row.event_sequence;
-          const event = yield* Stream.runHead(orchestrationEngine.readEvents(cursor - 1, 1)).pipe(
-            Effect.retry({ times: 2 }),
-            Effect.catch((error) =>
-              Effect.logError("Failed to load committed provider event", {
-                sequence: row.event_sequence,
-                error,
-              }).pipe(Effect.as(Option.none())),
-            ),
-          );
-          if (
-            Option.isSome(event) &&
-            event.value.eventId === row.effect_id &&
-            event.value.type === "thread.turn-start-requested"
-          ) {
-            yield* processEvent(event.value);
-          } else {
-            yield* Effect.logError("Missing committed event for provider effect", {
-              sequence: cursor,
-            });
-          }
-        }
-      }
-    }).pipe(
-      Effect.catch((error) =>
-        Effect.logError("Could not recover pending provider effects", { error }),
-      ),
-    );
     yield* forkParked(
-      Effect.andThen(recoverPending, Stream.runForEach(domainEvents, processEvent)),
+      Effect.andThen(
+        recovery.recover(through, processEvent),
+        Stream.runForEach(domainEvents, processEvent),
+      ),
     );
 
     // Title regeneration stays transient. Correlated completions only clear the request

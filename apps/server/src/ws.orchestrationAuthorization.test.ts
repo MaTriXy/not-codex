@@ -1,0 +1,9 @@
+import { AuthOrchestrationReadScope, ORCHESTRATION_WS_METHODS } from "@notcodex/contracts";
+import { expect, it } from "vite-plus/test";
+import { rpcRequiredScopeForMethod } from "./ws.ts";
+
+it("requires orchestration read access to fetch provider run history", () => {
+  expect(rpcRequiredScopeForMethod(ORCHESTRATION_WS_METHODS.getRunHistory)).toBe(
+    AuthOrchestrationReadScope,
+  );
+});

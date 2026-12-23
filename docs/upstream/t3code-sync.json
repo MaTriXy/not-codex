@@ -4882,7 +4882,7 @@
     {
       "sha": "de343914273eceb852a1d1d739cd1d38df7796ee",
       "disposition": "defer",
-      "notes": "Integrated the transactional event sink, typed receipts, per-thread provider execution, turn-start effect recovery and provider transition policy on the existing protocol. Continue with V2 run and attempt history, session ownership, context handoff, checkpoints and client events."
+      "notes": "Integrated the transactional event sink, typed receipts, per-thread provider execution, turn-start effect recovery and provider transition policy on the existing protocol. New turns also use run and attempt projections, paged history and runtime recovery. Continue with native provider session ownership, context handoff, checkpoints, V2 command intake and client event streams."
     },
     {
       "sha": "fc480ea66a7c189bb83556c327eca0a161fca7b4",

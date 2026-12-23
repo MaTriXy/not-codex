@@ -1,0 +1,226 @@
+import {
+  type ModelSelection,
+  type OrchestrationEvent,
+  OrchestrationV2Run,
+  OrchestrationV2RunAttempt,
+  type ThreadId,
+  type TurnId,
+  RunId,
+  RunAttemptId,
+  NodeId,
+  ProviderThreadId,
+  type RuntimeMode,
+} from "@notcodex/contracts";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/unstable/sql/SqlClient";
+import { toPersistenceDecodeError } from "../persistence/Errors.ts";
+import type { TurnStart } from "./EffectOutbox.ts";
+
+const runJson = Schema.fromJsonString(OrchestrationV2Run);
+const attemptJson = Schema.fromJsonString(OrchestrationV2RunAttempt);
+const encodeRun = Schema.encodeEffect(runJson);
+const decodeRun = Schema.decodeUnknownEffect(runJson);
+const encodeAttempt = Schema.encodeEffect(attemptJson);
+const decodeAttempt = Schema.decodeUnknownEffect(attemptJson);
+const invalidRun = toPersistenceDecodeError("RunProjection");
+type Row = { payload_json: string };
+
+// All writes share the event or effect transaction. The committed start event
+// identifies the run even when a client retries with the same command id.
+export const makeRunProjection = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+
+  const get = Effect.fn("RunProjection.get")(function* (event: TurnStart) {
+    const [row] =
+      yield* sql<Row>`SELECT payload_json FROM orchestration_v2_projection_runs WHERE run_id=${event.eventId}`;
+    return row ? yield* decodeRun(row.payload_json).pipe(Effect.mapError(invalidRun)) : undefined;
+  });
+
+  const enqueue = Effect.fn("RunProjection.enqueue")(function* (
+    event: TurnStart,
+    fallback: ModelSelection,
+  ) {
+    const { threadId, messageId, sourceProposedPlan, createdAt } = event.payload;
+    const modelSelection = event.payload.modelSelection ?? fallback;
+    const [last] = yield* sql<{
+      ordinal: number;
+    }>`SELECT ordinal FROM orchestration_v2_projection_runs
+      WHERE thread_id=${threadId} ORDER BY ordinal DESC LIMIT 1`;
+    const run: OrchestrationV2Run = {
+      id: RunId.make(event.eventId),
+      threadId,
+      ordinal: (last?.ordinal ?? 0) + 1,
+      providerInstanceId: modelSelection.instanceId,
+      modelSelection,
+      providerThreadId: null,
+      userMessageId: messageId,
+      rootNodeId: null,
+      activeAttemptId: null,
+      status: "queued",
+      requestedAt: createdAt,
+      startedAt: null,
+      completedAt: null,
+      checkpointId: null,
+      contextHandoffId: null,
+      ...(sourceProposedPlan ? { sourcePlanRef: sourceProposedPlan } : {}),
+    };
+    const encoded = yield* encodeRun(run).pipe(Effect.mapError(invalidRun));
+    yield* sql`INSERT INTO orchestration_v2_projection_runs
+      (run_id,thread_id,ordinal,provider,provider_instance_id,status,requested_at,payload_json)
+      VALUES (${run.id},${threadId},${run.ordinal},${run.providerInstanceId},${run.providerInstanceId},'queued',${createdAt},${encoded})`;
+    return run;
+  });
+
+  const start = Effect.fn("RunProjection.start")(function* (
+    event: TurnStart,
+    selection: ModelSelection,
+    runtimeMode: RuntimeMode,
+    now: string,
+  ) {
+    // A pending effect can predate migration 051. Give it an identity only
+    // when the original durable claim succeeds.
+    const run = (yield* get(event)) ?? (yield* enqueue(event, selection));
+    const { threadId, providerInstanceId } = run;
+    // The existing adapters own one logical session per instance and thread.
+    // This key never substitutes for a provider's native resume cursor.
+    const providerThreadId = ProviderThreadId.make(
+      `session:${providerInstanceId.length}:${providerInstanceId}:${threadId}`,
+    );
+    const attempt: OrchestrationV2RunAttempt = {
+      id: RunAttemptId.make(`${run.id}:1`),
+      runId: run.id,
+      attemptOrdinal: 1,
+      rootNodeId: NodeId.make(`${run.id}:root`),
+      providerInstanceId,
+      providerThreadId,
+      providerTurnId: null,
+      reason: "initial",
+      status: "pending",
+      startedAt: now,
+      completedAt: null,
+      startedModes: { runtimeMode, interactionMode: event.payload.interactionMode },
+    };
+    const encodedAttempt = yield* encodeAttempt(attempt).pipe(Effect.mapError(invalidRun));
+    const encodedRun = yield* encodeRun({
+      ...run,
+      providerThreadId,
+      rootNodeId: attempt.rootNodeId,
+      activeAttemptId: attempt.id,
+      status: "starting",
+      startedAt: now,
+    }).pipe(Effect.mapError(invalidRun));
+    yield* sql`INSERT INTO orchestration_v2_projection_run_attempts
+      (attempt_id,thread_id,run_id,attempt_ordinal,root_node_id,provider,provider_instance_id,provider_thread_id,status,payload_json)
+      VALUES (${attempt.id},${threadId},${run.id},1,${attempt.rootNodeId},${providerInstanceId},${providerInstanceId},${providerThreadId},'pending',${encodedAttempt})`;
+    yield* sql`UPDATE orchestration_v2_projection_runs SET status='starting',provider_thread_id=${providerThreadId},payload_json=${encodedRun}
+      WHERE run_id=${run.id}`;
+  });
+
+  const settle = Effect.fn("RunProjection.settle")(function* (
+    id: string,
+    status: "completed" | "interrupted" | "failed" | "cancelled" | "rolled_back",
+    at: string,
+  ) {
+    const attemptStatus = status === "rolled_back" ? "cancelled" : status;
+    yield* sql`UPDATE orchestration_v2_projection_run_attempts SET status=${attemptStatus},
+      payload_json=json_set(payload_json,'$.status',${attemptStatus},'$.completedAt',${at})
+      WHERE run_id=${id} AND status IN ('running','pending')`;
+    yield* sql`UPDATE orchestration_v2_projection_runs SET status=${status},completed_at=${at},
+      payload_json=json_set(payload_json,'$.status',${status},'$.activeAttemptId',NULL,'$.completedAt',${at})
+      WHERE run_id=${id} AND (status IN ('queued','starting','running') OR ${status}='rolled_back')`;
+  });
+
+  // Completion can reach the event sink before sendTurn returns. Reconcile
+  // from both paths by turn identity, never by the most recent user message.
+  const reconcile = Effect.fn("RunProjection.reconcile")(function* (
+    threadId: ThreadId,
+    at: string,
+  ) {
+    const turns = yield* sql<{
+      run_id: string;
+      state: "completed" | "error" | "interrupted";
+      completed_at: string | null;
+    }>`
+      SELECT a.run_id,t.state,t.completed_at FROM orchestration_v2_projection_run_attempts a
+      JOIN projection_turns t ON t.thread_id=a.thread_id AND t.turn_id=a.provider_turn_id
+      WHERE a.thread_id=${threadId} AND a.status='running' AND t.state IN ('completed','error','interrupted')`;
+    for (const turn of turns)
+      yield* settle(
+        turn.run_id,
+        turn.state === "error" ? "failed" : turn.state,
+        turn.completed_at ?? at,
+      );
+  });
+
+  const acknowledge = Effect.fn("RunProjection.acknowledge")(function* (
+    event: TurnStart,
+    turnId: TurnId,
+    at: string,
+  ) {
+    yield* sql`UPDATE orchestration_v2_projection_run_attempts SET status='running',provider_turn_id=${turnId},
+      payload_json=json_set(payload_json,'$.status','running','$.providerTurnId',${turnId})
+      WHERE run_id=${event.eventId} AND status='pending'`;
+    yield* sql`UPDATE orchestration_v2_projection_runs SET status='running',
+      payload_json=json_set(payload_json,'$.status','running')
+      WHERE run_id=${event.eventId} AND status='starting'`;
+    yield* reconcile(event.payload.threadId, at);
+  });
+
+  const project = Effect.fn("RunProjection.project")(function* (event: OrchestrationEvent) {
+    switch (event.type) {
+      case "thread.created":
+      case "thread.deleted":
+        yield* sql`DELETE FROM orchestration_v2_projection_run_attempts WHERE thread_id=${event.payload.threadId}`;
+        yield* sql`DELETE FROM orchestration_v2_projection_runs WHERE thread_id=${event.payload.threadId}`;
+        break;
+      case "thread.session-set":
+        yield* reconcile(event.payload.threadId, event.payload.session.updatedAt);
+        break;
+      case "thread.reverted": {
+        const removed = yield* sql<{
+          run_id: string;
+        }>`SELECT run_id FROM orchestration_v2_projection_runs r
+          WHERE thread_id=${event.payload.threadId} AND status!='rolled_back' AND NOT EXISTS (
+            SELECT 1 FROM projection_thread_messages m WHERE m.thread_id=r.thread_id
+              AND m.message_id=json_extract(r.payload_json,'$.userMessageId'))`;
+        for (const row of removed) yield* settle(row.run_id, "rolled_back", event.occurredAt);
+        break;
+      }
+    }
+  });
+
+  const history = Effect.fn("RunProjection.history")(function* (
+    threadId: ThreadId,
+    afterOrdinal = 0,
+  ) {
+    const page = yield* sql<
+      Row & { ordinal: number }
+    >`SELECT ordinal,payload_json FROM orchestration_v2_projection_runs
+      WHERE thread_id=${threadId} AND ordinal>${afterOrdinal} ORDER BY ordinal LIMIT 101`;
+    const rows = page.slice(0, 100);
+    const attempts = yield* sql<Row>`SELECT a.payload_json FROM orchestration_v2_projection_runs r
+      JOIN orchestration_v2_projection_run_attempts a ON a.run_id=r.run_id
+      WHERE r.thread_id=${threadId} AND r.ordinal>${afterOrdinal} AND r.ordinal<=${rows.at(-1)?.ordinal ?? afterOrdinal}
+      ORDER BY r.ordinal,a.attempt_ordinal`;
+    return {
+      nextAfterOrdinal: page.length > 100 ? (rows.at(-1)?.ordinal ?? null) : null,
+      runs: yield* Effect.forEach(rows, (row) => decodeRun(row.payload_json)).pipe(
+        Effect.mapError(invalidRun),
+      ),
+      attempts: yield* Effect.forEach(attempts, (row) => decodeAttempt(row.payload_json)).pipe(
+        Effect.mapError(invalidRun),
+      ),
+    };
+  });
+  return {
+    get,
+    enqueue,
+    start,
+    settle,
+    acknowledge,
+    project,
+    history: (threadId: ThreadId, afterOrdinal?: number) =>
+      sql.withTransaction(history(threadId, afterOrdinal)),
+  };
+});

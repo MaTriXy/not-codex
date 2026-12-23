@@ -17,6 +17,8 @@ import type {
   OrchestrationThreadDetailSnapshot,
   OrchestrationThreadDetailWindow,
   OrchestrationThreadShell,
+  OrchestrationV2RunHistory,
+  OrchestrationV2RunHistoryInput,
   ProjectId,
   ThreadId,
 } from "@notcodex/contracts";
@@ -152,6 +154,10 @@ export interface ProjectionSnapshotQueryShape {
   readonly getThreadShellById: (
     threadId: ThreadId,
   ) => Effect.Effect<Option.Option<OrchestrationThreadShell>, ProjectionRepositoryError>;
+
+  readonly getRunHistory: (
+    input: OrchestrationV2RunHistoryInput,
+  ) => Effect.Effect<OrchestrationV2RunHistory, ProjectionRepositoryError>;
 
   /**
    * Read a single active thread detail snapshot by id.

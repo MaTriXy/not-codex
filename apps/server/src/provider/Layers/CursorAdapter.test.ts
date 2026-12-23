@@ -116,18 +116,16 @@ async function waitForFileContent(filePath: string, attempts = 40) {
 function waitForJsonLogMatch(
   filePath: string,
   predicate: (entry: Record<string, unknown>) => boolean,
-  attempts = 40,
 ) {
+  // The ACP mock writes from a separate process. Scheduler yields alone can
+  // finish polling before that process gets its next time slice.
   return Effect.gen(function* () {
-    for (let attempt = 0; attempt < attempts; attempt += 1) {
+    while (true) {
       const requests = yield* Effect.promise(() => readJsonLines(filePath));
-      if (requests.some(predicate)) {
-        return requests;
-      }
-      yield* Effect.yieldNow;
+      if (requests.some(predicate)) return requests;
+      yield* Effect.sleep("10 millis");
     }
-    return yield* Effect.promise(() => readJsonLines(filePath));
-  });
+  }).pipe(Effect.timeout("2 seconds"), TestClock.withLive);
 }
 
 // Tests mutate `ServerSettingsService` mid-flight (e.g. setting
