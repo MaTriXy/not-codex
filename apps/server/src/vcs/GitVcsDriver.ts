@@ -12,6 +12,7 @@ import { ChildProcessSpawner } from "effect/unstable/process";
 import {
   GitCommandError,
   VcsProcessExitError,
+  type VcsError,
   type VcsSwitchRefInput,
   type VcsSwitchRefResult,
   type VcsCreateRefInput,
@@ -661,6 +662,140 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       return path.isAbsolute(gitCommonDir) ? gitCommonDir : path.resolve(cwd, gitCommonDir);
     });
 
+  // Gitlinks store the child HEAD, never its uncommitted edits. Enumerate the
+  // populated modules in the index even if .gitmodules was deleted this turn.
+  const checkpointSubmodules = Effect.fn("GitVcsDriver.checkpointSubmodules")(
+    function* (cwd: string) {
+      const operation = "GitVcsDriver.checkpoints.listSubmodules";
+      const modes = yield* execute({
+        operation,
+        cwd,
+        args: ["ls-files", "--format=%(objectmode)", "-z", "--", "."],
+        allowNonZeroExit: true,
+      });
+      if (modes.exitCode === 0 && !modes.stdoutTruncated && !modes.stdout.includes("160000\0"))
+        return [];
+
+      // displaypath is relative to the workspace, sm_path to the repository root.
+      // Keep the latter for the same paths Git renders in the parent patch.
+      const result = yield* execute({
+        operation,
+        cwd,
+        args: ["submodule", "foreach", "--quiet", 'printf "%s\\0%s\\0" "$displaypath" "$sm_path"'],
+      });
+      const fields = splitNullSeparatedPaths(result.stdout, result.stdoutTruncated);
+      const root = yield* fileSystem.realPath(cwd);
+      const modules: Array<{ cwd: string; repositoryPath: string }> = [];
+      for (let i = 0; i + 1 < fields.length; i += 2) {
+        const relative = fields[i]!;
+        if (relative.split("/").includes("..") || path.isAbsolute(relative)) continue;
+        const child = path.resolve(root, relative);
+        const resolved = yield* fileSystem.realPath(child).pipe(Effect.orElseSucceed(() => null));
+        if (resolved === child && child !== root)
+          modules.push({ cwd: child, repositoryPath: fields[i + 1]! });
+      }
+      return modules;
+    },
+    (effect, cwd) =>
+      effect.pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("Could not list submodule checkpoints", { cwd, cause }).pipe(
+            Effect.as([]),
+          ),
+        ),
+      ),
+  );
+
+  const diffCheckpointTree = Effect.fn("GitVcsDriver.diffCheckpointTree")(function* (
+    input: VcsDriver.VcsDiffCheckpointsInput,
+    prefix: string,
+    remaining: number,
+  ): Effect.fn.Return<string, VcsError> {
+    const operation = "GitVcsDriver.checkpoints.diffCheckpoints";
+    yield* Effect.annotateCurrentSpan({
+      "checkpoint.cwd": input.cwd,
+      "checkpoint.from_ref": input.fromCheckpointRef,
+      "checkpoint.to_ref": input.toCheckpointRef,
+      "checkpoint.ignore_whitespace": input.ignoreWhitespace,
+      "checkpoint.fallback_from_to_head": input.fallbackFromToHead,
+    });
+
+    let fromRevision: string = input.fromCheckpointRef;
+    if (input.fallbackFromToHead === true) {
+      const resolvedFromCommit = yield* resolveCheckpointCommit(input.cwd, input.fromCheckpointRef);
+      if (resolvedFromCommit) {
+        fromRevision = resolvedFromCommit;
+      } else {
+        const headCommit = yield* resolveHeadCommit(input.cwd);
+        if (!headCommit) {
+          return yield* new VcsProcessExitError({
+            operation,
+            command: "git diff",
+            cwd: input.cwd,
+            exitCode: 1,
+            detail: "Checkpoint ref is unavailable for diff operation.",
+          });
+        }
+        fromRevision = headCommit;
+      }
+    }
+
+    const result = yield* execute({
+      operation,
+      cwd: input.cwd,
+      args: [
+        "-c",
+        "diff.relative=false",
+        "-c",
+        "diff.suppressBlankEmpty=false",
+        "diff",
+        "--submodule=short",
+        `--src-prefix=a/${prefix}`,
+        `--dst-prefix=b/${prefix}`,
+        "--patch",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        ...(input.ignoreWhitespace ? ["--ignore-all-space"] : []),
+        `${fromRevision}^{commit}`,
+        `${input.toCheckpointRef}^{commit}`,
+      ],
+      allowNonZeroExit: true,
+      maxOutputBytes: remaining,
+    });
+
+    if (result.exitCode !== 0) {
+      return yield* new VcsProcessExitError({
+        operation,
+        command: "git diff",
+        cwd: input.cwd,
+        exitCode: result.exitCode,
+        detail: result.stderr.trim() || "Checkpoint ref is unavailable for diff operation.",
+      });
+    }
+
+    if (result.stdoutTruncated) return result.stdout;
+    const patches = [result.stdout];
+    let available = remaining - Buffer.byteLength(result.stdout);
+    for (const { cwd, repositoryPath } of yield* checkpointSubmodules(input.cwd)) {
+      if (available <= 0) break;
+      // A pre-upgrade checkpoint may have no matching child snapshot.
+      if (
+        !(yield* resolveCheckpointCommit(cwd, input.fromCheckpointRef)) ||
+        !(yield* resolveCheckpointCommit(cwd, input.toCheckpointRef))
+      )
+        continue;
+      const patch = yield* diffCheckpointTree(
+        { ...input, cwd, fallbackFromToHead: false },
+        `${prefix}${repositoryPath}/`,
+        available,
+      );
+      patches.push(patch);
+      available -= Buffer.byteLength(patch);
+    }
+    return patches.join("");
+  });
+
   const checkpoints: VcsDriver.VcsCheckpointOps = {
     captureCheckpoint: Effect.fn("GitVcsDriver.checkpoints.captureCheckpoint")(function* (input) {
       const operation = "GitVcsDriver.checkpoints.captureCheckpoint";
@@ -741,6 +876,26 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           args: ["update-ref", input.checkpointRef, commitOid],
         });
       }).pipe(Effect.ensuring(cleanupTempIndex));
+      const repositories: VcsDriver.CapturedRepository[] = [];
+      for (const { cwd, repositoryPath } of yield* checkpointSubmodules(input.cwd)) {
+        const children = yield* checkpoints.captureCheckpoint({ ...input, cwd }).pipe(
+          Effect.catch((cause) =>
+            Effect.gen(function* () {
+              yield* Effect.logWarning("Submodule checkpoint capture failed", { cwd, cause });
+              // A reused ordinal must never pick up a previous attempt's ref.
+              yield* checkpoints
+                .deleteCheckpointRefs({ cwd, checkpointRefs: [input.checkpointRef] })
+                .pipe(Effect.ignore);
+              return null;
+            }),
+          ),
+        );
+        if (children === null) continue;
+        repositories.push({ cwd, path: repositoryPath });
+        for (const child of children)
+          repositories.push({ ...child, path: repositoryPath + "/" + child.path });
+      }
+      return repositories;
     }),
 
     hasCheckpointRef: (input) =>
@@ -764,7 +919,16 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       yield* execute({
         operation,
         cwd: input.cwd,
-        args: ["restore", "--source", commitOid, "--worktree", "--staged", "--", "."],
+        args: [
+          "restore",
+          "--no-recurse-submodules",
+          "--source",
+          commitOid,
+          "--worktree",
+          "--staged",
+          "--",
+          ".",
+        ],
       });
       yield* execute({
         operation,
@@ -781,71 +945,20 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         });
       }
 
+      // Do not let a missing snapshot reset a child repository to HEAD.
+      for (const { cwd } of yield* checkpointSubmodules(input.cwd)) {
+        yield* checkpoints
+          .restoreCheckpoint({ ...input, cwd, fallbackToHead: false })
+          .pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning("Submodule checkpoint restore failed", { cwd, cause }),
+            ),
+          );
+      }
       return true;
     }),
 
-    diffCheckpoints: Effect.fn("GitVcsDriver.checkpoints.diffCheckpoints")(function* (input) {
-      const operation = "GitVcsDriver.checkpoints.diffCheckpoints";
-      yield* Effect.annotateCurrentSpan({
-        "checkpoint.cwd": input.cwd,
-        "checkpoint.from_ref": input.fromCheckpointRef,
-        "checkpoint.to_ref": input.toCheckpointRef,
-        "checkpoint.ignore_whitespace": input.ignoreWhitespace,
-        "checkpoint.fallback_from_to_head": input.fallbackFromToHead,
-      });
-
-      let fromRevision: string = input.fromCheckpointRef;
-      if (input.fallbackFromToHead === true) {
-        const resolvedFromCommit = yield* resolveCheckpointCommit(
-          input.cwd,
-          input.fromCheckpointRef,
-        );
-        if (resolvedFromCommit) {
-          fromRevision = resolvedFromCommit;
-        } else {
-          const headCommit = yield* resolveHeadCommit(input.cwd);
-          if (!headCommit) {
-            return yield* new VcsProcessExitError({
-              operation,
-              command: "git diff",
-              cwd: input.cwd,
-              exitCode: 1,
-              detail: "Checkpoint ref is unavailable for diff operation.",
-            });
-          }
-          fromRevision = headCommit;
-        }
-      }
-
-      const result = yield* execute({
-        operation,
-        cwd: input.cwd,
-        args: [
-          "diff",
-          "--patch",
-          "--no-color",
-          "--no-ext-diff",
-          "--no-textconv",
-          ...(input.ignoreWhitespace ? ["--ignore-all-space"] : []),
-          `${fromRevision}^{commit}`,
-          `${input.toCheckpointRef}^{commit}`,
-        ],
-        allowNonZeroExit: true,
-        maxOutputBytes: CHECKPOINT_DIFF_MAX_OUTPUT_BYTES,
-      });
-
-      if (result.exitCode !== 0) {
-        return yield* new VcsProcessExitError({
-          operation,
-          command: "git diff",
-          cwd: input.cwd,
-          exitCode: result.exitCode,
-          detail: result.stderr.trim() || "Checkpoint ref is unavailable for diff operation.",
-        });
-      }
-
-      return result.stdout;
-    }),
+    diffCheckpoints: (input) => diffCheckpointTree(input, "", CHECKPOINT_DIFF_MAX_OUTPUT_BYTES),
 
     deleteCheckpointRefs: Effect.fn("GitVcsDriver.checkpoints.deleteCheckpointRefs")(
       function* (input) {
@@ -860,6 +973,15 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             }),
           { discard: true },
         );
+        for (const { cwd } of yield* checkpointSubmodules(input.cwd)) {
+          yield* checkpoints
+            .deleteCheckpointRefs({ ...input, cwd })
+            .pipe(
+              Effect.catch((cause) =>
+                Effect.logWarning("Submodule checkpoint cleanup failed", { cwd, cause }),
+              ),
+            );
+        }
       },
     ),
   };

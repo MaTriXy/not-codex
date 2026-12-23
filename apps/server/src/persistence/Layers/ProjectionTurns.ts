@@ -1,4 +1,4 @@
-import { OrchestrationCheckpointFile } from "@notcodex/contracts";
+import { OrchestrationCheckpointFile, OrchestrationCheckpointWorkspace } from "@notcodex/contracts";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 import * as SqlSchema from "effect/unstable/sql/SqlSchema";
 import * as Effect from "effect/Effect";
@@ -23,12 +23,18 @@ import {
 
 const ProjectionTurnDbRowSchema = ProjectionTurn.mapFields(
   Struct.assign({
+    checkpointWorkspace: Schema.optional(
+      Schema.NullOr(Schema.fromJsonString(OrchestrationCheckpointWorkspace)),
+    ),
     checkpointFiles: Schema.fromJsonString(Schema.Array(OrchestrationCheckpointFile)),
   }),
 );
 
 const ProjectionTurnByIdDbRowSchema = ProjectionTurnById.mapFields(
   Struct.assign({
+    checkpointWorkspace: Schema.optional(
+      Schema.NullOr(Schema.fromJsonString(OrchestrationCheckpointWorkspace)),
+    ),
     checkpointFiles: Schema.fromJsonString(Schema.Array(OrchestrationCheckpointFile)),
   }),
 );
@@ -61,6 +67,7 @@ const makeProjectionTurnRepository = Effect.gen(function* () {
           checkpoint_turn_count,
           checkpoint_ref,
           checkpoint_status,
+          checkpoint_workspace_json,
           checkpoint_files_json
         )
         VALUES (
@@ -77,6 +84,7 @@ const makeProjectionTurnRepository = Effect.gen(function* () {
           ${row.checkpointTurnCount},
           ${row.checkpointRef},
           ${row.checkpointStatus},
+          ${row.checkpointWorkspace ?? null},
           ${row.checkpointFiles}
         )
         ON CONFLICT (thread_id, turn_id)
@@ -92,6 +100,7 @@ const makeProjectionTurnRepository = Effect.gen(function* () {
           checkpoint_turn_count = excluded.checkpoint_turn_count,
           checkpoint_ref = excluded.checkpoint_ref,
           checkpoint_status = excluded.checkpoint_status,
+          checkpoint_workspace_json = excluded.checkpoint_workspace_json,
           checkpoint_files_json = excluded.checkpoint_files_json
       `,
   });
@@ -188,6 +197,7 @@ const makeProjectionTurnRepository = Effect.gen(function* () {
           checkpoint_turn_count AS "checkpointTurnCount",
           checkpoint_ref AS "checkpointRef",
           checkpoint_status AS "checkpointStatus",
+          checkpoint_workspace_json AS "checkpointWorkspace",
           checkpoint_files_json AS "checkpointFiles"
         FROM projection_turns
         WHERE thread_id = ${threadId}
@@ -221,6 +231,7 @@ const makeProjectionTurnRepository = Effect.gen(function* () {
           checkpoint_turn_count AS "checkpointTurnCount",
           checkpoint_ref AS "checkpointRef",
           checkpoint_status AS "checkpointStatus",
+          checkpoint_workspace_json AS "checkpointWorkspace",
           checkpoint_files_json AS "checkpointFiles"
         FROM projection_turns
         WHERE thread_id = ${threadId}
@@ -238,6 +249,7 @@ const makeProjectionTurnRepository = Effect.gen(function* () {
           checkpoint_turn_count = NULL,
           checkpoint_ref = NULL,
           checkpoint_status = NULL,
+          checkpoint_workspace_json = NULL,
           checkpoint_files_json = '[]'
         WHERE thread_id = ${threadId}
           AND checkpoint_turn_count = ${checkpointTurnCount}

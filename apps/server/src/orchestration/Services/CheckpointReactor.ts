@@ -6,6 +6,7 @@
  *
  * @module CheckpointReactor
  */
+import type { ThreadId } from "@notcodex/contracts";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
@@ -14,6 +15,9 @@ import type * as Scope from "effect/Scope";
  * CheckpointReactorShape - Service API for checkpoint reactor lifecycle.
  */
 export interface CheckpointReactorShape {
+  /** Await the pre-edit snapshot, including any child repositories, before the provider can edit. */
+  readonly prepareBaseline: (threadId: ThreadId, createdAt: string) => Effect.Effect<void>;
+
   /**
    * Start the checkpoint reactor.
    *

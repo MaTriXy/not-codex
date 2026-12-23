@@ -4882,7 +4882,7 @@
     {
       "sha": "de343914273eceb852a1d1d739cd1d38df7796ee",
       "disposition": "defer",
-      "notes": "Integrated the transactional event sink, typed receipts, per-thread provider execution, turn-start effect recovery and provider transition policy on the existing protocol. New turns also use run and attempt projections, paged history and runtime recovery. Web and mobile clients can negotiate immediate user message.dispatch with compatible servers. Mobile persists the selected command for offline retries. Run history resolves existing Git checkpoints by provider turn. Named run interruption verifies active attempts, routes legacy Stop and preserves background controls. Recovery matches the live instance, native conversation and turn to the attempt. Queued-run cancellation checks the pending send and restores the preceding pending turn during replay. Explicit queue_after_active sends wait for completion and release in order with the same run identity. Web and mobile can queue and cancel waiting messages. Mobile persists the requested delivery mode across retries. Thread snapshots and event replay preserve explicit queue order. Reordering swaps delivery positions while retaining run identities. Web and mobile can explicitly switch an idle thread to another provider. The next eligible run claims a bounded inline handoff with its send, and stale provider events cannot take ownership. Web and mobile persist model changes within a selected instance through thread.model-selection.set. Older metadata writes cannot retarget a pending handoff. Continue with native injection, incremental coverage, nested checkpoint scopes, additional V2 commands and client event streams."
+      "notes": "Integrated the transactional event sink, typed receipts, per-thread provider execution, turn-start effect recovery and provider transition policy on the existing protocol. New turns also use run and attempt projections, paged history and runtime recovery. Web and mobile clients can negotiate immediate user message.dispatch with compatible servers. Mobile persists the selected command for offline retries. Run history resolves existing Git checkpoints by provider turn. Named run interruption verifies active attempts, routes legacy Stop and preserves background controls. Recovery matches the live instance, native conversation and turn to the attempt. Queued-run cancellation checks the pending send and restores the preceding pending turn during replay. Explicit queue_after_active sends wait for completion and release in order with the same run identity. Web and mobile can queue and cancel waiting messages. Mobile persists the requested delivery mode across retries. Thread snapshots and event replay preserve explicit queue order. Reordering swaps delivery positions while retaining run identities. Web and mobile can explicitly switch an idle thread to another provider. The next eligible run claims a bounded inline handoff with its send, and stale provider events cannot take ownership. Web and mobile persist model changes within a selected instance through thread.model-selection.set. Older metadata writes cannot retarget a pending handoff. Provider sends await the Git baseline. Run history retains root and submodule checkpoint scopes. Continue with native injection, incremental coverage, independent project folders, additional V2 commands and client event streams."
     },
     {
       "sha": "fc480ea66a7c189bb83556c327eca0a161fca7b4",
@@ -5073,6 +5073,26 @@
       "sha": "a7224e44c5de650a7c6f718a8dc20bcbd67f62dd",
       "disposition": "defer",
       "notes": "Scope secret_request polling to one run with the upstream orchestrator MCP service. No such polling loop is active here."
+    },
+    {
+      "sha": "6e0cbb3ea9ffcc1c1c8480b32473934ba995d340",
+      "disposition": "port",
+      "notes": "Capture, diff, restore and delete scoped refs in populated Git submodules under the workspace. Preserve edits in children with no checkpoint. The separate storage cleanup service is absent here."
+    },
+    {
+      "sha": "70d55ba1504736e241ce17cad5a479fcb889da56",
+      "disposition": "port",
+      "notes": "Use indexed gitlinks for checkpoint cleanup even when .gitmodules is gone. Cover a populated nested repository with a missing manifest."
+    },
+    {
+      "sha": "a549e55a286c563c10a1d6da940b3a87ba74b07b",
+      "disposition": "port",
+      "notes": "Skip Git submodule traversal for a workspace with no gitlinks. On older Git versions or truncated mode listings, fall back to checking populated modules."
+    },
+    {
+      "sha": "60863edc4162fcabf46c48a5316dc3d17eb092db",
+      "disposition": "defer",
+      "notes": "V2 history now records root and repository scopes for populated submodules. Project folder selection, independent repositories, non-Git parents and coordinated recovery still need integration."
     }
   ]
 }

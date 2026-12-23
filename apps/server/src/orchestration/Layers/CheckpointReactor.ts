@@ -1,3 +1,4 @@
+import { makeThreadLock } from "../../orchestration-v2/ThreadCommandExecutor.ts";
 import { isRetiredProviderEvent } from "../../orchestration-v2/ProviderSessionTransitionPolicy.ts";
 import {
   CommandId,
@@ -22,6 +23,7 @@ import * as Stream from "effect/Stream";
 import { makeDrainableWorker } from "@notcodex/shared/DrainableWorker";
 import { isTemporaryWorktreeBranch } from "@notcodex/shared/git";
 
+import { checkpointWorkspace } from "../../orchestration-v2/CheckpointWorkspace.ts";
 import { parseTurnDiffFilesFromUnifiedDiff } from "../../checkpointing/Diffs.ts";
 import {
   checkpointRefForThreadTurn,
@@ -251,7 +253,7 @@ const make = Effect.gen(function* () {
       });
     }
 
-    yield* checkpointStore.captureCheckpoint({
+    const repositories = yield* checkpointStore.captureCheckpoint({
       cwd: input.cwd,
       checkpointRef: targetCheckpointRef,
     });
@@ -311,6 +313,7 @@ const make = Effect.gen(function* () {
       checkpointRef: targetCheckpointRef,
       status: input.status,
       files,
+      checkpointWorkspace: checkpointWorkspace(input.cwd, repositories, files),
       assistantMessageId,
       checkpointTurnCount: input.turnCount,
       createdAt: input.createdAt,
@@ -480,53 +483,51 @@ const make = Effect.gen(function* () {
     });
   });
 
-  const ensurePreTurnBaselineFromTurnStart = Effect.fn("ensurePreTurnBaselineFromTurnStart")(
-    function* (event: Extract<ProviderRuntimeEvent, { type: "turn.started" }>) {
-      const turnId = toTurnId(event.turnId);
-      if (!turnId) {
-        return;
-      }
-
-      const thread = yield* resolveThreadDetail(event.threadId);
-      if (!thread || isRetiredProviderEvent(thread.session, event)) {
-        return;
-      }
-
-      const projects = yield* resolveThreadProjects(thread.projectId);
-      const checkpointCwd = yield* resolveCheckpointCwd({
-        threadId: thread.id,
-        thread,
-        projects,
-        preferSessionRuntime: false,
-      });
-      if (!checkpointCwd) {
-        return;
-      }
-
-      const currentTurnCount = thread.checkpoints.reduce(
-        (maxTurnCount, checkpoint) => Math.max(maxTurnCount, checkpoint.checkpointTurnCount),
-        0,
-      );
-      const baselineCheckpointRef = checkpointRefForThreadTurn(thread.id, currentTurnCount);
-      const baselineExists = yield* checkpointStore.hasCheckpointRef({
-        cwd: checkpointCwd,
-        checkpointRef: baselineCheckpointRef,
-      });
-      if (baselineExists) {
-        return;
-      }
-
-      yield* checkpointStore.captureCheckpoint({
-        cwd: checkpointCwd,
-        checkpointRef: baselineCheckpointRef,
-      });
+  // A domain start can get here before provider setup. A recovered send
+  // might never see that event. Serialize both paths through the same lock
+  // until Git finishes publishing the root and all its child refs.
+  const withThread = makeThreadLock();
+  const ensureBaseline = Effect.fn("CheckpointReactor.ensureBaseline")(
+    function* (threadId: ThreadId, createdAt: string) {
+      const context = yield* projectionSnapshotQuery.getFullThreadDiffContext(threadId, 0);
+      if (Option.isNone(context)) return;
+      const { worktreePath, workspaceRoot, latestCheckpointTurnCount } = context.value;
+      const cwd = worktreePath ?? workspaceRoot;
+      if (!cwd || !isGitWorkspace(cwd)) return;
+      const checkpointRef = checkpointRefForThreadTurn(threadId, latestCheckpointTurnCount);
+      if (yield* checkpointStore.hasCheckpointRef({ cwd, checkpointRef })) return;
+      yield* checkpointStore.captureCheckpoint({ cwd, checkpointRef });
       yield* receiptBus.publish({
         type: "checkpoint.baseline.captured",
-        threadId: thread.id,
-        checkpointTurnCount: currentTurnCount,
-        checkpointRef: baselineCheckpointRef,
-        createdAt: event.createdAt,
+        threadId,
+        checkpointTurnCount: latestCheckpointTurnCount,
+        checkpointRef,
+        createdAt,
       });
+    },
+    (effect, threadId, createdAt) =>
+      effect.pipe(
+        Effect.catch((error) =>
+          appendCaptureFailureActivity({
+            threadId,
+            turnId: null,
+            createdAt,
+            detail: error.message,
+          }).pipe(
+            Effect.catch(() =>
+              Effect.logWarning("Checkpoint baseline unavailable", { threadId, error }),
+            ),
+          ),
+        ),
+      ),
+  );
+
+  const ensurePreTurnBaselineFromTurnStart = Effect.fn("ensurePreTurnBaselineFromTurnStart")(
+    function* (event: Extract<ProviderRuntimeEvent, { type: "turn.started" }>) {
+      if (!toTurnId(event.turnId)) return;
+      const thread = yield* resolveThreadDetail(event.threadId);
+      if (!thread || isRetiredProviderEvent(thread.session, event)) return;
+      yield* ensureBaseline(thread.id, event.createdAt);
     },
   );
 
@@ -637,47 +638,7 @@ const make = Effect.gen(function* () {
       }
     }
 
-    const threadId = event.payload.threadId;
-    const thread = yield* resolveThreadDetail(threadId);
-    if (!thread) {
-      return;
-    }
-
-    const projects = yield* resolveThreadProjects(thread.projectId);
-    const checkpointCwd = yield* resolveCheckpointCwd({
-      threadId,
-      thread,
-      projects,
-      preferSessionRuntime: false,
-    });
-    if (!checkpointCwd) {
-      return;
-    }
-
-    const currentTurnCount = thread.checkpoints.reduce(
-      (maxTurnCount, checkpoint) => Math.max(maxTurnCount, checkpoint.checkpointTurnCount),
-      0,
-    );
-    const baselineCheckpointRef = checkpointRefForThreadTurn(threadId, currentTurnCount);
-    const baselineExists = yield* checkpointStore.hasCheckpointRef({
-      cwd: checkpointCwd,
-      checkpointRef: baselineCheckpointRef,
-    });
-    if (baselineExists) {
-      return;
-    }
-
-    yield* checkpointStore.captureCheckpoint({
-      cwd: checkpointCwd,
-      checkpointRef: baselineCheckpointRef,
-    });
-    yield* receiptBus.publish({
-      type: "checkpoint.baseline.captured",
-      threadId,
-      checkpointTurnCount: currentTurnCount,
-      checkpointRef: baselineCheckpointRef,
-      createdAt: event.occurredAt,
-    });
+    yield* ensureBaseline(event.payload.threadId, event.occurredAt);
   });
 
   const handleRevertRequested = Effect.fn("handleRevertRequested")(function* (
@@ -903,7 +864,15 @@ const make = Effect.gen(function* () {
       }),
     );
 
-  const worker = yield* makeDrainableWorker(processInputSafely);
+  const worker = yield* makeDrainableWorker((input: ReactorInput) => {
+    const threadId =
+      input.source === "runtime"
+        ? input.event.threadId
+        : "threadId" in input.event.payload
+          ? input.event.payload.threadId
+          : undefined;
+    return threadId ? withThread(threadId, processInputSafely(input)) : processInputSafely(input);
+  });
 
   const start: CheckpointReactorShape["start"] = Effect.fn("start")(function* () {
     yield* forkParked(
@@ -932,6 +901,8 @@ const make = Effect.gen(function* () {
 
   return {
     start,
+    prepareBaseline: (threadId, createdAt) =>
+      withThread(threadId, ensureBaseline(threadId, createdAt)),
     drain: worker.drain,
   } satisfies CheckpointReactorShape;
 });
