@@ -6302,17 +6302,17 @@
     {
       "sha": "61de182e538a8c6d5cd965b208623a0d0321b7a1",
       "disposition": "port",
-      "notes": "Reuse stable fork, send and message IDs in this browser tab after a lost reply and reload. V2 command receipts prevent duplicate provider work."
+      "notes": "Persist the fork stage before creation and mark the first send before dispatch. Survive reloads without storing question text. Check the original run on retry."
     },
     {
       "sha": "4cd2f0fcee2dadb5b09a1aa4388a9525e2f01494",
       "disposition": "defer",
-      "notes": "Web retries reuse pending IDs after an unknown outcome. Mobile opens the child before composing and has no inline side chat command yet."
+      "notes": "Web and desktop check the original thread and message in V2 run history. An unconfirmed retry requires explicit dismissal before another send. Mobile has fork recovery but still lacks inline side chat commands."
     },
     {
       "sha": "31d0c2fb51335ffd52a1d36fb2c1c6f3e4d404ea",
-      "disposition": "defer",
-      "notes": "The same draft can reopen the accepted conversation on retry. Automatic confirmation from a reconnect snapshot is still open."
+      "disposition": "replaced",
+      "notes": "Confirm an accepted first question automatically from V2 run history after a connection loss. Follow 4cd2f0fcee and never resend the question to learn its outcome."
     },
     {
       "sha": "d23f479a87f15cab393d68532841bb891cc2f7d7",
@@ -6333,6 +6333,11 @@
       "sha": "b10cdded50851ead0be729a5cedfff125dde7ca8",
       "disposition": "port",
       "notes": "Wait for the child composer to become editable before focusing it. Keep the parent from taking focus when a side chat is active on reload."
+    },
+    {
+      "sha": "401585c314a0e9e42a8911268e66c68fb50ca43f",
+      "disposition": "port",
+      "notes": "Resend the original side chat creation command on up to two replacement connections. Preserve the command ID, thread ID and timestamp for the server receipt."
     }
   ]
 }

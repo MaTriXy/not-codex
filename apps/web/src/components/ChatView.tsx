@@ -1,4 +1,5 @@
-import { parseSideChatCommand, quoteSideChatReply, sideChatAttempt } from "../lib/sideChat";
+import { useStartSideChat } from "../hooks/useStartSideChat";
+import { parseSideChatCommand, quoteSideChatReply } from "../lib/sideChat";
 import { useForkThread } from "../hooks/useForkThread";
 import { isScratchProjectId } from "@notcodex/shared/path";
 import {
@@ -1261,7 +1262,7 @@ function ChatViewContent(props: ChatViewProps) {
   const openTerminal = useAtomCommand(terminalEnvironment.open, "terminal open");
   const writeTerminal = useAtomCommand(terminalEnvironment.write, "terminal write");
   const closeTerminalMutation = useAtomCommand(terminalEnvironment.close, "terminal close");
-  const createSideChat = useAtomCommand(threadEnvironment.createSideChat, { reportFailure: false });
+  const startSideChat = useStartSideChat();
   const createThread = useAtomCommand(threadEnvironment.create, { reportFailure: false });
   const deleteThread = useAtomCommand(threadEnvironment.delete, { reportFailure: false });
   const updateThreadMetadata = useAtomCommand(threadEnvironment.updateMetadata, {
@@ -5344,45 +5345,22 @@ function ChatViewContent(props: ChatViewProps) {
     if (sideQuestion !== null) {
       try {
         const attachments = await turnAttachmentsPromise;
-        const request = {
-          text: outgoingMessageText,
-          attachments,
-          modelSelection: ctxSelectedModelSelection,
-          runtimeMode,
-          interactionMode,
-        };
-        const attempt = sideChatAttempt(routeThreadKey, hasSendableContent ? request : null);
-        const created = await createSideChat({
-          environmentId,
-          input: {
-            sourceThreadId: threadIdForSend,
-            threadId: attempt.threadId,
-            commandId: attempt.forkId,
-          },
-        });
-        if (created._tag === "Failure") throw squashAtomCommandFailure(created);
-        if (hasSendableContent) {
-          const sent = await startThreadTurn({
-            environmentId,
-            input: {
-              commandId: attempt.sendId,
-              threadId: attempt.threadId,
-              messageDispatchSource,
-              message: {
-                messageId: attempt.messageId,
-                role: "user",
+        const childId = await startSideChat(
+          routeThreadRef,
+          hasSendableContent
+            ? {
                 text: outgoingMessageText,
+                originalText: messageTextForSend,
                 attachments,
-              },
-              titleSeed: truncate(trimmed || composerAttachmentsSnapshot[0]?.name || "Side chat"),
-              modelSelection: ctxSelectedModelSelection,
-              runtimeMode,
-              interactionMode,
-            },
-          });
-          if (sent._tag === "Failure") throw squashAtomCommandFailure(sent);
-        }
-        attempt.confirm();
+                draftAttachmentIds: composerAttachmentsSnapshot.map((attachment) => attachment.id),
+                messageDispatchSource,
+                titleSeed: truncate(trimmed || composerAttachmentsSnapshot[0]?.name || "Side chat"),
+                modelSelection: ctxSelectedModelSelection,
+                runtimeMode,
+                interactionMode,
+              }
+            : null,
+        );
         setThreadError(threadIdForSend, null);
         const drafts = useComposerDraftStore.getState();
         if (drafts.getComposerDraft(composerDraftTarget) === originalDraft) {
@@ -5391,7 +5369,7 @@ function ChatViewContent(props: ChatViewProps) {
           composerRef.current?.resetCursorState();
           if (turnUsesAttachmentUploads) releaseDraftAttachments(composerAttachmentsSnapshot);
         }
-        useRightPanelStore.getState().openSideChat(routeThreadRef, attempt.threadId);
+        useRightPanelStore.getState().openSideChat(routeThreadRef, childId);
       } catch (error) {
         setThreadError(
           threadIdForSend,

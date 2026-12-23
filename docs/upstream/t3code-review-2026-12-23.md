@@ -1713,7 +1713,16 @@ Restore follows the archive timestamp. A fork of a side chat is independent.
 The web and desktop clients open a side chat in a right panel tab.
 The parent keeps its own composer and workspace shortcuts.
 `/side` and `/btw` send the question in the child.
-A retry in the same browser tab reuses pending command IDs for the same request.
+The shared client can retry side chat creation on two replacement connections.
+It preserves the IDs and timestamp so the server can return the original receipt.
+
+The web client marks the first send before dispatch. A connection loss can
+interrupt an RPC or produce a socket error. Both paths wait for a new connection
+and read the first page of V2 runs. A matching thread and user message confirm
+the original question. A retry after a reload uses the same read-only check.
+The client never resends a question to test acceptance. Another client may
+have changed the permission mode. A missing match leaves the draft intact.
+The user can discard the pending record before making a new send.
 **Ask in side chat** and **Add to chat** insert quotes without sending them.
 
 Mobile still uses the full thread view. Side chats remain in the thread list

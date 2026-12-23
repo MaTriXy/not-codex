@@ -5,17 +5,25 @@ import {
   type ClientOrchestrationCommand,
   type ChatAttachment,
   type TurnId,
+  type MessageId,
+  type ThreadId,
   type ProviderInstanceId,
 } from "@notcodex/contracts";
 import * as Crypto from "effect/Crypto";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 
-import type { EnvironmentSupervisor } from "../connection/supervisor.ts";
+import type { RpcSession } from "../rpc/session.ts";
+import { EnvironmentSupervisor } from "../connection/supervisor.ts";
 import {
   type EnvironmentRpcFailure,
   type EnvironmentRpcSuccess,
   type EnvironmentRpcUnavailableError,
+  isLostTransportCause,
   request,
 } from "../rpc/client.ts";
 
@@ -194,14 +202,48 @@ export const forkThread: (input: ForkThreadInput) => CommandEffect = Effect.fn(
   });
 });
 
+// Observe the current session as well as future changes. Reconnection can
+// finish before the failure reaches the original caller.
+const waitForReplacement = Effect.fn("EnvironmentCommands.waitForReplacement")(function* (
+  original: RpcSession,
+) {
+  const supervisor = yield* EnvironmentSupervisor;
+  return yield* Effect.raceFirst(
+    SubscriptionRef.changes(supervisor.session).pipe(
+      Stream.filter((next) => Option.isSome(next) && next.value !== original),
+      Stream.runHead,
+      Effect.map(Option.isSome),
+    ),
+    SubscriptionRef.changes(supervisor.state).pipe(
+      Stream.filter((state) => !state.desired || state.phase === "blocked"),
+      Stream.runHead,
+      Effect.as(false),
+    ),
+  ).pipe(Effect.timeoutOption(10_000), Effect.map(Option.getOrElse(() => false)));
+});
+
 export const createSideChat: (input: CreateSideChatInput) => CommandEffect = Effect.fn(
   "EnvironmentCommands.createSideChat",
 )(function* (input) {
-  return yield* dispatch({
+  // Fork creation is receipt-backed. Keep every field stable across sockets.
+  const fork = dispatch({
     ...input,
     type: "thread.side-chat.create",
     ...(yield* timestampedCommandMetadata(input)),
   });
+  const supervisor = yield* EnvironmentSupervisor;
+  for (let retry = 0; ; retry++) {
+    const session = yield* SubscriptionRef.get(supervisor.session);
+    const result = yield* Effect.exit(fork);
+    if (Exit.isSuccess(result)) return result.value;
+    if (
+      retry >= 2 ||
+      Option.isNone(session) ||
+      !isLostTransportCause(result.cause) ||
+      !(yield* waitForReplacement(session.value))
+    )
+      return yield* result;
+  }
 });
 
 export const deleteThread: (input: DeleteThreadInput) => CommandEffect = Effect.fn(
@@ -422,6 +464,53 @@ export const startThreadTurn: (input: StartThreadTurnInput) => CommandEffect = E
     commandId: metadata.commandId,
     createdAt: metadata.createdAt,
   });
+});
+
+export type SideChatTurnInput =
+  | { readonly type: "confirm"; readonly threadId: ThreadId; readonly messageId: MessageId }
+  | {
+      readonly type: "send";
+      readonly threadId: ThreadId;
+      readonly turn: Omit<StartThreadTurnInput, "threadId">;
+    };
+
+// A reconnect can change the effective permission mode. Never dispatch again
+// to find out whether the server started the original side chat.
+const confirmSideChatTurn = Effect.fn("EnvironmentCommands.confirmSideChatTurn")(function* (
+  threadId: ThreadId,
+  messageId: MessageId,
+) {
+  // The first question is in the first page, even after later follow-ups.
+  const history = yield* request(ORCHESTRATION_WS_METHODS.getRunHistory, { threadId }).pipe(
+    Effect.timeoutOption(2_000),
+    Effect.orElseSucceed(() => Option.none()),
+  );
+  return (
+    Option.isSome(history) &&
+    history.value.runs.some((run) => run.threadId === threadId && run.userMessageId === messageId)
+  );
+});
+
+export const deliverSideChatTurn = Effect.fn("EnvironmentCommands.deliverSideChatTurn")(function* (
+  input: SideChatTurnInput,
+) {
+  const { threadId } = input;
+  if (input.type === "confirm") return yield* confirmSideChatTurn(threadId, input.messageId);
+
+  const supervisor = yield* EnvironmentSupervisor;
+  const original = yield* SubscriptionRef.get(supervisor.session);
+  if (Option.isNone(original)) return false;
+  const result = yield* startThreadTurn({ ...input.turn, threadId }).pipe(
+    Effect.timeoutOption(60_000),
+    Effect.exit,
+  );
+  if (Exit.isSuccess(result)) {
+    if (Option.isSome(result.value)) return true;
+    return yield* confirmSideChatTurn(threadId, input.turn.message.messageId);
+  }
+  if (!isLostTransportCause(result.cause)) return yield* result;
+  if (!(yield* waitForReplacement(original.value))) return false;
+  return yield* confirmSideChatTurn(threadId, input.turn.message.messageId);
 });
 
 // Explicit queueing requires the server capability. Never fall back to an
