@@ -284,7 +284,53 @@ function rememberPendingTaskModel(
   }
 }
 
+const missingConversationMessage =
+  "Claude could not find this conversation. Send the message again to continue in a new session with the saved thread history.";
+
+// Only the opening handshake can prove that the requested native session
+// is gone. Never interpret tool output or an error after a reply as proof.
+function watchClaudeResume(sessionId: string) {
+  const expected = "No conversation found with session ID: " + sessionId;
+  const matches = (line: string) => line.trim() === expected || line.trim() === expected + ".";
+  let checking = true;
+  let missing = false;
+  let stderrMatch = false;
+  let partial = "";
+  return {
+    sessionId,
+    stderr(chunk: string) {
+      if (!checking || stderrMatch) return;
+      // The SDK may split a diagnostic anywhere. Keep only a bounded suffix.
+      const lines = (partial + chunk).split(/\r?\n/);
+      partial = (lines.pop() ?? "").slice(-512);
+      stderrMatch = lines.some(matches);
+    },
+    reject(message: SDKMessage) {
+      if (!checking || Reflect.get(message, "parent_tool_use_id")) return false;
+      if (message.type === "result") {
+        missing = message.subtype !== "success" && message.errors?.some(matches) === true;
+        checking = false;
+        return missing;
+      }
+      if (
+        message.type === "assistant" ||
+        message.type === "stream_event" ||
+        (message.type === "system" &&
+          message.subtype === "init" &&
+          message.session_id !== sessionId)
+      ) {
+        checking = false;
+      }
+      return false;
+    },
+    rejectedOnExit(failed: boolean) {
+      return missing || (checking && failed && (stderrMatch || matches(partial)));
+    },
+  };
+}
+
 interface ClaudeSessionContext {
+  readonly resumeCheck: ReturnType<typeof watchClaudeResume> | undefined;
   session: ProviderSession;
   readonly promptQueue: Queue.Queue<PromptQueueItem>;
   readonly query: ClaudeQueryRuntime;
@@ -1994,10 +2040,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     context: ClaudeSessionContext,
     message: string,
     cause?: unknown,
+    missingClaudeSessionId?: string,
   ) {
-    if (cause !== undefined) {
-      void cause;
-    }
     const turnState = context.turnState;
     const stamp = yield* makeEventStamp();
     yield* offerRuntimeEvent({
@@ -2010,6 +2054,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       payload: {
         message,
         class: "provider_error",
+        ...(missingClaudeSessionId ? { missingClaudeSessionId } : {}),
         ...(cause !== undefined ? { detail: cause } : {}),
       },
       providerRefs: nativeProviderRefs(context),
@@ -3889,7 +3934,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           cause,
         }),
     ).pipe(
-      Stream.takeWhile(() => !context.stopped),
+      Stream.takeWhile((message) => !context.stopped && !context.resumeCheck?.reject(message)),
       Stream.runForEach((message) =>
         handleSdkMessage(context, message).pipe(
           Effect.mapError(
@@ -3913,7 +3958,18 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       return;
     }
 
-    if (Exit.isFailure(exit)) {
+    if (
+      context.resumeCheck?.rejectedOnExit(Exit.isFailure(exit)) &&
+      context.resumeSessionId === context.resumeCheck.sessionId
+    ) {
+      yield* emitRuntimeError(
+        context,
+        missingConversationMessage,
+        undefined,
+        context.resumeCheck.sessionId,
+      );
+      yield* completeTurn(context, "failed", missingConversationMessage);
+    } else if (Exit.isFailure(exit)) {
       if (isClaudeInterruptedCause(exit.cause)) {
         if (context.turnState) {
           yield* completeTurn(context, "interrupted", "Claude runtime interrupted.");
@@ -4559,6 +4615,17 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           : {}),
       };
       const mcpSession = McpProviderSession.readMcpProviderSession(input.threadId);
+      const resumeCheck = existingResumeSessionId
+        ? watchClaudeResume(existingResumeSessionId)
+        : undefined;
+      // A parent CLI's resume instruction could run the failed prompt again
+      // before our first user message. Never mutate the inherited environment.
+      const queryEnvironment: NodeJS.ProcessEnv = {
+        ...claudeEnvironment,
+        CLAUDE_CODE_TASK_LIST_ID: claudeTasks.listId,
+      };
+      delete queryEnvironment.CLAUDE_CODE_RESUME_INTERRUPTED_TURN;
+      delete queryEnvironment.CLAUDE_CODE_RESUME_REASON;
       const queryOptions: ClaudeQueryOptions = {
         ...(input.cwd ? { cwd: input.cwd } : {}),
         ...(apiModelId ? { model: apiModelId } : {}),
@@ -4591,7 +4658,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         canUseTool,
         onUserDialog,
         supportedDialogKinds: ["resume_return"],
-        env: { ...claudeEnvironment, CLAUDE_CODE_TASK_LIST_ID: claudeTasks.listId },
+        env: queryEnvironment,
+        ...(resumeCheck ? { stderr: resumeCheck.stderr } : {}),
         ...(input.cwd ? { additionalDirectories: [input.cwd] } : {}),
         ...(Object.keys(extraArgs).length > 0 ? { extraArgs } : {}),
         ...(mcpSession
@@ -4672,6 +4740,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       };
 
       const context: ClaudeSessionContext = {
+        resumeCheck,
         session,
         promptQueue,
         query: queryRuntime,

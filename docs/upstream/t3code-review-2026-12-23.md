@@ -1886,6 +1886,23 @@ produced three replies. The first used Sonnet, the next used Opus and
 the last used Sonnet. Each change reached the process once. Reloading
 showed each reply once.
 
+## Missing Claude conversations
+
+Port `629d5083b7` to the Not Codex adapter and V2 session events.
+Check the exact session ID before Claude replies. Accept a matching
+result error or a matching diagnostic when the stream fails.
+Retire the saved session only if the same provider instance still owns it.
+Use the existing history transfer on the next user message.
+
+An isolated Chromium test used a simulated Claude process. The first
+restart triggered a missing conversation error. The second restart kept
+the pending history transfer. The next prompt included the completed
+exchange once and excluded the failed request. All messages stayed visible.
+
+Ordinary launches ignore inherited instructions to resume an interrupted
+turn. Review `7b47a2173d` with manual continuation. Test `ddc4f57602`
+when a provider change fails before Claude receives a prompt.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `c50b0b4ef8`. The

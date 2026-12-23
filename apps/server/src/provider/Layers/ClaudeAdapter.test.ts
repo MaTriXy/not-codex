@@ -5236,6 +5236,86 @@ describe("ClaudeAdapterLive", () => {
     );
   });
 
+  for (const failure of [
+    "result",
+    "stderr",
+    "foreign",
+    "generic",
+    "fresh",
+    "answered",
+    "adopted",
+  ] as const) {
+    it.effect("identifies only a missing Claude resume before output - " + failure, () => {
+      const harness = makeHarness({
+        environment: {
+          CLAUDE_CODE_RESUME_INTERRUPTED_TURN: "1",
+          CLAUDE_CODE_RESUME_REASON: "user_resume",
+          KEEP: "yes",
+        },
+      });
+      return Effect.gen(function* () {
+        const adapter = yield* ClaudeAdapter;
+        const all = yield* adapter.streamEvents.pipe(
+          Stream.takeUntil((e) => e.type === "session.exited"),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        const resume = "550e8400-e29b-41d4-a716-446655440000";
+        const other = "550e8400-e29b-41d4-a716-446655440001";
+        const threadId = THREAD_ID;
+        yield* adapter.startSession({
+          threadId,
+          provider: ProviderDriverKind.make("claudeAgent"),
+          runtimeMode: "full-access",
+          ...(failure === "fresh" ? {} : { resumeCursor: { resume } }),
+        });
+        const options = harness.getLastCreateQueryInput()?.options;
+        yield* adapter.sendTurn({ threadId, input: "Continue", attachments: [] });
+        const missing =
+          "No conversation found with session ID: " + (failure === "foreign" ? other : resume);
+        const emit = (extra: Record<string, unknown>) =>
+          harness.query.emit({
+            session_id: resume,
+            uuid: "test",
+            ...extra,
+          } as unknown as SDKMessage);
+        if (failure === "answered")
+          emit({
+            type: "assistant",
+            message: { role: "assistant", content: [{ type: "text", text: "Kept" }] },
+          });
+        if (failure === "adopted") emit({ type: "system", subtype: "init", session_id: other });
+        if (failure === "stderr") {
+          options?.stderr?.("private unrelated error\n" + missing.slice(0, 25));
+          options?.stderr?.(missing.slice(25) + ".\n");
+          harness.query.fail(new Error("Claude exited with code 1"));
+        } else {
+          emit({
+            type: "result",
+            subtype: "error_during_execution",
+            is_error: true,
+            errors: [failure === "generic" ? "Authentication failed" : missing],
+          });
+          harness.query.finish();
+        }
+        const events = Array.from(yield* Fiber.join(all));
+        const error = events.find((e) => e.type === "runtime.error");
+        assert.equal(
+          error?.payload.missingClaudeSessionId,
+          failure === "result" || failure === "stderr" ? resume : undefined,
+        );
+        if (failure === "result" || failure === "stderr") {
+          assert.include(error?.payload.message ?? "", "Send the message again");
+          assert.notInclude(error?.payload.message ?? "", resume);
+          assert.notInclude(error?.payload.message ?? "", "private");
+        }
+        assert.equal(options?.env?.KEEP, "yes");
+        assert.isUndefined(options?.env?.CLAUDE_CODE_RESUME_INTERRUPTED_TURN);
+        assert.isUndefined(options?.env?.CLAUDE_CODE_RESUME_REASON);
+      }).pipe(Effect.provide(harness.layer));
+    });
+  }
+
   it.effect("passes Claude resume ids without pinning a stale assistant checkpoint", () => {
     const harness = makeHarness();
     return Effect.gen(function* () {

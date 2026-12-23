@@ -315,6 +315,27 @@ export const makeEventSink = Effect.gen(function* () {
             const base = eventBases.find((e) => e.type === "thread.session-set");
             if (thread && base) {
               const activeTurnId = command.session.activeTurnId;
+              if (command.missingClaudeSessionId) {
+                const instanceId = command.session.providerInstanceId;
+                if (
+                  command.session.status !== "error" ||
+                  command.session.providerName !== "claudeAgent" ||
+                  !instanceId ||
+                  instanceId !==
+                    (thread.session?.providerInstanceId ?? thread.modelSelection.instanceId) ||
+                  (thread.session?.activeTurnId && thread.session.activeTurnId !== activeTurnId) ||
+                  !(yield* outbox.handoffs.retireMissingClaudeSession(
+                    thread.id,
+                    base.eventId,
+                    instanceId,
+                    command.missingClaudeSessionId,
+                  ))
+                )
+                  return yield* new OrchestrationCommandInvariantError({
+                    commandType: command.type,
+                    detail: "This Claude resume no longer owns the saved session.",
+                  });
+              }
               if (command.backgroundWake) {
                 const owner =
                   thread.session?.providerInstanceId ?? thread.modelSelection.instanceId;

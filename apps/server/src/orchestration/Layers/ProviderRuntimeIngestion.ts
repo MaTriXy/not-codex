@@ -1959,6 +1959,9 @@ const make = Effect.gen(function* () {
           yield* orchestrationEngine.dispatch({
             type: "thread.session.set",
             commandId: yield* providerCommandId(event, "runtime-error-session-set"),
+            ...(event.provider === "claudeAgent" && event.payload.missingClaudeSessionId
+              ? { missingClaudeSessionId: event.payload.missingClaudeSessionId }
+              : {}),
             threadId: thread.id,
             session: {
               threadId: thread.id,

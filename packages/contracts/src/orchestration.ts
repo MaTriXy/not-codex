@@ -1443,6 +1443,7 @@ const ReleaseQueuedTurnCommand = Schema.Struct({
 });
 
 const ThreadSessionSetCommand = Schema.Struct({
+  missingClaudeSessionId: Schema.optionalKey(TrimmedNonEmptyString),
   backgroundWake: Schema.optionalKey(ProviderBackgroundWake),
   nativeForkPoint: Schema.optionalKey(NativeForkPoint),
   completedTurnId: Schema.optionalKey(TurnId),
