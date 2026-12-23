@@ -1,5 +1,6 @@
 import {
   isNoContentRuntimeWarning,
+  workLogActivity,
   workLogTurnId,
 } from "@notcodex/client-runtime/state/thread-activity";
 import * as Option from "effect/Option";
@@ -869,8 +870,9 @@ export function deriveWorkLogEntries(
 ): WorkLogEntry[] {
   const ordered = [...activities].toSorted(compareActivitiesByOrder);
   const entries: DerivedWorkLogEntry[] = [];
-  for (const activity of ordered) {
-    if (activity.kind === "tool.started") continue;
+  for (const rawActivity of ordered) {
+    const activity = workLogActivity(rawActivity);
+    if (!activity) continue;
     // Agent task.started rows are CTA seeds: they carry the true spawn turn,
     // which is the batch key (completions of background subagents arrive
     // under later synthetic turns and must not start new batches). They

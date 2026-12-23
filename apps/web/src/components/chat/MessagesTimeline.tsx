@@ -2140,6 +2140,7 @@ function liveWorkEntryLabel(
   workEntry: TimelineWorkEntry,
   workspaceRoot: string | undefined,
 ): string {
+  if (workEntry.itemType === "mcp_tool_call") return toolWorkEntryHeading(workEntry);
   const command = workEntry.command?.trim();
   if (command) {
     // This row describes the active parent turn, not the command lifecycle.

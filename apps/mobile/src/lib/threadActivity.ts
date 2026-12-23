@@ -1,6 +1,7 @@
 import { isBackgroundTaskActivity } from "@notcodex/client-runtime/state/subagentRuntime";
 import {
   isNoContentRuntimeWarning,
+  workLogActivity,
   workLogTurnId,
 } from "@notcodex/client-runtime/state/thread-activity";
 import { ApprovalRequestId, isToolLifecycleItemType } from "@notcodex/contracts";
@@ -57,6 +58,9 @@ export interface ThreadFeedActivity {
     | "wrench"
     | "zap";
   readonly toolLike: boolean;
+  readonly lifecycleStatus?: WorkLogToolLifecycleStatus;
+  readonly live?: boolean;
+  readonly itemType?: ToolLifecycleItemType;
   readonly status: "success" | "failure" | "neutral" | null;
 }
 
@@ -84,6 +88,7 @@ interface WorkLogEntry {
 interface DerivedWorkLogEntry extends WorkLogEntry {
   activityKind: OrchestrationThreadActivity["kind"];
   collapseKey?: string;
+  toolCallId?: string;
   /** Grouping key for subagent lifecycle rows (one row per agent). */
   taskId?: string;
 }
@@ -317,8 +322,9 @@ function deriveWorkLogEntries(
 ): DerivedWorkLogEntry[] {
   const ordered = Arr.sort(activities, activityOrder);
   const entries: DerivedWorkLogEntry[] = [];
-  for (const activity of ordered) {
-    if (activity.kind === "tool.started") continue;
+  for (const rawActivity of ordered) {
+    const activity = workLogActivity(rawActivity);
+    if (!activity) continue;
     if (activity.kind === "task.started") continue;
     // Terminal bypassed updates pass: Codex children's only terminal signal.
     if (activity.kind === "task.updated" && !isTerminalBypassUpdate(activity)) continue;
@@ -434,6 +440,10 @@ function toDerivedWorkLogEntry(activity: OrchestrationThreadActivity): DerivedWo
   if (toolLifecycleStatus) {
     entry.toolLifecycleStatus = toolLifecycleStatus;
   }
+  const toolCallId =
+    asTrimmedString(payload?.toolCallId) ?? asTrimmedString(asRecord(payload?.data)?.toolCallId);
+  if (toolCallId && (activity.kind === "tool.updated" || activity.kind === "tool.completed"))
+    entry.toolCallId = toolCallId;
   const collapseKey = deriveToolLifecycleCollapseKey(entry);
   if (collapseKey) {
     entry.collapseKey = collapseKey;
@@ -448,6 +458,7 @@ function collapseDerivedWorkLogEntries(
   // Subagent rows collapse by identity, not adjacency (quiet-timeline
   // guarantee; mirrors web's session-logic).
   const taskRowIndex = new Map<string, number>();
+  const toolRowIndex = new Map<string, number>();
   for (const entry of entries) {
     const isTaskRow =
       entry.taskId !== undefined &&
@@ -464,8 +475,19 @@ function collapseDerivedWorkLogEntries(
       collapsed.push(entry);
       continue;
     }
+    if (entry.toolCallId) {
+      const key = JSON.stringify([entry.turnId, entry.toolCallId]);
+      const index = toolRowIndex.get(key);
+      if (index !== undefined) {
+        collapsed[index] = mergeDerivedWorkLogEntries(collapsed[index]!, entry);
+        continue;
+      }
+      toolRowIndex.set(key, collapsed.length);
+      collapsed.push(entry);
+      continue;
+    }
     const previous = collapsed.at(-1);
-    if (previous && shouldCollapseToolLifecycleEntries(previous, entry)) {
+    if (previous && !previous.toolCallId && shouldCollapseToolLifecycleEntries(previous, entry)) {
       collapsed[collapsed.length - 1] = mergeDerivedWorkLogEntries(previous, entry);
       continue;
     }
@@ -1224,10 +1246,15 @@ export function deriveThreadFeedPresentation(
   latestTurn: ThreadFeedLatestTurn | null,
   expandedTurnIds: ReadonlySet<TurnId>,
   expandedWorkGroupIds: ReadonlySet<string> = new Set(),
+  activeWorkStartedAt: string | null = null,
 ): ThreadFeedEntry[] {
   const sourceFeed = feed.filter(
     (entry) => entry.type !== "turn-fold" && entry.type !== "work-toggle",
   );
+  const liveTurnId =
+    activeWorkStartedAt && latestTurn?.state === "running" && latestTurn.completedAt === null
+      ? latestTurn.turnId
+      : null;
   const foldsByAnchorId = deriveThreadFeedTurnFolds(sourceFeed, latestTurn);
   const collapsedEntryIds = new Set<string>();
   for (const fold of foldsByAnchorId.values()) {
@@ -1252,7 +1279,13 @@ export function deriveThreadFeedPresentation(
       });
     }
     if (!collapsedEntryIds.has(entry.id)) {
-      appendPresentedFeedEntry(result, entry, expandedWorkGroupIds);
+      appendPresentedFeedEntry(
+        result,
+        entry,
+        expandedWorkGroupIds,
+        liveTurnId,
+        entry === sourceFeed.at(-1),
+      );
     }
   }
   return result;
@@ -1262,15 +1295,36 @@ function appendPresentedFeedEntry(
   result: ThreadFeedEntry[],
   entry: Exclude<ThreadFeedEntry, { readonly type: "turn-fold" | "work-toggle" }>,
   expandedWorkGroupIds: ReadonlySet<string>,
+  liveTurnId: TurnId | null,
+  tail: boolean,
 ): void {
   if (entry.type !== "activity-group") {
     result.push(entry);
     return;
   }
 
-  const activities = entry.activities.filter(
-    (activity) => !(activity.toolLike && activity.status === "neutral"),
-  );
+  // A continuous run of tools stays active between adjacent calls, even
+  // when the last result arrived before the next call started.
+  const current = liveTurnId !== null && entry.turnId === liveTurnId;
+  const last = entry.activities.at(-1);
+  const live = current
+    ? (entry.activities.findLast(
+        (a) => a.lifecycleStatus === "inProgress" && a.status === "neutral",
+      ) ??
+      (tail && last?.lifecycleStatus === "completed" && last.status === "success"
+        ? last
+        : undefined))
+    : undefined;
+  const activities: ThreadFeedActivity[] = [];
+  for (const activity of entry.activities) {
+    if (activity === live) activities.push({ ...activity, live: true });
+    else if (
+      !activity.toolLike ||
+      activity.status !== "neutral" ||
+      (current && activity.lifecycleStatus === "inProgress")
+    )
+      activities.push(activity);
+  }
   if (activities.length === 0) {
     return;
   }
@@ -1285,16 +1339,19 @@ function appendPresentedFeedEntry(
   const groupId = entry.id;
   const expanded = expandedWorkGroupIds.has(groupId);
   const hiddenCount = activities.length - MAX_VISIBLE_WORK_LOG_ENTRIES;
-  const visibleActivities = expanded ? activities : activities.slice(-MAX_VISIBLE_WORK_LOG_ENTRIES);
+  const collapsed = live
+    ? activities.filter((activity) => activity.live)
+    : activities.slice(-MAX_VISIBLE_WORK_LOG_ENTRIES);
+  const visibleActivities = expanded ? activities : collapsed;
 
-  for (const [index, activity] of visibleActivities.entries()) {
+  for (const activity of visibleActivities) {
     result.push({
       type: "activity-group",
       id: activity.id,
       createdAt: activity.createdAt,
       turnId: activity.turnId,
       activities: [activity],
-      revealedByExpansion: expanded && index < hiddenCount,
+      revealedByExpansion: expanded && !collapsed.includes(activity),
     });
   }
   result.push({
@@ -1525,6 +1582,8 @@ export function buildThreadFeed(
                 })
                 .join("\n"),
               toolLike: workLogEntryIsToolLike(entry),
+              ...(entry.itemType === "mcp_tool_call" ? { itemType: entry.itemType } : {}),
+              ...(entry.toolLifecycleStatus ? { lifecycleStatus: entry.toolLifecycleStatus } : {}),
               status: workEntryStatus(entry),
             },
           };

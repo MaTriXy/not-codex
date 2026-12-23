@@ -1412,6 +1412,95 @@ describe("ClaudeAdapterLive", () => {
     );
   });
 
+  it.effect(
+    "identifies Claude MCP calls before the display name arrives and keeps it through completion",
+    () => {
+      const harness = makeHarness();
+      return Effect.gen(function* () {
+        const adapter = yield* ClaudeAdapter;
+        const events = yield* Stream.takeUntil(
+          adapter.streamEvents,
+          (event) => event.type === "turn.completed",
+        ).pipe(Stream.runCollect, Effect.forkChild);
+        const session = yield* adapter.startSession({
+          threadId: THREAD_ID,
+          provider: ProviderDriverKind.make("claudeAgent"),
+          runtimeMode: "full-access",
+        });
+        yield* adapter.sendTurn({
+          threadId: session.threadId,
+          input: "Check weather",
+          attachments: [],
+        });
+        let serial = 0;
+        const emit = (message: Record<string, unknown>) =>
+          harness.query.emit({
+            session_id: "sdk-mcp",
+            parent_tool_use_id: null,
+            uuid: `mcp-${++serial}`,
+            ...message,
+          } as unknown as SDKMessage);
+        for (const [index, name] of [
+          "mcp__claude_ai_weather__get_weather",
+          "mcp__linear__create_issue",
+          "mcp__agents__shell-command",
+        ].entries()) {
+          const id = "tool-" + index;
+          const block = { type: "tool_use", id, name, input: {} };
+          emit({
+            type: "stream_event",
+            event: { type: "content_block_start", index, content_block: block },
+          });
+          emit({
+            type: "assistant",
+            message: { id: "msg-" + index, content: [block] },
+            tool_use_meta: [
+              { id, display_name: index === 0 ? "Check   weather" : "x".repeat(161) },
+            ],
+          });
+          emit({
+            type: "user",
+            message: {
+              role: "user",
+              content: [{ type: "tool_result", tool_use_id: id, content: "OK" }],
+            },
+          });
+        }
+        emit({ type: "result", subtype: "success", is_error: false, errors: [] });
+        const collected = Array.from(yield* Fiber.join(events));
+        const items = collected.filter(
+          (e) =>
+            e.type === "item.started" || e.type === "item.updated" || e.type === "item.completed",
+        );
+        assert.deepEqual(
+          items
+            .filter((e) => e.type === "item.started")
+            .map((e) => [e.payload.itemType, e.payload.title]),
+          [
+            ["mcp_tool_call", "get weather"],
+            ["mcp_tool_call", "create issue"],
+            ["mcp_tool_call", "shell command"],
+          ],
+        );
+        assert.deepEqual(
+          items.filter((e) => e.type === "item.completed").map((e) => e.payload.title),
+          ["Check weather", "create issue", "shell command"],
+        );
+        assert.isTrue(
+          items.some(
+            (e) =>
+              e.type === "item.updated" &&
+              e.payload.title === "Check weather" &&
+              e.raw?.method === "claude/assistant",
+          ),
+        );
+      }).pipe(
+        Effect.provideService(Random.Random, makeDeterministicRandomService()),
+        Effect.provide(harness.layer),
+      );
+    },
+  );
+
   it.effect("maps Claude reasoning deltas, streamed tool inputs, and tool results", () => {
     const harness = makeHarness();
     return Effect.gen(function* () {

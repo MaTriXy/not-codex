@@ -12,7 +12,7 @@
     "sha": "e0806d726e7d0143f59094036b5ced62ea2ec069"
   },
   "lastAudited": {
-    "sha": "35da5813315dc4e0c20602ed1918ceccc916b7eb"
+    "sha": "5ce92c2f192040bf77c0211fa33bf03c74c031ef"
   },
   "lastIntegrated": {
     "sha": "1a6599437b6ad77330923819613cc28be3b33945"
@@ -5908,6 +5908,21 @@
       "sha": "35da5813315dc4e0c20602ed1918ceccc916b7eb",
       "disposition": "port",
       "notes": "Expose the horizontal scrollbar on wide Markdown tables and preserve vertical scroll chaining."
+    },
+    {
+      "sha": "5ce92c2f192040bf77c0211fa33bf03c74c031ef",
+      "disposition": "port",
+      "notes": "Show live tools in the Not Codex mobile work log, clip the animated label and stop it when the app loses focus, work stops, or the turn settles. Group lifecycle updates by turn and call while retaining expanded details."
+    },
+    {
+      "sha": "006d7e38f0485431c314a1afcc39fa823f379092",
+      "disposition": "port",
+      "notes": "Drive mobile work labels with a stepped native animation and a quiet period between sweeps. Honor reduced motion and unmount cleanup."
+    },
+    {
+      "sha": "5ee8ba2899ed3e753cd72590ba57a50d3a991b46",
+      "disposition": "port",
+      "notes": "Show readable Claude MCP names during streaming, then apply bounded display metadata by item ID. Keep approval rules separate and expose a single lifecycle row on web and mobile."
     }
   ]
 }

@@ -1353,9 +1353,22 @@ sheet navigates. Preserve the offline outbox and live activity setup. The
 existing Expo glass module covers the remaining controls with the same
 non-glass fallbacks. The app configuration stays under `apps/mobile`.
 
+## Live tools in the work log
+
+Adapt `5ee8ba2899` to the Claude adapter used by Not Codex. A qualified MCP
+name gets a readable label while its arguments arrive. A matching display name
+from the assistant snapshot supersedes it. Keep the original name and inputs
+for details and permission requests. Route named starts through the same
+client presentation logic as subsequent updates without rewriting saved events.
+
+Port `5ce92c2f19` and the timer change in `006d7e38f0` to the mobile work log.
+Only highlight tools on a running turn with a live work indicator. Keep the
+existing disclosure, copy actions and colors. Pause the animation on loss
+of focus, in the background or with reduced motion enabled.
+
 ## Continuing the review
 
-Resume the [bounded audit](./t3code-sync.md#local-audit) at `5ce92c2f19`. The
+Resume the [bounded audit](./t3code-sync.md#local-audit) at `4a9d2d0ced`. The
 orchestration replacement in `de34391427` touches 1,907 files and changes provider
 ownership. Test migration and reconnects using isolated copies of older databases.
 Review hosted services, analytics and product identity separately.
