@@ -90,7 +90,8 @@ export const orchestrationHttpApiLayer = HttpApiBuilder.group(
           if (Option.isNone(snapshot)) {
             return yield* failEnvironmentNotFound("thread_not_found");
           }
-          return projectThreadDetailSnapshot(snapshot.value);
+          const result = projectThreadDetailSnapshot(snapshot.value);
+          return args.payload.compactIds === "1" ? { ...result, idTable: true as const } : result;
         }),
       )
       .handle(

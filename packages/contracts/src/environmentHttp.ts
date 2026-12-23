@@ -36,7 +36,7 @@ import {
   DispatchResult,
   OrchestrationReadModel,
   OrchestrationShellWireSnapshot,
-  OrchestrationThreadDetailSnapshot,
+  OrchestrationThreadWireSnapshot,
 } from "./orchestration.ts";
 import {
   PullRequestBusyError,
@@ -496,6 +496,7 @@ const EnvironmentOrchestrationThreadSnapshotParams = Schema.Struct({
 });
 
 const EnvironmentOrchestrationThreadSnapshotQuery = {
+  compactIds: Schema.optionalKey(Schema.Literal("1")),
   turnLimit: Schema.optional(
     Schema.FiniteFromString.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1)),
   ),
@@ -526,7 +527,7 @@ export class EnvironmentOrchestrationHttpApi extends HttpApiGroup.make("orchestr
       headers: OptionalBearerHeaders,
       params: EnvironmentOrchestrationThreadSnapshotParams,
       payload: EnvironmentOrchestrationThreadSnapshotQuery,
-      success: OrchestrationThreadDetailSnapshot,
+      success: OrchestrationThreadWireSnapshot,
       error: EnvironmentOrchestrationThreadSnapshotErrors,
     }).middleware(EnvironmentAuthenticatedAuth),
   )

@@ -479,6 +479,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         }
         return {
           threadId,
+          acceptCompactIds: true,
           ...(canResume ? { afterSequence: sequence } : {}),
           ...(supportsPagination ? { turnLimit: INITIAL_THREAD_USER_TURN_LIMIT } : {}),
         };

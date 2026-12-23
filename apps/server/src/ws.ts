@@ -1617,6 +1617,7 @@ const makeWsRpcLayer = (
                 Stream.make({
                   kind: "snapshot" as const,
                   snapshot: projectThreadDetailSnapshot(snapshot.value),
+                  ...(input.acceptCompactIds ? { idTable: true as const } : {}),
                 }),
                 liveAfter(snapshot.value.snapshotSequence),
               );

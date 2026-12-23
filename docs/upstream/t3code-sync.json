@@ -6038,6 +6038,11 @@
       "sha": "005e265698370ae0a1294cb175efa2776bd1ee2e",
       "disposition": "port",
       "notes": "Adapt compact HTTP, archive and live shell rows, repeated string references, and negotiated field patches to the shared Not Codex shell. Retain every sequence and updatedAt for optimistic commands. Refresh if a row is missing. Older settled paging remains part of the separate projection migration."
+    },
+    {
+      "sha": "80455376f01f19c10a06dc08b0629486c017bf79",
+      "disposition": "port",
+      "notes": "Apply repeated ID tables per HTTP history page, initial thread snapshot and WebSocket fallback. Share the shell dictionary codec. Only visit direct fields on known Not Codex records, leaving attachment metadata, arbitrary activity payloads and provider options intact."
     }
   ]
 }

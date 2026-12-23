@@ -1473,6 +1473,16 @@ sequence and timestamp update for optimistic command acknowledgements.
 A patch without a baseline forces a fresh snapshot. Older settled paging
 depends on the separate projection migration.
 
+## Thread history transport
+
+Adapt `80455376f0` to Not Codex HTTP thread snapshots, older pages and
+WebSocket fallback snapshots. Web and mobile opt into per-response ID
+tables. The shared codec leaves unique and short IDs inline. Expand
+references before schema validation and keep provider payloads, attachments,
+text, paging cursors and model options outside the table. Verify that the
+decoded snapshots match legacy HTTP output for both Codex and Claude.
+Live events and stored history retain their existing representation.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `31c1c5996f`. The

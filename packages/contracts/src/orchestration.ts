@@ -1,3 +1,4 @@
+import { withThreadWire } from "./orchestrationThreadWire.ts";
 import { withShellWire } from "./orchestrationShellWire.ts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -692,6 +693,7 @@ export const OrchestrationSubscribeShellInput = Schema.Struct({
 export type OrchestrationSubscribeShellInput = typeof OrchestrationSubscribeShellInput.Type;
 
 export const OrchestrationSubscribeThreadInput = Schema.Struct({
+  acceptCompactIds: Schema.optionalKey(Schema.Boolean),
   threadId: ThreadId,
   /**
    * When provided, the server skips the initial snapshot frame and instead
@@ -728,6 +730,13 @@ export const OrchestrationThreadDetailSnapshot = Schema.Struct({
   page: Schema.optional(OrchestrationThreadDetailPage),
 });
 export type OrchestrationThreadDetailSnapshot = typeof OrchestrationThreadDetailSnapshot.Type;
+
+export const OrchestrationThreadWireSnapshot = withThreadWire(
+  Schema.Struct({
+    ...OrchestrationThreadDetailSnapshot.fields,
+    idTable: ShellWireMarkers.idTable,
+  }),
+);
 
 export const ProjectCreateCommand = Schema.Struct({
   type: Schema.Literal("project.create"),
@@ -1916,16 +1925,19 @@ export const OrchestrationEvent = Schema.Union([
 ]);
 export type OrchestrationEvent = typeof OrchestrationEvent.Type;
 
-export const OrchestrationThreadStreamItem = Schema.Union([
-  Schema.Struct({
-    kind: Schema.Literal("snapshot"),
-    snapshot: OrchestrationThreadDetailSnapshot,
-  }),
-  Schema.Struct({
-    kind: Schema.Literal("event"),
-    event: OrchestrationEvent,
-  }),
-]);
+export const OrchestrationThreadStreamItem = withThreadWire(
+  Schema.Union([
+    Schema.Struct({
+      kind: Schema.Literal("snapshot"),
+      snapshot: OrchestrationThreadDetailSnapshot,
+      idTable: ShellWireMarkers.idTable,
+    }),
+    Schema.Struct({
+      kind: Schema.Literal("event"),
+      event: OrchestrationEvent,
+    }),
+  ]),
+);
 export type OrchestrationThreadStreamItem = typeof OrchestrationThreadStreamItem.Type;
 
 export const OrchestrationCommandReceiptStatus = Schema.Literals(["accepted", "rejected"]);

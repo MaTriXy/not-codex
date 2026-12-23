@@ -1,10 +1,7 @@
-import * as Schema from "effect/Schema";
-import * as SchemaGetter from "effect/SchemaGetter";
 import type { OrchestrationProjectShell, OrchestrationThreadShell } from "./orchestration.ts";
 
-type Row = Record<string, unknown>;
-const isRow = (value: unknown): value is Row =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
+import { isRow, type Row, snapshotStrings, withSnapshotWire } from "./orchestrationWire.ts";
+import type * as Schema from "effect/Schema";
 
 // Version 1 omits only required values that can be reconstructed exactly.
 // Missing optional fields stay missing, including pins, snoozes and agent state.
@@ -87,42 +84,14 @@ function transformShell(input: unknown, encode: boolean): unknown {
   const snapshot = input.kind === "snapshot" ? out.snapshot : out;
   if (!isRow(snapshot)) return out;
   const rows = { ...snapshot };
-  const counts = new Map<string, number>();
-  const positions = new Map<string, number>();
-  const ids: string[] = [];
+  const { count, ref, ids } = snapshotStrings(encode, table);
   if (encode && dictionary) {
-    const count = (row: Row, key: string) => {
-      const value = row[key];
-      if (typeof value === "string" && value.length >= 8)
-        counts.set(value, (counts.get(value) ?? 0) + 1);
-    };
     for (const key of ["projects", "threads"]) {
       const list = rows[key];
       if (Array.isArray(list))
         for (const row of list) if (isRow(row)) visitStrings(row, key === "projects", count);
     }
   }
-  const ref = (row: Row, key: string) => {
-    const value = row[key];
-    if (encode) {
-      if (typeof value !== "string" || (counts.get(value) ?? 0) < 2) return;
-      let index = positions.get(value);
-      if (index === undefined) {
-        index = ids.length;
-        positions.set(value, index);
-        ids.push(value);
-      }
-      row[key] = index;
-    } else if (
-      typeof value === "number" &&
-      Number.isSafeInteger(value) &&
-      value >= 0 &&
-      Array.isArray(table) &&
-      typeof table[value] === "string"
-    ) {
-      row[key] = table[value];
-    }
-  };
   for (const key of ["projects", "threads"]) {
     const list = rows[key];
     if (Array.isArray(list)) {
@@ -138,18 +107,6 @@ function transformShell(input: unknown, encode: boolean): unknown {
   return result;
 }
 
-// Decode through the original schema after expanding references. Invalid
-// dictionary positions stay numeric and fail the field's string schema.
 export function withShellWire<T, E>(schema: Schema.Codec<T, E>) {
-  const codec = Schema.toCodecJson(schema);
-  // The inner codec validates the expanded values. Avoid a second traversal
-  // of the entire parsed JSON document by the outer transport codec.
-  return Schema.Any.pipe(
-    Schema.decodeTo(codec, {
-      decode: SchemaGetter.transform(
-        (value: unknown) => transformShell(value, false) as typeof codec.Encoded,
-      ),
-      encode: SchemaGetter.transform((value: typeof codec.Encoded) => transformShell(value, true)),
-    }),
-  );
+  return withSnapshotWire(schema, transformShell);
 }

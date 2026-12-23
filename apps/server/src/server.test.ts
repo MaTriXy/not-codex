@@ -19,7 +19,7 @@ import {
   MessageId,
   RunId,
   ExternalLauncherCommandNotFoundError,
-  OrchestrationThreadDetailSnapshot,
+  OrchestrationThreadWireSnapshot,
   type OrchestrationThreadStreamItem,
   type OrchestrationThreadShell,
   TerminalNotRunningError,
@@ -81,7 +81,7 @@ import { vi } from "vite-plus/test";
 
 const TEST_EPOCH = DateTime.makeUnsafe("1970-01-01T00:00:00.000Z");
 const decodeTransferThreadSnapshot = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(OrchestrationThreadDetailSnapshot),
+  Schema.fromJsonString(OrchestrationThreadWireSnapshot),
 );
 
 const collectQueueUntil = Effect.fn("TransferBudget.collectQueueUntil")(function* <A>(
@@ -8463,9 +8463,23 @@ it.live(
                       TRANSFER_HISTORY_TURN_COUNT * 2,
                     );
 
+                    const compact = yield* measureHttpGet({
+                      url: `${baseUrl}/api/orchestration/threads/${TRANSFER_THREAD_ID}?compactIds=1`,
+                      headers: { cookie },
+                    });
+                    assert.equal(compact.status, 200);
+                    assert.isBelow(compact.decodedBody.length, threadSnapshot.decodedBody.length);
+                    assert.deepEqual(
+                      yield* decodeTransferThreadSnapshot(
+                        Buffer.from(compact.decodedBody).toString("utf8"),
+                      ),
+                      decodedThread,
+                    );
+
                     const threadItems = yield* Queue.unbounded<OrchestrationThreadStreamItem>();
                     yield* client[ORCHESTRATION_WS_METHODS.subscribeThread]({
                       threadId: TRANSFER_THREAD_ID,
+                      acceptCompactIds: true,
                     }).pipe(
                       Stream.runForEach((item) =>
                         Queue.offer(threadItems, item).pipe(Effect.asVoid),
@@ -8477,7 +8491,8 @@ it.live(
                       (item) => item.kind === "snapshot",
                       `${provider} thread subscription snapshot`,
                     );
-                    assert.isTrue(initialThreadItems.some((item) => item.kind === "snapshot"));
+                    const initial = initialThreadItems.find((item) => item.kind === "snapshot");
+                    assert.deepEqual(initial?.snapshot, decodedThread);
                     assert.include(recorder.negotiatedExtensions(), "permessage-deflate");
 
                     yield* queueMeasuredTransferTurn(harness, provider);
