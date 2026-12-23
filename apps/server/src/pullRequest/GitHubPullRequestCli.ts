@@ -24,11 +24,11 @@ import {
 
 import * as GitHubCli from "../sourceControl/GitHubCli.ts";
 import {
-  ACTOR_AVATARS_GRAPHQL_QUERY,
+  rowMetadataGraphQlQuery,
   ADD_REACTION_GRAPHQL_MUTATION,
   buildReviewSubmissionJson,
   buildReviewerRequestJson,
-  decodeActorAvatarsJson,
+  decodeRowMetadataJson,
   decodePullRequestActivityJson,
   decodePullRequestDetailJson,
   decodePullRequestFilesJson,
@@ -73,6 +73,7 @@ import {
   type GitHubPullRequestDetail,
   type GitHubPullRequestActivity,
   type GitHubPullRequestListItem,
+  type GitHubRowMetadata,
   type GitHubPullRequestSearchItem,
   type GitHubReviewThreadComments,
   type GitHubRepositoryAccess,
@@ -426,13 +427,13 @@ export class GitHubPullRequestCli extends Context.Service<
       readonly number: number;
     }) => Effect.Effect<GitHubReviewThreadComments, GitHubPullRequestCliError>;
 
-    /** One request for a listing's authors, since no `gh` JSON field reports an avatar. */
-    readonly listActorAvatars: (input: {
+    /** Fetch avatars and missing review verdicts together for this page. */
+    readonly listRowMetadata: (input: {
       readonly cwd: string;
       readonly repository: string;
       readonly host: string;
       readonly ids: ReadonlyArray<string>;
-    }) => Effect.Effect<ReadonlyMap<string, string>, GitHubPullRequestCliError>;
+    }) => Effect.Effect<GitHubRowMetadata, GitHubPullRequestCliError>;
 
     /** One `gh repo view`, which answers what the repository allows and where the viewer stands. */
     readonly getRepositoryAccess: (input: {
@@ -1136,6 +1137,18 @@ export const make = Effect.gen(function* () {
         return { oldContents, newContents };
       });
 
+  // Older Enterprise schemas can lack one of the review fields. Keep
+  // search and avatars usable without inferring verdicts from hidden reviews.
+  const withReviewFields = <A>(
+    host: string,
+    read: (withVerdicts: boolean) => Effect.Effect<A, GitHubPullRequestCliError>,
+  ) =>
+    read(true).pipe(
+      Effect.catchTag("GitHubCliCommandError", (error) =>
+        host !== "github.com" ? read(false) : Effect.fail(error),
+      ),
+    );
+
   return GitHubPullRequestCli.of({
     getViewerLogin: (input) =>
       github.execute({ cwd: input.cwd, args: ["api", "user", "--jq", ".login"] }).pipe(
@@ -1252,15 +1265,17 @@ export const make = Effect.gen(function* () {
       // per-repository read does — up to GitHub's own ceiling on a search page, past which
       // `hasNextPage` is what says there is more.
       const rows = Math.min(input.limit + 1, PULL_REQUEST_SEARCH_MAX_ROWS);
-      return graphqlRead({
-        cwd: input.cwd,
-        host: input.host,
-        operation: "searchPullRequests",
-        // The reader's own words are in the query, so it travels over stdin rather than in argv.
-        privateVariables: { q: query },
-        query: pullRequestSearchGraphQlQuery(rows),
-        decode: decodePullRequestSearchJson,
-      }).pipe(
+      return withReviewFields(input.host, (withVerdicts) =>
+        graphqlRead({
+          cwd: input.cwd,
+          host: input.host,
+          operation: "searchPullRequests",
+          // The reader's own words are in the query, so it travels over stdin rather than in argv.
+          privateVariables: { q: query },
+          query: pullRequestSearchGraphQlQuery(rows, withVerdicts),
+          decode: decodePullRequestSearchJson,
+        }),
+      ).pipe(
         Effect.map((batch) => ({
           items: batch.items.slice(0, input.limit),
           truncated: batch.rawCount > input.limit || batch.hasNextPage,
@@ -1583,39 +1598,19 @@ export const make = Effect.gen(function* () {
         };
       }),
 
-    listActorAvatars: (input) => {
-      if (input.ids.length === 0) {
-        return Effect.succeed(new Map<string, string>());
-      }
-      return github
-        .execute({
-          cwd: input.cwd,
-          args: [
-            "api",
-            "graphql",
-            "--hostname",
-            input.host,
-            ...input.ids.flatMap((id) => ["-f", `ids[]=${id}`]),
-            "-f",
-            `query=${ACTOR_AVATARS_GRAPHQL_QUERY}`,
-          ],
-        })
-        .pipe(
-          Effect.flatMap((result) => {
-            const decoded = decodeActorAvatarsJson(result.stdout.trim());
-            return Result.isSuccess(decoded)
-              ? Effect.succeed(decoded.success)
-              : Effect.fail(
-                  new GitHubPullRequestReadError({
-                    command: "gh",
-                    cwd: input.cwd,
-                    operation: "listActorAvatars",
-                    cause: decoded.failure,
-                  }),
-                );
-          }),
-        );
-    },
+    listRowMetadata: (input) =>
+      input.ids.length === 0
+        ? Effect.succeed({ avatarsByLogin: new Map(), verdicts: new Map() })
+        : withReviewFields(input.host, (withVerdicts) =>
+            graphqlRead({
+              cwd: input.cwd,
+              host: input.host,
+              operation: "listRowMetadata",
+              variables: input.ids.map((id) => ["-f", `ids[]=${id}`] as const),
+              query: rowMetadataGraphQlQuery(withVerdicts),
+              decode: decodeRowMetadataJson,
+            }),
+          ),
 
     getRepositoryAccess: (input) =>
       github

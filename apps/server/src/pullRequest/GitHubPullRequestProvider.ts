@@ -13,7 +13,7 @@ import {
   type ProviderChangeRequestDetail,
   type PullRequestProviderApi,
 } from "./PullRequestProvider.ts";
-import type { GitHubViewerAccess } from "./gitHubPullRequestJson.ts";
+import { reviewDecisionWithVerdict, type GitHubViewerAccess } from "./gitHubPullRequestJson.ts";
 
 const CAPABILITIES: PullRequestCapabilities = {
   diff: true,
@@ -158,23 +158,34 @@ export const make = Effect.gen(function* () {
           Effect.mapError(fail("listChangeRequests")),
           Effect.flatMap((page) =>
             cli
-              .listActorAvatars({
+              .listRowMetadata({
                 cwd: input.cwd,
                 repository: input.repository,
                 host: input.host,
-                ids: [...new Set(page.items.flatMap((item) => item.authorId ?? []))],
+                ids: [
+                  ...new Set(
+                    page.items.flatMap((item) => item.pullRequestId ?? item.authorId ?? []),
+                  ),
+                ],
               })
-              // A listing without faces is still a listing, so a failed lookup falls back to
-              // the initials rather than taking the rows down with it.
+              // A failed optional lookup keeps the summary and avatar fallback.
               .pipe(
-                Effect.orElseSucceed(() => new Map<string, string>()),
-                Effect.map((avatarsByLogin) => ({
-                  ...page,
-                  items: page.items.map((item) => ({
-                    ...item,
-                    author: withAvatar(item.author, avatarsByLogin, input.host),
-                  })),
-                })),
+                Effect.option,
+                Effect.map((result) => {
+                  const metadata = result._tag === "Some" ? result.value : undefined;
+                  const avatars = metadata?.avatarsByLogin ?? new Map<string, string>();
+                  return {
+                    ...page,
+                    items: page.items.map(({ pullRequestId, ...item }) => ({
+                      ...item,
+                      reviewDecision: reviewDecisionWithVerdict(
+                        item.reviewDecision,
+                        pullRequestId ? metadata?.verdicts.get(pullRequestId) : undefined,
+                      ),
+                      author: withAvatar(item.author, avatars, input.host),
+                    })),
+                  };
+                }),
               ),
           ),
         ),

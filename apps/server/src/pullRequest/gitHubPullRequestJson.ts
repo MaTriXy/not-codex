@@ -80,6 +80,7 @@ const RawCheckSchema = Schema.Struct({
 });
 
 const RawListItemSchema = Schema.Struct({
+  id: Schema.optional(Schema.NullOr(Schema.String)),
   number: Schema.Int,
   title: Schema.String,
   url: Schema.String,
@@ -107,12 +108,33 @@ const RawListItemSchema = Schema.Struct({
   statusCheckRollup: Schema.optional(Schema.NullOr(Schema.Array(RawCheckSchema))),
 });
 
+const ReviewNodes = Schema.optional(
+  Schema.NullOr(
+    Schema.Struct({
+      nodes: Schema.optional(
+        Schema.NullOr(
+          Schema.Array(
+            Schema.NullOr(
+              Schema.Struct({
+                state: Schema.optional(Schema.NullOr(Schema.String)),
+                isMinimized: Schema.optional(Schema.NullOr(Schema.Boolean)),
+              }),
+            ),
+          ),
+        ),
+      ),
+    }),
+  ),
+);
+const verdictFields = { latestReviews: ReviewNodes, latestOpinionatedReviews: ReviewNodes };
+
 /**
  * A search's own answer, which is the listing's row one connection deeper: `gh pr list --json`
  * flattens reviewers and labels, and GraphQL does not. Everything below the row is optional
  * because a node that is not a pull request decodes as an empty object, which is skipped.
  */
 const RawSearchItemSchema = Schema.Struct({
+  ...verdictFields,
   number: Schema.Int,
   title: Schema.String,
   url: Schema.String,
@@ -563,42 +585,90 @@ const RawPullRequestFileSchema = Schema.Struct({
   deletions: Schema.optional(Schema.NullOr(Schema.Int)),
 });
 
-/** Resolves a listing's authors to avatars, which no `gh` JSON field carries. */
-export const ACTOR_AVATARS_GRAPHQL_QUERY = `query($ids: [ID!]!) {
+// A later comment replaces a verdict in latestReviews. The opinionated
+// connection retains it, but can omit reviewers without push access.
+const REVIEW_FIELDS = `
+        latestReviews(first: 20) { nodes { state isMinimized } }
+        latestOpinionatedReviews(first: 20) { nodes { state isMinimized } }`;
+
+type Verdict = "approved" | "changes-requested";
+function visibleVerdict(row: {
+  readonly latestReviews?: typeof ReviewNodes.Type;
+  readonly latestOpinionatedReviews?: typeof ReviewNodes.Type;
+}): Verdict | undefined {
+  let verdict: Verdict | undefined;
+  for (const connection of [row.latestReviews, row.latestOpinionatedReviews]) {
+    for (const review of connection?.nodes ?? []) {
+      if (!review || review.isMinimized) continue;
+      const state = toReviewDecision(review.state);
+      if (state === "changes-requested") return state;
+      if (state === "approved") verdict = state;
+    }
+  }
+  return verdict;
+}
+
+export function reviewDecisionWithVerdict(
+  summary: PullRequestReviewDecision | null,
+  verdict: Verdict | undefined,
+): PullRequestReviewDecision | null {
+  if (summary === "approved" || summary === "changes-requested") return summary;
+  if (verdict === "changes-requested") return verdict;
+  return summary ?? verdict ?? null;
+}
+
+export const rowMetadataGraphQlQuery = (withVerdicts = true) => `query($ids: [ID!]!) {
   nodes(ids: $ids) {
+    ... on PullRequest { id author { login avatarUrl } ${withVerdicts ? REVIEW_FIELDS : ""} }
     ... on User { login avatarUrl }
     ... on Bot { login avatarUrl }
   }
 }`;
 
-const RawActorAvatarsSchema = Schema.Struct({
-  data: Schema.Struct({
-    nodes: Schema.Array(Schema.NullOr(RawActorSchema)),
+const decodeRowMetadata = decodeJsonResult(
+  Schema.Struct({
+    data: Schema.Struct({
+      nodes: Schema.Array(
+        Schema.NullOr(
+          Schema.Struct({
+            ...RawActorSchema.fields,
+            author: Schema.optional(Schema.NullOr(RawActorSchema)),
+            ...verdictFields,
+          }),
+        ),
+      ),
+    }),
   }),
-});
-
-const decodeActorAvatars = decodeJsonResult(RawActorAvatarsSchema);
-
-export function decodeActorAvatarsJson(
-  raw: string,
-): Result.Result<ReadonlyMap<string, string>, DecodeFailure> {
-  const decoded = decodeActorAvatars(raw);
-  if (!Result.isSuccess(decoded)) {
-    return Result.fail(decoded.failure);
-  }
-  const avatarsByLogin = new Map<string, string>();
-  for (const node of decoded.success.data.nodes) {
-    const login = trimmed(node?.login);
-    const avatarUrl = trimmed(node?.avatarUrl);
-    if (login !== null && avatarUrl !== null) avatarsByLogin.set(login, avatarUrl);
-  }
-  return Result.succeed(avatarsByLogin);
+);
+export interface GitHubRowMetadata {
+  readonly avatarsByLogin: ReadonlyMap<string, string>;
+  readonly verdicts: ReadonlyMap<string, Verdict>;
 }
 
-export const PULL_REQUEST_LIST_JSON_FIELDS =
+export function decodeRowMetadataJson(
+  raw: string,
+): Result.Result<GitHubRowMetadata, DecodeFailure> {
+  const decoded = decodeRowMetadata(raw);
+  if (!Result.isSuccess(decoded)) return Result.fail(decoded.failure);
+  const avatarsByLogin = new Map<string, string>();
+  const verdicts = new Map<string, Verdict>();
+  for (const node of decoded.success.data.nodes) {
+    if (!node) continue;
+    const actor = node.author ?? node;
+    const login = trimmed(actor.login);
+    const avatarUrl = trimmed(actor.avatarUrl);
+    if (login !== null && avatarUrl !== null) avatarsByLogin.set(login, avatarUrl);
+    const verdict = visibleVerdict(node);
+    if (node.id && verdict) verdicts.set(node.id, verdict);
+  }
+  return Result.succeed({ avatarsByLogin, verdicts });
+}
+
+const COMMON_PULL_REQUEST_FIELDS =
   "number,title,url,author,headRefName,baseRefName,state,isDraft,mergeable,reviewDecision,additions,deletions,createdAt,updatedAt,mergedAt,reviewRequests,labels,statusCheckRollup";
 
-export const PULL_REQUEST_DETAIL_JSON_FIELDS = `${PULL_REQUEST_LIST_JSON_FIELDS},body,changedFiles,closedAt,headRepositoryOwner,autoMergeRequest`;
+export const PULL_REQUEST_LIST_JSON_FIELDS = `id,${COMMON_PULL_REQUEST_FIELDS}`;
+export const PULL_REQUEST_DETAIL_JSON_FIELDS = `${COMMON_PULL_REQUEST_FIELDS},body,changedFiles,closedAt,headRepositoryOwner,autoMergeRequest`;
 export const PULL_REQUEST_ACTIVITY_JSON_FIELDS = "author,comments,reviews,commits";
 
 /** GitHub's own ceiling on a connection page, which is what both thread reads ask for. */
@@ -626,7 +696,7 @@ export const PULL_REQUEST_SEARCH_MAX_ROWS = GRAPHQL_PAGE_SIZE;
  * than twenty labels shows twenty, and one that has asked more than twenty people for a review
  * is already past what a row can say.
  */
-export function pullRequestSearchGraphQlQuery(rows: number): string {
+export function pullRequestSearchGraphQlQuery(rows: number, withVerdicts = true): string {
   return `query($q: String!) {
   search(query: $q, type: ISSUE, first: ${Math.min(Math.max(Math.trunc(rows), 1), PULL_REQUEST_SEARCH_MAX_ROWS)}) {
     pageInfo { hasNextPage }
@@ -642,6 +712,7 @@ export function pullRequestSearchGraphQlQuery(rows: number): string {
         isDraft
         mergeable
         reviewDecision
+        ${withVerdicts ? REVIEW_FIELDS : ""}
         createdAt
         updatedAt
         mergedAt
@@ -960,7 +1031,8 @@ export const REPOSITORY_ACCESS_JSON_FIELDS =
   "mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed,viewerPermission";
 
 export interface GitHubPullRequestListItem {
-  /** The author's node id, kept so a batch can resolve the avatar the listing does not carry. */
+  readonly pullRequestId?: string;
+  /** Fall back to the author node when a row lacks a pull request node ID. */
   readonly authorId: string | null;
   readonly number: number;
   readonly title: string;
@@ -1308,6 +1380,7 @@ function toCommits(
 
 function toListItem(raw: Schema.Schema.Type<typeof RawListItemSchema>): GitHubPullRequestListItem {
   return {
+    ...(raw.id ? { pullRequestId: raw.id } : {}),
     authorId: trimmed(raw.author?.id),
     number: raw.number,
     title: raw.title,
@@ -1445,6 +1518,10 @@ export function decodePullRequestSearchJson(
           return state === null ? [] : [{ state }];
         }),
       }),
+      reviewDecision: reviewDecisionWithVerdict(
+        toReviewDecision(node.reviewDecision),
+        visibleVerdict(node),
+      ),
       repository,
     });
   }
