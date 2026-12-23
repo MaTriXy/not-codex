@@ -1,0 +1,56 @@
+name: T3 Code upstream review
+
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  report:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: docs/upstream
+
+      - name: Compare public history with the review ledger
+        shell: bash
+        run: |
+          ledger=docs/upstream/t3code-sync.json
+          source_url=$(jq -er '.source.repository' "$ledger")
+          branch=$(jq -er '.source.branch' "$ledger")
+          audited=$(jq -er '.lastAudited.sha' "$ledger")
+          integrated=$(jq -er '.lastIntegrated.sha' "$ledger")
+          upstream="$RUNNER_TEMP/upstream.git"
+
+          # Only commit objects are needed. Never check out or run upstream code.
+          git clone --bare --single-branch --branch "$branch" --no-tags --filter=tree:0 "$source_url" "$upstream"
+          tip=$(git -C "$upstream" rev-parse HEAD)
+          git -C "$upstream" merge-base --is-ancestor "$integrated" "$audited"
+          git -C "$upstream" merge-base --is-ancestor "$audited" "$tip"
+
+          # Some fixes have already been ported ahead of the contiguous audit.
+          export LC_ALL=C
+          git -C "$upstream" rev-list "$audited..$tip" | sort > "$RUNNER_TEMP/upstream"
+          jq -r '.commitDispositions[].sha' "$ledger" | sort -u > "$RUNNER_TEMP/reviewed"
+          remaining=$(comm -23 "$RUNNER_TEMP/upstream" "$RUNNER_TEMP/reviewed" | wc -l)
+          deferred=$(jq '[.commitDispositions[] | select(.disposition == "defer")] | length' "$ledger")
+
+          {
+            echo "## T3 Code upstream review"
+            printf -- '- Public head `%s`\n' "$tip"
+            printf -- '- Last audited `%s`\n' "$audited"
+            printf -- '- Last integrated `%s`\n' "$integrated"
+            echo "- Unclassified commits after the audit **$remaining**"
+            echo "- Deferred decisions across the ledger **$deferred**"
+            echo
+            echo 'Run `vp run upstream:t3:sync` followed by `vp run upstream:t3:audit` for the detailed review.'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if (( remaining > 0 )); then
+            echo "::warning::$remaining T3 Code commits await review"
+          fi

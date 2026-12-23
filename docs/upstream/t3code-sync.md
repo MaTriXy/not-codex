@@ -8,6 +8,15 @@ The machine-readable sync state is stored in [`t3code-sync.json`](./t3code-sync.
 disposition: ported, already present, replaced, deferred, or rejected. `lastIntegrated` advances
 only after all accepted ports for that window are merged.
 
+## Weekly report
+
+The [upstream review workflow](../../.github/workflows/t3-upstream.yml) runs on Mondays at
+06:17 UTC and can also be started manually from GitHub Actions. The job summary shows the
+public head, both ledger checkpoints, the count of unclassified commits after the audit
+and the total number of deferred decisions. It excludes commits already classified ahead
+of the audit checkpoint. The workflow reads commit history only and leaves the ledger
+and application unchanged. Use the local audit for path overlap and merge conflicts.
+
 ## Local audit
 
 Sync the ignored full-history reference clone and generate a report:
