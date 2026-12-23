@@ -1,6 +1,6 @@
 import type { ThreadControlState } from "../orchestration-v2/RunProjection.ts";
 import { withEventBase } from "./eventBase.ts";
-import { dispatchMessage } from "../orchestration-v2/ThreadMessageIntake.ts";
+import { dispatchMessage, threadActivityEvents } from "../orchestration-v2/ThreadMessageIntake.ts";
 import {
   type MessageId,
   type TurnId,
@@ -1224,6 +1224,52 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
     case "thread.turn.start":
       return yield* dispatchMessage(command, readModel);
 
+    case "run.resume": {
+      const thread = yield* requireThreadNotArchived({
+        readModel,
+        command,
+        threadId: command.threadId,
+      });
+      if (
+        !preparationRequest ||
+        thread.deletedAt ||
+        thread.session?.activeTurnId ||
+        thread.session?.status === "running" ||
+        thread.session?.status === "starting"
+      )
+        return yield* new OrchestrationCommandInvariantError({
+          commandType: command.type,
+          detail: "This thread can no longer resume that request.",
+        });
+      const createdAt = yield* nowIso;
+      const { messageId, modelSelection, sourceProposedPlan, freshContext, creationSource } =
+        preparationRequest;
+      return [
+        ...(yield* threadActivityEvents(command, thread, createdAt)),
+        {
+          ...(yield* withEventBase({
+            aggregateKind: "thread",
+            aggregateId: command.threadId,
+            occurredAt: createdAt,
+            commandId: command.commandId,
+          })),
+          type: "thread.turn-start-requested",
+          payload: {
+            threadId: command.threadId,
+            messageId,
+            createdAt,
+            manualContinuationOfRunId: command.runId,
+            ...(modelSelection ? { modelSelection } : {}),
+            ...(sourceProposedPlan ? { sourceProposedPlan } : {}),
+            ...(freshContext ? { freshContext } : {}),
+            ...(creationSource ? { creationSource } : {}),
+            runtimeMode: thread.runtimeMode,
+            interactionMode: thread.interactionMode,
+          },
+        },
+      ];
+    }
+
     case "prepared-run.retry":
     case "thread.queued-turn.release": {
       yield* requireThreadNotArchived({ readModel, command, threadId: command.threadId });
@@ -1592,6 +1638,9 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
         payload: {
           threadId: command.threadId,
           session: command.session,
+          ...(command.type === "thread.session.set" && command.unsentWorkspaceRun
+            ? { resumableRunId: command.unsentWorkspaceRun.runId }
+            : {}),
           ...(command.type === "prepared-run.fail"
             ? { failedPreparationRunId: command.runId }
             : {}),

@@ -85,6 +85,7 @@ export type MoveThreadWorkspaceInput = Omit<WorkspaceMove, "projectId"> & {
 export type SwitchThreadProviderInput = CommandInput<"provider.switch">;
 export type EditQueuedRunInput = CommandInput<"queued-run.edit">;
 export type ControlQueueInput =
+  | ({ type: "run.resume" } & CommandInput<"run.resume">)
   | ({ type: "prepared-run.retry" } & CommandInput<"prepared-run.retry">)
   | ({ type: "queue.resume" } & CommandInput<"queue.resume">)
   | ({

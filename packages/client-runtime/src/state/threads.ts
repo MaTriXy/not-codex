@@ -607,7 +607,12 @@ export function threadDeliveryControls(
   thread:
     | Pick<
         OrchestrationThread,
-        "id" | "session" | "waitingRuns" | "failedPreparationRunId" | "archivedAt"
+        | "id"
+        | "session"
+        | "waitingRuns"
+        | "resumableRunId"
+        | "failedPreparationRunId"
+        | "archivedAt"
       >
     | null
     | undefined,
@@ -616,6 +621,7 @@ export function threadDeliveryControls(
         readonly queueHold?: boolean;
         readonly promoteQueuedMessage?: boolean;
         readonly claudeActiveSteering?: boolean;
+        readonly resumeUnsentRun?: boolean;
         readonly preparedRunRetry?: boolean;
       }
     | undefined,
@@ -623,7 +629,14 @@ export function threadDeliveryControls(
   workspaceMissing = false,
 ) {
   const runId = thread?.failedPreparationRunId;
+  const resumableRunId = thread?.resumableRunId;
   const session = thread?.session;
+  const idle =
+    thread &&
+    !thread.archivedAt &&
+    !session?.activeTurnId &&
+    session?.status !== "running" &&
+    session?.status !== "starting";
   return {
     waitingControls: waitingQueueControls(
       thread,
@@ -633,15 +646,13 @@ export function threadDeliveryControls(
         !thread?.archivedAt &&
         (session?.providerName !== "claudeAgent" || capabilities.claudeActiveSteering === true),
     ),
+    resumeUnsentRun:
+      capabilities?.resumeUnsentRun && idle && resumableRunId && !workspaceMissing
+        ? () => dispatch({ type: "run.resume", threadId: thread.id, runId: resumableRunId })
+        : undefined,
     // Setup retry can recreate a missing worktree without sending into it.
     retryPreparation:
-      capabilities?.preparedRunRetry &&
-      thread &&
-      runId &&
-      !thread.archivedAt &&
-      !session?.activeTurnId &&
-      session?.status !== "running" &&
-      session?.status !== "starting"
+      capabilities?.preparedRunRetry && idle && runId
         ? () => dispatch({ type: "prepared-run.retry", threadId: thread.id, runId })
         : undefined,
   };

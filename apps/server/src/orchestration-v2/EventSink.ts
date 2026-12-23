@@ -118,6 +118,19 @@ export const makeEventSink = Effect.gen(function* () {
           const committedEvents: OrchestrationEvent[] = [];
           const attachmentCleanups: Effect.Effect<void>[] = [];
           let nextCommandReadModel = commandReadModel;
+          if (command.type === "run.resume") {
+            const control = yield* outbox.runs.threadControl(command.threadId);
+            if (
+              !control ||
+              control.hasActiveRun ||
+              control.hasOpenRequest ||
+              (yield* outbox.preparations.unsentSequence(command)) === undefined
+            )
+              return yield* new OrchestrationCommandInvariantError({
+                commandType: command.type,
+                detail: "This thread can no longer resume that request.",
+              });
+          }
           if (command.type === "thread.merge_back") yield* outbox.mergeBacks.stage(command);
           if (command.type === "message.dispatch" || command.type === "thread.turn.start") {
             const input = command.type === "message.dispatch" ? command.text : command.message.text;
@@ -315,6 +328,23 @@ export const makeEventSink = Effect.gen(function* () {
             const base = eventBases.find((e) => e.type === "thread.session-set");
             if (thread && base) {
               const activeTurnId = command.session.activeTurnId;
+              if (command.unsentWorkspaceRun) {
+                const { runId, requestSequence } = command.unsentWorkspaceRun;
+                if (
+                  command.session.status !== "error" ||
+                  !(yield* outbox.preparations.markUnsent(
+                    command.threadId,
+                    runId,
+                    requestSequence,
+                    command.createdAt,
+                  ))
+                )
+                  return yield* new OrchestrationCommandInvariantError({
+                    commandType: command.type,
+                    detail: "The missing workspace no longer owns this pending request.",
+                  });
+                yield* outbox.runs.settle(runId, "failed", command.createdAt);
+              }
               if (command.missingClaudeSessionId) {
                 const instanceId = command.session.providerInstanceId;
                 if (
@@ -833,6 +863,8 @@ export const makeEventSink = Effect.gen(function* () {
                   detail: "The selected provider changed. Refresh the thread before sending.",
                 });
               }
+              if (command.type === "run.resume")
+                yield* outbox.setQueueHeld(command.threadId, false);
               yield* outbox.runs.enqueue(
                 savedEvent,
                 thread.modelSelection,
@@ -936,11 +968,13 @@ export const makeEventSink = Effect.gen(function* () {
         .starting(threadId, runId)
         .pipe(Effect.map(Boolean), Effect.mapError(toPersistenceSqlError("EventSink.shouldPark"))),
     preparationRequest: Effect.fn("EventSink.preparationRequest")(function* (
-      command: Extract<OrchestrationCommand, { type: "prepared-run.retry" }>,
+      command: Extract<OrchestrationCommand, { type: "prepared-run.retry" | "run.resume" }>,
     ) {
-      const sequence = yield* outbox.preparations
-        .originalSequence(command)
-        .pipe(Effect.mapError(toPersistenceSqlError("EventSink.preparationRequest")));
+      const sequence = yield* (
+        command.type === "run.resume"
+          ? outbox.preparations.unsentSequence(command)
+          : outbox.preparations.originalSequence(command)
+      ).pipe(Effect.mapError(toPersistenceSqlError("EventSink.preparationRequest")));
       if (sequence === undefined) return;
       return yield* turnRequest(sequence, command.threadId, command.runId);
     }),

@@ -6563,6 +6563,16 @@
       "sha": "ddc4f576023b3bf7ead6c831510c1d72316bb1c2",
       "disposition": "defer",
       "notes": "Keep saved Claude sessions on unrelated errors. Verify provider changes when a query exits before it receives the prompt."
+    },
+    {
+      "sha": "91aefe92952c7ed9dd6ddabf8b83c7bc96f3eec9",
+      "disposition": "port",
+      "notes": "Allow explicit continuation after a missing workspace prevents delivery. Validate the unclaimed start in the V2 transaction. Preserve the original message, attachments and failed run. Offer Resume unsent message on web, desktop and mobile after repair."
+    },
+    {
+      "sha": "9e19b7f7e1ab504e05ee73df51c7fc7700f246af",
+      "disposition": "defer",
+      "notes": "Codex CLI 0.179.0 accepted turn/start with empty input after interruption against a local model endpoint. Wire provider-specific continuation to delivered runs with exact native session ownership. Never substitute the original prompt for a delivered turn."
     }
   ]
 }

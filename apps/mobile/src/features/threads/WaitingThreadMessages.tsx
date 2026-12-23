@@ -24,6 +24,7 @@ export function WaitingThreadMessages(props: {
   environmentId: EnvironmentId;
   threadId: ThreadId;
   workspaceMissing?: boolean;
+  canResumeUnsentRun: boolean;
   canRetryPreparation: boolean;
   canHold: boolean;
   canPromote: boolean;
@@ -46,13 +47,18 @@ export function WaitingThreadMessages(props: {
     [runs, messages, provider],
   );
   const control = useAtomCommand(threadEnvironment.controlQueue, "update message queue");
-  const { waitingControls: controls, retryPreparation } = threadDeliveryControls(
+  const {
+    waitingControls: controls,
+    retryPreparation,
+    resumeUnsentRun,
+  } = threadDeliveryControls(
     thread,
     {
       queueHold: props.canHold,
       promoteQueuedMessage: props.canPromote,
       claudeActiveSteering: props.claudeActiveSteering,
       preparedRunRetry: props.canRetryPreparation,
+      resumeUnsentRun: props.canResumeUnsentRun,
     },
     (input) => void control({ environmentId: props.environmentId, input }),
     props.workspaceMissing,
@@ -70,16 +76,19 @@ export function WaitingThreadMessages(props: {
     | null
   >(null);
   const offline = !props.connected || detail.status !== "live";
-  const retryButton = retryPreparation ? (
-    <Pressable
-      accessibilityRole="button"
-      disabled={offline || !!draft}
-      onPress={retryPreparation}
-      className="min-h-11 justify-center px-2 disabled:opacity-50"
-    >
-      <Text className="text-sm text-foreground">Retry worktree setup</Text>
-    </Pressable>
-  ) : null;
+  const retryButton =
+    retryPreparation || resumeUnsentRun ? (
+      <Pressable
+        accessibilityRole="button"
+        disabled={offline || !!draft}
+        onPress={retryPreparation ?? resumeUnsentRun}
+        className="min-h-11 justify-center px-2 disabled:opacity-50"
+      >
+        <Text className="text-sm text-foreground">
+          {retryPreparation ? "Retry worktree setup" : "Resume unsent message"}
+        </Text>
+      </Pressable>
+    ) : null;
   if (!runs?.length || !content) return retryButton;
   const target = runs.find((run) => run.runId === draft?.runId);
   const editing = target !== undefined;

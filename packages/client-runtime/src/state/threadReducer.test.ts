@@ -112,6 +112,84 @@ describe("applyThreadDetailEvent", () => {
     }
   });
 
+  it("offers resume for an unsent workspace request only after repair on supported servers", () => {
+    const runId = RunId.make("unsent");
+    const common = {
+      ...baseEventFields,
+      sequence: 2,
+      occurredAt: baseThread.createdAt,
+      aggregateKind: "thread",
+      aggregateId: baseThread.id,
+    } as const;
+    const failed = applyThreadDetailEvent(baseThread, {
+      ...common,
+      type: "thread.session-set",
+      payload: {
+        threadId: baseThread.id,
+        resumableRunId: runId,
+        session: {
+          threadId: baseThread.id,
+          status: "error",
+          providerName: "codex",
+          runtimeMode: "full-access",
+          activeTurnId: null,
+          lastError: "directory missing",
+          updatedAt: baseThread.createdAt,
+        },
+      },
+    });
+    if (failed.kind !== "updated") throw Error("missing unsent request");
+    const sent: unknown[] = [];
+    const dispatch = (input: unknown) => {
+      sent.push(input);
+    };
+    const caps = { resumeUnsentRun: true };
+    expect(threadDeliveryControls(failed.thread, {}, dispatch).resumeUnsentRun).toBeUndefined();
+    expect(
+      threadDeliveryControls(failed.thread, caps, dispatch, true).resumeUnsentRun,
+    ).toBeUndefined();
+    const repaired = applyThreadDetailEvent(failed.thread, {
+      ...common,
+      sequence: 3,
+      type: "thread.meta-updated",
+      payload: { threadId: baseThread.id, worktreePath: null, updatedAt: baseThread.createdAt },
+    });
+    if (repaired.kind !== "updated") throw Error("missing update");
+    expect(
+      threadDeliveryControls(
+        { ...repaired.thread, archivedAt: baseThread.createdAt },
+        caps,
+        dispatch,
+      ).resumeUnsentRun,
+    ).toBeUndefined();
+    threadDeliveryControls(repaired.thread, caps, dispatch).resumeUnsentRun?.();
+    expect(sent).toEqual([{ type: "run.resume", threadId: baseThread.id, runId }]);
+    const neighbor = {
+      runId: RunId.make("later"),
+      messageId: MessageId.make("second"),
+      queueHeld: true,
+    };
+    const resumed = applyThreadDetailEvent(
+      { ...repaired.thread, waitingRuns: [neighbor] },
+      {
+        ...common,
+        sequence: 4,
+        type: "thread.turn-start-requested",
+        payload: {
+          threadId: baseThread.id,
+          manualContinuationOfRunId: runId,
+          messageId: MessageId.make("first"),
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          createdAt: baseThread.createdAt,
+        },
+      },
+    );
+    if (resumed.kind !== "updated") throw Error("missing resume");
+    expect(resumed.thread.resumableRunId).toBeUndefined();
+    expect(resumed.thread.waitingRuns).toEqual([{ ...neighbor, queueHeld: false }]);
+  });
+
   it("offers setup retry without neighbors only on capable servers and releases held neighbors on replay", () => {
     const runId = RunId.make("setup");
     const common = {
