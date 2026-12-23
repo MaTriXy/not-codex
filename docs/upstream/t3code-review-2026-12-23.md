@@ -30,11 +30,39 @@ December snapshot. Earlier deferred work still holds back `lastIntegrated`.
   architecture stay local. The ledger records the provider editor and native header
   prerequisites for follow-up.
 
+## Attachment and retry follow-up
+
+At public commit `3a3b65e21629477c35c2a4a2a14b48ad39e123b2`, the audit covers the
+contiguous range through `84b9d9bc2d`. This pass recorded 11 ports, three deferrals
+and one rejection, leaving 20,072 unclassified commits. The integration checkpoint
+remains unchanged. The earlier ledger entry for `e9f50c3efc` lacked its upload route
+and client queue in this checkout. Both now have implementation and regression tests.
+
+The web and desktop composer uploads files before dispatch, retains a retry source and
+uses per-thread copies. A transaction failure leaves previously committed files intact.
+Mobile can read file links and continues sending inline images. The mobile upload queue
+and the web stash are separate outstanding changes. Codex model discovery accepts
+the audio modality advertised by CLI 0.179.0. Audio input support is a separate feature.
+
+## Migration dependencies
+
+- Automations, Monkey Loopy and LoopAny share [AgentHarnessRunner](../../apps/server/src/orchestration/Layers/AgentHarnessRunner.ts).
+  Its interface covers creating a thread, starting and interrupting turns, and waiting for
+  a projected result. Preserve the caller's model instance, runtime mode, worktree and run
+  identity when moving these methods to the new orchestrator.
+- Keep integration runs and connector state from migrations 034 through 038. Exercise
+  cancellation, restart recovery and replay with the automation and integration suites
+  before switching event sources. A delayed deletion must finish before the next session
+  reuses a thread ID.
+- Keep Pi alongside the upstream providers. Pi gets file paths in text and only images
+  in its image array. OpenCode has a separate native file allowlist.
+- The older draft storage version is still readable. When a logical project key contains a
+  workspace path, preserve the concrete project ID across a reload. The remaining model
+  selection changes in `84b9d9bc2d` must preserve explicit provider choices.
+
 ## Continuing the review
 
-Use the [bounded audit](./t3code-sync.md#local-audit) to resume at `88be5631ff`.
-Review the next attachment changes across server and client together. The orchestration
-replacement in `de34391427` touches 1,907 files and changes provider ownership. Before
-moving to it, map the fork’s automation, Loopy, LoopAny, multi-provider and persisted
-session behavior to the replacement. Test migration and reconnects using isolated copies
-of older databases. Review hosted services, analytics and product identity separately.
+Resume the [bounded audit](./t3code-sync.md#local-audit) at `45c0dff8ec`. The
+orchestration replacement in `de34391427` touches 1,907 files and changes provider
+ownership. Test migration and reconnects using isolated copies of older databases.
+Review hosted services, analytics and product identity separately.

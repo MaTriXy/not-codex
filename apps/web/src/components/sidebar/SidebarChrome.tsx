@@ -120,11 +120,13 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter() {
   const { isMobile, setOpenMobile } = useSidebar();
   const currentFooterPage = useLocation({
     select: (location) =>
-      location.pathname === "/usage"
-        ? "usage"
-        : location.pathname === "/pull-requests"
-          ? "pull-requests"
-          : null,
+      /^\/projects\/[^/]+\/?$/.test(location.pathname)
+        ? "project-settings"
+        : location.pathname === "/usage"
+          ? "usage"
+          : location.pathname === "/pull-requests"
+            ? "pull-requests"
+            : null,
   });
   const { environments } = useEnvironments();
   const pullRequestsSupported = environments.some(

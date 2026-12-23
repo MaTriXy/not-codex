@@ -120,6 +120,38 @@ describe("PiAdapter", () => {
     ),
   );
 
+  it.effect("keeps file paths in Pi prompts without encoding documents as images", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fake = makeFakeRuntime(yield* Queue.unbounded<PiRpcEvent>());
+        const testLayer = Layer.mergeAll(
+          Layer.succeed(PiRuntime, fake.runtime),
+          ServerConfig.layerTest(process.cwd(), { prefix: "notcodex-pi-file-" }),
+        ).pipe(Layer.provideMerge(NodeServices.layer));
+        const adapter = yield* makePiAdapter(settings).pipe(Effect.provide(testLayer));
+        yield* adapter.startSession({ threadId, runtimeMode: "approval-required" });
+        const message = '[Attached file "notes.pdf" is saved at path "/tmp/notes.pdf"]';
+        yield* adapter.sendTurn({
+          threadId,
+          input: message,
+          attachments: [
+            {
+              type: "file",
+              id: "thread-12345678-1234-1234-1234-123456789abc-pdf",
+              name: "notes.pdf",
+              mimeType: "application/pdf",
+              sizeBytes: 128,
+            },
+          ],
+        });
+        expect(fake.commands.find((command) => command.type === "prompt")).toEqual({
+          type: "prompt",
+          message,
+        });
+      }),
+    ),
+  );
+
   it.effect("round-trips permission bridge decisions through extension UI", () =>
     Effect.scoped(
       Effect.gen(function* () {

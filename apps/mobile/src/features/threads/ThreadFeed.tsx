@@ -1,7 +1,13 @@
 import * as Haptics from "expo-haptics";
 import { KeyboardAwareLegendList } from "@legendapp/list/keyboard";
 import { type LegendListRef } from "@legendapp/list/react-native";
-import type { EnvironmentId, MessageId, ThreadId, TurnId } from "@notcodex/contracts";
+import type {
+  ChatAttachment,
+  EnvironmentId,
+  MessageId,
+  ThreadId,
+  TurnId,
+} from "@notcodex/contracts";
 import {
   CHAT_LIST_ANCHOR_OFFSET,
   resolveChatListAnchoredEndSpace,
@@ -29,6 +35,7 @@ import {
 } from "react-native-nitro-markdown";
 import {
   ActivityIndicator,
+  Alert,
   Image,
   Linking,
   Platform,
@@ -151,16 +158,51 @@ export interface ThreadFeedProps {
   } | null;
 }
 
-function MessageAttachmentImage(props: {
+function MessageAttachment(props: {
   readonly environmentId: EnvironmentId;
-  readonly attachmentId: string;
+  readonly attachment: ChatAttachment;
   readonly className: string;
   readonly onPressImage: (uri: string, headers?: Record<string, string>) => void;
 }) {
-  const uri = useAssetUrl(props.environmentId, {
-    _tag: "attachment",
-    attachmentId: props.attachmentId,
-  });
+  const { attachment, environmentId } = props;
+  const uri = useAssetUrl(
+    environmentId,
+    attachment.type === "image" || attachment.type === "file"
+      ? {
+          _tag: "attachment",
+          attachmentId: attachment.id,
+          ...(attachment.type === "file"
+            ? { fileName: attachment.name, mimeType: attachment.mimeType }
+            : {}),
+        }
+      : null,
+  );
+  if (attachment.type !== "image") {
+    return (
+      <Pressable
+        accessibilityRole="link"
+        disabled={!uri}
+        onPress={() => {
+          if (uri)
+            void Linking.openURL(uri).catch(() =>
+              Alert.alert("Unable to open file", attachment.name),
+            );
+        }}
+        className="min-w-0 rounded-lg bg-neutral-100 px-3 py-2 dark:bg-neutral-800"
+      >
+        <Text numberOfLines={1} className="text-sm text-foreground">
+          {attachment.name}
+        </Text>
+        <Text className="text-xs text-foreground-muted">
+          {attachment.type !== "file"
+            ? "Unsupported attachment"
+            : uri
+              ? "Download file"
+              : "File unavailable"}
+        </Text>
+      </Pressable>
+    );
+  }
 
   if (uri === null) {
     return (
@@ -913,10 +955,10 @@ function renderFeedEntry(
             ) : null}
             {attachments.map((attachment) => {
               return (
-                <MessageAttachmentImage
+                <MessageAttachment
                   key={attachment.id}
                   environmentId={props.environmentId}
-                  attachmentId={attachment.id}
+                  attachment={attachment}
                   className="aspect-[1.3] w-full rounded-[14px] bg-white/15"
                   onPressImage={props.onPressImage}
                 />
@@ -974,10 +1016,10 @@ function renderFeedEntry(
         ) : null}
         {attachments.map((attachment) => {
           return (
-            <MessageAttachmentImage
+            <MessageAttachment
               key={attachment.id}
               environmentId={props.environmentId}
-              attachmentId={attachment.id}
+              attachment={attachment}
               className="mt-1.5 aspect-[1.3] w-full rounded-[18px] bg-neutral-200 dark:bg-neutral-800"
               onPressImage={props.onPressImage}
             />

@@ -209,11 +209,23 @@ const CodexErrorInfoCompatibilityExports = new Set([
   "V2TurnCompletedNotification",
 ]);
 
-function applyCodex0151DefinitionCompatibility(
+function applyDefinitionCompatibility(
   exportName: string,
   definitionName: string,
   definitionSchema: Schema.Json,
 ): Schema.Json {
+  // Newer Codex model catalogs include audio even for text-only clients.
+  if (
+    exportName === "V2ModelListResponse" &&
+    definitionName === "InputModality" &&
+    definitionSchema !== null &&
+    typeof definitionSchema === "object" &&
+    "enum" in definitionSchema &&
+    Array.isArray(definitionSchema.enum) &&
+    !definitionSchema.enum.includes("audio")
+  ) {
+    return { ...definitionSchema, enum: [...definitionSchema.enum, "audio"] };
+  }
   if (
     !CodexErrorInfoCompatibilityExports.has(exportName) ||
     definitionName !== "CodexErrorInfo" ||
@@ -716,7 +728,7 @@ const generateFiles = Effect.fn("generateFiles")(function* () {
     for (const [definitionName, definitionSchema] of Object.entries(parsed.definitions ?? {})) {
       const compatibleDefinitionSchema =
         Codex0150DefinitionSchemas[definitionName] ??
-        applyCodex0151DefinitionCompatibility(file.exportName, definitionName, definitionSchema);
+        applyDefinitionCompatibility(file.exportName, definitionName, definitionSchema);
       aggregateSchemas[localDefinitionNames.get(definitionName)!] = stripNullDefaults(
         normalizeNullableTypes(
           rewriteExternalRefs(

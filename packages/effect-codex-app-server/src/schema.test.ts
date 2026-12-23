@@ -15,6 +15,7 @@ const isServerNotificationCollabAgentToolCallStatus = Schema.is(
 const isV2ThreadResumeResponseCollabAgentToolCallStatus = Schema.is(
   CodexSchema.V2ThreadResumeResponse__CollabAgentToolCallStatus,
 );
+const decodeModelListResponse = Schema.decodeUnknownSync(CodexSchema.V2ModelListResponse);
 const isGetAccountResponse = Schema.is(CodexSchema.V2GetAccountResponse);
 const isThreadReadResponse = Schema.is(CodexSchema.V2ThreadReadResponse);
 const isThreadResumeResponse = Schema.is(CodexSchema.V2ThreadResumeResponse);
@@ -228,4 +229,23 @@ it("accepts Codex 0.150 account plan values", () => {
 
     assert.equal(isGetAccountResponse(accountResponse), true);
   }
+});
+
+it("accepts Codex model lists with audio alongside older text and image models", () => {
+  const model = {
+    id: "demo",
+    model: "demo",
+    displayName: "Demo",
+    description: "Test model",
+    hidden: false,
+    isDefault: true,
+    defaultReasoningEffort: "medium",
+    supportedReasoningEfforts: [],
+  };
+  const result = decodeModelListResponse({
+    data: [{ ...model, inputModalities: ["text", "image", "audio"] }, model],
+    nextCursor: null,
+  });
+  assert.deepEqual(result.data[0]?.inputModalities, ["text", "image", "audio"]);
+  assert.isUndefined(result.data[1]?.inputModalities);
 });

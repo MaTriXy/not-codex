@@ -702,9 +702,13 @@ export function makePiAdapter(settings: PiSettings, options?: PiAdapterLiveOptio
     const sendTurn: PiAdapterShape["sendTurn"] = Effect.fn("PiAdapter.sendTurn")(function* (input) {
       const context = yield* requireSession(input.threadId);
       const text = input.input?.trim();
-      const images = yield* Effect.forEach(input.attachments ?? [], resolveAttachment, {
-        concurrency: 1,
-      });
+      const images = yield* Effect.forEach(
+        (input.attachments ?? []).filter((attachment) => attachment.type === "image"),
+        resolveAttachment,
+        {
+          concurrency: 1,
+        },
+      );
       if (!text && images.length === 0) {
         return yield* new ProviderAdapterValidationError({
           provider: PROVIDER,

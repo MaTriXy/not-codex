@@ -1,3 +1,4 @@
+import { releaseComposerDraftUploads } from "../lib/composerDraftUploads";
 import { autoAnimate } from "@formkit/auto-animate";
 import { useAtomValue } from "@effect/atom-react";
 import * as Schema from "effect/Schema";
@@ -397,6 +398,7 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
   const promptPreview = composer.prompt.trim().split("\n", 1)[0] ?? "";
   const attachmentCount =
     Math.max(composer.images.length, composer.persistedAttachments.length) +
+    composer.files.length +
     composer.terminalContexts.length +
     composer.elementContexts.length +
     composer.previewAnnotations.length +
@@ -538,7 +540,10 @@ const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
     props.scopedProjectKeys,
   ]);
   const handleDiscard = useCallback(
-    (draftId: DraftId) => clearDraftThread(draftId),
+    (draftId: DraftId) => {
+      releaseComposerDraftUploads(draftId);
+      clearDraftThread(draftId);
+    },
     [clearDraftThread],
   );
   if (drafts.length === 0) return null;
