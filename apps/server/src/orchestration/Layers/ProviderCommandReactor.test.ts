@@ -980,6 +980,108 @@ describe("ProviderCommandReactor", () => {
     expect(harness.sendTurn).not.toHaveBeenCalled();
   });
 
+  it("sends an explicitly selected queued model even when it matches the thread default", async () => {
+    const gate = Deferred.makeUnsafe<void>();
+    const harness = await createHarness({ serverActivation: Deferred.await(gate) });
+    const queued = queueAfterActive("default-model");
+    await harness.runEffect(harness.engine.dispatch(queued));
+    const [run] = (await harness.history()).runs;
+    if (!run) throw new Error("Missing queued run");
+    await harness.runEffect(
+      harness.engine.dispatch({
+        type: "queued-run.edit",
+        threadId: queued.threadId,
+        runId: run.id,
+        commandId: CommandId.make("explicit-default"),
+        text: queued.text,
+        modelSelection: run.modelSelection,
+      }),
+    );
+    await harness.runEffect(Deferred.succeed(gate, undefined));
+    await waitFor(() => harness.sendTurn.mock.calls.length === 1);
+    expect(harness.sendTurn.mock.calls[0]?.[0]).toMatchObject({
+      modelSelection: run.modelSelection,
+    });
+  });
+
+  it.each(["explicit", "implicit"] as const)(
+    "edits an %s queued model on its admitted provider and delivers the latest edit after restart",
+    async (selection) => {
+      const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-model-edit-"));
+      const options = { baseDir, fileBacked: true, serverActivation: Effect.never };
+      const first = await createHarness(options);
+      const queued = queueAfterActive("model");
+      const original = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5-codex" };
+      await first.runEffect(
+        first.engine.dispatch(
+          selection === "explicit" ? { ...queued, modelSelection: original } : queued,
+        ),
+      );
+      const [run] = (await first.history()).runs;
+      if (!run) throw new Error("Missing queued model");
+      const changed = {
+        ...original,
+        model: "gpt-5.1-codex",
+        options: [{ id: "reasoningEffort", value: "high" }],
+      };
+      const edit = {
+        type: "queued-run.edit",
+        threadId: queued.threadId,
+        runId: run.id,
+        commandId: CommandId.make("model-edit"),
+        text: "revised",
+        modelSelection: changed,
+      } as const;
+      await expect(
+        first.runEffect(
+          first.engine.dispatch({
+            ...edit,
+            commandId: CommandId.make("wrong-provider"),
+            modelSelection: { ...changed, instanceId: ProviderInstanceId.make("claudeAgent") },
+          }),
+        ),
+      ).rejects.toThrow(/provider instance/);
+      expect((await first.history()).runs[0]?.modelSelection).toEqual(original);
+      expect((await first.detail())?.messages[0]?.text).toBe(queued.text);
+      const receipt = await first.runEffect(first.engine.dispatch(edit));
+      for (const modelSelection of [
+        undefined,
+        original,
+        { ...changed, options: [{ id: "reasoningEffort", value: "low" }] },
+      ]) {
+        await expect(
+          first.runEffect(first.engine.dispatch({ ...edit, modelSelection })),
+        ).rejects.toThrow(/already used/);
+      }
+      await first.runEffect(
+        first.engine.dispatch({
+          type: "queued-run.edit",
+          threadId: queued.threadId,
+          runId: run.id,
+          commandId: CommandId.make("new-text"),
+          text: "final text",
+        }),
+      );
+      expect((await first.history()).runs[0]?.modelSelection).toEqual(changed);
+      expect((await first.detail())?.modelSelection).toEqual(original);
+      await closeHarness();
+      const released = await createHarness({ baseDir, fileBacked: true });
+      await waitFor(async () => (await released.history()).runs[0]?.status === "running");
+      expect(released.sendTurn.mock.calls).toMatchObject([
+        [{ input: "final text", modelSelection: changed }],
+      ]);
+      expect(await released.runEffect(released.engine.dispatch(edit))).toMatchObject({
+        sequence: receipt.sequence,
+        replayed: true,
+      });
+      await expect(
+        released.runEffect(
+          released.engine.dispatch({ ...edit, commandId: CommandId.make("too-late") }),
+        ),
+      ).rejects.toThrow(/waiting/);
+    },
+  );
+
   it("edits only waiting text, preserves image and queue order and replays the receipt after release", async () => {
     const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-queue-edit-"));
     const options = { baseDir, fileBacked: true, serverActivation: Effect.never };

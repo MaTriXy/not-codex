@@ -4663,7 +4663,7 @@ function ChatViewContent(props: ChatViewProps) {
     serverThread.interactionMode === interactionMode;
   const updateWaitingRun = async (
     action:
-      | { type: "edit"; runId: RunId; text: string }
+      | { type: "edit"; runId: RunId; text: string; modelSelection?: ModelSelection | undefined }
       | { type: "cancel"; runId: RunId }
       | { type: "move"; runId: RunId; beforeRunId: RunId | null },
   ) => {
@@ -4671,7 +4671,14 @@ function ChatViewContent(props: ChatViewProps) {
     const input = { threadId: serverThread.id, runId: action.runId };
     const result =
       action.type === "edit"
-        ? await editQueuedRun({ environmentId, input: { ...input, text: action.text } })
+        ? await editQueuedRun({
+            environmentId,
+            input: {
+              ...input,
+              text: action.text,
+              ...(action.modelSelection ? { modelSelection: action.modelSelection } : {}),
+            },
+          })
         : action.type === "move"
           ? await reorderQueuedRun({
               environmentId,
@@ -6367,9 +6374,14 @@ function ChatViewContent(props: ChatViewProps) {
                         composerElementContextsRef={composerElementContextsRef}
                         onSend={onSend}
                         canQueueMessage={canQueueMessage}
+                        canEditWaitingModel={
+                          attachmentEnvironmentConfig?.environment.capabilities
+                            .queuedRunModelEdit === true
+                        }
                         onEditWaiting={
                           attachmentEnvironmentConfig?.environment.capabilities.queuedRunEdit
-                            ? (runId, text) => updateWaitingRun({ type: "edit", runId, text })
+                            ? (runId, text, modelSelection) =>
+                                updateWaitingRun({ type: "edit", runId, text, modelSelection })
                             : undefined
                         }
                         onMoveWaiting={

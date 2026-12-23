@@ -925,9 +925,10 @@ export const OrchestrationV2ProviderSwitch = Schema.Struct({
 }).annotate({ parseOptions: { onExcessProperty: "error" } });
 export type OrchestrationV2ProviderSwitch = typeof OrchestrationV2ProviderSwitch.Type;
 
-// Text-only edits leave the admitted model, attachments and queue position intact.
+// Omitting modelSelection keeps the admitted model. Provider ownership stays fixed.
 export const OrchestrationV2QueuedRunEdit = Schema.Struct({
   type: Schema.Literal("queued-run.edit"),
+  modelSelection: Schema.optional(ModelSelection),
   commandId: CommandId,
   threadId: ThreadId,
   runId: RunId,
@@ -1380,6 +1381,7 @@ export const ThreadInteractionModeSetPayload = Schema.Struct({
 
 export const ThreadMessageSentPayload = Schema.Struct({
   editedQueuedRunId: Schema.optionalKey(RunId),
+  editedQueuedModelSelection: Schema.optionalKey(ModelSelection),
   queueAfterActive: Schema.optionalKey(Schema.Literal(true)),
   threadId: ThreadId,
   messageId: MessageId,

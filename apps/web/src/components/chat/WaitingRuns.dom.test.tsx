@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { MessageId, RunId } from "@notcodex/contracts";
+import { MessageId, ProviderInstanceId, RunId } from "@notcodex/contracts";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
@@ -56,6 +56,7 @@ it("moves by stable run IDs without cancelling or submitting the form", () => {
 it("keeps an edit on failure and saves against the same run without submitting the composer", async () => {
   const host = document.createElement("div");
   const root = createRoot(host);
+  const selected = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.1-codex" };
   const onEdit = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
   const onSubmit = vi.fn();
   const id = MessageId.make("message");
@@ -80,6 +81,7 @@ it("keeps an edit on failure and saves against the same run without submitting t
             runs={runs}
             messages={messages}
             onEdit={onEdit}
+            editModel={selected}
             onCancel={undefined}
             disabled={false}
           />
@@ -102,10 +104,12 @@ it("keeps an edit on failure and saves against the same run without submitting t
     });
     await click("Save queued edit");
     expect(host.querySelector("textarea")?.value).toBe("revised");
+    await click("Use gpt-5.1-codex for this queued message");
+    expect(host.querySelector<HTMLInputElement>('input[type="checkbox"]')?.checked).toBe(true);
     await click("Save queued edit");
     expect(onEdit.mock.calls).toEqual([
       ["run", "revised"],
-      ["run", "revised"],
+      ["run", "revised", selected],
     ]);
     expect(host.querySelector("textarea")).toBeNull();
     expect(onSubmit).not.toHaveBeenCalled();

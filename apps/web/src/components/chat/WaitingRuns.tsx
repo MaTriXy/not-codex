@@ -1,5 +1,5 @@
 import { waitingRunContent } from "@notcodex/client-runtime/state/threads";
-import type { OrchestrationThread, RunId } from "@notcodex/contracts";
+import type { ModelSelection, OrchestrationThread, RunId } from "@notcodex/contracts";
 import { PencilIcon, ArrowUpIcon, ArrowDownIcon, XIcon } from "lucide-react";
 import { useMemo, useState } from "react";
 
@@ -9,16 +9,25 @@ export function WaitingRuns({
   onCancel,
   onMove,
   onEdit,
+  editModel,
   disabled,
 }: {
   runs: NonNullable<OrchestrationThread["waitingRuns"]>;
   messages: OrchestrationThread["messages"];
-  onEdit?: ((runId: RunId, text: string) => Promise<boolean>) | undefined;
+  editModel?: ModelSelection | undefined;
+  onEdit?:
+    | ((runId: RunId, text: string, modelSelection?: ModelSelection) => Promise<boolean>)
+    | undefined;
   onMove?: ((runId: RunId, beforeRunId: RunId | null) => void) | undefined;
   onCancel: ((runId: RunId) => void) | undefined;
   disabled: boolean;
 }) {
-  const [draft, setDraft] = useState<{ runId: RunId; text: string; saving?: boolean } | null>(null);
+  const [draft, setDraft] = useState<{
+    runId: RunId;
+    text: string;
+    modelSelection?: ModelSelection | undefined;
+    saving?: boolean;
+  } | null>(null);
   const content = useMemo(() => waitingRunContent(runs, messages), [runs, messages]);
   const editing = runs.some((run) => run.runId === draft?.runId);
   return (
@@ -31,18 +40,39 @@ export function WaitingRuns({
           <span className="shrink-0 text-muted-foreground">Queued {index + 1}</span>
           {onEdit && draft?.runId === runId ? (
             <>
-              <textarea
-                aria-label="Queued message text"
-                rows={2}
-                className="min-w-0 flex-1 resize-y rounded-md border border-border bg-background px-2 py-1 text-foreground"
-                value={draft.text}
-                disabled={draft.saving}
-                onChange={(e) => setDraft({ ...draft, text: e.currentTarget.value })}
-                onKeyDown={(event) => {
-                  event.stopPropagation();
-                  if (event.key === "Escape" && !draft.saving) setDraft(null);
-                }}
-              />
+              <div className="min-w-0 flex-1">
+                <textarea
+                  aria-label="Queued message text"
+                  rows={2}
+                  className="block w-full resize-y rounded-md border border-border bg-background px-2 py-1 text-foreground"
+                  value={draft.text}
+                  disabled={draft.saving}
+                  onChange={(e) => setDraft({ ...draft, text: e.currentTarget.value })}
+                  onKeyDown={(event) => {
+                    event.stopPropagation();
+                    if (event.key === "Escape" && !draft.saving) setDraft(null);
+                  }}
+                />
+                {editModel && (
+                  <label className="mt-1 flex min-w-0 items-center gap-1 text-muted-foreground">
+                    <input
+                      type="checkbox"
+                      aria-label={`Use ${(draft.modelSelection ?? editModel).model} for this queued message`}
+                      checked={draft.modelSelection !== undefined}
+                      disabled={draft.saving}
+                      onChange={(event) =>
+                        setDraft({
+                          ...draft,
+                          modelSelection: event.currentTarget.checked ? editModel : undefined,
+                        })
+                      }
+                    />
+                    <span className="truncate">
+                      Use {(draft.modelSelection ?? editModel).model}
+                    </span>
+                  </label>
+                )}
+              </div>
               <button
                 type="button"
                 aria-label="Save queued edit"
@@ -50,7 +80,10 @@ export function WaitingRuns({
                 disabled={disabled || draft.saving || !draft.text.trim()}
                 onClick={async () => {
                   setDraft({ ...draft, saving: true });
-                  const saved = await onEdit(runId, draft.text);
+                  const saved =
+                    editModel && draft.modelSelection
+                      ? await onEdit(runId, draft.text, draft.modelSelection)
+                      : await onEdit(runId, draft.text);
                   setDraft((current) =>
                     current?.runId === runId ? (saved ? null : draft) : current,
                   );

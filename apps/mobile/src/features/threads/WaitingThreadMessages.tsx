@@ -1,5 +1,5 @@
 import { waitingRunContent } from "@notcodex/client-runtime/state/threads";
-import type { EnvironmentId, RunId, ThreadId } from "@notcodex/contracts";
+import type { ModelSelection, EnvironmentId, RunId, ThreadId } from "@notcodex/contracts";
 import * as Option from "effect/Option";
 import { useMemo, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
@@ -14,6 +14,7 @@ export function WaitingThreadMessages(props: {
   canCancel: boolean;
   canMove: boolean;
   canEdit: boolean;
+  editModel?: ModelSelection | undefined;
   connected: boolean;
 }) {
   const detail = useThreadDetail({ environmentId: props.environmentId, threadId: props.threadId });
@@ -27,7 +28,12 @@ export function WaitingThreadMessages(props: {
   const move = useAtomCommand(threadEnvironment.reorderQueuedRun, "reorder queued message");
   const cancel = useAtomCommand(threadEnvironment.cancelQueuedRun, "cancel queued message");
   const edit = useAtomCommand(threadEnvironment.editQueuedRun, "edit queued message");
-  const [draft, setDraft] = useState<{ runId: RunId; text: string; saving?: boolean } | null>(null);
+  const [draft, setDraft] = useState<{
+    runId: RunId;
+    text: string;
+    modelSelection?: ModelSelection | undefined;
+    saving?: boolean;
+  } | null>(null);
   if (!runs?.length || !content) return null;
   const offline = !props.connected || detail.status !== "live";
   const editing = runs.some((run) => run.runId === draft?.runId);
@@ -38,14 +44,36 @@ export function WaitingThreadMessages(props: {
           <Text className="text-xs text-foreground-muted">Queued {index + 1}</Text>
           {props.canEdit && draft?.runId === runId ? (
             <>
-              <AppTextInput
-                accessibilityLabel="Queued message text"
-                className="flex-1 text-sm text-foreground"
-                multiline
-                editable={!draft.saving}
-                value={draft.text}
-                onChangeText={(text) => setDraft({ ...draft, text })}
-              />
+              <View className="min-w-0 flex-1">
+                <AppTextInput
+                  accessibilityLabel="Queued message text"
+                  className="text-sm text-foreground"
+                  multiline
+                  editable={!draft.saving}
+                  value={draft.text}
+                  onChangeText={(text) => setDraft({ ...draft, text })}
+                />
+                {props.editModel ? (
+                  <Pressable
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked: draft.modelSelection !== undefined }}
+                    accessibilityLabel={`Use ${(draft.modelSelection ?? props.editModel).model} for this queued message`}
+                    className="min-h-11 justify-center"
+                    disabled={draft.saving}
+                    onPress={() =>
+                      setDraft({
+                        ...draft,
+                        modelSelection: draft.modelSelection ? undefined : props.editModel,
+                      })
+                    }
+                  >
+                    <Text className="text-xs text-foreground-muted" numberOfLines={2}>
+                      {draft.modelSelection ? "☑" : "☐"} Use{" "}
+                      {(draft.modelSelection ?? props.editModel).model}
+                    </Text>
+                  </Pressable>
+                ) : null}
+              </View>
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Save queued edit"
@@ -55,7 +83,14 @@ export function WaitingThreadMessages(props: {
                   setDraft({ ...draft, saving: true });
                   const result = await edit({
                     environmentId: props.environmentId,
-                    input: { threadId: props.threadId, runId, text: draft.text },
+                    input: {
+                      threadId: props.threadId,
+                      runId,
+                      text: draft.text,
+                      ...(props.editModel && draft.modelSelection
+                        ? { modelSelection: draft.modelSelection }
+                        : {}),
+                    },
                   });
                   setDraft((current) =>
                     current?.runId === runId ? (result._tag === "Failure" ? draft : null) : current,

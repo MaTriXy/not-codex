@@ -188,7 +188,16 @@ const makeOrchestrationEngine = Effect.gen(function* () {
             original.value.commandId === command.commandId
               ? original.value.payload
               : undefined;
-          if (edit?.editedQueuedRunId !== command.runId || edit.text !== command.text) {
+          const originalSelection = edit?.editedQueuedModelSelection;
+          const matchesSelection =
+            command.modelSelection && originalSelection
+              ? modelSelectionsEqual(originalSelection, command.modelSelection)
+              : command.modelSelection === originalSelection;
+          if (
+            edit?.editedQueuedRunId !== command.runId ||
+            edit.text !== command.text ||
+            !matchesSelection
+          ) {
             return yield* new OrchestrationCommandIdConflictError({
               commandId: command.commandId,
               receiptAggregateKind: "queue edit",

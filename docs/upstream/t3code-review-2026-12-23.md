@@ -666,6 +666,23 @@ four commands and three skills. The 2.x snapshot stays in warning status
 until the separate session and text generation adapters are integrated.
 No model turn was submitted. Keep the parent orchestration disposition open.
 
+## Changing a waiting run’s model
+
+Continue the `queued-run.edit` contract in `de34391427` against the
+`58deeea244` snapshot. Advertise `queuedRunModelEdit` separately so
+older servers keep receiving text-only edits. Web and mobile offer an
+unchecked option to apply the current model and its settings. Leaving it
+unchecked preserves the admitted selection.
+
+The command transaction validates queue membership, message identity
+and provider instance before updating the run and saving its receipt.
+Reject retries that change the model or options. At release resolve the
+selection from the stored run again, since a concurrent edit may have
+superseded the original request. Pin the model even when it matches
+the thread default so an active session cannot apply a stale model. Preserve the thread default, queue
+order and attachments. Verify both paths across SQLite restarts. Context
+and attachment replacement remain open.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `cb49e5d720`. The
