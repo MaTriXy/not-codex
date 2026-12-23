@@ -344,10 +344,6 @@ function ProjectDetail({ group }: { group: SidebarProjectSnapshot }) {
       ),
     [providers, settings],
   );
-  const modelOptionsByInstance = useMemo(
-    () => getCustomModelOptionsByInstance(settings, providers),
-    [providers, settings],
-  );
   const selectedInstance = representative.defaultModelSelection
     ? instanceEntries.find(
         (entry) =>
@@ -364,6 +360,16 @@ function ProjectDetail({ group }: { group: SidebarProjectSnapshot }) {
       : fallbackInstance?.models[0]
         ? createModelSelection(fallbackInstance.instanceId, fallbackInstance.models[0].slug)
         : null;
+  const modelOptionsByInstance = useMemo(
+    () =>
+      getCustomModelOptionsByInstance(
+        settings,
+        providers,
+        resolvedSelection?.instanceId,
+        resolvedSelection?.model,
+      ),
+    [providers, settings, resolvedSelection?.instanceId, resolvedSelection?.model],
+  );
   const storedThreadEnvMode = representative.defaultThreadEnvMode ?? null;
 
   const persistScripts = useCallback(

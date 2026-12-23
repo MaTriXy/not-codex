@@ -711,6 +711,20 @@ The other five changes in this window depend on upcoming V2 projections,
 grouped sidebar rows, the integrated updater or the Word renderer. Record them
 as deferred. Leave the continuous audit and import boundaries unchanged.
 
+## Provider catalogs and saved selections
+
+Continue `cb49e5d720` in both clients. Show a saved OpenCode model as
+unavailable when a catalog refresh omits it. Keep the selection scoped to
+its instance and preserve the saved options until discovery returns.
+Honor hidden models and disabled plan mode. Validate known model options
+against the catalog again after recovery. Other drivers keep their usual
+fallbacks.
+
+Mobile model settings can refresh discovery for new tasks and existing
+threads. Concurrent taps share a request only within the same environment.
+Do not commit a staged model on refresh. Leave the upstream disposition
+open for connection readiness, stale idle events and steer admission.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `cb49e5d720`. The
