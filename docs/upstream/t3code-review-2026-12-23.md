@@ -588,6 +588,24 @@ still owned by that session. Interactive turn cancellation, server ownership
 and model catalog changes in the same upstream commit still need review.
 Leave the audit boundary at `0009aacdf1` until that work is accounted for.
 
+## Claude plugin settings through `58deeea244`
+
+The SDK, skill scanner and slash command probe now share the Claude
+`--settings` parser. Launch plugin switches take precedence over local
+project settings. Managed policy still wins. Inline JSON and paths with
+spaces can be quoted. If reading fails, discovery uses the other settings
+layers and startup reports an error without quoting the supplied value.
+
+The periodic capability check keeps hooks and MCP servers off. Only
+validated plugin switches and the three supported Anthropic authentication
+and endpoint keys can pass through from launch settings. Ignore those keys
+in relative files so a project cannot set account credentials for the probe.
+
+The latest audit found 20,157 commits past the continuous checkpoint.
+After these four decisions, 20,056 remain unclassified. The upstream
+subagent paging cleanup is already satisfied. The Issues translation
+and owned-task wait query depend on surfaces still missing here.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `cb49e5d720`. The

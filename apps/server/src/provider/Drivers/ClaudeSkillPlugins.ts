@@ -1,3 +1,4 @@
+import { readClaudeLaunchArgs } from "./ClaudeLaunchArgs.ts";
 import { fromLenientJson } from "@notcodex/shared/schemaJson";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -68,15 +69,14 @@ function claudeSettingsPaths(
   ];
 }
 
-const SkillSettings = fromLenientJson(
-  Schema.Struct({
-    enabledPlugins: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
-    strictPluginOnlyCustomization: Schema.optional(Schema.Unknown),
-    strictKnownMarketplaces: Schema.optional(Schema.Unknown),
-    blockedMarketplaces: Schema.optional(Schema.Unknown),
-  }),
-);
-const decodeSkillSettings = Schema.decodeUnknownEffect(SkillSettings);
+const SkillSettings = Schema.Struct({
+  enabledPlugins: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
+  strictPluginOnlyCustomization: Schema.optional(Schema.Unknown),
+  strictKnownMarketplaces: Schema.optional(Schema.Unknown),
+  blockedMarketplaces: Schema.optional(Schema.Unknown),
+});
+const decodeLaunchSettings = Schema.decodeUnknownEffect(SkillSettings);
+const decodeSkillSettings = Schema.decodeUnknownEffect(fromLenientJson(SkillSettings));
 
 const LOCKABLE_CUSTOMIZATIONS = new Set<unknown>(["agents", "hooks", "mcp", "skills"]);
 const isSkillsDirSource = Schema.is(Schema.Struct({ source: Schema.Literal("skills-dir") }));
@@ -170,6 +170,7 @@ export const discoverClaudePluginRoots = Effect.fn("discoverClaudePluginRoots")(
   environment: NodeJS.ProcessEnv,
   platform: NodeJS.Platform,
   personalEntries: ReadonlyArray<string>,
+  launchArgs: string,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -177,13 +178,25 @@ export const discoverClaudePluginRoots = Effect.fn("discoverClaudePluginRoots")(
   const enabled = new Map<string, boolean>();
   const managedNames = new Set<string>();
   let blocked = false;
-  for (const file of claudeSettingsPaths(path, configDirPath, cwd, platform, environment)) {
-    const settings = yield* fileSystem.readFileString(file).pipe(
-      Effect.flatMap(decodeSkillSettings),
-      Effect.orElseSucceed(() => undefined),
-    );
+  const paths = claudeSettingsPaths(path, configDirPath, cwd, platform, environment);
+  // The CLI applies --settings above project settings and below managed policy.
+  for (const file of [
+    ...paths.filter((file) => !managedPaths.has(file)),
+    undefined,
+    ...managedPaths,
+  ]) {
+    const settings =
+      file === undefined
+        ? yield* readClaudeLaunchArgs({ fileSystem, path, cwd, launchArgs }).pipe(
+            Effect.flatMap((args) => decodeLaunchSettings(args.settings ?? {})),
+            Effect.orElseSucceed(() => undefined),
+          )
+        : yield* fileSystem.readFileString(file).pipe(
+            Effect.flatMap(decodeSkillSettings),
+            Effect.orElseSucceed(() => undefined),
+          );
     if (!settings) continue;
-    const managed = managedPaths.has(file);
+    const managed = file !== undefined && managedPaths.has(file);
     if (managed && blocksSkillsDirPlugins(settings)) blocked = true;
     for (const [key, value] of Object.entries(settings.enabledPlugins ?? {})) {
       if (typeof value !== "boolean") {
