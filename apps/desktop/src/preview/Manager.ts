@@ -1226,6 +1226,9 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         ],
       });
     });
+    const windowCreated = (child: Electron.BrowserWindow) => {
+      child.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    };
     const beforeInput = (event: Electron.Event, input: Electron.Input): void => {
       runFork(forwardShortcut(event, input));
     };
@@ -1238,6 +1241,8 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         wc.off("did-start-loading", sync);
         wc.off("did-stop-loading", sync);
         wc.off("did-fail-load", failed as never);
+        wc.off("did-create-window", windowCreated);
+        wc.setWindowOpenHandler(() => ({ action: "deny" }));
         wc.off("before-input-event", beforeInput);
         wc.ipc.off(HUMAN_INPUT_CHANNEL, humanInput);
       }).pipe(Effect.ignore),
@@ -1251,7 +1256,26 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         wc.on("did-stop-loading", sync);
         wc.on("did-fail-load", failed as never);
         wc.ipc.on(HUMAN_INPUT_CHANNEL, humanInput);
-        wc.setWindowOpenHandler(({ url }) => {
+        wc.on("did-create-window", windowCreated);
+        wc.setWindowOpenHandler(({ url, disposition }) => {
+          // Keep scripted sign-in windows connected to their opener. A child
+          // bypasses will-attach-webview, so set its own isolated preferences.
+          const protocol = URL.parse(url)?.protocol;
+          if (protocol !== "https:" && protocol !== "http:") return { action: "deny" };
+          if (disposition === "new-window") {
+            return {
+              action: "allow",
+              overrideBrowserWindowOptions: {
+                webPreferences: {
+                  contextIsolation: true,
+                  sandbox: true,
+                  nodeIntegration: false,
+                  nodeIntegrationInSubFrames: false,
+                  webviewTag: false,
+                },
+              },
+            };
+          }
           runFork(
             attemptPromise({ operation: "openPreviewWindow", tabId, webContentsId: wc.id }, () =>
               wc.loadURL(url),

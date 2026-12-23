@@ -35,7 +35,10 @@ import {
   stopBrowserRecording,
 } from "~/browser/browserRecording";
 import { resolveBrowserRecordingStopTarget } from "~/browser/browserRecordingScope";
-import { useBrowserSurfaceStore } from "~/browser/browserSurfaceStore";
+import {
+  acquireBrowserSurfaceActivity,
+  useBrowserSurfaceStore,
+} from "~/browser/browserSurfaceStore";
 import { isElectron } from "~/env";
 import { useEnvironments } from "~/state/environments";
 import { previewEnvironment } from "~/state/preview";
@@ -70,7 +73,7 @@ const waitForDesktopOverlay = async (
   const deadline = Date.now() + timeoutMs;
   while (Date.now() <= deadline) {
     const state = readThreadPreviewState(threadRef);
-    if (state.desktopByTabId[tabId] && previewBridge) {
+    if (state.desktopByTabId[tabId] && previewBridge && isPreviewWebviewRendering(tabId)) {
       const status = await previewBridge.automation.status(tabId);
       if (status.available) return;
     }
@@ -124,6 +127,11 @@ const findPreviewWebview = (tabId: string): ExecutablePreviewWebview | null =>
   Array.from(document.querySelectorAll<ExecutablePreviewWebview>("webview[data-preview-tab]")).find(
     (candidate) => candidate.getAttribute("data-preview-tab") === tabId,
   ) ?? null;
+
+const isPreviewWebviewRendering = (tabId: string) =>
+  findPreviewWebview(tabId)
+    ?.closest("[data-preview-viewport]")
+    ?.getAttribute("data-preview-rendering") === "active";
 
 const readWebviewViewport = async (
   webview: ExecutablePreviewWebview,
@@ -210,7 +218,10 @@ const currentStatus = async (
     ? (useBrowserSurfaceStore.getState().byTabId[tabId]?.visible ?? false)
     : false;
   const viewportSetting = snapshot ? (snapshot.viewport ?? FILL_PREVIEW_VIEWPORT) : undefined;
-  const viewport = tabId ? await readRenderedViewport(tabId).catch(() => null) : null;
+  const viewport =
+    tabId && isPreviewWebviewRendering(tabId)
+      ? await readRenderedViewport(tabId).catch(() => null)
+      : null;
   const viewportStatus = {
     ...(viewportSetting === undefined ? {} : { viewportSetting }),
     ...(viewport === null ? {} : { viewport }),
@@ -304,6 +315,7 @@ function PreviewAutomationHost(props: { readonly environmentId: EnvironmentId })
         threadId: request.threadId,
       };
       let tabId = request.tabId ?? null;
+      const activity: { release?: () => void } = {};
       try {
         let state = readThreadPreviewState(threadRef);
         const needsSessionSync = needsPreviewAutomationSessionSync(state, request.tabId);
@@ -335,6 +347,7 @@ function PreviewAutomationHost(props: { readonly environmentId: EnvironmentId })
           if (!bridge || !readyTabId) {
             throw new PreviewAutomationTargetUnavailableError(unavailableTarget);
           }
+          activity.release ??= acquireBrowserSurfaceActivity(readyTabId);
           await waitForDesktopOverlay(threadRef, request.requestId, readyTabId, request.timeoutMs);
           return { bridge, tabId: readyTabId };
         };
@@ -380,12 +393,7 @@ function PreviewAutomationHost(props: { readonly environmentId: EnvironmentId })
               useRightPanelStore.getState().openBrowser(threadRef, activeTabId);
             }
             if (activeSnapshot && previewAutomationOpenNeedsOverlay(input, activeSnapshot)) {
-              await waitForDesktopOverlay(
-                threadRef,
-                request.requestId,
-                activeTabId,
-                request.timeoutMs,
-              );
+              await requireReadyTab();
             }
             if (reusedExistingTab && resolvedInputUrl && previewBridge) {
               await previewBridge.navigate(activeTabId, resolvedInputUrl);
@@ -535,6 +543,8 @@ function PreviewAutomationHost(props: { readonly environmentId: EnvironmentId })
           tabId,
           cause,
         });
+      } finally {
+        activity.release?.();
       }
     },
     [environmentId, listPreviews, open, registry, resize],

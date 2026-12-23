@@ -10,6 +10,7 @@ describe("resolveHostedBrowserWebviewWrapperStyle", () => {
     expect(
       resolveHostedBrowserWebviewWrapperStyle({
         active: true,
+        renderingActive: true,
         rect: { x: 12, y: 34, width: 800, height: 600 },
         hiddenSize: { width: 1280, height: 800 },
       }),
@@ -23,9 +24,10 @@ describe("resolveHostedBrowserWebviewWrapperStyle", () => {
     });
   });
 
-  it("keeps an inactive webview paintable while moving it offscreen", () => {
+  it("keeps a busy background webview paintable", () => {
     const style = resolveHostedBrowserWebviewWrapperStyle({
       active: false,
+      renderingActive: true,
       rect: { x: 12, y: 34, width: 800, height: 600 },
       hiddenSize: { width: 393, height: 852 },
     });
@@ -38,6 +40,22 @@ describe("resolveHostedBrowserWebviewWrapperStyle", () => {
       zIndex: -1,
       pointerEvents: "none",
       visibility: "visible",
+    });
+  });
+
+  it("suspends idle hidden guests without losing viewport dimensions", () => {
+    expect(
+      resolveHostedBrowserWebviewWrapperStyle({
+        active: false,
+        renderingActive: false,
+        rect: null,
+        hiddenSize: { width: 393, height: 852 },
+      }),
+    ).toMatchObject({
+      width: 393,
+      height: 852,
+      visibility: "hidden",
+      pointerEvents: "none",
     });
   });
 });

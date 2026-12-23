@@ -289,6 +289,11 @@ export const make = Effect.gen(function* () {
     }
 
     yield* previewManager.setMainWindow(window);
+    // The renderer registers preview guests asynchronously. Deny new windows
+    // until PreviewManager has installed the per-tab handler.
+    window.webContents.on("did-attach-webview", (_event, guest) => {
+      guest.setWindowOpenHandler(() => ({ action: "deny" }));
+    });
     window.webContents.on("will-attach-webview", (event, webPreferences, params) => {
       if (
         typeof params.partition !== "string" ||

@@ -111,7 +111,7 @@ describe("browser recording", () => {
   it("starts recording for a visible tab", async () => {
     await startBrowserRecording("recording-tab");
 
-    expect(events).toEqual(["start-screencast", "publish:recording-tab"]);
+    expect(events).toEqual(["publish:recording-tab", "start-screencast"]);
 
     await stopBrowserRecording("recording-tab");
   });

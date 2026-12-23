@@ -468,6 +468,12 @@ describe("DesktopWindow", () => {
         const desktopWindow = yield* DesktopWindow.DesktopWindow;
         yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
 
+        const install = vi.fn();
+        fakeWindow.webContentsListeners.get("did-attach-webview")?.(
+          {},
+          { setWindowOpenHandler: install },
+        );
+        assert.deepEqual(install.mock.calls[0]?.[0](), { action: "deny" });
         const willNavigate = fakeWindow.webContentsListeners.get("will-navigate");
         if (!willNavigate) {
           return yield* Effect.die("will-navigate listener was not registered");

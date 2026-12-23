@@ -2,13 +2,24 @@ import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import {
   acquireBrowserSurface,
+  acquireBrowserSurfaceActivity,
   resolveBrowserSurfacePanelRect,
   useBrowserSurfaceStore,
 } from "./browserSurfaceStore";
 
 describe("browserSurfaceStore", () => {
   beforeEach(() => {
-    useBrowserSurfaceStore.setState({ byTabId: {} });
+    useBrowserSurfaceStore.setState({ byTabId: {}, activityByTabId: {} });
+  });
+
+  it("keeps the guest awake until every independent request finishes", () => {
+    const first = acquireBrowserSurfaceActivity("background");
+    const second = acquireBrowserSurfaceActivity("background");
+    first();
+    first();
+    expect(useBrowserSurfaceStore.getState().activityByTabId.background).toBe(1);
+    second();
+    expect(useBrowserSurfaceStore.getState().activityByTabId).toEqual({});
   });
 
   it("tracks content dimensions for a browser that has never been visible", () => {
