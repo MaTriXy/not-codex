@@ -1,3 +1,9 @@
+import {
+  restartProviderOptions,
+  restartProviderPrompt,
+  type RestartProviderOption,
+} from "@notcodex/shared/model";
+import { ControlPillMenu } from "../../components/ControlPill";
 import type {
   EnvironmentId,
   MessageId,
@@ -98,7 +104,7 @@ export interface ThreadComposerProps {
   readonly canQueueMessage: boolean;
   readonly canRestartRun: boolean;
   readonly onSendMessage: (
-    mode?: "queue_after_active" | "restart_active",
+    mode?: "queue_after_active" | "restart_active" | RestartProviderOption,
   ) => Promise<MessageId | null>;
   readonly onUpdateModelSelection: (modelSelection: ModelSelection) => void;
   readonly onUpdateRuntimeMode: (runtimeMode: RuntimeMode) => void;
@@ -348,7 +354,7 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
   const { onSendMessage } = props;
 
   const submitMessage = useCallback(
-    async (mode?: "queue_after_active" | "restart_active") => {
+    async (mode?: "queue_after_active" | "restart_active" | RestartProviderOption) => {
       const threadKey = scopedThreadKey(props.environmentId, props.selectedThread.id);
       if (inFlightThreadIdsRef.current.has(threadKey)) return;
       inFlightThreadIdsRef.current.add(threadKey);
@@ -376,6 +382,28 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
     ],
   );
   const handleSend = useCallback(() => submitMessage(), [submitMessage]);
+  const source = props.selectedThread.session?.providerInstanceId;
+  const destinations =
+    props.canRestartRun &&
+    source &&
+    props.serverConfig?.environment.capabilities.restartWithProvider
+      ? restartProviderOptions(props.serverConfig.providers, source)
+      : [];
+  const confirmRestart = (target?: RestartProviderOption) =>
+    Alert.alert(
+      "Restart this run?",
+      target
+        ? restartProviderPrompt(target)
+        : "Stop the current turn and start a new attempt with this message.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Restart",
+          style: "destructive",
+          onPress: () => void submitMessage(target ?? "restart_active"),
+        },
+      ],
+    );
   // ── Model menu ───────────────────────────────────────────
   const modelOptions = useMemo(
     () => buildModelOptions(props.serverConfig, currentModelSelection),
@@ -694,25 +722,37 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
                   />
                 ) : null}
                 {showStopAction && props.canRestartRun ? (
-                  <ComposerInlineControl
-                    accessibilityLabel="Stop and restart with this message"
-                    label="Restart"
-                    onPress={() =>
-                      Alert.alert(
-                        "Restart this run?",
-                        "Stop the current turn and start a new attempt with this message.",
-                        [
-                          { text: "Cancel", style: "cancel" },
-                          {
-                            text: "Restart",
-                            style: "destructive",
-                            onPress: () => void submitMessage("restart_active"),
-                          },
-                        ],
-                      )
-                    }
-                    showChevron={false}
-                  />
+                  destinations.length ? (
+                    <ControlPillMenu
+                      actions={[
+                        { id: "current", title: "Restart with current provider" },
+                        ...destinations.map((target, index) => ({
+                          id: String(index),
+                          title: "Restart with " + target.label,
+                        })),
+                      ]}
+                      onPressAction={({ nativeEvent }) => {
+                        if (nativeEvent.event === "current") confirmRestart();
+                        else {
+                          const target = destinations[Number(nativeEvent.event)];
+                          if (target) confirmRestart(target);
+                        }
+                      }}
+                    >
+                      <ComposerInlineControl
+                        static
+                        accessibilityLabel="Choose a provider to restart"
+                        label="Restart"
+                      />
+                    </ControlPillMenu>
+                  ) : (
+                    <ComposerInlineControl
+                      accessibilityLabel="Stop and restart with this message"
+                      label="Restart"
+                      onPress={() => confirmRestart()}
+                      showChevron={false}
+                    />
+                  )
                 ) : null}
                 {showStopAction ? (
                   <ComposerToolbarButton

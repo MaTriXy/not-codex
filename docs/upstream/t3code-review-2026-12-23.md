@@ -1032,9 +1032,30 @@ Stop cancels a pending restart. The interrupt response alone cannot release
 the next send. Recovery can issue an unclaimed interrupt against the same
 live attempt or deliver a committed replacement once. Warn on a lost reply
 and hold dependent work on a lost session. If a provider reuses a superseded
-turn ID, hold the queue to avoid confusing the two attempts. Changing
-provider instances within a restart still needs the upstream session
-transfer path. Use the existing provider switch after a turn ends.
+turn ID, hold the queue to avoid confusing the two attempts.
+
+## Restarting with another provider
+
+Web and mobile show the destination instance and model before confirmation.
+Both require the server's `restartWithProvider` capability. Mobile outbox
+version 8 saves the confirmed source alongside the turn and selection.
+Reject stale transfers and slash commands before interrupting. Check that
+the destination is installed, enabled and available before claiming the
+interrupt. Commit the model change and handoff with the replacement start.
+
+For compatible instances, resume only a verified native conversation ID.
+If the new session has a different ID or cannot share that conversation,
+provide bounded text from completed turns and the interrupted prompts of
+this run, including acknowledged follow-ups. Exclude unread work, prior
+attachments, partial answers and session credentials. An ordinary switch
+afterward still uses completed turns only. Codex uses native history
+injection and other drivers receive quoted text.
+
+Keep messages that were already queued with their original provider.
+When one is released, return to its owner with recent completed context.
+Test this across a server restart and check that reloading the web client
+during an interrupt cannot start a second replacement. The broader engine
+port remains open and the continuous audit baseline stays in place.
 
 ## Steering while a provider starts
 
@@ -1237,6 +1258,15 @@ Pull request metadata and line counts share separate grid columns. Expanded
 search keeps the page heading accessible and leaves room for filters. Both
 detail headers indicate that the number opens the host. The accent-insensitive
 workflow search change needs the workflow inbox and its questions.
+
+## Public head at `4e92abc0ca`
+
+The latest Git status fix moves file operations outside the event loop
+while preserving the lock around the final index swap. Carry this with the
+copied-index refresh implementation. The new mobile provider settings span
+89 files and include shared secret handling and web onboarding changes.
+Bring over the shared editing and save logic with the mobile screens.
+Restart already uses the configured instances and checks their availability.
 
 ## Continuing the review
 

@@ -51,7 +51,11 @@ import {
   type EnvironmentConnectionPresentation,
 } from "@notcodex/client-runtime/connection";
 import { serializeComposerFileLink } from "@notcodex/shared/composerTrigger";
-import { createModelSelection, normalizeModelSlug } from "@notcodex/shared/model";
+import {
+  createModelSelection,
+  normalizeModelSlug,
+  type RestartProviderOption,
+} from "@notcodex/shared/model";
 import {
   memo,
   useCallback,
@@ -327,7 +331,8 @@ const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryActions(
   } | null;
   isRunning: boolean;
   onQueue?: (() => void) | undefined;
-  onRestart?: (() => void) | undefined;
+  onRestart?: ((target?: RestartProviderOption) => void) | undefined;
+  restartProviders?: readonly RestartProviderOption[] | undefined;
   showPlanFollowUpPrompt: boolean;
   promptHasText: boolean;
   isSendBusy: boolean;
@@ -362,6 +367,7 @@ const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryActions(
         isRunning={props.isRunning}
         onQueue={props.onQueue}
         onRestart={props.onRestart}
+        restartProviders={props.restartProviders}
         showPlanFollowUpPrompt={props.showPlanFollowUpPrompt}
         promptHasText={props.promptHasText}
         isSendBusy={props.isSendBusy}
@@ -513,8 +519,12 @@ export interface ChatComposerProps {
   composerRef: React.RefObject<ChatComposerHandle | null>;
 
   // Callbacks
-  onSend: (e?: { preventDefault: () => void }, mode?: "queue" | "restart") => void;
+  onSend: (
+    e?: { preventDefault: () => void },
+    mode?: "queue" | "restart" | RestartProviderOption,
+  ) => void;
   canRestartRun?: boolean;
+  restartProviders?: readonly RestartProviderOption[] | undefined;
   canQueueMessage?: boolean;
   canEditWaitingModel?: boolean;
   canEditWaitingAttachments?: boolean;
@@ -619,6 +629,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     onSend,
     canQueueMessage,
     canRestartRun,
+    restartProviders,
     onCancelWaiting,
     onEditWaiting,
     canEditWaitingModel,
@@ -1902,7 +1913,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   ]);
 
   const submitComposer = useCallback(
-    (event?: { preventDefault: () => void }, mode?: "queue" | "restart") => {
+    (
+      event?: { preventDefault: () => void },
+      mode?: "queue" | "restart" | RestartProviderOption,
+    ) => {
       if (
         isSendDisabled ||
         (activeThreadId && pendingImageCompressionsRef.current.has(activeThreadId))
@@ -3129,7 +3143,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   activeThreadProviderDisplayName={activeThreadProviderDisplayName}
                   pendingAction={pendingPrimaryAction}
                   isRunning={phase === "running"}
-                  onRestart={canRestartRun ? () => submitComposer(undefined, "restart") : undefined}
+                  restartProviders={restartProviders}
+                  onRestart={
+                    canRestartRun
+                      ? (target) => submitComposer(undefined, target ?? "restart")
+                      : undefined
+                  }
                   onQueue={
                     canQueueMessage &&
                     (supportsAttachmentUploads ||

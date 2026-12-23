@@ -2,6 +2,7 @@ import { codexSteerTarget } from "@notcodex/shared/waitingRuns";
 import { Alert } from "react-native";
 import {
   needsProviderHandoff,
+  type RestartProviderOption,
   providerHandoffPrompt,
   modelSelectionsEqual,
 } from "@notcodex/shared/model";
@@ -172,7 +173,7 @@ export function useThreadComposerState() {
       ? currentSession.activeTurnId
       : null;
   const onSendMessage = useCallback(
-    async (mode?: "queue_after_active" | "restart_active") => {
+    async (mode?: "queue_after_active" | "restart_active" | RestartProviderOption) => {
       if (!selectedThreadShell) {
         return null;
       }
@@ -187,8 +188,16 @@ export function useThreadComposerState() {
       }
 
       const queueAfterActive = mode === "queue_after_active";
-      const outgoingModel = resolveDraftModel(draft.modelSelection, thread.modelSelection);
-      const restart = mode === "restart_active";
+      const target = typeof mode === "object" ? mode : undefined;
+      if (
+        target &&
+        (!capabilities?.restartWithProvider ||
+          target.sourceProviderInstanceId !== thread.session?.providerInstanceId)
+      )
+        return null;
+      const outgoingModel =
+        target?.selection ?? resolveDraftModel(draft.modelSelection, thread.modelSelection);
+      const restart = mode === "restart_active" || !!target;
       if (restart && !restartTurnId) return null;
       const steerTurnId = restart
         ? restartTurnId
@@ -235,6 +244,7 @@ export function useThreadComposerState() {
           ...(messageDispatchSource ? { messageDispatchSource } : {}),
           ...(steerTurnId ? { steerTurnId } : {}),
           ...(restart ? { restartActive: true as const } : {}),
+          ...(target ? { sourceProviderInstanceId: target.sourceProviderInstanceId } : {}),
           ...(queueAfterActive ? { queueAfterActive: true as const } : {}),
           text,
           attachments,
@@ -258,6 +268,7 @@ export function useThreadComposerState() {
       selectedThreadShell,
       supportsMessageDispatch,
       capabilities?.threadModelSelection,
+      capabilities?.restartWithProvider,
       capabilities?.queuedImages,
       capabilities?.codexActiveSteering,
       canQueueMessage,

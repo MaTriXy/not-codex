@@ -1,3 +1,4 @@
+import type { RestartProviderOption } from "@notcodex/shared/model";
 import { type EnvironmentConnectionPhase } from "@notcodex/client-runtime/connection";
 import {
   appendCodexArtifactTemplateUsePrompt,
@@ -125,7 +126,7 @@ export interface ThreadDetailScreenProps {
   readonly canQueueMessage: boolean;
   readonly canRestartRun: boolean;
   readonly onSendMessage: (
-    mode?: "queue_after_active" | "restart_active",
+    mode?: "queue_after_active" | "restart_active" | RestartProviderOption,
   ) => Promise<MessageId | null>;
   readonly onReconnectEnvironment: () => void;
   readonly onUpdateThreadModelSelection: (modelSelection: ModelSelection) => void;
@@ -566,7 +567,7 @@ export const ThreadDetailScreen = memo(function ThreadDetailScreen(props: Thread
   ]);
 
   const handleSendMessage = useCallback(
-    async (mode?: "queue_after_active" | "restart_active") => {
+    async (mode?: "queue_after_active" | "restart_active" | RestartProviderOption) => {
       const targetThreadKey = selectedThreadKey;
       const messageId = await props.onSendMessage(mode);
       if (messageId === null || selectedThreadKeyRef.current !== targetThreadKey) {

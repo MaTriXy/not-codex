@@ -12,6 +12,7 @@ import {
   createModelSelection,
   modelSelectionsEqual,
   needsProviderHandoff,
+  restartProviderOptions,
   getModelSelectionBooleanOptionValue,
   getModelSelectionStringOptionValue,
   getProviderOptionDescriptors,
@@ -226,6 +227,40 @@ describe("provider handoff", () => {
     driver: ProviderDriverKind.make("claudeAgent"),
   };
   const providers = [home, alias, work, other];
+  it("offers only ready destinations and identifies their chosen model", () => {
+    const ready = {
+      ...work,
+      displayName: "Work",
+      enabled: true,
+      installed: true,
+      status: "ready" as const,
+      auth: { status: "authenticated" as const },
+      models: [
+        { slug: "old", name: "Old", isCustom: false, capabilities: null },
+        { slug: "new", name: "New", isDefault: true, isCustom: false, capabilities: null },
+      ],
+    };
+    expect(
+      restartProviderOptions(
+        [
+          ready,
+          { ...ready, ...home },
+          { ...ready, ...other, installed: false },
+          { ...ready, ...alias, availability: "unavailable" },
+          { ...ready, status: "error" },
+          { ...ready, models: [] },
+          { ...ready, auth: { status: "unauthenticated" } },
+        ],
+        home.instanceId,
+      ),
+    ).toEqual([
+      {
+        sourceProviderInstanceId: home.instanceId,
+        selection: { instanceId: work.instanceId, model: "new" },
+        label: "Work (work) · New",
+      },
+    ]);
+  });
   it("keeps compatible instance switches on native resume", () => {
     expect(needsProviderHandoff(providers, home.instanceId, home.instanceId)).toBe(false);
     expect(needsProviderHandoff(providers, home.instanceId, alias.instanceId)).toBe(false);

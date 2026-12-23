@@ -148,6 +148,10 @@ export const makeRunProjection = Effect.gen(function* () {
       status: "queued",
       userMessageId: messageId,
       modelSelection,
+      providerInstanceId: modelSelection.instanceId,
+      providerThreadId: null,
+      contextHandoffId:
+        modelSelection.instanceId === run.providerInstanceId ? run.contextHandoffId : null,
       activeAttemptId: null,
       rootNodeId: null,
       checkpointId: null,
@@ -156,7 +160,7 @@ export const makeRunProjection = Effect.gen(function* () {
     yield* sql`UPDATE orchestration_v2_projection_run_attempts SET status='superseded',
       payload_json=json_set(payload_json,'$.status','superseded','$.completedAt',${at})
       WHERE run_id=${run.id} AND attempt_id=${run.activeAttemptId} AND status='running'`;
-    yield* sql`UPDATE orchestration_v2_projection_runs SET status='queued',payload_json=${payload}
+    yield* sql`UPDATE orchestration_v2_projection_runs SET status='queued',provider=${modelSelection.instanceId},provider_instance_id=${modelSelection.instanceId},provider_thread_id=NULL,payload_json=${payload}
       WHERE run_id=${run.id} AND status='running'`;
   });
 

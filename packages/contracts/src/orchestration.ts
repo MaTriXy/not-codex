@@ -894,7 +894,11 @@ export const OrchestrationV2MessageDispatch = Schema.Struct({
   sourcePlanRef: Schema.optional(SourceProposedPlanReference),
   dispatchMode: Schema.Union([
     Schema.Struct({ type: Schema.Literals(["start_immediately", "queue_after_active"]) }),
-    Schema.Struct({ type: Schema.Literal("restart_active"), targetTurnId: TurnId }).annotate({
+    Schema.Struct({
+      type: Schema.Literal("restart_active"),
+      targetTurnId: TurnId,
+      sourceProviderInstanceId: Schema.optionalKey(ProviderInstanceId),
+    }).annotate({
       parseOptions: { onExcessProperty: "error" },
     }),
     Schema.Struct({ type: Schema.Literal("restart_active"), targetRunId: RunId }).annotate({
@@ -1358,6 +1362,7 @@ export const ThreadMessageSentPayload = Schema.Struct({
     Schema.Struct({
       targetRunId: RunId,
       turnId: TurnId,
+      sourceProviderInstanceId: Schema.optionalKey(ProviderInstanceId),
       creationSource: MessageCreationSource,
       modelSelection: Schema.optional(ModelSelection),
     }),

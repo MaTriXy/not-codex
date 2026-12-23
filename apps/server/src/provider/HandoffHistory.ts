@@ -22,10 +22,12 @@ function quote(value: string | null) {
 const render = ({ prompt, answer }: ProviderHistoryExchange) =>
   JSON.stringify({ user: prompt, assistant: answer });
 
+export const isHandoffCommand = (input: string) => /^\s*\/[^\s/]+(?:\s|$)/u.test(input);
+
 // Select one bounded set for both native injection and legacy inline delivery.
 // A slash command in a past turn must never become a command in this one.
 export function selectHistory(input: string, newestFirst: ReadonlyArray<ProviderHistoryExchange>) {
-  if (/^\s*\/[^\s/]+(?:\s|$)/u.test(input)) return undefined;
+  if (isHandoffCommand(input)) return undefined;
   let remaining = Math.min(
     32_768,
     PROVIDER_SEND_TURN_MAX_INPUT_CHARS - input.length - context.length - 1 - suffix.length,

@@ -20,7 +20,7 @@ import {
   type TurnId,
 } from "@notcodex/contracts";
 import { isTemporaryWorktreeBranch, WORKTREE_BRANCH_PREFIX } from "@notcodex/shared/git";
-import { modelSelectionsEqual } from "@notcodex/shared/model";
+import { isRestartProviderAvailable, modelSelectionsEqual } from "@notcodex/shared/model";
 import * as Exit from "effect/Exit";
 import {
   makeEffectOutbox,
@@ -587,6 +587,7 @@ const make = Effect.gen(function* () {
       readonly modelSelection?: ModelSelection;
       readonly pendingTurnStart?: boolean;
       readonly contextHandoff?: boolean;
+      readonly restartSource?: { instanceId: string; nativeThreadId: string | null } | undefined;
       readonly returnTo?: ProviderReturn | undefined;
     },
   ) {
@@ -739,7 +740,12 @@ const make = Effect.gen(function* () {
       desiredRuntimeMode,
       desiredModelSelection,
     );
-    const targetSession = { workspace: effectiveCwd, runtimeMode: desiredRuntimeMode, identity };
+    const targetSession = {
+      workspace: effectiveCwd,
+      runtimeMode: desiredRuntimeMode,
+      identity,
+      resumedRestart: false,
+    };
     const startProviderSession = (input?: {
       readonly resumeCursor?: unknown;
       readonly provider?: ProviderDriverKind;
@@ -874,20 +880,51 @@ const make = Effect.gen(function* () {
       return targetSession;
     }
 
+    // A restart may keep the native conversation only when both the source
+    // attempt and the live adapter agree on its ID and continuation group.
+    const source = options?.restartSource;
+    let restartId: string | undefined;
+    if (
+      replacing &&
+      source?.nativeThreadId &&
+      activeSession &&
+      source.instanceId === currentInstanceId &&
+      activeSession.providerInstanceId === currentInstanceId &&
+      activeSession.provider === preferredProvider &&
+      activeSession.cwd === effectiveCwd &&
+      activeSession.runtimeMode === desiredRuntimeMode &&
+      nativeThreadIdForSession(activeSession) === source.nativeThreadId
+    ) {
+      const routing = yield* providerService.getInstanceInfo(currentInstanceId).pipe(Effect.option);
+      if (
+        Option.isSome(routing) &&
+        routing.value.driverKind === preferredProvider &&
+        routing.value.continuationIdentity.continuationKey ===
+          desiredInfo.continuationIdentity.continuationKey
+      )
+        restartId = source.nativeThreadId;
+    }
     const previous = options?.returnTo;
-    const resumeCursor =
-      previous && previous.identity === identity
-        ? resumeCursorForReturn(preferredProvider, previous.nativeThreadId)
-        : undefined;
+    const resumeId =
+      restartId ??
+      (previous && previous.identity === identity ? previous.nativeThreadId : undefined);
+    const resumeCursor = resumeId ? resumeCursorForReturn(preferredProvider, resumeId) : undefined;
     const startedSession = yield* startProviderSession(resumeCursor ? { resumeCursor } : undefined);
     yield* bindSessionToThread(startedSession);
-    return targetSession;
+    return {
+      ...targetSession,
+      resumedRestart:
+        !!restartId &&
+        startedSession.providerInstanceId === desiredInstanceId &&
+        nativeThreadIdForSession(startedSession) === restartId,
+    };
   });
 
   const buildSendTurnRequestForThread = Effect.fnUntraced(function* (input: {
     readonly threadId: ThreadId;
     readonly messageText: string;
     readonly contextHandoff: boolean;
+    readonly restartSource: { instanceId: string; nativeThreadId: string | null } | undefined;
     readonly returnTo: ProviderReturn | undefined;
     readonly history: ReadonlyArray<ProviderHistoryExchange> | undefined;
     readonly attachments?: ReadonlyArray<ChatAttachment>;
@@ -905,6 +942,7 @@ const make = Effect.gen(function* () {
       ...(input.modelSelection !== undefined ? { modelSelection: input.modelSelection } : {}),
       pendingTurnStart: true,
       contextHandoff: input.contextHandoff,
+      restartSource: input.restartSource,
       returnTo: input.returnTo,
     });
     if (input.modelSelection !== undefined) {
@@ -926,7 +964,7 @@ const make = Effect.gen(function* () {
       activeSession?.providerInstanceId === input.modelSelection?.instanceId
         ? input.returnTo
         : undefined;
-    const history = resumed ? resumed.history : input.history;
+    const history = session.resumedRestart ? undefined : resumed ? resumed.history : input.history;
     const nativeHistory = activeSession?.provider === "codex" ? history : undefined;
     const normalizedInput = toNonEmptyProviderInput(
       history && !nativeHistory
@@ -1369,7 +1407,15 @@ const make = Effect.gen(function* () {
       (run && !modelSelectionsEqual(run.modelSelection, thread.modelSelection)
         ? run.modelSelection
         : undefined);
-    const handoff = yield* prepare(outbox.handoffs.prepare(thread.id, message.text));
+    const handoff = yield* prepare(
+      outbox.handoffs.prepare(
+        thread.id,
+        message.text,
+        event.payload.restartAttemptOrdinal && event.payload.releasedRunId
+          ? { runId: event.payload.releasedRunId, ordinal: event.payload.restartAttemptOrdinal }
+          : undefined,
+      ),
+    );
     if (handoff === false) return;
     const selection = selected ?? thread.modelSelection;
     if (handoff && handoff.target !== selection.instanceId) {
@@ -1381,6 +1427,7 @@ const make = Effect.gen(function* () {
         threadId: event.payload.threadId,
         messageText: message.text,
         history: handoff?.history,
+        restartSource: handoff?.source,
         returnTo: handoff?.returnTo,
         contextHandoff: handoff !== undefined,
         ...(message.attachments !== undefined ? { attachments: message.attachments } : {}),
@@ -1490,6 +1537,30 @@ const make = Effect.gen(function* () {
         ),
       });
     });
+    // Do not interrupt the source until the destination is ready to accept a handoff.
+    if (restart.sourceProviderInstanceId && restart.modelSelection) {
+      const destination = restart.modelSelection.instanceId;
+      const target = (yield* providerRegistry.getProviders).find(
+        (p) => p.instanceId === destination,
+      );
+      if (!target || !isRestartProviderAvailable(target))
+        return yield* failure(
+          "Select an available provider instance. The current turn was left running.",
+        );
+      const available = yield* providerService.getInstanceInfo(destination).pipe(
+        Effect.flatMap((info) =>
+          info.enabled && isProviderDriverKind(info.driverKind)
+            ? providerService.getCapabilities(destination).pipe(Effect.as(true))
+            : Effect.succeed(false),
+        ),
+        Effect.timeout("10 seconds"),
+        Effect.catch(() => Effect.succeed(false)),
+      );
+      if (!available)
+        return yield* failure(
+          "The destination provider is unavailable. The current turn was left running.",
+        );
+    }
     const active = yield* outbox.restart.claim(event);
     if (active === undefined) return;
     const live = (yield* providerService.listSessions()).find((s) => s.threadId === threadId);

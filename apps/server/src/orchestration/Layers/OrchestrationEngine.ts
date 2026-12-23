@@ -205,9 +205,15 @@ const makeOrchestrationEngine = Effect.gen(function* () {
           if (
             messageId !== command.messageId ||
             (requested.type === "restart_active" &&
-              ("targetRunId" in requested
-                ? requested.targetRunId !== restarted?.restart?.targetRunId
-                : requested.targetTurnId !== restarted?.restart?.turnId)) ||
+              ((command.modelSelection && restarted?.restart?.modelSelection
+                ? !modelSelectionsEqual(command.modelSelection, restarted.restart.modelSelection)
+                : command.modelSelection !== restarted?.restart?.modelSelection) ||
+                ("targetTurnId" in requested &&
+                  requested.sourceProviderInstanceId !==
+                    restarted?.restart?.sourceProviderInstanceId) ||
+                ("targetRunId" in requested
+                  ? requested.targetRunId !== restarted?.restart?.targetRunId
+                  : requested.targetTurnId !== restarted?.restart?.turnId))) ||
             (requested.type === "steer_active" &&
               ("targetRunId" in requested
                 ? requested.targetRunId !== steering?.steerTargetRunId

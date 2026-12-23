@@ -44,6 +44,9 @@ import {
   modelSelectionsEqual,
   needsProviderHandoff,
   providerHandoffPrompt,
+  restartProviderPrompt,
+  restartProviderOptions,
+  type RestartProviderOption,
   createModelSelection,
   resolvePromptInjectedEffort,
 } from "@notcodex/shared/model";
@@ -4749,9 +4752,13 @@ function ChatViewContent(props: ChatViewProps) {
     return result._tag !== "Failure";
   };
 
-  const onSend = async (e?: { preventDefault: () => void }, mode?: "queue" | "restart") => {
+  const onSend = async (
+    e?: { preventDefault: () => void },
+    mode?: "queue" | "restart" | RestartProviderOption,
+  ) => {
     const queueAfterActive = mode === "queue";
-    const restart = mode === "restart";
+    const target = typeof mode === "object" ? mode : undefined;
+    const restart = mode === "restart" || !!target;
     e?.preventDefault();
     if ((queueAfterActive && !canQueueMessage) || (restart && !restartTurnId)) return;
     if (!activeThread || isSendBusy || isConnecting || sendInFlightRef.current) {
@@ -4773,6 +4780,17 @@ function ChatViewContent(props: ChatViewProps) {
     }
     const sendCtx = composerRef.current?.getSendContext();
     if (!sendCtx) return;
+    const destination = target
+      ? providerStatuses.find((p) => p.instanceId === target.selection.instanceId)
+      : undefined;
+    if (
+      target &&
+      (!destination ||
+        target.sourceProviderInstanceId !== currentInstance ||
+        !(await readLocalApi()?.dialogs.confirm(restartProviderPrompt(target))) ||
+        sendInFlightRef.current)
+    )
+      return;
     const {
       images: composerImages,
       files: composerFiles,
@@ -4784,8 +4802,9 @@ function ChatViewContent(props: ChatViewProps) {
       selectedModel: ctxSelectedModel,
       selectedProviderModels: ctxSelectedProviderModels,
       selectedPromptEffort: ctxSelectedPromptEffort,
-      selectedModelSelection: ctxSelectedModelSelection,
+      selectedModelSelection: draftSelection,
     } = sendCtx;
+    const ctxSelectedModelSelection = target?.selection ?? draftSelection;
     const promptForSend = promptRef.current;
     const {
       trimmedPrompt: trimmed,
@@ -4974,6 +4993,7 @@ function ChatViewContent(props: ChatViewProps) {
         !queuedAttachments ||
         !live?.messageDispatch ||
         !(restart ? live.restartActiveRun : live.queueAfterActive) ||
+        (target && !live.restartWithProvider) ||
         (queuedAttachments.length > 0 && !live.attachmentUploads)
       ) {
         sendInFlightRef.current = false;
@@ -5004,10 +5024,10 @@ function ChatViewContent(props: ChatViewProps) {
     );
     const messageCreatedAt = new Date().toISOString();
     const outgoingMessageText = formatOutgoingPrompt({
-      provider: ctxSelectedProvider,
-      model: ctxSelectedModel,
-      models: ctxSelectedProviderModels,
-      effort: ctxSelectedPromptEffort,
+      provider: destination?.driver ?? ctxSelectedProvider,
+      model: target?.selection.model ?? ctxSelectedModel,
+      models: destination?.models ?? ctxSelectedProviderModels,
+      effort: target ? null : ctxSelectedPromptEffort,
       text: messageTextForSend || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
     });
     const steerTurnId = restart
@@ -5230,6 +5250,7 @@ function ChatViewContent(props: ChatViewProps) {
               threadId: threadIdForSend,
               targetTurnId: steerTurnId,
               ...(restart ? { restart: true } : {}),
+              ...(target ? { sourceProviderInstanceId: target.sourceProviderInstanceId } : {}),
               messageId: messageIdForSend,
               text: outgoingMessageText,
               attachments: turnAttachmentsResult.value,
@@ -6473,6 +6494,13 @@ function ChatViewContent(props: ChatViewProps) {
                         onSend={onSend}
                         canQueueMessage={canQueueMessage}
                         canRestartRun={!!restartTurnId}
+                        restartProviders={
+                          restartTurnId &&
+                          currentInstance &&
+                          serverConfig?.environment.capabilities.restartWithProvider
+                            ? restartProviderOptions(providerStatuses, currentInstance)
+                            : undefined
+                        }
                         canEditWaitingAttachments={
                           attachmentEnvironmentConfig?.environment.capabilities
                             .queuedRunAttachmentEdit === true

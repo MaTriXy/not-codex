@@ -332,8 +332,18 @@ describe("ProviderCommandReactor", () => {
         }),
       ),
     );
+    const ready = {
+      enabled: true,
+      installed: true,
+      auth: { status: "authenticated" },
+      status: "ready",
+    };
     const providerSnapshots = [
+      { ...ready, instanceId: ProviderInstanceId.make("claudeAgent") },
+      { ...ready, instanceId: ProviderInstanceId.make("codex-work") },
+      { ...ready, instanceId: ProviderInstanceId.make("offline"), status: "error" },
       {
+        ...ready,
         instanceId: modelSelection.instanceId,
         ...(input?.requiresNewThreadForModelChange === true
           ? { requiresNewThreadForModelChange: true }
@@ -3617,6 +3627,8 @@ describe("ProviderCommandReactor", () => {
       "setup-script.requested",
       "setup-script.started",
     ]);
+    const [requested, started] = thread!.activities;
+    expect(requested!.id.localeCompare(started!.id)).toBeLessThan(0);
   });
 
   it("rolls back the whole deferred launch when the source plan is invalid", async () => {
@@ -6323,6 +6335,175 @@ describe("ProviderCommandReactor", () => {
     expect((await h.detail())?.waitingRuns).toMatchObject([{ runId: queuedRunId }]);
   });
 
+  it("requires an exact source and a regular message to transfer a turn", async () => {
+    const { h, restart } = await restartFixture();
+    const mode = {
+      type: "restart_active",
+      targetTurnId: asTurnId("turn-1"),
+      sourceProviderInstanceId: ProviderInstanceId.make("codex"),
+    } as const;
+    const command = {
+      ...restart(1),
+      dispatchMode: mode,
+      modelSelection: switchProvider.modelSelection,
+    };
+    for (const [index, invalid] of [
+      { ...restart(1), dispatchMode: mode },
+      {
+        ...command,
+        dispatchMode: { ...mode, sourceProviderInstanceId: ProviderInstanceId.make("other") },
+      },
+      { ...command, text: "/compact" },
+    ].entries())
+      await expect(
+        h.runEffect(
+          h.engine.dispatch({ ...invalid, commandId: CommandId.make("invalid-" + index) }),
+        ),
+      ).rejects.toThrow(/active run|regular message/);
+    expect(h.interruptTurn).not.toHaveBeenCalled();
+    const result = await h.runEffect(h.engine.dispatch(command));
+    expect(await h.runEffect(h.engine.dispatch(command))).toMatchObject({
+      sequence: result.sequence,
+      replayed: true,
+    });
+    await h.drain();
+    expect(h.interruptTurn).toHaveBeenCalledOnce();
+  });
+
+  it("restarts on a new provider only after confirmation and returns queued work to its original owner", async () => {
+    const { h, threadId, runId, restart, complete } = await restartFixture();
+    const selection = switchProvider.modelSelection;
+    const request = { ...restart(1), modelSelection: selection };
+    await h.runEffect(h.engine.dispatch(queueAfterActive("private")));
+    const accepted = await h.runEffect(h.engine.dispatch(request));
+    await h.drain();
+    expect(h.interruptTurn).toHaveBeenCalledOnce();
+    expect(h.startSession).toHaveBeenCalledTimes(1);
+    expect((await h.detail())?.modelSelection.instanceId).toBe("codex");
+    const next = asTurnId("claude-turn");
+    h.sendTurn.mockImplementationOnce(() => Effect.succeed({ threadId, turnId: next }));
+    await complete("turn-1");
+    await waitFor(async () => (await h.history()).attempts[1]?.status === "running");
+    expect(h.startSession.mock.calls[1]?.[1]).toMatchObject({
+      providerInstanceId: "claudeAgent",
+      modelSelection: selection,
+    });
+    expect(h.startSession.mock.calls[1]?.[1]).not.toHaveProperty("resumeCursor");
+    const send = h.sendTurn.mock.calls[1]?.[0] as { input: string };
+    expect(send.input).toContain("message for thread-1");
+    expect(send.input).not.toContain("later private");
+    expect(send.input).toMatch(/User message:\nlater replacement-1$/);
+    expect((await h.detail())?.modelSelection).toEqual(selection);
+    expect((await h.detail())?.providerSwitchTarget).toBeUndefined();
+    const history = await h.history();
+    expect(history.runs).toMatchObject([
+      {
+        id: runId,
+        providerInstanceId: "claudeAgent",
+        modelSelection: selection,
+        status: "running",
+        contextHandoffId: expect.any(String),
+      },
+      { status: "queued", providerInstanceId: "codex" },
+    ]);
+    expect(history.attempts).toMatchObject([
+      { runId, status: "superseded", providerInstanceId: "codex" },
+      { runId, status: "running", providerInstanceId: "claudeAgent", providerTurnId: next },
+    ]);
+    expect(await h.runEffect(h.engine.dispatch(request))).toMatchObject({
+      sequence: accepted.sequence,
+      replayed: true,
+    });
+    await expect(
+      h.runEffect(
+        h.engine.dispatch({ ...request, modelSelection: { ...selection, model: "other" } }),
+      ),
+    ).rejects.toThrow(/already used/);
+    h.sendTurn.mockImplementationOnce(() =>
+      Effect.succeed({ threadId, turnId: asTurnId("codex-return") }),
+    );
+    for (const status of ["running", "ready"] as const)
+      await h.runEffect(
+        h.engine.dispatch({
+          type: "thread.session.set",
+          commandId: CommandId.make("claude-" + status),
+          threadId,
+          createdAt: "2026-01-01T00:00:01Z",
+          session: {
+            threadId,
+            status,
+            providerName: "claudeAgent",
+            providerInstanceId: selection.instanceId,
+            activeTurnId: status === "running" ? next : null,
+            lastError: null,
+            updatedAt: "2026-01-01T00:00:01Z",
+            runtimeMode: "approval-required",
+          },
+        }),
+      );
+    await waitFor(async () => (await h.history()).runs[1]?.status === "running");
+    expect(h.startSession.mock.calls[2]?.[1]).toMatchObject({ providerInstanceId: "codex" });
+    expect(h.sendTurn.mock.calls[2]?.[0]).toMatchObject({
+      input: "later private",
+      history: [{ prompt: "later replacement-1", answer: null }],
+    });
+    expect((await h.detail())?.modelSelection.instanceId).toBe("codex");
+  });
+
+  it.each([true, false])(
+    "resumes just the native ID across compatible instances and falls back to history if the ID changes (resumed %s)",
+    async (resumed) => {
+      const { h, threadId, restart, complete } = await restartFixture({
+        startSessionEffect: (session) =>
+          Effect.succeed({
+            ...session,
+            resumeCursor:
+              session.providerInstanceId === "codex"
+                ? { threadId: "source", opaque: "private" }
+                : resumed
+                  ? session.resumeCursor
+                  : { threadId: "fresh" },
+          }),
+      });
+      const selection = { instanceId: ProviderInstanceId.make("codex-work"), model: "gpt-5-codex" };
+      await h.runEffect(h.engine.dispatch({ ...restart(1), modelSelection: selection }));
+      await h.drain();
+      h.sendTurn.mockImplementationOnce(() =>
+        Effect.succeed({ threadId, turnId: asTurnId("turn-2") }),
+      );
+      await complete("turn-1");
+      await waitFor(() => h.sendTurn.mock.calls.length === 2);
+      expect((h.startSession.mock.calls[1]![1] as { resumeCursor: unknown }).resumeCursor).toEqual({
+        threadId: "source",
+      });
+      const request = h.sendTurn.mock.calls[1]?.[0];
+      if (resumed) expect(request).not.toHaveProperty("history");
+      else
+        expect(request).toMatchObject({
+          history: [{ prompt: "message for thread-1", answer: null }],
+        });
+    },
+  );
+
+  it.each(["missing", "offline"])(
+    "does not stop a live turn for a %s restart destination",
+    async (destination) => {
+      const { h, restart } = await restartFixture();
+      await h.runEffect(
+        h.engine.dispatch({
+          ...restart(1),
+          modelSelection: { instanceId: ProviderInstanceId.make(destination), model: "other" },
+        }),
+      );
+      await h.drain();
+      expect(h.interruptTurn).not.toHaveBeenCalled();
+      expect(
+        (await h.detail())?.activities.some((a) => a.kind === "provider.turn.restart.failed"),
+      ).toBe(true);
+      expect((await h.history()).runs[0]?.status).toBe("running");
+    },
+  );
+
   it("restarts the same active run twice after terminal confirmation and preserves queue and checkpoints", async () => {
     const { h, threadId, runId, bind, restart, complete } = await restartFixture();
     await h.runEffect(h.engine.dispatch(queueAfterActive("neighbor")));
@@ -6436,7 +6617,13 @@ describe("ProviderCommandReactor", () => {
               ? { messageId: turnFor("thread-1").message.messageId }
               : {}),
             ...(scenario === "provider"
-              ? { modelSelection: { instanceId: ProviderInstanceId.make("other"), model: "model" } }
+              ? {
+                  dispatchMode: {
+                    type: "restart_active" as const,
+                    targetTurnId: asTurnId("turn-1"),
+                  },
+                  modelSelection: { instanceId: ProviderInstanceId.make("other"), model: "model" },
+                }
               : {}),
           }),
         ),
@@ -6500,15 +6687,23 @@ describe("ProviderCommandReactor", () => {
     );
   });
 
-  it.each(["unclaimed", "interrupt", "replacement", "lost"] as const)(
+  it.each(["unclaimed", "interrupt", "replacement", "handoff", "lost"] as const)(
     "recovers a restart across a server exit at %s without repeating a claimed interrupt",
     async (stage) => {
       const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-restart-"));
       const options = { baseDir, fileBacked: true };
       const { h, restart, threadId } = await restartFixture(options);
+      const replacement = stage === "replacement" || stage === "handoff";
       const request = {
+        ...(stage === "handoff" ? { modelSelection: switchProvider.modelSelection } : {}),
         ...restart(1),
-        dispatchMode: { type: "restart_active" as const, targetTurnId: asTurnId("turn-1") },
+        dispatchMode: {
+          type: "restart_active" as const,
+          targetTurnId: asTurnId("turn-1"),
+          ...(stage === "handoff"
+            ? { sourceProviderInstanceId: ProviderInstanceId.make("codex") }
+            : {}),
+        },
       };
       await expect(
         h.runEffect(
@@ -6530,9 +6725,9 @@ describe("ProviderCommandReactor", () => {
         });
       }
       const accepted = await first.runEffect(first.engine.dispatch(request));
-      if (stage === "interrupt" || stage === "replacement") {
+      if (stage === "interrupt" || replacement) {
         await waitFor(() => h.interruptTurn.mock.calls.length === 1);
-        if (stage === "replacement") {
+        if (replacement) {
           await closeHarness();
           const pending = await createHarness({
             ...options,
@@ -6565,7 +6760,7 @@ describe("ProviderCommandReactor", () => {
       const next = await createHarness({
         ...options,
         serverActivation: Deferred.await(gate),
-        liveSessions: stage === "replacement" || stage === "lost" ? [] : [live],
+        liveSessions: replacement || stage === "lost" ? [] : [live],
       });
       next.sendTurn.mockImplementationOnce(() =>
         Effect.succeed({ threadId, turnId: asTurnId("turn-2") }),
@@ -6578,9 +6773,15 @@ describe("ProviderCommandReactor", () => {
       if (stage === "unclaimed") {
         await waitFor(() => next.interruptTurn.mock.calls.length === 1);
         expect(next.interruptTurn).toHaveBeenCalledWith({ threadId, turnId: "turn-1" });
-      } else if (stage === "replacement") {
+      } else if (replacement) {
         await waitFor(() => next.sendTurn.mock.calls.length === 1);
-        expect(next.sendTurn.mock.calls).toMatchObject([[{ input: "later replacement-1" }]]);
+        if (stage === "handoff") {
+          expect(next.sendTurn.mock.calls[0]?.[0]).toMatchObject({
+            input: expect.stringContaining("message for thread-1"),
+            modelSelection: switchProvider.modelSelection,
+          });
+          expect((await next.detail())?.providerSwitchTarget).toBeUndefined();
+        } else expect(next.sendTurn.mock.calls).toMatchObject([[{ input: "later replacement-1" }]]);
         await waitFor(async () => (await next.history()).attempts[1]?.status === "running");
         expect((await next.history()).attempts).toMatchObject([
           { status: "superseded", userMessageId: "msg-thread-1" },
@@ -6595,7 +6796,7 @@ describe("ProviderCommandReactor", () => {
         );
       }
       expect(next.interruptTurn).toHaveBeenCalledTimes(stage === "unclaimed" ? 1 : 0);
-      expect(next.sendTurn).toHaveBeenCalledTimes(stage === "replacement" ? 1 : 0);
+      expect(next.sendTurn).toHaveBeenCalledTimes(replacement ? 1 : 0);
     },
   );
 

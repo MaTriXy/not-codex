@@ -412,3 +412,56 @@ export function providerHandoffPrompt(
     ? `Cancel the pending switch and keep using ${name}?`
     : `Switch this thread to ${name}? Your next regular message will share recent completed conversation text with this provider. The handoff excludes previous attachments and session credentials.`;
 }
+
+export interface RestartProviderOption {
+  readonly sourceProviderInstanceId: ProviderInstanceId;
+  readonly selection: ModelSelection;
+  readonly label: string;
+}
+
+type RestartProviderStatus = Pick<
+  ServerProvider,
+  "enabled" | "installed" | "availability" | "auth" | "status"
+>;
+
+export function isRestartProviderAvailable(provider: RestartProviderStatus): boolean {
+  return (
+    provider.enabled &&
+    provider.installed &&
+    provider.availability !== "unavailable" &&
+    provider.auth.status !== "unauthenticated" &&
+    provider.status !== "error" &&
+    provider.status !== "disabled"
+  );
+}
+
+export function restartProviderOptions(
+  providers: ReadonlyArray<
+    RestartProviderStatus & Pick<ServerProvider, "instanceId" | "models" | "displayName">
+  >,
+  source: ProviderInstanceId,
+): RestartProviderOption[] {
+  return providers.flatMap((provider) => {
+    if (provider.instanceId === source || !isRestartProviderAvailable(provider)) return [];
+    const model =
+      provider.models.find((m) => m.isDefault) ??
+      provider.models.find((m) => !m.isLegacy) ??
+      provider.models[0];
+    if (!model) return [];
+    const name =
+      provider.displayName && provider.displayName !== provider.instanceId
+        ? `${provider.displayName} (${provider.instanceId})`
+        : provider.instanceId;
+    return [
+      {
+        sourceProviderInstanceId: source,
+        selection: createModelSelection(provider.instanceId, model.slug),
+        label: `${name} · ${model.name}`,
+      },
+    ];
+  });
+}
+
+export function restartProviderPrompt(option: RestartProviderOption) {
+  return `Stop the current turn and restart with ${option.label}? The provider receives your message and its attachments. It may resume the original conversation or receive recent text, including the interrupted prompt. Queued messages stay with their original providers and can carry recent text back when they run.`;
+}

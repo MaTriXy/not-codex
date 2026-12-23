@@ -4,6 +4,7 @@ import {
   type ClientOrchestrationCommand,
   type ChatAttachment,
   type TurnId,
+  type ProviderInstanceId,
 } from "@notcodex/contracts";
 import * as Crypto from "effect/Crypto";
 import * as DateTime from "effect/DateTime";
@@ -60,6 +61,7 @@ export type QueueThreadMessageInput = Omit<
 export type SteerThreadMessageInput = QueueThreadMessageInput & {
   readonly targetTurnId: TurnId;
   readonly restart?: boolean;
+  readonly sourceProviderInstanceId?: ProviderInstanceId;
 };
 export type SetThreadModelSelectionInput = CommandInput<"thread.model-selection.set">;
 export type SwitchThreadProviderInput = CommandInput<"provider.switch">;
@@ -400,13 +402,17 @@ export const queueThreadMessage: (input: QueueThreadMessageInput) => CommandEffe
 
 export const steerThreadMessage: (input: SteerThreadMessageInput) => CommandEffect = Effect.fn(
   "EnvironmentCommands.steerThreadMessage",
-)(function* ({ targetTurnId, restart, ...input }) {
+)(function* ({ targetTurnId, restart, sourceProviderInstanceId, ...input }) {
   return yield* dispatch({
     ...input,
     type: "message.dispatch",
     createdBy: "user",
     dispatchMode: restart
-      ? { type: "restart_active", targetTurnId }
+      ? {
+          type: "restart_active",
+          targetTurnId,
+          ...(sourceProviderInstanceId ? { sourceProviderInstanceId } : {}),
+        }
       : { type: "steer_active", targetTurnId },
     commandId: yield* commandId(input),
   });
