@@ -161,6 +161,32 @@ export const makeEventSink = Effect.gen(function* () {
                 detail: "A queued edit must keep the original provider instance.",
               });
             }
+            if (command.type === "queued-run.start" || command.type === "queue.resume") {
+              // Reorder and resume in one command transaction. Activation still
+              // passes through the normal workspace, provider and claim checks.
+              const first = yield* outbox.nextWaiting(command.threadId, true);
+              if (!first)
+                return yield* new OrchestrationCommandInvariantError({
+                  commandType: command.type,
+                  detail: "The thread must be stopped with a waiting message.",
+                });
+              const run = yield* outbox.runs.getById(first.runId);
+              if (!run?.queueHeld)
+                return yield* new OrchestrationCommandInvariantError({
+                  commandType: command.type,
+                  detail: "The queue is not held.",
+                });
+              if (
+                command.type === "queued-run.start" &&
+                command.runId !== first.runId &&
+                !(yield* outbox.reorderWaiting({ ...command, beforeRunId: first.runId }))
+              )
+                return yield* new OrchestrationCommandInvariantError({
+                  commandType: command.type,
+                  detail: "This message is no longer waiting on this thread.",
+                });
+              yield* outbox.setQueueHeld(command.threadId, false);
+            }
             if (command.type === "queued-run.reorder" && !(yield* outbox.reorderWaiting(command))) {
               return yield* new OrchestrationCommandInvariantError({
                 commandType: command.type,
@@ -231,6 +257,14 @@ export const makeEventSink = Effect.gen(function* () {
                   commandType: command.type,
                   detail: "The requested run is no longer the active run.",
                 });
+              }
+              if (command.holdQueue) {
+                if (!turnId || !activeRunId)
+                  return yield* new OrchestrationCommandInvariantError({
+                    commandType: command.type,
+                    detail: "Holding queued messages requires an active turn.",
+                  });
+                yield* outbox.setQueueHeld(command.threadId, true);
               }
               if (activeRunId !== undefined && command.type === "thread.turn.interrupt") {
                 event = { ...nextEvent, payload: { ...nextEvent.payload, runId: activeRunId } };

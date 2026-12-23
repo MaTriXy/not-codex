@@ -1644,7 +1644,8 @@ const make = Effect.gen(function* () {
     });
     switch (event.type) {
       case "thread.meta-updated":
-        if (event.payload.queueMove) yield* advanceQueue(event.payload.threadId);
+        if (event.payload.queueMove || event.payload.queueRelease)
+          yield* advanceQueue(event.payload.threadId);
         else yield* threadTitleRegenerationWorker.enqueue(event);
         return;
       case "thread.runtime-mode-set": {
@@ -1729,7 +1730,9 @@ const make = Effect.gen(function* () {
     const processEvent = Effect.fn("processEvent")(function* (event: OrchestrationEvent) {
       if (
         (event.type === "thread.meta-updated" &&
-          (event.payload.regenerateTitle === true || event.payload.queueMove !== undefined)) ||
+          (event.payload.regenerateTitle === true ||
+            event.payload.queueMove !== undefined ||
+            event.payload.queueRelease !== undefined)) ||
         event.type === "thread.runtime-mode-set" ||
         (event.type === "thread.session-set" &&
           event.payload.session.status !== "starting" &&

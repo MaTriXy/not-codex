@@ -40,7 +40,7 @@ export const makeEffectOutbox = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const runs = yield* makeRunProjection;
   const handoffs = yield* makeContextHandoffs;
-  const { nextWaiting, reorderWaiting } = yield* makeQueuedRunOrder;
+  const { nextWaiting, reorderWaiting, setQueueHeld } = yield* makeQueuedRunOrder;
   // Resolve from the projections inside the same transaction as the event or
   // claim. A queued worktree message must never fall back to the project root.
   const currentWorkspace = (event: TurnStart) => sql`(
@@ -227,6 +227,7 @@ export const makeEffectOutbox = Effect.gen(function* () {
     handoffs,
     record,
     nextWaiting,
+    setQueueHeld,
     reorderWaiting,
     cancelQueued,
     pending,

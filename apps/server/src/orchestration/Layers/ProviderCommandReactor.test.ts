@@ -4520,15 +4520,11 @@ describe("ProviderCommandReactor", () => {
     });
   });
 
-  it("interrupts only the named active run and deduplicates retries after completion", async () => {
-    const harness = await createHarness({ secondThread: true });
-    const turn = turnFor("thread-1");
-    await harness.runEffect(harness.engine.dispatch(turn));
-    await waitFor(async () => (await harness.history()).runs[0]?.status === "running");
-    const [run] = (await harness.history()).runs;
-    if (!run) throw new Error("Expected an active run");
-    const runId = run.id;
-    const setActive = (id: string | null) =>
+  function makeActiveSessionSetter(
+    harness: Awaited<ReturnType<typeof createHarness>>,
+    turn: ReturnType<typeof turnFor>,
+  ) {
+    return (id: string | null) =>
       harness.runEffect(
         harness.engine.dispatch({
           type: "thread.session.set",
@@ -4546,6 +4542,147 @@ describe("ProviderCommandReactor", () => {
           },
         }),
       );
+  }
+
+  it.each(["queue.resume", "queued-run.start"] as const)(
+    "holds a stopped turn's queue across recovery and delivers once with %s",
+    async (mode) => {
+      const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-held-"));
+      const options = { baseDir, fileBacked: true };
+      const harness = await createHarness(options);
+      const turn = turnFor("thread-1");
+      await harness.runEffect(harness.engine.dispatch(turn));
+      await waitFor(async () => (await harness.history()).runs[0]?.status === "running");
+      const [run] = (await harness.history()).runs;
+      if (!run) throw new Error("Expected an active run");
+      const runId = run.id;
+      const setActive = makeActiveSessionSetter(harness, turn);
+      const interrupt =
+        mode === "queue.resume"
+          ? ({
+              type: "thread.turn.interrupt",
+              turnId: asTurnId("turn-1"),
+              holdQueue: true,
+              createdAt: turn.createdAt,
+              threadId: turn.threadId,
+              commandId: CommandId.make("stop-turn"),
+            } as const)
+          : ({
+              type: "run.interrupt",
+              commandId: CommandId.make("stop-run"),
+              threadId: turn.threadId,
+              runId,
+              reason: "user requested stop",
+              holdQueue: true,
+            } as const);
+      await setActive("turn-1");
+
+      await harness.runEffect(harness.engine.dispatch(queueAfterActive("first")));
+      await harness.runEffect(harness.engine.dispatch(queueAfterActive("second")));
+      const [, a, b] = (await harness.history()).runs;
+      if (!a || !b) throw new Error("Expected waiting runs");
+      const start = {
+        type: "queued-run.start",
+        threadId: turn.threadId,
+        runId: b.id,
+        commandId: CommandId.make("start-b"),
+      } as const;
+      const resume = {
+        type: "queue.resume",
+        threadId: turn.threadId,
+        commandId: CommandId.make("resume"),
+      } as const;
+      await expect(
+        harness.runEffect(
+          harness.engine.dispatch({
+            type: "thread.turn.interrupt",
+            holdQueue: true,
+            createdAt: turn.createdAt,
+            threadId: turn.threadId,
+            commandId: CommandId.make("unscoped-stop"),
+          }),
+        ),
+      ).rejects.toThrow(/active turn/);
+      const held = await harness.runEffect(harness.engine.dispatch(interrupt));
+      await waitFor(() => harness.interruptTurn.mock.calls.length === 1);
+      expect(await harness.runEffect(harness.engine.dispatch(interrupt))).toMatchObject({
+        sequence: held.sequence,
+        replayed: true,
+      });
+      await expect(
+        harness.runEffect(
+          harness.engine.dispatch({ ...start, commandId: CommandId.make("too-early") }),
+        ),
+      ).rejects.toThrow(/stopped/);
+      await expect(
+        harness.runEffect(harness.engine.dispatch({ ...interrupt, holdQueue: false })),
+      ).rejects.toThrow(/already used/);
+      await setActive(null);
+      await harness.drain();
+      expect(harness.sendTurn).toHaveBeenCalledTimes(1);
+      expect((await harness.history()).runs.slice(1)).toMatchObject([
+        { queueHeld: true },
+        { queueHeld: true },
+      ]);
+      expect((await harness.detail())?.waitingRuns).toMatchObject([
+        { runId: a.id, queueHeld: true },
+        { runId: b.id, queueHeld: true },
+      ]);
+      await closeHarness();
+      const restarted = await createHarness(options);
+      await restarted.drain();
+      expect(restarted.sendTurn).not.toHaveBeenCalled();
+      expect((await restarted.detail())?.waitingRuns).toMatchObject([
+        { runId: a.id, queueHeld: true },
+        { runId: b.id, queueHeld: true },
+      ]);
+      await expect(
+        restarted.runEffect(
+          restarted.engine.dispatch({
+            ...start,
+            runId: run.id,
+            commandId: CommandId.make("stale"),
+          }),
+        ),
+      ).rejects.toThrow(/waiting/);
+      await restarted.runEffect(restarted.engine.dispatch(queueAfterActive("third")));
+      await restarted.drain();
+      expect(restarted.sendTurn).not.toHaveBeenCalled();
+      expect((await restarted.history()).runs[3]?.queueHeld).toBe(true);
+      const command = mode === "queue.resume" ? resume : start;
+      const result = await restarted.runEffect(restarted.engine.dispatch(command));
+      await waitFor(() => restarted.sendTurn.mock.calls.length === 1);
+      expect(restarted.sendTurn.mock.calls).toMatchObject([
+        [{ input: mode === "queue.resume" ? "later first" : "later second" }],
+      ]);
+      expect((await restarted.detail())?.waitingRuns?.map((r) => r.messageId)).toEqual([
+        mode === "queue.resume" ? "queued-second" : "queued-first",
+        "queued-third",
+      ]);
+      expect((await restarted.history()).runs.some((r) => r.queueHeld)).toBe(false);
+      expect(await restarted.runEffect(restarted.engine.dispatch(command))).toMatchObject({
+        sequence: result.sequence,
+        replayed: true,
+      });
+      await expect(
+        restarted.runEffect(
+          restarted.engine.dispatch({ ...start, commandId: command.commandId, runId: a.id }),
+        ),
+      ).rejects.toThrow(/already used/);
+      await restarted.drain();
+      expect(restarted.sendTurn).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("interrupts only the named active run and deduplicates retries after completion", async () => {
+    const harness = await createHarness({ secondThread: true });
+    const turn = turnFor("thread-1");
+    await harness.runEffect(harness.engine.dispatch(turn));
+    await waitFor(async () => (await harness.history()).runs[0]?.status === "running");
+    const [run] = (await harness.history()).runs;
+    if (!run) throw new Error("Expected an active run");
+    const runId = run.id;
+    const setActive = makeActiveSessionSetter(harness, turn);
     const interrupt = {
       type: "run.interrupt",
       commandId: CommandId.make("stop-run"),

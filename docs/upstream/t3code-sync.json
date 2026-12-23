@@ -5328,6 +5328,11 @@
       "sha": "22c311ddecfbab2e541a374a46f2df87d4fc6305",
       "disposition": "port",
       "notes": "Offer optional unpin confirmation in General settings, shared by the local SidebarV2 controls, context menu and thread.pin shortcut. Keep one-action unpinning by default."
+    },
+    {
+      "sha": "96f09c6558b098f05ad0c027afa3846209c03d4f",
+      "disposition": "port",
+      "notes": "Offer selected-first delivery for an explicitly held user queue after a stop. Preserve the run IDs, resume neighbors in order and keep workspace and provider checks at claim time. Automatic usage-limit holds remain part of the parent orchestrator review."
     }
   ]
 }

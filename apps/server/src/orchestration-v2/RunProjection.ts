@@ -94,6 +94,12 @@ export const makeRunProjection = Effect.gen(function* () {
       ordinal: number;
     }>`SELECT ordinal FROM orchestration_v2_projection_runs
       WHERE thread_id=${threadId} ORDER BY ordinal DESC LIMIT 1`;
+    // A follow-up sent to a paused queue must not bypass older messages.
+    const inheritsHold =
+      event.payload.queueAfterActive &&
+      (yield* sql`
+      SELECT 1 FROM orchestration_v2_projection_runs WHERE thread_id=${threadId}
+        AND status='queued' AND json_extract(payload_json,'$.queueHeld')=1 LIMIT 1`).length > 0;
     const run: OrchestrationV2Run = {
       id: runIdForTurn(event),
       threadId,
@@ -104,6 +110,7 @@ export const makeRunProjection = Effect.gen(function* () {
       userMessageId: messageId,
       rootNodeId: null,
       activeAttemptId: null,
+      ...(inheritsHold ? { queueHeld: true } : {}),
       status: "queued",
       requestedAt: createdAt,
       startedAt: null,

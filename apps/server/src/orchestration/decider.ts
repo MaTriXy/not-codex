@@ -1011,6 +1011,8 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
         },
       };
     }
+    case "queue.resume":
+    case "queued-run.start":
     case "queued-run.reorder": {
       yield* requireThreadNotArchived({ readModel, command, threadId: command.threadId });
       const updatedAt = yield* nowIso;
@@ -1024,7 +1026,11 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
         type: "thread.meta-updated",
         payload: {
           threadId: command.threadId,
-          queueMove: { runId: command.runId, beforeRunId: command.beforeRunId },
+          ...(command.type === "queued-run.reorder"
+            ? { queueMove: { runId: command.runId, beforeRunId: command.beforeRunId } }
+            : {
+                queueRelease: command.type === "queued-run.start" ? { runId: command.runId } : {},
+              }),
           updatedAt,
         },
       };
@@ -1076,6 +1082,7 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
         payload: {
           threadId: command.threadId,
           ...(turnId !== undefined ? { turnId } : {}),
+          ...(command.holdQueue ? { holdQueue: true } : {}),
           ...(command.type === "run.interrupt"
             ? {
                 runId: command.runId,

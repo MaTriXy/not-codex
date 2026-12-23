@@ -98,6 +98,7 @@ it.layer(NodeServices.layer)("ServerEnvironmentLive", (it) => {
       expect(second.capabilities.queuedRunAttachmentEdit).toBe(true);
       expect(second.capabilities.queuedRunEdit).toBe(true);
       expect(second.capabilities.queuedRunModelEdit).toBe(true);
+      expect(second.capabilities.queueHold).toBe(true);
       expect(second.capabilities.queuedRunReorder).toBe(true);
       expect(second.capabilities.queuedRunCancel).toBe(true);
       expect(second.capabilities.runInterrupt).toBe(true);

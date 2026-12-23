@@ -56,6 +56,14 @@ export type QueueThreadMessageInput = Omit<
 export type SetThreadModelSelectionInput = CommandInput<"thread.model-selection.set">;
 export type SwitchThreadProviderInput = CommandInput<"provider.switch">;
 export type EditQueuedRunInput = CommandInput<"queued-run.edit">;
+export type ControlQueueInput =
+  | ({ type: "queue.resume" } & CommandInput<"queue.resume">)
+  | ({ type: "queued-run.start" } & CommandInput<"queued-run.start">)
+  | ({
+      type: "thread.turn.interrupt";
+      holdQueue: true;
+      turnId: NonNullable<InterruptThreadTurnInput["turnId"]>;
+    } & InterruptThreadTurnInput);
 export type ReorderQueuedRunInput = CommandInput<"queued-run.reorder">;
 export type CancelQueuedRunInput = CommandInput<"queued-run.cancel">;
 export type InterruptRunInput = CommandInput<"run.interrupt">;
@@ -351,6 +359,12 @@ export const editQueuedRun: (input: EditQueuedRunInput) => CommandEffect = Effec
     type: "queued-run.edit",
     commandId: yield* commandId(input),
   });
+});
+export const controlQueue: (input: ControlQueueInput) => CommandEffect = Effect.fn(
+  "EnvironmentCommands.controlQueue",
+)(function* (input) {
+  if (input.type === "thread.turn.interrupt") return yield* interruptThreadTurn(input);
+  return yield* dispatch({ ...input, commandId: yield* commandId(input) });
 });
 export const reorderQueuedRun: (input: ReorderQueuedRunInput) => CommandEffect = Effect.fn(
   "EnvironmentCommands.reorderQueuedRun",

@@ -64,6 +64,7 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   queuedRunModelEdit: Schema.optionalKey(Schema.Boolean),
   queuedRunAttachmentEdit: Schema.optionalKey(Schema.Boolean),
   queuedRunEdit: Schema.optionalKey(Schema.Boolean),
+  queueHold: Schema.optionalKey(Schema.Boolean),
   queuedRunReorder: Schema.optionalKey(Schema.Boolean),
   queuedRunCancel: Schema.optionalKey(Schema.Boolean),
   /** Server understands thread.snooze / thread.unsnooze commands. Same
