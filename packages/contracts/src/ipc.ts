@@ -667,22 +667,7 @@ export const DesktopPreviewAnnotationThemeSchema: Schema.Codec<DesktopPreviewAnn
     fontMono: Schema.String,
   });
 
-export interface DesktopPreviewRecordingFrame {
-  tabId: string;
-  data: string;
-  width: number;
-  height: number;
-  receivedAt: string;
-}
-
-export const DesktopPreviewRecordingFrameSchema: Schema.Codec<DesktopPreviewRecordingFrame> =
-  Schema.Struct({
-    tabId: DesktopPreviewTabIdSchema,
-    data: Schema.String,
-    width: Schema.Number,
-    height: Schema.Number,
-    receivedAt: Schema.String,
-  });
+export const DESKTOP_PREVIEW_RECORDING_CAPTURE_TRIGGER = "__notCodexDesktopPreviewRecordingCapture";
 
 export interface DesktopPreviewRecordingArtifact {
   id: string;
@@ -1094,7 +1079,6 @@ export interface DesktopPreviewBridge {
       mimeType: string,
       data: Uint8Array,
     ) => Promise<DesktopPreviewRecordingArtifact>;
-    onFrame: (listener: (frame: DesktopPreviewRecordingFrame) => void) => () => void;
   };
   automation: {
     status: (tabId: string) => Promise<DesktopPreviewAutomationStatus>;

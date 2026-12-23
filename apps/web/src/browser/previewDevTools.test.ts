@@ -3,6 +3,7 @@ import { Atom, AsyncResult } from "effect/unstable/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useRightPanelStore } from "~/rightPanelStore";
+import { previewRuntimeTabId } from "./previewRuntimeTabId";
 import { toggleDesktopTabDevTools } from "./previewDevTools";
 
 const { openDevTools, closeDevTools } = vi.hoisted(() => ({
@@ -27,7 +28,9 @@ it("keeps unlisted tabs open and closes DevTools for an explicit deletion, settl
   appAtomRegistry.set(shell, null);
   expect(closeDevTools).not.toHaveBeenCalled();
   appAtomRegistry.set(detail, AsyncResult.success({ status: "deleted" }));
-  await vi.waitFor(() => expect(closeDevTools).toHaveBeenCalledWith("one"));
+  await vi.waitFor(() =>
+    expect(closeDevTools).toHaveBeenCalledWith(previewRuntimeTabId(ref, "one")),
+  );
   appAtomRegistry.set(shell, { archivedAt: null, settledOverride: null });
   await toggleDesktopTabDevTools(ref, "one");
   appAtomRegistry.set(shell, { archivedAt: null, settledOverride: "settled" });
@@ -39,5 +42,5 @@ it("keeps unlisted tabs open and closes DevTools for an explicit deletion, settl
   await vi.waitFor(() => expect(closeDevTools).toHaveBeenCalledTimes(2));
   panels.close(ref);
   expect(closeDevTools).toHaveBeenCalledTimes(4);
-  expect(closeDevTools).toHaveBeenCalledWith("two");
+  expect(closeDevTools).toHaveBeenCalledWith(previewRuntimeTabId(ref, "two"));
 });

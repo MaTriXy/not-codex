@@ -1320,9 +1320,29 @@ cannot establish that a message went unread, so avoid automatic redelivery.
 Live model changes during a steer and moving foreground tools into background
 tasks remain separate work.
 
+## Browser recording and desktop tab ownership
+
+Port 3958111057 with the display media implementation from ef7014d851,
+the bitrate and format choices in 3941c2a1de, the bounded warmup from
+a31f1f2086 and the resize correction in d50a6fdc30. Use the local General
+panel for the frame rate. Keep the Not Codex preview partition, screenshot
+controls, detached inspector and existing automation commands.
+
+Each pending capture is valid for one video request from the app frame that
+owns the guest. Match desktop state to the environment, thread and tab before
+routing an automation request. Changing panels keeps a recording alive.
+Closing a tab retires its capture. Reserve a unique filename even when
+two encoders finish in the same millisecond.
+
+Check the built Linux desktop with an isolated profile and an animated guest.
+Start at 800 by 450, switch to portrait, then decode the saved clip and sample
+both colors. Also verify the inspector toggle and Ctrl+W. Keep the broader
+picture-in-picture work in 32af2f0024 open. Server-hosted capture, file
+transfer to remote agents and optional input overlays still need their own ports.
+
 ## Continuing the review
 
-Resume the [bounded audit](./t3code-sync.md#local-audit) at `3958111057`. The
+Resume the [bounded audit](./t3code-sync.md#local-audit) at `e9c4775e87`. The
 orchestration replacement in `de34391427` touches 1,907 files and changes provider
 ownership. Test migration and reconnects using isolated copies of older databases.
 Review hosted services, analytics and product identity separately.

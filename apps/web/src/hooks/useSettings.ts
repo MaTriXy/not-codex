@@ -70,7 +70,7 @@ function setClientSettingsHydrated(nextHydrated: boolean): void {
 
 function subscribeClientSettings(listener: () => void): () => void {
   clientSettingsListeners.add(listener);
-  void hydrateClientSettings();
+  void ensureClientSettingsHydrated();
   return () => {
     clientSettingsListeners.delete(listener);
   };
@@ -82,13 +82,13 @@ function getClientSettingsHydratedSnapshot(): boolean {
 
 function subscribeClientSettingsHydration(listener: () => void): () => void {
   clientSettingsHydrationListeners.add(listener);
-  void hydrateClientSettings();
+  void ensureClientSettingsHydrated();
   return () => {
     clientSettingsHydrationListeners.delete(listener);
   };
 }
 
-async function hydrateClientSettings(): Promise<void> {
+export async function ensureClientSettingsHydrated(): Promise<void> {
   if (clientSettingsHydrated) {
     return;
   }

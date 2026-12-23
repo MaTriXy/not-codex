@@ -12,7 +12,7 @@
     "sha": "e0806d726e7d0143f59094036b5ced62ea2ec069"
   },
   "lastAudited": {
-    "sha": "3f62e6fa65c2a2a91a367be4ee95da1b50007bde"
+    "sha": "3958111057c10c10350dd9c20ec2a2df00f504be"
   },
   "lastIntegrated": {
     "sha": "1a6599437b6ad77330923819613cc28be3b33945"
@@ -1062,7 +1062,7 @@
     {
       "sha": "32af2f002468c320d40ab730b575dea872f1d86d",
       "disposition": "defer",
-      "notes": "Defer to a web product batch so the behavior can be reconciled with Not Codex UI state, Automations, Loopy, and multi-provider flows."
+      "notes": "Scoped desktop preview IPC, DevTools, pointers, recordings and surfaces by thread and environment. New server IDs include a process generation. Picture-in-picture and its viewport rollback remain open."
     },
     {
       "sha": "80ead5f3a7743010cdab6ad84fa4dcbd4c021038",
@@ -5838,6 +5838,31 @@
       "sha": "3f62e6fa65c2a2a91a367be4ee95da1b50007bde",
       "disposition": "port",
       "notes": "Give sync notices the available width, keep the timer focused on elapsed time and show task progress above the composer."
+    },
+    {
+      "sha": "3958111057c10c10350dd9c20ec2a2df00f504be",
+      "disposition": "port",
+      "notes": "Add 30 or 60 fps in General settings, persisted locally. Capture native tab video using the newer display-media path. The local settings panel has no upstream search index."
+    },
+    {
+      "sha": "ef7014d851f56bb037a9da963095ffd883c7fa08",
+      "disposition": "port",
+      "notes": "Route a single video grant through the owning Electron renderer and registered guest, scope concurrent sessions and keep background capture paintable. Retain local DevTools and Chromium partition handling."
+    },
+    {
+      "sha": "3941c2a1de792410db3dc20dfe7fb323ce0733ab",
+      "disposition": "port",
+      "notes": "Prefer H.264 when supported, use the configured frame rate and bound bitrate by frame size and rate. Flush and release native capture before writing the file."
+    },
+    {
+      "sha": "a31f1f208639756b68a6dc530cb5f663f3b2478c",
+      "disposition": "port",
+      "notes": "Bound guest capture warmup to two one-second attempts. Reject starts if the tab was replaced or stopped while waiting."
+    },
+    {
+      "sha": "d50a6fdc30a3e789bd62c39471c29510768429be",
+      "disposition": "port",
+      "notes": "Keep the first decoded dimensions throughout capture, letterbox resized frames and verify playback after a landscape to portrait resize."
     }
   ]
 }

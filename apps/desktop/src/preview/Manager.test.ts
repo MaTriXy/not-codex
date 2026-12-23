@@ -497,6 +497,104 @@ describe("PreviewManager", () => {
     ),
   );
 
+  effectIt.effect(
+    "authorizes one video-only request from the owning renderer and clears stale grants",
+    () =>
+      withManager((manager) =>
+        Effect.gen(function* () {
+          type Grant = NonNullable<
+            Parameters<Electron.Session["setDisplayMediaRequestHandler"]>[0]
+          >;
+          const install = vi.fn<(handler: Grant | null) => void>();
+          const host = {
+            mainFrame: { frameTreeNodeId: 101 },
+            isDestroyed: () => false,
+            session: { setDisplayMediaRequestHandler: install },
+            executeJavaScript: vi.fn(async () => true),
+          };
+          const guest = {
+            id: 42,
+            mainFrame: { frameTreeNodeId: 102 },
+            hostWebContents: host,
+            isDestroyed: () => false,
+            getType: () => "webview",
+            getURL: () => "about:blank",
+            getTitle: () => "Test",
+            isLoading: () => false,
+            getZoomFactor: () => 1,
+            on: vi.fn(),
+            off: vi.fn(),
+            ipc: { on: vi.fn(), off: vi.fn() },
+            send: webviewSend,
+            setWindowOpenHandler: vi.fn(),
+            navigationHistory: { canGoBack: () => false, canGoForward: () => false },
+            debugger: {
+              isAttached: () => false,
+              attach: vi.fn(),
+              sendCommand: vi.fn(async () => undefined),
+              on: vi.fn(),
+              off: vi.fn(),
+            },
+            capturePage: vi.fn(async () => ({})),
+          };
+          fromId.mockReturnValue(guest as never);
+          yield* manager.setMainWindow({ webContents: host } as never);
+          yield* manager.createTab("tab_1");
+          yield* manager.registerWebview("tab_1", 42);
+          yield* manager.startRecording("tab_1");
+          expect(host.executeJavaScript).toHaveBeenCalledWith(
+            expect.stringContaining("__notCodexDesktopPreviewRecordingCapture"),
+            true,
+          );
+          const grant = install.mock.calls[0]?.[0];
+          if (!grant) throw new Error("No display media handler");
+          const ask = (frame: unknown, audioRequested = false) => {
+            const reply = vi.fn();
+            grant(
+              {
+                frame,
+                videoRequested: true,
+                audioRequested,
+              } as Electron.DisplayMediaRequestHandlerHandlerRequest,
+              reply,
+            );
+            return reply.mock.calls[0]?.[0];
+          };
+          expect(ask(guest.mainFrame)).toEqual({});
+          expect(ask(host.mainFrame, true)).toEqual({});
+          expect(ask(host.mainFrame)).toEqual({ video: guest.mainFrame });
+          expect(ask(host.mainFrame)).toEqual({});
+          yield* manager.startRecording("tab_1");
+          yield* manager.stopRecording("tab_1");
+          expect(ask(host.mainFrame)).toEqual({});
+          yield* manager.startRecording("tab_1");
+          yield* TestClock.adjust(5100);
+          expect(ask(host.mainFrame)).toEqual({});
+          host.executeJavaScript.mockResolvedValueOnce(false);
+          expect(Exit.isFailure(yield* Effect.exit(manager.startRecording("tab_1")))).toBe(true);
+          expect(ask(host.mainFrame)).toEqual({});
+          yield* manager.startRecording("tab_1");
+          yield* manager.closeTab("tab_1");
+          expect(ask(host.mainFrame)).toEqual({});
+          expect(install).toHaveBeenCalledTimes(1);
+        }),
+      ),
+  );
+
+  effectIt.effect("keeps simultaneous recording artifacts distinct", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const [a, b] = yield* Effect.all(
+          ["a", "b"].map((id) => manager.saveRecording(id, "video/mp4", new Uint8Array([1]))),
+          { concurrency: 2 },
+        );
+        expect(a?.path).toMatch(/\.mp4$/);
+        expect(b?.path).toMatch(/\.mp4$/);
+        expect(a?.path).not.toEqual(b?.path);
+      }),
+    ),
+  );
+
   effectIt.effect("captures a PNG screenshot into browser artifacts", () =>
     withManager((manager) =>
       Effect.gen(function* () {

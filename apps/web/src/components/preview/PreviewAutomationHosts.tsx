@@ -1,5 +1,6 @@
 "use client";
 
+import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
 import { RegistryContext, useAtomSet, useAtomValue } from "@effect/atom-react";
 import { squashAtomCommandFailure } from "@notcodex/client-runtime/state/runtime";
 import {
@@ -30,7 +31,7 @@ import {
 import { useRightPanelStore } from "~/rightPanelStore";
 import { resolveBrowserNavigationTarget } from "~/browser/browserTargetResolver";
 import {
-  readActiveBrowserRecordingTabId,
+  readActiveBrowserRecordingTargets,
   startBrowserRecording,
   stopBrowserRecording,
 } from "~/browser/browserRecording";
@@ -73,11 +74,12 @@ const waitForDesktopOverlay = async (
   tabId: string,
   timeoutMs: number,
 ): Promise<void> => {
+  const runtimeId = previewRuntimeTabId(threadRef, tabId);
   const deadline = Date.now() + timeoutMs;
   while (Date.now() <= deadline) {
     const state = readThreadPreviewState(threadRef);
-    if (state.desktopByTabId[tabId] && previewBridge && isPreviewWebviewRendering(tabId)) {
-      const status = await previewBridge.automation.status(tabId);
+    if (state.desktopByTabId[tabId] && previewBridge && isPreviewWebviewRendering(runtimeId)) {
+      const status = await previewBridge.automation.status(runtimeId);
       if (status.available) return;
     }
     await new Promise<void>((resolve) => window.setTimeout(resolve, 50));
@@ -99,15 +101,16 @@ const waitForNavigationReadiness = async (
 ): Promise<void> => {
   const targetReadiness = readiness ?? "load";
   if (!previewBridge || targetReadiness === "none") return;
+  const runtimeId = previewRuntimeTabId(threadRef, tabId);
   const deadline = Date.now() + timeoutMs;
   while (Date.now() <= deadline) {
     if (targetReadiness === "domContentLoaded") {
-      const readyState = await previewBridge.automation.evaluate(tabId, {
+      const readyState = await previewBridge.automation.evaluate(runtimeId, {
         expression: "document.readyState",
       });
       if (readyState === "interactive" || readyState === "complete") return;
     } else {
-      const status = await previewBridge.automation.status(tabId);
+      const status = await previewBridge.automation.status(runtimeId);
       if (!status.loading) return;
     }
     await new Promise<void>((resolve) => window.setTimeout(resolve, 50));
@@ -183,7 +186,7 @@ const waitForRenderedViewport = async (
   const deadline = Date.now() + timeoutMs;
   while (Date.now() <= deadline) {
     try {
-      const webview = findPreviewWebview(tabId);
+      const webview = findPreviewWebview(previewRuntimeTabId(context, tabId));
       const appliedSettingKey = webview?.getAttribute("data-preview-viewport-key") ?? null;
       const declaredViewport = readDeclaredViewport(webview);
       const renderedViewport = webview ? await readWebviewViewport(webview) : null;
@@ -217,20 +220,21 @@ const currentStatus = async (
 ): Promise<PreviewAutomationStatus> => {
   const state = readThreadPreviewState(threadRef);
   const { snapshot, tabId } = resolvePreviewAutomationTarget(state, requestedTabId);
+  const runtimeId = tabId ? previewRuntimeTabId(threadRef, tabId) : null;
   const isVisible = () =>
-    Boolean(tabId && useBrowserSurfaceStore.getState().byTabId[tabId]?.visible);
+    Boolean(runtimeId && useBrowserSurfaceStore.getState().byTabId[runtimeId]?.visible);
   const viewportSetting = snapshot ? (snapshot.viewport ?? FILL_PREVIEW_VIEWPORT) : undefined;
   const viewport =
-    tabId && isPreviewWebviewRendering(tabId)
-      ? await readRenderedViewport(tabId).catch(() => null)
+    runtimeId && isPreviewWebviewRendering(runtimeId)
+      ? await readRenderedViewport(runtimeId).catch(() => null)
       : null;
   const viewportStatus = {
     ...(viewportSetting === undefined ? {} : { viewportSetting }),
     ...(viewport === null ? {} : { viewport }),
   };
-  if (tabId && previewBridge && state.desktopByTabId[tabId]) {
-    const status = await previewBridge.automation.status(tabId);
-    return { ...status, visible: isVisible(), ...viewportStatus };
+  if (runtimeId && tabId && previewBridge && state.desktopByTabId[tabId]) {
+    const status = await previewBridge.automation.status(runtimeId);
+    return { ...status, tabId, visible: isVisible(), ...viewportStatus };
   }
   const navStatus = snapshot?.navStatus;
   return {
@@ -350,9 +354,10 @@ function PreviewAutomationHost(props: { readonly environmentId: EnvironmentId })
           if (!bridge || !readyTabId) {
             throw new PreviewAutomationTargetUnavailableError(unavailableTarget);
           }
-          activity.release ??= acquireBrowserSurfaceActivity(readyTabId);
+          const runtimeId = previewRuntimeTabId(threadRef, readyTabId);
+          activity.release ??= acquireBrowserSurfaceActivity(runtimeId);
           await waitForDesktopOverlay(threadRef, request.requestId, readyTabId, request.timeoutMs);
-          return { bridge, tabId: readyTabId };
+          return { bridge, tabId: readyTabId, runtimeId };
         };
         switch (request.operation) {
           case "status":
@@ -399,7 +404,10 @@ function PreviewAutomationHost(props: { readonly environmentId: EnvironmentId })
               await requireReadyTab();
             }
             if (reusedExistingTab && resolvedInputUrl && previewBridge) {
-              await previewBridge.navigate(activeTabId, resolvedInputUrl);
+              await previewBridge.navigate(
+                previewRuntimeTabId(threadRef, activeTabId),
+                resolvedInputUrl,
+              );
               await waitForNavigationReadiness(
                 threadRef,
                 request.requestId,
@@ -409,7 +417,10 @@ function PreviewAutomationHost(props: { readonly environmentId: EnvironmentId })
               );
             }
             if ((input.show ?? true) && previewBridge) {
-              await waitForPreviewReveal(activeTabId, deadline - Date.now());
+              await waitForPreviewReveal(
+                previewRuntimeTabId(threadRef, activeTabId),
+                deadline - Date.now(),
+              );
             }
             return await currentStatus(threadRef, activeTabId);
           }
@@ -423,7 +434,7 @@ function PreviewAutomationHost(props: { readonly environmentId: EnvironmentId })
                 url: input.url!,
               },
             );
-            await ready.bridge.navigate(ready.tabId, resolution.resolvedUrl);
+            await ready.bridge.navigate(ready.runtimeId, resolution.resolvedUrl);
             await waitForNavigationReadiness(
               threadRef,
               request.requestId,
@@ -467,53 +478,53 @@ function PreviewAutomationHost(props: { readonly environmentId: EnvironmentId })
           }
           case "snapshot": {
             const ready = await requireReadyTab();
-            return await ready.bridge.automation.snapshot(ready.tabId);
+            return await ready.bridge.automation.snapshot(ready.runtimeId);
           }
           case "click": {
             const ready = await requireReadyTab();
             return await ready.bridge.automation.click(
-              ready.tabId,
+              ready.runtimeId,
               request.input as Parameters<typeof ready.bridge.automation.click>[1],
             );
           }
           case "type": {
             const ready = await requireReadyTab();
             return await ready.bridge.automation.type(
-              ready.tabId,
+              ready.runtimeId,
               request.input as Parameters<typeof ready.bridge.automation.type>[1],
             );
           }
           case "press": {
             const ready = await requireReadyTab();
             return await ready.bridge.automation.press(
-              ready.tabId,
+              ready.runtimeId,
               request.input as Parameters<typeof ready.bridge.automation.press>[1],
             );
           }
           case "scroll": {
             const ready = await requireReadyTab();
             return await ready.bridge.automation.scroll(
-              ready.tabId,
+              ready.runtimeId,
               request.input as Parameters<typeof ready.bridge.automation.scroll>[1],
             );
           }
           case "evaluate": {
             const ready = await requireReadyTab();
             return await ready.bridge.automation.evaluate(
-              ready.tabId,
+              ready.runtimeId,
               request.input as Parameters<typeof ready.bridge.automation.evaluate>[1],
             );
           }
           case "waitFor": {
             const ready = await requireReadyTab();
             return await ready.bridge.automation.waitFor(
-              ready.tabId,
+              ready.runtimeId,
               request.input as Parameters<typeof ready.bridge.automation.waitFor>[1],
             );
           }
           case "recordingStart": {
             const ready = await requireReadyTab();
-            const startedAt = await startBrowserRecording(ready.tabId);
+            const startedAt = await startBrowserRecording(ready.runtimeId, threadRef, ready.tabId);
             return {
               tabId: ready.tabId,
               recording: true,
@@ -521,13 +532,15 @@ function PreviewAutomationHost(props: { readonly environmentId: EnvironmentId })
             };
           }
           case "recordingStop": {
-            const recordingTabId = readActiveBrowserRecordingTabId();
+            const targets = readActiveBrowserRecordingTargets(threadRef);
             const stopTabId = resolveBrowserRecordingStopTarget(
-              recordingTabId,
+              new Set(targets.map((t) => t.serverTabId)),
+              tabId,
               request.tabIdExplicit ? request.tabId : undefined,
             );
-            const artifact = stopTabId ? await stopBrowserRecording(stopTabId) : null;
-            if (!artifact) {
+            const target = targets.find((t) => t.serverTabId === stopTabId);
+            const artifact = target ? await stopBrowserRecording(target.runtimeTabId) : null;
+            if (!artifact || !target) {
               return raisePreviewAutomationHostError(
                 new PreviewAutomationRecordingNotActiveError({
                   requestId: request.requestId,
@@ -537,7 +550,7 @@ function PreviewAutomationHost(props: { readonly environmentId: EnvironmentId })
                 }),
               );
             }
-            return artifact;
+            return { ...artifact, tabId: target.serverTabId };
           }
         }
       } catch (cause) {

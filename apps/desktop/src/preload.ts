@@ -1,7 +1,6 @@
 import type {
   DesktopBridge,
   DesktopPreviewPointerEvent,
-  DesktopPreviewRecordingFrame,
   DesktopPreviewTabState,
 } from "@notcodex/contracts";
 import { exposeClerkBridge } from "@clerk/electron/preload";
@@ -205,15 +204,6 @@ contextBridge.exposeInMainWorld("desktopBridge", {
           mimeType,
           data,
         }),
-      onFrame: (listener) => {
-        const wrappedListener = (_event: Electron.IpcRendererEvent, frame: unknown) => {
-          if (typeof frame !== "object" || frame === null) return;
-          listener(frame as DesktopPreviewRecordingFrame);
-        };
-        ipcRenderer.on(IpcChannels.PREVIEW_RECORDING_FRAME_CHANNEL, wrappedListener);
-        return () =>
-          ipcRenderer.removeListener(IpcChannels.PREVIEW_RECORDING_FRAME_CHANNEL, wrappedListener);
-      },
     },
     automation: {
       status: (tabId) =>

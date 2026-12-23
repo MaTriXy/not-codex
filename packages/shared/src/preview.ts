@@ -13,9 +13,9 @@ let nextPreviewTabSequence = 0;
  * Generate a fresh preview tab id. Lives in shared (not contracts) because
  * the contracts package is schema-only — runtime helpers belong here.
  */
-export function newPreviewTabId(): string {
-  nextPreviewTabSequence += 1;
-  return `${TAB_ID_PREFIX}${nextPreviewTabSequence.toString(36)}`;
+export function newPreviewTabId(serverEpoch = ""): string {
+  // A desktop can retain tabs from a previous server process.
+  return TAB_ID_PREFIX + serverEpoch + (++nextPreviewTabSequence).toString(36);
 }
 
 const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(["localhost", "127.0.0.1", "0.0.0.0", "::1"]);

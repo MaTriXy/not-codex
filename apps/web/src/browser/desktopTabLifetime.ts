@@ -1,3 +1,4 @@
+import { stopBrowserRecording } from "./browserRecording";
 import { forgetDesktopTabDevTools } from "./previewDevTools";
 import { previewBridge } from "~/components/preview/previewBridge";
 
@@ -38,6 +39,7 @@ export function acquireDesktopTab(tabId: string): AcquiredDesktopTab {
         const latest = leases.get(tabId);
         if (!latest || latest.references > 0) return;
         leases.delete(tabId);
+        void stopBrowserRecording(tabId).catch(() => undefined);
         forgetDesktopTabDevTools(tabId);
         void previewBridge?.closeTab(tabId);
       }, 0);

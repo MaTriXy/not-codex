@@ -1,5 +1,6 @@
 "use client";
 
+import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
 import type {
   DesktopPreviewTabState,
   PreviewReportStatusInput,
@@ -35,10 +36,11 @@ export function usePreviewBridge(input: { threadRef: ScopedThreadRef; tabId: str
     lastReportedUrl.current = null;
     lastReportedKind.current = null;
     lastDesktopNavStatus.current = null;
+    const runtimeId = previewRuntimeTabId(threadRef, tabId);
     const unsubscribe = bridge.onStateChange((changedTabId, state) => {
-      if (changedTabId !== tabId) return;
+      if (changedTabId !== runtimeId) return;
       if (shouldClearBrowserPointer(lastDesktopNavStatus.current, state.navStatus)) {
-        clearBrowserPointer(tabId);
+        clearBrowserPointer(runtimeId);
       }
       lastDesktopNavStatus.current = state.navStatus;
       applyPreviewDesktopState(threadRef, tabId, projectDesktopState(state));

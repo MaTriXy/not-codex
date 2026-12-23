@@ -1,5 +1,6 @@
 "use client";
 
+import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
 import type { ScopedThreadRef } from "@notcodex/contracts";
 import { toggleDesktopTabDevTools } from "~/browser/previewDevTools";
 import { Minus, MoreVertical, Plus as PlusIcon, RotateCcw } from "lucide-react";
@@ -46,7 +47,7 @@ export function PreviewMoreMenu({
   const tabDisabled = !tabId || !hasWebContents;
   const callTab = (op: (tabId: string) => Promise<void>) => () => {
     if (!tabId) return;
-    void op(tabId).catch(() => undefined);
+    void op(previewRuntimeTabId(threadRef, tabId)).catch(() => undefined);
   };
 
   const zoomLabel = `${Math.round(zoomFactor * 100)}%`;
@@ -71,7 +72,9 @@ export function PreviewMoreMenu({
           Hard reload
         </MenuItem>
         <MenuItem
-          onClick={callTab((id) => toggleDesktopTabDevTools(threadRef, id))}
+          onClick={() => {
+            if (tabId) void toggleDesktopTabDevTools(threadRef, tabId).catch(() => undefined);
+          }}
           disabled={tabDisabled}
         >
           Toggle DevTools
