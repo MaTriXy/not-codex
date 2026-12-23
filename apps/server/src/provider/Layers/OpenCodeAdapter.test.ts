@@ -14,6 +14,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { beforeEach } from "vite-plus/test";
 
 import {
+  ApprovalRequestId,
   OpenCodeSettings,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -67,6 +68,7 @@ const runtimeMock = {
     sessionCreateInputs: [] as Array<Record<string, unknown>>,
     authHeaders: [] as Array<string | null>,
     abortCalls: [] as string[],
+    onAbort: undefined as undefined | ((signal?: AbortSignal) => Promise<void>),
     closeCalls: [] as string[],
     revertCalls: [] as Array<{ sessionID: string; messageID?: string }>,
     promptCalls: [] as Array<unknown>,
@@ -74,6 +76,11 @@ const runtimeMock = {
     closeError: null as Error | null,
     messages: [] as MessageEntry[],
     subscribedEvents: [] as unknown[],
+    parents: new Map<string, string>(),
+    lookup: undefined as undefined | ((id: string, signal?: AbortSignal) => Promise<void>),
+    pendingPermissions: [] as unknown[],
+    pendingQuestions: [] as unknown[],
+    replies: [] as unknown[],
     sessionGetIds: [] as string[],
     missingSessionIds: new Set<string>(),
     transientErrorSessionIds: new Set<string>(),
@@ -87,6 +94,7 @@ const runtimeMock = {
     this.state.sessionCreateInputs.length = 0;
     this.state.authHeaders.length = 0;
     this.state.abortCalls.length = 0;
+    this.state.onAbort = undefined;
     this.state.closeCalls.length = 0;
     this.state.revertCalls.length = 0;
     this.state.promptCalls.length = 0;
@@ -94,6 +102,11 @@ const runtimeMock = {
     this.state.closeError = null;
     this.state.messages = [];
     this.state.subscribedEvents = [];
+    this.state.parents.clear();
+    this.state.lookup = undefined;
+    this.state.pendingPermissions = [];
+    this.state.pendingQuestions = [];
+    this.state.replies = [];
     this.state.sessionGetIds.length = 0;
     this.state.missingSessionIds.clear();
     this.state.transientErrorSessionIds.clear();
@@ -154,7 +167,8 @@ const OpenCodeRuntimeTestDouble: OpenCodeRuntimeShape = {
           );
           return { data: { id: `${baseUrl}/session` } };
         },
-        get: async ({ sessionID }: { sessionID: string }) => {
+        get: async ({ sessionID }: { sessionID: string }, options?: { signal: AbortSignal }) => {
+          await runtimeMock.state.lookup?.(sessionID, options?.signal);
           runtimeMock.state.sessionGetIds.push(sessionID);
           if (runtimeMock.state.transientErrorSessionIds.has(sessionID)) {
             throw new Error("opencode server error", { cause: { status: 500 } });
@@ -165,7 +179,13 @@ const OpenCodeRuntimeTestDouble: OpenCodeRuntimeShape = {
             });
           }
           const directory = runtimeMock.state.sessionDirectoryById.get(sessionID);
-          return { data: { id: sessionID, ...(directory ? { directory } : {}) } };
+          return {
+            data: {
+              id: sessionID,
+              parentID: runtimeMock.state.parents.get(sessionID),
+              ...(directory ? { directory } : {}),
+            },
+          };
         },
         update: async ({ sessionID, permission }: { sessionID: string; permission: unknown }) => {
           runtimeMock.state.sessionUpdateCalls.push({ sessionID, permission });
@@ -176,8 +196,9 @@ const OpenCodeRuntimeTestDouble: OpenCodeRuntimeShape = {
           runtimeMock.state.forkCalls.push({ sessionID, ...(directory ? { directory } : {}) });
           return { data: { id: forkedId, ...(directory ? { directory } : {}) } };
         },
-        abort: async ({ sessionID }: { sessionID: string }) => {
+        abort: async ({ sessionID }: { sessionID: string }, options?: { signal: AbortSignal }) => {
           runtimeMock.state.abortCalls.push(sessionID);
+          await runtimeMock.state.onAbort?.(options?.signal);
         },
         promptAsync: async (input: unknown) => {
           runtimeMock.state.promptCalls.push(input);
@@ -204,6 +225,14 @@ const OpenCodeRuntimeTestDouble: OpenCodeRuntimeShape = {
               ? runtimeMock.state.messages.slice(0, targetIndex + 1)
               : runtimeMock.state.messages;
         },
+      },
+      permission: {
+        list: async () => ({ data: runtimeMock.state.pendingPermissions }),
+        reply: async (input: unknown) => runtimeMock.state.replies.push(input),
+      },
+      question: {
+        list: async () => ({ data: runtimeMock.state.pendingQuestions }),
+        reply: async (input: unknown) => runtimeMock.state.replies.push(input),
       },
       event: {
         subscribe: async () => ({
@@ -282,6 +311,240 @@ const advanceTestClock = (ms: number) =>
   TestClock.adjust(`${ms} millis`).pipe(Effect.andThen(Effect.yieldNow));
 
 it.layer(OpenCodeAdapterTestLayer)("OpenCodeAdapterLive", (it) => {
+  const permission = (id: string, sessionID: string) => ({
+    id,
+    sessionID,
+    permission: "bash",
+    patterns: ["pwd"],
+    metadata: {},
+    always: [],
+  });
+  const question = (id: string, sessionID: string) => ({
+    id,
+    sessionID,
+    questions: [
+      {
+        header: "Scope",
+        question: "Choose",
+        options: [{ label: "Workspace", description: "Here" }],
+      },
+    ],
+  });
+
+  it.effect(
+    "routes child approvals and questions without adopting child output or unrelated requests",
+    () =>
+      Effect.gen(function* () {
+        const adapter = yield* OpenCodeAdapter;
+        const threadId = asThreadId("thread-child-requests");
+        const reply = Promise.withResolvers<unknown>();
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => reply.resolve({ type: "server.connected", properties: {} })),
+        );
+        runtimeMock.state.subscribedEvents = [
+          {
+            type: "session.created",
+            properties: { info: { id: "child", parentID: "http://127.0.0.1:9999/session" } },
+          },
+          { type: "session.updated", properties: { info: { id: "child", title: "Child title" } } },
+          { type: "permission.asked", properties: permission("other", "unrelated") },
+          { type: "permission.asked", properties: permission("per", "child") },
+          { type: "permission.asked", properties: permission("per", "child") },
+          { type: "question.asked", properties: question("que", "child") },
+          reply.promise,
+          {
+            type: "question.replied",
+            properties: { sessionID: "child", requestID: "que", answers: [["Workspace"]] },
+          },
+        ];
+        const opened = yield* adapter.streamEvents.pipe(
+          Stream.filter(
+            (e) =>
+              e.threadId === threadId &&
+              e.type !== "session.started" &&
+              e.type !== "thread.started",
+          ),
+          Stream.take(2),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        yield* adapter.startSession({
+          threadId,
+          provider: ProviderDriverKind.make("opencode"),
+          runtimeMode: "approval-required",
+        });
+        const events = Array.from(yield* Fiber.join(opened).pipe(Effect.timeout("1 second")));
+        NodeAssert.deepEqual(
+          events.map((e) => e.type),
+          ["request.opened", "user-input.requested"],
+        );
+        NodeAssert.deepEqual(
+          events.map((e) => e.requestId),
+          ["per", "que"],
+        );
+        NodeAssert.ok(
+          Exit.isFailure(
+            yield* Effect.exit(
+              adapter.respondToRequest(threadId, ApprovalRequestId.make("other"), "accept"),
+            ),
+          ),
+        );
+        yield* adapter.respondToRequest(
+          threadId,
+          ApprovalRequestId.make("per"),
+          "acceptForSession",
+        );
+        yield* adapter.respondToUserInput(threadId, ApprovalRequestId.make("que"), {
+          Scope: "Workspace",
+        });
+        NodeAssert.deepEqual(runtimeMock.state.replies, [
+          { requestID: "per", reply: "always" },
+          { requestID: "que", answers: [["Workspace"]] },
+        ]);
+        const resolved = yield* adapter.streamEvents.pipe(
+          Stream.filter((e) => e.threadId === threadId),
+          Stream.take(2),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        reply.resolve({
+          type: "permission.replied",
+          properties: { sessionID: "child", requestID: "per", reply: "always" },
+        });
+        NodeAssert.deepEqual(
+          Array.from(yield* Fiber.join(resolved).pipe(Effect.timeout("1 second"))).map(
+            (e) => e.type,
+          ),
+          ["request.resolved", "user-input.resolved"],
+        );
+        yield* adapter.stopSession(threadId);
+      }).pipe(TestClock.withLive),
+  );
+
+  it.effect(
+    "recovers nested requests on resume and excludes cyclic, missing and unrelated sessions",
+    () =>
+      Effect.gen(function* () {
+        const adapter = yield* OpenCodeAdapter;
+        const threadId = asThreadId("nested-requests");
+        const state = runtimeMock.state;
+        state.parents
+          .set("child", "root")
+          .set("nested", "child")
+          .set("cycle", "loop")
+          .set("loop", "cycle");
+        state.missingSessionIds.add("stale");
+        state.pendingPermissions = ["cycle", "unrelated", "stale", "nested"].map((id) =>
+          permission(id, id),
+        );
+        state.pendingQuestions = [question("que", "child")];
+        const opened = yield* adapter.streamEvents.pipe(
+          Stream.filter(
+            (e) =>
+              e.threadId === threadId &&
+              (e.type === "request.opened" || e.type === "user-input.requested"),
+          ),
+          Stream.take(2),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        yield* adapter.startSession({
+          threadId,
+          provider: ProviderDriverKind.make("opencode"),
+          runtimeMode: "approval-required",
+          resumeCursor: { schemaVersion: 1, sessionId: "root" },
+        });
+        const events = Array.from(yield* Fiber.join(opened).pipe(Effect.timeout("1 second")));
+        NodeAssert.deepEqual(events.map((e) => e.requestId).toSorted(), ["nested", "que"]);
+        for (const id of ["stale", "cycle", "unrelated"])
+          NodeAssert.ok(
+            Exit.isFailure(
+              yield* Effect.exit(
+                adapter.respondToRequest(threadId, ApprovalRequestId.make(id), "accept"),
+              ),
+            ),
+          );
+        yield* adapter.stopSession(threadId);
+      }).pipe(TestClock.withLive),
+  );
+
+  it.effect(
+    "ignores answered requests during lookup without blocking the parent or another child",
+    () =>
+      Effect.gen(function* () {
+        const adapter = yield* OpenCodeAdapter;
+        const threadId = asThreadId("request-race");
+        const root = "http://127.0.0.1:9999/session";
+        const held = Promise.withResolvers<void>();
+        const state = runtimeMock.state;
+        state.parents.set("slow", root).set("ready", root);
+        state.lookup = async (id) => {
+          if (id === "slow") await held.promise;
+        };
+        state.subscribedEvents = [
+          { type: "permission.asked", properties: permission("finished", "slow") },
+          {
+            type: "permission.replied",
+            properties: { sessionID: "slow", requestID: "finished", reply: "once" },
+          },
+          { type: "permission.asked", properties: permission("root-ask", root) },
+          { type: "permission.asked", properties: permission("ready-ask", "ready") },
+        ];
+        const opened = yield* adapter.streamEvents.pipe(
+          Stream.filter((e) => e.threadId === threadId && e.type === "request.opened"),
+          Stream.take(2),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        yield* adapter.startSession({
+          threadId,
+          provider: ProviderDriverKind.make("opencode"),
+          runtimeMode: "approval-required",
+        });
+        const events = Array.from(yield* Fiber.join(opened).pipe(Effect.timeout("1 second")));
+        NodeAssert.deepEqual(
+          events.map((e) => e.requestId),
+          ["root-ask", "ready-ask"],
+        );
+        held.resolve();
+        yield* Effect.yieldNow;
+        yield* Effect.yieldNow;
+        NodeAssert.ok(
+          Exit.isFailure(
+            yield* Effect.exit(
+              adapter.respondToRequest(threadId, ApprovalRequestId.make("finished"), "accept"),
+            ),
+          ),
+        );
+        yield* adapter.stopSession(threadId);
+      }).pipe(TestClock.withLive),
+  );
+
+  it.effect("aborts an in-flight ancestry lookup when the parent session stops", () =>
+    Effect.gen(function* () {
+      const adapter = yield* OpenCodeAdapter;
+      const threadId = asThreadId("stop-lookup");
+      const started = Promise.withResolvers<AbortSignal | undefined>();
+      runtimeMock.state.lookup = async (_id, signal) => {
+        started.resolve(signal);
+        await new Promise<void>((resolve) =>
+          signal?.addEventListener("abort", () => resolve(), { once: true }),
+        );
+      };
+      runtimeMock.state.subscribedEvents = [
+        { type: "question.asked", properties: question("que", "child") },
+      ];
+      yield* adapter.startSession({
+        threadId,
+        provider: ProviderDriverKind.make("opencode"),
+        runtimeMode: "approval-required",
+      });
+      const signal = yield* Effect.promise(() => started.promise).pipe(Effect.timeout("1 second"));
+      yield* adapter.stopSession(threadId).pipe(Effect.timeout("1 second"));
+      NodeAssert.equal(signal?.aborted, true);
+    }).pipe(TestClock.withLive),
+  );
+
   it.effect("lets OpenCode own session title generation and emits title metadata updates", () =>
     Effect.gen(function* () {
       const adapter = yield* OpenCodeAdapter;
@@ -476,6 +739,35 @@ it.layer(OpenCodeAdapterTestLayer)("OpenCodeAdapterLive", (it) => {
       NodeAssert.equal(result.failure._tag, "ProviderAdapterSessionNotFoundError");
       NodeAssert.equal(result.failure.provider, "opencode");
       NodeAssert.equal(result.failure.threadId, "thread-opencode-missing-stop");
+    }),
+  );
+
+  it.effect("bounds remote teardown and cancels the held HTTP request before cleanup", () =>
+    Effect.gen(function* () {
+      const adapter = yield* OpenCodeAdapter;
+      const threadId = asThreadId("timeout-abort");
+      yield* adapter.startSession({
+        threadId,
+        provider: ProviderDriverKind.make("opencode"),
+        runtimeMode: "full-access",
+      });
+      const started = Promise.withResolvers<AbortSignal | undefined>();
+      runtimeMock.state.onAbort = async (signal) => {
+        started.resolve(signal);
+        await new Promise<void>((resolve) =>
+          signal?.addEventListener("abort", () => resolve(), { once: true }),
+        );
+      };
+      const stop = yield* adapter.stopSession(threadId).pipe(Effect.forkChild);
+      const signal = yield* Effect.promise(() => started.promise);
+      yield* advanceTestClock(999);
+      NodeAssert.equal(stop.pollUnsafe(), undefined);
+      NodeAssert.equal(signal?.aborted, false);
+      NodeAssert.deepEqual(runtimeMock.state.closeCalls, []);
+      yield* advanceTestClock(1);
+      NodeAssert.equal(signal?.aborted, true);
+      yield* Fiber.join(stop);
+      NodeAssert.deepEqual(runtimeMock.state.closeCalls, ["http://127.0.0.1:9999"]);
     }),
   );
 

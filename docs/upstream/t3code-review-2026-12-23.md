@@ -574,6 +574,20 @@ distinct. Long plans use one progress bar and keep the current step visible.
 At `6e24a682aa`, 20,055 commits remain unclassified. Earlier deferred work
 continues to hold the integration checkpoint.
 
+## OpenCode child requests and session teardown
+
+The first part of `cb49e5d720` routes approvals and questions through the
+parent thread. On a shared server, require a known parent or confirm the
+ancestry with bounded session lookups. Keep unrelated messages and child
+lifecycle events out of the parent transcript. A reply received during
+lookup prevents a stale prompt from opening. On resume, subscribe first,
+then recover pending permissions and questions from the server.
+
+Close stalled teardown requests after one second and interrupt any lookup
+still owned by that session. Interactive turn cancellation, server ownership
+and model catalog changes in the same upstream commit still need review.
+Leave the audit boundary at `0009aacdf1` until that work is accounted for.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `cb49e5d720`. The

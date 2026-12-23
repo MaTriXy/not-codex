@@ -22,6 +22,8 @@ import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Scope from "effect/Scope";
+import * as Schedule from "effect/Schedule";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import type { OpencodeClient, Part, PermissionRequest, QuestionRequest } from "@opencode-ai/sdk/v2";
 import { getModelSelectionStringOptionValue } from "@notcodex/shared/model";
@@ -160,6 +162,7 @@ interface OpenCodeSessionContext {
   readonly server: OpenCodeServerConnection;
   readonly directory: string;
   readonly openCodeSessionId: string;
+  readonly relatedSessionIds: Set<string>;
   readonly pendingPermissions: Map<string, PermissionRequest>;
   readonly pendingQuestions: Map<string, QuestionRequest>;
   readonly messageRoleById: Map<string, "user" | "assistant">;
@@ -492,6 +495,14 @@ function updateProviderSession(
   });
 }
 
+// Scope shutdown must finish even when an external OpenCode server has
+// disappeared. Interrupt the HTTP request itself when its grace period ends.
+const abortForTeardown = (client: OpencodeClient, sessionID: string) =>
+  runOpenCodeSdk("session.abort", (signal) => client.session.abort({ sessionID }, { signal })).pipe(
+    Effect.timeout("1 second"),
+    Effect.ignore({ log: true }),
+  );
+
 const stopOpenCodeContext = Effect.fn("stopOpenCodeContext")(function* (
   context: OpenCodeSessionContext,
 ) {
@@ -503,9 +514,7 @@ const stopOpenCodeContext = Effect.fn("stopOpenCodeContext")(function* (
   // Best-effort remote abort. The scope close below tears down the local
   // handles (event-pump fiber, server-exit fiber, event-subscribe fetch),
   // but we still want to tell OpenCode that this session is done.
-  yield* runOpenCodeSdk("session.abort", () =>
-    context.client.session.abort({ sessionID: context.openCodeSessionId }),
-  ).pipe(Effect.ignore({ log: true }));
+  yield* abortForTeardown(context.client, context.openCodeSessionId);
 
   // Closing the session scope interrupts every fiber forked into it and
   // runs each finalizer we registered — the `AbortController.abort()` call,
@@ -663,9 +672,7 @@ export function makeOpenCodeAdapter(
       // Inline the teardown that `stopOpenCodeContext` would do; we can't
       // delegate to it because our `getAndSet` above already flipped the
       // one-shot guard, so the call would no-op.
-      yield* runOpenCodeSdk("session.abort", () =>
-        context.client.session.abort({ sessionID: context.openCodeSessionId }),
-      ).pipe(Effect.ignore({ log: true }));
+      yield* abortForTeardown(context.client, context.openCodeSessionId);
       yield* Scope.close(context.sessionScope, Exit.void);
     });
 
@@ -736,15 +743,10 @@ export function makeOpenCodeAdapter(
       }
     });
 
-    const handleSubscribedEvent = Effect.fn("handleSubscribedEvent")(function* (
+    const handleRelatedEvent = Effect.fn("handleRelatedEvent")(function* (
       context: OpenCodeSessionContext,
       event: OpenCodeSubscribedEvent,
     ) {
-      const payloadSessionId = openCodeEventSessionId(event);
-      if (payloadSessionId !== context.openCodeSessionId) {
-        return;
-      }
-
       const turnId = context.activeTurnId;
       yield* writeNativeEventBestEffort(context.session.threadId, {
         observedAt: yield* nowIso,
@@ -1075,7 +1077,161 @@ export function makeOpenCodeAdapter(
       }
     });
 
-    const startEventPump = Effect.fn("startEventPump")(function* (context: OpenCodeSessionContext) {
+    // A shared OpenCode server multiplexes all projects. Only forward
+    // requests from verified descendants, never their text or lifecycle.
+    const isRelatedSession = Effect.fn("OpenCode.isRelatedSession")(function* (
+      context: OpenCodeSessionContext,
+      candidate: string,
+    ) {
+      const seen = new Set<string>();
+      let current: string | undefined = candidate;
+      while (current && seen.size < 32) {
+        if (context.relatedSessionIds.has(current)) {
+          for (const id of seen) context.relatedSessionIds.add(id);
+          return true;
+        }
+        if (seen.has(current)) return false;
+        seen.add(current);
+        const sessionID: string = current;
+        const response = yield* runOpenCodeSdk("session.get", (signal) =>
+          context.client.session.get({ sessionID }, { signal }),
+        ).pipe(Effect.catchIf(isOpenCodeNotFound, () => Effect.succeed(undefined)));
+        if (!response?.data || response.data.id !== sessionID) return false;
+        current = response.data.parentID;
+      }
+      return false;
+    });
+
+    const startEventPump = Effect.fn("startEventPump")(function* (
+      context: OpenCodeSessionContext,
+      resumed: boolean,
+    ) {
+      const lookups = yield* Semaphore.make(4);
+      const delivery = yield* Semaphore.make(1);
+      const checking = new Set<string>();
+      const requestKey = (sessionID: string, id: string) => JSON.stringify([sessionID, id]);
+      // Replies may arrive before a snapshot or an ancestry query finishes.
+      const resolved = new Set<string>();
+      type RequestEvent = Extract<
+        OpenCodeSubscribedEvent,
+        { type: "permission.asked" | "question.asked" }
+      >;
+      const publish = (event: RequestEvent) =>
+        delivery.withPermits(1)(
+          Effect.gen(function* () {
+            const { id, sessionID } = event.properties;
+            if (
+              !context.relatedSessionIds.has(sessionID) ||
+              resolved.has(requestKey(sessionID, id)) ||
+              context.pendingQuestions.has(id) ||
+              context.pendingPermissions.has(id)
+            )
+              return;
+            yield* handleRelatedEvent(context, event);
+          }),
+        );
+      const routeRequest = Effect.fn("OpenCode.routeRequest")(function* (event: RequestEvent) {
+        const { id, sessionID } = event.properties;
+        if (resolved.has(requestKey(sessionID, id)) || checking.has(requestKey(sessionID, id)))
+          return;
+        if (context.relatedSessionIds.has(sessionID)) return yield* publish(event);
+        checking.add(requestKey(sessionID, id));
+        // Never block the parent event stream on an unrelated server request.
+        yield* isRelatedSession(context, sessionID).pipe(
+          Effect.timeout("5 seconds"),
+          lookups.withPermits(1),
+          Effect.retry({ times: 2, schedule: Schedule.spaced("250 millis") }),
+          Effect.flatMap((related) => (related ? publish(event) : Effect.void)),
+          Effect.catch(() => Effect.logWarning("OpenCode request ancestry lookup failed")),
+          Effect.ensuring(Effect.sync(() => checking.delete(requestKey(sessionID, id)))),
+          Effect.forkIn(context.sessionScope),
+        );
+      });
+      const handleSubscribedEvent = Effect.fn("OpenCode.handleSubscribedEvent")(function* (
+        event: OpenCodeSubscribedEvent,
+      ) {
+        if (event.type === "session.created" || event.type === "session.updated") {
+          const info = event.properties.info;
+          if (info.parentID && context.relatedSessionIds.has(info.parentID))
+            context.relatedSessionIds.add(info.id);
+        } else if (event.type === "session.deleted") {
+          context.relatedSessionIds.delete(event.properties.info.id);
+        }
+        if (event.type === "permission.asked" || event.type === "question.asked")
+          return yield* routeRequest(event);
+        if (
+          event.type === "permission.replied" ||
+          event.type === "question.replied" ||
+          event.type === "question.rejected"
+        ) {
+          const { requestID, sessionID } = event.properties;
+          return yield* delivery.withPermits(1)(
+            Effect.gen(function* () {
+              const pending =
+                event.type === "permission.replied"
+                  ? context.pendingPermissions.get(requestID)
+                  : context.pendingQuestions.get(requestID);
+              if (pending && pending.sessionID !== sessionID) return;
+              if (
+                !pending &&
+                !checking.has(requestKey(sessionID, requestID)) &&
+                !context.relatedSessionIds.has(sessionID) &&
+                !restoring
+              )
+                return;
+              if (resolved.has(requestKey(sessionID, requestID))) return;
+              resolved.add(requestKey(sessionID, requestID));
+              if (pending || sessionID === context.openCodeSessionId)
+                yield* handleRelatedEvent(context, event);
+            }),
+          );
+        }
+        if (openCodeEventSessionId(event) === context.openCodeSessionId)
+          yield* handleRelatedEvent(context, event);
+      });
+      let restoring = resumed;
+      const restore = Effect.gen(function* () {
+        const permissions = runOpenCodeSdk("permission.list", (signal) =>
+          context.client.permission.list(undefined, { signal }),
+        ).pipe(
+          Effect.flatMap((response) =>
+            Effect.forEach(
+              response.data ?? [],
+              (properties) =>
+                routeRequest({ type: "permission.asked", id: properties.id, properties }),
+              { discard: true },
+            ),
+          ),
+        );
+        const questions = runOpenCodeSdk("question.list", (signal) =>
+          context.client.question.list(undefined, { signal }),
+        ).pipe(
+          Effect.flatMap((response) =>
+            Effect.forEach(
+              response.data ?? [],
+              (properties) =>
+                routeRequest({ type: "question.asked", id: properties.id, properties }),
+              { discard: true },
+            ),
+          ),
+        );
+        yield* Effect.forEach(
+          [permissions, questions],
+          (load) =>
+            load.pipe(
+              Effect.timeout("5 seconds"),
+              Effect.catch(() => Effect.logWarning("OpenCode pending request recovery failed")),
+            ),
+          { concurrency: 2, discard: true },
+        );
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            restoring = false;
+          }),
+        ),
+      );
+
       // One AbortController per session scope. The finalizer fires when
       // the scope closes (explicit stop, unexpected exit, or layer
       // shutdown) and cancels the in-flight `event.subscribe` fetch so
@@ -1095,15 +1251,18 @@ export function makeOpenCodeAdapter(
           }),
         ),
         (subscription) =>
-          Stream.fromAsyncIterable(
-            subscription.stream,
-            (cause) =>
-              new OpenCodeRuntimeError({
-                operation: "event.subscribe",
-                detail: openCodeRuntimeErrorDetail(cause),
-                cause,
-              }),
-          ).pipe(Stream.runForEach((event) => handleSubscribedEvent(context, event))),
+          Effect.gen(function* () {
+            if (resumed) yield* restore.pipe(Effect.forkIn(context.sessionScope));
+            yield* Stream.fromAsyncIterable(
+              subscription.stream,
+              (cause) =>
+                new OpenCodeRuntimeError({
+                  operation: "event.subscribe",
+                  detail: openCodeRuntimeErrorDetail(cause),
+                  cause,
+                }),
+            ).pipe(Stream.runForEach(handleSubscribedEvent));
+          }),
       ).pipe(
         Effect.exit,
         Effect.flatMap((exit) =>
@@ -1278,11 +1437,7 @@ export function makeOpenCodeAdapter(
           // A resumed remote session may be shared by the winner, so only
           // abort remote state created by this losing call.
           if (started.created) {
-            yield* runOpenCodeSdk("session.abort", () =>
-              started.client.session.abort({
-                sessionID: started.openCodeSession.id,
-              }),
-            ).pipe(Effect.ignore);
+            yield* abortForTeardown(started.client, started.openCodeSession.id);
           }
           yield* Scope.close(started.sessionScope, Exit.void).pipe(Effect.ignore);
           return raceWinner.session;
@@ -1311,6 +1466,7 @@ export function makeOpenCodeAdapter(
           server: started.server,
           directory,
           openCodeSessionId: started.openCodeSession.id,
+          relatedSessionIds: new Set([started.openCodeSession.id]),
           pendingPermissions: new Map(),
           pendingQuestions: new Map(),
           partById: new Map(),
@@ -1325,7 +1481,7 @@ export function makeOpenCodeAdapter(
           sessionScope: started.sessionScope,
         };
         sessions.set(input.threadId, context);
-        yield* startEventPump(context);
+        yield* startEventPump(context, !started.created);
 
         yield* emit({
           ...(yield* buildEventBase({ threadId: input.threadId })),
