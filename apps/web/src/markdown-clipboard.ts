@@ -14,6 +14,7 @@ const SANITIZED_HTML_SELECTOR = [
   "script",
   "style",
   "svg",
+  "[data-footnote-backref]",
   '[aria-hidden="true"]',
   ...SKIPPED_CLASS_NAMES.map((className) => `.${className}`),
 ].join(", ");
@@ -30,7 +31,7 @@ function isSkippedElement(element: Element): boolean {
 }
 
 /** Hoists surrounding whitespace outside the markers: "` bold `" → " **bold** ". */
-function wrapInlineMarker(content: string, marker: string): string {
+function wrapInlineSegment(content: string, marker: string): string {
   const match = /^(\s*)([\s\S]*?)(\s*)$/.exec(content);
   const core = match?.[2] ?? "";
   if (!core) return content;
@@ -150,7 +151,8 @@ function serializeDetails(details: Element): string {
   return `<details${open}>\n<summary>${summary}</summary>${content ? `\n\n${content}` : ""}\n</details>\n\n`;
 }
 
-function serializeAnchor(anchor: Element): string {
+function serializeAnchor(anchor: Element, following: string): string {
+  if (anchor.hasAttribute("data-footnote-backref")) return "";
   const markdownCopy = anchor.getAttribute("data-markdown-copy");
   if (markdownCopy !== null) return markdownCopy;
   const content = serializeChildren(anchor);
@@ -158,19 +160,79 @@ function serializeAnchor(anchor: Element): string {
   if (!/^https?:\/\//i.test(href)) return content;
   const label = content.trim();
   if (!label) return "";
-  if (label === href) return href;
+  if (label === href && (!following || /^[\s<]/u.test(following))) return href;
   return `[${label}](${href})`;
 }
 
+const INLINE_RUN_MARKERS = new Map([
+  ["STRONG", "**"],
+  ["B", "**"],
+  ["EM", "*"],
+  ["I", "*"],
+  ["S", "~~"],
+  ["DEL", "~~"],
+  ["CODE", "`"],
+]);
+
 function serializeChildren(node: Node): string {
-  let out = "";
-  for (const child of node.childNodes) {
-    out += serializeNode(child);
-  }
-  return out;
+  return serializeNodes(node.childNodes);
 }
 
-function serializeNode(node: Node): string {
+function serializeNodes(nodes: Iterable<Node>): string {
+  // A renderer may split a phrase across equivalent tags. Join the children
+  // before serializing, including formatting nested across the boundary.
+  const groups: Array<{ marker: string; nodes: Element[] } | { node: Node }> = [];
+  for (const node of nodes) {
+    if (node.nodeType === Node.TEXT_NODE) {
+      if (node.textContent) groups.push({ node });
+      continue;
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) continue;
+    const element = node as Element;
+    if (
+      element.hasAttribute("data-markdown-copy") ||
+      element.hasAttribute("data-markdown-details")
+    ) {
+      groups.push({ node });
+      continue;
+    }
+    if (isSkippedElement(element) || element.hasAttribute("data-footnote-backref")) continue;
+    const marker = INLINE_RUN_MARKERS.get(element.tagName);
+    if (!marker) {
+      groups.push({ node });
+      continue;
+    }
+    if (marker === "`" && !element.textContent) continue;
+    const previous = groups.at(-1);
+    if (previous && "marker" in previous && previous.marker === marker)
+      previous.nodes.push(element);
+    else groups.push({ marker, nodes: [element] });
+  }
+  // A bare URL can absorb an adjacent link or emphasis marker.
+  const parts: string[] = [];
+  let following = "";
+  for (let index = groups.length - 1; index >= 0; index--) {
+    const group = groups[index]!;
+    let text: string;
+    if ("node" in group) text = serializeNode(group.node, following);
+    else if (group.marker === "`")
+      text = wrapInlineCode(group.nodes.map((node) => node.textContent).join(""));
+    else {
+      const content = serializeNodes(group.nodes.flatMap((node) => [...node.childNodes]));
+      // Emphasis delimiters cannot span paragraph breaks.
+      text = content
+        .split(/(\r?\n(?:[ \t]*\r?\n)+)/u)
+        .map((part, i) => (i % 2 ? part : wrapInlineSegment(part, group.marker)))
+        .join("");
+    }
+    if (!text) continue;
+    parts[index] = text;
+    following = text;
+  }
+  return parts.join("");
+}
+
+function serializeNode(node: Node, following: string): string {
   if (node.nodeType === Node.TEXT_NODE) {
     const text = node.textContent ?? "";
     // Inter-block formatting whitespace from the renderer collapses to a
@@ -201,19 +263,8 @@ function serializeNode(node: Node): string {
       return `${serializeChildren(element).trim()}\n\n`;
     case "PRE":
       return serializeCodeBlock(element);
-    case "CODE":
-      return wrapInlineCode(element.textContent ?? "");
-    case "STRONG":
-    case "B":
-      return wrapInlineMarker(serializeChildren(element), "**");
-    case "EM":
-    case "I":
-      return wrapInlineMarker(serializeChildren(element), "*");
-    case "DEL":
-    case "S":
-      return wrapInlineMarker(serializeChildren(element), "~~");
     case "A":
-      return serializeAnchor(element);
+      return serializeAnchor(element, following);
     case "IMG": {
       const alt = element.getAttribute("alt") ?? "";
       const src = element.getAttribute("src") ?? "";

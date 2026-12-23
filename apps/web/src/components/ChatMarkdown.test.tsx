@@ -1,3 +1,5 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { PullRequestMarkdown, PullRequestPageContext } from "./pullRequest/PullRequestMarkdown";
 import { EnvironmentId } from "@notcodex/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -29,6 +31,7 @@ vi.mock("~/lib/openPullRequestLink", () => ({
 }));
 
 import {
+  resolveMarkdownUrl,
   canUseMarkdownFileShellActions,
   hasMarkdownFilePrimaryAction,
   shouldUseMarkdownFileBrowserPrimaryAction,
@@ -94,5 +97,46 @@ describe("shouldUseMarkdownFileBrowserPrimaryAction", () => {
         canOpenInPanel: false,
       }),
     ).toBe(false);
+  });
+});
+
+describe("Markdown in GitHub pull requests", () => {
+  const page = "https://github.com/acme/web/pull/7";
+  it("renders links and images in the PR body with the same page context", () => {
+    const body = renderToStaticMarkup(
+      <PullRequestPageContext.Provider value={page}>
+        <PullRequestMarkdown
+          text="[read](../blob/main/README) ![shot](../blob/main/shot.png?raw=true)"
+          cwd="/repo"
+          environmentId={EnvironmentId.make("env")}
+        />
+      </PullRequestPageContext.Provider>,
+    );
+    expect(body).toContain('href="https://github.com/acme/web/blob/main/README"');
+    expect(body).toContain('src="https://github.com/acme/web/blob/main/shot.png?raw=true"');
+    expect(body).not.toContain("/repo/");
+  });
+  it("resolves page-relative images, paths and fragments against the host", () => {
+    expect(resolveMarkdownUrl("../blob/abc123/shot.png?raw=true", page)).toBe(
+      "https://github.com/acme/web/blob/abc123/shot.png?raw=true",
+    );
+    expect(
+      resolveMarkdownUrl("../issues/78#note", "https://git.local:8443/group/app/pull/34"),
+    ).toBe("https://git.local:8443/group/app/issues/78#note");
+  });
+  it("keeps local links, external URLs and the normal URL filter", () => {
+    expect(resolveMarkdownUrl("../src/app.ts")).toBe("../src/app.ts");
+    expect(resolveMarkdownUrl("./src/app.ts", page)).toBe("./src/app.ts");
+    expect(resolveMarkdownUrl("https://example.com/logo.svg", page)).toBe(
+      "https://example.com/logo.svg",
+    );
+    expect(resolveMarkdownUrl("javascript:alert(1)", page)).toBe("");
+    for (const base of [
+      "invalid",
+      "file:///local/pull/7",
+      "https://name:pass@github.com/org/name/pull/7",
+    ]) {
+      expect(resolveMarkdownUrl("../src/app.ts", base)).toBe("../src/app.ts");
+    }
   });
 });

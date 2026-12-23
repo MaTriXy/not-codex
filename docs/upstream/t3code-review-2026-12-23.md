@@ -266,6 +266,20 @@ Cancelling a waiting message targets its run ID and preserves the transcript.
 Mobile queue controls, manual reordering, steering restarts, automation
 notifications and delegated completion priority remain open.
 
+## Public head at `05541bb566`
+
+Reviewed the 13 commits after `def979b0ed`. Web clipboard output groups
+adjacent formatting and omits footnote return arrows in rich and plain text.
+GitHub pull request links and images beginning with `../` use the page URL
+in the description, timeline, review comments and editor preview. Ordinary
+chat file links keep their local behavior.
+
+Existing thread controls already query active records. Keep the current CI
+cache configuration. Eight changes depend on further work in mobile row
+layouts and thread groups, pooled usage, inline HTML, cross-repository
+previews, fork targets and GitLab merge trains. The ledger has 20,069
+unclassified commits and 254 deferred decisions at this head.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `ff1761012a`. The
