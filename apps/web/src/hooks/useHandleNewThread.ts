@@ -1,3 +1,4 @@
+import { isScratchProjectId } from "@notcodex/shared/path";
 import {
   scopedProjectKey,
   scopeProjectRef,
@@ -46,7 +47,7 @@ export function useNewThreadHandler() {
   return useCallback(
     (
       projectRef: ScopedProjectRef,
-      options?: {
+      requestedOptions?: {
         branch?: string | null;
         worktreePath?: string | null;
         envMode?: DraftThreadEnvMode;
@@ -62,6 +63,15 @@ export function useNewThreadHandler() {
         carryComposerContent?: boolean;
       },
     ): Promise<{ draftId: DraftId; threadId: ReturnType<typeof newThreadId> }> => {
+      const options = isScratchProjectId(projectRef.projectId)
+        ? {
+            ...requestedOptions,
+            envMode: "local" as const,
+            branch: null,
+            worktreePath: null,
+            startFromOrigin: false,
+          }
+        : requestedOptions;
       const {
         getComposerDraft,
         getDraftSessionByLogicalProjectKey,

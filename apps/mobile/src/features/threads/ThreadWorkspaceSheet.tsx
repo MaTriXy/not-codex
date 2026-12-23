@@ -1,3 +1,4 @@
+import { isScratchProjectId } from "@notcodex/shared/path";
 import { projectEnvironment } from "../../state/projects";
 import { useAtomValue } from "@effect/atom-react";
 import { createContext, use, useCallback, useState, type PropsWithChildren } from "react";
@@ -11,7 +12,11 @@ import {
   View,
 } from "react-native";
 import type { EnvironmentThreadShell } from "@notcodex/client-runtime/state/shell";
-import { workspaceMoveInput, workspaceRepairInput } from "@notcodex/client-runtime/state/threads";
+import {
+  workspaceDestinations,
+  workspaceMoveInput,
+  workspaceRepairInput,
+} from "@notcodex/client-runtime/state/threads";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -67,8 +72,13 @@ function ThreadWorkspaceSheet({
   repairProject: boolean;
   close: () => void;
 }) {
-  const projects = useProjects().filter((p) => p.environmentId === thread.environmentId);
-  const [projectId, setProjectId] = useState(thread.projectId);
+  const supportsScratch = useAtomValue(
+    environmentServerConfigsAtom,
+    (configs) =>
+      configs.get(thread.environmentId)?.environment.capabilities.scratchProjects === true,
+  );
+  const projects = workspaceDestinations(useProjects(), thread.environmentId, supportsScratch);
+  const [projectId, setProjectId] = useState<typeof thread.projectId | "">(thread.projectId);
   const [folder, setFolder] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -185,26 +195,34 @@ function ThreadWorkspaceSheet({
                 terminals stay unchanged.
               </Text>
             )}
-            <Text className="mt-3 mb-2 font-notcodex-medium">Working folder</Text>
-            <TextInput
-              accessibilityLabel="Working folder"
-              placeholder={target?.workspaceRoot}
-              value={folder}
-              autoCapitalize="none"
-              autoCorrect={false}
-              editable={!saving}
-              onChangeText={(text) => {
-                setFolder(text);
-                setError(null);
-              }}
-              className="h-11 rounded-xl bg-subtle px-3 text-foreground"
-              placeholderTextColorClassName="accent-placeholder"
-            />
-            <Text className="mt-1 text-xs text-foreground-secondary">
-              {repairing
-                ? "Enter the absolute path of the replacement folder."
-                : "Leave blank for the project root or enter an absolute path on this environment."}
-            </Text>
+            {target?.id === "" || isScratchProjectId(target?.id) ? (
+              <Text className="mt-3 text-sm text-foreground-secondary">
+                This thread will start in a new, empty folder. Its conversation stays here.
+              </Text>
+            ) : (
+              <>
+                <Text className="mt-3 mb-2 font-notcodex-medium">Working folder</Text>
+                <TextInput
+                  accessibilityLabel="Working folder"
+                  placeholder={target?.workspaceRoot}
+                  value={folder}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  editable={!saving}
+                  onChangeText={(text) => {
+                    setFolder(text);
+                    setError(null);
+                  }}
+                  className="h-11 rounded-xl bg-subtle px-3 text-foreground"
+                  placeholderTextColorClassName="accent-placeholder"
+                />
+                <Text className="mt-1 text-xs text-foreground-secondary">
+                  {repairing
+                    ? "Enter the absolute path of the replacement folder."
+                    : "Leave blank for the project root or enter an absolute path on this environment."}
+                </Text>
+              </>
+            )}
             {error ? (
               <Text accessibilityRole="alert" className="mt-2 text-danger-foreground">
                 {error}

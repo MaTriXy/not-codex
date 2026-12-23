@@ -80,3 +80,15 @@ Not Codex tries to restore a Git worktree from its branch first.
 If Git fails, you can retry worktree setup.
 A folder check never sends a message or resumes the queue.
 Review your draft and waiting messages before you send them.
+
+## Start a thread without a project
+
+Select **Add project** and then **No project** on a supported server.
+Send the first message to create a separate working folder for the thread.
+The server keeps the folder under `scratch` in its data folder.
+The server data folder must be outside a Git repository.
+
+To move an existing conversation, select **Move thread…** and then **No project**.
+The next message opens a new session in an empty folder.
+Your conversation stays in the thread.
+Files and open terminals stay in the original folder.

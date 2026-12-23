@@ -1,3 +1,4 @@
+import { makeManagedProjectFolders } from "./project/ManagedProjectFolders.ts";
 import * as FileSystem from "effect/FileSystem";
 import { workspaceDirectoryStatus } from "./orchestration-v2/WorkspaceActivity.ts";
 import { shellStreamForSubscriber, shellWireMarkers } from "./orchestration-v2/ShellStream.ts";
@@ -416,6 +417,7 @@ const RPC_REQUIRED_SCOPE = new Map<string, AuthEnvironmentScope>([
   [WS_METHODS.sourceControlLookupRepository, AuthOrchestrationReadScope],
   [WS_METHODS.sourceControlCloneRepository, AuthOrchestrationOperateScope],
   [WS_METHODS.sourceControlPublishRepository, AuthOrchestrationOperateScope],
+  [WS_METHODS.projectsEnsureScratch, AuthOrchestrationOperateScope],
   [WS_METHODS.projectsListEntries, AuthOrchestrationReadScope],
   [WS_METHODS.projectsReadFile, AuthOrchestrationReadScope],
   [WS_METHODS.projectsSearchEntries, AuthOrchestrationReadScope],
@@ -544,6 +546,7 @@ const makeWsRpcLayer = (
       const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
       const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
       const fileSystem = yield* FileSystem.FileSystem;
+      const managedFolders = yield* makeManagedProjectFolders;
       const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
       const launchWorkspace = yield* makeLaunchWorkspace;
       const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
@@ -1941,6 +1944,18 @@ const makeWsRpcLayer = (
                   }),
               ),
             ),
+            { "rpc.aggregate": "workspace" },
+          ),
+        [WS_METHODS.projectsEnsureScratch]: () =>
+          observeRpcEffect(
+            WS_METHODS.projectsEnsureScratch,
+            managedFolders
+              .ensure(orchestrationEngine, projectionSnapshotQuery)
+              .pipe(
+                Effect.mapError((cause) =>
+                  toDispatchCommandError(cause, "Could not open No project."),
+                ),
+              ),
             { "rpc.aggregate": "workspace" },
           ),
         [WS_METHODS.projectsReadFile]: (input) =>

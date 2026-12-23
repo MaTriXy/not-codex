@@ -1,12 +1,22 @@
+import { isScratchProjectId } from "@notcodex/shared/path";
 import { projectEnvironment } from "~/state/projects";
-import { workspaceMoveInput, workspaceRepairInput } from "@notcodex/client-runtime/state/threads";
+import {
+  workspaceDestinations,
+  workspaceMoveInput,
+  workspaceRepairInput,
+} from "@notcodex/client-runtime/state/threads";
 import { useState } from "react";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@notcodex/client-runtime/state/runtime";
 import { useWorkspaceMove } from "~/state/threadWorkspace";
-import { supportsProjectRepair, useProjects, type readThreadShell } from "~/state/entities";
+import {
+  supportsScratchProjects,
+  supportsProjectRepair,
+  useProjects,
+  type readThreadShell,
+} from "~/state/entities";
 import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { Button } from "../ui/button";
@@ -29,13 +39,15 @@ export function ThreadWorkspaceDialog() {
 }
 
 function WorkspaceForm({ thread }: { thread: NonNullable<ReturnType<typeof readThreadShell>> }) {
-  const projects = useProjects().filter((row) => row.environmentId === thread.environmentId);
-  const [projectId, setProjectId] = useState(thread.projectId);
+  const supportsScratch = supportsScratchProjects(thread.environmentId);
+  const projects = workspaceDestinations(useProjects(), thread.environmentId, supportsScratch);
+  const [projectId, setProjectId] = useState<typeof thread.projectId | "">(thread.projectId);
   const [folder, setFolder] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const source = projects.find((p) => p.id === thread.projectId);
   const target = projects.find((p) => p.id === projectId);
+  const scratch = target?.id === "" || isScratchProjectId(target?.id);
   const cwd = thread.worktreePath ?? source?.workspaceRoot;
   const supportsRepair = supportsProjectRepair(thread.environmentId);
   const [originalRoot] = useState(target?.workspaceRoot);
@@ -80,7 +92,9 @@ function WorkspaceForm({ thread }: { thread: NonNullable<ReturnType<typeof readT
       description:
         "workspaceRoot" in input
           ? input.workspaceRoot
-          : (input.worktreePath ?? target.workspaceRoot),
+          : scratch
+            ? "The thread has a new folder."
+            : (input.worktreePath ?? target.workspaceRoot),
     });
   };
   return (
@@ -113,7 +127,7 @@ function WorkspaceForm({ thread }: { thread: NonNullable<ReturnType<typeof readT
             </div>
             <div className="grid gap-1.5">
               <span className="text-sm font-medium">Destination project</span>
-              <Select
+              <Select<string>
                 value={projectId}
                 disabled={saving}
                 items={projects.map((p) => ({ value: p.id, label: p.title }))}
@@ -165,23 +179,29 @@ function WorkspaceForm({ thread }: { thread: NonNullable<ReturnType<typeof readT
                 terminals stay unchanged.
               </p>
             )}
-            <label className="grid gap-1.5 text-sm font-medium">
-              Working folder
-              <Input
-                disabled={saving}
-                value={folder}
-                placeholder={target?.workspaceRoot}
-                onChange={(event) => {
-                  setFolder(event.target.value);
-                  setError(null);
-                }}
-              />
-              <span className="text-xs font-normal text-muted-foreground">
-                {repairing
-                  ? "Enter the absolute path of the replacement folder."
-                  : "Leave blank for the project root or enter an absolute path on this environment."}
-              </span>
-            </label>
+            {scratch ? (
+              <p className="text-sm text-muted-foreground">
+                This thread will start in a new, empty folder. Its conversation stays here.
+              </p>
+            ) : (
+              <label className="grid gap-1.5 text-sm font-medium">
+                Working folder
+                <Input
+                  disabled={saving}
+                  value={folder}
+                  placeholder={target?.workspaceRoot}
+                  onChange={(event) => {
+                    setFolder(event.target.value);
+                    setError(null);
+                  }}
+                />
+                <span className="text-xs font-normal text-muted-foreground">
+                  {repairing
+                    ? "Enter the absolute path of the replacement folder."
+                    : "Leave blank for the project root or enter an absolute path on this environment."}
+                </span>
+              </label>
+            )}
             {error && (
               <p role="alert" className="text-sm text-destructive">
                 {error}

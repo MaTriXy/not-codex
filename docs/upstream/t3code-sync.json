@@ -6102,7 +6102,7 @@
     {
       "sha": "cb1ea9a21331e4430b6dd69df8198d771c02a092",
       "disposition": "defer",
-      "notes": "Ported moves, project repair and automatic recovery after a provider finds a missing folder. Clients recheck only the current thread directory, protect drafts and hold queue delivery. Scratch project destinations and associated navigation remain open."
+      "notes": "Ported moves, project repair, automatic missing folder recovery and No project destinations on web, desktop and mobile. Clients preserve drafts and hold queue delivery. Review navigation, translations and new project creation from the move dialog separately."
     },
     {
       "sha": "56d114d5168988d60dfde0919388aedbb206ac02",
@@ -6148,6 +6148,11 @@
       "sha": "076a4493da8f0868d9789e021203ba8de58bfd5d",
       "disposition": "port",
       "notes": "Offer the same folder recovery after Git cannot recreate an existing worktree. Preserve the Git error, setup retry and queued messages. A failed check never proves the folder is missing."
+    },
+    {
+      "sha": "50952becccb0226dbd91f913f81f416cb6472f60",
+      "disposition": "port",
+      "notes": "Resolve the managed scratch folder to its real path before lookup and creation. Check the target for Git ownership. Keep project identity across symlinks and renames using server-issued IDs. Promotion is tracked separately."
     }
   ]
 }

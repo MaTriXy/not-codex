@@ -22,7 +22,11 @@ import {
   resolveSelectableProvider,
 } from "./providerModels";
 import { ModelEsque } from "./components/chat/providerIconUtils";
-import { type ProviderInstanceEntry, deriveProviderInstanceEntries } from "./providerInstances";
+import {
+  type ProviderInstanceEntry,
+  deriveProviderInstanceEntries,
+  resolveSelectableProviderInstance,
+} from "./providerInstances";
 import { sortModelsForProviderInstance } from "./modelOrdering";
 
 const MAX_CUSTOM_MODEL_COUNT = 32;
@@ -367,4 +371,16 @@ export function resolveAppModelSelectionState(
   });
 
   return createModelSelection(defaultInstanceIdForDriver(provider), model, modelOptionsForDispatch);
+}
+
+// A draft with no project default must show and send the same provider.
+// Keep explicit choices intact, including unavailable saved models.
+export function implicitDraftModelSelection(
+  settings: UnifiedSettings,
+  providers: ReadonlyArray<ServerProvider>,
+): ModelSelection | undefined {
+  const instanceId = resolveSelectableProviderInstance(providers, ProviderInstanceId.make("codex"));
+  if (!instanceId || instanceId === "codex") return undefined;
+  const model = resolveAppModelSelectionForInstance(instanceId, settings, providers, null);
+  return model ? createModelSelection(instanceId, model) : undefined;
 }

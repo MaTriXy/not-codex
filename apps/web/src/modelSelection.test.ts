@@ -6,6 +6,7 @@ import { deriveEffectiveComposerModelState } from "./composerDraftStore";
 import { getComposerProviderState } from "./components/chat/composerProviderState";
 import { deriveProviderInstanceEntries } from "./providerInstances";
 import {
+  implicitDraftModelSelection,
   getAppModelOptionsForInstance,
   getCustomModelOptionsByInstance,
   resolveAppModelSelectionForInstance,
@@ -563,4 +564,17 @@ describe("instance-scoped model selection", () => {
       model: "openai/gpt-5.5",
     });
   });
+});
+
+it("uses the available instance and its own model for a draft with no project default", () => {
+  const codex = provider({ instanceId: "codex", models: ["codex-model"] });
+  const claude = provider({ instanceId: "claude_custom", models: ["claude-sonnet-4-6"] });
+  expect(
+    implicitDraftModelSelection(DEFAULT_UNIFIED_SETTINGS, [{ ...codex, enabled: false }, claude]),
+  ).toMatchObject({
+    instanceId: claude.instanceId,
+    model: "claude-sonnet-4-6",
+  });
+  expect(implicitDraftModelSelection(DEFAULT_UNIFIED_SETTINGS, [claude, codex])).toBeUndefined();
+  expect(implicitDraftModelSelection(DEFAULT_UNIFIED_SETTINGS, [])).toBeUndefined();
 });

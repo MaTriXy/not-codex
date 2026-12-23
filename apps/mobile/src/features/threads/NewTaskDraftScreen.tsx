@@ -1,3 +1,4 @@
+import { isScratchProjectId } from "@notcodex/shared/path";
 import { LiveWorkLabel } from "./LiveWorkLabel";
 import { selectIncomingShareAttachmentsForServer } from "../sharing/incoming-share-model";
 import { ComposerAttachmentButton } from "../../components/ComposerAttachmentButton";
@@ -231,13 +232,15 @@ export function NewTaskDraftScreen(props: {
   const isIncomingShareTransferPending = Boolean(
     incomingShare && cancelledIncomingShareId !== props.incomingShareId,
   );
+  const scratch = isScratchProjectId(selectedProject?.id);
   const composerMenu = useComposerCommandMenu({
     draftMessage: flow.prompt,
     environmentId: selectedProject?.environmentId ?? null,
-    projectCwd:
-      (flow.workspaceMode === "worktree"
-        ? selectedProject?.workspaceRoot
-        : (flow.selectedWorktreePath ?? selectedProject?.workspaceRoot)) || null,
+    projectCwd: scratch
+      ? null
+      : (flow.workspaceMode === "worktree"
+          ? selectedProject?.workspaceRoot
+          : (flow.selectedWorktreePath ?? selectedProject?.workspaceRoot)) || null,
     selectedProviderStatus: flow.selectedProviderStatus,
     hasThread: false,
     enabled: isComposerFocused && !isIncomingShareTransferPending,
@@ -730,11 +733,18 @@ export function NewTaskDraftScreen(props: {
     }
     const draft = getComposerDraftSnapshot(draftKey);
     const modelSelection = draft.modelSelection ?? flow.selectedModel;
-    const workspaceMode = draft.workspaceSelection?.mode ?? flow.workspaceMode;
-    const selectedBranchName = draft.workspaceSelection?.branch ?? flow.selectedBranchName;
-    const selectedWorktreePath =
-      draft.workspaceSelection?.worktreePath ?? flow.selectedWorktreePath;
-    const startFromOrigin = draft.workspaceSelection?.startFromOrigin ?? flow.startFromOrigin;
+    const workspaceMode = scratch
+      ? "local"
+      : (draft.workspaceSelection?.mode ?? flow.workspaceMode);
+    const selectedBranchName = scratch
+      ? null
+      : (draft.workspaceSelection?.branch ?? flow.selectedBranchName);
+    const selectedWorktreePath = scratch
+      ? null
+      : (draft.workspaceSelection?.worktreePath ?? flow.selectedWorktreePath);
+    const startFromOrigin = scratch
+      ? false
+      : (draft.workspaceSelection?.startFromOrigin ?? flow.startFromOrigin);
     const runtimeMode = draft.runtimeMode ?? flow.runtimeMode;
     const interactionMode = flow.planModeEnabled
       ? (draft.interactionMode ?? flow.interactionMode)
@@ -998,53 +1008,54 @@ export function NewTaskDraftScreen(props: {
     </View>
   );
 
-  const workspaceControls =
-    flow.submitting && environmentConnected && flow.workspaceMode === "worktree" ? (
-      <View
-        accessible
-        accessibilityLabel="Setting up worktree…"
-        className="h-11 w-full max-w-[260px] flex-row items-center px-2"
-      >
-        <LiveWorkLabel>
-          <View className="flex-row items-center gap-2">
-            <SymbolView name="arrow.triangle.branch" size={16} tintColor={foregroundColor} />
-            <Text numberOfLines={1} style={{ ...bodyText, color: foregroundColor }}>
-              Setting up worktree…
-            </Text>
-          </View>
-        </LiveWorkLabel>
-      </View>
-    ) : (
-      <View className="flex-row items-center gap-1 px-2">
-        <ComposerInlineControl
-          accessibilityHint={`Switches to ${flow.workspaceMode === "local" ? "a new worktree" : "the current checkout"}`}
-          accessibilityLabel={workspaceLabel}
-          disabled={isIncomingShareTransferPending}
-          iconNode={
-            <NewTaskWorkspaceIcon
-              workspaceMode={flow.workspaceMode}
-              worktreePath={flow.selectedWorktreePath}
-            />
-          }
-          label={workspaceLabel}
-          maxWidth={flow.workspaceMode === "local" ? 220 : 148}
-          onPress={() =>
-            flow.setWorkspaceMode(flow.workspaceMode === "local" ? "worktree" : "local")
-          }
-          showChevron={false}
-        />
+  const workspaceControls = scratch ? (
+    <Text className="px-2 text-xs text-foreground-secondary">
+      This thread will start in a new, empty folder.
+    </Text>
+  ) : flow.submitting && environmentConnected && flow.workspaceMode === "worktree" ? (
+    <View
+      accessible
+      accessibilityLabel="Setting up worktree…"
+      className="h-11 w-full max-w-[260px] flex-row items-center px-2"
+    >
+      <LiveWorkLabel>
+        <View className="flex-row items-center gap-2">
+          <SymbolView name="arrow.triangle.branch" size={16} tintColor={foregroundColor} />
+          <Text numberOfLines={1} style={{ ...bodyText, color: foregroundColor }}>
+            Setting up worktree…
+          </Text>
+        </View>
+      </LiveWorkLabel>
+    </View>
+  ) : (
+    <View className="flex-row items-center gap-1 px-2">
+      <ComposerInlineControl
+        accessibilityHint={`Switches to ${flow.workspaceMode === "local" ? "a new worktree" : "the current checkout"}`}
+        accessibilityLabel={workspaceLabel}
+        disabled={isIncomingShareTransferPending}
+        iconNode={
+          <NewTaskWorkspaceIcon
+            workspaceMode={flow.workspaceMode}
+            worktreePath={flow.selectedWorktreePath}
+          />
+        }
+        label={workspaceLabel}
+        maxWidth={flow.workspaceMode === "local" ? 220 : 148}
+        onPress={() => flow.setWorkspaceMode(flow.workspaceMode === "local" ? "worktree" : "local")}
+        showChevron={false}
+      />
 
-        <ComposerInlineControl
-          accessibilityLabel={`${flow.workspaceMode === "worktree" ? "Base branch" : "Branch"}: ${selectedBranchLabel}`}
-          chevronDirection="right"
-          disabled={isIncomingShareTransferPending}
-          icon="arrow.triangle.branch"
-          label={showBranchLoading ? "Loading branches…" : selectedBranchLabel}
-          maxWidth={190}
-          onPress={() => openContextPicker("NewTaskBranch")}
-        />
-      </View>
-    );
+      <ComposerInlineControl
+        accessibilityLabel={`${flow.workspaceMode === "worktree" ? "Base branch" : "Branch"}: ${selectedBranchLabel}`}
+        chevronDirection="right"
+        disabled={isIncomingShareTransferPending}
+        icon="arrow.triangle.branch"
+        label={showBranchLoading ? "Loading branches…" : selectedBranchLabel}
+        maxWidth={190}
+        onPress={() => openContextPicker("NewTaskBranch")}
+      />
+    </View>
+  );
 
   const composerDock = (
     <View className="bg-sheet px-4 pt-1" style={{ paddingBottom: controlsBottomPadding }}>

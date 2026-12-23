@@ -161,6 +161,7 @@ export const make = Effect.gen(function* () {
       restartWithProvider: true,
       runInterrupt: true,
       providerSwitch: true,
+      scratchProjects: true,
       threadWorkspaceRecovery: true,
       projectWorkspaceRepair: true,
       threadWorkspaceMove: true,

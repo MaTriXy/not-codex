@@ -53,6 +53,7 @@ interface EnvironmentOption {
   readonly label: string;
   readonly platform: string;
   readonly baseDirectory: string | null;
+  readonly scratchProjects: boolean;
 }
 
 const environmentOptionOrder = Order.mapInput(
@@ -240,6 +241,7 @@ function useEnvironmentOptions(): ReadonlyArray<EnvironmentOption> {
         environmentId: connection.environmentId,
         label: connection.environmentLabel,
         platform: platformFromOs(config?.environment.platform.os ?? null),
+        scratchProjects: config?.environment.capabilities.scratchProjects === true,
         baseDirectory: config?.settings.addProjectBaseDirectory ?? null,
       };
     });
@@ -349,6 +351,27 @@ export function AddProjectSourceScreen(props: { readonly incomingShareId?: strin
   const iconColor = useThemeColor("--color-icon");
   const { environmentOptions, selectedEnvironment, setSelectedEnvironmentId } =
     useSelectedEnvironment();
+  const ensureScratch = useAtomCommand(projectEnvironment.ensureScratch, { reportFailure: false });
+  const [openingScratch, setOpeningScratch] = useState(false);
+  const openScratch = async () => {
+    if (!selectedEnvironment || openingScratch) return;
+    const { environmentId } = selectedEnvironment;
+    setOpeningScratch(true);
+    const result = await ensureScratch({ environmentId, input: {} });
+    setOpeningScratch(false);
+    if (AsyncResult.isFailure(result)) {
+      Alert.alert("Could not open No project", errorMessage(Cause.squash(result.cause)));
+      return;
+    }
+    navigation.dispatch(
+      StackActions.replace("NewTaskDraft", {
+        environmentId,
+        projectId: result.value.projectId,
+        title: "No project",
+        incomingShareId: props.incomingShareId,
+      }),
+    );
+  };
   const discoveryState = useEnvironmentQuery(
     selectedEnvironment === null
       ? null
@@ -429,6 +452,22 @@ export function AddProjectSourceScreen(props: { readonly incomingShareId?: strin
                 })
               }
             />
+            {selectedEnvironment.scratchProjects && (
+              <ListRow
+                title="No project"
+                subtitle="Start a thread in a new, separate folder"
+                icon={
+                  <SymbolView
+                    name="bubble.left"
+                    size={17}
+                    tintColor={iconColor}
+                    type="monochrome"
+                  />
+                }
+                disabled={openingScratch}
+                onPress={() => void openScratch()}
+              />
+            )}
             {(["url", ...sortAddProjectProviderSources(readiness)] as AddProjectRemoteSource[]).map(
               (candidate) => (
                 <SourceControlRow

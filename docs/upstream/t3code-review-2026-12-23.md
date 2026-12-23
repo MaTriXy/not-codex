@@ -1568,8 +1568,23 @@ path. A stale response, timeout or permission error cannot block the composer.
 
 Web, desktop and mobile keep drafts available. They block delivery until the
 folder returns or the user chooses another workspace. Users can still edit
-or cancel waiting messages. Scratch project destinations and navigation
-from `cb1ea9a213` still need integration.
+or cancel waiting messages.
+
+### No project
+
+The server advertises `scratchProjects` and provides `projects.ensureScratch`.
+It keeps one managed project in the server data folder. The server checks
+the real path of a symbolic link before it claims a folder (`50952beccc`).
+It rejects Git checkouts and roots that belong to another project.
+
+The engine checks command receipts and move restrictions before it creates a
+thread folder. The stored thread and the provider use the same directory.
+Existing folders stay separate, including folders from deleted threads.
+
+The move dialog supports No project on web, desktop and mobile. Review new
+project creation in the dialog, navigation and translations from `cb1ea9a213`.
+Scheduled runs (`1db05fa8d4`) and conversion to a project (`58e60bf5e8`)
+still need review.
 
 ## Continuing the review
 

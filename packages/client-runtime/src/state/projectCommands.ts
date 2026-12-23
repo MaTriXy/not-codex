@@ -58,6 +58,12 @@ export function createProjectEnvironmentAtoms<R, E>(
       JSON.stringify([environmentId, input.projectId]),
   };
   return {
+    ensureScratch: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:projects:ensure-scratch",
+      tag: WS_METHODS.projectsEnsureScratch,
+      scheduler: projectScheduler,
+      concurrency: { mode: "serial", key: ({ environmentId }) => "scratch:" + environmentId },
+    }),
     searchEntries: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:projects:search-entries",
       tag: WS_METHODS.projectsSearchEntries,
