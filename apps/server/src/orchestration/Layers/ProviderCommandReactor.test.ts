@@ -148,6 +148,7 @@ describe("ProviderCommandReactor", () => {
     readonly requiresNewThreadForModelChange?: boolean;
     readonly titleRegenerationCompletionDispatchFailures?: number;
     readonly fileBacked?: boolean;
+    readonly codexHome?: string;
     readonly secondThread?: boolean;
     readonly liveSessions?: ReadonlyArray<ProviderSession>;
     readonly turnBeforeStart?: boolean;
@@ -354,7 +355,7 @@ describe("ProviderCommandReactor", () => {
             driverKind,
             continuationKey:
               driverKind === ProviderDriverKind.make("codex")
-                ? "codex:home:/shared-codex"
+                ? (input?.codexHome ?? "codex:home:/shared-codex")
                 : `${driverKind}:instance:${instanceId}`,
           },
         });
@@ -3879,6 +3880,187 @@ describe("ProviderCommandReactor", () => {
       expect(target.sendTurn.mock.calls[offset + 1]?.[0]).not.toHaveProperty("history");
       expect((await target.history()).runs[2]?.contextHandoffId).toBeNull();
     },
+  );
+
+  it.each([
+    "codex",
+    "claude",
+    "restart",
+    "compaction",
+    "revert",
+    "different home",
+    "fresh fallback",
+  ] as const)(
+    "only transfers exchanges missing from a verified provider return (%s)",
+    async (variant) => {
+      const codex = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5-codex" };
+      const claude = switchProvider.modelSelection;
+      const source = variant === "claude" ? claude : codex;
+      const other = variant === "claude" ? codex : claude;
+      const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-return-"));
+      const config = {
+        baseDir,
+        fileBacked: true,
+        threadModelSelection: source,
+        startSessionEffect: (session: ProviderSession) =>
+          Effect.succeed({
+            ...session,
+            resumeCursor:
+              session.provider === "codex"
+                ? {
+                    threadId:
+                      variant === "fresh fallback" && "threadId" in (session.resumeCursor as object)
+                        ? "different-native"
+                        : "native-codex",
+                    ignored: "private",
+                  }
+                : { resume: "native-claude", ignored: "private" },
+          }),
+      };
+      const harness = await createHarness(config);
+      const { threadId } = switchProvider;
+      let sequence = 0;
+      harness.sendTurn.mockImplementation(() =>
+        Effect.succeed({ threadId, turnId: asTurnId("turn-" + ++sequence) }),
+      );
+      const complete = async (index: number, providerInstanceId: ProviderInstanceId) => {
+        const id = String(index);
+        const turnId = asTurnId("turn-" + id);
+        const createdAt = "2026-01-01T00:00:00.000Z";
+        await harness.runEffect(
+          harness.engine.dispatch({
+            ...queueAfterActive(id),
+            dispatchMode: { type: "start_immediately" },
+          }),
+        );
+        await waitFor(async () => (await harness.history()).runs[index - 1]?.status === "running");
+        for (const status of ["running", "ready"] as const) {
+          await harness.runEffect(
+            harness.engine.dispatch({
+              type: "thread.session.set",
+              threadId,
+              commandId: CommandId.make("session-" + id + status),
+              createdAt,
+              session: {
+                threadId,
+                providerName: providerInstanceId,
+                providerInstanceId,
+                status,
+                runtimeMode: "approval-required",
+                activeTurnId: status === "running" ? turnId : null,
+                lastError: null,
+                updatedAt: createdAt,
+              },
+            }),
+          );
+        }
+        const messageId = asMessageId("answer-" + id);
+        await harness.runEffect(
+          harness.engine.dispatch({
+            type: "thread.message.assistant.delta",
+            commandId: CommandId.make("delta-" + id),
+            messageId,
+            threadId,
+            turnId,
+            createdAt,
+            delta: "answer " + id,
+          }),
+        );
+        await harness.runEffect(
+          harness.engine.dispatch({
+            type: "thread.message.assistant.complete",
+            commandId: CommandId.make("complete-" + id),
+            messageId,
+            threadId,
+            turnId,
+            createdAt,
+          }),
+        );
+      };
+      await complete(1, source.instanceId);
+      await harness.runEffect(
+        harness.engine.dispatch({ ...switchProvider, modelSelection: other }),
+      );
+      await complete(2, other.instanceId);
+      const createdAt = "2026-01-01T00:00:01.000Z";
+      if (variant === "compaction")
+        await harness.runEffect(
+          harness.engine.dispatch({
+            type: "thread.activity.append",
+            commandId: CommandId.make("compact"),
+            threadId,
+            createdAt,
+            activity: {
+              id: EventId.make("compact"),
+              kind: "context-compaction",
+              tone: "info",
+              summary: "Context compacted",
+              payload: { state: "compacted" },
+              turnId: asTurnId("turn-2"),
+              createdAt,
+            },
+          }),
+        );
+      if (variant === "revert")
+        await harness.runEffect(
+          harness.engine.dispatch({
+            type: "thread.revert.complete",
+            commandId: CommandId.make("revert"),
+            threadId,
+            turnCount: 0,
+            createdAt,
+          }),
+        );
+      await harness.runEffect(
+        harness.engine.dispatch({
+          ...switchProvider,
+          commandId: CommandId.make("back"),
+          modelSelection: source,
+        }),
+      );
+      const restart = variant === "restart" || variant === "different home";
+      if (restart) await closeHarness();
+      const target = restart
+        ? await createHarness({
+            ...config,
+            ...(variant === "different home" ? { codexHome: "other-home" } : {}),
+          })
+        : harness;
+      const offset = restart ? 0 : 2;
+      await target.runEffect(
+        target.engine.dispatch({
+          ...queueAfterActive("back"),
+          dispatchMode: { type: "start_immediately" },
+        }),
+      );
+      await waitFor(() => target.sendTurn.mock.calls.length === offset + 1);
+      const start = target.startSession.mock.calls[offset]?.[1];
+      const request = target.sendTurn.mock.calls[offset]?.[0];
+      if (variant === "revert") {
+        expect(start).not.toHaveProperty("resumeCursor");
+        expect(request).not.toHaveProperty("history");
+        return;
+      }
+      if (variant === "claude") {
+        expect(start).toMatchObject({ resumeCursor: { resume: "native-claude" } });
+        expect(JSON.stringify(request)).toContain("answer 2");
+        expect(JSON.stringify(request)).not.toContain("answer 1");
+        return;
+      }
+      if (variant === "compaction" || variant === "different home")
+        expect(start).not.toHaveProperty("resumeCursor");
+      else expect(start).toMatchObject({ resumeCursor: { threadId: "native-codex" } });
+      const missed = { prompt: "later 2", answer: "answer 2" };
+      expect(request).toMatchObject({
+        input: "later back",
+        history:
+          variant === "codex" || variant === "restart"
+            ? [missed]
+            : [{ prompt: "later 1", answer: "answer 1" }, missed],
+      });
+      expect(JSON.stringify(start)).not.toContain("private");
+    },
+    20000,
   );
 
   it("rejects provider changes after a thread is already bound to a session provider", async () => {

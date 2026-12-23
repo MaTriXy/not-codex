@@ -1,3 +1,4 @@
+import type { ProviderReturn } from "../../orchestration-v2/ContextHandoff.ts";
 import { renderInlineHistory } from "../../provider/HandoffHistory.ts";
 import { CheckpointReactor } from "../Services/CheckpointReactor.ts";
 import {
@@ -24,7 +25,11 @@ import {
   ContextHandoffChanged,
   type TurnStart,
 } from "../../orchestration-v2/EffectOutbox.ts";
-import { nativeThreadIdForSession } from "../../orchestration-v2/ProviderAttemptIdentity.ts";
+import {
+  nativeThreadIdForSession,
+  providerReturnIdentity,
+  resumeCursorForReturn,
+} from "../../orchestration-v2/ProviderAttemptIdentity.ts";
 import { makeProviderRuntimeRecovery } from "../../orchestration-v2/ProviderRuntimeRecoveryService.ts";
 import { makeThreadCommandExecutor } from "../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as Cause from "effect/Cause";
@@ -539,6 +544,7 @@ const make = Effect.gen(function* () {
       readonly modelSelection?: ModelSelection;
       readonly pendingTurnStart?: boolean;
       readonly contextHandoff?: boolean;
+      readonly returnTo?: ProviderReturn | undefined;
     },
   ) {
     const thread = yield* resolveThread(threadId);
@@ -683,7 +689,14 @@ const make = Effect.gen(function* () {
       projects: project ? [project] : [],
     });
 
-    const targetSession = { workspace: effectiveCwd, runtimeMode: desiredRuntimeMode };
+    const identity = yield* providerReturnIdentity(
+      crypto,
+      desiredInfo,
+      effectiveCwd,
+      desiredRuntimeMode,
+      desiredModelSelection,
+    );
+    const targetSession = { workspace: effectiveCwd, runtimeMode: desiredRuntimeMode, identity };
     const startProviderSession = (input?: {
       readonly resumeCursor?: unknown;
       readonly provider?: ProviderDriverKind;
@@ -818,7 +831,12 @@ const make = Effect.gen(function* () {
       return targetSession;
     }
 
-    const startedSession = yield* startProviderSession(undefined);
+    const previous = options?.returnTo;
+    const resumeCursor =
+      previous && previous.identity === identity
+        ? resumeCursorForReturn(preferredProvider, previous.nativeThreadId)
+        : undefined;
+    const startedSession = yield* startProviderSession(resumeCursor ? { resumeCursor } : undefined);
     yield* bindSessionToThread(startedSession);
     return targetSession;
   });
@@ -827,6 +845,7 @@ const make = Effect.gen(function* () {
     readonly threadId: ThreadId;
     readonly messageText: string;
     readonly contextHandoff: boolean;
+    readonly returnTo: ProviderReturn | undefined;
     readonly history: ReadonlyArray<ProviderHistoryExchange> | undefined;
     readonly attachments?: ReadonlyArray<ChatAttachment>;
     readonly modelSelection?: ModelSelection;
@@ -843,6 +862,7 @@ const make = Effect.gen(function* () {
       ...(input.modelSelection !== undefined ? { modelSelection: input.modelSelection } : {}),
       pendingTurnStart: true,
       contextHandoff: input.contextHandoff,
+      returnTo: input.returnTo,
     });
     if (input.modelSelection !== undefined) {
       threadModelSelections.set(input.threadId, input.modelSelection);
@@ -853,10 +873,21 @@ const make = Effect.gen(function* () {
       .pipe(
         Effect.map((sessions) => sessions.find((session) => session.threadId === input.threadId)),
       );
-    const nativeHistory = activeSession?.provider === "codex" ? input.history : undefined;
+    // Codex can recover a missing native thread by opening a new one. Only
+    // omit earlier exchanges after the adapter confirms the expected id.
+    const nativeThreadId = activeSession ? nativeThreadIdForSession(activeSession) : undefined;
+    const resumed =
+      input.returnTo &&
+      input.returnTo.identity === session.identity &&
+      input.returnTo.nativeThreadId === nativeThreadId &&
+      activeSession?.providerInstanceId === input.modelSelection?.instanceId
+        ? input.returnTo
+        : undefined;
+    const history = resumed ? resumed.history : input.history;
+    const nativeHistory = activeSession?.provider === "codex" ? history : undefined;
     const normalizedInput = toNonEmptyProviderInput(
-      input.history && !nativeHistory
-        ? renderInlineHistory(input.messageText, input.history)
+      history && !nativeHistory
+        ? renderInlineHistory(input.messageText, history)
         : input.messageText,
     );
     const sessionModelSwitch =
@@ -884,7 +915,8 @@ const make = Effect.gen(function* () {
 
     return {
       session,
-      nativeThreadId: activeSession ? nativeThreadIdForSession(activeSession) : undefined,
+      nativeThreadId,
+      previousRunId: resumed?.runId,
       request: {
         threadId: input.threadId,
         ...(normalizedInput ? { input: normalizedInput } : {}),
@@ -1305,6 +1337,7 @@ const make = Effect.gen(function* () {
         threadId: event.payload.threadId,
         messageText: message.text,
         history: handoff?.history,
+        returnTo: handoff?.returnTo,
         contextHandoff: handoff !== undefined,
         ...(message.attachments !== undefined ? { attachments: message.attachments } : {}),
         ...(handoff || selected ? { modelSelection: selection } : {}),
@@ -1329,6 +1362,10 @@ const make = Effect.gen(function* () {
           sendTurnRequest.session.workspace,
           sendTurnRequest.nativeThreadId,
           handoff?.consume ? handoff.id : undefined,
+          sendTurnRequest.nativeThreadId && (!handoff || handoff.consume)
+            ? sendTurnRequest.session.identity
+            : undefined,
+          sendTurnRequest.previousRunId,
         ),
       ))
     )

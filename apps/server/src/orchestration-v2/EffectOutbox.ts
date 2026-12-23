@@ -94,6 +94,15 @@ export const makeEffectOutbox = Effect.gen(function* () {
     return row.messageId;
   });
   const record = Effect.fn("EffectOutbox.record")(function* (event: OrchestrationEvent) {
+    if (
+      event.type === "thread.reverted" ||
+      event.type === "thread.deleted" ||
+      event.type === "thread.created" ||
+      (event.type === "thread.activity-appended" &&
+        event.payload.activity.kind === "context-compaction")
+    ) {
+      yield* handoffs.invalidate(event.payload.threadId);
+    }
     switch (event.type) {
       case "thread.turn-start-requested":
         if (event.payload.releasedRunId !== undefined) {
@@ -156,7 +165,9 @@ export const makeEffectOutbox = Effect.gen(function* () {
     runtimeMode: RuntimeMode,
     openedWorkspace: string | undefined,
     nativeThreadId: string | undefined,
-    handoffId?: ContextHandoffId,
+    handoffId: ContextHandoffId | undefined,
+    identity: string | undefined,
+    previousRunId: string | undefined,
   ) =>
     sql.withTransaction(
       Effect.gen(function* () {
@@ -171,6 +182,17 @@ export const makeEffectOutbox = Effect.gen(function* () {
         if (
           handoffId &&
           !(yield* handoffs.consume(event.payload.threadId, handoffId, selection.instanceId))
+        ) {
+          return yield* new ContextHandoffChanged({});
+        }
+        if (
+          !(yield* handoffs.remember(
+            event.payload.threadId,
+            selection.instanceId,
+            runIdForTurn(event),
+            identity,
+            previousRunId,
+          ))
         ) {
           return yield* new ContextHandoffChanged({});
         }

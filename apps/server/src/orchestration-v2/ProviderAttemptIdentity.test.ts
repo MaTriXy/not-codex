@@ -1,6 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import { ProviderDriverKind } from "@notcodex/contracts";
-import { nativeThreadIdForSession } from "./ProviderAttemptIdentity.ts";
+import { nativeThreadIdForSession, resumeCursorForReturn } from "./ProviderAttemptIdentity.ts";
 
 const identity = (provider: string, resumeCursor: unknown) =>
   nativeThreadIdForSession({ provider: ProviderDriverKind.make(provider), resumeCursor });
@@ -29,4 +29,22 @@ it("omits app thread ids, secrets and malformed cursors", () => {
   ]) {
     assert.isUndefined(identity("codex", value));
   }
+});
+
+it("reconstructs only a driver's native identifier for a verified return", () => {
+  const id = "native-123";
+  for (const provider of ["codex", "claudeAgent", "pi", "cursor", "grok", "opencode"]) {
+    const cursor = resumeCursorForReturn(ProviderDriverKind.make(provider), id);
+    assert.equal(identity(provider, cursor), id);
+    assert.deepEqual(
+      cursor,
+      provider === "codex"
+        ? { threadId: id }
+        : provider === "claudeAgent"
+          ? { resume: id }
+          : { schemaVersion: 1, sessionId: id },
+    );
+  }
+  assert.isUndefined(resumeCursorForReturn(ProviderDriverKind.make("custom"), id));
+  assert.isUndefined(resumeCursorForReturn(ProviderDriverKind.make("codex"), " "));
 });

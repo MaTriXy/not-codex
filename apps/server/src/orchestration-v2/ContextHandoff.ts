@@ -11,6 +11,13 @@ import * as SqlClient from "effect/unstable/sql/SqlClient";
 
 import { selectHistory } from "../provider/HandoffHistory.ts";
 
+export interface ProviderReturn {
+  readonly identity: string;
+  readonly nativeThreadId: string;
+  readonly runId: string;
+  readonly history: ReadonlyArray<ProviderHistoryExchange> | undefined;
+}
+
 type Pending = { readonly id: ContextHandoffId; readonly target: ProviderInstanceId };
 
 export const makeContextHandoffs = Effect.gen(function* () {
@@ -40,6 +47,50 @@ export const makeContextHandoffs = Effect.gen(function* () {
     }
     return true;
   });
+  // A failed or uncertain send cannot be a resume point. Even a successful
+  // attempt must still identify the same visible user turn after replay.
+  const lastSeen = Effect.fn("ContextHandoff.lastSeen")(function* (
+    threadId: ThreadId,
+    target: ProviderInstanceId,
+  ) {
+    const [row] = yield* sql<{
+      runId: string;
+      identity: string;
+      nativeThreadId: string | null;
+      position: number;
+    }>`
+      SELECT b.run_id AS runId,b.identity_hash AS identity,t.row_id AS position,
+        json_extract(a.payload_json,'$.nativeThreadId') AS nativeThreadId
+      FROM orchestration_v2_provider_returns b
+      JOIN orchestration_v2_projection_runs r ON r.run_id=b.run_id
+        AND r.thread_id=b.thread_id AND r.provider_instance_id=b.provider_instance_id AND r.status='completed'
+      JOIN orchestration_v2_projection_run_attempts a ON a.run_id=r.run_id AND a.status='completed'
+      JOIN projection_turns t ON t.thread_id=r.thread_id AND t.turn_id=a.provider_turn_id
+        AND t.pending_message_id=json_extract(r.payload_json,'$.userMessageId') AND t.state='completed'
+      WHERE b.thread_id=${threadId} AND b.provider_instance_id=${target}
+      ORDER BY a.attempt_ordinal DESC LIMIT 1`;
+    return row;
+  });
+  const invalidate = (threadId: ThreadId) =>
+    sql`DELETE FROM orchestration_v2_provider_returns WHERE thread_id=${threadId}`;
+
+  // Replace the previous pointer at the same boundary as the provider send.
+  // Until this attempt completes, the table cannot yield a resumable session.
+  const remember = Effect.fn("ContextHandoff.remember")(function* (
+    threadId: ThreadId,
+    target: ProviderInstanceId,
+    runId: string,
+    identity: string | undefined,
+    previousRunId: string | undefined,
+  ) {
+    const [old] = yield* sql<{ run_id: string }>`DELETE FROM orchestration_v2_provider_returns
+      WHERE thread_id=${threadId} AND provider_instance_id=${target} RETURNING run_id`;
+    if (previousRunId !== undefined && old?.run_id !== previousRunId) return false;
+    if (identity !== undefined)
+      yield* sql`INSERT INTO orchestration_v2_provider_returns
+      (thread_id,provider_instance_id,run_id,identity_hash) VALUES (${threadId},${target},${runId},${identity})`;
+    return true;
+  });
   const prepare = Effect.fn("ContextHandoff.prepare")(function* (
     threadId: ThreadId,
     input: string,
@@ -50,19 +101,29 @@ export const makeContextHandoffs = Effect.gen(function* () {
     // column in SQLite. Never include tool payloads, attachments or queued text.
     // A code point beyond the limit distinguishes an exact fit from a cut.
     const readLimit = PROVIDER_HISTORY_TEXT_LIMIT + 1;
-    const exchanges =
-      yield* sql<ProviderHistoryExchange>`SELECT substr(u.text,1,${readLimit}) AS prompt, substr(a.text,1,${readLimit}) AS answer
+    const exchanges = yield* sql<
+      ProviderHistoryExchange & { position: number }
+    >`SELECT t.row_id AS position, substr(u.text,1,${readLimit}) AS prompt, substr(a.text,1,${readLimit}) AS answer
       FROM projection_turns t
       LEFT JOIN projection_thread_messages u ON u.thread_id=t.thread_id AND u.message_id=t.pending_message_id AND u.role='user'
       LEFT JOIN projection_thread_messages a ON a.thread_id=t.thread_id AND a.message_id=t.assistant_message_id AND a.role='assistant' AND a.is_streaming=0
       WHERE t.thread_id=${threadId} AND t.state='completed' AND (u.text <> '' OR a.text <> '')
-      ORDER BY t.requested_at DESC,t.rowid DESC LIMIT ${PROVIDER_HISTORY_EXCHANGE_LIMIT}`;
+      ORDER BY t.row_id DESC LIMIT ${PROVIDER_HISTORY_EXCHANGE_LIMIT}`;
     const history = selectHistory(input, exchanges);
-    return {
-      ...intent,
-      history,
-      consume: history !== undefined || exchanges.length === 0,
-    };
+    const consume = history !== undefined || exchanges.length === 0;
+    const previous = consume ? yield* lastSeen(threadId, intent.target) : undefined;
+    const returnTo: ProviderReturn | undefined = previous?.nativeThreadId
+      ? {
+          identity: previous.identity,
+          runId: previous.runId,
+          nativeThreadId: previous.nativeThreadId,
+          history: selectHistory(
+            input,
+            exchanges.filter((exchange) => exchange.position > previous.position),
+          ),
+        }
+      : undefined;
+    return { ...intent, history, consume, returnTo };
   });
   const consume = Effect.fn("ContextHandoff.consume")(function* (
     threadId: ThreadId,
@@ -73,5 +134,5 @@ export const makeContextHandoffs = Effect.gen(function* () {
       WHERE thread_id=${threadId} AND handoff_id=${id} AND provider_instance_id=${target} RETURNING handoff_id`;
     return rows.length === 1;
   });
-  return { pending, schedule, prepare, consume };
+  return { pending, schedule, prepare, consume, invalidate, remember };
 });

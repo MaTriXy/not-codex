@@ -4882,7 +4882,7 @@
     {
       "sha": "de343914273eceb852a1d1d739cd1d38df7796ee",
       "disposition": "defer",
-      "notes": "Integrated the transactional event sink, typed receipts, per-thread provider execution, turn-start effect recovery and provider transition policy on the existing protocol. New turns also use run and attempt projections, paged history and runtime recovery. Web and mobile clients can negotiate immediate user message.dispatch with compatible servers. Mobile persists the selected command for offline retries. Run history resolves existing Git checkpoints by provider turn. Named run interruption verifies active attempts, routes legacy Stop and preserves background controls. Recovery matches the live instance, native conversation and turn to the attempt. Queued-run cancellation checks the pending send and restores the preceding pending turn during replay. Explicit queue_after_active sends wait for completion and release in order with the same run identity. Web and mobile can queue and cancel waiting messages. Mobile persists the requested delivery mode across retries. Thread snapshots and event replay preserve explicit queue order. Reordering swaps delivery positions while retaining run identities. Web and mobile can explicitly switch an idle thread to another provider. The next eligible run claims a bounded inline handoff with its send, and stale provider events cannot take ownership. Web and mobile persist model changes within a selected instance through thread.model-selection.set. Older metadata writes cannot retarget a pending handoff. Provider sends await the Git baseline. Run history retains root and submodule checkpoint scopes. Codex switches now inject native history before turn start with an inline fallback for unknown methods. Mobile waiting messages also carry inline images when the server advertises support. Continue with incremental coverage, independent project folders, additional V2 commands and client event streams."
+      "notes": "Integrated the transactional event sink, typed receipts, per-thread provider execution, turn-start effect recovery and provider transition policy on the existing protocol. New turns also use run and attempt projections, paged history and runtime recovery. Web and mobile clients can negotiate immediate user message.dispatch with compatible servers. Mobile persists the selected command for offline retries. Run history resolves existing Git checkpoints by provider turn. Named run interruption verifies active attempts, routes legacy Stop and preserves background controls. Recovery matches the live instance, native conversation and turn to the attempt. Queued-run cancellation checks the pending send and restores the preceding pending turn during replay. Explicit queue_after_active sends wait for completion and release in order with the same run identity. Web and mobile can queue and cancel waiting messages. Mobile persists the requested delivery mode across retries. Thread snapshots and event replay preserve explicit queue order. Reordering swaps delivery positions while retaining run identities. Web and mobile can explicitly switch an idle thread to another provider. The next eligible run claims a bounded inline handoff with its send, and stale provider events cannot take ownership. Web and mobile persist model changes within a selected instance through thread.model-selection.set. Older metadata writes cannot retarget a pending handoff. Provider sends await the Git baseline. Run history retains root and submodule checkpoint scopes. Codex switches now inject native history before turn start with an inline fallback for unknown methods. Mobile waiting messages also carry inline images when the server advertises support. Provider returns resume eligible native conversations and send only missed completed exchanges. Continue with independent project folders, additional V2 commands and client event streams."
     },
     {
       "sha": "fc480ea66a7c189bb83556c327eca0a161fca7b4",
@@ -5163,6 +5163,41 @@
       "sha": "cdc5f80399952741e4bb40dca0c400608906f42c",
       "disposition": "port",
       "notes": "Settle and snooze use persisted request counts and indexed V2 run existence checks in the serialized command worker. Keep legacy grace checks for threads without V2 records. No automatic restart-continuation chain exists locally."
+    },
+    {
+      "sha": "2d59394e6dc5bf207deeb7f889ea780d3dd9d728",
+      "disposition": "port",
+      "notes": "Retire provider return points on compaction and rewind. Match the native conversation and visible completed turn before narrowing history. A different continuation identity or a new conversation uses the bounded full transfer."
+    },
+    {
+      "sha": "dc65ef55b92163cbc235faf5fd65a8b11bfe1af3",
+      "disposition": "defer",
+      "notes": "The browser hosted on the server and its encoder are absent. The desktop preview has a separate screencast implementation. Revisit partial-frame recovery with the server browser."
+    },
+    {
+      "sha": "bb33e652a330e5fce72516943595d8bd54318bd1",
+      "disposition": "already-present",
+      "notes": "Chat Markdown already keeps 0.75rem of horizontal padding on both ends of header and body cells, including the last column."
+    },
+    {
+      "sha": "f24415c572d13021e1423d9a3a08d7700d8dc6ea",
+      "disposition": "defer",
+      "notes": "Port the compact thread details blocks with the upstream details card. Not Codex does not have its density selector."
+    },
+    {
+      "sha": "b51663e019b4b7b90b14c891bff835dc37675322",
+      "disposition": "defer",
+      "notes": "Forked threads and managed pasted-text sources need a shared attachment ownership model. Keep historical attachment paths and bodies out of the current text-only handoff."
+    },
+    {
+      "sha": "6eb265d416aad12790a8886fd9fcfa55c7eee30e",
+      "disposition": "defer",
+      "notes": "The Not Codex pull request menu has a project filter but no upstream label choices. Retain RTL text direction and left alignment when adding label choices."
+    },
+    {
+      "sha": "6e24a682aaa5d921913527853c18888443b68b9d",
+      "disposition": "defer",
+      "notes": "Keep unqualified keycaps together when introducing the upstream Word glyph layout. Not Codex does not have its Word preview renderer."
     }
   ]
 }
