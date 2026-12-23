@@ -110,6 +110,7 @@ function makeHarnessLayer(input: {
           return { sequence: input.commands.length };
         }),
       streamDomainEvents: Stream.empty,
+      subscribeDomainEvents: Effect.succeed(Stream.empty),
       latestSequence: Effect.succeed(0),
     }),
     Layer.succeed(ProjectionSnapshotQuery, {

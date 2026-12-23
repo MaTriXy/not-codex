@@ -1,3 +1,4 @@
+import { releaseProjectDraftUploads } from "../../lib/composerDraftUploads";
 import { useAtomValue } from "@effect/atom-react";
 import {
   isAtomCommandInterrupted,
@@ -509,6 +510,7 @@ function ProjectDetail({ group }: { group: SidebarProjectSnapshot }) {
           reportFailure("Failed to remove project", result);
           return;
         }
+        releaseProjectDraftUploads(scopeProjectRef(member.environmentId, member.id), memberThreads);
         draftStore.clearProjectDraftThreadId(scopeProjectRef(member.environmentId, member.id));
       }
       if (wholeGroup) void navigate({ to: "/", replace: true });

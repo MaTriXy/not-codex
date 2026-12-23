@@ -1,6 +1,7 @@
 # Organizing threads
 
 Pin a thread from its context menu to keep it in the pinned section above your active work.
+On web and desktop, press `mod+shift+p` to pin or unpin the open thread.
 Pinned threads are shown independently of their project, including when you connect to more than
 one environment.
 

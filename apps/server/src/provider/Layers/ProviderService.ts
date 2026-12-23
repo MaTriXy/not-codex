@@ -741,7 +741,7 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
         model: input.modelSelection?.model,
         interactionMode: input.interactionMode,
         runtimeMode: routed.runtimeMode,
-        attachmentCount: input.attachments.length,
+        attachmentCount: attachments.length,
         hasInput: typeof input.input === "string" && input.input.trim().length > 0,
       });
       return turn;

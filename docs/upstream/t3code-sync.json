@@ -12,7 +12,7 @@
     "sha": "e0806d726e7d0143f59094036b5ced62ea2ec069"
   },
   "lastAudited": {
-    "sha": "49f6241ddeee2a5d20ec181b5b94ec0a9ac72f7b"
+    "sha": "84b9d9bc2d8a13a8b13d59b81f1012f5cb57ebd2"
   },
   "lastIntegrated": {
     "sha": "1a6599437b6ad77330923819613cc28be3b33945"
@@ -483,7 +483,7 @@
     {
       "sha": "08993a5ec8fbe5c55a2a4fa8f5fb37f870e87cf6",
       "disposition": "defer",
-      "notes": "Defer to an isolated tooling, documentation, or dependency-maintenance batch; do not copy upstream release identity or workspace assumptions wholesale."
+      "notes": "Adapted the audio modality in model/list for Codex 0.179.0 and the generator. Reset credit bindings and other protocol changes remain deferred."
     },
     {
       "sha": "2fae0d0ac300353be774c9f9fe79d3af025d4f91",
@@ -3262,7 +3262,7 @@
     {
       "sha": "34a12bc33f5fba02b0b398e7dff35ca041a87dc7",
       "disposition": "port",
-      "notes": "Port or semantically adapt upstream behavior: fix(web): reject unsupported composer image types at attach time (#6574)"
+      "notes": "The web composer validates supported image types and preserves HEIC conversion. Native share intake remains separate."
     },
     {
       "sha": "5ffbf3ce4a4e8d14f8f37fae304167ad6c1e5218",
@@ -4292,7 +4292,7 @@
     {
       "sha": "e9f50c3efcb02a199042364ead292e164274e716",
       "disposition": "port",
-      "notes": "Port or semantically adapt upstream behavior: feat(web): upload image attachments before sending (#8048)"
+      "notes": "Restored the missing signed upload endpoint, pre-send queue and older-server inline fallback with the December attachment batch."
     },
     {
       "sha": "58ba5594439c984b08d13b6d4efb5407adb06943",
@@ -4763,6 +4763,81 @@
       "sha": "b09092a3f2966f1bbaebf3410b7b99a2f7a40cf1",
       "disposition": "port",
       "notes": "Build ISO usage day keys from locale-independent components on the client and server."
+    },
+    {
+      "sha": "88be5631ff6a48b98ead48fa5af6a2be0a4d63e4",
+      "disposition": "reject",
+      "notes": "Keep client platform reporting out of the local analytics payload. Revisit the preload verification tooling independently."
+    },
+    {
+      "sha": "8f49132214a40c85cf46bf5e3d8ea11c04a9610a",
+      "disposition": "port",
+      "notes": "Accept signed, size-bound document uploads, serve downloads with restricted headers and maintain attachment paths across all providers including Pi."
+    },
+    {
+      "sha": "4c51b4c9b6a85d96a22e0df41d5cfd2d8fc9901d",
+      "disposition": "port",
+      "notes": "Toggle the active thread pin with the configured shortcut when the server supports pinning."
+    },
+    {
+      "sha": "9257bd860a44ce2a324c917ca66a1a81e73607bd",
+      "disposition": "port",
+      "notes": "Make Back available on project settings while preserving the Runs and Automations sidebar actions."
+    },
+    {
+      "sha": "018d7f2775daabd2ef07898af29586915a0b7f67",
+      "disposition": "defer",
+      "notes": "Reconcile the Uniwind semantic palette with the local native modules, themes and Not Codex font names."
+    },
+    {
+      "sha": "f94a0d646ed78a4788e4af6417f74202a628a5e9",
+      "disposition": "defer",
+      "notes": "WSL local caching needs the paired desktop runtime and release artifact changes and Windows path validation."
+    },
+    {
+      "sha": "acb599d2dc5b28d5bad82fa2a280ac2abe771ec9",
+      "disposition": "port",
+      "notes": "Show the OpenCode source below the model name in mobile settings and include it in accessibility labels."
+    },
+    {
+      "sha": "84b9d9bc2d8a13a8b13d59b81f1012f5cb57ebd2",
+      "disposition": "defer",
+      "notes": "Applied workspace-key rehydration fix with a regression test. Explicit model selection and default priority across web and mobile still need migration."
+    },
+    {
+      "sha": "a40aef4ccbc10b7bcd7bc817151db8d5a9b1c257",
+      "disposition": "port",
+      "notes": "Retry a failed bootstrap on the same draft. Reset deleted projections and wait for cleanup before a recreated thread can receive work."
+    },
+    {
+      "sha": "c131f289268d407bb0d8540dc33ba6ddb88f46ed",
+      "disposition": "port",
+      "notes": "Use Claude result and assistant-frame usage, preserving compaction without a blocking query after a turn."
+    },
+    {
+      "sha": "bcb855a633566c2dc70239155ddcd28f0fa736c4",
+      "disposition": "port",
+      "notes": "Web file intake, drafts, uploads, download actions and mixed sends adapted to both sidebars. Stash-specific flows remain with deferred 200fa826b0."
+    },
+    {
+      "sha": "716069f40f000887cb01685099a16e19d9194307",
+      "disposition": "port",
+      "notes": "Run destructive attachment cleanup after the database transaction commits and subscribe before activation."
+    },
+    {
+      "sha": "18573d60aab1344bf124a044b01445086e910c4c",
+      "disposition": "port",
+      "notes": "Place Claude prompt text after image blocks to preserve slash-command expansion."
+    },
+    {
+      "sha": "aff9318bf46beaf05cc7155b428d3f0b8711efd2",
+      "disposition": "port",
+      "notes": "Retry failed web uploads on reconnect, including late HTTP failures. The native upload queue remains separate."
+    },
+    {
+      "sha": "c8a6768f079f9448228668c40ffe2262bda202a6",
+      "disposition": "port",
+      "notes": "Limit OpenCode native text parts to text/plain. HTML and Markdown use file paths."
     }
   ]
 }

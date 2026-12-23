@@ -1,3 +1,4 @@
+import { releaseProjectDraftUploads } from "../lib/composerDraftUploads";
 import {
   ArchiveIcon,
   ArrowUpDownIcon,
@@ -1471,6 +1472,7 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
         return result;
       }
       const draftStore = useComposerDraftStore.getState();
+      releaseProjectDraftUploads(memberProjectRef, projectThreads);
       const projectDraftThread = draftStore.getDraftThreadByProjectRef(memberProjectRef);
       if (projectDraftThread) {
         draftStore.clearDraftThread(projectDraftThread.draftId);
@@ -1478,7 +1480,7 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
       draftStore.clearProjectDraftThreadId(memberProjectRef);
       return result;
     },
-    [deleteProject],
+    [deleteProject, projectThreads],
   );
 
   const handleRemoveProject = useCallback(
