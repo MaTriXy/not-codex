@@ -1423,9 +1423,18 @@ Changes that need a fresh query keep the current settings for this prompt
 and the new selection for the next turn. Retain Codex steering constraints
 and the existing restart and provider handoff paths.
 
+## Worktree preparation
+
+Adapt `ef84bc9873` to the Not Codex draft and durable launch paths. Wait
+for the first provider turn, a terminal startup status or a failed preparation
+before leaving the draft. Keep the original message anchored through the
+transition. Show connected mobile submissions with the existing live work
+label. Offline submissions retain their queue controls. Filter routine
+setup notices in the shared work log while keeping errors and retry actions.
+
 ## Continuing the review
 
-Resume the [bounded audit](./t3code-sync.md#local-audit) at `ef84bc9873`. The
+Resume the [bounded audit](./t3code-sync.md#local-audit) at `31c1c5996f`. The
 orchestration replacement in `de34391427` touches 1,907 files and changes provider
 ownership. Test migration and reconnects using isolated copies of older databases.
 Review hosted services, analytics and product identity separately.

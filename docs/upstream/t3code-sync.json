@@ -12,7 +12,7 @@
     "sha": "e0806d726e7d0143f59094036b5ced62ea2ec069"
   },
   "lastAudited": {
-    "sha": "4a9d2d0ced2a2b899dbee9e4a5162fd83f81edb8"
+    "sha": "ef84bc9873a6c4565fbeb64dce3f552570e95a2d"
   },
   "lastIntegrated": {
     "sha": "1a6599437b6ad77330923819613cc28be3b33945"
@@ -6013,6 +6013,11 @@
       "sha": "a732caa7d2cbcc04363046dca2355e4d441b022e",
       "disposition": "port",
       "notes": "Use the queued selection when promoting a message to the same Claude instance. Commit it with the delivery and retain it for unread recovery. Codex keeps its existing live model constraints."
+    },
+    {
+      "sha": "ef84bc9873a6c4565fbeb64dce3f552570e95a2d",
+      "disposition": "port",
+      "notes": "Keep draft worktree preparation visible until the provider starts or a retry is available. Align timeline anchors, show connected mobile setup and filter routine setup events through the shared work log while retaining failures."
     }
   ]
 }

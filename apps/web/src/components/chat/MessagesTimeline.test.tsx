@@ -227,6 +227,20 @@ function buildUserTimelineEntry(text: string) {
 }
 
 describe("MessagesTimeline", () => {
+  it("reserves the live row for worktree setup without a second activity", () => {
+    const markup = renderToStaticMarkup(
+      <MessagesTimeline
+        {...buildProps()}
+        isWorking
+        isPreparingWorktree
+        timelineEntries={[buildUserTimelineEntry("Checkout")]}
+        activeTurnStartedAt={MESSAGE_CREATED_AT}
+      />,
+    );
+    expect(markup).toContain("Setting up worktree…");
+    expect(markup).not.toContain("Thinking");
+    expect(markup).not.toContain("Working for");
+  });
   it("renders generic attachments as download links instead of image previews", () => {
     const entry = {
       ...buildUserTimelineEntry("Read the report."),
@@ -432,7 +446,7 @@ describe("MessagesTimeline", () => {
     );
 
     expect(markup).toContain('data-anchor-index="1"');
-    expect(markup).toContain('data-anchor-offset="16"');
+    expect(markup).toContain('data-anchor-offset="24"');
     expect(markup).toContain('data-anchor-on-ready="true"');
     expect(markup).not.toContain("data-anchor-max-size=");
     expect(markup).toContain('data-content-inset-end="144"');

@@ -282,6 +282,33 @@ export function buildExpiredTerminalContextToastCopy(
   };
 }
 
+function hasStartupResult(latestTurn: Thread["latestTurn"], session: Thread["session"]) {
+  const status = session?.status;
+  return (
+    latestTurn?.startedAt != null ||
+    latestTurn?.completedAt != null ||
+    status === "error" ||
+    status === "stopped" ||
+    status === "interrupted"
+  );
+}
+
+// The initial user message can arrive before checkout or provider startup.
+// Keep preparation mounted until the canonical route can display the result.
+export function resolveDraftPromotionNavigationTarget(input: {
+  serverThreadRef: ScopedThreadRef | null;
+  serverThread:
+    | Pick<Thread, "latestTurn" | "session" | "failedPreparationRunId">
+    | null
+    | undefined;
+}): ScopedThreadRef | null {
+  const thread = input.serverThread;
+  return thread &&
+    (thread.failedPreparationRunId || hasStartupResult(thread.latestTurn, thread.session))
+    ? input.serverThreadRef
+    : null;
+}
+
 export function threadHasStarted(thread: Thread | null | undefined): boolean {
   return Boolean(
     thread && (thread.latestTurn !== null || thread.messages.length > 0 || thread.session !== null),
@@ -459,6 +486,7 @@ export function hasServerAcknowledgedLocalDispatch(input: {
 
   const latestTurn = input.latestTurn ?? null;
   const session = input.session ?? null;
+  if (input.localDispatch.preparingWorktree) return hasStartupResult(latestTurn, session);
   const dispatchedMessageId = input.localDispatch.dispatchedMessageId;
   const hasDispatchedMessage =
     dispatchedMessageId !== null &&
