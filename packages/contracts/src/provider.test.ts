@@ -115,6 +115,22 @@ describe("ProviderSessionStartInput", () => {
 });
 
 describe("ProviderSendTurnInput", () => {
+  it("limits history to 24 completed exchanges with bounded text", () => {
+    const input = { threadId: "thread-1", input: "next" };
+    const exchange = { prompt: "previous", answer: null };
+    const history = Array.from({ length: 24 }, () => exchange);
+    expect(decodeProviderSendTurnInput({ ...input, history }).history).toEqual(history);
+    expect(() =>
+      decodeProviderSendTurnInput({ ...input, history: [...history, exchange] }),
+    ).toThrow();
+    expect(() =>
+      decodeProviderSendTurnInput({
+        ...input,
+        history: [{ ...exchange, prompt: "x".repeat(6145) }],
+      }),
+    ).toThrow();
+  });
+
   it("accepts codex modelSelection", () => {
     const parsed = decodeProviderSendTurnInput({
       threadId: "thread-1",

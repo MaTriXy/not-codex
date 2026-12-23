@@ -1,3 +1,4 @@
+import { renderInlineHistory } from "../../provider/HandoffHistory.ts";
 import { CheckpointReactor } from "../Services/CheckpointReactor.ts";
 import {
   type ChatAttachment,
@@ -10,6 +11,7 @@ import {
   type OrchestrationSession,
   ThreadId,
   type ProviderSession,
+  type ProviderHistoryExchange,
   type RuntimeMode,
   type TurnId,
 } from "@notcodex/contracts";
@@ -825,6 +827,7 @@ const make = Effect.gen(function* () {
     readonly threadId: ThreadId;
     readonly messageText: string;
     readonly contextHandoff: boolean;
+    readonly history: ReadonlyArray<ProviderHistoryExchange> | undefined;
     readonly attachments?: ReadonlyArray<ChatAttachment>;
     readonly modelSelection?: ModelSelection;
     readonly interactionMode?: "default" | "plan";
@@ -844,13 +847,18 @@ const make = Effect.gen(function* () {
     if (input.modelSelection !== undefined) {
       threadModelSelections.set(input.threadId, input.modelSelection);
     }
-    const normalizedInput = toNonEmptyProviderInput(input.messageText);
     const normalizedAttachments = input.attachments ?? [];
     const activeSession = yield* providerService
       .listSessions()
       .pipe(
         Effect.map((sessions) => sessions.find((session) => session.threadId === input.threadId)),
       );
+    const nativeHistory = activeSession?.provider === "codex" ? input.history : undefined;
+    const normalizedInput = toNonEmptyProviderInput(
+      input.history && !nativeHistory
+        ? renderInlineHistory(input.messageText, input.history)
+        : input.messageText,
+    );
     const sessionModelSwitch =
       activeSession === undefined
         ? "in-session"
@@ -880,6 +888,7 @@ const make = Effect.gen(function* () {
       request: {
         threadId: input.threadId,
         ...(normalizedInput ? { input: normalizedInput } : {}),
+        ...(nativeHistory ? { history: nativeHistory } : {}),
         ...(normalizedAttachments.length > 0 ? { attachments: normalizedAttachments } : {}),
         ...(modelForTurn !== undefined ? { modelSelection: modelForTurn } : {}),
         ...(input.interactionMode !== undefined ? { interactionMode: input.interactionMode } : {}),
@@ -1294,7 +1303,8 @@ const make = Effect.gen(function* () {
     const sendTurnRequest = yield* prepare(
       buildSendTurnRequestForThread({
         threadId: event.payload.threadId,
-        messageText: handoff?.input ?? message.text,
+        messageText: message.text,
+        history: handoff?.history,
         contextHandoff: handoff !== undefined,
         ...(message.attachments !== undefined ? { attachments: message.attachments } : {}),
         ...(handoff || selected ? { modelSelection: selection } : {}),

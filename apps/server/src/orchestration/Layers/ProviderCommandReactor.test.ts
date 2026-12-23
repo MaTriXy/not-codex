@@ -3616,11 +3616,26 @@ describe("ProviderCommandReactor", () => {
     expect((await harness.detail())?.modelSelection.instanceId).toBe("codex");
   });
 
-  it.each([false, true])(
-    "hands off only completed text once, including after restart %s",
-    async (restart) => {
+  it.each([
+    { restart: false, native: false },
+    { restart: true, native: false },
+    { restart: false, native: true },
+    { restart: true, native: true },
+  ])(
+    "hands off only completed text once (restart $restart, native $native)",
+    async ({ restart, native }) => {
+      const codex = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5-codex" };
+      const source = native ? switchProvider.modelSelection : codex;
+      const change = {
+        ...switchProvider,
+        modelSelection: native ? codex : switchProvider.modelSelection,
+      };
       const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-switch-"));
-      const harness = await createHarness({ baseDir, fileBacked: true });
+      const harness = await createHarness({
+        baseDir,
+        fileBacked: true,
+        threadModelSelection: source,
+      });
       const turn = turnFor("thread-1");
       const { threadId, createdAt } = turn;
       const turnId = asTurnId("turn-1");
@@ -3635,8 +3650,8 @@ describe("ProviderCommandReactor", () => {
             createdAt,
             session: {
               threadId,
-              providerName: "codex",
-              providerInstanceId: ProviderInstanceId.make("codex"),
+              providerName: source.instanceId,
+              providerInstanceId: source.instanceId,
               status,
               runtimeMode: "approval-required",
               activeTurnId: status === "running" ? turnId : null,
@@ -3668,21 +3683,23 @@ describe("ProviderCommandReactor", () => {
           createdAt,
         }),
       );
-      const accepted = await harness.runEffect(harness.engine.dispatch(switchProvider));
-      expect(await harness.runEffect(harness.engine.dispatch(switchProvider))).toEqual({
+      const accepted = await harness.runEffect(harness.engine.dispatch(change));
+      expect(await harness.runEffect(harness.engine.dispatch(change))).toEqual({
         ...accepted,
         replayed: true,
       });
       await expect(
         harness.runEffect(
           harness.engine.dispatch({
-            ...switchProvider,
-            modelSelection: { ...switchProvider.modelSelection, model: "other" },
+            ...change,
+            modelSelection: { ...change.modelSelection, model: "other" },
           }),
         ),
       ).rejects.toThrow();
       if (restart) await closeHarness();
-      const target = restart ? await createHarness({ baseDir, fileBacked: true }) : harness;
+      const target = restart
+        ? await createHarness({ baseDir, fileBacked: true, threadModelSelection: source })
+        : harness;
       const offset = restart ? 0 : 1;
       const send = async (id: string) => {
         await target.runEffect(
@@ -3692,12 +3709,12 @@ describe("ProviderCommandReactor", () => {
           }),
         );
       };
-      expect((await target.detail())?.providerSwitchTarget).toBe("claudeAgent");
+      expect((await target.detail())?.providerSwitchTarget).toBe(change.modelSelection.instanceId);
       await expect(
         target.runEffect(
           target.engine.dispatch({
             ...queueAfterActive("stale"),
-            modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+            modelSelection: source,
           }),
         ),
       ).rejects.toThrow(/selected provider changed/);
@@ -3705,14 +3722,24 @@ describe("ProviderCommandReactor", () => {
       await send("next");
       await waitFor(() => target.sendTurn.mock.calls.length === offset + 1);
       expect(target.startSession.mock.calls[offset]?.[1]).toMatchObject({
-        providerInstanceId: "claudeAgent",
+        providerInstanceId: change.modelSelection.instanceId,
       });
       expect(target.startSession.mock.calls[offset]?.[1]).not.toHaveProperty("resumeCursor");
       const request = target.sendTurn.mock.calls[offset]?.[0] as { input: string };
-      expect(request.input).toContain("message for thread-1");
-      expect(request.input).toContain("after the build.");
-      expect(request.input).not.toContain("/compact");
-      expect(request.input).toMatch(/User message:\nlater next$/);
+      if (native) {
+        expect(request.input).toBe("later next");
+        expect(request).toMatchObject({
+          history: [
+            { prompt: "message for thread-1", answer: "Use /\u2060compact after the build." },
+          ],
+        });
+      } else {
+        expect(request).not.toHaveProperty("history");
+        expect(request.input).toContain("message for thread-1");
+        expect(request.input).toContain("after the build.");
+        expect(request.input).not.toContain("/compact");
+        expect(request.input).toMatch(/User message:\nlater next$/);
+      }
       expect((await target.detail())?.messages.at(-1)?.text).toBe("later next");
       expect((await target.history()).runs[1]?.contextHandoffId).toBeTruthy();
       expect((await target.detail())?.providerSwitchTarget).toBeUndefined();
@@ -3721,6 +3748,7 @@ describe("ProviderCommandReactor", () => {
       expect(target.sendTurn.mock.calls[offset + 1]?.[0]).toMatchObject({
         input: "later followup",
       });
+      expect(target.sendTurn.mock.calls[offset + 1]?.[0]).not.toHaveProperty("history");
       expect((await target.history()).runs[2]?.contextHandoffId).toBeNull();
     },
   );

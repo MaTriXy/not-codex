@@ -385,6 +385,25 @@ This ports the submodule behavior from `6e0cbb3ea9`, `70d55ba150` and
 remains open. It includes separately selected projects and recovery after a
 partial rewind. Keep reviewing the V2 migration in `de34391427`.
 
+## Native Codex history transfer
+
+On an explicit provider switch to Codex, send the selected exchanges through
+`thread/inject_items` after the V2 send claim and before `turn/start`. The
+active user prompt and current attachments stay separate. The server reads
+only completed text, quotes past slash commands and clips at grapheme
+boundaries. It preserves user and assistant roles in chronological order.
+
+Codex error `-32601` means the method is unavailable. In that case send the
+quoted history inline, as for other providers. Fail the attempt on other
+errors because the history may already be present. A second request could
+duplicate it. A successful handoff does not change the visible transcript.
+
+This adapts the injection path in `de34391427`. The receiving session starts
+fresh on a provider change. Reusing earlier native sessions with incremental
+coverage, inherited fork history and side chats remain open. The local
+Codex 0.179.0 app-server accepted an ephemeral history injection with no
+model turn. Mock peers exercise the send order and both failure paths.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `ff1761012a`. The
