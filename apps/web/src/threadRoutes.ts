@@ -25,12 +25,15 @@ export function resolveThreadRouteRenderState(input: {
   serverThreadShellExists: boolean;
   serverThreadDetailExists: boolean;
   serverThreadDetailDeleted: boolean;
+  serverThreadDetailArchived?: boolean;
   draftThreadExists: boolean;
 }): ThreadRouteRenderState {
+  const available = input.serverThreadDetailExists && !input.serverThreadDetailDeleted;
   if (!input.bootstrapComplete) {
-    return "loading";
+    // A saved conversation can be read while its environment is unreachable.
+    return available && !input.serverThreadDetailArchived ? "ready" : "loading";
   }
-  if (input.serverThreadDetailExists || input.draftThreadExists) {
+  if (available || input.draftThreadExists) {
     return "ready";
   }
   if (input.serverThreadDetailDeleted) {

@@ -45,7 +45,9 @@ function ChatThreadRouteView() {
     bootstrapComplete,
     serverThreadShellExists: serverThreadShell !== null,
     serverThreadDetailExists: serverThreadDetail !== null,
-    serverThreadDetailDeleted: serverThreadStatus === "deleted",
+    serverThreadDetailDeleted:
+      serverThreadStatus === "deleted" || serverThreadDetail?.deletedAt != null,
+    serverThreadDetailArchived: serverThreadDetail?.archivedAt != null,
     draftThreadExists,
   });
   const serverThreadStarted = threadHasStarted(serverThreadDetail);

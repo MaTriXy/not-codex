@@ -5248,6 +5248,41 @@
       "sha": "5fa95d99af98f2f9928186acc409b583742d3df5",
       "disposition": "port",
       "notes": "Wait for a complete listening line before using its port. Test split writes and both generations."
+    },
+    {
+      "sha": "bd9dbca2362eb3734fe0de804072b6267e49be24",
+      "disposition": "defer",
+      "notes": "Port stable outline selectors with V2 turn items. Local web and mobile still subscribe to the earlier thread projection."
+    },
+    {
+      "sha": "e9ca7fa5caae49e19a1b3656fc2cda3b7d34038b",
+      "disposition": "defer",
+      "notes": "Apply the bottom-line rule with grouped outline rows. The local sidebar row has no keepLines layout."
+    },
+    {
+      "sha": "245f0ad650a224ffa4d209ee1aed521b0fe22d1f",
+      "disposition": "defer",
+      "notes": "Keep Not Codex nightly notes in the existing tooltip. Embed them when the unified update dialog is integrated."
+    },
+    {
+      "sha": "69af87b0284572456bc45fd8d99fc3943387f90e",
+      "disposition": "port",
+      "notes": "Toggle detached preview DevTools and close on panel, tab or thread teardown. Preserve background previews and unlisted threads."
+    },
+    {
+      "sha": "d19fc34a65ef15dc7a66474a6d59ddc1bc0ce733",
+      "disposition": "defer",
+      "notes": "Carry equal-width multi-column justification into the BetterOffice Word reader when that renderer is integrated."
+    },
+    {
+      "sha": "345f7dd50301bbae889102c242f362eb09a9c6d9",
+      "disposition": "port",
+      "notes": "Show active cached conversations before the environment list loads. Preserve archive and deletion handling."
+    },
+    {
+      "sha": "e97c1c7da001d8bb3d9487fd9052a67b9ca312fc",
+      "disposition": "defer",
+      "notes": "Scope FTS triggers and column-only thread touches with the V2 projection_threads and message search migrations. The current projection uses different tables."
     }
   ]
 }
