@@ -159,6 +159,24 @@ describe("Markdown in GitHub pull requests", () => {
     expect(html.match(/href="https:\/\/github.com\/acme\/web\/issues\/123"/gu)).toHaveLength(1);
     expect(html).toContain('href="https://github.com/acme/web/issues/1234"');
   });
+  it("offers a preview only for allowed, unlinked agent images", () => {
+    const render = (allowRemoteImages = true) =>
+      renderToStaticMarkup(
+        <ChatMarkdown
+          cwd="/repo"
+          environmentId={EnvironmentId.make("env")}
+          text="![chart](https://example.org/plot.png) [![linked](https://example.org/link.png)](https://example.org)"
+          onImageExpand={() => {}}
+          allowRemoteImages={allowRemoteImages}
+        />,
+      );
+    const html = render();
+    expect(html).toContain('aria-label="Preview chart"');
+    expect(html).not.toContain('aria-label="Preview linked"');
+    expect(html).toContain('referrerPolicy="no-referrer"');
+    expect(render(false)).not.toContain('aria-label="Preview');
+    expect(render(false)).not.toContain("<img");
+  });
   it("renders links and images in the PR body with the same page context", () => {
     const body = renderToStaticMarkup(
       <PullRequestPageContext.Provider value={page}>

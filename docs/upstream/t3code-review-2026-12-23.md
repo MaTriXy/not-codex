@@ -1079,9 +1079,31 @@ response. Separate permission and reviewer requests avoid this wait.
 The remaining changes depend on the workflow test harness, Cursor account
 history and rendered formula search.
 
+## Usage estimates, command lookup and image previews
+
+Review the seven commits through `5885a68adb`. A qualified rate no longer
+overwrites the bare model's cached token rate. Keep an ambiguous model
+unpriced and invalidate old estimates. Both shell probes drop stray Windows
+quotes before merging PATH entries in preference order.
+
+Assistant Markdown images use the existing Not Codex viewer. Leave linked
+images inside their original link. When a caller blocks remote images, skip
+the link favicon too. Keep the current window controls and place the viewer
+above them. Mobile document transfers still need durable file ownership.
+Repository-specific writing instructions need the corresponding style selector.
+
+## Public head at `b909bbbd0a`
+
+The work log now recognizes common buffering, session, sleep and I/O
+priority wrappers and keeps the original command available. A separate
+upstream change resolves symlink ties for CLI thread selection. Another
+retains delegated questions and held answers across restarts. Carry those
+two changes into the CLI thread resolver and V2 task service when porting
+their respective data models.
+
 ## Continuing the review
 
-Resume the [bounded audit](./t3code-sync.md#local-audit) at `86c9a9288b`. The
+Resume the [bounded audit](./t3code-sync.md#local-audit) at `e09b88b6a5`. The
 orchestration replacement in `de34391427` touches 1,907 files and changes provider
 ownership. Test migration and reconnects using isolated copies of older databases.
 Review hosted services, analytics and product identity separately.

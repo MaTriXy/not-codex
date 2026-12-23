@@ -44,6 +44,7 @@ import rehypeRaw from "rehype-raw";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
+import type { ExpandedImagePreview } from "./chat/ExpandedImagePreview";
 import { renderSkillInlineMarkdownChildren } from "./chat/SkillInlineText";
 import { CHAT_FILE_TAG_CHIP_CLASS_NAME, FileTagChipContent } from "./chat/FileTagChip";
 import { PierreEntryIcon } from "./chat/PierreEntryIcon";
@@ -156,7 +157,10 @@ export function resolveMarkdownUrl(href: string, githubPageUrl?: string): string
   return rewriteMarkdownFileUriHref(href) ?? defaultUrlTransform(href);
 }
 
+const MarkdownLinkContext = React.createContext(false);
+
 interface ChatMarkdownProps {
+  onImageExpand?: (preview: ExpandedImagePreview) => void;
   githubPageUrl?: string | undefined;
   text: string;
   cwd: string | undefined;
@@ -1552,6 +1556,7 @@ function ChatMarkdown({
   className,
   lineBreaks = false,
   normalizeListItemIndentation = true,
+  onImageExpand,
   allowRemoteImages = true,
 }: ChatMarkdownProps) {
   const { resolvedTheme } = useTheme();
@@ -1801,8 +1806,24 @@ function ChatMarkdown({
             </span>
           );
         }
-        return (
+        const image = (
           <img {...props} src={src} alt={alt ?? ""} loading="lazy" referrerPolicy="no-referrer" />
+        );
+        if (!onImageExpand || typeof src !== "string" || !src || use(MarkdownLinkContext))
+          return image;
+        const name = alt?.trim() || "image";
+        return (
+          <button
+            type="button"
+            className="inline-block max-w-full cursor-zoom-in align-middle"
+            aria-label={`Preview ${name}`}
+            onClick={(event) => {
+              event.stopPropagation();
+              onImageExpand({ images: [{ src, name }], index: 0 });
+            }}
+          >
+            {image}
+          </button>
         );
       },
       // eslint-disable-next-line react/no-unstable-nested-components -- react-markdown consumes renderer callbacks.
@@ -1884,13 +1905,15 @@ function ChatMarkdown({
                 });
               }}
             >
-              {faviconHost ? (
-                <MarkdownExternalLinkContent host={faviconHost} plainText={plainHastText(node)}>
-                  {children}
-                </MarkdownExternalLinkContent>
-              ) : (
-                children
-              )}
+              <MarkdownLinkContext value>
+                {allowRemoteImages && faviconHost ? (
+                  <MarkdownExternalLinkContent host={faviconHost} plainText={plainHastText(node)}>
+                    {children}
+                  </MarkdownExternalLinkContent>
+                ) : (
+                  children
+                )}
+              </MarkdownLinkContext>
             </a>
           );
           if (!faviconHost || !href) {
@@ -1993,6 +2016,7 @@ function ChatMarkdown({
     }),
     [
       allowRemoteImages,
+      onImageExpand,
       canUseShellActions,
       diffThemeName,
       fileLinkParentSuffixByPath,
