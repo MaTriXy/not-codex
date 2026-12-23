@@ -1171,6 +1171,9 @@ function ChatViewContent(props: ChatViewProps) {
   const queueThreadMessage = useAtomCommand(threadEnvironment.queueMessage, {
     reportFailure: false,
   });
+  const reorderQueuedRun = useAtomCommand(threadEnvironment.reorderQueuedRun, {
+    reportFailure: false,
+  });
   const cancelQueuedRun = useAtomCommand(threadEnvironment.cancelQueuedRun, {
     reportFailure: false,
   });
@@ -4624,17 +4627,25 @@ function ChatViewContent(props: ChatViewProps) {
     !showPlanFollowUpPrompt &&
     serverThread.runtimeMode === runtimeMode &&
     serverThread.interactionMode === interactionMode;
-  const onCancelWaiting = async (runId: RunId) => {
+  const updateWaitingRun = async (
+    action:
+      | { type: "cancel"; runId: RunId }
+      | { type: "move"; runId: RunId; beforeRunId: RunId | null },
+  ) => {
     if (!serverThread) return;
-    const result = await cancelQueuedRun({
-      environmentId,
-      input: { threadId: serverThread.id, runId },
-    });
+    const input = { threadId: serverThread.id, runId: action.runId };
+    const result =
+      action.type === "move"
+        ? await reorderQueuedRun({
+            environmentId,
+            input: { ...input, beforeRunId: action.beforeRunId },
+          })
+        : await cancelQueuedRun({ environmentId, input });
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
       setThreadError(
         serverThread.id,
-        error instanceof Error ? error.message : "Could not cancel the queued message.",
+        error instanceof Error ? error.message : "Could not update the queued message.",
       );
     }
   };
@@ -6258,10 +6269,16 @@ function ChatViewContent(props: ChatViewProps) {
                         composerElementContextsRef={composerElementContextsRef}
                         onSend={onSend}
                         canQueueMessage={canQueueMessage}
+                        onMoveWaiting={
+                          attachmentEnvironmentConfig?.environment.capabilities.queuedRunReorder
+                            ? (runId, beforeRunId) =>
+                                updateWaitingRun({ type: "move", runId, beforeRunId })
+                            : undefined
+                        }
                         onCancelWaiting={
                           attachmentEnvironmentConfig?.environment.capabilities.queuedRunCancel ===
                           true
-                            ? onCancelWaiting
+                            ? (runId) => updateWaitingRun({ type: "cancel", runId })
                             : undefined
                         }
                         onInterrupt={onInterrupt}

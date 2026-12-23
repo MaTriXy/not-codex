@@ -1,3 +1,4 @@
+import { moveWaitingRun } from "@notcodex/shared/waitingRuns";
 import { pipe } from "effect/Function";
 import * as Arr from "effect/Array";
 import * as O from "effect/Order";
@@ -217,6 +218,12 @@ export function applyThreadDetailEvent(
         kind: "updated",
         thread: {
           ...thread,
+          ...(event.payload.queueMove && thread.waitingRuns
+            ? {
+                waitingRuns:
+                  moveWaitingRun(thread.waitingRuns, event.payload.queueMove) ?? thread.waitingRuns,
+              }
+            : {}),
           ...(event.payload.title !== undefined ? { title: event.payload.title } : {}),
           ...(event.payload.titleRegeneration !== undefined
             ? { titleRegeneration: event.payload.titleRegeneration }

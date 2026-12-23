@@ -915,6 +915,24 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
         payload: { ...request, threadId: command.threadId, releasedRunId: command.runId },
       };
     }
+    case "queued-run.reorder": {
+      yield* requireThreadNotArchived({ readModel, command, threadId: command.threadId });
+      const updatedAt = yield* nowIso;
+      return {
+        ...(yield* withEventBase({
+          aggregateKind: "thread",
+          aggregateId: command.threadId,
+          occurredAt: updatedAt,
+          commandId: command.commandId,
+        })),
+        type: "thread.meta-updated",
+        payload: {
+          threadId: command.threadId,
+          queueMove: { runId: command.runId, beforeRunId: command.beforeRunId },
+          updatedAt,
+        },
+      };
+    }
     case "queued-run.cancel": {
       yield* requireThreadNotArchived({ readModel, command, threadId: command.threadId });
       const createdAt = yield* nowIso;

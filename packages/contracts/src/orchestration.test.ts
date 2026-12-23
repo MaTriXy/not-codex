@@ -1158,6 +1158,20 @@ it.effect("run interruption requires a run identity and rejects unsupported queu
   }),
 );
 
+it("queued-run.reorder requires an explicit destination or the end", () => {
+  const decode = Schema.decodeUnknownSync(ClientOrchestrationCommand);
+  const input = { type: "queued-run.reorder", threadId: "thread", commandId: "move", runId: "run" };
+  assert.deepEqual<unknown>(decode({ ...input, beforeRunId: null }), {
+    ...input,
+    beforeRunId: null,
+  });
+  assert.deepEqual<unknown>(decode({ ...input, beforeRunId: "other" }), {
+    ...input,
+    beforeRunId: "other",
+  });
+  assert.throws(() => decode(input));
+});
+
 it.effect("queued-run.cancel requires a run and cannot target a live turn", () =>
   Effect.gen(function* () {
     const command = {

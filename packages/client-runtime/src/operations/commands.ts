@@ -53,6 +53,7 @@ export type QueueThreadMessageInput = Omit<
   CommandInput<"message.dispatch">,
   "createdBy" | "dispatchMode"
 >;
+export type ReorderQueuedRunInput = CommandInput<"queued-run.reorder">;
 export type CancelQueuedRunInput = CommandInput<"queued-run.cancel">;
 export type InterruptRunInput = CommandInput<"run.interrupt">;
 export type InterruptThreadTurnInput = CommandInput<"thread.turn.interrupt">;
@@ -320,6 +321,15 @@ export const queueThreadMessage: (input: QueueThreadMessageInput) => CommandEffe
   });
 });
 
+export const reorderQueuedRun: (input: ReorderQueuedRunInput) => CommandEffect = Effect.fn(
+  "EnvironmentCommands.reorderQueuedRun",
+)(function* (input) {
+  return yield* dispatch({
+    ...input,
+    type: "queued-run.reorder",
+    commandId: yield* commandId(input),
+  });
+});
 export const cancelQueuedRun: (input: CancelQueuedRunInput) => CommandEffect = Effect.fn(
   "EnvironmentCommands.cancelQueuedRun",
 )(function* (input) {

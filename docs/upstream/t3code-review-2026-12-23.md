@@ -247,7 +247,7 @@ the adapter.
 ## Waiting for the active turn
 
 The server and shared client accept `message.dispatch` with
-`queue_after_active`. Only the server releases the oldest eligible message.
+`queue_after_active`. Only the server releases the first eligible message in queue order.
 Check eligibility again in the transaction that activates the pending send.
 Keep the original run ID, workspace, model snapshot and receipt through release
 and recovery. Wait for both the session and active run to settle, including
@@ -270,7 +270,15 @@ explicit wait pending until it supports that command again. Ordinary sends,
 inline images and new tasks retain version 3. The server waiting list remains
 separate from the local delivery count. Cancellation requires a live thread.
 
-Queueing mobile attachments, manual reordering, steering restarts, automation
+Both clients support `queued-run.reorder` while the server advertises it.
+Move a waiting message before another one or to the end. The command checks
+both positions inside the delivery transaction and swaps the affected slots.
+A metadata event updates subscribed clients without introducing a new event
+type for older installations. History remains in request order. A new message
+joins the end even after earlier moves. An attempted move of a released run
+or a stale destination fails without changing delivery order.
+
+Queueing mobile attachments, steering restarts, automation
 notifications and delegated completion priority remain open.
 
 ## Public head at `05541bb566`

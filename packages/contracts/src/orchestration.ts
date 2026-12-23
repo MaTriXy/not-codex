@@ -880,6 +880,18 @@ const ClientThreadTurnStartCommand = Schema.Struct({
   createdAt: IsoDateTime,
 });
 
+const WaitingRunMove = Schema.Struct({
+  runId: RunId,
+  beforeRunId: Schema.NullOr(RunId),
+});
+export const OrchestrationV2QueuedRunReorder = Schema.Struct({
+  type: Schema.Literal("queued-run.reorder"),
+  commandId: CommandId,
+  threadId: ThreadId,
+  ...WaitingRunMove.fields,
+}).annotate({ parseOptions: { onExcessProperty: "error" } });
+export type OrchestrationV2QueuedRunReorder = typeof OrchestrationV2QueuedRunReorder.Type;
+
 export const OrchestrationV2QueuedRunCancel = Schema.Struct({
   type: Schema.Literal("queued-run.cancel"),
   commandId: CommandId,
@@ -964,6 +976,7 @@ const DispatchableClientOrchestrationCommand = Schema.Union([
   ThreadInteractionModeSetCommand,
   OrchestrationV2MessageDispatch,
   ThreadTurnStartCommand,
+  OrchestrationV2QueuedRunReorder,
   OrchestrationV2QueuedRunCancel,
   OrchestrationV2RunInterrupt,
   ThreadTurnInterruptCommand,
@@ -995,6 +1008,7 @@ export const ClientOrchestrationCommand = Schema.Union([
   ThreadInteractionModeSetCommand,
   OrchestrationV2MessageDispatch,
   ClientThreadTurnStartCommand,
+  OrchestrationV2QueuedRunReorder,
   OrchestrationV2QueuedRunCancel,
   OrchestrationV2RunInterrupt,
   ThreadTurnInterruptCommand,
@@ -1270,6 +1284,7 @@ export const ThreadPinReorderedPayload = Schema.Struct({
 });
 
 export const ThreadMetaUpdatedPayload = Schema.Struct({
+  queueMove: Schema.optionalKey(WaitingRunMove),
   threadId: ThreadId,
   title: Schema.optional(TrimmedNonEmptyString),
   /** Intent marker consumed by the title-generation reactor. Keeping this on

@@ -91,6 +91,10 @@
       "types": "./src/projectScripts.ts",
       "import": "./src/projectScripts.ts"
     },
+    "./waitingRuns": {
+      "types": "./src/waitingRuns.ts",
+      "import": "./src/waitingRuns.ts"
+    },
     "./orchestrationTiming": {
       "types": "./src/orchestrationTiming.ts",
       "import": "./src/orchestrationTiming.ts"

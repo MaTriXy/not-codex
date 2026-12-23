@@ -491,7 +491,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
       JOIN orchestration_v2_projection_runs r ON r.run_id=e.effect_id
       WHERE e.status='pending' AND e.effect_type='provider-turn.wait'
         ${threadId === null ? sql`` : sql`AND e.thread_id=${threadId}`}
-      ORDER BY e.event_sequence`,
+      ORDER BY COALESCE(json_extract(e.payload_json,'$.queuePosition'),e.event_sequence)`,
   });
   const waitingRows = (threadId: ThreadId | null) =>
     listWaitingRows(threadId).pipe(
@@ -979,6 +979,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
             'thread.reverted',
             'thread.session-set'
           )
+          OR (event_type = 'thread.meta-updated' AND json_extract(payload_json, '$.queueMove') IS NOT NULL)
           OR (event_type = 'thread.turn-start-requested' AND (
             json_extract(payload_json, '$.queueAfterActive') = 1
             OR json_extract(payload_json, '$.releasedRunId') IS NOT NULL
