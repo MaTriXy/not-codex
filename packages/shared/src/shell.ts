@@ -419,15 +419,22 @@ export function mergePathValues(
   inheritedPath: string | undefined,
   platform: NodeJS.Platform,
 ): string | undefined {
+  return mergeShellPaths(platform, [preferredPath, inheritedPath]);
+}
+
+export function mergeShellPaths(
+  platform: NodeJS.Platform,
+  values: ReadonlyArray<string | undefined>,
+): string | undefined {
   const delimiter = pathDelimiterForPlatform(platform);
   const merged: string[] = [];
   const seen = new Set<string>();
 
-  for (const rawValue of [preferredPath, inheritedPath]) {
+  for (const rawValue of values) {
     if (!rawValue) continue;
 
     for (const entry of rawValue.split(delimiter)) {
-      const trimmed = entry.trim();
+      const trimmed = (platform === "win32" ? entry.replaceAll('"', "") : entry).trim();
       if (trimmed.length === 0) continue;
 
       const normalized = normalizePathEntryForComparison(trimmed, platform);

@@ -1295,6 +1295,46 @@ function unwrapCommandRemainder(value: string, wrapperFlagPattern: RegExp): stri
   return unwrapped.length > 0 ? unwrapped : null;
 }
 
+// Only simplify display text for known options. Keep the original command
+// available in the work log and leave query-only modes such as ionice -p alone.
+const OPTION_WRAPPERS: ReadonlyMap<string, { complete: RegExp; valued: RegExp }> = new Map([
+  [
+    "stdbuf",
+    {
+      complete: /^(?:-[ioe].+|--(?:input|output|error)=.+)$/u,
+      valued: /^-[ioe]$|^--(?:input|output|error)$/u,
+    },
+  ],
+  ["setsid", { complete: /^(?:-[cfw]+|--(?:ctty|fork|wait))$/u, valued: /^$/u }],
+  ["caffeinate", { complete: /^-(?:[dimsu]+|[dimsu]*[tw]\d+)$/u, valued: /^-[dimsu]*[tw]$/u }],
+  [
+    "ionice",
+    {
+      complete: /^(?:-t|-t?[cn].+|--ignore|--class(?:data)?=.+)$/u,
+      valued: /^(?:-t?[cn]|--class(?:data)?)$/u,
+    },
+  ],
+]);
+
+function unwrapOptionWrapper(value: string): string {
+  const command = splitExecutableAndRest(value);
+  if (!command) return value;
+  const options = OPTION_WRAPPERS.get(executableBasename(command.executable) ?? "");
+  if (!options) return value;
+  let rest = command.rest;
+  while (rest) {
+    const part = splitExecutableAndRest(rest);
+    if (!part) return value;
+    const flag = part.executable;
+    if (flag === "--") return part.rest || value;
+    if (!flag.startsWith("-")) return /^[|;&<>]/u.test(flag) ? value : rest;
+    if (options.complete.test(flag)) rest = part.rest;
+    else if (options.valued.test(flag)) rest = splitExecutableAndRest(part.rest)?.rest ?? "";
+    else return value;
+  }
+  return value;
+}
+
 function unwrapKnownShellCommandWrapper(value: string): string {
   const split = splitExecutableAndRest(value);
   if (!split || split.rest.length === 0) {
@@ -1341,7 +1381,14 @@ function formatCommandValue(value: unknown): string | null {
 
 function normalizeCommandValue(value: unknown): string | null {
   const formatted = formatCommandValue(value);
-  return formatted ? unwrapKnownShellCommandWrapper(formatted) : null;
+  if (!formatted) return null;
+  let command = unwrapKnownShellCommandWrapper(formatted);
+  for (let depth = 0; depth < 8; depth++) {
+    const unwrapped = unwrapOptionWrapper(command);
+    if (unwrapped === command) break;
+    command = unwrapped;
+  }
+  return command;
 }
 
 function toRawToolCommand(value: unknown, normalizedCommand: string | null): string | null {

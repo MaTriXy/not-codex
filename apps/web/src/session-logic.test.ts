@@ -1158,6 +1158,28 @@ describe("deriveWorkLogEntries", () => {
     expect(deriveWorkLogEntries(activities)).toHaveLength(2);
   });
 
+  it.each([
+    ["stdbuf -oL -e 0 -- git status", "git status"],
+    ["setsid --fork --wait node script.js", "node script.js"],
+    ["caffeinate -d -t 20 pnpm build", "pnpm build"],
+    ["/usr/bin/ionice --class 2 -n4 vp check", "vp check"],
+    ["setsid -fw stdbuf --input=0 git diff", "git diff"],
+    ["ionice -p 123", "ionice -p 123"],
+    ["stdbuf -e 0", "stdbuf -e 0"],
+    ["setsid --unknown git log", "setsid --unknown git log"],
+  ])("shows the program behind %s and keeps the original command", (command, expected) => {
+    const [entry] = deriveWorkLogEntries([
+      makeActivity({
+        id: "command-wrapper",
+        kind: "tool.completed",
+        summary: "Ran command",
+        payload: { itemType: "command_execution", data: { item: { command } } },
+      }),
+    ]);
+    expect(entry?.command).toBe(expected);
+    expect(entry?.rawCommand).toBe(expected === command ? undefined : command);
+  });
+
   it("unwraps PowerShell command wrappers for displayed command text", () => {
     const activities: OrchestrationThreadActivity[] = [
       makeActivity({
