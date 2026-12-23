@@ -6588,6 +6588,11 @@
       "sha": "0b308312d53f0e434e4ff58b32bc6de0221454ff",
       "disposition": "defer",
       "notes": "The local Cursor adapter uses ACP. Session resume reopens an agent but does not implement the Cursor SDK checkpoint resume action. Keep interrupted turn resume hidden until the SDK path can distinguish checkpointed work from an undelivered request."
+    },
+    {
+      "sha": "62d39bf00d5ddd83a9b36a81321fe9aa4d2502bb",
+      "disposition": "port",
+      "notes": "Stop nested OpenCode sessions once per request. Wait for child cleanup before reporting interruption or allowing another prompt. Keep native continuation and bounded teardown."
     }
   ]
 }

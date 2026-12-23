@@ -90,6 +90,10 @@ const runtimeMock = {
     createdSessionIds: [] as string[],
     subscribedEvents: [] as unknown[],
     parents: new Map<string, string>(),
+    children: undefined as
+      | undefined
+      | ((id: string, signal?: AbortSignal) => Promise<{ id: string; parentID?: string }[]>),
+    abortChild: undefined as undefined | ((id: string, signal?: AbortSignal) => Promise<void>),
     lookup: undefined as undefined | ((id: string, signal?: AbortSignal) => Promise<void>),
     pendingPermissions: [] as unknown[],
     listPermissions: undefined as undefined | (() => Promise<unknown[]>),
@@ -130,6 +134,8 @@ const runtimeMock = {
     this.state.createdSessionIds = [];
     this.state.subscribedEvents = [];
     this.state.parents.clear();
+    this.state.children = undefined;
+    this.state.abortChild = undefined;
     this.state.lookup = undefined;
     this.state.pendingPermissions = [];
     this.state.listPermissions = undefined;
@@ -230,8 +236,19 @@ const OpenCodeRuntimeTestDouble: OpenCodeRuntimeShape = {
           runtimeMock.state.forkCalls.push({ sessionID, ...(directory ? { directory } : {}) });
           return { data: { id: forkedId, ...(directory ? { directory } : {}) } };
         },
+        children: async (
+          { sessionID }: { sessionID: string },
+          options?: { signal: AbortSignal },
+        ) => ({
+          data: runtimeMock.state.children
+            ? await runtimeMock.state.children(sessionID, options?.signal)
+            : Array.from(runtimeMock.state.parents, ([id, parentID]) => ({ id, parentID })).filter(
+                (c) => c.parentID === sessionID,
+              ),
+        }),
         abort: async ({ sessionID }: { sessionID: string }, options?: { signal: AbortSignal }) => {
           runtimeMock.state.abortCalls.push(sessionID);
+          await runtimeMock.state.abortChild?.(sessionID, options?.signal);
           await runtimeMock.state.onAbort?.(options?.signal);
         },
         status: async () => {
@@ -1441,6 +1458,138 @@ it.layer(OpenCodeAdapterTestLayer)("OpenCodeAdapterLive", (it) => {
     modelSelection: { instanceId: ProviderInstanceId.make("opencode"), model: "openai/gpt-5" },
   });
 
+  it.effect(
+    "waits for nested OpenCode sessions before resuming and ignores unrelated children and cycles",
+    () =>
+      Effect.gen(function* () {
+        const adapter = yield* OpenCodeAdapter;
+        const threadId = asThreadId("stop-descendants");
+        const root = "ses_root";
+        const state = runtimeMock.state;
+        state.createdSessionIds.push(root);
+        const ready = Promise.withResolvers<void>();
+        const release = Promise.withResolvers<void>();
+        const event = Promise.withResolvers<unknown>();
+        state.subscribedEvents = [event.promise];
+        state.children = async (id) =>
+          id === root
+            ? [{ id: "a", parentID: root }, { id: "other", parentID: "foreign" }, { id: "a" }]
+            : id === "a"
+              ? [{ id: "b", parentID: "a" }, { id: root }]
+              : [];
+        state.abortChild = async (id, signal) => {
+          if (id === root) {
+            event.resolve({
+              type: "session.error",
+              properties: {
+                sessionID: root,
+                error: { name: "MessageAbortedError", data: { message: "stopped" } },
+              },
+            });
+            await new Promise<void>((resolve) =>
+              signal?.addEventListener("abort", () => resolve(), { once: true }),
+            );
+          }
+          if (id === "b") {
+            ready.resolve();
+            await release.promise;
+          }
+        };
+        yield* adapter.startSession({
+          threadId,
+          provider: ProviderDriverKind.make("opencode"),
+          runtimeMode: "approval-required",
+        });
+        const turn = yield* adapter.sendTurn(prompt(threadId));
+        const stop = yield* adapter.interruptTurn(threadId, turn.turnId).pipe(Effect.forkChild);
+        yield* Effect.promise(() => ready.promise);
+        const duplicate = yield* adapter
+          .interruptTurn(threadId, turn.turnId)
+          .pipe(Effect.forkChild);
+        const next = yield* adapter.sendTurn(prompt(threadId)).pipe(Effect.forkChild);
+        yield* advanceTestClock(1);
+        NodeAssert.equal(stop.pollUnsafe(), undefined);
+        NodeAssert.equal(duplicate.pollUnsafe(), undefined);
+        NodeAssert.equal(state.promptCalls.length, 1);
+        NodeAssert.deepEqual(state.abortCalls, [root, "a", "b"]);
+        release.resolve();
+        yield* Fiber.join(stop);
+        yield* Fiber.join(duplicate);
+        NodeAssert.notEqual((yield* Fiber.join(next)).turnId, turn.turnId);
+        state.abortChild = undefined;
+        yield* adapter.stopSession(threadId);
+        NodeAssert.deepEqual(state.abortCalls, [root, "a", "b", root, "a", "b"]);
+      }),
+  );
+
+  it.effect(
+    "reports child failures after visiting siblings and grandchildren, then permits a retry",
+    () =>
+      Effect.gen(function* () {
+        const adapter = yield* OpenCodeAdapter;
+        const threadId = asThreadId("stop-child-failure");
+        const state = runtimeMock.state;
+        state.createdSessionIds.push("root");
+        state.parents
+          .set("child", "root")
+          .set("sibling", "root")
+          .set("nested", "child")
+          .set("foreign", "different");
+        state.abortChild = async (id) => {
+          if (id === "child") throw Error("child abort failed");
+        };
+        yield* adapter.startSession({
+          threadId,
+          provider: ProviderDriverKind.make("opencode"),
+          runtimeMode: "approval-required",
+        });
+        const turn = yield* adapter.sendTurn(prompt(threadId));
+        const error = yield* Effect.flip(adapter.interruptTurn(threadId, turn.turnId));
+        NodeAssert.match(error.message, /child abort failed/);
+        NodeAssert.deepEqual([...state.abortCalls].sort(), ["child", "nested", "root", "sibling"]);
+        state.abortChild = undefined;
+        yield* adapter.interruptTurn(threadId, turn.turnId);
+        NodeAssert.equal(state.abortCalls.length, 8);
+        yield* adapter.stopSession(threadId);
+      }),
+  );
+
+  it.effect("bounds concurrent child stops and ignores a child already removed by OpenCode", () =>
+    Effect.gen(function* () {
+      const adapter = yield* OpenCodeAdapter;
+      const threadId = asThreadId("stop-child-limit");
+      const state = runtimeMock.state;
+      state.createdSessionIds.push("root");
+      for (let i = 0; i < 20; i++) state.parents.set("child-" + i, "root");
+      let live = 0,
+        peak = 0;
+      const ready = Promise.withResolvers<void>(),
+        release = Promise.withResolvers<void>();
+      state.abortChild = async (id) => {
+        if (id === "root") return;
+        peak = Math.max(peak, ++live);
+        if (live === 8) ready.resolve();
+        await release.promise;
+        live--;
+        if (id === "child-2")
+          throw Error("not found", { cause: { status: 404, body: { name: "NotFoundError" } } });
+      };
+      yield* adapter.startSession({
+        threadId,
+        provider: ProviderDriverKind.make("opencode"),
+        runtimeMode: "approval-required",
+      });
+      const turn = yield* adapter.sendTurn(prompt(threadId));
+      const stop = yield* adapter.interruptTurn(threadId, turn.turnId).pipe(Effect.forkChild);
+      yield* Effect.promise(() => ready.promise);
+      yield* advanceTestClock(1);
+      release.resolve();
+      yield* Fiber.join(stop);
+      NodeAssert.equal(peak, 8);
+      NodeAssert.equal(state.abortCalls.length, 21);
+      yield* adapter.stopSession(threadId);
+    }),
+  );
   it.effect("shares a stop, holds the next send, and never steers into an interrupted turn", () =>
     Effect.gen(function* () {
       const adapter = yield* OpenCodeAdapter;
@@ -1489,49 +1638,55 @@ it.layer(OpenCodeAdapterTestLayer)("OpenCodeAdapterLive", (it) => {
     }),
   );
 
-  it.effect(
-    "keeps the active turn on abort timeout, fails waiting sends and lets a retry stop it",
-    () =>
-      Effect.gen(function* () {
-        const adapter = yield* OpenCodeAdapter;
-        const threadId = asThreadId("abort-timeout");
-        yield* adapter.startSession({
-          threadId,
-          provider: ProviderDriverKind.make("opencode"),
-          runtimeMode: "approval-required",
-        });
-        const turn = yield* adapter.sendTurn(prompt(threadId));
-        const started = Promise.withResolvers<AbortSignal | undefined>();
-        runtimeMock.state.onAbort = async (signal) => {
-          started.resolve(signal);
-          await new Promise<void>((resolve) =>
-            signal?.addEventListener("abort", () => resolve(), { once: true }),
+  for (const target of ["root", "child"]) {
+    it.effect(
+      `keeps the active turn on ${target} abort timeout, fails waiting sends and lets a retry stop it`,
+      () =>
+        Effect.gen(function* () {
+          const adapter = yield* OpenCodeAdapter;
+          const threadId = asThreadId("abort-timeout");
+          runtimeMock.state.createdSessionIds.push("root");
+          runtimeMock.state.parents.set("child", "root");
+          yield* adapter.startSession({
+            threadId,
+            provider: ProviderDriverKind.make("opencode"),
+            runtimeMode: "approval-required",
+          });
+          const turn = yield* adapter.sendTurn(prompt(threadId));
+          const started = Promise.withResolvers<AbortSignal | undefined>();
+          runtimeMock.state.abortChild = async (id, signal) => {
+            if (id !== target) return;
+            started.resolve(signal);
+            await new Promise<void>((resolve) =>
+              signal?.addEventListener("abort", () => resolve(), { once: true }),
+            );
+          };
+          const stop = yield* adapter
+            .interruptTurn(threadId, turn.turnId)
+            .pipe(Effect.result, Effect.forkChild);
+          const signal = yield* Effect.promise(() => started.promise);
+          const next = yield* adapter
+            .sendTurn({ ...prompt(threadId), input: "wait" })
+            .pipe(Effect.result, Effect.forkChild);
+          yield* advanceTestClock(10_001);
+          runtimeMock.state.abortChild = undefined;
+          NodeAssert.deepEqual(runtimeMock.state.abortCalls, ["root", "child"]);
+          NodeAssert.equal(signal?.aborted, true);
+          NodeAssert.equal((yield* Fiber.join(stop))._tag, "Failure");
+          NodeAssert.equal((yield* Fiber.join(next))._tag, "Failure");
+          NodeAssert.equal(runtimeMock.state.promptCalls.length, 1);
+          NodeAssert.equal(
+            (yield* adapter.listSessions()).find((s) => s.threadId === threadId)?.activeTurnId,
+            turn.turnId,
           );
-        };
-        const stop = yield* adapter
-          .interruptTurn(threadId, turn.turnId)
-          .pipe(Effect.result, Effect.forkChild);
-        const signal = yield* Effect.promise(() => started.promise);
-        const next = yield* adapter
-          .sendTurn({ ...prompt(threadId), input: "wait" })
-          .pipe(Effect.result, Effect.forkChild);
-        yield* advanceTestClock(10_001);
-        runtimeMock.state.onAbort = undefined;
-        NodeAssert.equal(signal?.aborted, true);
-        NodeAssert.equal((yield* Fiber.join(stop))._tag, "Failure");
-        NodeAssert.equal((yield* Fiber.join(next))._tag, "Failure");
-        NodeAssert.equal(runtimeMock.state.promptCalls.length, 1);
-        NodeAssert.equal(
-          (yield* adapter.listSessions()).find((s) => s.threadId === threadId)?.activeTurnId,
-          turn.turnId,
-        );
-        yield* adapter.interruptTurn(threadId, turn.turnId);
-        const session = (yield* adapter.listSessions()).find((s) => s.threadId === threadId);
-        NodeAssert.equal(session?.status, "ready");
-        NodeAssert.equal(session?.activeTurnId, undefined);
-        yield* adapter.stopSession(threadId);
-      }),
-  );
+          yield* adapter.interruptTurn(threadId, turn.turnId);
+          const session = (yield* adapter.listSessions()).find((s) => s.threadId === threadId);
+          NodeAssert.equal(session?.status, "ready");
+          NodeAssert.equal(session?.activeTurnId, undefined);
+          yield* adapter.stopSession(threadId);
+        }),
+    );
+  }
 
   for (const succeeds of [true, false]) {
     it.effect(
@@ -3367,7 +3522,15 @@ it.layer(OpenCodeAdapterTestLayer)("OpenCodeAdapterLive", (it) => {
       const abortStarted = Promise.withResolvers<void>();
       const abortRelease = Promise.withResolvers<void>();
       runtimeMock.state.subscribedEvents = [errorEvent.promise];
-      runtimeMock.state.onAbort = async () => {
+      const childStarted = Promise.withResolvers<void>();
+      const childRelease = Promise.withResolvers<void>();
+      runtimeMock.state.parents.set("child", "http://127.0.0.1:9999/session");
+      runtimeMock.state.abortChild = async (id) => {
+        if (id === "child") {
+          childStarted.resolve();
+          await childRelease.promise;
+          return;
+        }
         abortStarted.resolve(undefined);
         await abortRelease.promise;
       };
@@ -3407,8 +3570,10 @@ it.layer(OpenCodeAdapterTestLayer)("OpenCodeAdapterLive", (it) => {
           },
         },
       });
-      yield* Effect.yieldNow;
+      yield* Effect.promise(() => childStarted.promise);
+      NodeAssert.equal(interruptFiber.pollUnsafe(), undefined);
       abortRelease.resolve(undefined);
+      childRelease.resolve();
       yield* Fiber.join(interruptFiber);
 
       const events = Array.from(yield* Fiber.join(eventsFiber).pipe(Effect.timeout("1 second")));

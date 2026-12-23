@@ -1972,6 +1972,15 @@ OpenCode 2.x still uses a separate protocol. Cursor uses ACP here.
 Upstream `0b308312d5` relies on the Cursor SDK and native checkpoints.
 Reopening an ACP session alone cannot prove that Cursor continued the turn.
 
+### Stop nested OpenCode sessions
+
+Upstream `62d39bf00d` stops child sessions when the user interrupts a turn.
+Not Codex follows the reported parent relationships and skips duplicate sessions.
+It limits concurrent requests to eight and continues past missing children.
+A parent error stays visible while child requests finish.
+A failed child stop permits another attempt.
+Shutdown also attempts cleanup with a shorter timeout.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `c50b0b4ef8`. The
