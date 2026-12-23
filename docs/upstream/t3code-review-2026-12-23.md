@@ -628,6 +628,28 @@ timeouts, retries, late prompt acknowledgements and idle during both
 successful and unsuccessful aborts. Model catalogs and server ownership
 from the same commit remain open.
 
+## OpenCode server ownership and discovery
+
+Continue `cb49e5d720` by sharing one lazily started local server between
+catalog reads and title, branch and commit generation per provider instance.
+Release it after 30 seconds without a borrower, replace exited processes and
+keep interactive session scopes and Not Codex MCP credentials isolated.
+Explicit refresh still probes. Update preferences and periodic timers no
+longer start background OpenCode processes. Failed probes retain known
+models, skills and commands. A successful logout clears them.
+
+Include the readiness fixes from `4408bf5a4f` and `5fa95d99af`. This leaves
+20,053 unclassified commits at the reviewed head. Keep draining both pipes
+after startup and bound diagnostic output as in `01f3e50eca`. Adapt the
+OpenCode portion of `844d491ff8` to generate an in-memory local password if
+none is configured. External servers receive only explicit settings credentials.
+
+An isolated OpenCode 1.15.13 smoke test verified two concurrent catalog
+reads and cleanup. OpenCode 2.5.1 has a different protocol. Recognizing
+its ready line alone does not make the 1.x SDK support 2.x sessions.
+The remaining client refresh, 2.x protocol and wider provider work need
+separate review.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `cb49e5d720`. The
