@@ -6153,6 +6153,16 @@
       "sha": "50952becccb0226dbd91f913f81f416cb6472f60",
       "disposition": "port",
       "notes": "Resolve the managed scratch folder to its real path before lookup and creation. Check the target for Git ownership. Keep project identity across symlinks and renames using server-issued IDs. Promotion is tracked separately."
+    },
+    {
+      "sha": "45ec281e7229917408a2436a8928835ded0d3f5f",
+      "disposition": "port",
+      "notes": "Scope V2 launch and session recovery to the requested worktree and its branch. Keep other registrations, user locks and nonempty directories. Recover empty folders under a Git lock and keep their original identity. The local Git driver has no other global prune callers."
+    },
+    {
+      "sha": "df9299278d236d51c2e900a0e8da0ce95351ab03",
+      "disposition": "defer",
+      "notes": "Mobile already excludes prompt-injected choices in thread-settings-options.ts. Preserve the explicit web Ultrathink control. The upstream delegation capability list still needs the same filter when the orchestrator MCP service lands."
     }
   ]
 }
