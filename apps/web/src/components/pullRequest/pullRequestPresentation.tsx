@@ -226,15 +226,17 @@ export function PullRequestActorAvatar({
 export function PullRequestActorLabel({
   actor,
   className,
+  labelClassName,
 }: {
   actor: PullRequestActor | null;
   className?: string;
+  labelClassName?: string;
 }) {
   const login = actor?.login ?? "ghost";
   return (
     <span className={cn("flex min-w-0 items-center gap-1.5", className)} title={login}>
       <PullRequestActorAvatar actor={actor} />
-      <span className="truncate">{login}</span>
+      <span className={cn("truncate", labelClassName)}>{login}</span>
     </span>
   );
 }

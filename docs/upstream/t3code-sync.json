@@ -12,7 +12,7 @@
     "sha": "e0806d726e7d0143f59094036b5ced62ea2ec069"
   },
   "lastAudited": {
-    "sha": "8b817cbcaad71a53e2ef73f3881067f8aa8094bc"
+    "sha": "7963ac7404ff2196c3e8e4198ecc02a5e742b0a1"
   },
   "lastIntegrated": {
     "sha": "1a6599437b6ad77330923819613cc28be3b33945"
@@ -4882,7 +4882,7 @@
     {
       "sha": "de343914273eceb852a1d1d739cd1d38df7796ee",
       "disposition": "defer",
-      "notes": "Integrated the transactional event sink, typed receipts, per-thread provider execution, turn-start effect recovery and provider transition policy on the existing protocol. New turns also use run and attempt projections, paged history and runtime recovery. Web and mobile clients can negotiate immediate user message.dispatch with compatible servers. Mobile persists the selected command for offline retries. Run history resolves existing Git checkpoints by provider turn. Named run interruption verifies active attempts, routes legacy Stop and preserves background controls. Recovery matches the live instance, native conversation and turn to the attempt. Queued-run cancellation checks the pending send and restores the preceding pending turn during replay. Explicit queue_after_active sends wait for completion and release in order with the same run identity. Web and mobile can queue and cancel waiting messages. Mobile persists the requested delivery mode across retries. Thread snapshots and event replay preserve explicit queue order. Reordering swaps delivery positions while retaining run identities. Web and mobile can explicitly switch an idle thread to another provider. The next eligible run claims a bounded inline handoff with its send, and stale provider events cannot take ownership. Web and mobile persist model changes within a selected instance through thread.model-selection.set. Older metadata writes cannot retarget a pending handoff. Provider sends await the Git baseline. Run history retains root and submodule checkpoint scopes. Codex switches now inject native history before turn start with an inline fallback for unknown methods. Mobile waiting messages also carry inline images when the server advertises support. Provider returns resume eligible native conversations and send only missed completed exchanges. Continue with independent project folders, additional V2 commands and client event streams. PRs #296 to #298 integrate durable project-root, new worktree and named existing-worktree launches. Detached checkouts still use the original bootstrap. Web and mobile can steer live Codex turns through the durable outbox. Named Codex runs can accept steering during startup through a durable queue promotion. On receipt-capable Codex servers, unread follow-ups return to their queue positions on normal completion. Stop and server restarts during delivery leave a warning outside collapsed turn work. Explicit restart_active on web and mobile preserves the run, previous attempts, pending queue and checkpoint history. Changing provider instances during restart and other live steering adapters remain open."
+      "notes": "Integrated the transactional event sink, typed receipts, per-thread provider execution, turn-start effect recovery and provider transition policy on the existing protocol. New turns also use run and attempt projections, paged history and runtime recovery. Web and mobile clients can negotiate immediate user message.dispatch with compatible servers. Mobile persists the selected command for offline retries. Run history resolves existing Git checkpoints by provider turn. Named run interruption verifies active attempts, routes legacy Stop and preserves background controls. Recovery matches the live instance, native conversation and turn to the attempt. Queued-run cancellation checks the pending send and restores the preceding pending turn during replay. Explicit queue_after_active sends wait for completion and release in order with the same run identity. Web and mobile can queue and cancel waiting messages. Mobile persists the requested delivery mode across retries. Thread snapshots and event replay preserve explicit queue order. Reordering swaps delivery positions while retaining run identities. Web and mobile can explicitly switch an idle thread to another provider. The next eligible run claims a bounded inline handoff with its send, and stale provider events cannot take ownership. Web and mobile persist model changes within a selected instance through thread.model-selection.set. Older metadata writes cannot retarget a pending handoff. Provider sends await the Git baseline. Run history retains root and submodule checkpoint scopes. Codex switches now inject native history before turn start with an inline fallback for unknown methods. Mobile waiting messages also carry inline images when the server advertises support. Provider returns resume eligible native conversations and send only missed completed exchanges. Continue with independent project folders, additional V2 commands and client event streams. PRs #296 to #298 integrate durable project-root, new worktree and named existing-worktree launches. Detached checkouts still use the original bootstrap. Web and mobile can steer live Codex turns through the durable outbox. Named Codex runs can accept steering during startup through a durable queue promotion. On receipt-capable Codex servers, unread follow-ups return to their queue positions on normal completion. Stop and server restarts during delivery leave a warning outside collapsed turn work. Explicit restart_active on web and mobile preserves the run, previous attempts, pending queue and checkpoint history. Changing provider instances during restart and other live steering adapters remain open. PR #316 lets web and mobile promote one waiting message to the active Codex turn by ID, with retry checks and the existing unread recovery."
     },
     {
       "sha": "fc480ea66a7c189bb83556c327eca0a161fca7b4",
@@ -5778,6 +5778,31 @@
       "sha": "682f069469133b70ef577e5e75322a47fd2a0e71",
       "disposition": "port",
       "notes": "Offer HTTPS for GitHub and GitLab SSH-only aliases in the project dialog. Support explicit port 443 on these hosts and preserve the pasted URL for switching back."
+    },
+    {
+      "sha": "352710d497cc640553e3e18e23fb5a5f3f890466",
+      "disposition": "defer",
+      "notes": "Bring iPhone dictation over with the current native speech module and recorder lifecycle. The original patched Apple dependency was superseded. Preserve the Not Codex editor and verify draft revision checks before accepting transcriptions."
+    },
+    {
+      "sha": "cefec32d6fc5d14f03e110ebdde534bdbcc9b62b",
+      "disposition": "port",
+      "notes": "Use separate title, time, metadata and diff cells in narrow pull request rows and let compact scope filters share space with search. Keep local author titles and keyboard controls."
+    },
+    {
+      "sha": "7963ac7404ff2196c3e8e4198ecc02a5e742b0a1",
+      "disposition": "reject",
+      "notes": "Keep independent Not Codex release versions across desktop, server, web and contracts."
+    },
+    {
+      "sha": "e9c4775e8738381140af4e5248507b15fc1cd491",
+      "disposition": "port",
+      "notes": "Mark the pull request number as an external link in both detail panel headers. Keep host-specific titles and the local copy menu."
+    },
+    {
+      "sha": "d06fc84f614654fbaa6216645009a6ad11ead565",
+      "disposition": "defer",
+      "notes": "Use the existing shared foldSearchText for words and searchable fields when adding the workflow inbox. Not Codex Automations currently has project, schedule and status filters without a workflow question search."
     }
   ]
 }

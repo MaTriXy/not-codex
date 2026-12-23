@@ -17,6 +17,7 @@ import {
   BookOpenIcon,
   CircleDotIcon,
   ChevronDownIcon,
+  ExternalLinkIcon,
   FileDiffIcon,
   FolderGit2Icon,
   GitBranchIcon,
@@ -1073,13 +1074,14 @@ export function PullRequestDetailPanel({
                   onClick={() => void readLocalApi()?.shell.openExternal(detail.url)}
                   onContextMenu={(event) => openNumberContextMenu(event, detail)}
                   className={cn(
-                    "shrink-0 font-medium underline-offset-2 hover:underline",
+                    "inline-flex shrink-0 cursor-pointer items-center gap-0.5 font-medium underline-offset-2 hover:underline",
                     statePresentation.toneClassName,
                   )}
                   title={openOnHostLabel(detail.provider)}
                   aria-label={`Open pull request #${detail.number} on host`}
                 >
                   #{detail.number}
+                  <ExternalLinkIcon aria-hidden className="size-2.5" />
                 </button>
               </>
             ) : null}
@@ -1102,13 +1104,14 @@ export function PullRequestDetailPanel({
                   onClick={() => void readLocalApi()?.shell.openExternal(detail.url)}
                   onContextMenu={(event) => openNumberContextMenu(event, detail)}
                   className={cn(
-                    "shrink-0 font-medium underline-offset-2 hover:underline",
+                    "inline-flex shrink-0 cursor-pointer items-center gap-0.5 font-medium underline-offset-2 hover:underline",
                     statePresentation.toneClassName,
                   )}
                   title={openOnHostLabel(detail.provider)}
                   aria-label={`Open pull request #${detail.number} on host`}
                 >
                   #{detail.number}
+                  <ExternalLinkIcon aria-hidden className="size-2.5" />
                 </button>
                 <span className="min-w-0 truncate font-medium text-foreground" title={detail.title}>
                   {detail.title}
