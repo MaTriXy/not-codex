@@ -7,6 +7,8 @@ import {
   squashAtomCommandFailure,
 } from "@notcodex/client-runtime/state/runtime";
 import { toastManager } from "../components/ui/toast";
+import { useComposerDraftStore } from "../composerDraftStore";
+import { useRightPanelStore } from "../rightPanelStore";
 import { newThreadId } from "../lib/utils";
 import { useAtomCommand } from "../state/use-atom-command";
 import { threadEnvironment } from "../state/threads";
@@ -22,6 +24,7 @@ export function useForkThread() {
     async (
       { environmentId, threadId: sourceThreadId }: ScopedThreadRef,
       sourceTurnId: TurnId | null,
+      draft?: string,
     ) => {
       const sourceLocation = router.latestLocation.pathname;
       if (forkInFlight.current) return;
@@ -54,6 +57,10 @@ export function useForkThread() {
           }
           return;
         }
+        if (sourceTurnId === null && draft)
+          useComposerDraftStore
+            .getState()
+            .setPrompt(scopeThreadRef(environmentId, destination), draft);
         if (!(await waitForThreadShell(scopeThreadRef(environmentId, destination)))) {
           toastManager.add({
             type: "info",
@@ -63,9 +70,13 @@ export function useForkThread() {
           return;
         }
         if (router.latestLocation.pathname !== sourceLocation) return;
+        if (sourceTurnId === null)
+          useRightPanelStore
+            .getState()
+            .openSideChat(scopeThreadRef(environmentId, sourceThreadId), destination);
         await navigate({
           to: "/$environmentId/$threadId",
-          params: { environmentId, threadId: destination },
+          params: { environmentId, threadId: sourceTurnId === null ? sourceThreadId : destination },
         });
       } finally {
         forkInFlight.current = false;

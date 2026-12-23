@@ -77,6 +77,7 @@ import {
   SquarePenIcon,
   TerminalIcon,
   GitForkIcon,
+  MessagesSquareIcon,
   Undo2Icon,
   WrenchIcon,
   ZapIcon,
@@ -158,6 +159,8 @@ interface TimelineRowSharedState {
   skills: ReadonlyArray<Pick<ServerProviderSkill, "name" | "displayName">>;
   activeThreadEnvironmentId: EnvironmentId;
   onForkTurn?: ((turnId: TurnId) => void) | undefined;
+  onAddToChat?: ((text: string) => void) | undefined;
+  onAskSideChat?: ((text: string) => void) | undefined;
   onRevertUserMessage: (messageId: MessageId) => void;
   onUseArtifactTemplate?: ((template: CodexArtifactTemplate) => void) | undefined;
   onImageExpand: (preview: ExpandedImagePreview) => void;
@@ -233,6 +236,8 @@ interface MessagesTimelineProps {
   onOpenTurnDiff: (turnId: TurnId, filePath?: string) => void;
   revertTurnCountByUserMessageId: Map<MessageId, number>;
   onForkTurn?: ((turnId: TurnId) => void) | undefined;
+  onAddToChat?: ((text: string) => void) | undefined;
+  onAskSideChat?: ((text: string) => void) | undefined;
   onRevertUserMessage: (messageId: MessageId) => void;
   isRevertingCheckpoint: boolean;
   onUseArtifactTemplate?: ((template: CodexArtifactTemplate) => void) | undefined;
@@ -281,6 +286,8 @@ export const MessagesTimeline = memo(function MessagesTimeline({
   onOpenTurnDiff,
   revertTurnCountByUserMessageId,
   onForkTurn,
+  onAddToChat,
+  onAskSideChat,
   onRevertUserMessage,
   isRevertingCheckpoint,
   onUseArtifactTemplate,
@@ -505,6 +512,8 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       skills,
       activeThreadEnvironmentId,
       onForkTurn,
+      onAddToChat,
+      onAskSideChat,
       onRevertUserMessage,
       onUseArtifactTemplate,
       onImageExpand,
@@ -524,6 +533,8 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       skills,
       activeThreadEnvironmentId,
       onForkTurn,
+      onAddToChat,
+      onAskSideChat,
       onRevertUserMessage,
       onUseArtifactTemplate,
       onImageExpand,
@@ -1180,11 +1191,12 @@ function TurnFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "turn-
 
 function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const ctx = use(TimelineRowCtx);
+  const reply = useRef<HTMLDivElement>(null);
   const messageText = row.message.text || (row.message.streaming ? "" : "(empty response)");
 
   return (
     <>
-      <div className="relative min-w-0 px-1 py-0.5">
+      <div ref={reply} className="relative min-w-0 px-1 py-0.5">
         <ChatMarkdown
           text={messageText}
           lineBreaks={shouldPreserveAssistantLineBreaks(messageText)}
@@ -1206,6 +1218,47 @@ function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "mess
             className={cn(messageActionStyles, "mt-1.5 gap-2 group-hover/assistant:opacity-100")}
           >
             <AssistantCopyButton row={row} />
+            {ctx.onAskSideChat && !row.message.streaming && row.message.text?.trim() && (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      aria-label="Ask in side chat"
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => {
+                        const selection = window.getSelection();
+                        const selected =
+                          selection &&
+                          !selection.isCollapsed &&
+                          reply.current?.contains(selection.anchorNode) &&
+                          reply.current.contains(selection.focusNode)
+                            ? selection.toString().trim()
+                            : "";
+                        ctx.onAskSideChat?.(selected || messageText);
+                      }}
+                    />
+                  }
+                >
+                  <MessagesSquareIcon className="size-3.5" />
+                </TooltipTrigger>
+                <TooltipPopup className="data-open:pointer-events-auto" side="top">
+                  Ask in side chat
+                </TooltipPopup>
+              </Tooltip>
+            )}
+            {ctx.onAddToChat && !row.message.streaming && row.message.text?.trim() && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                onClick={() => ctx.onAddToChat?.(row.message.text ?? "")}
+              >
+                Add to chat
+              </Button>
+            )}
             {ctx.onForkTurn && row.message.turnId && !row.message.streaming && (
               <Tooltip>
                 <TooltipTrigger

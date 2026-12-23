@@ -4877,7 +4877,7 @@
     {
       "sha": "cf441f03a26dea9d08e788d540eda5340db72beb",
       "disposition": "defer",
-      "notes": "Include focus restoration in the side chat migration from 50c1c5dc53. Local thread routes have no side chat panel."
+      "notes": "Separate composer handles and focus the active side chat after loading. Remembering the last focused composer or terminal separately across thread changes remains open."
     },
     {
       "sha": "de343914273eceb852a1d1d739cd1d38df7796ee",
@@ -6277,7 +6277,7 @@
     {
       "sha": "50c1c5dc536493826fc66e220598f38b831d5bde",
       "disposition": "defer",
-      "notes": "Integrated V2 side chat creation, independent context, workspace restrictions, lifecycle and web and mobile navigation. Finish right-panel tabs, inline commands, dedicated list filtering and result sharing before closing the feature."
+      "notes": "Integrated creation, context, workspace restrictions, lifecycle, web and mobile navigation, right panel tabs, /side, /btw and quotes in both directions. Review dedicated navigation and unused chat cleanup."
     },
     {
       "sha": "8aae728e9fe55ce8ae1448eb4d20b87d3f1dfee9",
@@ -6298,6 +6298,41 @@
       "sha": "16abd434201734a02311740b461ddfc8060757ae",
       "disposition": "port",
       "notes": "Allow ordinary forks from a side chat. Reject direct workspace moves and keep managed scratch folders shared until an independent fork is created."
+    },
+    {
+      "sha": "61de182e538a8c6d5cd965b208623a0d0321b7a1",
+      "disposition": "port",
+      "notes": "Reuse stable fork, send and message IDs in this browser tab after a lost reply and reload. V2 command receipts prevent duplicate provider work."
+    },
+    {
+      "sha": "4cd2f0fcee2dadb5b09a1aa4388a9525e2f01494",
+      "disposition": "defer",
+      "notes": "Web retries reuse pending IDs after an unknown outcome. Mobile opens the child before composing and has no inline side chat command yet."
+    },
+    {
+      "sha": "31d0c2fb51335ffd52a1d36fb2c1c6f3e4d404ea",
+      "disposition": "defer",
+      "notes": "The same draft can reopen the accepted conversation on retry. Automatic confirmation from a reconnect snapshot is still open."
+    },
+    {
+      "sha": "d23f479a87f15cab393d68532841bb891cc2f7d7",
+      "disposition": "port",
+      "notes": "Route workspace shortcuts to the parent when the child composer has focus. Keep local composer shortcuts in the child."
+    },
+    {
+      "sha": "afc9ff500e3c81b973cdf658878a3b539b4c02a2",
+      "disposition": "defer",
+      "notes": "Ask in side chat quotes selected reply text in an unsent draft. The upstream citation toolbar still needs review."
+    },
+    {
+      "sha": "bb1a66a3a45f258da139a2a68f074b9fbc0f4b24",
+      "disposition": "defer",
+      "notes": "Add to chat appends a reply quote to the existing parent draft. Linked references and @ completion remain open."
+    },
+    {
+      "sha": "b10cdded50851ead0be729a5cedfff125dde7ca8",
+      "disposition": "port",
+      "notes": "Wait for the child composer to become editable before focusing it. Keep the parent from taking focus when a side chat is active on reload."
     }
   ]
 }

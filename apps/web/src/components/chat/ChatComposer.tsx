@@ -1,3 +1,4 @@
+import { parseSideChatCommand } from "../../lib/sideChat";
 import { ComposerBanner } from "./ComposerBanner";
 import {
   ComposerBannerStack,
@@ -542,6 +543,7 @@ export interface ChatComposerProps {
   composerRef: React.RefObject<ChatComposerHandle | null>;
 
   // Callbacks
+  sideChatsAvailable?: boolean;
   onSend: (
     e?: { preventDefault: () => void },
     mode?: "queue" | "restart" | RestartProviderOption,
@@ -652,6 +654,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     composerFilesRef,
     composerTerminalContextsRef,
     composerElementContextsRef,
+    sideChatsAvailable,
     onSend,
     canQueueMessage,
     canRestartRun,
@@ -1158,6 +1161,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           label: "/model",
           description: "Switch response model for this thread",
         },
+        ...(sideChatsAvailable && composerTrigger.rangeStart === 0
+          ? (["side", "btw"] as const).map((command) => ({
+              id: "slash:" + command,
+              type: "slash-command" as const,
+              command,
+              label: "/" + command,
+              description: "Ask a question in a side chat",
+            }))
+          : []),
         ...(planModeUiEnabled
           ? ([
               {
@@ -1230,6 +1242,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     return [];
   }, [
     composerTrigger,
+    sideChatsAvailable,
     planModeUiEnabled,
     selectedProvider,
     selectedProviderStatus,
@@ -1276,11 +1289,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
   const composerFooterHasWideActions = showPlanFollowUpPrompt || activePendingProgress !== null;
   const showPlanSidebarToggle = Boolean(activePlan || sidebarProposedPlan || planSidebarOpen);
+  const sendingSideChat = sideChatsAvailable && parseSideChatCommand(prompt) !== null;
   const composerFooterActionLayoutKey = useMemo(() => {
     if (activePendingProgress) {
       return `pending:${activePendingProgress.questionIndex}:${activePendingProgress.isLastQuestion}:${activePendingIsResponding}`;
     }
-    if (phase === "running" || phase === "connecting") {
+    if (!sendingSideChat && (phase === "running" || phase === "connecting")) {
       return "running";
     }
     if (showPlanFollowUpPrompt) {
@@ -1296,6 +1310,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     isSendBusy,
     phase,
     prompt,
+    sendingSideChat,
     showPlanFollowUpPrompt,
   ]);
 
@@ -1358,7 +1373,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     [activePendingIsResponding, activePendingProgress, activePendingResolvedAnswers],
   );
   const collapsedComposerPrimaryActionDisabled =
-    phase === "running" ||
+    (phase === "running" && !sendingSideChat) ||
     isSendBusy ||
     isConnecting ||
     projectSelectionRequired ||
@@ -1828,6 +1843,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         return;
       }
       if (item.type === "slash-command") {
+        if (item.command === "side" || item.command === "btw") {
+          applyPromptReplacement(trigger.rangeStart, trigger.rangeEnd, "/" + item.command + " ", {
+            expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd),
+          });
+          setComposerHighlightedItemId(null);
+          return;
+        }
         if (item.command === "model") {
           const applied = applyPromptReplacement(trigger.rangeStart, trigger.rangeEnd, "", {
             expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd),
@@ -3333,7 +3355,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   activeContextWindow={activeContextWindow}
                   activeThreadProviderDisplayName={activeThreadProviderDisplayName}
                   pendingAction={pendingPrimaryAction}
-                  isRunning={phase === "running" || phase === "connecting"}
+                  isRunning={(!sendingSideChat && phase === "running") || phase === "connecting"}
                   restartProviders={restartProviders}
                   onRestart={
                     canRestartRun
@@ -3347,7 +3369,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       ? () => submitComposer(undefined, "queue")
                       : undefined
                   }
-                  showPlanFollowUpPrompt={pendingUserInputs.length === 0 && showPlanFollowUpPrompt}
+                  showPlanFollowUpPrompt={
+                    !sendingSideChat && pendingUserInputs.length === 0 && showPlanFollowUpPrompt
+                  }
                   promptHasText={prompt.trim().length > 0}
                   isSendBusy={isSendBusy}
                   isConnecting={isConnecting}

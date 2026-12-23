@@ -21,6 +21,25 @@ beforeEach(() => {
 });
 
 describe("rightPanelStore", () => {
+  it("keeps side chats scoped to the parent across tab changes and restores", () => {
+    const panels = useRightPanelStore.getState();
+    const id = ThreadId.make("side-1");
+    panels.openSideChat(refA, id);
+    panels.open(refA, "files");
+    panels.openSideChat(refA, id);
+    panels.openSideChat(refA, refA.threadId);
+    const { byThreadKey } = migratePersistedRightPanelState(useRightPanelStore.getState());
+    expect(selectActiveRightPanelSurface(byThreadKey, refA)).toEqual({
+      kind: "side-chat",
+      id: "side-chat:side-1",
+      threadId: id,
+    });
+    expect(selectThreadRightPanelState(byThreadKey, refA).surfaces).toHaveLength(2);
+    expect(selectThreadRightPanelState(byThreadKey, refB).surfaces).toEqual([]);
+    panels.closeSurface(refA, "side-chat:side-1");
+    expect(selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, refA)).toBe("files");
+  });
+
   it("drops the legacy singleton terminal surface during migration", () => {
     expect(
       migratePersistedRightPanelState({
