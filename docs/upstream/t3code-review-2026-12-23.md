@@ -203,6 +203,15 @@ the installation directory after resolving symlinks. Preserve project overrides
 and ordinary skill names from frontmatter. The review still has 20,071
 unclassified commits and 244 deferred decisions.
 
+## Attempt ownership on restart
+
+Capture the native conversation identifier at the provider send boundary for
+Codex, Claude, Cursor, Grok, OpenCode and Pi. Keep opaque resume state out of
+the run projection. Recovery retains an acknowledged attempt when the live
+instance, turn and available native conversation identity match. Older attempts
+can still match by instance and turn. Interrupt unmatched attempts locally
+without resending a prompt or stopping a replacement session.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `ff1761012a`. The

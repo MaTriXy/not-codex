@@ -148,6 +148,7 @@ describe("ProviderCommandReactor", () => {
     readonly titleRegenerationCompletionDispatchFailures?: number;
     readonly fileBacked?: boolean;
     readonly secondThread?: boolean;
+    readonly liveSessions?: ReadonlyArray<ProviderSession>;
     readonly turnBeforeStart?: boolean;
     readonly titleRegenerationBeforeStart?: "one" | "two";
     readonly serverActivation?: Effect.Effect<void>;
@@ -165,7 +166,7 @@ describe("ProviderCommandReactor", () => {
     createdStateDirs.add(stateDir);
     const runtimeEventPubSub = Effect.runSync(PubSub.unbounded<ProviderRuntimeEvent>());
     let nextSessionIndex = 1;
-    const runtimeSessions: Array<ProviderSession> = [];
+    const runtimeSessions: Array<ProviderSession> = [...(input?.liveSessions ?? [])];
     const modelSelection = input?.threadModelSelection ?? {
       instanceId: ProviderInstanceId.make("codex"),
       model: "gpt-5-codex",
@@ -628,6 +629,77 @@ describe("ProviderCommandReactor", () => {
       expect.objectContaining({ threadId: "thread-2" }),
     ]);
   });
+
+  it.each([
+    ["same", "running"],
+    ["legacy cursor", "running"],
+    ["different instance", "interrupted"],
+    ["different native thread", "interrupted"],
+    ["different turn", "interrupted"],
+    ["idle", "interrupted"],
+    ["unknown delivery", "interrupted"],
+  ] as const)(
+    "reconciles the attempt after restart with session state %s",
+    async (variant, expected) => {
+      const baseDir = NodeFS.mkdtempSync(
+        NodePath.join(NodeOS.tmpdir(), "notcodex-session-restart-"),
+      );
+      const first = await createHarness({
+        baseDir,
+        fileBacked: true,
+        startSessionEffect: (session) =>
+          Effect.succeed({
+            ...session,
+            resumeCursor:
+              variant === "legacy cursor"
+                ? { opaque: true }
+                : { threadId: "native-1", privateState: "do-not-project" },
+          }),
+      });
+      if (variant === "unknown delivery") first.sendTurn.mockImplementation(() => Effect.never);
+      await first.runEffect(first.engine.dispatch(turnFor("thread-1")));
+      await waitFor(() => first.sendTurn.mock.calls.length === 1);
+      if (variant !== "unknown delivery") {
+        await waitFor(async () => (await first.history()).runs[0]?.status === "running");
+      }
+      const live = first.runtimeSessions[0]!;
+      await closeHarness();
+      const second = await createHarness({
+        baseDir,
+        fileBacked: true,
+        secondThread: true,
+        liveSessions: [
+          {
+            ...live,
+            providerInstanceId: ProviderInstanceId.make(
+              variant === "different instance" ? "codex-other" : "codex",
+            ),
+            status: variant === "idle" ? "ready" : "running",
+            ...(variant === "idle"
+              ? {}
+              : { activeTurnId: asTurnId(variant === "different turn" ? "turn-2" : "turn-1") }),
+            resumeCursor: {
+              threadId: variant === "different native thread" ? "native-2" : "native-1",
+            },
+          },
+        ],
+      });
+      await second.runEffect(second.engine.dispatch(turnFor("thread-2")));
+      await waitFor(() => second.sendTurn.mock.calls.length === 1);
+      await second.drain();
+      const history = await second.history();
+      expect(history.runs[0]?.status).toBe(expected);
+      expect(history.attempts).toMatchObject([{ status: expected }]);
+      expect(history.attempts[0]?.nativeThreadId).toBe(
+        variant === "legacy cursor" ? undefined : "native-1",
+      );
+      expect(history.attempts[0]).not.toHaveProperty("resumeCursor");
+      expect(second.sendTurn.mock.calls.map(([input]) => input)).toEqual([
+        expect.objectContaining({ threadId: "thread-2" }),
+      ]);
+      expect(second.stopSession).not.toHaveBeenCalled();
+    },
+  );
 
   function turnFor(id: string) {
     return {

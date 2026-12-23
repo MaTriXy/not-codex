@@ -20,6 +20,7 @@ import {
   TurnWorkspaceChanged,
   type TurnStart,
 } from "../../orchestration-v2/EffectOutbox.ts";
+import { nativeThreadIdForSession } from "../../orchestration-v2/ProviderAttemptIdentity.ts";
 import { makeProviderRuntimeRecovery } from "../../orchestration-v2/ProviderRuntimeRecoveryService.ts";
 import { makeThreadCommandExecutor } from "../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as Cause from "effect/Cause";
@@ -833,6 +834,7 @@ const make = Effect.gen(function* () {
 
     return {
       session,
+      nativeThreadId: activeSession ? nativeThreadIdForSession(activeSession) : undefined,
       request: {
         threadId: input.threadId,
         ...(normalizedInput ? { input: normalizedInput } : {}),
@@ -1261,6 +1263,7 @@ const make = Effect.gen(function* () {
           selected ?? thread.modelSelection,
           sendTurnRequest.session.runtimeMode,
           sendTurnRequest.session.workspace,
+          sendTurnRequest.nativeThreadId,
         ),
       ))
     )
