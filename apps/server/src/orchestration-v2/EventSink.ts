@@ -1,0 +1,87 @@
+import type {
+  OrchestrationCommand,
+  OrchestrationEvent,
+  OrchestrationReadModel,
+  ProjectId,
+  ThreadId,
+} from "@notcodex/contracts";
+import * as Effect from "effect/Effect";
+import * as SqlClient from "effect/unstable/sql/SqlClient";
+
+import { OrchestrationCommandInvariantError } from "../orchestration/Errors.ts";
+import { projectEvent } from "../orchestration/projector.ts";
+import { OrchestrationProjectionPipeline } from "../orchestration/Services/ProjectionPipeline.ts";
+import { toPersistenceSqlError } from "../persistence/Errors.ts";
+import { OrchestrationEventStore } from "../persistence/Services/OrchestrationEventStore.ts";
+import { OrchestrationCommandReceiptRepository } from "../persistence/Services/OrchestrationCommandReceipts.ts";
+import { makeEffectOutbox } from "./EffectOutbox.ts";
+
+// Keep the existing wire events and read model until every client can consume V2.
+// The database commit is the boundary for provider work and post-commit cleanup.
+export const makeEventSink = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const eventStore = yield* OrchestrationEventStore;
+  const projectionPipeline = yield* OrchestrationProjectionPipeline;
+  const commandReceiptRepository = yield* OrchestrationCommandReceiptRepository;
+  const outbox = yield* makeEffectOutbox;
+
+  const writeWithEffects = Effect.fn("EventSink.writeWithEffects")(function* (
+    command: OrchestrationCommand,
+    aggregate: {
+      readonly aggregateKind: "project" | "thread";
+      readonly aggregateId: ProjectId | ThreadId;
+    },
+    eventBases: ReadonlyArray<Omit<OrchestrationEvent, "sequence">>,
+    commandReadModel: OrchestrationReadModel,
+  ) {
+    return yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const committedEvents: OrchestrationEvent[] = [];
+          const attachmentCleanups: Effect.Effect<void>[] = [];
+          let nextCommandReadModel = commandReadModel;
+
+          for (const nextEvent of eventBases) {
+            const savedEvent = yield* eventStore.append(nextEvent);
+            nextCommandReadModel = yield* projectEvent(nextCommandReadModel, savedEvent);
+            const cleanup = yield* projectionPipeline.projectEventDeferred(savedEvent);
+            attachmentCleanups.push(cleanup);
+            yield* outbox.record(savedEvent);
+            committedEvents.push(savedEvent);
+          }
+
+          const lastSavedEvent = committedEvents.at(-1) ?? null;
+          if (lastSavedEvent === null) {
+            return yield* new OrchestrationCommandInvariantError({
+              commandType: command.type,
+              detail: "Command produced no events.",
+            });
+          }
+
+          yield* commandReceiptRepository.insert({
+            commandType: command.type,
+            commandId: command.commandId,
+            aggregateKind: aggregate.aggregateKind,
+            aggregateId: aggregate.aggregateId,
+            acceptedAt: lastSavedEvent.occurredAt,
+            resultSequence: lastSavedEvent.sequence,
+            status: "accepted",
+            error: null,
+          });
+
+          return {
+            committedEvents,
+            attachmentCleanups,
+            lastSequence: lastSavedEvent.sequence,
+            nextCommandReadModel,
+          } as const;
+        }),
+      )
+      .pipe(
+        Effect.catchTag("SqlError", (sqlError) =>
+          Effect.fail(toPersistenceSqlError("EventSink.writeWithEffects:transaction")(sqlError)),
+        ),
+      );
+  });
+  return { writeWithEffects };
+});

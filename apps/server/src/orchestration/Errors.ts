@@ -58,6 +58,8 @@ export class OrchestrationCommandIdConflictError extends Schema.TaggedErrorClass
   "OrchestrationCommandIdConflictError",
   {
     commandId: Schema.String,
+    receiptCommandType: Schema.optionalKey(Schema.String),
+    commandType: Schema.optionalKey(Schema.String),
     receiptAggregateKind: Schema.String,
     receiptAggregateId: Schema.String,
     commandAggregateKind: Schema.String,
@@ -65,6 +67,14 @@ export class OrchestrationCommandIdConflictError extends Schema.TaggedErrorClass
   },
 ) {
   override get message(): string {
+    if (
+      this.receiptCommandType &&
+      this.commandType &&
+      this.receiptCommandType !== "legacy" &&
+      this.receiptCommandType !== this.commandType
+    ) {
+      return `Command id '${this.commandId}' already used for ${this.receiptAggregateKind} '${this.receiptAggregateId}' with ${this.receiptCommandType}. Cannot replay for ${this.commandType}.`;
+    }
     return `Command id '${this.commandId}' already used for ${this.receiptAggregateKind} '${this.receiptAggregateId}'; refusing to replay its receipt for ${this.commandAggregateKind} '${this.commandAggregateId}'.`;
   }
 }

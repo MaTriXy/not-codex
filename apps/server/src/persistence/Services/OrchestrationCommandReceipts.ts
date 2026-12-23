@@ -24,6 +24,7 @@ import type { OrchestrationCommandReceiptRepositoryError } from "../Errors.ts";
 
 export const OrchestrationCommandReceipt = Schema.Struct({
   commandId: CommandId,
+  commandType: Schema.String,
   aggregateKind: OrchestrationAggregateKind,
   aggregateId: Schema.Union([ProjectId, ThreadId]),
   acceptedAt: IsoDateTime,
@@ -43,11 +44,11 @@ export type GetByCommandIdInput = typeof GetByCommandIdInput.Type;
  */
 export interface OrchestrationCommandReceiptRepositoryShape {
   /**
-   * Insert or replace a command receipt row.
+   * Insert an immutable receipt in the command transaction.
    *
-   * Upserts by `commandId` for idempotent command-result tracking.
+   * A competing write must roll back its events if a receipt already exists.
    */
-  readonly upsert: (
+  readonly insert: (
     receipt: OrchestrationCommandReceipt,
   ) => Effect.Effect<void, OrchestrationCommandReceiptRepositoryError>;
 

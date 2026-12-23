@@ -13,12 +13,13 @@ import {
   type TurnId,
 } from "@notcodex/contracts";
 import { isTemporaryWorktreeBranch, WORKTREE_BRANCH_PREFIX } from "@notcodex/shared/git";
-import * as Cache from "effect/Cache";
+import * as Exit from "effect/Exit";
+import { makeEffectOutbox, type TurnStart } from "../../orchestration-v2/EffectOutbox.ts";
+import { makeThreadCommandExecutor } from "../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as Cause from "effect/Cause";
 import * as Crypto from "effect/Crypto";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
+import { decideProviderSessionTransition } from "../../orchestration-v2/ProviderSessionTransitionPolicy.ts";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -84,11 +85,6 @@ function mapProviderSessionStatusToOrchestrationStatus(
   }
 }
 
-const turnStartKeyForEvent = (event: ProviderIntentEvent): string =>
-  event.commandId !== null ? `command:${event.commandId}` : `event:${event.eventId}`;
-
-const HANDLED_TURN_START_KEY_MAX = 10_000;
-const HANDLED_TURN_START_KEY_TTL = Duration.minutes(30);
 const DEFAULT_RUNTIME_MODE: RuntimeMode = "full-access";
 const MAX_REGENERATION_ATTACHMENTS = 4;
 const MAX_THREAD_TITLE_CONTEXT_CHARS = 8_000;
@@ -296,16 +292,18 @@ const make = Effect.gen(function* () {
   const serverCommandId = (tag: string) =>
     crypto.randomUUIDv4.pipe(Effect.map((uuid) => CommandId.make(`server:${tag}:${uuid}`)));
   const serverEventId = () => crypto.randomUUIDv4.pipe(Effect.map(EventId.make));
-  const handledTurnStartKeys = yield* Cache.make<string, true>({
-    capacity: HANDLED_TURN_START_KEY_MAX,
-    timeToLive: HANDLED_TURN_START_KEY_TTL,
-    lookup: () => Effect.succeed(true),
-  });
-
-  const hasHandledTurnStartRecently = (key: string) =>
-    Cache.getOption(handledTurnStartKeys, key).pipe(
-      Effect.flatMap((cached) =>
-        Cache.set(handledTurnStartKeys, key, true).pipe(Effect.as(Option.isSome(cached))),
+  const outbox = yield* makeEffectOutbox;
+  const finishStart = (
+    event: TurnStart,
+    status: "succeeded" | "failed" | "cancelled",
+    expected: "running" | "pending" = "pending",
+  ) =>
+    outbox.finish(event, status, expected).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logError("Could not finish provider effect", {
+          eventId: event.eventId,
+          cause: Cause.pretty(cause),
+        }),
       ),
     );
 
@@ -577,6 +575,13 @@ const make = Effect.gen(function* () {
       });
     }
     const preferredProvider: ProviderDriverKind = desiredDriverKind;
+    if (!desiredInfo.enabled) {
+      return yield* new ProviderAdapterRequestError({
+        provider: preferredProvider,
+        method: "thread.turn.start",
+        detail: `Requested provider instance '${desiredInstanceId}' is disabled.`,
+      });
+    }
     if (options?.pendingTurnStart === true && thread.session?.status !== "running") {
       yield* setThreadSession({
         threadId,
@@ -680,33 +685,57 @@ const make = Effect.gen(function* () {
         });
       });
 
-    const existingSessionThreadId =
-      thread.session && thread.session.status !== "stopped" && activeSession ? thread.id : null;
-    if (existingSessionThreadId) {
-      const runtimeModeChanged = thread.runtimeMode !== thread.session?.runtimeMode;
-      const cwdChanged = effectiveCwd !== activeSession?.cwd;
-      const sessionModelSwitch = (yield* providerService.getCapabilities(desiredInstanceId))
-        .sessionModelSwitch;
+    if (activeThreadSession && activeSession) {
+      const existingSessionThreadId = thread.id;
+      const previousSelection = threadModelSelections.get(threadId);
+      const selection = {
+        ...(previousSelection ?? thread.modelSelection),
+        instanceId: currentInstanceId,
+        model: activeSession.model ?? previousSelection?.model ?? thread.modelSelection.model,
+      };
       const modelChanged =
         requestedModelSelection !== undefined &&
-        requestedModelSelection.model !== activeSession?.model;
-      const instanceChanged =
-        requestedModelSelection !== undefined &&
-        activeSession?.providerInstanceId !== requestedModelSelection.instanceId;
-      const shouldRestartForModelChange = modelChanged && sessionModelSwitch === "unsupported";
-      const previousModelSelection = threadModelSelections.get(threadId);
-      const shouldRestartForModelSelectionChange =
-        preferredProvider === "claudeAgent" &&
-        requestedModelSelection !== undefined &&
-        !Equal.equals(previousModelSelection, requestedModelSelection);
-
-      if (
-        !runtimeModeChanged &&
-        !cwdChanged &&
-        !instanceChanged &&
-        !shouldRestartForModelChange &&
-        !shouldRestartForModelSelectionChange
-      ) {
+        requestedModelSelection.model !== activeSession.model;
+      const shouldRestartForModelChange =
+        modelChanged &&
+        (yield* providerService.getCapabilities(desiredInstanceId)).sessionModelSwitch ===
+          "unsupported";
+      const transition = decideProviderSessionTransition({
+        current: {
+          driver: activeSession.provider,
+          continuationIdentity: currentInfo.continuationIdentity,
+          modelSelection: selection,
+          workspace: activeSession.cwd,
+          runtimeMode: activeThreadSession.runtimeMode,
+          interactionMode: thread.interactionMode,
+        },
+        target: {
+          driver: preferredProvider,
+          continuationIdentity: desiredInfo.continuationIdentity,
+          modelSelection: requestedModelSelection ?? selection,
+          workspace: effectiveCwd,
+          runtimeMode: desiredRuntimeMode,
+          interactionMode: thread.interactionMode,
+          available: desiredInfo.enabled,
+        },
+        selectionTransition: {
+          type:
+            shouldRestartForModelChange || preferredProvider === "claudeAgent"
+              ? "restart_session"
+              : "apply_on_next_turn",
+        },
+      });
+      if (transition.type === "reject" || transition.type === "create_with_handoff") {
+        return yield* new ProviderAdapterRequestError({
+          provider: preferredProvider,
+          method: "thread.turn.start",
+          detail:
+            transition.type === "reject"
+              ? transition.reason
+              : "The provider continuation identity changed. Start a new thread to keep this session intact.",
+        });
+      }
+      if (transition.type !== "restart_and_resume" && !shouldRestartForModelChange) {
         return existingSessionThreadId;
       }
 
@@ -722,14 +751,11 @@ const make = Effect.gen(function* () {
         desiredProvider: desiredModelSelection.instanceId,
         currentRuntimeMode: thread.session?.runtimeMode,
         desiredRuntimeMode: thread.runtimeMode,
-        runtimeModeChanged,
+        transition: transition.type,
         previousCwd: activeSession?.cwd,
         desiredCwd: effectiveCwd,
-        cwdChanged,
         modelChanged,
-        instanceChanged,
         shouldRestartForModelChange,
-        shouldRestartForModelSelectionChange,
         hasResumeCursor: resumeCursor !== undefined,
       });
       const restartedSession = yield* startProviderSession(
@@ -1085,14 +1111,9 @@ const make = Effect.gen(function* () {
   const processTurnStartRequested = Effect.fn("processTurnStartRequested")(function* (
     event: Extract<ProviderIntentEvent, { type: "thread.turn-start-requested" }>,
   ) {
-    const key = turnStartKeyForEvent(event);
-    if (yield* hasHandledTurnStartRecently(key)) {
-      return;
-    }
-
     const thread = yield* resolveThread(event.payload.threadId);
     if (!thread) {
-      return;
+      return yield* finishStart(event, "cancelled");
     }
 
     const message = thread.messages.find((entry) => entry.id === event.payload.messageId);
@@ -1105,7 +1126,7 @@ const make = Effect.gen(function* () {
         turnId: null,
         createdAt: event.payload.createdAt,
       });
-      return;
+      return yield* finishStart(event, "failed");
     }
 
     yield* ensureThreadWorktree(thread);
@@ -1188,16 +1209,27 @@ const make = Effect.gen(function* () {
       createdAt: event.payload.createdAt,
     }).pipe(
       Effect.map(Option.some),
-      Effect.catchCause((cause) => handleTurnStartFailure(cause).pipe(Effect.as(Option.none()))),
+      Effect.catchCause((cause) =>
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.interrupt
+          : handleTurnStartFailure(cause).pipe(Effect.as(Option.none())),
+      ),
     );
 
     if (Option.isNone(sendTurnRequest)) {
-      return;
+      return yield* finishStart(event, "failed");
     }
 
-    yield* providerService
-      .sendTurn(sendTurnRequest.value)
-      .pipe(Effect.catchCause(recoverTurnStartFailure), Effect.forkScoped);
+    // Session setup is recoverable. Fence the actual provider send against
+    // cancellation and the overlap between startup recovery and live events.
+    if (!(yield* outbox.claim(event))) return;
+    yield* providerService.sendTurn(sendTurnRequest.value).pipe(
+      Effect.onExit((exit) =>
+        finishStart(event, Exit.isSuccess(exit) ? "succeeded" : "failed", "running"),
+      ),
+      Effect.catchCause(recoverTurnStartFailure),
+      Effect.forkScoped,
+    );
   });
 
   const processTurnInterruptRequested = Effect.fn("processTurnInterruptRequested")(function* (
@@ -1443,7 +1475,15 @@ const make = Effect.gen(function* () {
         return;
       }
       case "thread.turn-start-requested":
-        yield* processTurnStartRequested(event);
+        if (yield* outbox.isPending(event)) {
+          yield* processTurnStartRequested(event).pipe(
+            Effect.onExit((exit) =>
+              Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)
+                ? finishStart(event, "failed")
+                : Effect.void,
+            ),
+          );
+        }
         return;
       case "thread.turn-interrupt-requested":
         yield* processTurnInterruptRequested(event);
@@ -1464,7 +1504,7 @@ const make = Effect.gen(function* () {
     processDomainEvent(event).pipe(
       Effect.catchCause((cause) => {
         if (Cause.hasInterruptsOnly(cause)) {
-          return Effect.failCause(cause);
+          return Effect.interrupt;
         }
         return Effect.logWarning("provider command reactor failed to process event", {
           eventType: event.type,
@@ -1473,7 +1513,7 @@ const make = Effect.gen(function* () {
       }),
     );
 
-  const worker = yield* makeDrainableWorker(processDomainEventSafely);
+  const worker = yield* makeThreadCommandExecutor;
 
   const start: ProviderCommandReactorShape["start"] = Effect.fn("start")(function* () {
     const interruptedTitleRegenerations = yield* findInterruptedThreadTitleRegenerations().pipe(
@@ -1497,16 +1537,52 @@ const make = Effect.gen(function* () {
         event.type === "thread.user-input-response-requested" ||
         event.type === "thread.session-stop-requested"
       ) {
-        return yield* worker.enqueue(event);
+        return yield* worker.run(event.payload.threadId, processDomainEventSafely(event));
       }
     });
 
     // Subscribe before returning, even while event handling waits for server activation.
     const domainEvents = yield* orchestrationEngine.subscribeDomainEvents;
-    yield* forkParked(Stream.runForEach(domainEvents, processEvent));
+    const through = yield* orchestrationEngine.latestSequence;
+    const recoverPending = Effect.gen(function* () {
+      let cursor = 0;
+      while (cursor < through) {
+        const pending = yield* outbox.pending(cursor, through).pipe(Effect.retry({ times: 2 }));
+        if (pending.length === 0) break;
+        for (const row of pending) {
+          cursor = row.event_sequence;
+          const event = yield* Stream.runHead(orchestrationEngine.readEvents(cursor - 1, 1)).pipe(
+            Effect.retry({ times: 2 }),
+            Effect.catch((error) =>
+              Effect.logError("Failed to load committed provider event", {
+                sequence: row.event_sequence,
+                error,
+              }).pipe(Effect.as(Option.none())),
+            ),
+          );
+          if (
+            Option.isSome(event) &&
+            event.value.eventId === row.effect_id &&
+            event.value.type === "thread.turn-start-requested"
+          ) {
+            yield* processEvent(event.value);
+          } else {
+            yield* Effect.logError("Missing committed event for provider effect", {
+              sequence: cursor,
+            });
+          }
+        }
+      }
+    }).pipe(
+      Effect.catch((error) =>
+        Effect.logError("Could not recover pending provider effects", { error }),
+      ),
+    );
+    yield* forkParked(
+      Effect.andThen(recoverPending, Stream.runForEach(domainEvents, processEvent)),
+    );
 
-    // The domain event stream is hot, so work pending before this reactor
-    // starts cannot be resumed. Correlated completions only clear the request
+    // Title regeneration stays transient. Correlated completions only clear the request
     // captured here, leaving any newer request untouched.
     const clearInterrupted = clearInterruptedThreadTitleRegenerations(
       interruptedTitleRegenerations,

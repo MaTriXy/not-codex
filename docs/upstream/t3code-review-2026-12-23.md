@@ -79,6 +79,29 @@ on features absent here. Track those fixes with their respective migrations.
 At this snapshot 20,068 commits remain unclassified and 237 decisions are deferred.
 The contiguous review boundary is unchanged.
 
+## Orchestration V2 provider execution
+
+The public snapshot at `eaed19f0cf` has 20,076 unclassified commits and 238 deferred
+decisions after this pass. The review boundary stays at `a40aef4ccb`. The initial
+engine replacement in `de34391427` remains open.
+
+The event sink commits the existing wire events, projections, command receipt and
+pending provider work together. Migration 049 preserves the existing integration
+tables, receipts and event log. Only new requests enter the queue. On restart, the
+reactor resumes pending requests in event order per thread. It claims each request
+after session setup and before sending. A crash after claiming can leave the result
+unknown. Automatically resending such a prompt could duplicate a provider action.
+
+The transition policy compares driver, continuation identity, workspace, runtime and
+model options. Incompatible sessions still need an explicit context handoff before
+they can change providers. The server continues to serve existing web, desktop,
+mobile, automation and connector clients through the current event protocol.
+Further work includes V2 run and attempt history, provider session ownership,
+checkpoints, context handoff and client events.
+
+The SQLite fix from `fc480ea66a` preserves option arrays during migration 026.
+Migration 050 repairs affected model selections for databases already upgraded.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `ff1761012a`. The
