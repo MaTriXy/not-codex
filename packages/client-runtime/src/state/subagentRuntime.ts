@@ -17,7 +17,7 @@
  * folding (completion can create an agent; a late start only fills
  * metadata).
  */
-import type { OrchestrationThreadActivity } from "@notcodex/contracts";
+import { CLAUDE_MCP_TASK_TYPE, type OrchestrationThreadActivity } from "@notcodex/contracts";
 
 export type RuntimeSubagentStatus =
   | "pending"
@@ -110,14 +110,13 @@ const ROSTER_LIMIT = 100;
 
 /**
  * True when this activity's payload does NOT belong on the Agents surface.
- * Classification happens exactly once, server-side at ingestion
- * (classifyTaskAgentKind → the persisted agentKind stamp); the client only
- * reads it. Rows without a stamp — legacy threads, pre-stamp servers — are
+ * Trust the server's classification except for older Claude MCP jobs that
+ * carried an incorrect agent stamp. Rows without a stamp are
  * background by definition: they render in the ordinary work log, exactly
  * as they did before this feature existed.
  */
 export function isBackgroundTaskActivity(payload: Record<string, unknown>): boolean {
-  return payload.agentKind !== "agent";
+  return payload.taskType === CLAUDE_MCP_TASK_TYPE || payload.agentKind !== "agent";
 }
 
 function bounded(value: string): string {

@@ -860,6 +860,17 @@ describe("task type classification is a denylist", () => {
 });
 
 describe("nested agents vs subagent shells", () => {
+  it("keeps background MCP calls out of the agent roster, including older misclassified rows", () => {
+    const agents = fold([
+      activity("task.started", { taskId: "export", taskType: "mcp_task", title: "Export files" }),
+      activity("task.progress", { taskId: "export", taskType: "mcp_task" }),
+      activity("task.completed", { taskId: "export", taskType: "mcp_task", status: "completed" }),
+      activity("task.started", { taskId: "old", taskType: "mcp_task", agentKind: "agent" }),
+      activity("task.started", { taskId: "worker", taskType: "local_agent", title: "Researcher" }),
+    ]);
+    expect(agents.map((agent) => agent.id)).toEqual(["worker"]);
+  });
+
   it("a nested agent (agentId + agent taskType) stays in the roster; its shells do not", () => {
     const agents = fold([
       activity("task.started", {
