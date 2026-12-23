@@ -212,6 +212,13 @@ export function readEnvironmentSupportsSettlement(environmentId: EnvironmentId):
   );
 }
 
+export function latestForkTurn(ref: ScopedThreadRef) {
+  const capability = appAtomRegistry.get(environmentServerConfigsAtom).get(ref.environmentId)
+    ?.environment.capabilities.threadFork;
+  const turn = capability ? readThreadShell(ref)?.latestTurn : null;
+  return turn && turn.state !== "running" ? turn.turnId : null;
+}
+
 export function supportsWorkspaceMove(environmentId: EnvironmentId): boolean {
   return (
     appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities

@@ -20,6 +20,13 @@ function ids(state: ThreadActionMenuState): string[] {
 }
 
 describe("buildThreadActionMenuItems", () => {
+  it("only offers a fork with a supported source turn", () => {
+    expect(ids(baseState)).not.toContain("fork-thread");
+    expect(ids({ ...baseState, supports: { ...baseState.supports, fork: true } })).toContain(
+      "fork-thread",
+    );
+  });
+
   it("offers workspace moves only on supporting environments", () => {
     expect(ids(baseState)).not.toContain("move-workspace");
     expect(

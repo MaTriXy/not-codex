@@ -483,6 +483,33 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
 
     case "thread.create":
       return yield* createThreadEvent(command, readModel);
+    case "thread.fork": {
+      const source = yield* requireThread({ readModel, command, threadId: command.sourceThreadId });
+      const created = yield* createThreadEvent(
+        {
+          type: "thread.create",
+          threadId: command.threadId,
+          commandId: command.commandId,
+          projectId: source.projectId,
+          title: source.title + " fork",
+          modelSelection: source.modelSelection,
+          runtimeMode: source.runtimeMode,
+          interactionMode: source.interactionMode,
+          branch: source.branch,
+          worktreePath: source.worktreePath,
+          createdAt: command.createdAt,
+        },
+        readModel,
+      );
+      return {
+        ...created,
+        payload: {
+          ...created.payload,
+          ...(source.linkedPullRequest ? { linkedPullRequest: source.linkedPullRequest } : {}),
+          forkedFrom: { threadId: source.id, turnId: command.sourceTurnId, title: source.title },
+        },
+      };
+    }
 
     case "thread.delete": {
       yield* requireThread({

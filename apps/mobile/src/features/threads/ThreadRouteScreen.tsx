@@ -1,3 +1,5 @@
+import { useThreadShell } from "../../state/entities";
+import { uuidv4 } from "../../lib/uuid";
 import { isScratchProjectId } from "@notcodex/shared/path";
 import { NativeStackScreenOptions } from "../../native/StackHeader";
 import {
@@ -8,7 +10,7 @@ import {
 } from "@react-navigation/native";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import * as Option from "effect/Option";
-import { EnvironmentId, ThreadId, type ProjectScript } from "@notcodex/contracts";
+import { EnvironmentId, ThreadId, type TurnId, type ProjectScript } from "@notcodex/contracts";
 import {
   requestOlderThreadTurns,
   threadHasOlderTurns,
@@ -194,6 +196,14 @@ function ThreadRouteContent(
     useThreadSelection();
   const selectedThreadDetailState = props.selectedThreadDetailState;
   const selectedThreadDetail = Option.getOrNull(selectedThreadDetailState.data);
+  const forkSource = useThreadShell(
+    selectedThread && selectedThreadDetail?.forkedFrom
+      ? {
+          environmentId: selectedThread.environmentId,
+          threadId: selectedThreadDetail.forkedFrom.threadId,
+        }
+      : null,
+  );
   const loadEarlierTurns = useMemo(() => {
     if (selectedThread === null || !threadHasOlderTurns(selectedThreadDetailState)) return null;
     return {
@@ -210,8 +220,32 @@ function ThreadRouteContent(
   const gitState = useSelectedThreadGitState();
   const gitActions = useSelectedThreadGitActions();
   const requests = useSelectedThreadRequests();
+  const forkThread = useAtomCommand(threadEnvironment.fork, "fork thread");
+  const forking = useRef(false);
   const interruptThreadTurn = useAtomCommand(threadEnvironment.interruptTurn, "thread interrupt");
   const navigation = useNavigation();
+  const sourceThreadId = selectedThread?.id;
+  const sourceEnvironmentId = selectedThread?.environmentId;
+  const onForkTurn = useCallback(
+    async (sourceTurnId: TurnId) => {
+      if (!sourceThreadId || !sourceEnvironmentId || forking.current) return;
+      forking.current = true;
+      try {
+        const threadId = ThreadId.make(uuidv4());
+        const result = await forkThread({
+          environmentId: sourceEnvironmentId,
+          input: { threadId, sourceThreadId, sourceTurnId },
+        });
+        if (result._tag === "Success" && navigation.isFocused())
+          navigation.dispatch(
+            StackActions.push("Thread", { environmentId: sourceEnvironmentId, threadId }),
+          );
+      } finally {
+        forking.current = false;
+      }
+    },
+    [sourceThreadId, sourceEnvironmentId, navigation, forkThread],
+  );
   const params = props.route.params;
   const environmentIdRaw = firstRouteParam(params.environmentId);
   const environmentId = environmentIdRaw ? EnvironmentId.make(environmentIdRaw) : null;
@@ -769,6 +803,19 @@ function ThreadRouteContent(
           screenTone={connectionTone(routeConnectionState)}
           connectionError={routeConnectionError}
           environmentLabel={selectedEnvironmentConnection?.environmentLabel ?? null}
+          onForkTurn={serverConfig?.environment.capabilities.threadFork ? onForkTurn : undefined}
+          forkSourceTitle={forkSource?.title ?? selectedThreadDetail?.forkedFrom?.title}
+          onOpenForkSource={
+            forkSource && !forkSource.archivedAt
+              ? () =>
+                  navigation.dispatch(
+                    StackActions.push("Thread", {
+                      environmentId: forkSource.environmentId,
+                      threadId: forkSource.id,
+                    }),
+                  )
+              : undefined
+          }
           selectedThreadFeed={composer.selectedThreadFeed}
           activeWorkStartedAt={composer.activeWorkStartedAt}
           activePendingApproval={requests.activePendingApproval}

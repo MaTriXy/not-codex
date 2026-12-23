@@ -435,7 +435,15 @@ export const ThreadLinkedPullRequest = Schema.Struct({
 });
 export type ThreadLinkedPullRequest = typeof ThreadLinkedPullRequest.Type;
 
+export const ThreadForkSource = Schema.Struct({
+  threadId: ThreadId,
+  turnId: TurnId,
+  title: TrimmedNonEmptyString,
+});
+export type ThreadForkSource = typeof ThreadForkSource.Type;
+
 export const OrchestrationThread = Schema.Struct({
+  forkedFrom: Schema.optional(ThreadForkSource),
   id: ThreadId,
   projectId: ProjectId,
   title: TrimmedNonEmptyString,
@@ -778,6 +786,15 @@ const ProjectDeleteCommand = Schema.Struct({
   commandId: CommandId,
   projectId: ProjectId,
   force: Schema.optional(Schema.Boolean),
+});
+
+const ThreadForkCommand = Schema.Struct({
+  type: Schema.Literal("thread.fork"),
+  commandId: CommandId,
+  threadId: ThreadId,
+  sourceThreadId: ThreadId,
+  sourceTurnId: TurnId,
+  createdAt: IsoDateTime,
 });
 
 const ThreadCreateCommand = Schema.Struct({
@@ -1248,6 +1265,7 @@ const DispatchableClientOrchestrationCommand = Schema.Union([
   ProjectWorkspaceRepairCommand,
   ProjectDeleteCommand,
   ThreadCreateCommand,
+  ThreadForkCommand,
   ThreadDeleteCommand,
   ThreadArchiveCommand,
   ThreadUnarchiveCommand,
@@ -1289,6 +1307,7 @@ export const ClientOrchestrationCommand = Schema.Union([
   ProjectWorkspaceRepairCommand,
   ProjectDeleteCommand,
   ThreadCreateCommand,
+  ThreadForkCommand,
   ThreadDeleteCommand,
   ThreadArchiveCommand,
   ThreadUnarchiveCommand,
@@ -1586,6 +1605,8 @@ export const ProjectDeletedPayload = Schema.Struct({
 });
 
 export const ThreadCreatedPayload = Schema.Struct({
+  forkedFrom: Schema.optional(ThreadForkSource),
+  linkedPullRequest: Schema.optional(ThreadLinkedPullRequest),
   threadId: ThreadId,
   projectId: ProjectId,
   title: TrimmedNonEmptyString,

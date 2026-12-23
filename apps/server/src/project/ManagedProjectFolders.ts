@@ -168,6 +168,13 @@ export const makeManagedProjectFolders = Effect.gen(function* () {
         return yield* invalid("Use Move thread to change a No project folder.");
       return;
     }
+    if (command.type === "thread.fork") {
+      const source = model.threads.find((t) => t.id === command.sourceThreadId);
+      if (!source || !isScratchProjectId(source.projectId)) return;
+      const project = model.projects.find((p) => p.id === source.projectId && p.deletedAt === null);
+      if (!project) return yield* invalid("No project is unavailable.");
+      return yield* checked(claim(project.workspaceRoot, command.threadId, source.title));
+    }
     const launch =
       command.type === "message.dispatch" && command.dispatchMode.type === "defer_start"
         ? command.dispatchMode

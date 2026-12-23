@@ -1,5 +1,6 @@
+import { useForkThread } from "./useForkThread";
 import { openWorkspaceMove } from "~/state/threadWorkspace";
-import { supportsWorkspaceMove } from "~/state/entities";
+import { latestForkTurn, supportsWorkspaceMove } from "~/state/entities";
 import { scopeProjectRef, scopedThreadKey } from "@notcodex/client-runtime/environment";
 import {
   type AtomCommandResult,
@@ -93,6 +94,7 @@ export function useThreadActionMenu(input: {
     onError: (error) => failureToast("Failed to copy thread ID", error),
   });
 
+  const forkThread = useForkThread();
   const openMenu = useCallback(
     (position: { x: number; y: number }) => {
       if (threadRef === null) return;
@@ -104,7 +106,9 @@ export function useThreadActionMenu(input: {
         const thread = readThreadShell(threadRef);
         if (!thread) return;
         const now = new Date();
+        const forkTurnId = latestForkTurn(threadRef);
         const supports = {
+          fork: !!forkTurnId,
           workspaceMove: supportsWorkspaceMove(threadRef.environmentId),
           settlement: readEnvironmentSupportsSettlement(threadRef.environmentId),
           snooze: readEnvironmentSupportsSnooze(threadRef.environmentId),
@@ -200,6 +204,9 @@ export function useThreadActionMenu(input: {
           case "unsnooze":
             await reportFailure("Failed to wake thread", () => unsnoozeThread(threadRef));
             return;
+          case "fork-thread":
+            if (forkTurnId) await forkThread(threadRef, forkTurnId);
+            return;
           case "move-workspace":
             openWorkspaceMove(threadRef);
             return;
@@ -273,6 +280,7 @@ export function useThreadActionMenu(input: {
       copyThreadIdToClipboard,
       deleteThread,
       handleNewThread,
+      forkThread,
       markThreadUnread,
       onStartRename,
       projectCwd,

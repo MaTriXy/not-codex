@@ -212,6 +212,7 @@ export const makeEffectOutbox = Effect.gen(function* () {
         if (event.type === "thread.turn-interrupt-requested" && event.payload.turnId !== undefined)
           return;
         if (event.type === "thread.deleted") {
+          yield* sql`DELETE FROM orchestration_v2_thread_forks WHERE thread_id=${event.payload.threadId}`;
           yield* sql`DELETE FROM orchestration_v2_workspace_checkpoint_bases WHERE thread_id=${event.payload.threadId}`;
           yield* sql`DELETE FROM orchestration_v2_pending_context_handoffs WHERE thread_id=${event.payload.threadId}`;
         }

@@ -76,6 +76,7 @@ import {
   SearchIcon,
   SquarePenIcon,
   TerminalIcon,
+  GitForkIcon,
   Undo2Icon,
   WrenchIcon,
   ZapIcon,
@@ -156,6 +157,7 @@ interface TimelineRowSharedState {
   workspaceRoot: string | undefined;
   skills: ReadonlyArray<Pick<ServerProviderSkill, "name" | "displayName">>;
   activeThreadEnvironmentId: EnvironmentId;
+  onForkTurn?: ((turnId: TurnId) => void) | undefined;
   onRevertUserMessage: (messageId: MessageId) => void;
   onUseArtifactTemplate?: ((template: CodexArtifactTemplate) => void) | undefined;
   onImageExpand: (preview: ExpandedImagePreview) => void;
@@ -230,6 +232,7 @@ interface MessagesTimelineProps {
   routeThreadKey: string;
   onOpenTurnDiff: (turnId: TurnId, filePath?: string) => void;
   revertTurnCountByUserMessageId: Map<MessageId, number>;
+  onForkTurn?: ((turnId: TurnId) => void) | undefined;
   onRevertUserMessage: (messageId: MessageId) => void;
   isRevertingCheckpoint: boolean;
   onUseArtifactTemplate?: ((template: CodexArtifactTemplate) => void) | undefined;
@@ -277,6 +280,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
   routeThreadKey,
   onOpenTurnDiff,
   revertTurnCountByUserMessageId,
+  onForkTurn,
   onRevertUserMessage,
   isRevertingCheckpoint,
   onUseArtifactTemplate,
@@ -500,6 +504,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       workspaceRoot,
       skills,
       activeThreadEnvironmentId,
+      onForkTurn,
       onRevertUserMessage,
       onUseArtifactTemplate,
       onImageExpand,
@@ -518,6 +523,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       workspaceRoot,
       skills,
       activeThreadEnvironmentId,
+      onForkTurn,
       onRevertUserMessage,
       onUseArtifactTemplate,
       onImageExpand,
@@ -1186,6 +1192,26 @@ function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "mess
         {row.showAssistantMeta ? (
           <div className="mt-1.5 flex items-center gap-2 text-xs tabular-nums opacity-0 transition-opacity duration-200 focus-within:opacity-100 group-hover/assistant:opacity-100">
             <AssistantCopyButton row={row} />
+            {ctx.onForkTurn && row.message.turnId && !row.message.streaming && (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      aria-label="Fork thread from here"
+                      onClick={() => {
+                        if (row.message.turnId) ctx.onForkTurn?.(row.message.turnId);
+                      }}
+                    />
+                  }
+                >
+                  <GitForkIcon className="size-3.5" />
+                </TooltipTrigger>
+                <TooltipPopup side="top">Fork thread from here</TooltipPopup>
+              </Tooltip>
+            )}
             {!row.message.streaming && (
               <Tooltip>
                 <TooltipTrigger

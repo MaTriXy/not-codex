@@ -2,14 +2,17 @@ import {
   type ContextHandoffId,
   type ProviderInstanceId,
   type ThreadId,
-  type ProviderHistoryExchange,
+  type TurnId,
+  ThreadForkSource,
+  ProviderHistoryExchange,
   PROVIDER_HISTORY_TEXT_LIMIT,
   PROVIDER_HISTORY_EXCHANGE_LIMIT,
 } from "@notcodex/contracts";
+import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 
-import { selectHistory } from "../provider/HandoffHistory.ts";
+import { boundHistoryText, selectHistory } from "../provider/HandoffHistory.ts";
 
 export interface ProviderReturn {
   readonly identity: string;
@@ -20,6 +23,10 @@ export interface ProviderReturn {
 
 type Pending = { readonly id: ContextHandoffId; readonly target: ProviderInstanceId };
 
+const encodeSource = Schema.encodeSync(Schema.fromJsonString(ThreadForkSource));
+const encodeHistory = Schema.encodeSync(
+  Schema.fromJsonString(Schema.Array(ProviderHistoryExchange)),
+);
 const workspacePrefix = "workspace:";
 const isWorkspaceHandoff = (intent: Pending | undefined) =>
   intent?.id.startsWith(workspacePrefix) === true;
@@ -131,13 +138,11 @@ export const makeContextHandoffs = Effect.gen(function* () {
       (thread_id,provider_instance_id,run_id,identity_hash) VALUES (${threadId},${target},${runId},${identity})`;
     return true;
   });
-  const prepare = Effect.fn("ContextHandoff.prepare")(function* (
+  const readExchanges = Effect.fn("ContextHandoff.readExchanges")(function* (
     threadId: ThreadId,
-    input: string,
-    restart?: { runId: string; ordinal: number },
+    restartId: string | null,
+    through: number | null,
   ) {
-    const intent = yield* pending(threadId);
-    if (!intent) return undefined;
     // Read from the visible projection after any rollback, and bound each
     // column in SQLite. Never include tool payloads, attachments or queued text.
     // A code point beyond the limit distinguishes an exact fit from a cut.
@@ -145,7 +150,6 @@ export const makeContextHandoffs = Effect.gen(function* () {
     // Include acknowledged steers only while both the original prompt and
     // the follow-up still belong to a completed turn or a prior attempt of
     // this explicit restart. Idle switches never share interrupted prompts.
-    const restartId = restart?.runId ?? null;
     const exchanges = yield* sql<ProviderHistoryExchange & { position: number }>`WITH steers AS (
       SELECT e.event_sequence, m.turn_id, COALESCE(json_extract(prior.payload_json,'$.userMessageId'),json_extract(r.payload_json,'$.userMessageId')) AS original,
         substr(m.text,1,${readLimit}) AS body
@@ -162,6 +166,8 @@ export const makeContextHandoffs = Effect.gen(function* () {
         AND (r.status='completed' OR prior.run_id IS NOT NULL)
         AND json_extract(e.payload_json,'$.unread') IS NULL
         AND m.text <> ''
+        AND (${through} IS NULL OR EXISTS (SELECT 1 FROM projection_turns visible
+          WHERE visible.thread_id=e.thread_id AND visible.turn_id=m.turn_id AND visible.row_id <= ${through}))
       ORDER BY e.event_sequence DESC LIMIT ${PROVIDER_HISTORY_EXCHANGE_LIMIT}
     )
     SELECT t.row_id AS position, substr(u.text || COALESCE((
@@ -175,8 +181,61 @@ export const makeContextHandoffs = Effect.gen(function* () {
         AND json_extract(replaced.payload_json,'$.userMessageId')=t.pending_message_id
       LEFT JOIN projection_thread_messages a ON replaced.run_id IS NULL AND a.thread_id=t.thread_id AND a.message_id=t.assistant_message_id AND a.role='assistant' AND a.is_streaming=0 AND t.state='completed'
       WHERE t.thread_id=${threadId} AND (u.text <> '' OR a.text <> '')
-        AND ((t.state='completed' AND replaced.run_id IS NULL) OR replaced.run_id=${restartId})
+        AND (${through} IS NULL OR t.row_id <= ${through})
+        AND (((t.state='completed' OR t.row_id=${through}) AND replaced.run_id IS NULL) OR replaced.run_id=${restartId})
       ORDER BY t.row_id DESC LIMIT ${PROVIDER_HISTORY_EXCHANGE_LIMIT}`;
+    const remaining = PROVIDER_HISTORY_EXCHANGE_LIMIT - exchanges.length;
+    if (!remaining) return exchanges;
+    // Oldest context comes from the immutable parent snapshot. Position -1
+    // keeps it out of the incremental history of a resumed native session.
+    const inherited = yield* sql<
+      ProviderHistoryExchange & { position: number }
+    >`SELECT -1 AS position,
+      json_extract(item.value,'$.prompt') AS prompt, json_extract(item.value,'$.answer') AS answer
+      FROM orchestration_v2_thread_forks f, json_each(f.history_json) item
+      WHERE f.thread_id=${threadId} ORDER BY item.key LIMIT ${remaining}`;
+    return [...exchanges, ...inherited];
+  });
+  const forkHistory = Effect.fn("ContextHandoff.forkHistory")(function* (
+    threadId: ThreadId,
+    turnId: TurnId,
+  ) {
+    const [turn] = yield* sql<{
+      position: number;
+    }>`SELECT t.row_id AS position FROM projection_turns t
+      WHERE t.thread_id=${threadId} AND t.turn_id=${turnId} AND t.state IN ('completed','interrupted','error')
+        AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_run_attempts a
+          WHERE a.thread_id=t.thread_id AND a.provider_turn_id=t.turn_id
+            AND a.status IN ('superseded','rolled_back')
+            AND json_extract(a.payload_json,'$.userMessageId')=t.pending_message_id)`;
+    if (!turn) return undefined;
+    // The SQL read includes one extra code point for detecting truncation.
+    // Clip before the provider codec checks its UTF-16 length limit.
+    const exchanges = yield* readExchanges(threadId, null, turn.position);
+    return exchanges.map(({ prompt, answer }) => ({
+      prompt: boundHistoryText(prompt),
+      answer: boundHistoryText(answer),
+    }));
+  });
+  const saveFork = Effect.fn("ContextHandoff.saveFork")(function* (
+    threadId: ThreadId,
+    source: ThreadForkSource,
+    history: ReadonlyArray<ProviderHistoryExchange>,
+    eventId: string,
+    instanceId: ProviderInstanceId,
+  ) {
+    yield* sql`INSERT INTO orchestration_v2_thread_forks (thread_id,source_json,history_json)
+      VALUES (${threadId},${encodeSource(source)},${encodeHistory(history)})`;
+    yield* stage(threadId, eventId, instanceId, undefined);
+  });
+  const prepare = Effect.fn("ContextHandoff.prepare")(function* (
+    threadId: ThreadId,
+    input: string,
+    restart?: { runId: string; ordinal: number },
+  ) {
+    const intent = yield* pending(threadId);
+    if (!intent) return undefined;
+    const exchanges = yield* readExchanges(threadId, restart?.runId ?? null, null);
     const history = selectHistory(input, exchanges);
     const consume = history !== undefined || exchanges.length === 0;
     const freshWorkspace = isWorkspaceHandoff(intent);
@@ -211,6 +270,8 @@ export const makeContextHandoffs = Effect.gen(function* () {
     return rows.length === 1;
   });
   return {
+    forkHistory,
+    saveFork,
     pending,
     pendingWorkspace: (threadId: ThreadId) =>
       pending(threadId).pipe(Effect.map(isWorkspaceHandoff)),

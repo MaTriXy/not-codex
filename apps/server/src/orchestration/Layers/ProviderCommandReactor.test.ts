@@ -8,6 +8,7 @@ import * as NodeSqlite from "node:sqlite";
 
 import {
   ApprovalRequestId,
+  PROVIDER_HISTORY_TEXT_LIMIT,
   CheckpointRef,
   type ClientOrchestrationCommand,
   CommandId,
@@ -623,10 +624,10 @@ describe("ProviderCommandReactor", () => {
     return {
       engine,
       readModel: () => Effect.runPromise(snapshotQuery.getSnapshot()),
-      detail: () =>
+      detail: (threadId = ThreadId.make("thread-1")) =>
         runEffect(
           snapshotQuery
-            .getThreadDetailSnapshot(ThreadId.make("thread-1"))
+            .getThreadDetailSnapshot(threadId)
             .pipe(Effect.map((result) => (result._tag === "Some" ? result.value.thread : null))),
         ),
       history: (afterOrdinal = 0, threadId = ThreadId.make("thread-1")) =>
@@ -4927,6 +4928,249 @@ describe("ProviderCommandReactor", () => {
     expect(thread?.session?.runtimeMode).toBe("full-access");
   });
 
+  function conversationFixture(harness: Awaited<ReturnType<typeof createHarness>>) {
+    const { threadId } = switchProvider;
+    let sequence = 0;
+    harness.sendTurn.mockImplementation(() =>
+      Effect.succeed({ threadId, turnId: asTurnId("turn-" + ++sequence) }),
+    );
+    const complete = async (
+      index: number,
+      providerInstanceId: ProviderInstanceId,
+      answer?: string,
+    ) => {
+      const id = String(index);
+      const turnId = asTurnId("turn-" + id);
+      const createdAt = "2026-01-01T00:00:00.000Z";
+      await harness.runEffect(
+        harness.engine.dispatch({
+          ...queueAfterActive(id),
+          dispatchMode: { type: "start_immediately" },
+        }),
+      );
+      await waitFor(async () => (await harness.history()).runs[index - 1]?.status === "running");
+      for (const status of ["running", "ready"] as const) {
+        await harness.runEffect(
+          harness.engine.dispatch({
+            type: "thread.session.set",
+            threadId,
+            commandId: CommandId.make("session-" + id + status),
+            createdAt,
+            session: {
+              threadId,
+              providerName: providerInstanceId,
+              providerInstanceId,
+              status,
+              runtimeMode: "approval-required",
+              activeTurnId: status === "running" ? turnId : null,
+              lastError: null,
+              updatedAt: createdAt,
+            },
+          }),
+        );
+      }
+      const messageId = asMessageId("answer-" + id);
+      await harness.runEffect(
+        harness.engine.dispatch({
+          type: "thread.message.assistant.delta",
+          commandId: CommandId.make("delta-" + id),
+          messageId,
+          threadId,
+          turnId,
+          createdAt,
+          delta: answer ?? "answer " + id,
+        }),
+      );
+      await harness.runEffect(
+        harness.engine.dispatch({
+          type: "thread.message.assistant.complete",
+          commandId: CommandId.make("complete-" + id),
+          messageId,
+          threadId,
+          turnId,
+          createdAt,
+        }),
+      );
+    };
+
+    return { threadId, complete };
+  }
+
+  const fork = {
+    type: "thread.fork",
+    commandId: CommandId.make("fork-at-first"),
+    sourceThreadId: ThreadId.make("thread-1"),
+    sourceTurnId: asTurnId("turn-1"),
+    threadId: ThreadId.make("fork-thread"),
+    createdAt: "2026-01-01T01:00:00.000Z",
+  } as const;
+
+  it("forks at the chosen turn and delivers only frozen context after restart and source deletion", async () => {
+    const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-fork-"));
+    const config = { baseDir, fileBacked: true };
+    const h = await createHarness(config);
+    const { complete } = conversationFixture(h);
+    const instance = ProviderInstanceId.make("codex");
+    await complete(1, instance);
+    await complete(2, instance);
+    const linkedPullRequest = {
+      projectId: asProjectId("project-1"),
+      repository: "example/repo",
+      number: 12,
+      url: "https://github.com/example/repo/pull/12",
+    };
+    await h.runEffect(
+      h.engine.dispatch({
+        type: "thread.meta.update",
+        threadId: fork.sourceThreadId,
+        commandId: CommandId.make("link-source"),
+        linkedPullRequest,
+      }),
+    );
+    await h.runEffect(
+      h.engine.dispatch({
+        type: "thread.pin",
+        threadId: fork.sourceThreadId,
+        commandId: CommandId.make("pin-source"),
+        orderKey: "a0",
+      }),
+    );
+    expect((await h.detail())?.pinnedAt).toBeTruthy();
+    const ack = await h.runEffect(h.engine.dispatch(fork));
+    const source = await h.detail();
+    const target = await h.detail(fork.threadId);
+    expect(target).toMatchObject({
+      title: source!.title + " fork",
+      linkedPullRequest,
+      projectId: source!.projectId,
+      forkedFrom: { threadId: source!.id, turnId: fork.sourceTurnId, title: source!.title },
+      modelSelection: source!.modelSelection,
+      runtimeMode: source!.runtimeMode,
+      worktreePath: source!.worktreePath,
+      branch: source!.branch,
+      messages: [],
+      session: null,
+      latestTurn: null,
+      pinnedAt: null,
+    });
+    expect(h.sendTurn).toHaveBeenCalledTimes(2);
+    await h.runEffect(
+      h.engine.dispatch({
+        type: "thread.delete",
+        commandId: CommandId.make("delete-source"),
+        threadId: fork.sourceThreadId,
+      }),
+    );
+    await closeHarness();
+    const restarted = await createHarness(config);
+    expect(await restarted.runEffect(restarted.engine.dispatch(fork))).toEqual({
+      ...ack,
+      replayed: true,
+    });
+    await expect(
+      restarted.runEffect(restarted.engine.dispatch({ ...fork, sourceTurnId: asTurnId("turn-2") })),
+    ).rejects.toThrow();
+    expect((await restarted.detail(fork.threadId))?.forkedFrom).toEqual(target?.forkedFrom);
+    await restarted.runEffect(
+      restarted.engine.dispatch({
+        type: "thread.meta.update",
+        commandId: CommandId.make("rename-fork"),
+        threadId: fork.threadId,
+        title: "Keep my new title",
+      }),
+    );
+    await restarted.runEffect(restarted.engine.dispatch(turnFor(fork.threadId)));
+    await waitFor(() => restarted.sendTurn.mock.calls.length === 1);
+    expect((await restarted.detail(fork.threadId))?.title).toBe("Keep my new title");
+    expect(restarted.startSession.mock.calls[0]?.[1]).not.toHaveProperty("resumeCursor");
+    expect(restarted.sendTurn.mock.calls[0]?.[0]).toMatchObject({
+      history: [{ prompt: "later 1", answer: "answer 1" }],
+    });
+  });
+
+  it("bounds fork context at a Unicode boundary before encoding the snapshot", async () => {
+    const h = await createHarness();
+    const { complete } = conversationFixture(h);
+    const emoji = "😀";
+    await complete(1, ProviderInstanceId.make("codex"), emoji.repeat(3100));
+    await h.runEffect(h.engine.dispatch(fork));
+    await h.runEffect(h.engine.dispatch(turnFor(fork.threadId)));
+    await waitFor(() => h.sendTurn.mock.calls.length === 2);
+    expect(h.sendTurn.mock.calls[1]?.[0]).toMatchObject({
+      history: [{ prompt: "later 1", answer: emoji.repeat(PROVIDER_HISTORY_TEXT_LIMIT - 1) + "…" }],
+    });
+  });
+
+  it("preserves fork context across a provider change and a second fork", async () => {
+    const h = await createHarness();
+    const { complete } = conversationFixture(h);
+    await complete(1, ProviderInstanceId.make("codex"));
+    await h.runEffect(h.engine.dispatch(fork));
+    await h.runEffect(h.engine.dispatch({ ...switchProvider, threadId: fork.threadId }));
+    const turn = turnFor(fork.threadId);
+    h.sendTurn.mockImplementationOnce(() =>
+      Effect.succeed({ threadId: fork.threadId, turnId: asTurnId("child-turn") }),
+    );
+    await h.runEffect(h.engine.dispatch(turn));
+    await waitFor(() => h.sendTurn.mock.calls.length === 2);
+    expect(h.startSession.mock.calls[1]?.[1]).toMatchObject({ providerInstanceId: "claudeAgent" });
+    expect(h.sendTurn.mock.calls[1]?.[0]).toMatchObject({
+      input: expect.stringContaining('{"user":"later 1","assistant":"answer 1"}'),
+    });
+    const set = makeActiveSessionSetter(
+      h,
+      turn,
+      switchProvider.modelSelection.instanceId,
+      "claudeAgent",
+    );
+    await set("child-turn");
+    await set(null);
+    const nested = {
+      ...fork,
+      commandId: CommandId.make("nested-fork"),
+      sourceThreadId: fork.threadId,
+      sourceTurnId: asTurnId("child-turn"),
+      threadId: ThreadId.make("nested"),
+    };
+    await h.runEffect(h.engine.dispatch(nested));
+    await h.runEffect(h.engine.dispatch(turnFor(nested.threadId)));
+    await waitFor(() => h.sendTurn.mock.calls.length === 3);
+    expect(h.sendTurn.mock.calls[2]?.[0]).toMatchObject({
+      input: expect.stringContaining(
+        '{"user":"later 1","assistant":"answer 1"}\n{"user":"message for fork-thread","assistant":null}',
+      ),
+    });
+  });
+  it("gives a No project thread fork a separate folder and reuses it on retry", async () => {
+    const h = await createHarness();
+    const { complete } = conversationFixture(h);
+    await complete(1, ProviderInstanceId.make("codex"));
+    const { projectId } = await h.ensureScratch();
+    await h.runEffect(h.engine.dispatch({ ...moveWorkspace, projectId }));
+    const source = (await h.detail())!.worktreePath!;
+    NodeFS.writeFileSync(NodePath.join(source, "local"), "keep");
+    const ack = await h.runEffect(h.engine.dispatch(fork));
+    const child = (await h.detail(fork.threadId))!.worktreePath!;
+    expect(child).not.toBe(source);
+    expect(NodePath.dirname(child)).toBe(NodePath.dirname(source));
+    expect(NodeFS.readdirSync(child)).toEqual([]);
+    expect(await h.runEffect(h.engine.dispatch(fork))).toEqual({ ...ack, replayed: true });
+    expect(NodeFS.readdirSync(NodePath.dirname(child))).toHaveLength(2);
+  });
+
+  it("rejects a thread fork from a missing or running turn without creating a target", async () => {
+    const h = await createHarness();
+    await expect(
+      h.runEffect(h.engine.dispatch({ ...fork, commandId: CommandId.make("missing-fork") })),
+    ).rejects.toThrow(/finished turn/);
+    const turn = turnFor("thread-1");
+    await h.runEffect(h.engine.dispatch(turn));
+    await waitFor(async () => (await h.history()).runs[0]?.status === "running");
+    await makeActiveSessionSetter(h, turn)("turn-1");
+    await expect(h.runEffect(h.engine.dispatch(fork))).rejects.toThrow(/finished turn/);
+    expect(await h.detail(fork.threadId)).toBeNull();
+  });
+
   async function repairFixture(paused = false) {
     const baseDir = NodeFS.realpathSync(
       NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-repair-")),
@@ -5700,65 +5944,7 @@ describe("ProviderCommandReactor", () => {
           }),
       };
       const harness = await createHarness(config);
-      const { threadId } = switchProvider;
-      let sequence = 0;
-      harness.sendTurn.mockImplementation(() =>
-        Effect.succeed({ threadId, turnId: asTurnId("turn-" + ++sequence) }),
-      );
-      const complete = async (index: number, providerInstanceId: ProviderInstanceId) => {
-        const id = String(index);
-        const turnId = asTurnId("turn-" + id);
-        const createdAt = "2026-01-01T00:00:00.000Z";
-        await harness.runEffect(
-          harness.engine.dispatch({
-            ...queueAfterActive(id),
-            dispatchMode: { type: "start_immediately" },
-          }),
-        );
-        await waitFor(async () => (await harness.history()).runs[index - 1]?.status === "running");
-        for (const status of ["running", "ready"] as const) {
-          await harness.runEffect(
-            harness.engine.dispatch({
-              type: "thread.session.set",
-              threadId,
-              commandId: CommandId.make("session-" + id + status),
-              createdAt,
-              session: {
-                threadId,
-                providerName: providerInstanceId,
-                providerInstanceId,
-                status,
-                runtimeMode: "approval-required",
-                activeTurnId: status === "running" ? turnId : null,
-                lastError: null,
-                updatedAt: createdAt,
-              },
-            }),
-          );
-        }
-        const messageId = asMessageId("answer-" + id);
-        await harness.runEffect(
-          harness.engine.dispatch({
-            type: "thread.message.assistant.delta",
-            commandId: CommandId.make("delta-" + id),
-            messageId,
-            threadId,
-            turnId,
-            createdAt,
-            delta: "answer " + id,
-          }),
-        );
-        await harness.runEffect(
-          harness.engine.dispatch({
-            type: "thread.message.assistant.complete",
-            commandId: CommandId.make("complete-" + id),
-            messageId,
-            threadId,
-            turnId,
-            createdAt,
-          }),
-        );
-      };
+      const { threadId, complete } = conversationFixture(harness);
       await complete(1, source.instanceId);
       await harness.runEffect(
         harness.engine.dispatch({ ...switchProvider, modelSelection: other }),

@@ -1,3 +1,4 @@
+import { useForkThread } from "../hooks/useForkThread";
 import { isScratchProjectId } from "@notcodex/shared/path";
 import {
   workspaceRecoveryTitle,
@@ -1255,6 +1256,11 @@ function ChatViewContent(props: ChatViewProps) {
   const threadDetailLoading = threadSyncPhase === "loading";
   const loadingShell = useThreadShell(threadDetailLoading ? routeThreadRef : null);
   const threadDetail = useThread(routeThreadRef);
+  const forkSource = useThreadShell(
+    threadDetail?.forkedFrom
+      ? scopeThreadRef(threadDetail.environmentId, threadDetail.forkedFrom.threadId)
+      : null,
+  );
   const serverThread = useMemo(
     () => threadDetail ?? (loadingShell ? buildLoadingThreadFromShell(loadingShell) : null),
     [threadDetail, loadingShell],
@@ -5319,7 +5325,7 @@ function ChatViewContent(props: ChatViewProps) {
 
     let failure: AtomCommandResult<unknown, unknown> | null = null;
     // Auto-title from first message
-    if (isFirstMessage && isServerThread) {
+    if (isFirstMessage && isServerThread && !serverThread.forkedFrom) {
       const titleResult = await updateThreadMetadata({
         environmentId,
         input: {
@@ -6225,6 +6231,13 @@ function ChatViewContent(props: ChatViewProps) {
   // the callback reference is fully stable and never busts context identity.
   const revertTurnCountRef = useRef(revertTurnCountByUserMessageId);
   revertTurnCountRef.current = revertTurnCountByUserMessageId;
+  const forkFromTurn = useForkThread();
+  const onForkTurn = useCallback(
+    (turn: TurnId) => {
+      if (routeThreadRef) void forkFromTurn(routeThreadRef, turn);
+    },
+    [routeThreadRef, forkFromTurn],
+  );
   const onRevertToTurnCountRef = useRef(onRevertToTurnCount);
   onRevertToTurnCountRef.current = onRevertToTurnCount;
   const onRevertUserMessage = useCallback((messageId: MessageId) => {
@@ -6439,6 +6452,32 @@ function ChatViewContent(props: ChatViewProps) {
 
         {/* Error banner */}
         <ProviderStatusBanner status={activeProviderStatus} />
+        {threadDetail?.forkedFrom && (
+          <div className="border-b px-4 py-2 text-xs text-muted-foreground">
+            {forkSource && !forkSource.archivedAt ? (
+              <button
+                type="button"
+                className="block max-w-full truncate text-left underline-offset-2 hover:underline"
+                onClick={() =>
+                  void navigate({
+                    to: "/$environmentId/$threadId",
+                    params: { environmentId: forkSource.environmentId, threadId: forkSource.id },
+                  })
+                }
+              >
+                Forked from {forkSource.title}
+              </button>
+            ) : (
+              <p className="truncate">Forked from {threadDetail.forkedFrom.title}</p>
+            )}
+            {threadDetail.messages.length === 0 && (
+              <p>
+                The first message starts a new session with recent conversation text through the
+                selected reply. Files stay in their current state.
+              </p>
+            )}
+          </div>
+        )}
         {workspaceMissing && recoveryInput && activeThreadRef && (
           <div
             role="alert"
@@ -6522,6 +6561,9 @@ function ChatViewContent(props: ChatViewProps) {
                 routeThreadKey={routeThreadKey}
                 onOpenTurnDiff={onOpenTurnDiff}
                 revertTurnCountByUserMessageId={revertTurnCountByUserMessageId}
+                onForkTurn={
+                  workspaceCapabilities?.threadFork && threadDetail ? onForkTurn : undefined
+                }
                 onRevertUserMessage={onRevertUserMessage}
                 isRevertingCheckpoint={isRevertingCheckpoint}
                 onUseArtifactTemplate={useArtifactTemplate}

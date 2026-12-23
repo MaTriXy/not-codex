@@ -92,3 +92,19 @@ To move an existing conversation, select **Move thread…** and then **No projec
 The next message opens a new session in an empty folder.
 Your conversation stays in the thread.
 Files and open terminals stay in the original folder.
+
+## Fork a conversation
+
+Select **Fork thread from here** beside a finished reply.
+On mobile, select **Fork**.
+Use **Fork thread** in the web or desktop sidebar menu to start from the latest finished turn.
+
+The new thread opens with a link to its source while the source is available.
+Send a message to start a separate provider session.
+Not Codex includes recent conversation text through the selected reply.
+It excludes later messages, attachments and tool output.
+
+A project fork uses the same working folder.
+Changes to files in this folder affect both threads.
+Forking never restores earlier file versions.
+A **No project** fork starts in a new folder.

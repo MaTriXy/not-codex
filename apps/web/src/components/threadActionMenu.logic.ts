@@ -15,6 +15,7 @@ export type ThreadActionMenuId =
   | "snooze"
   | `snooze:${string}`
   | "unsnooze"
+  | "fork-thread"
   | "move-workspace"
   | "rename"
   | "regenerate-title"
@@ -32,6 +33,7 @@ export interface ThreadActionMenuState {
   readonly canSnoozeNow: boolean;
   readonly isRegeneratingTitle: boolean;
   readonly supports: {
+    readonly fork?: boolean;
     readonly workspaceMove?: boolean;
     readonly settlement: boolean;
     readonly snooze: boolean;
@@ -91,9 +93,7 @@ export function buildThreadActionMenuItems(
         ]
       : []),
     { id: "rename", label: "Rename thread" },
-    ...(state.supports.workspaceMove
-      ? [{ id: "move-workspace" as const, label: "Move thread…" }]
-      : []),
+    ...threadWorkspaceMenuItems(state.supports),
     ...(state.supports.titleRegeneration
       ? [
           {
@@ -108,5 +108,14 @@ export function buildThreadActionMenuItems(
     ...(state.branch ? [{ id: "copy-branch" as const, label: "Copy branch", icon: "copy" }] : []),
     { id: "copy-thread-id", label: "Copy thread ID", icon: "copy" },
     { id: "delete", label: "Delete", destructive: true, icon: "trash" },
+  ];
+}
+
+export function threadWorkspaceMenuItems(
+  supports: Pick<ThreadActionMenuState["supports"], "fork" | "workspaceMove">,
+) {
+  return [
+    ...(supports.fork ? [{ id: "fork-thread" as const, label: "Fork thread" }] : []),
+    ...(supports.workspaceMove ? [{ id: "move-workspace" as const, label: "Move thread…" }] : []),
   ];
 }

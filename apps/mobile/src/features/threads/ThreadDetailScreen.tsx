@@ -20,6 +20,7 @@ import type {
   RuntimeMode,
   ServerConfig as NotCodexServerConfig,
   ThreadId,
+  TurnId,
   UserInputQuestion,
 } from "@notcodex/contracts";
 import { formatElapsed } from "@notcodex/shared/orchestrationTiming";
@@ -96,6 +97,9 @@ export interface ThreadDetailScreenProps {
   readonly screenTone: StatusTone;
   readonly connectionError: string | null;
   readonly environmentLabel: string | null;
+  readonly onForkTurn?: ((turnId: TurnId) => void) | undefined;
+  readonly forkSourceTitle?: string | undefined;
+  readonly onOpenForkSource?: (() => void) | undefined;
   readonly selectedThreadFeed: ReadonlyArray<ThreadFeedEntry>;
   readonly activeWorkStartedAt: string | null;
   readonly activePendingApproval: PendingApproval | null;
@@ -653,7 +657,18 @@ export const ThreadDetailScreen = memo(function ThreadDetailScreen(props: Thread
           onTouchEnd={handleFeedTouchEnd}
           onTouchCancel={handleFeedTouchCancel}
         >
+          {props.forkSourceTitle && (
+            <Text
+              numberOfLines={2}
+              accessibilityRole={props.onOpenForkSource ? "link" : "text"}
+              onPress={props.onOpenForkSource}
+              className="px-4 py-2 text-xs text-foreground-secondary"
+            >
+              Forked from {props.forkSourceTitle}
+            </Text>
+          )}
           <ThreadFeed
+            onForkTurn={props.onForkTurn}
             key={props.selectedThread.id}
             environmentId={props.environmentId}
             threadId={props.selectedThread.id}

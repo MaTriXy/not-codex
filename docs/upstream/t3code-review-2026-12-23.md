@@ -1594,6 +1594,29 @@ project creation in the dialog, navigation and translations from `cb1ea9a213`.
 Scheduled runs (`1db05fa8d4`) and conversion to a project (`58e60bf5e8`)
 still need review.
 
+## Conversation forks
+
+The `threadFork` capability enables `thread.fork`. Clients specify the
+source thread, source provider turn and new thread ID. Both sidebar menus
+can fork at the latest finished turn. Web and mobile can fork at a selected
+reply. Clients wait for navigation data before opening a web fork.
+
+The V2 command queue checks the selected turn against the current projection.
+The event transaction saves the source reference, bounded text and a pending
+handoff in migration 057. The history stays out of the shell and event stream.
+The first eligible message uses the existing provider handoff logic. A nested
+fork adds its own exchanges within the same limit. Deleting a fork clears its
+snapshot. Deleting its source leaves the fork usable.
+
+The fork starts without source pinning, settlement, title jobs or move state.
+A project checkout stays shared. No project allocates another folder. A
+linked pull request keeps its reference. This covers the applicable changes
+in `8670378049`, `7f005d4d8d`, `25caf625e5` and `d4004c5e8d`.
+
+The portable path does not copy a provider session, credentials, tool output
+or attachments. Native provider forks, token usage, side chats, relationship
+groups and merging a fork back still need integration.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `c50b0b4ef8`. The

@@ -285,6 +285,25 @@ const makeOrchestrationEngine = Effect.gen(function* () {
               commandAggregateId: command.workspaceRoot,
             });
         }
+        if (command.type === "thread.fork") {
+          const original = yield* originalEvent();
+          const source =
+            Option.isSome(original) &&
+            original.value.type === "thread.created" &&
+            original.value.commandId === command.commandId
+              ? original.value.payload.forkedFrom
+              : undefined;
+          if (source?.threadId !== command.sourceThreadId || source.turnId !== command.sourceTurnId)
+            return yield* new OrchestrationCommandIdConflictError({
+              commandId: command.commandId,
+              receiptCommandType: command.type,
+              commandType: command.type,
+              receiptAggregateKind: "fork",
+              receiptAggregateId: source?.turnId ?? "unknown",
+              commandAggregateKind: "fork",
+              commandAggregateId: command.sourceTurnId,
+            });
+        }
         if (command.type === "thread.workspace.move") {
           const original = yield* originalEvent();
           const move =
@@ -637,6 +656,20 @@ const makeOrchestrationEngine = Effect.gen(function* () {
           // Claim a directory only after replay and invariants have succeeded.
           // The move receipt keeps the caller's original selection. The thread
           // projection and outbox both see the server-allocated working path.
+          // The command queue serializes this snapshot with source rollback
+          // and deletion. Validate the selected turn before reserving a folder.
+          const history =
+            canonicalCommand.type === "thread.fork"
+              ? yield* sink.forkHistory(
+                  canonicalCommand.sourceThreadId,
+                  canonicalCommand.sourceTurnId,
+                )
+              : undefined;
+          if (canonicalCommand.type === "thread.fork" && !history)
+            return yield* new OrchestrationCommandInvariantError({
+              commandType: canonicalCommand.type,
+              detail: "Choose a finished turn that is still in the source thread.",
+            });
           const folder = yield* managedFolders.forCommand(canonicalCommand, commandReadModel);
           const eventBases =
             folder === undefined
@@ -655,6 +688,7 @@ const makeOrchestrationEngine = Effect.gen(function* () {
             eventBases,
             commandReadModel,
             envelope.origin,
+            history,
           );
         });
         const commitMove = (target: ThreadId | readonly ThreadId[]) =>

@@ -298,6 +298,8 @@ export function projectEvent(
             interactionMode: payload.interactionMode,
             branch: payload.branch,
             worktreePath: payload.worktreePath,
+            ...(payload.forkedFrom ? { forkedFrom: payload.forkedFrom } : {}),
+            ...(payload.linkedPullRequest ? { linkedPullRequest: payload.linkedPullRequest } : {}),
             latestTurn: null,
             createdAt: payload.createdAt,
             updatedAt: payload.updatedAt,
