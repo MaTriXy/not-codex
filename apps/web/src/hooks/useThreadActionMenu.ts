@@ -1,6 +1,6 @@
 import { useForkThread } from "./useForkThread";
 import { openWorkspaceMove } from "~/state/threadWorkspace";
-import { latestForkTurn, supportsWorkspaceMove } from "~/state/entities";
+import { latestForkTurn, threadWorkspaceActions } from "~/state/entities";
 import { scopeProjectRef, scopedThreadKey } from "@notcodex/client-runtime/environment";
 import {
   type AtomCommandResult,
@@ -109,7 +109,7 @@ export function useThreadActionMenu(input: {
         const forkTurnId = latestForkTurn(threadRef);
         const supports = {
           fork: !!forkTurnId,
-          workspaceMove: supportsWorkspaceMove(threadRef.environmentId),
+          ...threadWorkspaceActions(threadRef),
           settlement: readEnvironmentSupportsSettlement(threadRef.environmentId),
           snooze: readEnvironmentSupportsSnooze(threadRef.environmentId),
           pinning: false,
@@ -204,6 +204,9 @@ export function useThreadActionMenu(input: {
           case "unsnooze":
             await reportFailure("Failed to wake thread", () => unsnoozeThread(threadRef));
             return;
+          case "side-chat":
+            await forkThread(threadRef, null);
+            return;
           case "fork-thread":
             if (forkTurnId) await forkThread(threadRef, forkTurnId);
             return;
@@ -245,7 +248,7 @@ export function useThreadActionMenu(input: {
                 api.dialogs.confirm(
                   [
                     `Delete thread "${thread.title}"?`,
-                    "This permanently clears conversation history for this thread.",
+                    "This permanently deletes the conversation and its side chats.",
                   ].join("\n"),
                   { variant: "destructive" },
                 ),

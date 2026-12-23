@@ -443,7 +443,15 @@ export const ThreadForkSource = Schema.Struct({
 });
 export type ThreadForkSource = typeof ThreadForkSource.Type;
 
+export const ThreadSideChatSource = Schema.Struct({
+  threadId: ThreadId,
+  turnId: Schema.NullOr(TurnId),
+  title: TrimmedNonEmptyString,
+});
+export type ThreadSideChatSource = typeof ThreadSideChatSource.Type;
+
 export const OrchestrationThread = Schema.Struct({
+  sideChatOf: Schema.optional(ThreadSideChatSource),
   forkedFrom: Schema.optional(ThreadForkSource),
   id: ThreadId,
   projectId: ProjectId,
@@ -527,6 +535,7 @@ export const OrchestrationProjectShell = Schema.Struct({
 export type OrchestrationProjectShell = typeof OrchestrationProjectShell.Type;
 
 export const OrchestrationThreadShell = Schema.Struct({
+  sideChatOf: Schema.optional(ThreadSideChatSource),
   id: ThreadId,
   projectId: ProjectId,
   title: TrimmedNonEmptyString,
@@ -587,6 +596,7 @@ export type OrchestrationShellSnapshot = typeof OrchestrationShellSnapshot.Type;
 // Sparse updates replace whole fields. Omitted fields, including those with
 // decoding defaults on a full row, must leave the current value untouched.
 export const OrchestrationThreadShellPatch = Schema.Struct({
+  sideChatOf: OrchestrationThreadShell.fields.sideChatOf,
   projectId: Schema.optionalKey(OrchestrationThreadShell.fields.projectId),
   title: Schema.optionalKey(OrchestrationThreadShell.fields.title),
   modelSelection: Schema.optionalKey(OrchestrationThreadShell.fields.modelSelection),
@@ -787,6 +797,14 @@ const ProjectDeleteCommand = Schema.Struct({
   commandId: CommandId,
   projectId: ProjectId,
   force: Schema.optional(Schema.Boolean),
+});
+
+const ThreadSideChatCreateCommand = Schema.Struct({
+  type: Schema.Literal("thread.side-chat.create"),
+  commandId: CommandId,
+  threadId: ThreadId,
+  sourceThreadId: ThreadId,
+  createdAt: IsoDateTime,
 });
 
 const ThreadForkCommand = Schema.Struct({
@@ -1267,6 +1285,7 @@ const DispatchableClientOrchestrationCommand = Schema.Union([
   ProjectDeleteCommand,
   ThreadCreateCommand,
   ThreadForkCommand,
+  ThreadSideChatCreateCommand,
   ThreadDeleteCommand,
   ThreadArchiveCommand,
   ThreadUnarchiveCommand,
@@ -1309,6 +1328,7 @@ export const ClientOrchestrationCommand = Schema.Union([
   ProjectDeleteCommand,
   ThreadCreateCommand,
   ThreadForkCommand,
+  ThreadSideChatCreateCommand,
   ThreadDeleteCommand,
   ThreadArchiveCommand,
   ThreadUnarchiveCommand,
@@ -1607,6 +1627,7 @@ export const ProjectDeletedPayload = Schema.Struct({
 });
 
 export const ThreadCreatedPayload = Schema.Struct({
+  sideChatOf: Schema.optional(ThreadSideChatSource),
   forkedFrom: Schema.optional(ThreadForkSource),
   linkedPullRequest: Schema.optional(ThreadLinkedPullRequest),
   threadId: ThreadId,

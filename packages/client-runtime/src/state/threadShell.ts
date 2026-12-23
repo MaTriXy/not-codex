@@ -146,6 +146,18 @@ export function createEnvironmentThreadShellAtoms(input: {
     }).pipe(Atom.withLabel(`environment-thread-shells-for-projects:${key}`));
   });
 
+  const sideChatsFamily = Atom.family((key: string) => {
+    const ref = parseThreadKey(key);
+    let previous = EMPTY_THREADS;
+    return Atom.make((get) => {
+      const next = get(environmentThreadsAtom(ref.environmentId)).filter(
+        (thread) => thread.sideChatOf?.threadId === ref.threadId && thread.archivedAt === null,
+      );
+      if (!arrayElementsEqual(previous, next)) previous = next;
+      return previous;
+    }).pipe(Atom.withLabel(`environment-side-chats:${key}`));
+  });
+
   let previousThreadRefs: ReadonlyArray<ScopedThreadRef> = [];
   const threadRefsAtom = Atom.make((get) => {
     const refs: ScopedThreadRef[] = [];
@@ -179,6 +191,7 @@ export function createEnvironmentThreadShellAtoms(input: {
     environmentThreadRefsByProjectAtom,
     threadRefsAtom,
     threadShellsAtom,
+    sideChatsAtom: (ref: ScopedThreadRef) => sideChatsFamily(threadKey(ref)),
     threadShellsForProjectRefsAtom: (refs: ReadonlyArray<ScopedProjectRef>) =>
       threadShellsForProjectRefsAtomFamily(projectRefCollectionKey(refs)),
     threadShellAtom: (ref: ScopedThreadRef) => threadShellAtomFamily(threadKey(ref)),

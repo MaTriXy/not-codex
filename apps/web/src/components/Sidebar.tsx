@@ -1,7 +1,7 @@
 import { threadWorkspaceMenuItems } from "./threadActionMenu.logic";
 import { openWorkspaceMove } from "~/state/threadWorkspace";
 import { useForkThread } from "../hooks/useForkThread";
-import { latestForkTurn, supportsWorkspaceMove } from "~/state/entities";
+import { latestForkTurn, threadWorkspaceActions } from "~/state/entities";
 import { releaseProjectDraftUploads } from "../lib/composerDraftUploads";
 import {
   ArchiveIcon,
@@ -1827,7 +1827,7 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
         const confirmed = await api.dialogs.confirm(
           [
             `Delete ${count} thread${count === 1 ? "" : "s"}?`,
-            "This permanently clears conversation history for these threads.",
+            "This permanently deletes these conversations and their side chats.",
           ].join("\n"),
           { variant: "destructive" },
         );
@@ -2165,7 +2165,7 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
           { id: "rename", label: "Rename thread" },
           ...threadWorkspaceMenuItems({
             fork: !!forkTurnId,
-            workspaceMove: supportsWorkspaceMove(threadRef.environmentId),
+            ...threadWorkspaceActions(threadRef),
           }),
           { id: "mark-unread", label: "Mark unread" },
           { id: "copy-path", label: "Copy Path" },
@@ -2175,6 +2175,10 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
         position,
       );
 
+      if (clicked === "side-chat") {
+        await forkThread(threadRef, null);
+        return;
+      }
       if (clicked === "fork-thread") {
         if (forkTurnId) await forkThread(threadRef, forkTurnId);
         return;
@@ -2215,7 +2219,7 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
         const confirmed = await api.dialogs.confirm(
           [
             `Delete thread "${thread.title}"?`,
-            "This permanently clears conversation history for this thread.",
+            "This permanently deletes the conversation and its side chats.",
           ].join("\n"),
           { variant: "destructive" },
         );

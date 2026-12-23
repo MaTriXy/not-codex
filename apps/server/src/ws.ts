@@ -984,7 +984,8 @@ const makeWsRpcLayer = (
             : orchestrationEngine.dispatch(normalizedCommand, options).pipe(
                 Effect.tap(({ sequence }) =>
                   normalizedCommand.type === "thread.create" ||
-                  normalizedCommand.type === "thread.fork"
+                  normalizedCommand.type === "thread.fork" ||
+                  normalizedCommand.type === "thread.side-chat.create"
                     ? threadDeletionReactor.drainThrough(sequence)
                     : Effect.void,
                 ),

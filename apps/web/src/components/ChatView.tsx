@@ -249,7 +249,7 @@ import {
   serverEnvironment,
 } from "../state/server";
 import { terminalEnvironment } from "../state/terminal";
-import { threadEnvironment, useEnvironmentThread } from "../state/threads";
+import { environmentThreadShells, threadEnvironment, useEnvironmentThread } from "../state/threads";
 import {
   threadDeliveryControls,
   type WaitingRunEdit,
@@ -1173,6 +1173,36 @@ type LocalThreadErrorEntry = {
   readonly at: number;
 };
 
+function SideChatLinks({ parent }: { parent: ScopedThreadRef }) {
+  const chats = useAtomValue(environmentThreadShells.sideChatsAtom(parent));
+  const navigate = useNavigate();
+  if (!chats.length) return null;
+  return (
+    <nav
+      aria-label="Side chats"
+      className="flex min-w-0 shrink-0 items-center gap-2 overflow-x-auto border-b px-4 py-1.5 text-xs"
+    >
+      <span className="shrink-0 text-muted-foreground">Side chats</span>
+      {chats.map((chat) => (
+        <button
+          key={chat.id}
+          type="button"
+          dir="auto"
+          className="max-w-56 shrink-0 truncate rounded-md bg-muted px-2 py-1 hover:bg-accent hover:text-accent-foreground"
+          onClick={() =>
+            void navigate({
+              to: "/$environmentId/$threadId",
+              params: { environmentId: parent.environmentId, threadId: chat.id },
+            })
+          }
+        >
+          {chat.title}
+        </button>
+      ))}
+    </nav>
+  );
+}
+
 function ChatViewContent(props: ChatViewProps) {
   const {
     environmentId,
@@ -1256,10 +1286,10 @@ function ChatViewContent(props: ChatViewProps) {
   const threadDetailLoading = threadSyncPhase === "loading";
   const loadingShell = useThreadShell(threadDetailLoading ? routeThreadRef : null);
   const threadDetail = useThread(routeThreadRef);
+  const contextSource = threadDetail?.sideChatOf ?? threadDetail?.forkedFrom;
+  const sourceLabel = threadDetail?.sideChatOf ? "Context from" : "Forked from";
   const forkSource = useThreadShell(
-    threadDetail?.forkedFrom
-      ? scopeThreadRef(threadDetail.environmentId, threadDetail.forkedFrom.threadId)
-      : null,
+    contextSource ? scopeThreadRef(environmentId, contextSource.threadId) : null,
   );
   const serverThread = useMemo(
     () => threadDetail ?? (loadingShell ? buildLoadingThreadFromShell(loadingShell) : null),
@@ -2816,6 +2846,7 @@ function ChatViewContent(props: ChatViewProps) {
   }, [turnDiffSummaries]);
   const revertTurnCountByUserMessageId = useMemo(() => {
     const byUserMessageId = new Map<MessageId, number>();
+    if (threadDetail?.sideChatOf) return byUserMessageId;
     for (let index = 0; index < timelineEntries.length; index += 1) {
       const entry = timelineEntries[index];
       if (!entry || entry.kind !== "message" || entry.message.role !== "user") {
@@ -2845,7 +2876,12 @@ function ChatViewContent(props: ChatViewProps) {
     }
 
     return byUserMessageId;
-  }, [inferredCheckpointTurnCountByTurnId, timelineEntries, turnDiffSummaryByAssistantMessageId]);
+  }, [
+    threadDetail?.sideChatOf,
+    inferredCheckpointTurnCountByTurnId,
+    timelineEntries,
+    turnDiffSummaryByAssistantMessageId,
+  ]);
 
   const scratchDraft = isLocalDraftThread && isScratchProjectId(activeProject?.id);
   const gitCwd =
@@ -6453,7 +6489,10 @@ function ChatViewContent(props: ChatViewProps) {
 
         {/* Error banner */}
         <ProviderStatusBanner status={activeProviderStatus} />
-        {threadDetail?.forkedFrom && (
+        {workspaceCapabilities?.sideChats && threadDetail && !threadDetail.sideChatOf && (
+          <SideChatLinks parent={routeThreadRef} />
+        )}
+        {threadDetail && contextSource && (
           <div className="border-b px-4 py-2 text-xs text-muted-foreground">
             {forkSource && !forkSource.archivedAt ? (
               <button
@@ -6466,16 +6505,22 @@ function ChatViewContent(props: ChatViewProps) {
                   })
                 }
               >
-                Forked from {forkSource.title}
+                {sourceLabel} {forkSource.title}
               </button>
             ) : (
-              <p className="truncate">Forked from {threadDetail.forkedFrom.title}</p>
-            )}
-            {threadDetail.messages.length === 0 && (
-              <p>
-                The first message starts a new session with recent conversation text through the
-                selected reply. Files stay in their current state.
+              <p className="truncate">
+                {sourceLabel} {contextSource.title}
               </p>
+            )}
+            {threadDetail.sideChatOf ? (
+              <p>This conversation has its own history. File changes affect the shared folder.</p>
+            ) : (
+              threadDetail.messages.length === 0 && (
+                <p>
+                  The first message starts a new session with recent conversation text through the
+                  selected reply. Files stay in their current state.
+                </p>
+              )
             )}
           </div>
         )}
@@ -6497,29 +6542,31 @@ function ChatViewContent(props: ChatViewProps) {
             >
               Check again
             </Button>
-            {workspaceCapabilities?.threadWorkspaceMove && !serverThread?.archivedAt && (
-              <>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => openWorkspaceMove(activeThreadRef)}
-                >
-                  Move thread…
-                </Button>
-                {workspaceCapabilities.projectWorkspaceRepair &&
-                  folderStatus === "missing" &&
-                  serverThread?.worktreePath === null && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      onClick={() => openWorkspaceMove(activeThreadRef, true)}
-                    >
-                      Repair project…
-                    </Button>
-                  )}
-              </>
-            )}
+            {workspaceCapabilities?.threadWorkspaceMove &&
+              !serverThread?.sideChatOf &&
+              !serverThread?.archivedAt && (
+                <>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => openWorkspaceMove(activeThreadRef)}
+                  >
+                    Move thread…
+                  </Button>
+                  {workspaceCapabilities.projectWorkspaceRepair &&
+                    folderStatus === "missing" &&
+                    serverThread?.worktreePath === null && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        onClick={() => openWorkspaceMove(activeThreadRef, true)}
+                      >
+                        Repair project…
+                      </Button>
+                    )}
+                </>
+              )}
           </div>
         )}
         <ThreadErrorBanner

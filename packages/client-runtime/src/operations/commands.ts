@@ -37,6 +37,7 @@ export type RepairProjectWorkspaceInput = CommandInput<"project.workspace.repair
 export type UpdateProjectInput = CommandInput<"project.meta.update">;
 export type DeleteProjectInput = CommandInput<"project.delete">;
 export type ForkThreadInput = CommandInput<"thread.fork">;
+export type CreateSideChatInput = CommandInput<"thread.side-chat.create">;
 export type CreateThreadInput = CommandInput<"thread.create">;
 export type DeleteThreadInput = CommandInput<"thread.delete">;
 export type ArchiveThreadInput = CommandInput<"thread.archive">;
@@ -189,6 +190,16 @@ export const forkThread: (input: ForkThreadInput) => CommandEffect = Effect.fn(
   return yield* dispatch({
     ...input,
     type: "thread.fork",
+    ...(yield* timestampedCommandMetadata(input)),
+  });
+});
+
+export const createSideChat: (input: CreateSideChatInput) => CommandEffect = Effect.fn(
+  "EnvironmentCommands.createSideChat",
+)(function* (input) {
+  return yield* dispatch({
+    ...input,
+    type: "thread.side-chat.create",
     ...(yield* timestampedCommandMetadata(input)),
   });
 });

@@ -20,6 +20,13 @@ function ids(state: ThreadActionMenuState): string[] {
 }
 
 describe("buildThreadActionMenuItems", () => {
+  it("offers a side chat without requiring a completed turn on a supported server", () => {
+    expect(ids(baseState)).not.toContain("side-chat");
+    const items = ids({ ...baseState, supports: { ...baseState.supports, sideChat: true } });
+    expect(items).toContain("side-chat");
+    expect(items).not.toContain("fork-thread");
+  });
+
   it("only offers a fork with a supported source turn", () => {
     expect(ids(baseState)).not.toContain("fork-thread");
     expect(ids({ ...baseState, supports: { ...baseState.supports, fork: true } })).toContain(

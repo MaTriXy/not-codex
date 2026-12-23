@@ -15,6 +15,7 @@ export type ThreadActionMenuId =
   | "snooze"
   | `snooze:${string}`
   | "unsnooze"
+  | "side-chat"
   | "fork-thread"
   | "move-workspace"
   | "rename"
@@ -34,6 +35,7 @@ export interface ThreadActionMenuState {
   readonly isRegeneratingTitle: boolean;
   readonly supports: {
     readonly fork?: boolean;
+    readonly sideChat?: boolean;
     readonly workspaceMove?: boolean;
     readonly settlement: boolean;
     readonly snooze: boolean;
@@ -112,9 +114,10 @@ export function buildThreadActionMenuItems(
 }
 
 export function threadWorkspaceMenuItems(
-  supports: Pick<ThreadActionMenuState["supports"], "fork" | "workspaceMove">,
+  supports: Pick<ThreadActionMenuState["supports"], "sideChat" | "fork" | "workspaceMove">,
 ) {
   return [
+    ...(supports.sideChat ? [{ id: "side-chat" as const, label: "New side chat" }] : []),
     ...(supports.fork ? [{ id: "fork-thread" as const, label: "Fork thread" }] : []),
     ...(supports.workspaceMove ? [{ id: "move-workspace" as const, label: "Move thread…" }] : []),
   ];

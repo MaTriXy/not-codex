@@ -1,3 +1,4 @@
+import { StoredForkSource } from "../../orchestration-v2/ContextHandoff.ts";
 import { threadDetailPredicate } from "../../persistence/ThreadDetailPredicate.ts";
 import { failedPreparations } from "../../orchestration-v2/PreparedRun.ts";
 import { makeRunProjection } from "../../orchestration-v2/RunProjection.ts";
@@ -28,7 +29,6 @@ import {
   type OrchestrationThreadShell,
   ModelSelection,
   ProjectId,
-  ThreadForkSource,
   ThreadLinkedPullRequest,
   ThreadId,
 } from "@notcodex/contracts";
@@ -91,10 +91,16 @@ const ProjectionThreadMessageDbRowSchema = ProjectionThreadMessage.mapFields(
   }),
 );
 const ProjectionThreadProposedPlanDbRowSchema = ProjectionThreadProposedPlan;
+function threadLineage(row: typeof ProjectionThreadDbRowSchema.Type, shell = false) {
+  const source = row.forkSource;
+  if (!source) return {};
+  if ("sideChatOf" in source) return source;
+  return shell ? {} : { forkedFrom: source };
+}
 const ProjectionThreadDbRowSchema = ProjectionThread.mapFields(
   Struct.assign({
     modelSelection: Schema.fromJsonString(ModelSelection),
-    forkedFrom: Schema.optional(Schema.NullOr(Schema.fromJsonString(ThreadForkSource))),
+    forkSource: Schema.NullOr(Schema.fromJsonString(StoredForkSource)),
     linkedPullRequest: Schema.NullOr(Schema.fromJsonString(ThreadLinkedPullRequest)),
   }),
 );
@@ -392,7 +398,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           interaction_mode AS "interactionMode",
           branch,
           worktree_path AS "worktreePath",
-          (SELECT source_json FROM orchestration_v2_thread_forks f WHERE f.thread_id=projection_threads.thread_id) AS "forkedFrom",
+          (SELECT source_json FROM orchestration_v2_thread_forks f WHERE f.thread_id=projection_threads.thread_id) AS "forkSource",
           linked_pull_request_json AS "linkedPullRequest",
           latest_turn_id AS "latestTurnId",
           created_at AS "createdAt",
@@ -431,6 +437,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           interaction_mode AS "interactionMode",
           branch,
           worktree_path AS "worktreePath",
+          (SELECT source_json FROM orchestration_v2_thread_forks f WHERE f.thread_id=projection_threads.thread_id) AS "forkSource",
           linked_pull_request_json AS "linkedPullRequest",
           latest_turn_id AS "latestTurnId",
           created_at AS "createdAt",
@@ -471,6 +478,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           interaction_mode AS "interactionMode",
           branch,
           worktree_path AS "worktreePath",
+          (SELECT source_json FROM orchestration_v2_thread_forks f WHERE f.thread_id=projection_threads.thread_id) AS "forkSource",
           linked_pull_request_json AS "linkedPullRequest",
           latest_turn_id AS "latestTurnId",
           created_at AS "createdAt",
@@ -894,7 +902,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           interaction_mode AS "interactionMode",
           branch,
           worktree_path AS "worktreePath",
-          (SELECT source_json FROM orchestration_v2_thread_forks f WHERE f.thread_id=projection_threads.thread_id) AS "forkedFrom",
+          (SELECT source_json FROM orchestration_v2_thread_forks f WHERE f.thread_id=projection_threads.thread_id) AS "forkSource",
           linked_pull_request_json AS "linkedPullRequest",
           latest_turn_id AS "latestTurnId",
           created_at AS "createdAt",
@@ -1330,6 +1338,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           ON projects.project_id = threads.project_id
         WHERE threads.thread_id = ${threadId}
           AND threads.deleted_at IS NULL
+          AND NOT EXISTS (SELECT 1 FROM orchestration_v2_thread_forks f WHERE f.thread_id=threads.thread_id AND json_type(f.source_json,'$.sideChatOf')='object')
         LIMIT 1
       `,
   });
@@ -1604,7 +1613,8 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
                 interactionMode: row.interactionMode,
                 branch: row.branch,
                 worktreePath: row.worktreePath,
-                ...(row.forkedFrom ? { forkedFrom: row.forkedFrom } : {}),
+
+                ...threadLineage(row),
                 ...(row.linkedPullRequest === null
                   ? {}
                   : { linkedPullRequest: row.linkedPullRequest }),
@@ -1825,6 +1835,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
                   interactionMode: row.interactionMode,
                   branch: row.branch,
                   worktreePath: row.worktreePath,
+                  ...threadLineage(row),
                   ...(row.linkedPullRequest === null
                     ? {}
                     : { linkedPullRequest: row.linkedPullRequest }),
@@ -1965,6 +1976,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
                       interactionMode: row.interactionMode,
                       branch: row.branch,
                       worktreePath: row.worktreePath,
+                      ...threadLineage(row, true),
                       ...(row.linkedPullRequest === null
                         ? {}
                         : { linkedPullRequest: row.linkedPullRequest }),
@@ -2114,6 +2126,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
                   interactionMode: row.interactionMode,
                   branch: row.branch,
                   worktreePath: row.worktreePath,
+                  ...threadLineage(row, true),
                   ...(row.linkedPullRequest === null
                     ? {}
                     : { linkedPullRequest: row.linkedPullRequest }),
@@ -2373,6 +2386,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
         interactionMode: threadRow.value.interactionMode,
         branch: threadRow.value.branch,
         worktreePath: threadRow.value.worktreePath,
+        ...threadLineage(threadRow.value, true),
         ...(threadRow.value.linkedPullRequest === null
           ? {}
           : { linkedPullRequest: threadRow.value.linkedPullRequest }),
@@ -2515,7 +2529,6 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
       );
 
       const thread = {
-        ...(threadRow.value.forkedFrom ? { forkedFrom: threadRow.value.forkedFrom } : {}),
         id: threadRow.value.threadId,
         projectId: threadRow.value.projectId,
         title: threadRow.value.title,
@@ -2524,6 +2537,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
         interactionMode: threadRow.value.interactionMode,
         branch: threadRow.value.branch,
         worktreePath: threadRow.value.worktreePath,
+        ...threadLineage(threadRow.value),
         ...(threadRow.value.linkedPullRequest === null
           ? {}
           : { linkedPullRequest: threadRow.value.linkedPullRequest }),

@@ -5,6 +5,7 @@ import { createAtomCommandScheduler, createEnvironmentCommand } from "./runtime.
 import {
   type ArchiveThreadInput,
   type ForkThreadInput,
+  type CreateSideChatInput,
   type CreateThreadInput,
   type DeleteThreadInput,
   type QueueThreadMessageInput,
@@ -36,6 +37,7 @@ import {
   type UpdateThreadMetadataInput,
   archiveThread,
   forkThread,
+  createSideChat,
   createThread,
   deleteThread,
   queueThreadMessage,
@@ -71,6 +73,7 @@ import type { EnvironmentRegistry } from "../connection/registry.ts";
 export type {
   ArchiveThreadInput,
   ForkThreadInput,
+  CreateSideChatInput,
   CreateThreadInput,
   DeleteThreadInput,
   QueueThreadMessageInput,
@@ -121,6 +124,12 @@ export function createThreadEnvironmentAtoms<R, E>(
     fork: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:fork",
       execute: (input: ForkThreadInput) => forkThread(input),
+      scheduler,
+      concurrency,
+    }),
+    createSideChat: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:side-chat:create",
+      execute: (input: CreateSideChatInput) => createSideChat(input),
       scheduler,
       concurrency,
     }),

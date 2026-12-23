@@ -3,7 +3,8 @@ import {
   type ContextHandoffId,
   type ProviderInstanceId,
   type ThreadId,
-  type TurnId,
+  TurnId,
+  ThreadSideChatSource,
   ThreadForkSource,
   ProviderHistoryExchange,
   PROVIDER_HISTORY_TEXT_LIMIT,
@@ -28,7 +29,11 @@ export interface ProviderReturn {
 
 type Pending = { readonly id: ContextHandoffId; readonly target: ProviderInstanceId };
 
-const encodeSource = Schema.encodeSync(Schema.fromJsonString(ThreadForkSource));
+export const StoredForkSource = Schema.Union([
+  ThreadForkSource,
+  Schema.Struct({ sideChatOf: ThreadSideChatSource }),
+]);
+const encodeSource = Schema.encodeSync(Schema.fromJsonString(StoredForkSource));
 const encodeHistory = Schema.encodeSync(
   Schema.fromJsonString(Schema.Array(ProviderHistoryExchange)),
 );
@@ -201,26 +206,45 @@ export const makeContextHandoffs = Effect.gen(function* () {
       WHERE f.thread_id=${threadId} ORDER BY item.key LIMIT ${remaining}`;
     return [...exchanges, ...inherited];
   });
+  // Resolve a requested turn or the latest stable one for a side chat in
+  // one indexed read. Fetch only the visible exchanges through that point.
   const forkHistory = Effect.fn("ContextHandoff.forkHistory")(function* (
     threadId: ThreadId,
-    turnId: TurnId,
+    requested: TurnId | null,
   ) {
     const [turn] = yield* sql<{
       position: number;
-    }>`SELECT t.row_id AS position FROM projection_turns t
-      WHERE t.thread_id=${threadId} AND t.turn_id=${turnId} AND t.state IN ('completed','interrupted','error')
+      turnId: string;
+    }>`SELECT t.row_id AS position, t.turn_id AS turnId FROM projection_turns t
+      WHERE t.thread_id=${threadId} AND t.turn_id IS NOT NULL ${requested === null ? sql`` : sql`AND t.turn_id=${requested}`}
+        AND t.state IN ('completed','interrupted','error')
         AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_run_attempts a
           WHERE a.thread_id=t.thread_id AND a.provider_turn_id=t.turn_id
             AND a.status IN ('superseded','rolled_back')
-            AND json_extract(a.payload_json,'$.userMessageId')=t.pending_message_id)`;
-    if (!turn) return undefined;
-    // The SQL read includes one extra code point for detecting truncation.
-    // Clip before the provider codec checks its UTF-16 length limit.
-    const exchanges = yield* readExchanges(threadId, null, turn.position);
-    return exchanges.map(({ prompt, answer }) => ({
-      prompt: boundHistoryText(prompt),
-      answer: boundHistoryText(answer),
-    }));
+            AND json_extract(a.payload_json,'$.userMessageId')=t.pending_message_id)
+      ORDER BY t.row_id DESC LIMIT 1`;
+    if (!turn && requested !== null) return undefined;
+    const exchanges: ProviderHistoryExchange[] = [];
+    if (!turn) {
+      // During the first turn the provider has no stable native fork point.
+      // Only include text already visible in this thread and its inherited context.
+      const digest =
+        yield* sql<ProviderHistoryExchange>`SELECT substr(u.text,1,${PROVIDER_HISTORY_TEXT_LIMIT + 1}) AS prompt,
+        substr(a.text,1,${PROVIDER_HISTORY_TEXT_LIMIT + 1}) AS answer FROM projection_turns t
+        JOIN projection_thread_messages u ON u.thread_id=t.thread_id AND u.message_id=t.pending_message_id AND u.role='user'
+        LEFT JOIN projection_thread_messages a ON a.thread_id=t.thread_id AND a.message_id=t.assistant_message_id AND a.role='assistant'
+        WHERE t.thread_id=${threadId} AND t.state='running' AND u.text <> ''
+        ORDER BY t.row_id DESC LIMIT 1`;
+      exchanges.push(...digest);
+    }
+    exchanges.push(...(yield* readExchanges(threadId, null, turn?.position ?? 0)));
+    return {
+      turnId: turn ? TurnId.make(turn.turnId) : null,
+      history: exchanges.slice(0, PROVIDER_HISTORY_EXCHANGE_LIMIT).map(({ prompt, answer }) => ({
+        prompt: boundHistoryText(prompt),
+        answer: boundHistoryText(answer),
+      })),
+    };
   });
   const rememberNativeReply = Effect.fn("ContextHandoff.rememberNativeReply")(function* (
     threadId: ThreadId,
@@ -239,13 +263,14 @@ export const makeContextHandoffs = Effect.gen(function* () {
   });
   const saveFork = Effect.fn("ContextHandoff.saveFork")(function* (
     threadId: ThreadId,
-    source: ThreadForkSource,
+    stored: typeof StoredForkSource.Type,
     history: ReadonlyArray<ProviderHistoryExchange>,
     eventId: string,
     instanceId: ProviderInstanceId,
   ) {
+    const source = "sideChatOf" in stored ? stored.sideChatOf : stored;
     yield* sql`INSERT INTO orchestration_v2_thread_forks (thread_id,source_json,history_json,native_source_json)
-      VALUES (${threadId},${encodeSource(source)},${encodeHistory(history)},(
+      VALUES (${threadId},${encodeSource(stored)},${encodeHistory(history)},(
         SELECT json_object('sessionId',p.session_id,'messageId',p.message_id,'sessionFile',p.session_file,'identity',p.identity_hash,
           'handoffId',${workspacePrefix + eventId})
         FROM orchestration_v2_native_fork_points p

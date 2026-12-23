@@ -636,6 +636,9 @@ describe("ProviderCommandReactor", () => {
 
     return {
       engine,
+      shell: () => runEffect(snapshotQuery.getShellSnapshot()),
+      archived: () => runEffect(snapshotQuery.getArchivedShellSnapshot()),
+      diffContext: (id: ThreadId) => runEffect(snapshotQuery.getFullThreadDiffContext(id, 0)),
       readModel: () => Effect.runPromise(snapshotQuery.getSnapshot()),
       detail: (threadId = ThreadId.make("thread-1")) =>
         runEffect(
@@ -5101,6 +5104,158 @@ describe("ProviderCommandReactor", () => {
     createdAt: "2026-01-01T01:00:00.000Z",
   } as const;
 
+  const sideChat = {
+    type: "thread.side-chat.create",
+    commandId: CommandId.make("side-create"),
+    sourceThreadId: fork.sourceThreadId,
+    threadId: ThreadId.make("side-thread"),
+    createdAt: fork.createdAt,
+  } as const;
+
+  it("opens a side chat before a stable turn and protects the shared folder", async () => {
+    const h = await createHarness();
+    const ack = await h.runEffect(h.engine.dispatch(sideChat));
+    const parent = await h.detail();
+    const sideChatOf = { threadId: sideChat.sourceThreadId, title: parent!.title, turnId: null };
+    expect(await h.detail(sideChat.threadId)).toMatchObject({
+      sideChatOf,
+      projectId: parent!.projectId,
+      branch: parent!.branch,
+      worktreePath: parent!.worktreePath,
+      modelSelection: parent!.modelSelection,
+      interactionMode: parent!.interactionMode,
+      runtimeMode: parent!.runtimeMode,
+      messages: [],
+      latestTurn: null,
+      session: null,
+    });
+    expect((await h.shell()).threads.find((t) => t.id === sideChat.threadId)?.sideChatOf).toEqual(
+      sideChatOf,
+    );
+    expect(await h.runEffect(h.engine.dispatch(sideChat))).toEqual({ ...ack, replayed: true });
+    await expect(
+      h.runEffect(h.engine.dispatch({ ...sideChat, sourceThreadId: ThreadId.make("other") })),
+    ).rejects.toThrow();
+    await expect(
+      h.runEffect(
+        h.engine.dispatch({
+          ...sideChat,
+          commandId: CommandId.make("side-nested"),
+          sourceThreadId: sideChat.threadId,
+          threadId: ThreadId.make("nested"),
+        }),
+      ),
+    ).rejects.toThrow(/side chat/i);
+    await expect(
+      h.runEffect(
+        h.engine.dispatch({
+          type: "thread.checkpoint.revert",
+          commandId: CommandId.make("side-revert"),
+          threadId: sideChat.threadId,
+          turnCount: 0,
+          createdAt: fork.createdAt,
+        }),
+      ),
+    ).rejects.toThrow(/side chat/i);
+    expect((await h.diffContext(sideChat.threadId))._tag).toBe("None");
+    expect((await h.diffContext(fork.sourceThreadId))._tag).toBe("Some");
+    expect(h.sendTurn).not.toHaveBeenCalled();
+    await h.runEffect(
+      h.engine.dispatch({
+        type: "thread.archive",
+        commandId: CommandId.make("parent-archive"),
+        threadId: fork.sourceThreadId,
+      }),
+    );
+    expect(
+      (await h.archived()).threads.find((t) => t.id === sideChat.threadId)?.sideChatOf,
+    ).toEqual(sideChatOf);
+    await h.runEffect(
+      h.engine.dispatch({
+        type: "thread.unarchive",
+        commandId: CommandId.make("parent-restore"),
+        threadId: fork.sourceThreadId,
+      }),
+    );
+    expect((await h.detail(sideChat.threadId))?.archivedAt).toBeNull();
+  });
+
+  it("uses visible first-turn text without taking a waiting message into a side chat", async () => {
+    const h = await createHarness();
+    const threadId = fork.sourceThreadId;
+    const instance = ProviderInstanceId.make("codex");
+    await h.runEffect(h.engine.dispatch(turnFor(threadId)));
+    await waitFor(async () => (await h.history()).runs[0]?.status === "running");
+    await h.runEffect(
+      h.engine.dispatch({
+        type: "thread.session.set",
+        threadId,
+        commandId: CommandId.make("active-source"),
+        createdAt: fork.createdAt,
+        session: {
+          threadId,
+          providerName: instance,
+          providerInstanceId: instance,
+          status: "running",
+          runtimeMode: "approval-required",
+          activeTurnId: asTurnId("turn-1"),
+          lastError: null,
+          updatedAt: fork.createdAt,
+        },
+      }),
+    );
+    await h.runEffect(h.engine.dispatch(queueAfterActive("private")));
+    await h.runEffect(h.engine.dispatch(sideChat));
+    await h.runEffect(h.engine.dispatch(turnFor(sideChat.threadId)));
+    await waitFor(() => h.sendTurn.mock.calls.length === 2);
+    expect(h.sendTurn.mock.calls[1]?.[0]).toMatchObject({
+      history: [{ prompt: "message for thread-1", answer: null }],
+    });
+    expect((await h.history()).runs.map((r) => r.status)).toEqual(["running", "queued"]);
+    expect(h.stopSession).not.toHaveBeenCalled();
+  });
+
+  it("keeps only the selected history in side chats after restart and follows the parent lifecycle", async () => {
+    const config = {
+      baseDir: NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-side-")),
+      fileBacked: true,
+    };
+    const h = await createHarness(config);
+    const { complete, threadId } = conversationFixture(h);
+    const instance = ProviderInstanceId.make("codex");
+    await complete(1, instance);
+    await h.runEffect(h.engine.dispatch(sideChat));
+    await complete(2, instance);
+    await h.runEffect(h.engine.dispatch(fork));
+    await closeHarness();
+    const r = await createHarness(config);
+    expect((await r.detail(sideChat.threadId))?.sideChatOf?.turnId).toBe("turn-1");
+    await r.runEffect(r.engine.dispatch(turnFor(sideChat.threadId)));
+    await waitFor(() => r.sendTurn.mock.calls.length === 1);
+    expect(r.sendTurn.mock.calls[0]?.[0]).toMatchObject({
+      history: [{ prompt: "later 1", answer: "answer 1" }],
+    });
+    await r.runEffect(
+      r.engine.dispatch({
+        type: "thread.archive",
+        commandId: CommandId.make("side-archive"),
+        threadId,
+      }),
+    );
+    // An active child stays open until it finishes.
+    expect((await r.detail(sideChat.threadId))?.archivedAt).toBeNull();
+    expect((await r.detail(fork.threadId))?.archivedAt).toBeNull();
+    await r.runEffect(
+      r.engine.dispatch({
+        type: "thread.delete",
+        commandId: CommandId.make("side-delete"),
+        threadId,
+      }),
+    );
+    expect(await r.detail(sideChat.threadId)).toBeNull();
+    expect(await r.detail(fork.threadId)).not.toBeNull();
+  });
+
   it.each(["cancel", "refuse"] as const)(
     "keeps fork context across restart if adapter preparation ends before delivery (%s)",
     async (outcome) => {
@@ -5407,46 +5562,51 @@ describe("ProviderCommandReactor", () => {
     });
   });
 
-  it("preserves fork context across a provider change and a second fork", async () => {
-    const h = await createHarness();
-    const { complete } = conversationFixture(h);
-    await complete(1, ProviderInstanceId.make("codex"));
-    await h.runEffect(h.engine.dispatch(fork));
-    await h.runEffect(h.engine.dispatch({ ...switchProvider, threadId: fork.threadId }));
-    const turn = turnFor(fork.threadId);
-    h.sendTurn.mockImplementationOnce(() =>
-      Effect.succeed({ threadId: fork.threadId, turnId: asTurnId("child-turn") }),
-    );
-    await h.runEffect(h.engine.dispatch(turn));
-    await waitFor(() => h.sendTurn.mock.calls.length === 2);
-    expect(h.startSession.mock.calls[1]?.[1]).toMatchObject({ providerInstanceId: "claudeAgent" });
-    expect(h.sendTurn.mock.calls[1]?.[0]).toMatchObject({
-      input: expect.stringContaining('{"user":"later 1","assistant":"answer 1"}'),
-    });
-    const set = makeActiveSessionSetter(
-      h,
-      turn,
-      switchProvider.modelSelection.instanceId,
-      "claudeAgent",
-    );
-    await set("child-turn");
-    await set(null);
-    const nested = {
-      ...fork,
-      commandId: CommandId.make("nested-fork"),
-      sourceThreadId: fork.threadId,
-      sourceTurnId: asTurnId("child-turn"),
-      threadId: ThreadId.make("nested"),
-    };
-    await h.runEffect(h.engine.dispatch(nested));
-    await h.runEffect(h.engine.dispatch(turnFor(nested.threadId)));
-    await waitFor(() => h.sendTurn.mock.calls.length === 3);
-    expect(h.sendTurn.mock.calls[2]?.[0]).toMatchObject({
-      input: expect.stringContaining(
-        '{"user":"later 1","assistant":"answer 1"}\n{"user":"message for fork-thread","assistant":null}',
-      ),
-    });
-  });
+  it.each([fork, sideChat])(
+    "preserves context across a provider change and a second fork ($type)",
+    async (child) => {
+      const h = await createHarness();
+      const { complete } = conversationFixture(h);
+      await complete(1, ProviderInstanceId.make("codex"));
+      await h.runEffect(h.engine.dispatch(child));
+      await h.runEffect(h.engine.dispatch({ ...switchProvider, threadId: child.threadId }));
+      const turn = turnFor(child.threadId);
+      h.sendTurn.mockImplementationOnce(() =>
+        Effect.succeed({ threadId: child.threadId, turnId: asTurnId("child-turn") }),
+      );
+      await h.runEffect(h.engine.dispatch(turn));
+      await waitFor(() => h.sendTurn.mock.calls.length === 2);
+      expect(h.startSession.mock.calls[1]?.[1]).toMatchObject({
+        providerInstanceId: "claudeAgent",
+      });
+      expect(h.sendTurn.mock.calls[1]?.[0]).toMatchObject({
+        input: expect.stringContaining('{"user":"later 1","assistant":"answer 1"}'),
+      });
+      const set = makeActiveSessionSetter(
+        h,
+        turn,
+        switchProvider.modelSelection.instanceId,
+        "claudeAgent",
+      );
+      await set("child-turn");
+      await set(null);
+      const nested = {
+        ...fork,
+        commandId: CommandId.make("nested-fork"),
+        sourceThreadId: child.threadId,
+        sourceTurnId: asTurnId("child-turn"),
+        threadId: ThreadId.make("nested"),
+      };
+      await h.runEffect(h.engine.dispatch(nested));
+      await h.runEffect(h.engine.dispatch(turnFor(nested.threadId)));
+      await waitFor(() => h.sendTurn.mock.calls.length === 3);
+      expect(h.sendTurn.mock.calls[2]?.[0]).toMatchObject({
+        input: expect.stringContaining(
+          `{"user":"later 1","assistant":"answer 1"}\n{"user":"message for ${child.threadId}","assistant":null}`,
+        ),
+      });
+    },
+  );
   it("gives a No project thread fork a separate folder and reuses it on retry", async () => {
     const h = await createHarness();
     const { complete } = conversationFixture(h);
@@ -5455,6 +5615,20 @@ describe("ProviderCommandReactor", () => {
     await h.runEffect(h.engine.dispatch({ ...moveWorkspace, projectId }));
     const source = (await h.detail())!.worktreePath!;
     NodeFS.writeFileSync(NodePath.join(source, "local"), "keep");
+    await h.runEffect(h.engine.dispatch(sideChat));
+    expect((await h.detail(sideChat.threadId))?.worktreePath).toBe(source);
+    await expect(
+      h.runEffect(
+        h.engine.dispatch({
+          ...moveWorkspace,
+          commandId: CommandId.make("move-side"),
+          threadId: sideChat.threadId,
+          expectedProjectId: projectId,
+          expectedWorktreePath: source,
+          projectId: asProjectId("project-1"),
+        }),
+      ),
+    ).rejects.toThrow(/side chat/i);
     const ack = await h.runEffect(h.engine.dispatch(fork));
     const child = (await h.detail(fork.threadId))!.worktreePath!;
     expect(child).not.toBe(source);

@@ -219,6 +219,17 @@ export function latestForkTurn(ref: ScopedThreadRef) {
   return turn && turn.state !== "running" ? turn.turnId : null;
 }
 
+export function threadWorkspaceActions(ref: ScopedThreadRef) {
+  const server = appAtomRegistry.get(environmentServerConfigsAtom).get(ref.environmentId)
+    ?.environment.capabilities;
+  const thread = readThreadShell(ref);
+  const canBranch = !!thread && !thread.sideChatOf && !thread.archivedAt;
+  return {
+    sideChat: canBranch && server?.sideChats === true,
+    workspaceMove: !!thread && !thread.sideChatOf && supportsWorkspaceMove(ref.environmentId),
+  };
+}
+
 export function supportsWorkspaceMove(environmentId: EnvironmentId): boolean {
   return (
     appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities
