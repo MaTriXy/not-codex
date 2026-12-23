@@ -504,6 +504,33 @@ can check Not Codex logs on the host without seeing internal error details.
 The audit through this revision covered 20,149 commits. After these two
 ports 20,059 remain unclassified. The continuous checkpoints remain unchanged.
 
+## Returning to a provider through `6e24a682aa`
+
+Migration 054 stores a pointer to the last claimed run per thread and provider
+instance. Existing conversations have no inferred resume point. The pointer
+includes a digest of the driver, continuation key, workspace, runtime mode
+and model selection. It contains no messages or provider credentials.
+
+The next eligible switch can resume a completed native conversation. The
+run, its attempt and the visible user turn must agree. Only after the adapter
+confirms the same conversation ID does the handoff omit exchanges the
+provider already saw. The transfer uses turn insertion order so reordered
+requests and identical timestamps remain distinguishable. A fresh session
+gets the existing bounded history. A failed or uncertain send is ineligible.
+Rewinding, deleting the thread or compacting context invalidates return
+points. The claim checks for invalidation again before sending.
+
+Tested round trips for Codex and Claude, a database restart, an instance
+whose home changed, a missing native conversation, compaction and rewind.
+The Codex CLI accepted a resume and a second injection across process
+restart in an isolated home without a model call. Other drivers have cursor
+format tests. Their live services were not contacted.
+
+Of 20,155 commits in the audit range, 20,058 remain unclassified. The
+current chat table spacing already protects the last column. The ledger
+records five deferred changes for the server screencast encoder, compact
+thread details, pasted text in forks, RTL label filters and Word previews.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `ff1761012a`. The
