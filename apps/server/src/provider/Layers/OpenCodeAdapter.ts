@@ -15,6 +15,7 @@ import {
 import * as Cause from "effect/Cause";
 import * as Crypto from "effect/Crypto";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -156,7 +157,17 @@ function openCodeEventSessionTitle(event: OpenCodeSubscribedEvent): string | und
   return trimText(event.properties.info.title);
 }
 
+interface OpenCodeCancellation {
+  readonly turnId: TurnId | undefined;
+  readonly completion: Deferred.Deferred<void, ProviderAdapterRequestError>;
+  idle?: Extract<OpenCodeSubscribedEvent, { type: "session.status" }>;
+}
+
 interface OpenCodeSessionContext {
+  cancellation?: OpenCodeCancellation;
+  interruptedTurnId?: TurnId;
+  readonly pendingPrompts: Map<Deferred.Deferred<never, ProviderAdapterRequestError>, TurnId>;
+
   session: ProviderSession;
   readonly client: OpencodeClient;
   readonly server: OpenCodeServerConnection;
@@ -495,6 +506,38 @@ function updateProviderSession(
   });
 }
 
+function cancelSubmissions(context: OpenCodeSessionContext, turnId?: TurnId) {
+  for (const [pending, owner] of context.pendingPrompts) {
+    if (turnId !== undefined && owner !== turnId) continue;
+    Deferred.doneUnsafe(
+      pending,
+      Effect.fail(
+        new ProviderAdapterRequestError({
+          provider: PROVIDER,
+          method: "session.promptAsync",
+          detail: "OpenCode stopped before acknowledging the prompt.",
+        }),
+      ),
+    );
+  }
+}
+function releaseSessionWaiters(context: OpenCodeSessionContext) {
+  cancelSubmissions(context);
+  if (context.cancellation) {
+    Deferred.doneUnsafe(
+      context.cancellation.completion,
+      Effect.fail(
+        new ProviderAdapterRequestError({
+          provider: PROVIDER,
+          method: "session.abort",
+          detail: "OpenCode session closed before confirming the stop.",
+        }),
+      ),
+    );
+    delete context.cancellation;
+  }
+}
+
 // Scope shutdown must finish even when an external OpenCode server has
 // disappeared. Interrupt the HTTP request itself when its grace period ends.
 const abortForTeardown = (client: OpencodeClient, sessionID: string) =>
@@ -511,6 +554,7 @@ const stopOpenCodeContext = Effect.fn("stopOpenCodeContext")(function* (
     return false;
   }
 
+  releaseSessionWaiters(context);
   // Best-effort remote abort. The scope close below tears down the local
   // handles (event-pump fiber, server-exit fiber, event-subscribe fetch),
   // but we still want to tell OpenCode that this session is done.
@@ -640,6 +684,7 @@ export function makeOpenCodeAdapter(
       if (yield* Ref.getAndSet(context.stopped, true)) {
         return;
       }
+      releaseSessionWaiters(context);
       const turnId = context.activeTurnId;
       sessions.delete(context.session.threadId);
       // Emit lifecycle events BEFORE tearing down the scope. Both call sites
@@ -741,6 +786,43 @@ export function makeOpenCodeAdapter(
           },
         });
       }
+    });
+
+    const finishIdle = Effect.fn("OpenCode.finishIdle")(function* (
+      context: OpenCodeSessionContext,
+      turnId: TurnId,
+      raw: unknown,
+    ) {
+      if (context.activeTurnId !== turnId) return;
+      context.activeTurnId = undefined;
+      yield* updateProviderSession(context, { status: "ready" }, { clearActiveTurnId: true });
+      yield* emit({
+        ...(yield* buildEventBase({ threadId: context.session.threadId, turnId, raw })),
+        type: "turn.completed",
+        payload: { state: "completed" },
+      });
+    });
+
+    const confirmInterrupted = Effect.fn("OpenCode.confirmInterrupted")(function* (
+      context: OpenCodeSessionContext,
+      turnId: TurnId,
+    ) {
+      if (context.activeTurnId !== turnId || context.interruptedTurnId === turnId) return;
+      context.interruptedTurnId = turnId;
+      context.activeTurnId = undefined;
+      cancelSubmissions(context, turnId);
+      context.activeAgent = undefined;
+      context.activeVariant = undefined;
+      yield* updateProviderSession(
+        context,
+        { status: "ready" },
+        { clearActiveTurnId: true, clearLastError: true },
+      );
+      yield* emit({
+        ...(yield* buildEventBase({ threadId: context.session.threadId, turnId })),
+        type: "turn.aborted",
+        payload: { reason: "Interrupted by user." },
+      });
     });
 
     const handleRelatedEvent = Effect.fn("handleRelatedEvent")(function* (
@@ -990,6 +1072,8 @@ export function makeOpenCodeAdapter(
         }
 
         case "session.status": {
+          // Ignore lifecycle reports from the stopped turn while no new turn owns the session.
+          if (context.interruptedTurnId && !turnId) break;
           if (event.properties.status.type === "busy") {
             yield* updateProviderSession(context, {
               status: "running",
@@ -1014,24 +1098,23 @@ export function makeOpenCodeAdapter(
           }
 
           if (event.properties.status.type === "idle" && turnId) {
-            context.activeTurnId = undefined;
-            yield* updateProviderSession(context, { status: "ready" }, { clearActiveTurnId: true });
-            yield* emit({
-              ...(yield* buildEventBase({
-                threadId: context.session.threadId,
-                turnId,
-                raw: event,
-              })),
-              type: "turn.completed",
-              payload: {
-                state: "completed",
-              },
-            });
+            if (context.cancellation?.turnId === turnId) context.cancellation.idle = event;
+            else yield* finishIdle(context, turnId, event);
           }
           break;
         }
 
         case "session.error": {
+          const error = event.properties.error;
+          if (error && error.name === "MessageAbortedError") {
+            const cancellation = context.cancellation;
+            if (turnId) yield* confirmInterrupted(context, turnId);
+            if (cancellation && cancellation.turnId === turnId) {
+              if (context.cancellation === cancellation) delete context.cancellation;
+              yield* Deferred.succeed(cancellation.completion, undefined);
+            }
+            break;
+          }
           const message = sessionErrorMessage(event.properties.error);
           const activeTurnId = context.activeTurnId;
           context.activeTurnId = undefined;
@@ -1468,6 +1551,7 @@ export function makeOpenCodeAdapter(
           openCodeSessionId: started.openCodeSession.id,
           relatedSessionIds: new Set([started.openCodeSession.id]),
           pendingPermissions: new Map(),
+          pendingPrompts: new Map(),
           pendingQuestions: new Map(),
           partById: new Map(),
           emittedTextByPartId: new Map(),
@@ -1504,6 +1588,15 @@ export function makeOpenCodeAdapter(
 
     const sendTurn: OpenCodeAdapterShape["sendTurn"] = Effect.fn("sendTurn")(function* (input) {
       const context = yield* ensureSessionContext(sessions, input.threadId);
+      // Resolve the steering target only after the previous stop settles.
+      if (context.cancellation) {
+        yield* Deferred.await(context.cancellation.completion);
+        if (yield* Ref.get(context.stopped))
+          return yield* new ProviderAdapterSessionNotFoundError({
+            provider: PROVIDER,
+            threadId: input.threadId,
+          });
+      }
       // A sendTurn while a turn is active is a steer: OpenCode queues the
       // prompt into the busy session and the work continues as one turn, so
       // the active turn id is reused instead of opening a new turn.
@@ -1576,23 +1669,31 @@ export function makeOpenCodeAdapter(
         });
       }
 
-      yield* runOpenCodeSdk("session.promptAsync", () =>
-        context.client.session.promptAsync({
-          sessionID: context.openCodeSessionId,
-          model: parsedModel,
-          ...(context.activeAgent ? { agent: context.activeAgent } : {}),
-          ...(context.activeVariant ? { variant: context.activeVariant } : {}),
-          parts: [...(text ? [{ type: "text" as const, text }] : []), ...fileParts],
-        }),
-      ).pipe(
-        Effect.mapError(toRequestError),
+      const pending = Deferred.makeUnsafe<never, ProviderAdapterRequestError>();
+      context.pendingPrompts.set(pending, turnId);
+      const submission = runOpenCodeSdk("session.promptAsync", (signal) =>
+        context.client.session.promptAsync(
+          {
+            sessionID: context.openCodeSessionId,
+            model: parsedModel,
+            ...(context.activeAgent ? { agent: context.activeAgent } : {}),
+            ...(context.activeVariant ? { variant: context.activeVariant } : {}),
+            parts: [...(text ? [{ type: "text" as const, text }] : []), ...fileParts],
+          },
+          { signal },
+        ),
+      ).pipe(Effect.mapError(toRequestError));
+      yield* Effect.raceFirst(submission, Deferred.await(pending)).pipe(
+        Effect.ensuring(Effect.sync(() => context.pendingPrompts.delete(pending))),
         // On failure of a fresh turn: clear active-turn state, flip the
         // session back to ready with lastError set, emit turn.aborted, then
         // let the typed error propagate. We don't need to rebuild the error
         // here — `toRequestError` already produced the right shape. A failed
         // steer leaves the still-running original turn untouched.
         Effect.tapError((requestError) =>
-          steeringTurnId !== undefined
+          steeringTurnId !== undefined ||
+          context.activeTurnId !== turnId ||
+          sessions.get(input.threadId) !== context
             ? Effect.void
             : Effect.gen(function* () {
                 context.activeTurnId = undefined;
@@ -1621,6 +1722,13 @@ export function makeOpenCodeAdapter(
         ),
       );
 
+      // An HTTP acknowledgement can arrive after the stop that superseded it.
+      if (context.interruptedTurnId === turnId)
+        return yield* new ProviderAdapterRequestError({
+          provider: PROVIDER,
+          method: "session.promptAsync",
+          detail: "OpenCode interrupted the turn before accepting the prompt.",
+        });
       return {
         threadId: input.threadId,
         turnId,
@@ -1634,21 +1742,49 @@ export function makeOpenCodeAdapter(
       function* (threadId, turnId) {
         const context = yield* ensureSessionContext(sessions, threadId);
         if (turnId !== undefined && turnId !== context.activeTurnId) return;
-        yield* runOpenCodeSdk("session.abort", () =>
-          context.client.session.abort({ sessionID: context.openCodeSessionId }),
-        ).pipe(Effect.mapError(toRequestError));
-        if (turnId ?? context.activeTurnId) {
-          yield* emit({
-            ...(yield* buildEventBase({
-              threadId,
-              turnId: turnId ?? context.activeTurnId,
-            })),
-            type: "turn.aborted",
-            payload: {
-              reason: "Interrupted by user.",
-            },
-          });
-        }
+        if (context.cancellation) return yield* Deferred.await(context.cancellation.completion);
+        if (yield* Ref.get(context.stopped)) return;
+        const cancellation: OpenCodeCancellation = {
+          turnId: context.activeTurnId,
+          completion: Deferred.makeUnsafe<void, ProviderAdapterRequestError>(),
+        };
+        context.cancellation = cancellation;
+        // The session owns the HTTP request. Disconnecting one caller cannot
+        // strand other callers or cause a second abort on the same turn.
+        const abort = runOpenCodeSdk("session.abort", (signal) =>
+          context.client.session.abort({ sessionID: context.openCodeSessionId }, { signal }),
+        ).pipe(
+          Effect.timeout("10 seconds"),
+          Effect.mapError((cause) =>
+            OpenCodeRuntimeError.is(cause)
+              ? toRequestError(cause)
+              : new ProviderAdapterRequestError({
+                  provider: PROVIDER,
+                  method: "session.abort",
+                  detail: "OpenCode did not confirm the stop within 10 seconds.",
+                  cause,
+                }),
+          ),
+          Effect.asVoid,
+        );
+        yield* Effect.raceFirst(abort, Deferred.await(cancellation.completion)).pipe(
+          Effect.tap(() =>
+            cancellation.turnId ? confirmInterrupted(context, cancellation.turnId) : Effect.void,
+          ),
+          Effect.tapError(() =>
+            cancellation.turnId && cancellation.idle
+              ? finishIdle(context, cancellation.turnId, cancellation.idle)
+              : Effect.void,
+          ),
+          Effect.onExit((exit) =>
+            Effect.sync(() => {
+              if (context.cancellation === cancellation) delete context.cancellation;
+              Deferred.doneUnsafe(cancellation.completion, exit);
+            }),
+          ),
+          Effect.forkIn(context.sessionScope),
+        );
+        return yield* Deferred.await(cancellation.completion);
       },
     );
 
