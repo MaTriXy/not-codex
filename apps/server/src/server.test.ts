@@ -1,3 +1,4 @@
+import { snapshotOnlyReplay } from "../test/snapshotOnlyReplay.ts";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -32,6 +33,7 @@ import {
   type ServerProvider,
   ResolvedKeybindingRule,
   ThreadId,
+  TurnId,
   WS_METHODS,
   WsRpcGroup,
   EditorId,
@@ -799,6 +801,7 @@ const buildAppUnderTest = (options?: {
           }),
           Layer.mock(OrchestrationEngine.OrchestrationEngineService)({
             readEvents: () => Stream.empty,
+            ...snapshotOnlyReplay,
             replayCommand: () => Effect.succeed(undefined),
             dispatch: () => Effect.succeed({ sequence: 0 }),
             subscribeDomainEvents: Effect.succeed(Stream.empty),
@@ -5930,6 +5933,53 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
     }).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
 
+  it.effect("fails the shell replay before advancing past a row that could not be read", () =>
+    Effect.gen(function* () {
+      let reads = 0;
+      yield* buildAppUnderTest({
+        layers: {
+          orchestrationEngine: {
+            latestSequence: Effect.succeed(2),
+            replayShell: () =>
+              Effect.succeed([
+                {
+                  sequence: 1,
+                  type: "thread.message-sent",
+                  aggregateKind: "thread",
+                  aggregateId: defaultThreadId,
+                },
+                {
+                  sequence: 2,
+                  type: "thread.deleted",
+                  aggregateKind: "thread",
+                  aggregateId: ThreadId.make("later"),
+                },
+              ]),
+          },
+          projectionSnapshotQuery: {
+            getThreadShellById: () =>
+              Effect.suspend(() => {
+                reads++;
+                return Effect.fail(
+                  new PersistenceSqlError({ operation: "read", detail: "unavailable" }),
+                );
+              }),
+          },
+        },
+      });
+      const wsUrl = yield* getWsServerUrl("/ws");
+      const first = yield* Effect.scoped(
+        withWsRpcClient(wsUrl, (client) =>
+          client[ORCHESTRATION_WS_METHODS.subscribeShell]({ afterSequence: 0 }).pipe(
+            Stream.runHead,
+          ),
+        ).pipe(Effect.result),
+      );
+      assertTrue(first._tag === "Failure");
+      assert.equal(first.failure._tag, "OrchestrationGetSnapshotError");
+      assert.equal(reads, 2);
+    }).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
   it.effect("buffers shell events published while the initial snapshot loads", () =>
     Effect.gen(function* () {
       const liveEvents = yield* PubSub.unbounded<OrchestrationEvent>();
@@ -6064,9 +6114,9 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
         layers: {
           orchestrationEngine: {
             latestSequence: Effect.succeed(50),
-            readEvents: (_afterSequence, limit) => {
-              replayLimit = limit;
-              return Stream.fromIterable([
+            replayShell: (afterSequence, throughSequence) => {
+              replayLimit = throughSequence - afterSequence;
+              return Effect.succeed([
                 ...Array.from({ length: 20 }, (_unused, index) =>
                   event(busyThreadId, index + 1, "thread.message-sent"),
                 ),
@@ -6546,6 +6596,94 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
     },
   } satisfies Extract<OrchestrationEvent, { type: "thread.message-sent" }>;
 
+  it.effect("falls back atomically when the thread wire encoding crosses the replay budget", () =>
+    Effect.gen(function* () {
+      const thread = makeDefaultOrchestrationReadModel().threads[0]!;
+      const event = bufferedMessageEvent;
+      yield* buildAppUnderTest({
+        layers: {
+          orchestrationEngine: {
+            latestSequence: Effect.succeed(3),
+            replayThread: () =>
+              Effect.succeed([
+                event,
+                { ...event, sequence: 3, payload: { ...event.payload, text: "\n".repeat(530000) } },
+              ]),
+          },
+          projectionSnapshotQuery: {
+            getThreadDetailSnapshot: () =>
+              Effect.succeed(Option.some({ snapshotSequence: 3, thread })),
+          },
+        },
+      });
+      const wsUrl = yield* getWsServerUrl("/ws");
+      const first = yield* Effect.scoped(
+        withWsRpcClient(wsUrl, (client) =>
+          client[ORCHESTRATION_WS_METHODS.subscribeThread]({
+            threadId: defaultThreadId,
+            afterSequence: 1,
+          }).pipe(Stream.runHead),
+        ),
+      );
+      assert.equal(Option.getOrThrow(first).kind, "snapshot");
+    }).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+  it.effect("delivers queue holds and releases once when replay overlaps the live tail", () =>
+    Effect.gen(function* () {
+      const event = bufferedMessageEvent;
+      const held = {
+        ...event,
+        type: "thread.turn-interrupt-requested",
+        payload: {
+          threadId: defaultThreadId,
+          turnId: TurnId.make("active"),
+          holdQueue: true,
+          createdAt: event.occurredAt,
+        },
+      } satisfies OrchestrationEvent;
+      const released = {
+        ...event,
+        type: "thread.meta-updated",
+        sequence: 3,
+        eventId: EventId.make("release"),
+        payload: { threadId: defaultThreadId, queueRelease: {}, updatedAt: event.occurredAt },
+      } satisfies OrchestrationEvent;
+      const live = yield* PubSub.unbounded<OrchestrationEvent>();
+      yield* buildAppUnderTest({
+        layers: {
+          orchestrationEngine: {
+            subscribeDomainEvents: PubSub.subscribe(live).pipe(Effect.map(Stream.fromSubscription)),
+            latestSequence: Effect.succeed(2),
+            replayThread: (id, after, head) =>
+              Effect.gen(function* () {
+                assert.deepEqual([id, after, head], [defaultThreadId, 1, 2]);
+                yield* PubSub.publish(live, held);
+                yield* PubSub.publish(live, released);
+                yield* PubSub.publish(live, {
+                  ...held,
+                  sequence: 4,
+                  eventId: EventId.make("new-hold"),
+                });
+                return [held];
+              }),
+          },
+        },
+      });
+      const wsUrl = yield* getWsServerUrl("/ws");
+      const items = yield* Effect.scoped(
+        withWsRpcClient(wsUrl, (client) =>
+          client[ORCHESTRATION_WS_METHODS.subscribeThread]({
+            threadId: defaultThreadId,
+            afterSequence: 1,
+          }).pipe(Stream.take(3), Stream.runCollect),
+        ),
+      ).pipe(Effect.timeout("3 seconds"));
+      assert.deepEqual(
+        items.map((item) => (item.kind === "event" ? item.event.sequence : null)),
+        [2, 3, 4],
+      );
+    }).pipe(Effect.provide(NodeHttpServer.layerTest), TestClock.withLive),
+  );
   for (const view of ["shell", "thread"] as const) {
     it.effect("resumes the " + view + " stream after overflow during replay", () =>
       Effect.gen(function* () {
@@ -6568,8 +6706,10 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
               latestSequence: Deferred.await(detached).pipe(
                 Effect.map(() => (subscriptions === 1 ? 1 : 2)),
               ),
-              readEvents: (after, limit) =>
-                after === 1 && limit === 1 ? Stream.make(event) : Stream.empty,
+              replayShell: (after, head) =>
+                Effect.succeed(after === 1 && head === 2 ? [event] : []),
+              replayThread: (_, after, head) =>
+                Effect.succeed(after === 1 && head === 2 ? [event] : []),
             },
             projectionSnapshotQuery: {
               getThreadShellById: (id) =>

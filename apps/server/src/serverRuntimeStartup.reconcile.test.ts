@@ -1,3 +1,4 @@
+import { snapshotOnlyReplay } from "../test/snapshotOnlyReplay.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   type OrchestrationCommand,
@@ -80,6 +81,7 @@ const runReconciliation = (input: {
     ),
     Effect.provideService(ProviderSessionDirectory.ProviderSessionDirectory, input.directory),
     Effect.provideService(OrchestrationEngine.OrchestrationEngineService, {
+      ...snapshotOnlyReplay,
       readEvents: () => Stream.empty,
       dispatch: input.dispatch,
       streamDomainEvents: Stream.empty,
@@ -287,6 +289,7 @@ it.effect("does not fail startup when the live provider session inventory cannot
       listBindings: () => Effect.die("unused"),
     }),
     Effect.provideService(OrchestrationEngine.OrchestrationEngineService, {
+      ...snapshotOnlyReplay,
       readEvents: () => Stream.empty,
       dispatch: () => Effect.die("unused"),
       streamDomainEvents: Stream.empty,

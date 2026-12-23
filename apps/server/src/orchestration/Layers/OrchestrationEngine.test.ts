@@ -1,3 +1,4 @@
+import { snapshotOnlyReplay } from "../../../test/snapshotOnlyReplay.ts";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 // @effect-diagnostics nodeBuiltinImport:off - Integration coverage needs two filesystem aliases.
 import * as NodeFS from "node:fs";
@@ -170,6 +171,7 @@ describe("OrchestrationEngine", () => {
             detail: "historical replay should not be used during bootstrap",
           }),
         ),
+      ...snapshotOnlyReplay,
       hasEventAfter: () => Effect.succeed(false),
     };
 
@@ -297,6 +299,15 @@ describe("OrchestrationEngine", () => {
 
     expect(result.sequence).toBe(8);
     expect(await runtime.runPromise(engine.latestSequence)).toBe(8);
+    expect(await runtime.runPromise(engine.replayShell(7, 8))).toEqual([
+      {
+        sequence: 8,
+        type: "thread.meta-updated",
+        aggregateKind: "thread",
+        aggregateId: "thread-bootstrap",
+      },
+    ]);
+    expect(await runtime.runPromise(engine.replayShell(6, 8))).toBeUndefined();
     expect(fullSnapshotReadCount).toBe(0);
 
     await runtime.dispose();
@@ -880,6 +891,7 @@ describe("OrchestrationEngine", () => {
       readAll() {
         return Stream.fromIterable(events);
       },
+      ...snapshotOnlyReplay,
       hasEventAfter: () => Effect.succeed(false),
     };
 
@@ -1117,6 +1129,7 @@ describe("OrchestrationEngine", () => {
       readAll() {
         return Stream.fromIterable(events);
       },
+      ...snapshotOnlyReplay,
       hasEventAfter: () => Effect.succeed(false),
     };
 
@@ -1200,6 +1213,12 @@ describe("OrchestrationEngine", () => {
       ),
     ).rejects.toThrow("projection failed");
 
+    const committedHead = await runtime.runPromise(engine.latestSequence);
+    expect(
+      await runtime.runPromise(engine.replayShell(committedHead - 1, committedHead)),
+    ).toMatchObject([
+      { sequence: committedHead, type: "thread.archived", aggregateId: "thread-sync" },
+    ]);
     await expect(
       runtime.runPromise(
         engine.dispatch({

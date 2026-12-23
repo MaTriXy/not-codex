@@ -1,3 +1,4 @@
+import { makeShellChangeLog } from "../../orchestration-v2/ShellChangeLog.ts";
 import type {
   OrchestrationClientOrigin,
   OrchestrationEvent,
@@ -118,6 +119,7 @@ const makeOrchestrationEngine = Effect.gen(function* () {
   let commandReadModel = createEmptyReadModel(yield* nowIso);
 
   const commandQueue = yield* Queue.unbounded<CommandEnvelope>();
+  const shellChanges = makeShellChangeLog();
   const eventPubSub = yield* PubSub.unbounded<OrchestrationEvent>();
 
   const projectEventsOntoReadModel = (
@@ -442,6 +444,7 @@ const makeOrchestrationEngine = Effect.gen(function* () {
 
       commandReadModel = yield* projectEventsOntoReadModel(commandReadModel, persistedEvents);
 
+      shellChanges.record(persistedEvents);
       for (const persistedEvent of persistedEvents) {
         yield* PubSub.publish(eventPubSub, persistedEvent);
       }
@@ -546,6 +549,7 @@ const makeOrchestrationEngine = Effect.gen(function* () {
           envelope.origin,
         );
         commandReadModel = committedCommand.nextCommandReadModel;
+        shellChanges.record(committedCommand.committedEvents);
         for (const cleanup of committedCommand.attachmentCleanups) {
           yield* cleanup;
         }
@@ -665,6 +669,14 @@ const makeOrchestrationEngine = Effect.gen(function* () {
 
   return {
     readEvents,
+    replayThread: eventStore.replayThread,
+    replayShell: (afterSequence, throughSequence) =>
+      Effect.suspend(() => {
+        const changes = shellChanges.changesAfter(afterSequence, throughSequence);
+        return changes === undefined
+          ? eventStore.replayShell(afterSequence, throughSequence)
+          : Effect.succeed(changes);
+      }),
     dispatch,
     replayCommand,
     subscribeDomainEvents: PubSub.subscribe(eventPubSub).pipe(Effect.map(Stream.fromSubscription)),

@@ -430,6 +430,8 @@ describe("ProviderCommandReactor", () => {
           },
           replayCommand: engine.replayCommand,
           subscribeDomainEvents: engine.subscribeDomainEvents,
+          replayShell: engine.replayShell,
+          replayThread: engine.replayThread,
           latestSequence: engine.latestSequence,
         } satisfies OrchestrationEngineService["Service"];
       }),

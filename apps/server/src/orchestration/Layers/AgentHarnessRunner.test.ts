@@ -1,3 +1,4 @@
+import { snapshotOnlyReplay } from "../../../test/snapshotOnlyReplay.ts";
 import {
   MessageId,
   ProjectId,
@@ -103,6 +104,7 @@ function makeHarnessLayer(input: {
       }),
     ),
     Layer.succeed(OrchestrationEngineService, {
+      ...snapshotOnlyReplay,
       readEvents: () => Stream.empty,
       dispatch: (command) =>
         Effect.sync(() => {

@@ -1441,6 +1441,22 @@ attempts and delivered steers. The query can stop at the history limit
 without sorting the full thread. Verify the plan against the SQL issued by
 the handoff service and compare history before and after the upgrade.
 
+## Subscription replay
+
+Adapt `73223b1c29` and `a2a1f2b50f` to the Not Codex event store.
+Record the latest change for each of the 50 most recently changed projects
+and threads after commit, including replay after failed projection. Never
+retain message bodies in this log. Only trust an uninterrupted range through
+the captured head. Cold shell replay reads up to 1,000 headers within an
+8 MiB payload budget, then falls back to a fresh snapshot. A failed row
+refetch interrupts delivery before a later row can advance the cursor.
+
+Use the same SQLite predicate for thread paging watermarks and replay.
+Check at most 129 matching rows to enforce the 128-event limit and
+measure both raw and projected data against separate 1 MiB budgets.
+Live events start after the captured replay or snapshot sequence. Queue
+holds and releases reach active and reconnecting clients alike.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `31c1c5996f`. The

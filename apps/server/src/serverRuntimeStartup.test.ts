@@ -1,3 +1,4 @@
+import { snapshotOnlyReplay } from "../test/snapshotOnlyReplay.ts";
 // @effect-diagnostics nodeBuiltinImport:off - Startup integration coverage needs filesystem aliases.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -170,6 +171,7 @@ it.effect("resolveAutoBootstrapWelcomeTargets returns existing project and threa
         getThreadDetailSnapshot: () => Effect.die("unused"),
       }),
       Effect.provideService(OrchestrationEngine.OrchestrationEngineService, {
+        ...snapshotOnlyReplay,
         readEvents: () => Stream.empty,
         dispatch: (command) =>
           Ref.update(dispatchCalls, (calls) => [...calls, command.type]).pipe(
@@ -241,6 +243,7 @@ it.effect("resolveAutoBootstrapWelcomeTargets reuses a legacy aliased project", 
           getThreadDetailSnapshot: () => Effect.die("unused"),
         }),
         Effect.provideService(OrchestrationEngine.OrchestrationEngineService, {
+          ...snapshotOnlyReplay,
           readEvents: () => Stream.empty,
           dispatch: (command) =>
             Ref.update(dispatchCalls, (calls) => [...calls, command.type]).pipe(
@@ -292,6 +295,7 @@ it.effect("resolveAutoBootstrapWelcomeTargets creates a project and thread when 
         getThreadDetailSnapshot: () => Effect.die("unused"),
       }),
       Effect.provideService(OrchestrationEngine.OrchestrationEngineService, {
+        ...snapshotOnlyReplay,
         readEvents: () => Stream.empty,
         dispatch: (command) =>
           Ref.update(dispatchCalls, (calls) => [...calls, command.type]).pipe(
@@ -345,6 +349,7 @@ it.effect("resolveAutoBootstrapWelcomeTargets preserves typed UUID generation fa
         getThreadDetailSnapshot: () => Effect.die("unused"),
       }),
       Effect.provideService(OrchestrationEngine.OrchestrationEngineService, {
+        ...snapshotOnlyReplay,
         readEvents: () => Stream.empty,
         dispatch: (command) =>
           Ref.update(dispatchCalls, (calls) => [...calls, command.type]).pipe(

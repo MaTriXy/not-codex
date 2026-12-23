@@ -1,3 +1,5 @@
+import { threadDetailPredicate } from "../ThreadDetailPredicate.ts";
+import type { ShellChange } from "../../orchestration-v2/ShellChangeLog.ts";
 import {
   CommandId,
   EventId,
@@ -69,6 +71,9 @@ const HasEventAfterRequestSchema = Schema.Struct({
 });
 
 const ReadFromSequenceRequestSchema = Schema.Struct({
+  window: Schema.optionalKey(
+    Schema.Struct({ threadId: ThreadId, throughSequence: NonNegativeInt }),
+  ),
   sequenceExclusive: NonNegativeInt,
   limit: Schema.Number,
 });
@@ -165,6 +170,9 @@ const makeEventStore = Effect.gen(function* () {
       `,
   });
 
+  const threadWindow = (threadId: string, throughSequence: number) =>
+    sql`AND sequence <= ${throughSequence} AND aggregate_kind='thread' AND stream_id=${threadId} AND ${threadDetailPredicate(sql)}`;
+
   const readEventRowsFromSequence = SqlSchema.findAll({
     Request: ReadFromSequenceRequestSchema,
     Result: OrchestrationEventPersistedRowSchema,
@@ -184,6 +192,7 @@ const makeEventStore = Effect.gen(function* () {
           metadata_json AS "metadata"
         FROM orchestration_events
         WHERE sequence > ${request.sequenceExclusive}
+        ${request.window ? threadWindow(request.window.threadId, request.window.throughSequence) : sql``}
         ORDER BY sequence ASC
         LIMIT ${request.limit}
       `,
@@ -216,6 +225,73 @@ const makeEventStore = Effect.gen(function* () {
       ),
     );
 
+  const readPageEvents = (request: typeof ReadFromSequenceRequestSchema.Type) =>
+    readEventRowsFromSequence(request).pipe(
+      Effect.mapError(
+        toPersistenceSqlOrDecodeError(
+          "OrchestrationEventStore.readFromSequence:query",
+          "OrchestrationEventStore.readFromSequence:decodeRows",
+        ),
+      ),
+      Effect.flatMap((rows) =>
+        Effect.forEach(rows, (row) =>
+          decodeEvent(row).pipe(
+            Effect.mapError(
+              toPersistenceDecodeError("OrchestrationEventStore.readFromSequence:rowToEvent"),
+            ),
+          ),
+        ),
+      ),
+    );
+
+  // Bound input before decoding. The socket also limits encoded output. Count at
+  // most one row past the cap, using the stream sequence index for busy hosts.
+  const replayThread = Effect.fn("OrchestrationEventStore.replayThread")(function* (
+    threadId: ThreadId,
+    afterSequence: number,
+    throughSequence: number,
+  ) {
+    if (afterSequence > throughSequence) return undefined;
+    if (afterSequence === throughSequence) return [];
+    const maxEvents = 128;
+    const [stats] = yield* sql<{ count: number; bytes: number }>`
+      SELECT COUNT(*) AS count, COALESCE(SUM(bytes),0) AS bytes FROM (
+        SELECT octet_length(payload_json)+octet_length(metadata_json) AS bytes
+        FROM orchestration_events WHERE sequence > ${afterSequence} ${threadWindow(threadId, throughSequence)}
+        ORDER BY sequence ASC LIMIT ${maxEvents + 1}
+      )`.pipe(Effect.mapError(toPersistenceSqlError("OrchestrationEventStore.replayThread:stats")));
+    if (!stats || stats.count > maxEvents || stats.bytes > 1_048_576) return undefined;
+    if (stats.count === 0) return [];
+    const events = yield* readPageEvents({
+      sequenceExclusive: afterSequence,
+      limit: maxEvents,
+      window: { threadId, throughSequence },
+    });
+    return events.length === stats.count ? events : undefined;
+  });
+
+  // A cold log needs only the envelope fields for shell projection refetches.
+  // Never materialize payloads just to discover which threads changed.
+  const replayShell = Effect.fn("OrchestrationEventStore.replayShell")(function* (
+    afterSequence: number,
+    throughSequence: number,
+  ) {
+    const gap = throughSequence - afterSequence;
+    if (gap < 0 || gap > 1_000) return undefined;
+    if (gap === 0) return [];
+    const rows = yield* sql<ShellChange & { bytes: number }>`
+      SELECT sequence,aggregate_kind AS aggregateKind,stream_id AS aggregateId,event_type AS type,
+        octet_length(payload_json)+octet_length(metadata_json) AS bytes
+      FROM orchestration_events WHERE sequence>${afterSequence} AND sequence<=${throughSequence}
+      ORDER BY sequence ASC`.pipe(
+      Effect.mapError(toPersistenceSqlError("OrchestrationEventStore.replayShell")),
+    );
+    return rows.length === gap &&
+      rows.reduce((total, row) => total + row.bytes, 0) <= 8 * 1024 * 1024
+      ? rows
+      : undefined;
+  });
+
   const readFromSequence: OrchestrationEventStoreShape["readFromSequence"] = (
     sequenceExclusive,
     limit = DEFAULT_READ_FROM_SEQUENCE_LIMIT,
@@ -229,26 +305,7 @@ const makeEventStore = Effect.gen(function* () {
       remaining: number,
     ): Stream.Stream<OrchestrationEvent, OrchestrationEventStoreError> =>
       Stream.fromEffect(
-        readEventRowsFromSequence({
-          sequenceExclusive: cursor,
-          limit: Math.min(remaining, READ_PAGE_SIZE),
-        }).pipe(
-          Effect.mapError(
-            toPersistenceSqlOrDecodeError(
-              "OrchestrationEventStore.readFromSequence:query",
-              "OrchestrationEventStore.readFromSequence:decodeRows",
-            ),
-          ),
-          Effect.flatMap((rows) =>
-            Effect.forEach(rows, (row) =>
-              decodeEvent(row).pipe(
-                Effect.mapError(
-                  toPersistenceDecodeError("OrchestrationEventStore.readFromSequence:rowToEvent"),
-                ),
-              ),
-            ),
-          ),
-        ),
+        readPageEvents({ sequenceExclusive: cursor, limit: Math.min(remaining, READ_PAGE_SIZE) }),
       ).pipe(
         Stream.flatMap((events) => {
           if (events.length === 0) {
@@ -296,6 +353,8 @@ const makeEventStore = Effect.gen(function* () {
 
   return {
     append,
+    replayShell,
+    replayThread,
     readFromSequence,
     readAll: () => readFromSequence(0, Number.MAX_SAFE_INTEGER),
     hasEventAfter,
