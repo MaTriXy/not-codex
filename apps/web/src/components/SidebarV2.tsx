@@ -1,5 +1,7 @@
+import { threadWorkspaceMenuItems } from "./threadActionMenu.logic";
 import { openWorkspaceMove } from "~/state/threadWorkspace";
-import { supportsWorkspaceMove } from "~/state/entities";
+import { useForkThread } from "../hooks/useForkThread";
+import { latestForkTurn, supportsWorkspaceMove } from "~/state/entities";
 import { releaseComposerDraftUploads } from "../lib/composerDraftUploads";
 import { autoAnimate } from "@formkit/auto-animate";
 import { useAtomValue } from "@effect/atom-react";
@@ -2546,6 +2548,7 @@ export default function SidebarV2() {
     ],
   );
 
+  const forkThread = useForkThread();
   const handleThreadContextMenu = useCallback(
     (threadRef: ScopedThreadRef, position: { x: number; y: number }) => {
       void (async () => {
@@ -2559,6 +2562,7 @@ export default function SidebarV2() {
         }
         const thread = threadByKeyRef.current.get(threadKey);
         if (!thread) return;
+        const forkTurnId = latestForkTurn(threadRef);
         // Un-settle works on every settled row: for explicit settles it
         // clears the override, for auto-settled rows it pins the thread
         // active until real activity clears the pin. Environments without
@@ -2623,9 +2627,10 @@ export default function SidebarV2() {
                   ]
                 : []),
               { id: "rename", label: "Rename thread" },
-              ...(supportsWorkspaceMove(threadRef.environmentId)
-                ? [{ id: "move-workspace", label: "Move thread…" }]
-                : []),
+              ...threadWorkspaceMenuItems({
+                fork: !!forkTurnId,
+                workspaceMove: supportsWorkspaceMove(threadRef.environmentId),
+              }),
               ...(supportsTitleRegeneration
                 ? [
                     {
@@ -2687,6 +2692,9 @@ export default function SidebarV2() {
             return;
           case "unpin":
             attemptUnpin(threadRef);
+            return;
+          case "fork-thread":
+            if (forkTurnId) await forkThread(threadRef, forkTurnId);
             return;
           case "move-workspace":
             openWorkspaceMove(threadRef);
@@ -2759,6 +2767,7 @@ export default function SidebarV2() {
       handleMultiSelectContextMenu,
       markThreadUnread,
       serverConfigs,
+      forkThread,
       startThreadRename,
       updateThreadMetadata,
     ],

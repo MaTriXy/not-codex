@@ -28,6 +28,7 @@ import {
   type OrchestrationThreadShell,
   ModelSelection,
   ProjectId,
+  ThreadForkSource,
   ThreadLinkedPullRequest,
   ThreadId,
 } from "@notcodex/contracts";
@@ -93,6 +94,7 @@ const ProjectionThreadProposedPlanDbRowSchema = ProjectionThreadProposedPlan;
 const ProjectionThreadDbRowSchema = ProjectionThread.mapFields(
   Struct.assign({
     modelSelection: Schema.fromJsonString(ModelSelection),
+    forkedFrom: Schema.optional(Schema.NullOr(Schema.fromJsonString(ThreadForkSource))),
     linkedPullRequest: Schema.NullOr(Schema.fromJsonString(ThreadLinkedPullRequest)),
   }),
 );
@@ -390,6 +392,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           interaction_mode AS "interactionMode",
           branch,
           worktree_path AS "worktreePath",
+          (SELECT source_json FROM orchestration_v2_thread_forks f WHERE f.thread_id=projection_threads.thread_id) AS "forkedFrom",
           linked_pull_request_json AS "linkedPullRequest",
           latest_turn_id AS "latestTurnId",
           created_at AS "createdAt",
@@ -891,6 +894,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           interaction_mode AS "interactionMode",
           branch,
           worktree_path AS "worktreePath",
+          (SELECT source_json FROM orchestration_v2_thread_forks f WHERE f.thread_id=projection_threads.thread_id) AS "forkedFrom",
           linked_pull_request_json AS "linkedPullRequest",
           latest_turn_id AS "latestTurnId",
           created_at AS "createdAt",
@@ -1600,6 +1604,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
                 interactionMode: row.interactionMode,
                 branch: row.branch,
                 worktreePath: row.worktreePath,
+                ...(row.forkedFrom ? { forkedFrom: row.forkedFrom } : {}),
                 ...(row.linkedPullRequest === null
                   ? {}
                   : { linkedPullRequest: row.linkedPullRequest }),
@@ -2510,6 +2515,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
       );
 
       const thread = {
+        ...(threadRow.value.forkedFrom ? { forkedFrom: threadRow.value.forkedFrom } : {}),
         id: threadRow.value.threadId,
         projectId: threadRow.value.projectId,
         title: threadRow.value.title,

@@ -9,6 +9,8 @@ import type {
   OrchestrationEvent,
   OrchestrationReadModel,
   ProjectId,
+  ProviderHistoryExchange,
+  TurnId,
   RunId,
   ThreadId,
 } from "@notcodex/contracts";
@@ -108,6 +110,7 @@ export const makeEventSink = Effect.gen(function* () {
     eventBases: ReadonlyArray<Omit<OrchestrationEvent, "sequence">>,
     commandReadModel: OrchestrationReadModel,
     origin: OrchestrationClientOrigin | undefined,
+    forkHistory?: ReadonlyArray<ProviderHistoryExchange>,
   ) {
     return yield* sql
       .withTransaction(
@@ -675,6 +678,20 @@ export const makeEventSink = Effect.gen(function* () {
               yield* outbox.preparations.retry(command, savedEvent);
               yield* outbox.setQueueHeld(command.threadId, false);
             }
+            if (savedEvent.type === "thread.created" && savedEvent.payload.forkedFrom) {
+              if (!forkHistory)
+                return yield* new OrchestrationCommandInvariantError({
+                  commandType: command.type,
+                  detail: "The fork has no source history.",
+                });
+              yield* outbox.handoffs.saveFork(
+                savedEvent.payload.threadId,
+                savedEvent.payload.forkedFrom,
+                forkHistory,
+                savedEvent.eventId,
+                savedEvent.payload.modelSelection.instanceId,
+              );
+            }
             yield* outbox.record(savedEvent, command);
             yield* outbox.runs.project(savedEvent);
             committedEvents.push(savedEvent);
@@ -715,6 +732,10 @@ export const makeEventSink = Effect.gen(function* () {
   });
   return {
     writeWithEffects,
+    forkHistory: (threadId: ThreadId, turnId: TurnId) =>
+      outbox.handoffs
+        .forkHistory(threadId, turnId)
+        .pipe(Effect.mapError(toPersistenceSqlError("EventSink.forkHistory"))),
     promotion: (
       command: Extract<OrchestrationCommand, { type: "queued-message.promote-to-steer" }>,
     ) =>

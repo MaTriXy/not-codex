@@ -111,6 +111,10 @@ function reduceThreadDetailEvent(
           interactionMode: event.payload.interactionMode,
           branch: event.payload.branch,
           worktreePath: event.payload.worktreePath,
+          ...(event.payload.forkedFrom ? { forkedFrom: event.payload.forkedFrom } : {}),
+          ...(event.payload.linkedPullRequest
+            ? { linkedPullRequest: event.payload.linkedPullRequest }
+            : {}),
           latestTurn: null,
           createdAt: event.payload.createdAt,
           updatedAt: event.payload.updatedAt,

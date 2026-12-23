@@ -148,6 +148,7 @@ function isFreshTimestamp(input: string): boolean {
 }
 
 export interface ThreadFeedProps {
+  readonly onForkTurn?: ((turnId: TurnId) => void) | undefined;
   readonly onUseArtifactTemplate?: (template: CodexArtifactTemplate) => void;
 
   readonly environmentId: EnvironmentId;
@@ -971,7 +972,10 @@ function useMarkdownStyles(onLinkPress: (href: string) => void): MarkdownStyleSe
 
 function renderFeedEntry(
   info: { item: ThreadFeedEntry; index: number },
-  props: Pick<ThreadFeedProps, "environmentId" | "onUseArtifactTemplate" | "skills"> & {
+  props: Pick<
+    ThreadFeedProps,
+    "onForkTurn" | "environmentId" | "onUseArtifactTemplate" | "skills"
+  > & {
     readonly copiedRowId: string | null;
     readonly expandedWorkRows: Record<string, boolean>;
     readonly terminalAssistantMessageIds: ReadonlySet<string>;
@@ -1150,6 +1154,19 @@ function renderFeedEntry(
               buttonSize={28}
               iconSize={13}
             />
+            {props.onForkTurn && message.turnId && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Fork thread from here"
+                onPress={() => {
+                  if (message.turnId) props.onForkTurn?.(message.turnId);
+                }}
+                hitSlop={6}
+                className="min-h-8 justify-center px-2"
+              >
+                <Text className="font-notcodex-medium text-xs text-foreground-secondary">Fork</Text>
+              </Pressable>
+            )}
             <Text className="font-notcodex-medium text-xs tabular-nums text-neutral-600 dark:text-neutral-400">
               {timestampLabel}
             </Text>
@@ -1874,6 +1891,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const renderItem = useCallback(
     (info: { item: ThreadFeedEntry; index: number }) =>
       renderFeedEntry(info, {
+        onForkTurn: props.onForkTurn,
         environmentId: props.environmentId,
         copiedRowId,
         expandedWorkRows,
@@ -1895,6 +1913,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         onUseArtifactTemplate: props.onUseArtifactTemplate,
       }),
     [
+      props.onForkTurn,
       copiedRowId,
       expandedWorkRows,
       terminalAssistantMessageIds,

@@ -1,5 +1,7 @@
+import { threadWorkspaceMenuItems } from "./threadActionMenu.logic";
 import { openWorkspaceMove } from "~/state/threadWorkspace";
-import { supportsWorkspaceMove } from "~/state/entities";
+import { useForkThread } from "../hooks/useForkThread";
+import { latestForkTurn, supportsWorkspaceMove } from "~/state/entities";
 import { releaseProjectDraftUploads } from "../lib/composerDraftUploads";
 import {
   ArchiveIcon,
@@ -2144,6 +2146,7 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
     updateSettings,
   ]);
 
+  const forkThread = useForkThread();
   const handleThreadContextMenu = useCallback(
     async (threadRef: ScopedThreadRef, position: { x: number; y: number }) => {
       const api = readLocalApi();
@@ -2151,6 +2154,7 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
       const threadKey = scopedThreadKey(threadRef);
       const thread = sidebarThreadByKeyRef.current.get(threadKey) ?? null;
       if (!thread) return;
+      const forkTurnId = latestForkTurn(threadRef);
       const threadProject = memberProjectByScopedKey.get(
         scopedProjectKey(scopeProjectRef(thread.environmentId, thread.projectId)),
       );
@@ -2159,9 +2163,10 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
       const clicked = await api.contextMenu.show(
         [
           { id: "rename", label: "Rename thread" },
-          ...(supportsWorkspaceMove(threadRef.environmentId)
-            ? [{ id: "move-workspace", label: "Move thread…" }]
-            : []),
+          ...threadWorkspaceMenuItems({
+            fork: !!forkTurnId,
+            workspaceMove: supportsWorkspaceMove(threadRef.environmentId),
+          }),
           { id: "mark-unread", label: "Mark unread" },
           { id: "copy-path", label: "Copy Path" },
           { id: "copy-thread-id", label: "Copy Thread ID" },
@@ -2170,6 +2175,10 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
         position,
       );
 
+      if (clicked === "fork-thread") {
+        if (forkTurnId) await forkThread(threadRef, forkTurnId);
+        return;
+      }
       if (clicked === "move-workspace") {
         openWorkspaceMove(threadRef);
         return;
@@ -2234,6 +2243,7 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
       markThreadUnread,
       memberProjectByScopedKey,
       project.workspaceRoot,
+      forkThread,
       startThreadRename,
     ],
   );
