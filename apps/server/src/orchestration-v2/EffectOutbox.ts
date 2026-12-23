@@ -11,7 +11,8 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 
-export type TurnStart = Extract<OrchestrationEvent, { type: "thread.turn-start-requested" }>;
+import { makeQueuedRunOrder, runIdForTurn, type TurnStart } from "./QueuedRunOrder.ts";
+export type { TurnStart } from "./QueuedRunOrder.ts";
 
 export class TurnWorkspaceChanged extends Schema.TaggedErrorClass<TurnWorkspaceChanged>()(
   "TurnWorkspaceChanged",
@@ -27,6 +28,7 @@ export class TurnWorkspaceChanged extends Schema.TaggedErrorClass<TurnWorkspaceC
 export const makeEffectOutbox = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const runs = yield* makeRunProjection;
+  const nextWaiting = yield* makeQueuedRunOrder;
   // Resolve from the projections inside the same transaction as the event or
   // claim. A queued worktree message must never fall back to the project root.
   const currentWorkspace = (event: TurnStart) => sql`(
@@ -41,7 +43,7 @@ export const makeEffectOutbox = Effect.gen(function* () {
     const [row] = yield* sql<{ requested: string | null; current: string | null; legacy: number }>`
       SELECT json_extract(payload_json,'$.workspace') AS requested, ${currentWorkspace(event)} AS current,
         json_type(payload_json,'$.workspace') IS NULL AS legacy
-      FROM orchestration_v2_effect_outbox WHERE effect_id=${event.eventId} AND status='pending'`;
+      FROM orchestration_v2_effect_outbox WHERE effect_id=${runIdForTurn(event)} AND status='pending'`;
     if (!row) return false;
     // Older queued effects contain only an event pointer. Refuse to recover
     // after a workspace edit when their original destination is unknown.
@@ -70,7 +72,7 @@ export const makeEffectOutbox = Effect.gen(function* () {
     const [row] = yield* sql<{ messageId: MessageId }>`UPDATE orchestration_v2_effect_outbox
       SET status='cancelled',updated_at=${at},completed_at=${at}
       WHERE thread_id=${command.threadId} AND effect_id=${command.runId}
-        AND status='pending' AND effect_type='provider-turn.start'
+        AND status='pending' AND effect_type IN ('provider-turn.start','provider-turn.wait')
         AND EXISTS (SELECT 1 FROM orchestration_v2_projection_runs
           WHERE run_id=${command.runId} AND thread_id=${command.threadId} AND status='queued')
       RETURNING (SELECT json_extract(payload_json,'$.userMessageId')
@@ -82,11 +84,19 @@ export const makeEffectOutbox = Effect.gen(function* () {
   const record = Effect.fn("EffectOutbox.record")(function* (event: OrchestrationEvent) {
     switch (event.type) {
       case "thread.turn-start-requested":
+        if (event.payload.releasedRunId !== undefined) {
+          // Keep the admitted workspace, creation time and original command ID.
+          yield* sql`UPDATE orchestration_v2_effect_outbox SET effect_type='provider-turn.start',
+            event_sequence=${event.sequence},updated_at=${event.occurredAt},
+            payload_json=json_set(payload_json,'$.eventSequence',${event.sequence})
+            WHERE effect_id=${event.payload.releasedRunId} AND status='pending' AND effect_type='provider-turn.wait'`;
+          return;
+        }
         yield* sql`
           INSERT INTO orchestration_v2_effect_outbox
             (effect_id,event_sequence,command_id,thread_id,effect_type,payload_json,status,available_at,created_at,updated_at)
-          VALUES (${event.eventId},${event.sequence},${event.commandId ?? event.eventId},${event.payload.threadId},
-          'provider-turn.start',json_object('eventSequence',${event.sequence},'workspace',${currentWorkspace(event)}),'pending',${event.occurredAt},${event.occurredAt},${event.occurredAt})
+          VALUES (${runIdForTurn(event)},${event.sequence},${event.commandId ?? runIdForTurn(event)},${event.payload.threadId},
+          ${event.payload.queueAfterActive ? "provider-turn.wait" : "provider-turn.start"},json_object('eventSequence',${event.sequence},'workspace',${currentWorkspace(event)}),'pending',${event.occurredAt},${event.occurredAt},${event.occurredAt})
         `;
         return;
       case "thread.archived":
@@ -103,7 +113,7 @@ export const makeEffectOutbox = Effect.gen(function* () {
         const cancelled = yield* sql<{ effect_id: string }>`
           UPDATE orchestration_v2_effect_outbox
           SET status='cancelled',updated_at=${event.occurredAt},completed_at=${event.occurredAt}
-          WHERE thread_id=${event.payload.threadId} AND status='pending' AND effect_type='provider-turn.start' RETURNING effect_id
+          WHERE thread_id=${event.payload.threadId} AND status='pending' AND effect_type IN ('provider-turn.start','provider-turn.wait') RETURNING effect_id
         `;
         for (const row of cancelled)
           yield* runs.settle(row.effect_id, "cancelled", event.occurredAt);
@@ -114,13 +124,13 @@ export const makeEffectOutbox = Effect.gen(function* () {
     effect_id: string;
   }>`
     SELECT event_sequence,effect_id FROM orchestration_v2_effect_outbox
-    WHERE status='pending' AND effect_type='provider-turn.start' AND event_sequence>${after} AND event_sequence<=${through}
+    WHERE status='pending' AND effect_type IN ('provider-turn.start','provider-turn.wait') AND event_sequence>${after} AND event_sequence<=${through}
     ORDER BY event_sequence LIMIT 128
   `;
   const isPending = (event: TurnStart) =>
     sql`
     SELECT 1 FROM orchestration_v2_effect_outbox
-    WHERE effect_id=${event.eventId} AND event_sequence=${event.sequence} AND status='pending'
+    WHERE effect_id=${runIdForTurn(event)} AND event_sequence=${event.sequence} AND status='pending' AND effect_type='provider-turn.start'
   `.pipe(Effect.map((rows) => rows.length === 1));
 
   // Only one consumer may cross the external send boundary. An interrupted
@@ -138,7 +148,7 @@ export const makeEffectOutbox = Effect.gen(function* () {
         const [row] = yield* sql<{ updated_at: string }>`
         UPDATE orchestration_v2_effect_outbox
         SET status='running',attempt_count=attempt_count+1,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
-        WHERE effect_id=${event.eventId} AND event_sequence=${event.sequence}
+        WHERE effect_id=${runIdForTurn(event)} AND event_sequence=${event.sequence}
           AND thread_id=${event.payload.threadId} AND status='pending' AND effect_type='provider-turn.start'
         RETURNING updated_at`;
         if (!row) return false;
@@ -162,11 +172,22 @@ export const makeEffectOutbox = Effect.gen(function* () {
         const [row] = yield* sql<{ updated_at: string }>`
         UPDATE orchestration_v2_effect_outbox
         SET status=${status},updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'), completed_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
-        WHERE effect_id=${event.eventId} AND status=${expected} RETURNING updated_at`;
+        WHERE effect_id=${runIdForTurn(event)} AND status=${expected} RETURNING updated_at`;
         if (!row) return;
-        if (typeof outcome === "string") yield* runs.settle(event.eventId, outcome, row.updated_at);
+        if (typeof outcome === "string")
+          yield* runs.settle(runIdForTurn(event), outcome, row.updated_at);
         else yield* runs.acknowledge(event, outcome.turnId, row.updated_at);
       }),
     );
-  return { record, cancelQueued, pending, isPending, claim, finish, runs, validateWorkspace };
+  return {
+    record,
+    nextWaiting,
+    cancelQueued,
+    pending,
+    isPending,
+    claim,
+    finish,
+    runs,
+    validateWorkspace,
+  };
 });

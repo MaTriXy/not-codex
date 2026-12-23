@@ -244,6 +244,22 @@ inline images, offline drafts with unknown server capabilities and new-thread
 bootstrap keep the original protocol. Existing busy-thread sends still reach
 the adapter.
 
+## Waiting for the active turn
+
+The server and shared client accept `message.dispatch` with
+`queue_after_active`. Only the server releases the oldest eligible message.
+Check eligibility again in the transaction that activates the pending send.
+Keep the original run ID, workspace, model snapshot and receipt through release
+and recovery. Wait for both the session and active run to settle, including
+when the provider acknowledges a turn after completion.
+
+Waiting messages leave the current pending turn and checkpoint baseline
+alone. The release event activates the existing projections for older clients.
+Advertise queue and cancellation support separately from immediate dispatch.
+The current composer keeps its established send and steering behavior.
+Queue controls in the UI, manual reordering, steering restarts, automation
+notifications and delegated completion priority remain open.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `ff1761012a`. The

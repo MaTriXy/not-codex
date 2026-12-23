@@ -49,6 +49,10 @@ export type SetThreadInteractionModeInput = CommandInput<"thread.interaction-mod
 export type StartThreadTurnInput = CommandInput<"thread.turn.start"> & {
   readonly messageDispatchSource?: "web" | "mobile" | undefined;
 };
+export type QueueThreadMessageInput = Omit<
+  CommandInput<"message.dispatch">,
+  "createdBy" | "dispatchMode"
+>;
 export type CancelQueuedRunInput = CommandInput<"queued-run.cancel">;
 export type InterruptRunInput = CommandInput<"run.interrupt">;
 export type InterruptThreadTurnInput = CommandInput<"thread.turn.interrupt">;
@@ -299,6 +303,20 @@ export const startThreadTurn: (input: StartThreadTurnInput) => CommandEffect = E
     type: "thread.turn.start",
     commandId: metadata.commandId,
     createdAt: metadata.createdAt,
+  });
+});
+
+// Explicit queueing requires the server capability. Never fall back to an
+// immediate send when the caller asked to wait for the active provider.
+export const queueThreadMessage: (input: QueueThreadMessageInput) => CommandEffect = Effect.fn(
+  "EnvironmentCommands.queueThreadMessage",
+)(function* (input) {
+  return yield* dispatch({
+    ...input,
+    type: "message.dispatch",
+    createdBy: "user",
+    dispatchMode: { type: "queue_after_active" },
+    commandId: yield* commandId(input),
   });
 });
 

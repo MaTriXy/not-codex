@@ -830,7 +830,9 @@ export const OrchestrationV2MessageDispatch = Schema.Struct({
   titleSeed: Schema.optional(TrimmedNonEmptyString),
   modelSelection: Schema.optional(ModelSelection),
   sourcePlanRef: Schema.optional(SourceProposedPlanReference),
-  dispatchMode: Schema.Struct({ type: Schema.Literal("start_immediately") }),
+  dispatchMode: Schema.Struct({
+    type: Schema.Literals(["start_immediately", "queue_after_active"]),
+  }),
 }).annotate({ parseOptions: { onExcessProperty: "error" } });
 export type OrchestrationV2MessageDispatch = typeof OrchestrationV2MessageDispatch.Type;
 
@@ -999,6 +1001,32 @@ export const ClientOrchestrationCommand = Schema.Union([
 ]);
 export type ClientOrchestrationCommand = typeof ClientOrchestrationCommand.Type;
 
+export const ThreadTurnStartRequestedPayload = Schema.Struct({
+  queueAfterActive: Schema.optionalKey(Schema.Literal(true)),
+  releasedRunId: Schema.optionalKey(RunId),
+  creationSource: Schema.optionalKey(MessageCreationSource),
+  threadId: ThreadId,
+  messageId: MessageId,
+  modelSelection: Schema.optional(ModelSelection),
+  titleSeed: Schema.optional(TrimmedNonEmptyString),
+  runtimeMode: RuntimeMode.pipe(Schema.withDecodingDefault(Effect.succeed(DEFAULT_RUNTIME_MODE))),
+  interactionMode: ProviderInteractionMode.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_PROVIDER_INTERACTION_MODE)),
+  ),
+  sourceProposedPlan: Schema.optional(SourceProposedPlanReference),
+  createdAt: IsoDateTime,
+});
+
+// The server releases only a committed waiting request. Clients cannot
+// supply the original payload or skip the queue through this command.
+const ReleaseQueuedTurnCommand = Schema.Struct({
+  type: Schema.Literal("thread.queued-turn.release"),
+  commandId: CommandId,
+  threadId: ThreadId,
+  runId: RunId,
+  request: ThreadTurnStartRequestedPayload,
+});
+
 const ThreadSessionSetCommand = Schema.Struct({
   type: Schema.Literal("thread.session.set"),
   commandId: CommandId,
@@ -1073,6 +1101,7 @@ const ThreadTitleRegenerationCompleteCommand = Schema.Struct({
 });
 
 const InternalOrchestrationCommand = Schema.Union([
+  ReleaseQueuedTurnCommand,
   ThreadSessionSetCommand,
   ThreadMessageAssistantDeltaCommand,
   ThreadMessageAssistantCompleteCommand,
@@ -1268,6 +1297,7 @@ export const ThreadInteractionModeSetPayload = Schema.Struct({
 });
 
 export const ThreadMessageSentPayload = Schema.Struct({
+  queueAfterActive: Schema.optionalKey(Schema.Literal(true)),
   threadId: ThreadId,
   messageId: MessageId,
   role: OrchestrationMessageRole,
@@ -1277,20 +1307,6 @@ export const ThreadMessageSentPayload = Schema.Struct({
   streaming: Schema.Boolean,
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
-});
-
-export const ThreadTurnStartRequestedPayload = Schema.Struct({
-  creationSource: Schema.optionalKey(MessageCreationSource),
-  threadId: ThreadId,
-  messageId: MessageId,
-  modelSelection: Schema.optional(ModelSelection),
-  titleSeed: Schema.optional(TrimmedNonEmptyString),
-  runtimeMode: RuntimeMode.pipe(Schema.withDecodingDefault(Effect.succeed(DEFAULT_RUNTIME_MODE))),
-  interactionMode: ProviderInteractionMode.pipe(
-    Schema.withDecodingDefault(Effect.succeed(DEFAULT_PROVIDER_INTERACTION_MODE)),
-  ),
-  sourceProposedPlan: Schema.optional(SourceProposedPlanReference),
-  createdAt: IsoDateTime,
 });
 
 export const ThreadTurnInterruptRequestedPayload = Schema.Struct({

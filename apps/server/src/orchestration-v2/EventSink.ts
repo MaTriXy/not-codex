@@ -43,6 +43,14 @@ export const makeEventSink = Effect.gen(function* () {
 
           for (const nextEvent of eventBases) {
             let event = nextEvent;
+            if (command.type === "thread.queued-turn.release") {
+              const waiting = yield* outbox.nextWaiting(command.threadId);
+              if (waiting?.runId !== command.runId)
+                return yield* new OrchestrationCommandInvariantError({
+                  commandType: command.type,
+                  detail: "The queued run is no longer eligible for delivery.",
+                });
+            }
             if (
               command.type === "queued-run.cancel" &&
               nextEvent.type === "thread.turn-interrupt-requested"
@@ -86,7 +94,10 @@ export const makeEventSink = Effect.gen(function* () {
             nextCommandReadModel = yield* projectEvent(nextCommandReadModel, savedEvent);
             const cleanup = yield* projectionPipeline.projectEventDeferred(savedEvent);
             attachmentCleanups.push(cleanup);
-            if (savedEvent.type === "thread.turn-start-requested") {
+            if (
+              savedEvent.type === "thread.turn-start-requested" &&
+              savedEvent.payload.releasedRunId === undefined
+            ) {
               const thread = nextCommandReadModel.threads.find(
                 (candidate) => candidate.id === savedEvent.payload.threadId,
               );
