@@ -10,6 +10,7 @@
  *
  * @module OrchestrationEngineService
  */
+import type { SubscriptionReplay } from "../../persistence/Services/OrchestrationEventStore.ts";
 import type {
   OrchestrationClientOrigin,
   OrchestrationCommand,
@@ -32,15 +33,13 @@ export interface CommandDispatchResult {
 /**
  * OrchestrationEngineShape - Service API for orchestration command and event flow.
  */
-export interface OrchestrationEngineShape {
+export interface OrchestrationEngineShape extends SubscriptionReplay {
   /**
    * Replay persisted orchestration events from an exclusive sequence cursor.
    *
    * @param fromSequenceExclusive - Sequence cursor (exclusive).
    * @param limit - Maximum number of events to read. Defaults to the event
-   *   store's page-bounded default; pass a higher value when the caller must
-   *   read every event after the cursor (e.g. per-thread catch-up that filters
-   *   a small subset out of a potentially larger global range).
+   *   store's page-bounded default. Use replayShell or replayThread for resuming subscriptions.
    * @returns Stream containing ordered events.
    */
   readonly readEvents: (

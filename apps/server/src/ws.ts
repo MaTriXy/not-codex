@@ -41,7 +41,7 @@ import {
   OrchestrationGetSnapshotError,
   OrchestrationGetTurnDiffError,
   ORCHESTRATION_WS_METHODS,
-  type ProjectId,
+  ProjectId,
   type ProjectEntriesFailure,
   type ProjectFileFailure,
   type ProjectFileOperation,
@@ -111,9 +111,11 @@ import * as VcsProvisioningService from "./vcs/VcsProvisioningService.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import * as ReviewService from "./review/ReviewService.ts";
 import {
+  estimateSerializedBytes,
   bufferLiveEvents,
   type LiveStreamBufferError,
 } from "./orchestration-v2/LiveStreamBudget.ts";
+import { shellChange, type ShellChange } from "./orchestration-v2/ShellChangeLog.ts";
 import { makeLaunchWorkspace } from "./orchestration-v2/LaunchWorkspace.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
@@ -300,10 +302,13 @@ export function isThreadDetailEvent(event: OrchestrationEvent): event is Extract
   return (
     event.type === "thread.message-sent" ||
     (event.type === "thread.meta-updated" &&
-      (event.payload.queueMove !== undefined || event.payload.modelSelection !== undefined)) ||
+      (event.payload.queueMove !== undefined ||
+        event.payload.queueRelease !== undefined ||
+        event.payload.modelSelection !== undefined)) ||
     (event.type === "thread.turn-start-requested" &&
       (event.payload.queueAfterActive === true || event.payload.releasedRunId !== undefined)) ||
-    (event.type === "thread.turn-interrupt-requested" && event.payload.turnId === undefined) ||
+    (event.type === "thread.turn-interrupt-requested" &&
+      (event.payload.turnId === undefined || event.payload.holdQueue === true)) ||
     event.type === "thread.session-stop-requested" ||
     event.type === "thread.archived" ||
     event.type === "thread.proposed-plan-upserted" ||
@@ -315,18 +320,6 @@ export function isThreadDetailEvent(event: OrchestrationEvent): event is Extract
 }
 
 const PROVIDER_STATUS_DEBOUNCE_MS = 200;
-
-// When a resuming client's cursor is more than this many events behind the
-// current head, skip the per-event catch-up replay and send a fresh shell
-// snapshot instead. Replaying each intervening event costs a shell refetch;
-// past this gap a single O(active-threads) snapshot is cheaper and bounded.
-// Matches the event store's default page size.
-const SHELL_RESUME_MAX_GAP = 1_000;
-
-// Thread replay reads a global event range and filters afterwards. A stale
-// cursor can otherwise decode hundreds of thousands of unrelated payloads and
-// exhaust memory; beyond this gap, converge from a fresh thread snapshot.
-const THREAD_RESUME_MAX_GAP = 1_000;
 
 const RPC_REQUIRED_SCOPE = new Map<string, AuthEnvironmentScope>([
   [AUTOMATION_WS_METHODS.listDefinitions, AuthOrchestrationReadScope],
@@ -700,18 +693,22 @@ const makeWsRpcLayer = (
       };
 
       const toShellStreamEvent = (
-        event: OrchestrationEvent,
-      ): Effect.Effect<Option.Option<OrchestrationShellStreamEvent>, never, never> => {
+        event: ShellChange,
+      ): Effect.Effect<
+        Option.Option<OrchestrationShellStreamEvent>,
+        OrchestrationGetSnapshotError,
+        never
+      > => {
         switch (event.type) {
           case "project.created":
           case "project.meta-updated":
-            return projectUpsertOrRemove(event.payload.projectId, event.sequence);
+            return projectUpsertOrRemove(ProjectId.make(event.aggregateId), event.sequence);
           case "project.deleted":
             return Effect.succeed(
               Option.some({
                 kind: "project-removed" as const,
                 sequence: event.sequence,
-                projectId: event.payload.projectId,
+                projectId: ProjectId.make(event.aggregateId),
               }),
             );
           case "thread.deleted":
@@ -720,11 +717,11 @@ const makeWsRpcLayer = (
               Option.some({
                 kind: "thread-removed" as const,
                 sequence: event.sequence,
-                threadId: event.payload.threadId,
+                threadId: ThreadId.make(event.aggregateId),
               }),
             );
           case "thread.unarchived":
-            return threadUpsertOrRemove(event.payload.threadId, event.sequence);
+            return threadUpsertOrRemove(ThreadId.make(event.aggregateId), event.sequence);
           default:
             if (event.aggregateKind !== "thread") {
               return Effect.succeed(Option.none());
@@ -736,13 +733,13 @@ const makeWsRpcLayer = (
       // Coalescing makes each projection read represent every event for that
       // aggregate in the current window. Retry a typed persistence failure once
       // so a brief read failure cannot strand the shell at its previous state.
-      // If both attempts fail, log and drop the stream item; treating an error as
-      // a missing row would incorrectly remove a still-active aggregate.
+      // Fail the subscription if both attempts fail. Advancing a cursor past
+      // an unread row would leave the client permanently out of sync.
       const retryShellProjectionRead = <A, E>(
         aggregateKind: "project" | "thread",
         aggregateId: string,
         read: Effect.Effect<A, E>,
-      ): Effect.Effect<Option.Option<A>, never, never> =>
+      ): Effect.Effect<Option.Option<A>, OrchestrationGetSnapshotError, never> =>
         read.pipe(
           Effect.retry({ times: 1 }),
           Effect.map(Option.some),
@@ -753,13 +750,23 @@ const makeWsRpcLayer = (
               error,
             }),
           ),
-          Effect.orElseSucceed(() => Option.none()),
+          Effect.mapError(
+            (cause) =>
+              new OrchestrationGetSnapshotError({
+                message: "Failed to refresh orchestration shell row",
+                cause,
+              }),
+          ),
         );
 
       const projectUpsertOrRemove = (
         projectId: ProjectId,
         sequence: number,
-      ): Effect.Effect<Option.Option<OrchestrationShellStreamEvent>, never, never> =>
+      ): Effect.Effect<
+        Option.Option<OrchestrationShellStreamEvent>,
+        OrchestrationGetSnapshotError,
+        never
+      > =>
         retryShellProjectionRead(
           "project",
           projectId,
@@ -792,7 +799,11 @@ const makeWsRpcLayer = (
       const threadUpsertOrRemove = (
         threadId: ThreadId,
         sequence: number,
-      ): Effect.Effect<Option.Option<OrchestrationShellStreamEvent>, never, never> =>
+      ): Effect.Effect<
+        Option.Option<OrchestrationShellStreamEvent>,
+        OrchestrationGetSnapshotError,
+        never
+      > =>
         retryShellProjectionRead(
           "thread",
           threadId,
@@ -824,12 +835,16 @@ const makeWsRpcLayer = (
       // monotonically increasing order.
       const SHELL_REFETCH_CONCURRENCY = 8;
       const coalesceShellEvents = (
-        events: ReadonlyArray<OrchestrationEvent>,
-      ): Effect.Effect<ReadonlyArray<OrchestrationShellStreamEvent>, never, never> =>
+        events: ReadonlyArray<ShellChange>,
+      ): Effect.Effect<
+        ReadonlyArray<OrchestrationShellStreamEvent>,
+        OrchestrationGetSnapshotError,
+        never
+      > =>
         Effect.gen(function* () {
           if (events.length === 0) return [];
 
-          const latestByAggregate = new Map<string, OrchestrationEvent>();
+          const latestByAggregate = new Map<string, ShellChange>();
           for (const event of events) {
             latestByAggregate.set(`${event.aggregateKind}:${event.aggregateId}`, event);
           }
@@ -849,8 +864,8 @@ const makeWsRpcLayer = (
         new OrchestrationGetSnapshotError({ message: cause.message, cause });
 
       const coalesceShellStream = <E, R>(
-        stream: Stream.Stream<OrchestrationEvent, E, R>,
-      ): Stream.Stream<OrchestrationShellStreamEvent, E, R> =>
+        stream: Stream.Stream<ShellChange, E, R>,
+      ): Stream.Stream<OrchestrationShellStreamEvent, E | OrchestrationGetSnapshotError, R> =>
         stream.pipe(
           Stream.groupedWithin(SHELL_COALESCE_MAX_CHUNK, SHELL_COALESCE_WINDOW),
           Stream.mapEffect(coalesceShellEvents),
@@ -1446,10 +1461,16 @@ const makeWsRpcLayer = (
               // replay so events published during either operation are buffered.
               // Coalescing prevents high-frequency activity from serializing a
               // database refetch for every event.
-              const live = yield* bufferLiveEvents(orchestrationEngine.subscribeDomainEvents);
-              const bufferedLiveStream = coalesceShellStream(live).pipe(
-                Stream.mapError(resumeAfterOverflow),
+              const live = yield* bufferLiveEvents(
+                orchestrationEngine.subscribeDomainEvents.pipe(Effect.map(Stream.map(shellChange))),
               );
+              const liveAfter = (sequence: number) =>
+                coalesceShellStream(
+                  live.pipe(
+                    Stream.filter((event) => event.sequence > sequence),
+                    Stream.mapError(resumeAfterOverflow),
+                  ),
+                );
 
               const loadSnapshot = projectionSnapshotQuery.getShellSnapshot().pipe(
                 Effect.tapError((cause) =>
@@ -1464,45 +1485,28 @@ const makeWsRpcLayer = (
                 ),
               );
 
-              // When the client already holds a shell snapshot (cached, or loaded
-              // over HTTP) it passes that snapshot's sequence, and we resume by
-              // replaying shell events after it. Stale or invalid cursors fall
-              // back to a fresh bounded snapshot instead of causing an unbounded
-              // replay. Overlapping replay/live events are deduped by sequence on
-              // the client.
               if (input.afterSequence !== undefined) {
-                const afterSequence = input.afterSequence;
-                const headSequence = yield* orchestrationEngine.latestSequence;
-                const replayGap = headSequence - afterSequence;
-                if (replayGap < 0 || replayGap > SHELL_RESUME_MAX_GAP) {
-                  const snapshot = yield* loadSnapshot;
-                  return Stream.concat(
-                    Stream.make({ kind: "snapshot" as const, snapshot }),
-                    bufferedLiveStream,
+                const head = yield* orchestrationEngine.latestSequence;
+                const changes = yield* orchestrationEngine
+                  .replayShell(input.afterSequence, head)
+                  .pipe(
+                    Effect.mapError(
+                      (cause) =>
+                        new OrchestrationGetSnapshotError({
+                          message: "Failed to replay orchestration shell events",
+                          cause,
+                        }),
+                    ),
                   );
+                if (changes !== undefined) {
+                  const rows = yield* coalesceShellEvents(changes);
+                  return Stream.concat(Stream.fromIterable(rows), liveAfter(head));
                 }
-
-                const catchUpStream = coalesceShellStream(
-                  orchestrationEngine.readEvents(afterSequence, replayGap),
-                ).pipe(
-                  Stream.mapError(
-                    (cause) =>
-                      new OrchestrationGetSnapshotError({
-                        message: "Failed to replay orchestration shell events",
-                        cause,
-                      }),
-                  ),
-                );
-                return Stream.concat(catchUpStream, bufferedLiveStream);
               }
-
               const snapshot = yield* loadSnapshot;
               return Stream.concat(
-                Stream.make({
-                  kind: "snapshot" as const,
-                  snapshot,
-                }),
-                bufferedLiveStream,
+                Stream.make({ kind: "snapshot" as const, snapshot }),
+                liveAfter(snapshot.snapshotSequence),
               );
             }),
             { "rpc.aggregate": "orchestration" },
@@ -1540,51 +1544,43 @@ const makeWsRpcLayer = (
                   Effect.map(Stream.filter(isThisThreadDetailEvent)),
                 ),
               );
-              const bufferedLiveStream = live.pipe(
-                Stream.map((event) => ({
-                  kind: "event" as const,
-                  event: projectActivityEvent(event),
-                })),
-                Stream.mapError(resumeAfterOverflow),
-              );
-
-              // When the client already loaded the snapshot over HTTP it passes
-              // that snapshot's sequence, and we resume the live subscription by
-              // replaying persisted events after it instead of re-sending the
-              // (potentially multi-KB) snapshot frame over the socket.
-              //
-              // The live PubSub subscription must be attached *before* draining
-              // the catch-up replay, otherwise events published during the replay
-              // window are dropped (they are past the persisted tail the replay
-              // read, but the live stream is not yet subscribed). So fork the
-              // live stream into a buffer bound to this stream's scope, then emit
-              // catch-up followed by the buffered/ongoing live events. Overlapping
-              // events are deduped by sequence on the client.
+              const toItem = (event: OrchestrationEvent) => ({
+                kind: "event" as const,
+                event: projectActivityEvent(event),
+              });
+              const liveAfter = (sequence: number) =>
+                live.pipe(
+                  Stream.filter((event) => event.sequence > sequence),
+                  Stream.map(toItem),
+                  Stream.mapError(resumeAfterOverflow),
+                );
               if (input.afterSequence !== undefined) {
-                const afterSequence = input.afterSequence;
-                const headSequence = yield* orchestrationEngine.latestSequence;
-                const replayGap = headSequence - afterSequence;
-                if (replayGap >= 0 && replayGap <= THREAD_RESUME_MAX_GAP) {
-                  const catchUpStream = orchestrationEngine
-                    .readEvents(afterSequence, replayGap)
-                    .pipe(
-                      Stream.filter(isThisThreadDetailEvent),
-                      Stream.map((event) => ({
-                        kind: "event" as const,
-                        event: projectActivityEvent(event),
-                      })),
-                      Stream.mapError(
-                        (cause) =>
-                          new OrchestrationGetSnapshotError({
-                            message: `Failed to replay thread ${input.threadId} events`,
-                            cause,
-                          }),
-                      ),
-                    );
-                  return Stream.concat(catchUpStream, bufferedLiveStream);
+                const head = yield* orchestrationEngine.latestSequence;
+                const replay = yield* orchestrationEngine
+                  .replayThread(input.threadId, input.afterSequence, head)
+                  .pipe(
+                    Effect.mapError(
+                      (cause) =>
+                        new OrchestrationGetSnapshotError({
+                          message: `Failed to replay thread ${input.threadId} events`,
+                          cause,
+                        }),
+                    ),
+                  );
+                if (replay !== undefined) {
+                  // Headers and JSON escaping can push a small stored replay
+                  // past the wire budget. Decide before emitting the first item.
+                  const items = [];
+                  let bytes = 0;
+                  for (const event of replay) {
+                    const item = toItem(event);
+                    bytes += estimateSerializedBytes(item);
+                    if (bytes > 1_048_576) break;
+                    items.push(item);
+                  }
+                  if (items.length === replay.length)
+                    return Stream.concat(Stream.fromIterable(items), liveAfter(head));
                 }
-                // A large gap or cursor ahead of authoritative state falls
-                // through to the fresh-snapshot path below.
               }
 
               const snapshot = yield* projectionSnapshotQuery
@@ -1614,7 +1610,7 @@ const makeWsRpcLayer = (
                   kind: "snapshot" as const,
                   snapshot: projectThreadDetailSnapshot(snapshot.value),
                 }),
-                bufferedLiveStream,
+                liveAfter(snapshot.value.snapshotSequence),
               );
             }),
             { "rpc.aggregate": "orchestration" },

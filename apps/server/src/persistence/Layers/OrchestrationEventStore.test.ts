@@ -1,4 +1,4 @@
-import { CommandId, EventId, ProjectId } from "@notcodex/contracts";
+import { CommandId, EventId, ProjectId, ThreadId, TurnId } from "@notcodex/contracts";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -16,6 +16,93 @@ const layer = it.layer(
   OrchestrationEventStoreLive.pipe(Layer.provideMerge(SqlitePersistenceMemory)),
 );
 
+layer("Subscription replay", (it) => {
+  it.effect(
+    "resumes only visible thread events across a large unrelated gap and stops at the captured head",
+    () =>
+      Effect.gen(function* () {
+        const store = yield* OrchestrationEventStore;
+        const sql = yield* SqlClient.SqlClient;
+        const threadId = ThreadId.make("replay");
+        const now = "2026-01-01T00:00:00.000Z";
+        const base = {
+          aggregateKind: "thread" as const,
+          aggregateId: threadId,
+          occurredAt: now,
+          commandId: null,
+          causationEventId: null,
+          correlationId: null,
+          metadata: {},
+        };
+        const first = yield* store.append({
+          ...base,
+          eventId: EventId.make("hold"),
+          type: "thread.turn-interrupt-requested",
+          payload: { threadId, turnId: TurnId.make("active"), holdQueue: true, createdAt: now },
+        });
+        // Unrelated rows deliberately have undecodable payloads.
+        yield* sql`WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<1100)
+        INSERT INTO orchestration_events(event_id,aggregate_kind,stream_id,stream_version,event_type,occurred_at,actor_kind,payload_json,metadata_json)
+        SELECT 'noise-'||n,'thread','other',n,'thread.message-sent',${now},'server','{}','{}' FROM seq`;
+        yield* store.append({
+          ...base,
+          eventId: EventId.make("title"),
+          type: "thread.meta-updated",
+          payload: { threadId, title: "Only in shell", updatedAt: now },
+        });
+        const release = yield* store.append({
+          ...base,
+          eventId: EventId.make("release"),
+          type: "thread.meta-updated",
+          payload: { threadId, queueRelease: {}, updatedAt: now },
+        });
+        yield* store.append({
+          ...base,
+          eventId: EventId.make("later"),
+          type: "thread.archived",
+          payload: { threadId, archivedAt: now, updatedAt: now },
+        });
+        assert.deepEqual(
+          yield* store.replayThread(threadId, first.sequence - 1, release.sequence),
+          [first, release],
+        );
+        assert.deepEqual(
+          yield* store.replayThread(threadId, first.sequence, release.sequence - 1),
+          [],
+        );
+        assert.isUndefined(yield* store.replayThread(threadId, release.sequence, first.sequence));
+        assert.isUndefined(yield* store.replayShell(first.sequence, release.sequence));
+        const shell = yield* store.replayShell(release.sequence - 2, release.sequence);
+        assert.deepEqual(
+          shell?.map((row) => row.sequence),
+          [release.sequence - 1, release.sequence],
+        );
+        assert.isFalse("payload" in shell![0]!);
+      }),
+  );
+  it.effect("falls back before decoding a replay past its event count or raw byte budget", () =>
+    Effect.gen(function* () {
+      const store = yield* OrchestrationEventStore;
+      const sql = yield* SqlClient.SqlClient;
+      const threadId = ThreadId.make("budget");
+      const now = "2026-01-01T00:00:00.000Z";
+      const [first] = yield* sql<{
+        sequence: number;
+      }>`WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<129)
+        INSERT INTO orchestration_events(event_id,aggregate_kind,stream_id,stream_version,event_type,occurred_at,actor_kind,payload_json,metadata_json)
+        SELECT 'budget-'||n,'thread',${threadId},n,'thread.archived',${now},'server',json_object('threadId',${threadId},'archivedAt',${now},'updatedAt',${now}),'{}' FROM seq RETURNING sequence`;
+      const after = first!.sequence - 1;
+      assert.lengthOf((yield* store.replayThread(threadId, after, after + 128))!, 128);
+      assert.isUndefined(yield* store.replayThread(threadId, after, after + 129));
+      yield* sql`UPDATE orchestration_events SET payload_json=json_object('tooLarge',${"é".repeat(530000)}) WHERE sequence=${after + 1}`;
+      assert.isUndefined(yield* store.replayThread(threadId, after, after + 1));
+      yield* sql`UPDATE orchestration_events SET payload_json=json_object('tooLarge',${"x".repeat(8 * 1024 * 1024)}) WHERE sequence=${after + 1}`;
+      assert.isUndefined(yield* store.replayShell(after, after + 1));
+      yield* sql`DELETE FROM orchestration_events WHERE sequence=${after + 2}`;
+      assert.isUndefined(yield* store.replayShell(after + 1, after + 3));
+    }),
+  );
+});
 layer("OrchestrationEventStore", (it) => {
   it.effect("stores json columns as strings and replays CLI-origin events", () =>
     Effect.gen(function* () {

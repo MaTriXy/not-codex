@@ -1,3 +1,4 @@
+import { snapshotOnlyReplay } from "../../test/snapshotOnlyReplay.ts";
 import * as NodeCrypto from "node:crypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 
@@ -471,6 +472,7 @@ describe.sequential("signRelayAgentActivityPublishProof", () => {
         } satisfies OrchestrationThreadShell;
 
         const orchestrationEngine = {
+          ...snapshotOnlyReplay,
           readEvents: () => Stream.empty,
           dispatch: () => Effect.succeed({ sequence: 1 }),
           streamDomainEvents: Stream.fromQueue(events),
@@ -665,6 +667,7 @@ describe.sequential("signRelayAgentActivityPublishProof", () => {
             getDescriptor: Effect.succeed(descriptor),
           }),
           Layer.succeed(OrchestrationEngineService, {
+            ...snapshotOnlyReplay,
             readEvents: () => Stream.empty,
             dispatch: () => Effect.succeed({ sequence: 1 }),
             streamDomainEvents: Stream.fromQueue(events),

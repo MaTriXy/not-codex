@@ -9,17 +9,31 @@
  *
  * @module OrchestrationEventStore
  */
-import { OrchestrationEvent } from "@notcodex/contracts";
+import type { ShellChange } from "../../orchestration-v2/ShellChangeLog.ts";
+import type { OrchestrationEvent, ThreadId } from "@notcodex/contracts";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type * as Stream from "effect/Stream";
 
 import type { OrchestrationEventStoreError } from "../Errors.ts";
 
+/** Undefined requests a new snapshot. An empty array is a successful resume. */
+export interface SubscriptionReplay {
+  readonly replayShell: (
+    afterSequence: number,
+    throughSequence: number,
+  ) => Effect.Effect<readonly ShellChange[] | undefined, OrchestrationEventStoreError>;
+  readonly replayThread: (
+    threadId: ThreadId,
+    afterSequence: number,
+    throughSequence: number,
+  ) => Effect.Effect<readonly OrchestrationEvent[] | undefined, OrchestrationEventStoreError>;
+}
+
 /**
  * OrchestrationEventStoreShape - Service API for orchestration event persistence.
  */
-export interface OrchestrationEventStoreShape {
+export interface OrchestrationEventStoreShape extends SubscriptionReplay {
   /**
    * Persist a new orchestration event.
    *
