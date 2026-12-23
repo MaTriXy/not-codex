@@ -1543,7 +1543,11 @@ const makeOrchestrationProjectionPipeline = Effect.fn("makeOrchestrationProjecti
               // answer for history reconstruction after a rewind.
               assistantMessageId:
                 event.payload.assistantMessageId ?? existingTurn.value.assistantMessageId,
-              state: turnStillRunning ? existingTurn.value.state : nextState,
+              // A successful snapshot does not complete an interrupted provider turn.
+              state:
+                turnStillRunning || existingTurn.value.state === "interrupted"
+                  ? existingTurn.value.state
+                  : nextState,
               checkpointTurnCount: event.payload.checkpointTurnCount,
               checkpointRef: event.payload.checkpointRef,
               checkpointStatus: event.payload.status,

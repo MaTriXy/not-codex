@@ -6572,7 +6572,12 @@
     {
       "sha": "9e19b7f7e1ab504e05ee73df51c7fc7700f246af",
       "disposition": "defer",
-      "notes": "Codex CLI 0.179.0 accepted turn/start with empty input after interruption against a local model endpoint. Wire provider-specific continuation to delivered runs with exact native session ownership. Never substitute the original prompt for a delivered turn."
+      "notes": "Ported Codex continuation on web, desktop and mobile. Match the interrupted V2 run to the provider instance and native thread. Send an empty turn without replaying the prompt or attachments. Other providers still need separate continuation support."
+    },
+    {
+      "sha": "a34427662be58a39191192b54f631f3e628bf617",
+      "disposition": "port",
+      "notes": "On desktop and web, Enter in an empty composer resumes a confirmed Codex interruption when Resume Codex is available. Keep attachments, pending requests, plan actions, and unsent messages on their existing paths."
     }
   ]
 }

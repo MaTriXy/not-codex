@@ -90,6 +90,16 @@ It keeps your current draft. Held messages can follow the resumed request.
 
 Sending a different message first removes the resume option.
 
+### Resume an interrupted Codex run
+
+After you select **Stop generation**, wait for Codex to confirm the stop.
+Select **Resume Codex** to continue in the same Codex conversation.
+On desktop and web, you can also press Enter in an empty message box.
+Not Codex keeps your draft and does not resend your message or files.
+
+The option requires a server that supports Codex resume.
+Sending another message or changing the provider removes the option.
+
 ## Start a thread without a project
 
 Select **Add project** and then **No project** on a supported server.

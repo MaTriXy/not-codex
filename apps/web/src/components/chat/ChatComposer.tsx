@@ -556,6 +556,7 @@ export interface ChatComposerProps {
   canEditWaitingAttachments?: boolean;
   onEditWaiting?: ((edit: WaitingRunEdit) => Promise<boolean>) | undefined;
   waitingControls?: WaitingQueueControls | undefined;
+  resumeInterruptedCodex?: (() => void) | undefined;
   resumeUnsentRun?: (() => void) | undefined;
   retryPreparation?: (() => void) | undefined;
   onMoveWaiting?: ((runId: RunId, beforeRunId: RunId | null) => void) | undefined;
@@ -2106,6 +2107,30 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       key === "Enter" &&
       shouldSubmitComposerOnEnter({ isMobileViewport, shiftKey: event.shiftKey })
     ) {
+      // An empty Enter can continue a delivered turn. Never resend an unsent message this way.
+      if (
+        props.resumeInterruptedCodex &&
+        !props.retryPreparation &&
+        !props.resumeUnsentRun &&
+        !showComposerTopDrawer &&
+        !composerFooterHasWideActions &&
+        !composerSendState.hasSendableContent &&
+        !composerTerminalContexts.length &&
+        !promptRef.current.trim()
+      ) {
+        if (
+          !event.repeat &&
+          !isSendBusy &&
+          !isConnecting &&
+          !isPreparingWorktree &&
+          !isSendDisabled &&
+          environmentUnavailable === null &&
+          !(activeThreadId && pendingImageCompressionsRef.current.has(activeThreadId))
+        ) {
+          props.resumeInterruptedCodex();
+        }
+        return true;
+      }
       submitComposer();
       return true;
     }
@@ -2614,14 +2639,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       className="chat-composer-glass-shell mx-auto w-full min-w-0 max-w-3xl [--chat-composer-drawer-inset:1.375rem] [--glass-blur:16px] [--glass-saturation:135%]"
       data-chat-composer-form="true"
     >
-      {props.retryPreparation || props.resumeUnsentRun ? (
+      {props.retryPreparation || props.resumeUnsentRun || props.resumeInterruptedCodex ? (
         <button
           type="button"
           className="mb-2 rounded-lg border border-border px-3 py-1.5 text-sm hover:bg-accent disabled:opacity-50"
           disabled={environmentUnavailable !== null || isConnecting}
-          onClick={props.retryPreparation ?? props.resumeUnsentRun}
+          onClick={props.retryPreparation ?? props.resumeUnsentRun ?? props.resumeInterruptedCodex}
         >
-          {props.retryPreparation ? "Retry worktree setup" : "Resume unsent message"}
+          {props.retryPreparation
+            ? "Retry worktree setup"
+            : props.resumeUnsentRun
+              ? "Resume unsent message"
+              : "Resume Codex"}
         </button>
       ) : null}
       {activeThread?.waitingRuns?.length ? (

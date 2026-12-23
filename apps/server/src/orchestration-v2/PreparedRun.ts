@@ -164,7 +164,26 @@ export const makePreparedRuns = Effect.gen(function* () {
     return !!row;
   });
 
-  const unsentSequence = Effect.fn("PreparedRun.unsentSequence")(function* (
+  // Only a confirmed provider interruption creates a native resume option.
+  // A Stop request can race with a successful reply.
+  const markInterrupted = Effect.fn("PreparedRun.markInterrupted")(function* (
+    threadId: ThreadId,
+    instanceId: string,
+    turnId: string,
+  ) {
+    const [row] = yield* sql<{ runId: RunId }>`UPDATE orchestration_v2_effect_outbox
+      SET effect_type='provider-turn.interrupted'
+      WHERE thread_id=${threadId} AND effect_type='provider-turn.start' AND status='succeeded'
+        AND effect_id=(SELECT b.run_id FROM orchestration_v2_provider_returns b
+          JOIN orchestration_v2_projection_run_attempts a ON a.run_id=b.run_id AND a.thread_id=b.thread_id
+          WHERE b.thread_id=${threadId} AND b.provider_instance_id=${instanceId}
+            AND a.provider_turn_id=${turnId} AND a.status='running'
+            AND json_extract(a.payload_json,'$.nativeThreadId')!='')
+      RETURNING effect_id AS runId`;
+    return row?.runId;
+  });
+
+  const resumeSequence = Effect.fn("PreparedRun.resumeSequence")(function* (
     command: Extract<OrchestrationCommand, { type: "run.resume" }>,
   ) {
     const [row] = yield* sql<{ sequence: number }>`SELECT e.event_sequence AS sequence
@@ -173,8 +192,12 @@ export const makePreparedRuns = Effect.gen(function* () {
       JOIN projection_thread_messages m ON m.thread_id=r.thread_id
         AND m.message_id=json_extract(r.payload_json,'$.userMessageId')
       WHERE e.thread_id=${command.threadId} AND e.effect_id=${command.runId}
-        AND e.effect_type='provider-turn.workspace-missing' AND e.status='failed' AND e.attempt_count=0
-        AND r.status='failed' AND m.role='user' AND m.turn_id IS NULL
+        AND m.role='user' AND ${
+          command.native
+            ? sql`e.effect_type='provider-turn.interrupted' AND e.status='succeeded' AND r.status='interrupted'`
+            : sql`e.effect_type='provider-turn.workspace-missing' AND e.status='failed' AND e.attempt_count=0
+            AND r.status='failed' AND m.turn_id IS NULL`
+        }
         AND NOT EXISTS (SELECT 1 FROM orchestration_v2_effect_outbox other
           WHERE other.thread_id=e.thread_id AND other.status IN ('pending','running')
           AND other.effect_type!='provider-turn.wait')`;
@@ -184,7 +207,7 @@ export const makePreparedRuns = Effect.gen(function* () {
   const invalidate = (event: OrchestrationEvent) =>
     invalidatesPreparedRun(event) && "threadId" in event.payload
       ? sql`UPDATE orchestration_v2_effect_outbox SET effect_type='provider-turn.start'
-          WHERE thread_id=${event.payload.threadId} AND status='failed' AND (effect_type='provider-turn.prepare-failed'
+          WHERE thread_id=${event.payload.threadId} AND (effect_type IN ('provider-turn.prepare-failed','provider-turn.interrupted')
             OR (${invalidatesUnsentRun(event) ? 1 : 0}=1 AND effect_type='provider-turn.workspace-missing'))`.pipe(
           Effect.asVoid,
         )
@@ -192,7 +215,8 @@ export const makePreparedRuns = Effect.gen(function* () {
 
   return {
     markUnsent,
-    unsentSequence,
+    markInterrupted,
+    resumeSequence,
     unfinishedLaunch,
     phase,
     transition,
@@ -210,17 +234,20 @@ export const failedDeliveries = (sql: SqlClient.SqlClient, threadId: ThreadId | 
     runId: RunId;
     kind: string;
   }>`SELECT thread_id AS "threadId",effect_id AS "runId",effect_type AS kind
-    FROM orchestration_v2_effect_outbox WHERE status='failed'
-    AND effect_type IN ('provider-turn.prepare-failed','provider-turn.workspace-missing')
+    FROM orchestration_v2_effect_outbox WHERE ((status='failed'
+    AND effect_type IN ('provider-turn.prepare-failed','provider-turn.workspace-missing'))
+    OR (effect_type='provider-turn.interrupted' AND status='succeeded'))
     ${threadId === null ? sql`` : sql`AND thread_id=${threadId}`}`.pipe(
     Effect.map(
       (rows) =>
         new Map(
           rows.map((row) => [
             row.threadId,
-            row.kind === "provider-turn.workspace-missing"
-              ? { resumableRunId: row.runId }
-              : { failedPreparationRunId: row.runId },
+            row.kind === "provider-turn.interrupted"
+              ? { nativeResumeRunId: row.runId }
+              : row.kind === "provider-turn.workspace-missing"
+                ? { resumableRunId: row.runId }
+                : { failedPreparationRunId: row.runId },
           ]),
         ),
     ),

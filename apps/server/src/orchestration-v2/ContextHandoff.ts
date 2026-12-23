@@ -129,6 +129,29 @@ export const makeContextHandoffs = Effect.gen(function* () {
     yield* stage(threadId, id, target, source);
     return true;
   });
+
+  const interrupted = Effect.fn("ContextHandoff.interrupted")(function* (
+    threadId: ThreadId,
+    runId: string,
+  ) {
+    const [row] = yield* sql<{
+      identity: string;
+      nativeThreadId: string;
+      runId: string;
+      instanceId: ProviderInstanceId;
+    }>`SELECT b.identity_hash AS identity,b.run_id AS runId,b.provider_instance_id AS instanceId,
+        json_extract(a.payload_json,'$.nativeThreadId') AS nativeThreadId
+      FROM orchestration_v2_provider_returns b
+      JOIN orchestration_v2_projection_runs r ON r.run_id=b.run_id AND r.thread_id=b.thread_id
+        AND r.provider_instance_id=b.provider_instance_id AND r.status='interrupted'
+      JOIN orchestration_v2_projection_run_attempts a ON a.run_id=r.run_id AND a.status='interrupted'
+      JOIN projection_turns t ON t.thread_id=b.thread_id AND t.turn_id=a.provider_turn_id AND t.state='interrupted'
+        AND t.pending_message_id=json_extract(r.payload_json,'$.userMessageId')
+      WHERE b.thread_id=${threadId} AND b.run_id=${runId} AND json_extract(a.payload_json,'$.nativeThreadId')!=''
+        AND NOT EXISTS (SELECT 1 FROM orchestration_v2_pending_context_handoffs h WHERE h.thread_id=b.thread_id)`;
+    return row;
+  });
+
   // A failed or uncertain send cannot be a resume point. Even a successful
   // attempt must still identify the same visible user turn after replay.
   const lastSeen = Effect.fn("ContextHandoff.lastSeen")(function* (
@@ -417,6 +440,7 @@ export const makeContextHandoffs = Effect.gen(function* () {
     isBusy,
     readExchanges,
     forkHistory,
+    interrupted,
     rememberNativeReply,
     saveFork,
     pending,

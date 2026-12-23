@@ -82,11 +82,13 @@ export function applyThreadDetailEvent(
 ): ThreadDetailReducerResult {
   const clearPreparation = thread.failedPreparationRunId && invalidatesPreparedRun(event);
   const clearResume = thread.resumableRunId && invalidatesUnsentRun(event);
-  if (clearPreparation || clearResume) {
+  const clearNative = thread.nativeResumeRunId && invalidatesPreparedRun(event);
+  if (clearPreparation || clearResume || clearNative) {
     const cleared = {
       ...thread,
       ...(clearPreparation ? { failedPreparationRunId: undefined } : {}),
       ...(clearResume ? { resumableRunId: undefined } : {}),
+      ...(clearNative ? { nativeResumeRunId: undefined } : {}),
     };
     const result = reduceThreadDetailEvent(cleared, event);
     return result.kind === "unchanged" ? { kind: "updated", thread: cleared } : result;
@@ -546,6 +548,9 @@ function reduceThreadDetailEvent(
             ? { pendingMergeBackFrom: undefined }
             : {}),
           ...heldQueuePatch(thread, event.payload.holdQueue),
+          ...(event.payload.nativeResumeRunId
+            ? { nativeResumeRunId: event.payload.nativeResumeRunId }
+            : {}),
           ...(event.payload.resumableRunId ? { resumableRunId: event.payload.resumableRunId } : {}),
           ...(event.payload.failedPreparationRunId
             ? { failedPreparationRunId: event.payload.failedPreparationRunId }
@@ -632,7 +637,11 @@ function reduceThreadDetailEvent(
         (thread.latestTurn === null || thread.latestTurn.turnId === event.payload.turnId)
           ? {
               turnId: event.payload.turnId,
-              state: checkpointStatusToTurnState(event.payload.status),
+              state:
+                thread.latestTurn?.state === "interrupted" &&
+                thread.session?.status === "interrupted"
+                  ? "interrupted"
+                  : checkpointStatusToTurnState(event.payload.status),
               requestedAt: thread.latestTurn?.requestedAt ?? event.payload.completedAt,
               startedAt: thread.latestTurn?.startedAt ?? event.payload.completedAt,
               completedAt: event.payload.completedAt,

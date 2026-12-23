@@ -1260,8 +1260,12 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
             createdAt,
             manualContinuationOfRunId: command.runId,
             ...(modelSelection ? { modelSelection } : {}),
-            ...(sourceProposedPlan ? { sourceProposedPlan } : {}),
-            ...(freshContext ? { freshContext } : {}),
+            ...(sourceProposedPlan && !command.native ? { sourceProposedPlan } : {}),
+            ...(command.native
+              ? { nativeContinuation: true as const }
+              : freshContext
+                ? { freshContext }
+                : {}),
             ...(creationSource ? { creationSource } : {}),
             runtimeMode: thread.runtimeMode,
             interactionMode: thread.interactionMode,

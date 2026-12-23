@@ -1916,18 +1916,21 @@ thread. A new run links to the failed run through `manualContinuationOfRunId`.
 It uses the original user message and stored attachments. Keep the current
 draft separate. A later send or a provider switch invalidates the marker.
 
-This covers requests blocked by a missing folder. Continuing work that
-already reached the provider still needs native session support.
-
-### Native continuation check
+## Resume an interrupted Codex run
 
 For `9e19b7f7e1`, Codex CLI 0.179.0 accepted `turn/start` with an empty
 input array after `turn/interrupt`. The local test endpoint saw the original
 prompt once in the second request. The second turn had a new ID and completed.
 
-Keep this operation separate from retrying an unsent message. Check the
-native thread ID and provider instance before offering native continuation.
-A new or replaced session cannot continue the original turn this way.
+Offer **Resume Codex** only after the provider confirms the interruption.
+Keep the interruption when a later workspace checkpoint succeeds.
+The server checks the original message, provider instance, workspace and
+native thread. It links the new run to the interrupted run. It sends no
+text or attachments. A second click cannot start the same continuation twice.
+
+The browser tests used a local model endpoint with the real Codex CLI.
+Both the live session and a server restart kept one user message and the
+same native thread. Other providers still need separate continuation support.
 
 ## Continuing the review
 

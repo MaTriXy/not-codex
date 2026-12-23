@@ -493,6 +493,7 @@ export const OrchestrationThread = Schema.Struct({
   /** Explicit destination while an older native session still owns the thread. */
   providerSwitchTarget: Schema.optional(Schema.NullOr(ProviderInstanceId)),
   /** Only sends still waiting for release. Absent on older servers. */
+  nativeResumeRunId: Schema.optional(RunId),
   resumableRunId: Schema.optional(RunId),
   failedPreparationRunId: Schema.optional(RunId),
   waitingRuns: Schema.optionalKey(
@@ -1211,6 +1212,7 @@ export const OrchestrationV2QueuedRunStart = Schema.Struct({
   runId: RunId,
 }).annotate({ parseOptions: { onExcessProperty: "error" } });
 export const OrchestrationV2RunResume = Schema.Struct({
+  native: Schema.optionalKey(Schema.Literal(true)),
   type: Schema.Literal("run.resume"),
   commandId: CommandId,
   threadId: ThreadId,
@@ -1424,6 +1426,7 @@ export const ThreadTurnStartRequestedPayload = Schema.Struct({
       runSetupScript: Schema.Boolean,
     }),
   ),
+  nativeContinuation: Schema.optionalKey(Schema.Literal(true)),
   manualContinuationOfRunId: Schema.optionalKey(RunId),
   preparationRetry: Schema.optionalKey(Schema.Literal(true)),
   queueAfterActive: Schema.optionalKey(Schema.Literal(true)),
@@ -1839,6 +1842,7 @@ export const ThreadSessionStopRequestedPayload = Schema.Struct({
 
 export const ThreadSessionSetPayload = Schema.Struct({
   backgroundWake: Schema.optionalKey(ProviderBackgroundWake),
+  nativeResumeRunId: Schema.optionalKey(RunId),
   resumableRunId: Schema.optionalKey(RunId),
   failedPreparationRunId: Schema.optionalKey(RunId),
   holdQueue: Schema.optionalKey(Schema.Boolean),

@@ -452,7 +452,9 @@ const makeOrchestrationEngine = Effect.gen(function* () {
             original.value.type === "thread.turn-start-requested" &&
             original.value.commandId === command.commandId
               ? command.type === "run.resume"
-                ? original.value.payload.manualContinuationOfRunId
+                ? command.native === original.value.payload.nativeContinuation
+                  ? original.value.payload.manualContinuationOfRunId
+                  : undefined
                 : original.value.payload.preparationRetry
                   ? original.value.payload.releasedRunId
                   : undefined
