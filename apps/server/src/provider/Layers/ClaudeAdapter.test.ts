@@ -1413,6 +1413,79 @@ describe("ClaudeAdapterLive", () => {
     });
   }
 
+  it.effect.each(["aborted_streaming", "aborted_tools"] as const)(
+    "keeps a second Claude follow-up after a held reply and %s",
+    (terminal_reason) => {
+      const harness = makeHarness();
+      return Effect.gen(function* () {
+        const adapter = yield* ClaudeAdapter;
+        const events = yield* Stream.takeUntil(
+          adapter.streamEvents,
+          (e) => e.type === "turn.completed",
+        ).pipe(Stream.runCollect, Effect.forkChild);
+        const { threadId } = yield* adapter.startSession({
+          threadId: THREAD_ID,
+          provider: ProviderDriverKind.make("claudeAgent"),
+          runtimeMode: "full-access",
+        });
+        const { turnId } = yield* adapter.sendTurn({
+          threadId,
+          input: "Run the build",
+          attachments: [],
+        });
+        for (const id of ["first", "second"]) {
+          yield* adapter.sendTurn({
+            threadId,
+            input: id,
+            attachments: [],
+            steer: { expectedTurnId: turnId, clientUserMessageId: id },
+          });
+        }
+        const [, first, second] = yield* Effect.promise(() =>
+          readPromptMessages(harness.getLastCreateQueryInput(), 3),
+        );
+        assert.ok(first?.uuid);
+        assert.ok(second?.uuid);
+        assert.notEqual(first.uuid, second.uuid);
+        const emit = (message: Record<string, unknown>) =>
+          harness.query.emit({ session_id: "session-steer", ...message } as unknown as SDKMessage);
+        const result = { type: "result", subtype: "success", errors: [], is_error: false };
+        emit({
+          ...result,
+          uuid: "build-done",
+          user_message_uuid: "original",
+          stop_reason: "before",
+        });
+        emit({ type: "command_lifecycle", command_uuid: first.uuid, state: "started" });
+        emit({
+          ...result,
+          uuid: "first-aborted",
+          subtype: "error_during_execution",
+          terminal_reason,
+          is_error: true,
+          user_message_uuid: first.uuid,
+        });
+        emit({ type: "command_lifecycle", command_uuid: second.uuid, state: "started" });
+        emit({
+          ...result,
+          uuid: "second-done",
+          user_message_uuid: second.uuid,
+          stop_reason: "after",
+        });
+        const collected = Array.from(yield* Fiber.join(events));
+        assert.equal(collected.filter((e) => e.type === "turn.started").length, 1);
+        const end = collected.find((e) => e.type === "turn.completed");
+        assert.equal(end?.turnId, turnId);
+        assert.equal(end?.payload.state, "completed");
+        assert.equal(end?.payload.stopReason, "after");
+        assert.isUndefined(end?.payload.unreadSteerIds);
+      }).pipe(
+        Effect.provideService(Random.Random, makeDeterministicRandomService()),
+        Effect.provide(harness.layer),
+      );
+    },
+  );
+
   for (const outcome of ["started", "discarded", "echoed", "legacy"] as const) {
     it.effect("tracks targeted Claude delivery when a follow-up is " + outcome, () => {
       const harness = makeHarness();
@@ -1552,7 +1625,7 @@ describe("ClaudeAdapterLive", () => {
           const ended = yield* Stream.takeUntil(
             adapter.streamEvents,
             (e) => e.type === "turn.completed",
-          ).pipe(Stream.runDrain, Effect.forkChild);
+          ).pipe(Stream.runCollect, Effect.forkChild);
           harness.query.emit({
             type: "result",
             subtype: "success",
@@ -1562,7 +1635,10 @@ describe("ClaudeAdapterLive", () => {
             uuid: "first-result",
             stop_reason: "first",
           } as unknown as SDKMessage);
-          yield* Fiber.join(ended);
+          const event = Array.from(yield* Fiber.join(ended)).find(
+            (e) => e.type === "turn.completed",
+          );
+          assert.deepEqual(event?.payload.unreadSteerIds, ["follow"]);
         }
         release.resolve();
         const result = yield* Fiber.join(sending);
@@ -1582,6 +1658,11 @@ describe("ClaudeAdapterLive", () => {
           assert.deepEqual(changes, ["claude-opus-4-6"]);
           assert.deepEqual(flags, [{ effortLevel: "high", fastMode: null, ultracode: null }]);
         } else assert.equal(result._tag, "Failure");
+        if (outcome === "completed" && result._tag === "Failure") {
+          assert.isTrue(
+            result.failure._tag === "ProviderAdapterRequestError" && result.failure.reportedUnread,
+          );
+        }
         if (outcome === "flags rejected") {
           yield* adapter.sendTurn({ ...next, input: "restore", modelSelection: initial });
           assert.deepEqual(changes, ["claude-opus-4-6", "claude-sonnet-4-6"]);

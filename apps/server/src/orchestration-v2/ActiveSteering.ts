@@ -212,6 +212,15 @@ export const makeActiveSteering = Effect.fn("ActiveSteering.make")(function* (
     )
       return events;
     const { turnId, messageIds } = unreadSteers;
+    // Completion usually has no follow-ups. Check only the indexed pending
+    // rows before looking up the run and joining its message history.
+    const recoverPending = session.providerName === "claudeAgent" && unreadSteers.completed;
+    if (!messageIds.length) {
+      if (!recoverPending) return events;
+      const [pending] = yield* sql`SELECT 1 FROM orchestration_v2_effect_outbox
+        WHERE thread_id=${threadId} AND status='pending' AND effect_type='provider-turn.steer' LIMIT 1`;
+      if (!pending) return events;
+    }
     const active =
       unreadSteers.completed && session.status === "ready"
         ? yield* target(threadId, turnId)
@@ -237,9 +246,12 @@ export const makeActiveSteering = Effect.fn("ActiveSteering.make")(function* (
       JOIN projection_thread_messages m ON m.thread_id=e.thread_id AND m.message_id=json_extract(e.payload_json,'$.messageId')
       LEFT JOIN orchestration_v2_effect_outbox q ON q.effect_id=json_extract(e.payload_json,'$.promotedRunId') AND q.thread_id=e.thread_id
       LEFT JOIN orchestration_events original ON original.sequence=q.event_sequence
-      WHERE e.thread_id=${threadId} AND e.effect_type='provider-turn.steer' AND e.status IN ('running','succeeded')
+      WHERE e.thread_id=${threadId} AND e.effect_type='provider-turn.steer' AND e.status IN ('pending','running','succeeded')
         AND json_extract(e.payload_json,'$.runId')=${runId} AND json_extract(e.payload_json,'$.turnId')=${turnId}
-        AND m.role='user' AND m.turn_id=${turnId} AND m.message_id IN (SELECT value FROM json_each(${encodeIds(messageIds)}))
+        AND m.role='user' AND m.turn_id=${turnId} AND (
+          (e.status='pending' AND ${recoverPending ? 1 : 0}=1)
+          OR (e.status!='pending' AND m.message_id IN (SELECT value FROM json_each(${encodeIds(messageIds)})))
+        )
     )
     SELECT unread.*, (SELECT w.effect_id FROM orchestration_v2_effect_outbox w
       WHERE w.thread_id=${threadId} AND w.status='pending' AND w.effect_type='provider-turn.wait'
@@ -257,7 +269,9 @@ export const makeActiveSteering = Effect.fn("ActiveSteering.make")(function* (
         eventId: EventId.make(row.id + "-unread-" + kind),
         causationEventId: EventId.make(row.id),
       });
-      yield* sql`UPDATE orchestration_v2_effect_outbox SET payload_json=json_set(payload_json,'$.unread',1)
+      yield* sql`UPDATE orchestration_v2_effect_outbox SET payload_json=json_set(payload_json,'$.unread',1),
+        status=CASE WHEN status='pending' THEN 'cancelled' ELSE status END,
+        completed_at=CASE WHEN status='pending' THEN ${command.createdAt} ELSE completed_at END
         WHERE effect_id=${row.id}`;
       // Stop wins even if the provider races it with a normal completion. A
       // changed destination or a failed turn also needs a user decision.

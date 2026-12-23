@@ -1658,12 +1658,13 @@ const make = Effect.gen(function* () {
             ...(event.type === "turn.completed" &&
             isSteeringProvider(event.provider) &&
             eventTurnId &&
-            event.payload.unreadSteerIds?.length
+            (event.payload.unreadSteerIds?.length ||
+              (event.provider === "claudeAgent" && event.payload.state === "completed"))
               ? {
                   unreadSteers: {
                     turnId: eventTurnId,
                     completed: event.payload.state === "completed",
-                    messageIds: event.payload.unreadSteerIds,
+                    messageIds: event.payload.unreadSteerIds ?? [],
                   },
                 }
               : {}),

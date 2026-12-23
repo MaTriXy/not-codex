@@ -1658,7 +1658,10 @@ const make = Effect.gen(function* () {
     );
     if (Exit.isFailure(result)) {
       if (Cause.hasInterruptsOnly(result.cause)) return yield* Effect.interrupt;
-      return yield* failure(formatFailureDetail(result.cause));
+      // The provider already named this unsent message in turn.completed.
+      // Let that event restore its position without a second failure notice.
+      if (!findProviderAdapterRequestError(result.cause)?.reportedUnread)
+        return yield* failure(formatFailureDetail(result.cause));
     }
     yield* outbox.steering.finish(event);
   });

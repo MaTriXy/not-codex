@@ -246,11 +246,14 @@ describe("ProviderCommandReactor", () => {
         ),
       );
     });
-    const sendTurn = vi.fn((_: unknown) =>
-      Effect.succeed({
-        threadId: ThreadId.make("thread-1"),
-        turnId: asTurnId("turn-1"),
-      }),
+    const sendTurn = vi.fn(
+      (
+        _: unknown,
+      ): Effect.Effect<{ threadId: ThreadId; turnId: TurnId }, ProviderAdapterRequestError> =>
+        Effect.succeed({
+          threadId: ThreadId.make("thread-1"),
+          turnId: asTurnId("turn-1"),
+        }),
     );
     const interruptTurn = vi.fn((_: unknown) => input?.interruptTurnEffect?.() ?? Effect.void);
     const respondToRequest = vi.fn<ProviderServiceShape["respondToRequest"]>(() => Effect.void);
@@ -6112,6 +6115,98 @@ describe("ProviderCommandReactor", () => {
       expect(h.sendTurn.mock.calls[4]?.[0]).not.toHaveProperty("steer");
     },
   );
+
+  it.each(["before", "after"] as const)(
+    "recovers a Claude prompt reported unread %s its delivery worker finishes",
+    async (order) => {
+      const instanceId = ProviderInstanceId.make("claudeAgent");
+      const h = await createHarness({
+        threadModelSelection: { instanceId, model: "claude-sonnet-4-6" },
+      });
+      const turn = turnFor("thread-1");
+      await h.runEffect(h.engine.dispatch(turn));
+      await waitFor(async () => (await h.history()).runs[0]?.status === "running");
+      const setActive = makeActiveSessionSetter(h, turn, instanceId, "claudeAgent");
+      await setActive("turn-1");
+      const gate = Deferred.makeUnsafe<void>();
+      h.sendTurn.mockImplementationOnce(() =>
+        Deferred.await(gate).pipe(
+          Effect.andThen(
+            Effect.fail(
+              new ProviderAdapterRequestError({
+                provider: "claudeAgent",
+                method: "turn/steer",
+                detail: "Turn ended during selection",
+                reportedUnread: true,
+              }),
+            ),
+          ),
+        ),
+      );
+      const next = {
+        ...queueAfterActive("preparing"),
+        dispatchMode: { type: "steer_active" as const, targetTurnId: asTurnId("turn-1") },
+      };
+      await h.runEffect(h.engine.dispatch(next));
+      await waitFor(() => h.sendTurn.mock.calls.length === 2);
+      const finish = () => setActive(null, [next.messageId]);
+      if (order === "before") await finish();
+      await h.runEffect(Deferred.succeed(gate, undefined));
+      if (order === "after") {
+        await h.drain();
+        await finish();
+      }
+      await waitFor(() => h.sendTurn.mock.calls.length === 3);
+      await h.drain();
+      expect(h.sendTurn.mock.calls[2]?.[0]).toMatchObject({ input: next.text });
+      expect(h.sendTurn.mock.calls[2]?.[0]).not.toHaveProperty("steer");
+      expect((await h.history()).runs).toHaveLength(2);
+      expect(
+        (await h.detail())?.activities.some((a) => a.kind === "provider.turn.steer.failed"),
+      ).toBe(false);
+    },
+  );
+
+  it("queues a Claude follow-up exactly once when the turn ends behind another delivery", async () => {
+    const instanceId = ProviderInstanceId.make("claudeAgent");
+    const h = await createHarness({
+      threadModelSelection: { instanceId, model: "claude-sonnet-4-6" },
+    });
+    const turn = turnFor("thread-1");
+    await h.runEffect(h.engine.dispatch(turn));
+    await waitFor(async () => (await h.history()).runs[0]?.status === "running");
+    const run = (await h.history()).runs[0]!;
+    const setActive = makeActiveSessionSetter(h, turn, instanceId, "claudeAgent");
+    await setActive("turn-1");
+    const gate = Deferred.makeUnsafe<void>();
+    h.sendTurn.mockImplementationOnce(() =>
+      Deferred.await(gate).pipe(Effect.as({ threadId: turn.threadId, turnId: asTurnId("turn-1") })),
+    );
+    const steer = (id: string) => ({
+      ...queueAfterActive(id),
+      dispatchMode: { type: "steer_active" as const, targetRunId: run.id },
+    });
+    await h.runEffect(h.engine.dispatch(steer("already-sent")));
+    await waitFor(() => h.sendTurn.mock.calls.length === 2);
+    const next = steer("unsent");
+    try {
+      await h.runEffect(h.engine.dispatch(next));
+      await setActive(null, []);
+      expect((await h.detail())?.waitingRuns).toMatchObject([{ messageId: next.messageId }]);
+    } finally {
+      await h.runEffect(Deferred.succeed(gate, undefined));
+    }
+    await waitFor(() => h.sendTurn.mock.calls.length === 3);
+    await h.drain();
+    expect(h.sendTurn).toHaveBeenCalledTimes(3);
+    expect(h.sendTurn.mock.calls[2]?.[0]).toMatchObject({ input: next.text });
+    expect(h.sendTurn.mock.calls[2]?.[0]).not.toHaveProperty("steer");
+    expect((await h.history()).runs).toHaveLength(2);
+    expect(
+      (await h.detail())?.activities.some((a) => a.kind === "provider.turn.steer.failed"),
+    ).toBe(false);
+    expect((await h.runEffect(h.engine.dispatch(next))).replayed).toBe(true);
+  });
 
   it("keeps a Claude steer in the same attempt and retries only discarded input before queued commands", async () => {
     const instanceId = ProviderInstanceId.make("claudeAgent");

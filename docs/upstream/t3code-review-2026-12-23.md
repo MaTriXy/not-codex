@@ -1423,6 +1423,25 @@ Changes that need a fresh query keep the current settings for this prompt
 and the new selection for the next turn. Retain Codex steering constraints
 and the existing restart and provider handoff paths.
 
+## Claude follow-ups at the end of a turn
+
+Adapt `0c90f2b889` to the Not Codex Claude adapter. The CLI can abort a
+stream or a tool to answer the next prompt. Keep the current run and
+attempt open across that event, even after an earlier result arrived.
+An explicit Stop still closes the session.
+
+Record a follow-up before preparing attachments or changing models.
+If Claude completes the turn during preparation, the terminal event
+identifies the unsent message. The server restores it in queue order.
+The same transaction cancels and restores pending deliveries that the
+worker has not yet claimed. It does not retry a delivered message solely
+because a CLI omitted its prompt UUID.
+
+The queued promotion optimization in `2eae88f4b5` already applies here.
+`ActiveSteering.promotion` reads the selected queued message by run ID.
+The target lookup checks the active attempt and provider session. No
+completed conversation history is needed to promote the message.
+
 ## Worktree preparation
 
 Adapt `ef84bc9873` to the Not Codex draft and durable launch paths. Wait

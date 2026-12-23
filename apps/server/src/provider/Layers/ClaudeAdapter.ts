@@ -3111,7 +3111,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     }
 
     const status = turnStatusFromResult(message);
-    if (status === "completed" && context.turnState?.steering?.hold(message)) return;
+    const steering = context.turnState?.steering;
+    if (!context.stopped && context.streamFiber && steering) {
+      if (steering.continuesAfterAbort(message)) return;
+      if (status === "completed" && steering.hold(message)) return;
+    }
     const errorMessage = resultUserFacingError(message);
 
     if (status === "failed") {
@@ -4687,51 +4691,70 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       )
         return yield* unavailable();
 
-      const requested = compileClaudeSelection(modelSelection);
-      const selection =
-        modelSelection && canApplyClaudeSelectionLive(context, requested)
-          ? requested
-          : context.selection;
-      const prompt = yield* buildUserMessageEffect(
-        { ...input, modelSelection: selection.modelSelection },
-        {
-          fileSystem,
-          attachmentsDir: serverConfig.attachmentsDir,
-          boundInstanceId,
-        },
-      );
-      const uuid = yield* randomUUIDv4;
-      if (!isUuid(uuid))
-        return yield* new ProviderAdapterRequestError({
-          provider: PROVIDER,
-          method: "turn/steer",
-          detail: "Could not allocate a Claude prompt UUID.",
-        });
-      const message: SDKUserMessage = {
-        ...prompt,
-        uuid,
-        priority: "next",
-        ...(startsWithClaudePath(input.input ?? "") ? { client_composed: true } : {}),
-      };
-      const isCurrent = () =>
-        !context.stopped &&
-        context.turnState === target &&
-        context.pendingApprovals.size === 0 &&
-        context.pendingUserInputs.size === 0 &&
-        (!nativeThreadId || nativeThreadId === context.resumeSessionId);
-      if (!isCurrent()) return yield* unavailable();
-      yield* applySelection(context, selection);
-      // The result can arrive while the SDK is applying the selection. Offer
-      // synchronously after the final check to avoid starting an orphan turn.
-      if (
-        !isCurrent() ||
-        !target.steering.offer(uuid, clientUserMessageId, input.steer.direct === true, () =>
-          Queue.offerUnsafe(context.promptQueue, { type: "message", message }),
+      const steering = target.steering;
+      const direct = input.steer.direct;
+      const preparing = steering.prepare(clientUserMessageId);
+      if (!preparing) return yield* unavailable();
+      return yield* Effect.gen(function* () {
+        const requested = compileClaudeSelection(modelSelection);
+        const selection =
+          modelSelection && canApplyClaudeSelectionLive(context, requested)
+            ? requested
+            : context.selection;
+        const prompt = yield* buildUserMessageEffect(
+          { ...input, modelSelection: selection.modelSelection },
+          {
+            fileSystem,
+            attachmentsDir: serverConfig.attachmentsDir,
+            boundInstanceId,
+          },
+        );
+        const uuid = yield* randomUUIDv4;
+        if (!isUuid(uuid))
+          return yield* new ProviderAdapterRequestError({
+            provider: PROVIDER,
+            method: "turn/steer",
+            detail: "Could not allocate a Claude prompt UUID.",
+          });
+        const message: SDKUserMessage = {
+          ...prompt,
+          uuid,
+          priority: "next",
+          ...(startsWithClaudePath(input.input ?? "") ? { client_composed: true } : {}),
+        };
+        const isCurrent = () =>
+          !context.stopped &&
+          context.streamFiber !== undefined &&
+          context.turnState === target &&
+          context.pendingApprovals.size === 0 &&
+          context.pendingUserInputs.size === 0 &&
+          (!nativeThreadId || nativeThreadId === context.resumeSessionId);
+        if (!isCurrent()) return yield* unavailable();
+        yield* applySelection(context, selection);
+        // The result can arrive while the SDK is applying the selection. Offer
+        // synchronously after the final check to avoid starting an orphan turn.
+        if (
+          !isCurrent() ||
+          !steering.offer(uuid, clientUserMessageId, direct === true, () =>
+            Queue.offerUnsafe(context.promptQueue, { type: "message", message }),
+          )
         )
-      )
-        return yield* unavailable();
-      if (target.moves) yield* target.moves.schedule();
-      return { threadId: context.session.threadId, turnId: target.turnId };
+          return yield* unavailable();
+        if (target.moves) yield* target.moves.schedule();
+        return { threadId: context.session.threadId, turnId: target.turnId };
+      }).pipe(
+        Effect.mapError((error) =>
+          preparing.reportedUnread()
+            ? new ProviderAdapterRequestError({
+                provider: PROVIDER,
+                method: "turn/steer",
+                detail: "Claude completed the turn before this follow-up was sent.",
+                reportedUnread: true,
+              })
+            : error,
+        ),
+        Effect.ensuring(Effect.sync(preparing.release)),
+      );
     }
 
     // A sendTurn while a real turn is running is a steer: the message is
