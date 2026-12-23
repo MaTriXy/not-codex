@@ -5233,6 +5233,11 @@
       "sha": "58deeea244badee2e004f26b72c1e27420090419",
       "disposition": "defer",
       "notes": "When bringing in the upstream owned-task MCP thread wait handler, filter runtime request reads to pending status before deciding whether to wake the caller."
+    },
+    {
+      "sha": "3dd7b33c786798cb52fff94e9c18f47ade02e123",
+      "disposition": "port",
+      "notes": "Name the current sidebar project filter, keep its favicon and clear it in one action. Return keyboard focus to the filter trigger."
     }
   ]
 }
