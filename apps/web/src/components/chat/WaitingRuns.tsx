@@ -1,3 +1,4 @@
+import { waitingRunLabels } from "@notcodex/client-runtime/state/threads";
 import type { OrchestrationThread, RunId } from "@notcodex/contracts";
 import { XIcon } from "lucide-react";
 import { useMemo } from "react";
@@ -13,17 +14,7 @@ export function WaitingRuns({
   onCancel: ((runId: RunId) => void) | undefined;
   disabled: boolean;
 }) {
-  const labels = useMemo(() => {
-    const remaining = new Set(runs.map((run) => run.messageId));
-    const result = new Map<string, string>();
-    for (let index = messages.length - 1; index >= 0 && remaining.size; index--) {
-      const message = messages[index];
-      if (message && remaining.delete(message.id)) {
-        result.set(message.id, message.text.trim() || message.attachments?.[0]?.name || "Message");
-      }
-    }
-    return result;
-  }, [messages, runs]);
+  const labels = useMemo(() => waitingRunLabels(runs, messages), [runs, messages]);
   return (
     <ol
       className="mx-2 mb-1 max-h-28 overflow-y-auto rounded-xl border border-border/60 bg-background px-2 py-1 text-xs"

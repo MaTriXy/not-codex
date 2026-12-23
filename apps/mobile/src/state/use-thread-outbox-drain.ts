@@ -82,6 +82,7 @@ function settingsCommandId(message: QueuedThreadMessage, setting: string): Comma
 }
 
 export function useThreadOutboxDrain(): void {
+  const queueMessage = useAtomCommand(threadEnvironment.queueMessage, { reportFailure: false });
   const startTurn = useAtomCommand(threadEnvironment.startTurn, { reportFailure: false });
   const updateThreadMetadata = useAtomCommand(threadEnvironment.updateMetadata, {
     reportFailure: false,
@@ -167,6 +168,24 @@ export function useThreadOutboxDrain(): void {
       const settings = resolveQueuedThreadSettings(queuedMessage, thread);
       const { reportFailure, completeDelivery } = makeDeliveryHelpers(queuedMessage);
 
+      if (queuedMessage.queueAfterActive) {
+        // The current run keeps its own settings. Delivery of this model
+        // selection belongs to the server when it releases the waiting run.
+        return completeDelivery(
+          await queueMessage({
+            environmentId: queuedMessage.environmentId,
+            input: {
+              threadId: queuedMessage.threadId,
+              commandId: queuedMessage.commandId,
+              messageId: queuedMessage.messageId,
+              text: queuedMessage.text,
+              attachments: [],
+              creationSource: "mobile",
+              modelSelection: settings.modelSelection,
+            },
+          }),
+        );
+      }
       if (!modelSelectionsEqual(settings.modelSelection, thread.modelSelection)) {
         const updateResult = await updateThreadMetadata({
           environmentId: queuedMessage.environmentId,
@@ -236,6 +255,7 @@ export function useThreadOutboxDrain(): void {
     },
     [
       makeDeliveryHelpers,
+      queueMessage,
       setThreadInteractionMode,
       setThreadRuntimeMode,
       startTurn,
@@ -307,11 +327,14 @@ export function useThreadOutboxDrain(): void {
         (candidate) => candidate.environmentId === nextQueuedMessage.environmentId,
       );
       const shellStatus = shellStatuses.get(nextQueuedMessage.environmentId) ?? "empty";
+      const capabilities = serverConfigs.get(nextQueuedMessage.environmentId)?.environment
+        .capabilities;
       const deliveryAction = resolveThreadOutboxDeliveryAction({
         isCreation: creation !== undefined,
         messageDispatchSource: nextQueuedMessage.messageDispatchSource,
-        supportsMessageDispatch: serverConfigs.get(nextQueuedMessage.environmentId)?.environment
-          .capabilities.messageDispatch,
+        supportsMessageDispatch: capabilities?.messageDispatch,
+        queueAfterActive: nextQueuedMessage.queueAfterActive,
+        supportsQueueAfterActive: capabilities?.queueAfterActive,
         threadExists: thread !== undefined,
         shellStatus,
         environmentConnected: environment?.connectionState === "connected",

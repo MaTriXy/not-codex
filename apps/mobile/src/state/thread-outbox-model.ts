@@ -22,6 +22,9 @@ import type { DraftComposerImageAttachment } from "../lib/composerImages";
 import { scopedThreadKey } from "../lib/scopedEntities";
 
 const THREAD_OUTBOX_SCHEMA_VERSION = 3;
+// Older readers ignore unknown versions. Never let one interpret an explicit
+// wait as a steering command. Ordinary sends stay readable by those clients.
+const WAITING_MESSAGE_SCHEMA_VERSION = 4;
 const THREAD_OUTBOX_MAX_RETRY_DELAY_MS = 16_000;
 
 const QueuedThreadCreationSchema = Schema.Struct({
@@ -37,12 +40,18 @@ const QueuedThreadCreationSchema = Schema.Struct({
 });
 
 export const QueuedThreadMessageSchema = Schema.Struct({
-  schemaVersion: Schema.Literals([1, 2, THREAD_OUTBOX_SCHEMA_VERSION]),
+  schemaVersion: Schema.Literals([
+    1,
+    2,
+    THREAD_OUTBOX_SCHEMA_VERSION,
+    WAITING_MESSAGE_SCHEMA_VERSION,
+  ]),
   environmentId: EnvironmentId,
   threadId: ThreadId,
   messageId: MessageId,
   commandId: CommandId,
   messageDispatchSource: Schema.optionalKey(Schema.Literal("mobile")),
+  queueAfterActive: Schema.optionalKey(Schema.Literal(true)),
   text: Schema.String,
   attachments: Schema.Array(DraftComposerImageAttachmentSchema),
   modelSelection: Schema.optional(ModelSelection),
@@ -52,7 +61,20 @@ export const QueuedThreadMessageSchema = Schema.Struct({
   // instead of appending a turn to an existing one.
   creation: Schema.optional(QueuedThreadCreationSchema),
   createdAt: IsoDateTime,
-});
+}).check(
+  Schema.makeFilter((message) => {
+    if (message.schemaVersion !== WAITING_MESSAGE_SCHEMA_VERSION)
+      return !message.queueAfterActive || "Waiting messages require outbox version 4.";
+    return (
+      (message.queueAfterActive &&
+        message.messageDispatchSource === "mobile" &&
+        !message.creation &&
+        message.attachments.length === 0 &&
+        message.text.trim().length > 0) ||
+      "Waiting messages must be text for an existing thread."
+    );
+  }),
+);
 
 const decodeStoredQueuedThreadMessage = Schema.decodeUnknownSync(QueuedThreadMessageSchema);
 const encodeStoredQueuedThreadMessage = Schema.encodeUnknownSync(QueuedThreadMessageSchema);
@@ -73,6 +95,7 @@ export interface QueuedThreadMessage {
   readonly messageId: MessageId;
   readonly commandId: CommandId;
   readonly messageDispatchSource?: "mobile";
+  readonly queueAfterActive?: true;
   readonly text: string;
   readonly attachments: ReadonlyArray<DraftComposerImageAttachment>;
   readonly modelSelection?: ModelSelectionType;
@@ -118,8 +141,10 @@ export function modelSelectionsEqual(left: ModelSelectionType, right: ModelSelec
 
 export function encodeQueuedThreadMessage(message: QueuedThreadMessage): unknown {
   return encodeStoredQueuedThreadMessage({
-    schemaVersion: THREAD_OUTBOX_SCHEMA_VERSION,
     ...message,
+    schemaVersion: message.queueAfterActive
+      ? WAITING_MESSAGE_SCHEMA_VERSION
+      : THREAD_OUTBOX_SCHEMA_VERSION,
   });
 }
 
@@ -167,7 +192,10 @@ export function resolveThreadOutboxDeliveryAction(input: {
   readonly threadBusy: boolean;
   readonly messageDispatchSource?: "mobile" | undefined;
   readonly supportsMessageDispatch?: boolean | undefined;
+  readonly queueAfterActive?: boolean | undefined;
+  readonly supportsQueueAfterActive?: boolean | undefined;
 }): ThreadOutboxDeliveryAction {
+  if (input.queueAfterActive && (input.isCreation || !input.messageDispatchSource)) return "wait";
   if (input.isCreation) {
     // A pending task creates its thread on delivery. If the thread already
     // exists the creation command went through and only cleanup remains.
@@ -185,6 +213,7 @@ export function resolveThreadOutboxDeliveryAction(input: {
   // A server can be downgraded while the client is offline. Preserve the
   // queued command until its protocol is available again.
   if (input.messageDispatchSource && !input.supportsMessageDispatch) return "wait";
+  if (input.queueAfterActive && !input.supportsQueueAfterActive) return "wait";
   return input.environmentConnected ? "send" : "wait";
 }
 
