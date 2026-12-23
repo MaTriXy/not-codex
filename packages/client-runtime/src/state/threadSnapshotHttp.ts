@@ -59,6 +59,7 @@ export const fetchEnvironmentThreadSnapshot = Effect.fn(
       client.orchestration.threadSnapshot({
         params: { threadId: input.threadId },
         payload: {
+          compactIds: "1",
           ...(input.window !== undefined ? { turnLimit: input.window.turnLimit } : {}),
           ...(input.window?.beforeCursor !== undefined
             ? { beforeCursor: input.window.beforeCursor }
