@@ -256,6 +256,18 @@ export const makeEventSink = Effect.gen(function* () {
             const thread = commandReadModel.threads.find((t) => t.id === command.threadId);
             const base = eventBases.find((e) => e.type === "thread.session-set");
             if (thread && base) {
+              if (
+                command.completedTurnId &&
+                command.claudeForkPoint &&
+                command.session.providerName === "claudeAgent" &&
+                command.session.status === "ready"
+              ) {
+                yield* outbox.handoffs.rememberClaudeReply(
+                  thread.id,
+                  command.completedTurnId,
+                  command.claudeForkPoint,
+                );
+              }
               if (command.unreadSteers)
                 events.push(...(yield* outbox.steering.recoverUnread(command, thread, base)));
               const continuation = yield* outbox.restart.terminal(command, thread, base);

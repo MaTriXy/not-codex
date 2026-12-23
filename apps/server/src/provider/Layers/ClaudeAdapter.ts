@@ -20,11 +20,13 @@ import {
   type ModelUsage,
 } from "@anthropic-ai/claude-agent-sdk";
 import { startsWithClaudePath } from "@notcodex/shared/waitingRuns";
+import { forkClaudeSession } from "./ClaudeSessionFork.ts";
 import { makeClaudeSteerMoves } from "./ClaudeSteerMoves.ts";
 import { makeClaudeSteerReceipts } from "./ClaudeSteerReceipts.ts";
 import { readClaudeLaunchArgs } from "../Drivers/ClaudeLaunchArgs.ts";
 import {
   ApprovalRequestId,
+  ClaudeForkPoint,
   type CanonicalItemType,
   type CanonicalRequestType,
   type ClaudeSettings,
@@ -101,6 +103,7 @@ import {
 } from "../Errors.ts";
 import { type ClaudeAdapterShape } from "../Services/ClaudeAdapter.ts";
 import { type EventNdjsonLogger, makeEventNdjsonLogger } from "./EventNdjsonLogger.ts";
+const isClaudeForkPoint = Schema.is(ClaudeForkPoint);
 const encodeUnknownJsonStringExit = Schema.encodeUnknownExit(Schema.UnknownFromJsonString);
 const decodeUnknownJsonStringExit = Schema.decodeUnknownExit(Schema.UnknownFromJsonString);
 
@@ -134,6 +137,8 @@ interface ClaudeResumeState {
 }
 
 interface ClaudeTurnState {
+  // A subagent can emit the last SDK message. Only the parent reply is a fork boundary.
+  forkPoint?: ClaudeForkPoint;
   readonly turnId: TurnId;
   readonly startedAt: string;
   /**
@@ -2438,6 +2443,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       turnId: turnState.turnId,
       payload: {
         state: status,
+        ...(status === "completed" && turnState.forkPoint
+          ? { claudeForkPoint: turnState.forkPoint }
+          : {}),
         ...(unreadSteerIds?.length ? { unreadSteerIds } : {}),
         ...(result?.stop_reason !== undefined ? { stopReason: result.stop_reason } : {}),
         ...(result?.usage ? { usage: result.usage } : {}),
@@ -3095,6 +3103,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         context.turnState.latestAssistantUsage = message.message.usage;
         context.turnState.compactedSinceLatestAssistantUsage = false;
       }
+      const point = { sessionId: message.session_id, messageId: message.uuid };
+      if (isClaudeForkPoint(point)) context.turnState.forkPoint = point;
+      else delete context.turnState.forkPoint;
       yield* backfillAssistantTextBlocksFromSnapshot(context, message);
     }
 
@@ -4982,6 +4993,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     capabilities: {
       sessionModelSwitch: "in-session",
     },
+    forkClaudeSession: (point, cwd) => forkClaudeSession(point, cwd, claudeEnvironment),
     startSession,
     sendTurn,
     interruptTurn,

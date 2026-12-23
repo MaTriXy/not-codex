@@ -64,6 +64,7 @@ import Migration0048 from "./Migrations/048_ProjectionThreadsUnsettledAt.ts";
 import Migration0053 from "./Migrations/053_CheckpointWorkspace.ts";
 import Migration0054 from "./Migrations/054_ProviderReturns.ts";
 import Migration0055 from "./Migrations/055_ProviderHandoffIndexes.ts";
+import Migration0058 from "./Migrations/058_ClaudeForkPoints.ts";
 import Migration0057 from "./Migrations/057_ThreadForks.ts";
 import Migration0056 from "./Migrations/056_WorkspaceCheckpointBases.ts";
 import Migration0049 from "./Migrations/049_OrchestrationV2.ts";
@@ -139,6 +140,7 @@ export const migrationEntries = [
   [55, "ProviderHandoffIndexes", Migration0055],
   [56, "WorkspaceCheckpointBases", Migration0056],
   [57, "ThreadForks", Migration0057],
+  [58, "ClaudeForkPoints", Migration0058],
 ] as const;
 
 export const makeMigrationLoader = (throughId?: number) =>

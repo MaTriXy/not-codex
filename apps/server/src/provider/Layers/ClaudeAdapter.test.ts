@@ -1050,7 +1050,7 @@ describe("ClaudeAdapterLive", () => {
 
       harness.query.emit({
         type: "stream_event",
-        session_id: "sdk-session-1",
+        session_id: "56b47629-23f2-4b9b-8c4a-7d9b4886e934",
         uuid: "stream-0",
         parent_tool_use_id: null,
         event: {
@@ -1065,7 +1065,7 @@ describe("ClaudeAdapterLive", () => {
 
       harness.query.emit({
         type: "stream_event",
-        session_id: "sdk-session-1",
+        session_id: "56b47629-23f2-4b9b-8c4a-7d9b4886e934",
         uuid: "stream-1",
         parent_tool_use_id: null,
         event: {
@@ -1080,7 +1080,7 @@ describe("ClaudeAdapterLive", () => {
 
       harness.query.emit({
         type: "stream_event",
-        session_id: "sdk-session-1",
+        session_id: "56b47629-23f2-4b9b-8c4a-7d9b4886e934",
         uuid: "stream-2",
         parent_tool_use_id: null,
         event: {
@@ -1091,7 +1091,7 @@ describe("ClaudeAdapterLive", () => {
 
       harness.query.emit({
         type: "stream_event",
-        session_id: "sdk-session-1",
+        session_id: "56b47629-23f2-4b9b-8c4a-7d9b4886e934",
         uuid: "stream-3",
         parent_tool_use_id: null,
         event: {
@@ -1110,7 +1110,7 @@ describe("ClaudeAdapterLive", () => {
 
       harness.query.emit({
         type: "stream_event",
-        session_id: "sdk-session-1",
+        session_id: "56b47629-23f2-4b9b-8c4a-7d9b4886e934",
         uuid: "stream-4",
         parent_tool_use_id: null,
         event: {
@@ -1121,8 +1121,8 @@ describe("ClaudeAdapterLive", () => {
 
       harness.query.emit({
         type: "assistant",
-        session_id: "sdk-session-1",
-        uuid: "assistant-1",
+        session_id: "56b47629-23f2-4b9b-8c4a-7d9b4886e934",
+        uuid: "933cf065-8298-4de8-85ac-79b11416df20",
         parent_tool_use_id: null,
         message: {
           id: "assistant-message-1",
@@ -1130,12 +1130,21 @@ describe("ClaudeAdapterLive", () => {
         },
       } as unknown as SDKMessage);
 
+      // A late subagent snapshot must never become the parent conversation's fork point.
+      harness.query.emit({
+        type: "assistant",
+        session_id: "56b47629-23f2-4b9b-8c4a-7d9b4886e934",
+        uuid: "2644a450-8b81-4d2c-a584-d5c48e7208e2",
+        parent_tool_use_id: "background-agent",
+        message: { id: "agent-message", content: [{ type: "text", text: "child" }] },
+      } as unknown as SDKMessage);
+
       harness.query.emit({
         type: "result",
         subtype: "success",
         is_error: false,
         errors: [],
-        session_id: "sdk-session-1",
+        session_id: "56b47629-23f2-4b9b-8c4a-7d9b4886e934",
         uuid: "result-1",
       } as unknown as SDKMessage);
 
@@ -1192,6 +1201,10 @@ describe("ClaudeAdapterLive", () => {
       if (turnCompleted?.type === "turn.completed") {
         assert.equal(String(turnCompleted.turnId), String(turn.turnId));
         assert.equal(turnCompleted.payload.state, "completed");
+        assert.deepEqual(turnCompleted.payload.claudeForkPoint, {
+          sessionId: "56b47629-23f2-4b9b-8c4a-7d9b4886e934",
+          messageId: "933cf065-8298-4de8-85ac-79b11416df20",
+        });
       }
     }).pipe(
       Effect.provideService(Random.Random, makeDeterministicRandomService()),

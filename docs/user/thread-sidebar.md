@@ -101,8 +101,15 @@ Use **Fork thread** in the web or desktop sidebar menu to start from the latest 
 
 The new thread opens with a link to its source while the source is available.
 Send a message to start a separate provider session.
-Not Codex includes recent conversation text through the selected reply.
-It excludes later messages, attachments and tool output.
+For a completed Claude reply, Not Codex can copy the original Claude conversation through that reply.
+This copy can include tool results and attachments from the Claude transcript.
+The provider configuration, model, runtime mode and workspace must still match.
+You can fork a finished reply while Claude works on a later message.
+
+Other providers use recent conversation text through the selected reply.
+Not Codex also uses this text if it cannot copy the Claude transcript.
+This text excludes attachments and tool output.
+Both methods exclude messages after the selected reply.
 
 A project fork uses the same working folder.
 Changes to files in this folder affect both threads.

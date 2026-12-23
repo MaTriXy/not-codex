@@ -531,7 +531,7 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
   });
 
   const startSession: ProviderServiceMethod<"startSession"> = Effect.fn("startSession")(
-    function* (threadId, rawInput) {
+    function* (threadId, rawInput, fork) {
       const parsed = yield* decodeInputOrValidationError({
         operation: "ProviderService.startSession",
         schema: ProviderSessionStartInput,
@@ -593,6 +593,19 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
           "provider.cwd.effective": effectiveCwd ?? "",
         });
         const adapter = yield* registry.getByInstance(resolvedInstanceId);
+        const nativeForkId =
+          fork &&
+          input.freshWorkspace &&
+          effectiveCwd &&
+          effectiveResumeCursor === undefined &&
+          instanceInfo.continuationIdentity.continuationKey === fork.continuationKey &&
+          adapter.provider === "claudeAgent" &&
+          adapter.forkClaudeSession
+            ? yield* adapter.forkClaudeSession(
+                { sessionId: fork.sessionId, messageId: fork.messageId },
+                effectiveCwd,
+              )
+            : undefined;
         yield* prepareMcpSession(threadId, resolvedInstanceId);
         const session = yield* adapter
           .startSession({
@@ -600,6 +613,7 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
             providerInstanceId: resolvedInstanceId,
             ...(effectiveCwd !== undefined ? { cwd: effectiveCwd } : {}),
             ...(effectiveResumeCursor !== undefined ? { resumeCursor: effectiveResumeCursor } : {}),
+            ...(nativeForkId ? { resumeCursor: { resume: nativeForkId } } : {}),
           })
           .pipe(Effect.onError(() => clearMcpSession(threadId)));
 
@@ -641,7 +655,7 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
           });
         }
 
-        return sessionWithInstance;
+        return nativeForkId ? { ...sessionWithInstance, nativeForkId } : sessionWithInstance;
       }).pipe(
         withMetrics({
           counter: providerSessionsTotal,

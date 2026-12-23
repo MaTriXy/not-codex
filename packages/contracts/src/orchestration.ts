@@ -1,3 +1,4 @@
+import { ClaudeForkPoint } from "./providerRuntime.ts";
 import { withThreadWire } from "./orchestrationThreadWire.ts";
 import { withShellWire } from "./orchestrationShellWire.ts";
 import * as Effect from "effect/Effect";
@@ -1394,6 +1395,7 @@ const ReleaseQueuedTurnCommand = Schema.Struct({
 });
 
 const ThreadSessionSetCommand = Schema.Struct({
+  claudeForkPoint: Schema.optionalKey(ClaudeForkPoint),
   completedTurnId: Schema.optionalKey(TurnId),
   unreadSteers: Schema.optionalKey(
     Schema.Struct({

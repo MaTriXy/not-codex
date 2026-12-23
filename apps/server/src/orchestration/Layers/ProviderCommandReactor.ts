@@ -3,7 +3,7 @@ import { workspaceDirectoryStatus } from "../../orchestration-v2/WorkspaceActivi
 import { isSteeringProvider } from "@notcodex/shared/waitingRuns";
 import { restartFailureActivity } from "../../orchestration-v2/ActiveRestart.ts";
 import { restoreWorktree } from "../../orchestration-v2/LaunchWorkspace.ts";
-import type { ProviderReturn } from "../../orchestration-v2/ContextHandoff.ts";
+import type { ClaudeForkSource, ProviderReturn } from "../../orchestration-v2/ContextHandoff.ts";
 import { renderInlineHistory } from "../../provider/HandoffHistory.ts";
 import { CheckpointReactor } from "../Services/CheckpointReactor.ts";
 import {
@@ -603,6 +603,7 @@ const make = Effect.gen(function* () {
       readonly freshWorkspace?: boolean | undefined;
       readonly restartSource?: { instanceId: string; nativeThreadId: string | null } | undefined;
       readonly returnTo?: ProviderReturn | undefined;
+      readonly claudeFork?: ClaudeForkSource | undefined;
     },
   ) {
     const thread = yield* resolveThread(threadId);
@@ -781,22 +782,37 @@ const make = Effect.gen(function* () {
       runtimeMode: desiredRuntimeMode,
       identity,
       resumedRestart: false,
+      nativeForkId: undefined as string | undefined,
     };
+    const fork = options?.claudeFork;
     const startProviderSession = (input?: {
       readonly resumeCursor?: unknown;
       readonly provider?: ProviderDriverKind;
     }) =>
-      providerService.startSession(threadId, {
+      providerService.startSession(
         threadId,
-        ...(preferredProvider ? { provider: preferredProvider } : {}),
-        providerInstanceId: desiredInstanceId,
-        ...(effectiveCwd ? { cwd: effectiveCwd } : {}),
-        ...(thread.title ? { title: thread.title } : {}),
-        modelSelection: desiredModelSelection,
-        ...(input?.resumeCursor !== undefined ? { resumeCursor: input.resumeCursor } : {}),
-        ...(options?.freshWorkspace ? { freshWorkspace: true } : {}),
-        runtimeMode: desiredRuntimeMode,
-      });
+        {
+          threadId,
+          ...(preferredProvider ? { provider: preferredProvider } : {}),
+          providerInstanceId: desiredInstanceId,
+          ...(effectiveCwd ? { cwd: effectiveCwd } : {}),
+          ...(thread.title ? { title: thread.title } : {}),
+          modelSelection: desiredModelSelection,
+          ...(input?.resumeCursor !== undefined ? { resumeCursor: input.resumeCursor } : {}),
+          ...(options?.freshWorkspace ? { freshWorkspace: true } : {}),
+          runtimeMode: desiredRuntimeMode,
+        },
+        fork &&
+          fork.identity === identity &&
+          preferredProvider === "claudeAgent" &&
+          options?.freshWorkspace
+          ? {
+              sessionId: fork.sessionId,
+              messageId: fork.messageId,
+              continuationKey: desiredInfo.continuationIdentity.continuationKey,
+            }
+          : undefined,
+      );
 
     const bindSessionToThread = (session: ProviderSession) =>
       Effect.gen(function* () {
@@ -951,6 +967,7 @@ const make = Effect.gen(function* () {
     yield* bindSessionToThread(startedSession);
     return {
       ...targetSession,
+      nativeForkId: startedSession.nativeForkId,
       resumedRestart:
         !!restartId &&
         startedSession.providerInstanceId === desiredInstanceId &&
@@ -965,6 +982,7 @@ const make = Effect.gen(function* () {
     readonly freshWorkspace: boolean | undefined;
     readonly restartSource: { instanceId: string; nativeThreadId: string | null } | undefined;
     readonly returnTo: ProviderReturn | undefined;
+    readonly claudeFork: ClaudeForkSource | undefined;
     readonly history: ReadonlyArray<ProviderHistoryExchange> | undefined;
     readonly attachments?: ReadonlyArray<ChatAttachment>;
     readonly modelSelection?: ModelSelection;
@@ -984,6 +1002,7 @@ const make = Effect.gen(function* () {
       freshWorkspace: input.freshWorkspace,
       restartSource: input.restartSource,
       returnTo: input.returnTo,
+      claudeFork: input.claudeFork,
     });
     if (input.modelSelection !== undefined) {
       threadModelSelections.set(input.threadId, input.modelSelection);
@@ -1004,7 +1023,13 @@ const make = Effect.gen(function* () {
       activeSession?.providerInstanceId === input.modelSelection?.instanceId
         ? input.returnTo
         : undefined;
-    const history = session.resumedRestart ? undefined : resumed ? resumed.history : input.history;
+    const nativeFork =
+      session.nativeForkId !== undefined &&
+      session.nativeForkId === nativeThreadId &&
+      activeSession?.provider === "claudeAgent" &&
+      activeSession.providerInstanceId === input.modelSelection?.instanceId;
+    const history =
+      session.resumedRestart || nativeFork ? undefined : resumed ? resumed.history : input.history;
     const nativeHistory = activeSession?.provider === "codex" ? history : undefined;
     const normalizedInput = toNonEmptyProviderInput(
       history && !nativeHistory
@@ -1469,6 +1494,7 @@ const make = Effect.gen(function* () {
         history: handoff?.history,
         restartSource: handoff?.source,
         returnTo: handoff?.returnTo,
+        claudeFork: handoff?.claudeFork,
         contextHandoff: handoff !== undefined,
         freshWorkspace: handoff?.freshWorkspace,
         ...(message.attachments !== undefined ? { attachments: message.attachments } : {}),
