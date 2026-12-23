@@ -96,9 +96,16 @@ Files and open terminals stay in the original folder.
 ## Ask a question in a side chat
 
 On web or desktop, open the thread actions menu and select **New side chat**.
+You can also select **Side chat** in the right panel or its **+** menu.
+
+- Send `/side <question>` or `/btw <question>` to ask in a separate conversation.
+- Select part of a reply and click **Ask in side chat** to draft a question with that quote.
+- Click **Add to chat** on a side chat reply to append a quote to the parent draft.
+  Review the draft before you send it.
+
+Closing a panel tab keeps the conversation. Select the side chat in its parent thread to reopen it.
 On mobile, tap **+ New side chat** above the composer.
-Select an existing side chat in its parent thread to reopen it.
-Use **Context from** to return to the parent.
+In the full thread view, use **Context from** to return to the parent.
 
 The side chat starts with the parent's model, permissions and working folder.
 It uses the latest finished turn available when you open it.

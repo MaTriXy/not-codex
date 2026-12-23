@@ -1710,10 +1710,15 @@ A side chat shares the folder but cannot capture or restore workspace checkpoint
 Parent deletion includes all live side chats. Archive skips active work.
 Restore follows the archive timestamp. A fork of a side chat is independent.
 
-The current web and mobile clients open the normal thread view.
-Keep `50c1c5dc53` open for the right panel, dedicated navigation,
-`/side`, `/btw`, selection quotes and sending results to the parent.
-Side chats remain in the thread list so their actions stay available.
+The web and desktop clients open a side chat in a right panel tab.
+The parent keeps its own composer and workspace shortcuts.
+`/side` and `/btw` send the question in the child.
+A retry in the same browser tab reuses pending command IDs for the same request.
+**Ask in side chat** and **Add to chat** insert quotes without sending them.
+
+Mobile still uses the full thread view. Side chats remain in the thread list
+so their actions stay available. Keep `50c1c5dc53` open for dedicated navigation,
+unused chat cleanup and linked references through `@`.
 
 ## Continuing the review
 

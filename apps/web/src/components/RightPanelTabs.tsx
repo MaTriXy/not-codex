@@ -6,6 +6,7 @@ import type {
 import { getTerminalLabel } from "@notcodex/shared/terminalLabels";
 import {
   Bot,
+  MessagesSquare,
   ClipboardList,
   FileDiff,
   Files,
@@ -62,6 +63,8 @@ interface RightPanelTabsProps {
   onAddFiles: () => void;
   onAddPullRequest?: () => void;
   onAddAgents: () => void;
+  sideChatTitles?: ReadonlyMap<string, string>;
+  onAddSideChat?: (() => void) | undefined;
   browserAvailable: boolean;
   terminalAvailable?: boolean;
   diffAvailable: boolean;
@@ -124,6 +127,7 @@ function RightPanelEmptyState(props: {
   onAddDiff: () => void;
   onAddFiles: () => void;
   onAddAgents: () => void;
+  onAddSideChat?: (() => void) | undefined;
   browserAvailable: boolean;
   diffAvailable: boolean;
   filesAvailable: boolean;
@@ -175,6 +179,19 @@ function RightPanelEmptyState(props: {
       onClick: props.onAddAgents,
       badgeCount: props.liveAgentCount,
     },
+    ...(props.onAddSideChat
+      ? [
+          {
+            label: "Side chat",
+            description: "Ask a question in a separate conversation.",
+            icon: MessagesSquare,
+            available: true as const,
+            disabledReason: null,
+            onClick: props.onAddSideChat,
+            badgeCount: 0,
+          },
+        ]
+      : []),
   ] as const;
 
   return (
@@ -264,6 +281,8 @@ function surfaceTitle(
       return "Plan";
     case "pull-request":
       return `#${surface.number}`;
+    case "side-chat":
+      return "Side chat";
     case "agents":
       return "Agents";
     case "preview": {
@@ -343,6 +362,8 @@ function SurfaceIcon({
                 : "text-muted-foreground";
       return <GitPullRequest className={cn("size-3.5 shrink-0", toneClassName)} />;
     }
+    case "side-chat":
+      return <MessagesSquare className="size-3.5 shrink-0" />;
     case "agents":
       return <Bot className="size-3.5 shrink-0" />;
   }
@@ -456,7 +477,10 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
             {props.surfaces.map((surface) => {
               const active = surface.id === props.activeSurfaceId;
               const pending = props.pendingSurfaceIds.has(surface.id);
-              const title = surfaceTitle(surface, props.previewSessions, props.terminalLabelsById);
+              const title =
+                surface.kind === "side-chat"
+                  ? (props.sideChatTitles?.get(surface.threadId) ?? "Side chat")
+                  : surfaceTitle(surface, props.previewSessions, props.terminalLabelsById);
               return (
                 <div
                   key={surface.id}
@@ -552,6 +576,12 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
                     <FileDiff />
                     Diff
                   </SurfaceMenuItem>
+                  {props.onAddSideChat && (
+                    <SurfaceMenuItem available onClick={props.onAddSideChat}>
+                      <MessagesSquare />
+                      Side chat
+                    </SurfaceMenuItem>
+                  )}
                   <SurfaceMenuItem available onClick={props.onAddAgents}>
                     <Bot />
                     Agents
@@ -571,6 +601,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
             onAddDiff={props.onAddDiff}
             onAddFiles={props.onAddFiles}
             onAddAgents={props.onAddAgents}
+            onAddSideChat={props.onAddSideChat}
             browserAvailable={props.browserAvailable}
             diffAvailable={props.diffAvailable}
             filesAvailable={props.filesAvailable}

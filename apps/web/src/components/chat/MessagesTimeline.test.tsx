@@ -561,9 +561,13 @@ describe("MessagesTimeline", () => {
       <MessagesTimeline
         {...buildProps()}
         onForkTurn={() => {}}
+        onAskSideChat={() => {}}
+        onAddToChat={() => {}}
         timelineEntries={[prompt, reply]}
       />,
     );
+    expect(markup).toContain('aria-label="Ask in side chat"');
+    expect(markup).toContain("Add to chat");
     expect(markup).toContain('aria-label="Fork thread from here"');
     expect(markup.split("has-[[data-popup-open]]:opacity-100")).toHaveLength(3);
     expect(markup.split("pointer-coarse:opacity-100")).toHaveLength(3);
