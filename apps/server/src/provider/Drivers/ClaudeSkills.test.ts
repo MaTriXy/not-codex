@@ -2,9 +2,13 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import { HostProcessPlatform } from "@notcodex/shared/hostProcess";
+import * as Schema from "effect/Schema";
 import * as Path from "effect/Path";
 
 import { discoverClaudeSkills } from "./ClaudeSkills.ts";
+
+const encodeJson = Schema.encodeSync(Schema.UnknownFromJsonString);
 
 const writeSkill = Effect.fn(function* (
   skillsDir: string,
@@ -299,6 +303,143 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
       );
 
       assert.deepEqual(skills, []);
+    }),
+  );
+  it.effect("discovers unregistered plugins inside the personal skills directory", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "notcodex-claude-skills-" });
+      const configDir = path.join(tempDir, "claude-home");
+      const live = path.join(tempDir, "live");
+      const plugin = path.join(configDir, "skills", "demo-wrapper");
+      yield* writeSkill(live, "review", "---\ndescription: Review changes.\n---\n");
+      yield* fs.makeDirectory(path.join(plugin, ".claude-plugin"), { recursive: true });
+      yield* fs.writeFileString(
+        path.join(plugin, ".claude-plugin", "plugin.json"),
+        '{"name":"demo-tools"}',
+      );
+      yield* fs.makeDirectory(path.join(plugin, "skills"));
+      yield* fs.symlink(path.join(live, "review"), path.join(plugin, "skills", "review"));
+
+      const skills = yield* discoverClaudeSkills({ homePath: configDir });
+      assert.deepEqual(
+        skills.map(({ name, enabled, scope }) => ({ name, enabled, scope })),
+        [{ name: "demo-tools:review", enabled: true, scope: "user" }],
+      );
+    }),
+  );
+
+  it.effect("adopts only the skills-directory plugins Claude loads", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "notcodex-claude-skills-" });
+      const configDir = path.join(tempDir, "claude-home");
+      const writePlugin = Effect.fn(function* (root: string, skill: string, manifest: string) {
+        yield* writeSkill(path.join(root, "skills"), skill, "# Skill");
+        yield* fs.makeDirectory(path.join(root, ".claude-plugin"));
+        yield* fs.writeFileString(path.join(root, ".claude-plugin", "plugin.json"), manifest);
+      });
+      for (const [folder, manifest] of [
+        ["default-off", '{"name":"default-off","defaultEnabled":false}'],
+        ["invalid-default", '{"name":"invalid-default","defaultEnabled":"no"}'],
+        ["opted-in", '{"name":"opted-in","defaultEnabled":false}'],
+        ["root-skill", '{"name":"rooted","skills":["./"]}'],
+        ["taken", '{"name":"taken"}'],
+        ["turned-off", '{"name":"turned-off"}'],
+        ["unnamed", "{}"],
+      ] as const) {
+        yield* writePlugin(path.join(configDir, "skills", folder), "review", manifest);
+      }
+      yield* writeSkill(path.join(configDir, "skills"), "root-skill", "# Root");
+      const installPath = path.join(tempDir, "installed");
+      yield* writePlugin(installPath, "installed", '{"name":"taken"}');
+      yield* fs.makeDirectory(path.join(configDir, "plugins"));
+      yield* fs.writeFileString(
+        path.join(configDir, "plugins", "installed_plugins.json"),
+        encodeJson({ plugins: { "taken@shop": [{ scope: "user", installPath }] } }),
+      );
+      yield* fs.writeFileString(
+        path.join(configDir, "settings.json"),
+        encodeJson({
+          enabledPlugins: {
+            "opted-in@skills-dir": true,
+            "taken@shop": true,
+            "turned-off@skills-dir": false,
+          },
+        }),
+      );
+      const programFiles = path.join(tempDir, "program-files");
+      const managedDir = path.join(programFiles, "ClaudeCode");
+      yield* fs.makeDirectory(managedDir, { recursive: true });
+      const namesUnder = Effect.fn(function* (managed: unknown) {
+        yield* fs.writeFileString(
+          path.join(managedDir, "managed-settings.json"),
+          encodeJson(managed),
+        );
+        const skills = yield* discoverClaudeSkills({ homePath: configDir }, undefined, {
+          ProgramFiles: programFiles,
+        }).pipe(Effect.provideService(HostProcessPlatform, "win32"));
+        return skills.map((skill) => skill.name);
+      });
+
+      const adopted = ["opted-in:review", "root-skill", "rooted:review", "taken:installed"];
+      for (const managed of [
+        {},
+        { strictPluginOnlyCustomization: [] },
+        { strictKnownMarketplaces: [{ source: "skills-dir" }] },
+      ]) {
+        assert.deepEqual(yield* namesUnder(managed), adopted, encodeJson(managed));
+      }
+      for (const managed of [
+        { strictPluginOnlyCustomization: ["hooks"] },
+        { strictPluginOnlyCustomization: true },
+        { strictKnownMarketplaces: [] },
+        { blockedMarketplaces: [{ source: "skills-dir" }] },
+      ]) {
+        assert.deepEqual(
+          yield* namesUnder(managed),
+          ["root-skill", "taken:installed"],
+          encodeJson(managed),
+        );
+      }
+      assert.deepEqual(yield* namesUnder({ enabledPlugins: { "rooted@shop": false } }), [
+        "opted-in:review",
+        "root-skill",
+        "taken:installed",
+      ]);
+    }),
+  );
+
+  it.effect("keeps project overrides and rejects plugin manifests that escape their install", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "notcodex-plugin-skills-" });
+      const plugin = path.join(root, "skills", "plugin");
+      yield* fs.makeDirectory(path.join(plugin, ".claude-plugin"), { recursive: true });
+      yield* fs.writeFileString(
+        path.join(plugin, ".claude-plugin", "plugin.json"),
+        encodeJson({ name: "test", skills: ["../outside", "./link", "./custom"] }),
+      );
+      yield* writeSkill(path.join(root, "skills", "outside"), "escape", "# Escape");
+      yield* fs.symlink(path.join(root, "skills", "outside"), path.join(plugin, "link"));
+      yield* writeSkill(path.join(plugin, "custom"), "custom-skill", "# Custom");
+      yield* writeSkill(path.join(plugin, "skills"), "review", "# Review");
+      yield* writeSkill(
+        path.join(root, "project", ".claude", "skills"),
+        "local",
+        "---\nname: test:review\n---\n",
+      );
+      const skills = yield* discoverClaudeSkills({ homePath: root }, path.join(root, "project"));
+      assert.deepEqual(
+        skills.map((s) => [s.name, s.scope]),
+        [
+          ["test:custom-skill", "user"],
+          ["test:review", "project"],
+        ],
+      );
     }),
   );
 });

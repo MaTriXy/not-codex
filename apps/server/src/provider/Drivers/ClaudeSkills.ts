@@ -14,14 +14,15 @@
 import * as NodeOS from "node:os";
 
 import type { ClaudeSettings, ServerProviderSkill } from "@notcodex/contracts";
+import { HostProcessEnvironment, HostProcessPlatform } from "@notcodex/shared/hostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import { parse as parseYamlDocument } from "yaml";
 
+import { collectComposerInlineTokens } from "@notcodex/shared/composerInlineTokens";
+import { type ClaudeSkillRoot, discoverClaudePluginRoots } from "./ClaudeSkillPlugins.ts";
 import { expandHomePath } from "../../pathExpansion.ts";
-
-type ClaudeSkillScope = "user" | "project";
 
 const FRONTMATTER_PATTERN = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
 
@@ -99,10 +100,22 @@ export const discoverClaudeSkills = Effect.fn("discoverClaudeSkills")(function* 
 ): Effect.fn.Return<ReadonlyArray<ServerProviderSkill>, never, FileSystem.FileSystem | Path.Path> {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const configDirPath = yield* resolveClaudeConfigDirPath(config, environment ?? process.env, cwd);
+  const hostEnvironment = environment ?? (yield* HostProcessEnvironment);
+  const configDirPath = yield* resolveClaudeConfigDirPath(config, hostEnvironment, cwd);
 
-  const roots: ReadonlyArray<{ directory: string; scope: ClaudeSkillScope }> = [
-    { directory: path.join(configDirPath, "skills"), scope: "user" },
+  const readDirectory = (directory: string) =>
+    fileSystem.readDirectory(directory).pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+  const personalDirectory = path.join(configDirPath, "skills");
+  const personalEntries = yield* readDirectory(personalDirectory);
+  const roots: ReadonlyArray<ClaudeSkillRoot> = [
+    ...(yield* discoverClaudePluginRoots(
+      configDirPath,
+      cwd,
+      hostEnvironment,
+      yield* HostProcessPlatform,
+      personalEntries,
+    )),
+    { directory: personalDirectory, scope: "user" },
     ...(cwd
       ? [
           { directory: path.join(cwd, ".agents", "skills"), scope: "project" as const },
@@ -113,12 +126,20 @@ export const discoverClaudeSkills = Effect.fn("discoverClaudeSkills")(function* 
 
   const skillsByName = new Map<string, ServerProviderSkill>();
   for (const root of roots) {
-    const entries = yield* fileSystem
-      .readDirectory(root.directory)
-      .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
-
+    const singleSkill =
+      root.prefix !== undefined &&
+      (yield* fileSystem
+        .exists(path.join(root.directory, "SKILL.md"))
+        .pipe(Effect.orElseSucceed(() => false)));
+    const entries = singleSkill
+      ? [path.basename(root.directory)]
+      : root.directory === personalDirectory
+        ? personalEntries
+        : yield* readDirectory(root.directory);
     for (const entry of [...entries].sort()) {
-      const skillPath = path.join(root.directory, entry, "SKILL.md");
+      const skillPath = singleSkill
+        ? path.join(root.directory, "SKILL.md")
+        : path.join(root.directory, entry, "SKILL.md");
       const contents = yield* fileSystem
         .readFileString(skillPath)
         .pipe(Effect.orElseSucceed(() => undefined));
@@ -134,7 +155,17 @@ export const discoverClaudeSkills = Effect.fn("discoverClaudeSkills")(function* 
         continue;
       }
 
-      const name = (frontmatter.kind === "parsed" ? frontmatter.name : undefined) ?? entry.trim();
+      const declaredName = frontmatter.kind === "parsed" ? frontmatter.name : undefined;
+      let name = declaredName ?? entry.trim();
+      if (root.prefix) {
+        const localName = singleSkill && declaredName ? declaredName : entry;
+        const suffix = localName.startsWith(root.prefix + ":")
+          ? localName.slice(root.prefix.length + 1)
+          : localName;
+        name = root.prefix + ":" + suffix.replace(/[^a-zA-Z0-9_-]/g, "-");
+        const [token] = collectComposerInlineTokens("$" + name + " ");
+        if (token?.type !== "skill" || token.value !== name || skillsByName.has(name)) continue;
+      }
       if (!name) {
         continue;
       }
