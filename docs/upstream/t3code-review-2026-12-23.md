@@ -606,6 +606,14 @@ After these four decisions, 20,056 remain unclassified. The upstream
 subagent paging cleanup is already satisfied. The Issues translation
 and owned-task wait query depend on surfaces still missing here.
 
+## Sidebar project filter
+
+At `3dd7b33c78`, keep the selected project name in the existing sidebar
+trigger. Show a separate reset button only while filtering by project.
+Restore keyboard focus to the trigger when the button disappears. This
+accounts for the fifth commit in the refresh through `58deeea244`, leaving
+20,055 unclassified. The OpenCode work still holds the continuous audit.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `cb49e5d720`. The

@@ -147,6 +147,7 @@ import {
   snoozeWakeLabel,
   type SnoozePreset,
 } from "./Sidebar.snooze";
+import { SidebarProjectScopeTrigger } from "./sidebar/SidebarProjectScopeTrigger";
 import { ProjectFavicon } from "./ProjectFavicon";
 import { ProviderInstanceIcon } from "./chat/ProviderInstanceIcon";
 import { getTriggerDisplayModelLabel } from "./chat/providerIconUtils";
@@ -162,7 +163,6 @@ import {
   ComboboxItem,
   ComboboxList,
   ComboboxPopup,
-  ComboboxTrigger,
   useComboboxFilter,
 } from "./ui/combobox";
 import { SidebarContent, SidebarGroup, SidebarMenuButton, useSidebar } from "./ui/sidebar";
@@ -2946,9 +2946,9 @@ export default function SidebarV2() {
                   setProjectScopeKey(item.value === "all" ? null : item.value);
                 }}
               >
-                <ComboboxTrigger
-                  aria-label="Filter threads by project"
-                  className="flex h-8 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-sm font-medium text-sidebar-muted-foreground outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-sidebar"
+                <SidebarProjectScopeTrigger
+                  name={scopedProjectGroup?.displayName}
+                  onClear={() => setProjectScopeKey(null)}
                 >
                   {scopedProjectGroup ? (
                     <ProjectFavicon
@@ -2960,11 +2960,7 @@ export default function SidebarV2() {
                   ) : (
                     <FolderIcon className="size-4 shrink-0 text-sidebar-muted-foreground/80" />
                   )}
-                  <span className="min-w-0 flex-1 truncate">
-                    {scopedProjectGroup?.displayName ?? "All projects"}
-                  </span>
-                  <ChevronDownIcon className="size-4 shrink-0 text-sidebar-muted-foreground/70" />
-                </ComboboxTrigger>
+                </SidebarProjectScopeTrigger>
                 <ComboboxPopup align="start" className="w-(--anchor-width) min-w-0 overflow-hidden">
                   <div className="shrink-0 px-3 pt-2.5">
                     <div className="relative -translate-y-px border-b border-border/70 pb-1.5 transition-colors focus-within:border-ring">
