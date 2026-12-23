@@ -136,7 +136,27 @@ class CodeHighlightErrorBoundary extends React.Component<
   }
 }
 
+export function resolveMarkdownUrl(href: string, githubPageUrl?: string): string {
+  if (githubPageUrl && href.startsWith("../")) {
+    try {
+      const page = new URL(githubPageUrl);
+      if (
+        (page.protocol === "https:" || page.protocol === "http:") &&
+        !page.username &&
+        !page.password
+      ) {
+        const resolved = new URL(href, page);
+        if (resolved.origin === page.origin) return defaultUrlTransform(resolved.href);
+      }
+    } catch {
+      // Keep the normal Markdown transform when the host did not supply a valid base.
+    }
+  }
+  return rewriteMarkdownFileUriHref(href) ?? defaultUrlTransform(href);
+}
+
 interface ChatMarkdownProps {
+  githubPageUrl?: string | undefined;
   text: string;
   cwd: string | undefined;
   threadRef?: ScopedThreadRef | undefined;
@@ -1466,6 +1486,7 @@ function ChatMarkdown({
   cwd,
   threadRef,
   environmentId: explicitEnvironmentId,
+  githubPageUrl,
   onTaskListChange,
   isStreaming = false,
   skills = EMPTY_MARKDOWN_SKILLS,
@@ -1535,6 +1556,7 @@ function ChatMarkdown({
       NonNullable<ReturnType<typeof resolveMarkdownFileLinkMeta>>
     >();
     for (const href of extractMarkdownLinkHrefs(text)) {
+      if (githubPageUrl && href.startsWith("../")) continue;
       const normalizedHref = normalizeMarkdownLinkHrefKey(href);
       if (metaByHref.has(normalizedHref)) continue;
       const meta = resolveMarkdownFileLinkMeta(normalizedHref, cwd);
@@ -1543,14 +1565,15 @@ function ChatMarkdown({
       }
     }
     return metaByHref;
-  }, [cwd, text]);
+  }, [cwd, text, githubPageUrl]);
   const fileLinkParentSuffixByPath = useMemo(() => {
     const filePaths = [...markdownFileLinkMetaByHref.values()].map((meta) => meta.filePath);
     return buildFileLinkParentSuffixByPath(filePaths);
   }, [markdownFileLinkMetaByHref]);
-  const markdownUrlTransform = useCallback((href: string) => {
-    return rewriteMarkdownFileUriHref(href) ?? defaultUrlTransform(href);
-  }, []);
+  const markdownUrlTransform = useCallback(
+    (href: string) => resolveMarkdownUrl(href, githubPageUrl),
+    [githubPageUrl],
+  );
   // Re-emit highlighted content as markdown so copying out of the rendered
   // view keeps links, emphasis, lists, and code fences intact.
   const handleCopy = useCallback((event: ReactClipboardEvent<HTMLDivElement>) => {

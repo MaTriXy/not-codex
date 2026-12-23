@@ -1,3 +1,4 @@
+import { createContext, useContext } from "react";
 import { ExternalLinkIcon, PaperclipIcon, PlayIcon } from "lucide-react";
 import type { EnvironmentId } from "@notcodex/contracts";
 
@@ -5,6 +6,8 @@ import { cn } from "~/lib/utils";
 
 import ChatMarkdown from "../ChatMarkdown";
 import { splitPullRequestBody } from "./pullRequestMarkdown.logic";
+
+export const PullRequestPageContext = createContext<string | undefined>(undefined);
 
 /**
  * A pull request body, rendered with the app's markdown renderer plus a card for each upload
@@ -28,6 +31,7 @@ export function PullRequestMarkdown({
   environmentId: EnvironmentId;
   className?: string;
 }) {
+  const githubPageUrl = useContext(PullRequestPageContext);
   const segments = splitPullRequestBody(text);
   return (
     <div className={cn("space-y-3", className)}>
@@ -37,6 +41,7 @@ export function PullRequestMarkdown({
             <ChatMarkdown
               key={segment.id}
               text={segment.text}
+              githubPageUrl={githubPageUrl}
               cwd={cwd}
               environmentId={environmentId}
             />

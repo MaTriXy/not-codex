@@ -4983,6 +4983,71 @@
       "sha": "def979b0ede02757ebeabd12583d30fdda39c73f",
       "disposition": "defer",
       "notes": "Coalesce transient extension status events with the V2 provider session manager. The legacy event stream has no provider-session.updated events and still needs contiguous replay."
+    },
+    {
+      "sha": "88314b2f635267f019747b5652c329b36c36863d",
+      "disposition": "defer",
+      "notes": "Apply the second line height reservation when configurable wrapping titles land on mobile. The current row uses a fixed single line."
+    },
+    {
+      "sha": "54c6ba734981e1d3692e948f65b3bcda5b312943",
+      "disposition": "defer",
+      "notes": "Reserve space for pace ticks with pooled usage limits on mobile and web. The current usage display has no pooled pace chart."
+    },
+    {
+      "sha": "b6f6d47344395a3246a3a2be35d3bc14eea4b10e",
+      "disposition": "defer",
+      "notes": "Apply when cross-repository previews can borrow a host project for number references. Current previews use the checked out repository identity."
+    },
+    {
+      "sha": "8eb7741c9351882262180a76c80dd63c0e2dd57c",
+      "disposition": "defer",
+      "notes": "Bring GitLab train reads and enqueue capability together with project merge permissions, the queue entry contract and reviewed-head validation. Keep existing merge and auto-merge controls."
+    },
+    {
+      "sha": "13221a669fb1309843833f22344f2fb10eeab57a",
+      "disposition": "port",
+      "notes": "Combine adjacent inline formatting before copying, preserve paragraph boundaries and keep adjacent links distinct in the existing web serializer."
+    },
+    {
+      "sha": "80bd08a6ab6131567742758a4955bc1b387ab2f1",
+      "disposition": "defer",
+      "notes": "Hide fork during active work when adding the fork target selector and provider thread inheritance. The current composer has no fork command."
+    },
+    {
+      "sha": "69b38f57285c788fc5d898cd3043760ba4407c53",
+      "disposition": "defer",
+      "notes": "Surface child activity on mobile group rows when the thread group projection is available. Preserve current project rows."
+    },
+    {
+      "sha": "3cf3327cca07e93724fa0df2e7b5bed159d7f4b0",
+      "disposition": "defer",
+      "notes": "Use the iOS srcdoc workaround when integrating inline HTML page rendering in mobile."
+    },
+    {
+      "sha": "8b31bd35ab8e5a7dfe6ea9fedd9103ddd1d18790",
+      "disposition": "defer",
+      "notes": "Apply console assertion reporting with the HTML preview service and its headless Chrome session."
+    },
+    {
+      "sha": "7862b86211825f3dd2f9b368923873a5d5accd84",
+      "disposition": "port",
+      "notes": "Exclude the footnote return link from both clipboard representations."
+    },
+    {
+      "sha": "786cabd77e9e683a1d1aee14ac801730efe5cf12",
+      "disposition": "port",
+      "notes": "Resolve GitHub pull request page-relative links and images on the original host in descriptions, comments and previews. Retain chat file handling."
+    },
+    {
+      "sha": "9b5a8d8c6ef00f06512358235f32dc091738a057",
+      "disposition": "reject",
+      "notes": "Do not opt Not Codex CI into an upstream remote test cache. Keep the local Vite+ test configuration."
+    },
+    {
+      "sha": "05541bb566e82eb3d4e3e2663d61fe2ff0b3f8e7",
+      "disposition": "already-present",
+      "notes": "The in-memory command model omits completed run and request history. V2 active turn, pending start and assigned turn queries already filter on unfinished statuses in SQL."
     }
   ]
 }
