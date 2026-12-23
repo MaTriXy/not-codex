@@ -19,6 +19,7 @@ import {
   ThreadId,
   TurnId,
 } from "@notcodex/contracts";
+import { it as effectIt } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -443,12 +444,71 @@ describe("CheckpointReactor", () => {
 
     return {
       engine,
+      reactor,
       readModel: () => Effect.runPromise(snapshotQuery.getSnapshot()),
       provider,
       cwd,
       drain,
     };
   }
+
+  effectIt.effect(
+    "waits for the child baseline and records the repository behind each changed file",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* Effect.promise(() =>
+          createHarness({ seedFilesystemCheckpoints: false }),
+        );
+        const source = createGitRepository();
+        tempDirs.push(source);
+        runGit(harness.cwd, [
+          "-c",
+          "protocol.file.allow=always",
+          "submodule",
+          "add",
+          source,
+          "a library",
+        ]);
+        runGit(harness.cwd, ["commit", "-m", "Track library"]);
+        const child = NodePath.join(harness.cwd, "a library");
+        const threadId = ThreadId.make("thread-1");
+        const createdAt = "2026-01-01T00:00:00.000Z";
+        const prepare = harness.reactor.prepareBaseline(threadId, createdAt);
+        yield* Effect.all([prepare, prepare], { concurrency: 2 });
+        const baseline = checkpointRefForThreadTurn(threadId, 0);
+        expect(gitShowFileAtRef(child, baseline, "README.md")).toBe("v1\n");
+        NodeFS.writeFileSync(NodePath.join(child, "README.md"), "v2\n");
+        yield* prepare;
+        expect(gitShowFileAtRef(child, baseline, "README.md")).toBe("v1\n");
+        harness.provider.emit({
+          type: "turn.completed",
+          eventId: EventId.make("evt-complete-submodule"),
+          provider: ProviderDriverKind.make("codex"),
+          createdAt,
+          threadId,
+          turnId: asTurnId("turn-module"),
+          payload: { state: "completed" },
+        });
+        const events = yield* Effect.promise(() =>
+          waitForEvent(harness.engine, (event) => event.type === "thread.turn-diff-completed"),
+        );
+        const completed = events.find((event) => event.type === "thread.turn-diff-completed");
+        expect(completed?.payload).toMatchObject({
+          files: [{ path: "a library/README.md", additions: 1, deletions: 1 }],
+          checkpointWorkspace: {
+            cwd: harness.cwd,
+            repositories: [
+              {
+                path: "a library",
+                cwd: NodeFS.realpathSync(child),
+                filesTotal: { count: 1, additions: 1, deletions: 1 },
+              },
+            ],
+          },
+        });
+      }),
+    20_000,
+  );
 
   it("captures pre-turn baseline on turn.started and post-turn checkpoint on turn.completed", async () => {
     const harness = await createHarness({ seedFilesystemCheckpoints: false });

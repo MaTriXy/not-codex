@@ -48,6 +48,7 @@ describe("OrchestrationReactor", () => {
         ),
         Layer.provideMerge(
           Layer.succeed(CheckpointReactor, {
+            prepareBaseline: () => Effect.void,
             start: () => {
               started.push("checkpoint-reactor");
               return Effect.void;

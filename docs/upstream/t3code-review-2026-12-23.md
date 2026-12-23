@@ -356,6 +356,35 @@ clients compare provider options by ID and value so reordered settings do
 not cause an extra write. The thread stream and its pagination cursor
 include model changes.
 
+## Checkpoints in nested Git repositories
+
+A Git parent records only a submodule's commit. Not Codex now saves the
+uncommitted files in each populated submodule under the same
+`refs/notcodex/checkpoints` name in that repository. The diff panel receives
+paths relative to the parent Git root. A rewind skips any child missing its
+own ref, even if the parent can fall back to HEAD. Git discovery stays within
+the selected workspace. Cleanup can find populated children after
+`.gitmodules` is removed.
+
+Before claiming a provider send, wait for the baseline capture for that
+thread. Cancellation can still win while Git runs. A failed baseline produces
+an activity and allows the conversation to continue. Child capture and
+restore errors are logged independently. There is no atomic transaction
+across Git repositories.
+
+Migration 053 adds nullable workspace metadata to the existing turn
+projection. A page of V2 history exposes root and repository scopes, with
+the root retaining its aggregate file list and checkpoint ID. Child lists
+reuse the same 200-file window and have full totals. Only the root advances
+the turn count. Older turns retain their original refs and have no inferred
+repository metadata. Replaying the completion event reconstructs the same
+scope identities without consulting the current filesystem.
+
+This ports the submodule behavior from `6e0cbb3ea9`, `70d55ba150` and
+`a549e55a28`. The broader multi-folder project change in `60863edc41`
+remains open. It includes separately selected projects and recovery after a
+partial rewind. Keep reviewing the V2 migration in `de34391427`.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `ff1761012a`. The

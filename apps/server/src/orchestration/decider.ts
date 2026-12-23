@@ -1297,6 +1297,9 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
           checkpointRef: command.checkpointRef,
           status: command.status,
           files: command.files,
+          ...(command.checkpointWorkspace
+            ? { checkpointWorkspace: command.checkpointWorkspace }
+            : {}),
           assistantMessageId: command.assistantMessageId ?? null,
           completedAt: command.completedAt,
         },

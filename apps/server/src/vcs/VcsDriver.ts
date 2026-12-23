@@ -14,6 +14,12 @@ import type {
 import { CheckpointRef } from "@notcodex/contracts";
 import * as VcsProcess from "./VcsProcess.ts";
 
+export interface CapturedRepository {
+  /** Child path relative to the Git root, with Git's slash separators. */
+  readonly path: string;
+  readonly cwd: string;
+}
+
 export interface VcsCaptureCheckpointInput {
   readonly cwd: string;
   readonly checkpointRef: CheckpointRef;
@@ -39,7 +45,9 @@ export interface VcsDeleteCheckpointRefsInput {
 }
 
 export interface VcsCheckpointOps {
-  readonly captureCheckpoint: (input: VcsCaptureCheckpointInput) => Effect.Effect<void, VcsError>;
+  readonly captureCheckpoint: (
+    input: VcsCaptureCheckpointInput,
+  ) => Effect.Effect<ReadonlyArray<CapturedRepository>, VcsError>;
   readonly hasCheckpointRef: (
     input: Omit<VcsRestoreCheckpointInput, "fallbackToHead">,
   ) => Effect.Effect<boolean, VcsError>;

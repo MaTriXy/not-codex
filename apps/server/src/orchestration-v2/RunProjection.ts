@@ -276,14 +276,21 @@ export const makeRunProjection = Effect.gen(function* () {
     const runs = yield* Effect.forEach(rows, (row) => decodeRun(row.payload_json)).pipe(
       Effect.mapError(invalidRun),
     );
-    const checkpoints = yield* checkpointsForPage(threadId, afterOrdinal, throughOrdinal);
+    const { checkpoints, checkpointScopes } = yield* checkpointsForPage(
+      threadId,
+      afterOrdinal,
+      throughOrdinal,
+    );
     const checkpointIds = new Map(
-      checkpoints.map((checkpoint) => [checkpoint.runId, checkpoint.id]),
+      checkpoints
+        .filter((checkpoint) => checkpoint.scopeId === `thread:${threadId}`)
+        .map((checkpoint) => [checkpoint.runId, checkpoint.id]),
     );
     return {
       nextAfterOrdinal: page.length > 100 ? (rows.at(-1)?.ordinal ?? null) : null,
       runs: runs.map((run) => ({ ...run, checkpointId: checkpointIds.get(run.id) ?? null })),
       checkpoints,
+      checkpointScopes,
       attempts: yield* Effect.forEach(attempts, (row) => decodeAttempt(row.payload_json)).pipe(
         Effect.mapError(invalidRun),
       ),

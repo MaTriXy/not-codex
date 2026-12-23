@@ -59,6 +59,7 @@ import {
   ProviderCommandReactorLive,
 } from "./ProviderCommandReactor.ts";
 import { OrchestrationEngineService } from "../Services/OrchestrationEngine.ts";
+import { CheckpointReactor } from "../Services/CheckpointReactor.ts";
 import { ProviderCommandReactor } from "../Services/ProviderCommandReactor.ts";
 import { ProjectionSnapshotQuery } from "../Services/ProjectionSnapshotQuery.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -151,6 +152,7 @@ describe("ProviderCommandReactor", () => {
     readonly liveSessions?: ReadonlyArray<ProviderSession>;
     readonly turnBeforeStart?: boolean;
     readonly titleRegenerationBeforeStart?: "one" | "two";
+    readonly prepareBaseline?: (threadId: ThreadId) => Effect.Effect<void>;
     readonly serverActivation?: Effect.Effect<void>;
     readonly interruptTurnEffect?: () => Effect.Effect<void, ProviderAdapterRequestError>;
     readonly stopSessionEffect?: () => Effect.Effect<void, ProviderAdapterRequestError>;
@@ -409,6 +411,13 @@ describe("ProviderCommandReactor", () => {
       }),
     ).pipe(Layer.provide(orchestrationLayer));
     const layer = ProviderCommandReactorLive.pipe(
+      Layer.provide(
+        Layer.succeed(CheckpointReactor, {
+          start: () => Effect.void,
+          drain: Effect.void,
+          prepareBaseline: input?.prepareBaseline ?? (() => Effect.void),
+        }),
+      ),
       Layer.provide(database),
       Layer.provideMerge(reactorOrchestrationLayer),
       Layer.provideMerge(projectionSnapshotLayer),
@@ -1084,6 +1093,40 @@ describe("ProviderCommandReactor", () => {
     }
   });
 
+  it("waits for the workspace snapshot before claiming a send and honors cancellation during capture", async () => {
+    const gate = Deferred.makeUnsafe<void>();
+    const prepareBaseline = vi.fn((_threadId: ThreadId) => Deferred.await(gate));
+    const harness = await createHarness({ prepareBaseline });
+    const turn = turnFor("thread-1");
+    await harness.runEffect(harness.engine.dispatch(turn));
+    try {
+      await waitFor(
+        () => prepareBaseline.mock.calls.length > 0 || harness.sendTurn.mock.calls.length > 0,
+      );
+      expect(prepareBaseline.mock.calls[0]?.[0]).toBe(turn.threadId);
+      expect(harness.sendTurn).not.toHaveBeenCalled();
+      const [queued] = (await harness.history()).runs;
+      if (!queued) throw new Error("Expected a queued run");
+      expect(queued.status).toBe("queued");
+      await harness.runEffect(
+        harness.engine.dispatch({
+          type: "queued-run.cancel",
+          commandId: CommandId.make("cancel-during-snapshot"),
+          threadId: turn.threadId,
+          runId: queued.id,
+        }),
+      );
+    } finally {
+      await harness.runEffect(Deferred.succeed(gate, undefined));
+    }
+    await harness.drain();
+    expect(harness.sendTurn).not.toHaveBeenCalled();
+    expect(await harness.history()).toMatchObject({
+      runs: [{ status: "cancelled" }],
+      attempts: [],
+    });
+  });
+
   it("cancels during provider setup without stopping the session or delivering the message", async () => {
     const gate = Deferred.makeUnsafe<void>();
     const harness = await createHarness({
@@ -1222,8 +1265,27 @@ describe("ProviderCommandReactor", () => {
           checkpointRef: CheckpointRef.make("refs/checkpoints/1"),
           checkpointTurnCount: 1,
           status: "ready",
+          ...(late
+            ? {
+                checkpointWorkspace: {
+                  cwd: "/work",
+                  repositories: [
+                    {
+                      path: "lib",
+                      cwd: "/work/lib",
+                      filesTotal: { count: 0, additions: 0, deletions: 0 },
+                    },
+                    {
+                      path: "lib/module",
+                      cwd: "/work/lib/module",
+                      filesTotal: { count: 204, additions: 204, deletions: 408 },
+                    },
+                  ],
+                },
+              }
+            : {}),
           files: Array.from({ length: 205 }, (_, i) => ({
-            path: " file-" + i + " ",
+            path: (late && i > 0 ? "lib/module/" : "") + " file-" + i + " ",
             kind: "modified",
             additions: 1,
             deletions: 2,
@@ -1242,6 +1304,51 @@ describe("ProviderCommandReactor", () => {
       expect(checkpoint?.files[0]?.path).toBe(" file-0 ");
       expect(checkpoint?.filesTotal).toEqual({ count: 205, additions: 205, deletions: 410 });
       expect(checkpoint?.id).toEqual(history.runs[0]?.checkpointId);
+      if (late) {
+        expect(history.checkpointScopes).toMatchObject([
+          {
+            kind: "root_run",
+            parentScopeId: null,
+            advancesAppRunCount: true,
+            cwd: "/work",
+            id: checkpoint?.scopeId,
+          },
+          {
+            kind: "manual",
+            parentScopeId: checkpoint?.scopeId,
+            advancesAppRunCount: false,
+            cwd: "/work/lib",
+          },
+          {
+            kind: "manual",
+            parentScopeId: checkpoint?.scopeId,
+            advancesAppRunCount: false,
+            cwd: "/work/lib/module",
+          },
+        ]);
+        expect(history.checkpoints).toHaveLength(3);
+        expect(history.checkpoints?.[1]?.files).toEqual([]);
+        const child = history.checkpoints?.[2];
+        expect(child?.id).not.toBe(checkpoint?.id);
+        expect(child?.scopeId).toBe(history.checkpointScopes?.[2]?.id);
+        expect(child?.files[0]?.path).toBe(" file-1 ");
+        expect(child?.filesTotal).toEqual({ count: 204, additions: 204, deletions: 408 });
+        expect(child?.runId).toBe(history.runs[0]?.id);
+        await harness.runEffect(
+          harness.engine.dispatch({
+            type: "thread.revert.complete",
+            commandId: CommandId.make("revert-nested-checkpoints"),
+            turnCount: 0,
+            threadId: turn.threadId,
+            createdAt: turn.createdAt,
+          }),
+        );
+        const reverted = await harness.history();
+        expect(reverted.checkpoints).toEqual([]);
+        expect(reverted.checkpointScopes).toEqual([]);
+      } else {
+        expect(history.checkpoints).toHaveLength(1);
+      }
       expect(history.attempts).toMatchObject([
         { status: "completed", providerTurnId: turnId, runId: started.runs[0]?.id },
       ]);
@@ -1431,6 +1538,7 @@ describe("ProviderCommandReactor", () => {
       runs: [],
       attempts: [],
       checkpoints: [],
+      checkpointScopes: [],
       nextAfterOrdinal: null,
     });
     expect(harness.sendTurn.mock.calls.map(([input]) => input)).toEqual([

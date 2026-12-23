@@ -55,7 +55,7 @@ describe("CheckpointDiffQuery.layer", () => {
 
       const checkpointStore: CheckpointStore.CheckpointStore["Service"] = {
         isGitRepository: () => Effect.succeed(true),
-        captureCheckpoint: () => Effect.void,
+        captureCheckpoint: () => Effect.succeed([]),
         hasCheckpointRef: () => Effect.succeed(true),
         restoreCheckpoint: () => Effect.succeed(true),
         diffCheckpoints: ({ fromCheckpointRef, toCheckpointRef, cwd, ignoreWhitespace }) =>
@@ -164,7 +164,7 @@ describe("CheckpointDiffQuery.layer", () => {
 
       const checkpointStore: CheckpointStore.CheckpointStore["Service"] = {
         isGitRepository: () => Effect.succeed(true),
-        captureCheckpoint: () => Effect.void,
+        captureCheckpoint: () => Effect.succeed([]),
         hasCheckpointRef: () => Effect.succeed(true),
         restoreCheckpoint: () => Effect.succeed(true),
         diffCheckpoints: ({ fromCheckpointRef, toCheckpointRef, cwd, ignoreWhitespace }) =>
@@ -253,7 +253,7 @@ describe("CheckpointDiffQuery.layer", () => {
 
       const checkpointStore: CheckpointStore.CheckpointStore["Service"] = {
         isGitRepository: () => Effect.succeed(true),
-        captureCheckpoint: () => Effect.void,
+        captureCheckpoint: () => Effect.succeed([]),
         hasCheckpointRef: () => Effect.succeed(true),
         restoreCheckpoint: () => Effect.succeed(true),
         diffCheckpoints: ({ ignoreWhitespace }) =>
@@ -322,7 +322,7 @@ describe("CheckpointDiffQuery.layer", () => {
 
       const checkpointStore: CheckpointStore.CheckpointStore["Service"] = {
         isGitRepository: () => Effect.succeed(true),
-        captureCheckpoint: () => Effect.void,
+        captureCheckpoint: () => Effect.succeed([]),
         hasCheckpointRef: () =>
           Effect.sync(() => {
             hasCheckpointRefCallCount += 1;
@@ -380,7 +380,7 @@ describe("CheckpointDiffQuery.layer", () => {
 
       const checkpointStore: CheckpointStore.CheckpointStore["Service"] = {
         isGitRepository: () => Effect.succeed(true),
-        captureCheckpoint: () => Effect.void,
+        captureCheckpoint: () => Effect.succeed([]),
         hasCheckpointRef: () => Effect.succeed(true),
         restoreCheckpoint: () => Effect.succeed(true),
         diffCheckpoints: () => Effect.succeed(""),

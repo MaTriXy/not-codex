@@ -13,6 +13,7 @@ import {
   NonNegativeInt,
   OrchestrationProposedPlanId,
   OrchestrationCheckpointFile,
+  OrchestrationCheckpointWorkspace,
   OrchestrationCheckpointStatus,
   ThreadId,
   TurnId,
@@ -48,6 +49,7 @@ export const ProjectionTurn = Schema.Struct({
   checkpointRef: Schema.NullOr(CheckpointRef),
   checkpointStatus: Schema.NullOr(OrchestrationCheckpointStatus),
   checkpointFiles: Schema.Array(OrchestrationCheckpointFile),
+  checkpointWorkspace: Schema.optional(Schema.NullOr(OrchestrationCheckpointWorkspace)),
 });
 export type ProjectionTurn = typeof ProjectionTurn.Type;
 
@@ -66,6 +68,7 @@ export const ProjectionTurnById = Schema.Struct({
   checkpointRef: Schema.NullOr(CheckpointRef),
   checkpointStatus: Schema.NullOr(OrchestrationCheckpointStatus),
   checkpointFiles: Schema.Array(OrchestrationCheckpointFile),
+  checkpointWorkspace: Schema.optional(Schema.NullOr(OrchestrationCheckpointWorkspace)),
 });
 export type ProjectionTurnById = typeof ProjectionTurnById.Type;
 

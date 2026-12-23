@@ -93,6 +93,110 @@ function buildLargeText(lineCount = 5_000): string {
 }
 
 it.layer(TestLayer)("CheckpointStore.layer", (it) => {
+  describe("submodule checkpoints", () => {
+    const addSubmodule = Effect.fn("addSubmodule")(function* (
+      cwd: string,
+      source: string,
+      name: string,
+    ) {
+      yield* git(cwd, ["-c", "protocol.file.allow=always", "submodule", "add", source, name]);
+      yield* git(cwd, ["commit", "-m", "Add submodule"]);
+      return NodePath.join(cwd, name);
+    });
+
+    it.effect(
+      "captures, diffs, restores and removes nested snapshots even after .gitmodules disappears",
+      () =>
+        Effect.gen(function* () {
+          const store = yield* CheckpointStore.CheckpointStore;
+          const fs = yield* FileSystem.FileSystem;
+          const root = yield* makeTmpDir();
+          const source = yield* makeTmpDir();
+          const leaf = yield* makeTmpDir();
+          for (const cwd of [root, source, leaf]) yield* initRepoWithCommit(cwd);
+          yield* addSubmodule(source, leaf, "nested");
+          const library = yield* addSubmodule(root, source, "lib with spaces");
+          yield* git(library, [
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "update",
+            "--init",
+          ]);
+          const nested = NodePath.join(library, "nested");
+          const thread = ThreadId.make("thread-submodules");
+          const baseline = checkpointRefForThreadTurn(thread, 0);
+          const checkpointRef = checkpointRefForThreadTurn(thread, 1);
+          yield* store.captureCheckpoint({ cwd: root, checkpointRef: baseline });
+          yield* writeTextFile(NodePath.join(library, "README.md"), "captured\n");
+          yield* writeTextFile(NodePath.join(nested, "new.txt"), "nested change\n");
+          const children = yield* store.captureCheckpoint({ cwd: root, checkpointRef });
+          expect(children.map((child) => child.path)).toEqual([
+            "lib with spaces",
+            "lib with spaces/nested",
+          ]);
+          const diff = yield* store.diffCheckpoints({
+            cwd: root,
+            fromCheckpointRef: baseline,
+            toCheckpointRef: checkpointRef,
+            ignoreWhitespace: false,
+          });
+          expect(diff).toContain("b/lib with spaces/README.md");
+          expect(diff).toContain("b/lib with spaces/nested/new.txt");
+          expect(diff).toContain("+nested change");
+          for (const cwd of [root, library, nested]) {
+            expect(yield* store.hasCheckpointRef({ cwd, checkpointRef })).toBe(true);
+            expect(yield* git(cwd, ["diff", "--cached", "--name-only"])).toBe("");
+            yield* writeTextFile(NodePath.join(cwd, "README.md"), "edited\n");
+            yield* writeTextFile(NodePath.join(cwd, "other.txt"), "temp\n");
+          }
+          yield* fs.remove(NodePath.join(nested, "new.txt"));
+          expect(yield* store.restoreCheckpoint({ cwd: root, checkpointRef })).toBe(true);
+          expect(yield* fs.readFileString(NodePath.join(library, "README.md"))).toBe("captured\n");
+          expect(yield* fs.readFileString(NodePath.join(nested, "new.txt"))).toBe(
+            "nested change\n",
+          );
+          yield* fs.remove(NodePath.join(root, ".gitmodules"));
+          yield* store.deleteCheckpointRefs({ cwd: root, checkpointRefs: [checkpointRef] });
+          for (const cwd of [root, library, nested]) {
+            expect(yield* fs.exists(NodePath.join(cwd, "other.txt"))).toBe(false);
+            expect(yield* store.hasCheckpointRef({ cwd, checkpointRef })).toBe(false);
+            expect(yield* store.hasCheckpointRef({ cwd, checkpointRef: baseline })).toBe(true);
+          }
+        }),
+      20_000,
+    );
+
+    it.effect(
+      "limits snapshots to the workspace and never falls back to HEAD in an uncaptured child",
+      () =>
+        Effect.gen(function* () {
+          const store = yield* CheckpointStore.CheckpointStore;
+          const fs = yield* FileSystem.FileSystem;
+          const root = yield* makeTmpDir();
+          const source = yield* makeTmpDir();
+          yield* initRepoWithCommit(root);
+          yield* initRepoWithCommit(source);
+          const outside = yield* addSubmodule(root, source, "outside");
+          const child = yield* addSubmodule(root, source, "workspace/child");
+          const cwd = NodePath.join(root, "workspace");
+          const checkpointRef = checkpointRefForThreadTurn(ThreadId.make("nested-workspace"), 0);
+          yield* store.captureCheckpoint({ cwd, checkpointRef });
+          expect(yield* store.hasCheckpointRef({ cwd: outside, checkpointRef })).toBe(false);
+          expect(yield* store.hasCheckpointRef({ cwd: child, checkpointRef })).toBe(true);
+          yield* git(child, ["update-ref", "-d", checkpointRef]);
+          yield* git(root, ["config", "submodule.recurse", "true"]);
+          const file = NodePath.join(child, "README.md");
+          yield* writeTextFile(file, "keep this edit\n");
+          expect(yield* store.restoreCheckpoint({ cwd, checkpointRef, fallbackToHead: true })).toBe(
+            true,
+          );
+          expect(yield* fs.readFileString(file)).toBe("keep this edit\n");
+        }),
+      20_000,
+    );
+  });
+
   describe("isGitRepository", () => {
     it.effect("returns false when no Git repository is detected", () =>
       Effect.gen(function* () {

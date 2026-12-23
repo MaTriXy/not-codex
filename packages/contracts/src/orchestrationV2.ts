@@ -18,6 +18,7 @@ import {
 import {
   ModelSelection,
   OrchestrationCheckpointFile,
+  OrchestrationCheckpointFileTotals,
   OrchestrationProposedPlanId,
   ProviderInteractionMode,
   RuntimeMode,
@@ -95,11 +96,24 @@ export type OrchestrationV2RunAttempt = typeof OrchestrationV2RunAttempt.Type;
 export const OrchestrationV2CheckpointFileSummary = OrchestrationCheckpointFile;
 export type OrchestrationV2CheckpointFileSummary = typeof OrchestrationV2CheckpointFileSummary.Type;
 
-export const OrchestrationV2CheckpointFileTotals = Schema.Struct({
-  count: NonNegativeInt,
-  additions: NonNegativeInt,
-  deletions: NonNegativeInt,
+export const OrchestrationV2CheckpointFileTotals = OrchestrationCheckpointFileTotals;
+
+export const OrchestrationV2CheckpointScope = Schema.Struct({
+  id: CheckpointScopeId,
+  threadId: ThreadId,
+  runId: Schema.NullOr(RunId),
+  nodeId: NodeId,
+  parentScopeId: Schema.NullOr(CheckpointScopeId),
+  providerThreadId: Schema.NullOr(ProviderThreadId),
+  kind: Schema.Literals(["root_run", "subagent", "tool", "provider_thread", "manual"]),
+  ordinalWithinParent: NonNegativeInt,
+  advancesAppRunCount: Schema.Boolean,
+  cwd: Schema.NonEmptyString,
+  label: Schema.optionalKey(Schema.NonEmptyString),
+  repositoryPath: Schema.optionalKey(Schema.NonEmptyString),
+  createdAt: IsoDateTime,
 });
+export type OrchestrationV2CheckpointScope = typeof OrchestrationV2CheckpointScope.Type;
 export type OrchestrationV2CheckpointFileTotals = typeof OrchestrationV2CheckpointFileTotals.Type;
 
 export const OrchestrationV2Checkpoint = Schema.Struct({
@@ -129,6 +143,7 @@ export type OrchestrationV2RunHistoryInput = typeof OrchestrationV2RunHistoryInp
 export const OrchestrationV2RunHistory = Schema.Struct({
   runs: Schema.Array(OrchestrationV2Run),
   attempts: Schema.Array(OrchestrationV2RunAttempt),
+  checkpointScopes: Schema.optionalKey(Schema.Array(OrchestrationV2CheckpointScope)),
   checkpoints: Schema.optionalKey(Schema.Array(OrchestrationV2Checkpoint)),
   nextAfterOrdinal: Schema.NullOr(PositiveInt),
 });

@@ -8,6 +8,15 @@ import * as Semaphore from "effect/Semaphore";
 export const makeThreadCommandExecutor = Effect.gen(function* () {
   const fibers = yield* FiberSet.make<void, never>();
   const capacity = yield* Semaphore.make(16);
+  const withThread = makeThreadLock();
+  const run = <R>(id: ThreadId, task: Effect.Effect<void, never, R>) =>
+    FiberSet.run(fibers, withThread(id, capacity.withPermit(task)), {
+      startImmediately: true,
+    }).pipe(Effect.asVoid);
+  return { run, drain: FiberSet.awaitEmpty(fibers) };
+});
+
+export function makeThreadLock() {
   const locks = new Map<ThreadId, { semaphore: Semaphore.Semaphore; users: number }>();
   const acquire = (id: ThreadId) =>
     Effect.sync(() => {
@@ -20,18 +29,13 @@ export const makeThreadCommandExecutor = Effect.gen(function* () {
       locks.set(id, entry);
       return entry;
     });
-  const run = <R>(id: ThreadId, task: Effect.Effect<void, never, R>) =>
-    FiberSet.run(
-      fibers,
-      Effect.acquireUseRelease(
-        acquire(id),
-        ({ semaphore }) => semaphore.withPermit(capacity.withPermit(task)),
-        (entry) =>
-          Effect.sync(() => {
-            if (--entry.users === 0) locks.delete(id);
-          }),
-      ),
-      { startImmediately: true },
-    ).pipe(Effect.asVoid);
-  return { run, drain: FiberSet.awaitEmpty(fibers) };
-});
+  return <A, E, R>(id: ThreadId, task: Effect.Effect<A, E, R>) =>
+    Effect.acquireUseRelease(
+      acquire(id),
+      ({ semaphore }) => semaphore.withPermit(task),
+      (entry) =>
+        Effect.sync(() => {
+          if (--entry.users === 0) locks.delete(id);
+        }),
+    );
+}

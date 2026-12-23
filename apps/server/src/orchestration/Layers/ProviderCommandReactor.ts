@@ -1,3 +1,4 @@
+import { CheckpointReactor } from "../Services/CheckpointReactor.ts";
 import {
   type ChatAttachment,
   CommandId,
@@ -292,6 +293,7 @@ const make = Effect.gen(function* () {
   const crypto = yield* Crypto.Crypto;
   const orchestrationEngine = yield* OrchestrationEngineService;
   const projectionSnapshotQuery = yield* ProjectionSnapshotQuery;
+  const checkpoints = yield* CheckpointReactor;
   const providerService = yield* ProviderService;
   const providerRegistry = yield* ProviderRegistry;
   const gitWorkflow = yield* GitWorkflowService;
@@ -1301,6 +1303,10 @@ const make = Effect.gen(function* () {
       }),
     );
     if (!sendTurnRequest) return;
+
+    // Domain delivery and provider setup run independently. Join the snapshot
+    // before claiming the send, while queued cancellation can still win.
+    yield* checkpoints.prepareBaseline(thread.id, event.payload.createdAt);
 
     // Session setup is recoverable. Fence the actual provider send against
     // cancellation and the overlap between startup recovery and live events.

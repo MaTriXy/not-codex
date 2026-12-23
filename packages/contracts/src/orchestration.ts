@@ -346,6 +346,24 @@ export const OrchestrationCheckpointFile = Schema.Struct({
 });
 export type OrchestrationCheckpointFile = typeof OrchestrationCheckpointFile.Type;
 
+export const OrchestrationCheckpointFileTotals = Schema.Struct({
+  count: NonNegativeInt,
+  additions: NonNegativeInt,
+  deletions: NonNegativeInt,
+});
+
+export const OrchestrationCheckpointWorkspace = Schema.Struct({
+  cwd: Schema.NonEmptyString,
+  repositories: Schema.Array(
+    Schema.Struct({
+      path: Schema.NonEmptyString,
+      cwd: Schema.NonEmptyString,
+      filesTotal: OrchestrationCheckpointFileTotals,
+    }),
+  ),
+});
+export type OrchestrationCheckpointWorkspace = typeof OrchestrationCheckpointWorkspace.Type;
+
 export const OrchestrationCheckpointStatus = Schema.Literals(["ready", "missing", "error"]);
 export type OrchestrationCheckpointStatus = typeof OrchestrationCheckpointStatus.Type;
 
@@ -1112,6 +1130,7 @@ const ThreadTurnDiffCompleteCommand = Schema.Struct({
   checkpointRef: CheckpointRef,
   status: OrchestrationCheckpointStatus,
   files: Schema.Array(OrchestrationCheckpointFile),
+  checkpointWorkspace: Schema.optional(OrchestrationCheckpointWorkspace),
   assistantMessageId: Schema.optional(MessageId),
   checkpointTurnCount: NonNegativeInt,
   createdAt: IsoDateTime,
@@ -1417,6 +1436,7 @@ export const ThreadTurnDiffCompletedPayload = Schema.Struct({
   checkpointRef: CheckpointRef,
   status: OrchestrationCheckpointStatus,
   files: Schema.Array(OrchestrationCheckpointFile),
+  checkpointWorkspace: Schema.optional(OrchestrationCheckpointWorkspace),
   assistantMessageId: Schema.NullOr(MessageId),
   completedAt: IsoDateTime,
 });
