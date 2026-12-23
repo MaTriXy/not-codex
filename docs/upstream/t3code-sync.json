@@ -6018,6 +6018,11 @@
       "sha": "ef84bc9873a6c4565fbeb64dce3f552570e95a2d",
       "disposition": "port",
       "notes": "Keep draft worktree preparation visible until the provider starts or a retry is available. Align timeline anchors, show connected mobile setup and filter routine setup events through the shared work log while retaining failures."
+    },
+    {
+      "sha": "c0d02a7b37662bdbd0cdefb078924b9888c20455",
+      "disposition": "replaced",
+      "notes": "Adapt the bounded history read to Not Codex projections. Order by thread and turn row, look up superseded attempts by turn and read acknowledged steers by sequence using partial indexes. Keep the existing prompt and answer limits. Verify identical history and query plans on upgrade."
     }
   ]
 }
