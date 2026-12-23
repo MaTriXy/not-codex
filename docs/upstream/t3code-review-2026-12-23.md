@@ -780,9 +780,16 @@ test checks all 20,000 row identities and the appended command.
 The mobile new-task change at `e898008959` is covered above. Defer the
 shortcut label at `ac3b2adf96` until the composer supports stashing drafts.
 
+## Unpin preference through `22c311ddec`
+
+Use the same confirmation for the web and desktop keyboard shortcut, sidebar
+button and context menu. The local sidebar routes both pointer actions through
+`SidebarV2`. Keep the default off. A cancelled dialog leaves the thread pinned.
+The preference participates in settings reset and desktop persistence.
+
 ## Continuing the review
 
-Resume the [bounded audit](./t3code-sync.md#local-audit) at `22c311ddec`. The
+Resume the [bounded audit](./t3code-sync.md#local-audit) at `38154388d7`. The
 orchestration replacement in `de34391427` touches 1,907 files and changes provider
 ownership. Test migration and reconnects using isolated copies of older databases.
 Review hosted services, analytics and product identity separately.

@@ -18,6 +18,7 @@ const clientSettings: ClientSettings = {
   planModeEnabled: false,
   confirmThreadArchive: true,
   confirmThreadDelete: false,
+  confirmThreadUnpin: true,
   dismissedProviderUpdateNotificationKeys: [],
   diffIgnoreWhitespace: true,
   environmentIdentificationMode: "artwork",
