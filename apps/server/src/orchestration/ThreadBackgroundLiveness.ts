@@ -15,7 +15,13 @@
  *
  * @module ThreadBackgroundLivenessService
  */
-import { classifyTaskAgentKind, INERT_TASK_TYPES, MONITOR_TASK_TYPES } from "@notcodex/contracts";
+import {
+  type BackgroundTaskRef,
+  type EventId,
+  classifyTaskAgentKind,
+  INERT_TASK_TYPES,
+  MONITOR_TASK_TYPES,
+} from "@notcodex/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -24,6 +30,7 @@ export type ThreadBackgroundLiveness = "working" | "monitoring" | null;
 
 interface ThreadLivenessState {
   readonly working: Set<string>;
+  readonly tasks: Map<string, BackgroundTaskRef>;
   readonly monitors: Set<string>;
 }
 
@@ -55,11 +62,15 @@ export class ThreadBackgroundLivenessService extends Context.Service<
     readonly recordTaskLiveness: (input: {
       readonly threadId: string;
       readonly taskId: string;
+      readonly activityId?: EventId;
+      readonly createdAt?: string;
       readonly taskType: string | undefined;
       readonly status: string | undefined;
       readonly kind: "started" | "progress" | "updated" | "completed";
       readonly agentId?: string | undefined;
     }) => void;
+
+    readonly getBackgroundTasks: (threadId: string) => ReadonlyArray<BackgroundTaskRef> | null;
 
     /** Session death orphans all of a thread's background work. */
     readonly clearThreadLiveness: (threadId: string) => void;
@@ -80,7 +91,11 @@ export function make(): ThreadBackgroundLivenessService["Service"] {
     if (existing) {
       return existing;
     }
-    const created: ThreadLivenessState = { working: new Set(), monitors: new Set() };
+    const created: ThreadLivenessState = {
+      working: new Set(),
+      monitors: new Set(),
+      tasks: new Map(),
+    };
     stateByThreadId.set(threadId, created);
     return created;
   };
@@ -94,6 +109,7 @@ export function make(): ThreadBackgroundLivenessService["Service"] {
     if (!state) {
       return;
     }
+    state.tasks.delete(taskId);
     state.working.delete(taskId);
     state.monitors.delete(taskId);
     if (state.working.size === 0 && state.monitors.size === 0) {
@@ -139,13 +155,28 @@ export function make(): ThreadBackgroundLivenessService["Service"] {
         }
       }
 
-      drop(input.threadId, input.taskId);
       const state = stateFor(input.threadId);
+      state.working.delete(input.taskId);
+      state.monitors.delete(input.taskId);
+      if (taskType === "local_bash" || taskType === "mcp_task") {
+        if (input.activityId && input.createdAt && !state.tasks.has(input.taskId)) {
+          state.tasks.set(input.taskId, {
+            taskId: input.taskId,
+            taskType,
+            startedAt: input.createdAt,
+            activityId: input.activityId,
+          });
+        }
+      } else state.tasks.delete(input.taskId);
       const bucket =
         taskType !== undefined && MONITOR_TASK_TYPES.has(taskType) ? state.monitors : state.working;
       bucket.add(input.taskId);
     },
 
+    getBackgroundTasks: (threadId) => {
+      const tasks = stateByThreadId.get(threadId)?.tasks;
+      return tasks?.size ? Array.from(tasks.values()) : null;
+    },
     clearThreadLiveness: (threadId) => {
       stateByThreadId.delete(threadId);
     },

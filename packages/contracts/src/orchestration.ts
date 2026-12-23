@@ -536,6 +536,15 @@ export const OrchestrationProjectShell = Schema.Struct({
 });
 export type OrchestrationProjectShell = typeof OrchestrationProjectShell.Type;
 
+// The shell contains references only. Commands stay in thread detail.
+export const BackgroundTaskRef = Schema.Struct({
+  taskId: TrimmedNonEmptyString,
+  taskType: Schema.Literals(["local_bash", "mcp_task"]),
+  activityId: EventId,
+  startedAt: IsoDateTime,
+});
+export type BackgroundTaskRef = typeof BackgroundTaskRef.Type;
+
 export const OrchestrationThreadShell = Schema.Struct({
   sideChatOf: Schema.optional(ThreadSideChatSource),
   id: ThreadId,
@@ -569,6 +578,8 @@ export const OrchestrationThreadShell = Schema.Struct({
   hasPendingApprovals: Schema.Boolean,
   hasPendingUserInput: Schema.Boolean,
   hasActionableProposedPlan: Schema.Boolean,
+  /** Active command references for the details view. */
+  backgroundTasks: Schema.optional(Schema.NullOr(Schema.Array(BackgroundTaskRef))),
   /**
    * Native background work alive after the turn settles: "working" while
    * subagents/workflows run, "monitoring" when watch loops are the only
@@ -630,6 +641,7 @@ export const OrchestrationThreadShellPatch = Schema.Struct({
   hasActionableProposedPlan: Schema.optionalKey(
     OrchestrationThreadShell.fields.hasActionableProposedPlan,
   ),
+  backgroundTasks: OrchestrationThreadShell.fields.backgroundTasks,
   backgroundLiveness: OrchestrationThreadShell.fields.backgroundLiveness,
   planProgress: OrchestrationThreadShell.fields.planProgress,
 } satisfies Record<Exclude<keyof OrchestrationThreadShell, "id">, Schema.Top>);

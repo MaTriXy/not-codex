@@ -90,6 +90,7 @@ import {
   isClaudeTaskTool,
   makeClaudeTaskList,
 } from "./ClaudeTaskList.ts";
+import { isClaudeBackgroundTask, makeClaudeBackgroundTasks } from "./ClaudeBackgroundTasks.ts";
 import { makeClaudeEnvironment } from "../Drivers/ClaudeHome.ts";
 import {
   getClaudeModelCapabilities,
@@ -239,6 +240,8 @@ interface ToolInFlight {
  * start row aged out of activity retention.
  */
 interface ClaudeTaskAgentState {
+  backgroundCommand?: string;
+  backgroundStartedAt?: string;
   readonly taskId: string;
   toolUseId: string | undefined;
   description: string | undefined;
@@ -318,6 +321,8 @@ interface ClaudeSessionContext {
   readonly workflowMemberFingerprints: Map<string, string>;
   /** Task ids that have started and not yet reached a terminal state. */
   readonly liveTaskIds: Set<string>;
+  readonly background: ReturnType<typeof makeClaudeBackgroundTasks>;
+  initializedSession?: string;
   turnState: ClaudeTurnState | undefined;
   lastKnownContextWindow: number | undefined;
   lastKnownTokenUsage: ThreadTokenUsageSnapshot | undefined;
@@ -983,6 +988,8 @@ function taskLinkageFor(
     return {};
   }
   return {
+    ...(agent.backgroundCommand ? { backgroundCommand: agent.backgroundCommand } : {}),
+    ...(agent.backgroundStartedAt ? { backgroundStartedAt: agent.backgroundStartedAt } : {}),
     ...(agent.taskType ? { taskType: agent.taskType } : {}),
     ...(agent.owningAgentId ? { agentId: agent.owningAgentId } : {}),
     ...(agent.description ? { title: agent.description } : {}),
@@ -1941,6 +1948,16 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     if (!hasDurableClaudeSessionId(message)) {
       return;
     }
+    // An init retry may adopt a new session. Late task frames from the old
+    // ID still belong to this query, but cannot move its resume cursor back.
+    if (message.type === "system" && message.subtype === "init") {
+      if (context.resumeSessionId !== message.session_id) {
+        context.lastAssistantUuid = undefined;
+        if (context.turnState) delete context.turnState.forkPoint;
+      }
+      context.initializedSession = message.session_id;
+    } else if (context.initializedSession && context.initializedSession !== message.session_id)
+      return;
     const nextThreadId = message.session_id;
     context.resumeSessionId = message.session_id;
     yield* updateResumeCursor(context);
@@ -2496,6 +2513,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
 
         const partialInputJson = tool.partialInputJson + event.delta.partial_json;
         const parsedInput = tryParseJsonRecord(partialInputJson);
+        if (parsedInput)
+          context.background.rememberLaunch(tool.itemId, tool.toolName, parsedInput, tool.agentId);
         const detail = parsedInput ? summarizeToolRequest(tool.toolName, parsedInput) : tool.detail;
         let nextTool: ToolInFlight = {
           ...tool,
@@ -2856,6 +2875,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     // Snapshots also carry tool inputs for agents without streamed tool blocks.
     // Correlate by tool ID so concurrent agents can reuse the same block index.
     for (const block of message.message.content ?? []) {
+      if (block.type === "tool_use")
+        context.background.rememberLaunch(
+          block.id,
+          block.name,
+          block.input,
+          agentIdForParentToolUse(context.taskAgents, message.parent_tool_use_id ?? undefined),
+        );
       if (block.type !== "tool_use" || !isClaudeTaskTool(block.name)) continue;
       const pending = context.claudeTasks.pending;
       if (pending.size >= 256) {
@@ -2916,8 +2942,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           );
         }
       }
-      context.lastAssistantUuid = message.uuid;
-      yield* updateResumeCursor(context);
       return;
     }
 
@@ -3006,14 +3030,18 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         context.turnState.latestAssistantUsage = message.message.usage;
         context.turnState.compactedSinceLatestAssistantUsage = false;
       }
-      const point = { sessionId: message.session_id, messageId: message.uuid };
-      if (isClaudeForkPoint(point)) context.turnState.forkPoint = point;
-      else delete context.turnState.forkPoint;
+      if (context.resumeSessionId === message.session_id) {
+        const point = { sessionId: message.session_id, messageId: message.uuid };
+        if (isClaudeForkPoint(point)) context.turnState.forkPoint = point;
+        else delete context.turnState.forkPoint;
+      }
       yield* backfillAssistantTextBlocksFromSnapshot(context, message);
     }
 
-    context.lastAssistantUuid = message.uuid;
-    yield* updateResumeCursor(context);
+    if (context.resumeSessionId === message.session_id) {
+      context.lastAssistantUuid = message.uuid;
+      yield* updateResumeCursor(context);
+    }
   });
 
   const handleResultMessage = Effect.fn("handleResultMessage")(function* (
@@ -3139,18 +3167,59 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       },
     };
 
-    // Undeclared-but-real subtypes (absent from the SDK's union, so they can't
-    // be switch cases): consumed intentionally without emitting, otherwise
-    // they fall through to the unknown-subtype warning and surface as spurious
-    // error rows in client work logs. `background_tasks_changed` is a roster
-    // snapshot ({tasks: [...]}) — the task_* lifecycle events carry the
-    // authoritative per-agent data and the typed background_tasks control
-    // request is the reconciliation source. `vcs_state_changed`
-    // ({kind: commit|push|rebase}) and `code_change_published`
-    // ({provider, url, repo}) are informational CLI notices; the work log
-    // already shows the underlying git/gh tool calls.
+    // These SDK system messages are not yet declared in the typed union.
     switch (message.subtype as string) {
-      case "background_tasks_changed":
+      case "background_tasks_changed": {
+        const { added, removed } = context.background.replace(Reflect.get(message, "tasks"));
+        for (const task of added) {
+          const previous = context.taskAgents.get(task.id);
+          const toolUseId = previous?.toolUseId ?? task.toolId;
+          const launch = context.background.launch(toolUseId);
+          const command = previous?.backgroundCommand ?? launch?.command;
+          context.taskAgents.set(task.id, {
+            taskId: task.id,
+            toolUseId,
+            description: task.description ?? previous?.description,
+            owningAgentId: task.parent ?? previous?.owningAgentId ?? launch?.parent,
+            taskType: task.type,
+            subagentType: undefined,
+            workflowName: undefined,
+            skipTranscript: true,
+            runHandles: undefined,
+            model: undefined,
+            effort: undefined,
+            backgroundStartedAt: previous?.backgroundStartedAt ?? stamp.createdAt,
+            ...(command ? { backgroundCommand: command } : {}),
+          });
+          context.liveTaskIds.add(task.id);
+          context.turnState?.moves?.finish(toolUseId);
+          yield* offerRuntimeEvent({
+            ...base,
+            eventId: yield* nextEventId,
+            type: "task.started",
+            payload: {
+              taskId: RuntimeTaskId.make(task.id),
+              ...taskLinkageFor(context.taskAgents, task.id),
+              ...(task.description ? { description: task.description } : {}),
+            },
+          });
+        }
+        for (const id of removed) {
+          context.liveTaskIds.delete(id);
+          yield* offerRuntimeEvent({
+            ...base,
+            eventId: yield* nextEventId,
+            type: "task.updated",
+            payload: {
+              taskId: RuntimeTaskId.make(id),
+              status: "idle",
+              isBackgrounded: false,
+              ...taskLinkageFor(context.taskAgents, id),
+            },
+          });
+        }
+        return;
+      }
       case "vcs_state_changed":
       case "code_change_published":
         return;
@@ -3249,7 +3318,21 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               (tool) => tool.itemId === message.tool_use_id,
             )
           : undefined;
-        const owningAgentId = launchingTool?.agentId;
+        const opaque = isClaudeBackgroundTask(message.task_type);
+        const launch = context.background.launch(message.tool_use_id);
+        const owningAgentId =
+          launchingTool?.agentId ??
+          launch?.parent ??
+          trimmedString(Reflect.get(message, "parent_task_id"));
+        const backgroundCommand = opaque
+          ? (launch?.command ?? trimmedString(launchingTool?.input.command)?.slice(0, 1024))
+          : undefined;
+        const details = opaque
+          ? {
+              backgroundStartedAt: stamp.createdAt,
+              ...(backgroundCommand ? { backgroundCommand } : {}),
+            }
+          : {};
         // Model/effort: the Agent tool's input carries explicit overrides;
         // absent ones inherit the session's selection (SDK behavior).
         // Subagent assistant snapshots refine model with the authoritative API
@@ -3275,6 +3358,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         // Remember the agent identity so every later task.* payload for this
         // taskId is self-describing (identity must survive activity retention).
         context.taskAgents.set(message.task_id, {
+          ...details,
           taskId: message.task_id,
           toolUseId: message.tool_use_id,
           description: message.description,
@@ -3287,11 +3371,18 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           model,
           effort,
         });
+        if (
+          opaque &&
+          (Reflect.get(message, "is_backgrounded") === false ||
+            !context.background.start(message.task_id))
+        )
+          return;
         context.liveTaskIds.add(message.task_id);
         yield* offerRuntimeEvent({
           ...base,
           type: "task.started",
           payload: {
+            ...details,
             taskId: RuntimeTaskId.make(message.task_id),
             description: message.description,
             ...(message.task_type ? { taskType: message.task_type } : {}),
@@ -3346,8 +3437,23 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         // Status patch (killed/paused/backgrounded/end_time/error) — main
         // previously dropped this on the floor, losing all transitions.
         const patch = message.patch;
-        const status =
+        let status =
           patch.status !== undefined ? CLAUDE_TASK_PATCH_STATUS[patch.status] : undefined;
+        if (isClaudeBackgroundTask(context.taskAgents.get(message.task_id)?.taskType)) {
+          const id = message.task_id;
+          if (context.background.ended(id)) return;
+          if (status === "completed" || status === "failed" || status === "cancelled") {
+            context.background.finish(id, false);
+          } else if (status === "idle" || patch.is_backgrounded === false) {
+            status = "idle";
+            context.background.pause(id);
+            context.liveTaskIds.delete(id);
+          } else if (patch.is_backgrounded === true) {
+            context.background.start(id);
+            context.liveTaskIds.add(id);
+            status ??= "running";
+          } else if (!context.background.active(id)) return;
+        }
         const ended = status === "completed" || status === "failed" || status === "cancelled";
         if (ended) context.liveTaskIds.delete(message.task_id);
         if (ended || patch.is_backgrounded) {
@@ -3375,6 +3481,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         return;
       }
       case "task_notification": {
+        // A resumed subagent can complete again under the same task ID.
+        const task = context.taskAgents.get(message.task_id);
+        if (
+          (!task || isClaudeBackgroundTask(task.taskType)) &&
+          !context.background.finish(message.task_id, true)
+        )
+          return;
         context.liveTaskIds.delete(message.task_id);
         context.turnState?.moves?.finish(
           message.tool_use_id ?? context.taskAgents.get(message.task_id)?.toolUseId,
@@ -4457,6 +4570,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         workflowMemberFingerprints,
         liveTaskIds,
         turnState: undefined,
+        background: makeClaudeBackgroundTasks(),
         lastKnownContextWindow: initialContextWindow,
         lastKnownTokenUsage: undefined,
         lastKnownTotalProcessedTokens: undefined,

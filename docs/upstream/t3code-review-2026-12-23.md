@@ -1806,6 +1806,25 @@ an unfinished Claude plan even when its turn falls outside the activity window.
 The composer checks the owning instance before showing tasks between turns.
 A new session can see saved tasks without receiving the earlier chat transcript.
 
+## Claude background commands
+
+Adapt `d4b77d2448`, `cb129ba2cc` and `3605d52842` to the existing task events.
+Track shell commands and MCP tasks in the Claude process that owns them.
+A failed turn can leave that process running. A replacement session ID
+changes the resume cursor but keeps the task list for that process.
+
+An incomplete list cannot remove work. An empty list releases the thread
+while the adapter waits for final results. Ignore duplicate notifications
+and stale lists for finished commands. A resumed agent can finish again.
+
+Sidebar updates carry task IDs, types, start times and activity IDs.
+The open thread loads each active task's activity even after the activity
+leaves the latest page. Command text stays out of sidebar updates.
+
+Continue reviewing `16a6c1c41f`, `447c0129cc` and `53d5d58190`.
+The details view still needs live output and links to child work.
+Explicit waits and automatic wake turns require additional engine work.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `c50b0b4ef8`. The

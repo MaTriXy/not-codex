@@ -566,6 +566,8 @@ export function classifyTaskAgentKind(input: {
  * All fields optional: old emitters and old rows decode unchanged.
  */
 const taskAgentLinkageFields = {
+  backgroundCommand: Schema.optional(TrimmedNonEmptyStringSchema),
+  backgroundStartedAt: Schema.optional(IsoDateTime),
   /** SDK task_type (subagent/shell/monitor/local_workflow/…), repeated on
    * every row so folds can classify without the start row. */
   taskType: Schema.optional(TrimmedNonEmptyStringSchema),

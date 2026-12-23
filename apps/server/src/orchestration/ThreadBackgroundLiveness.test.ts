@@ -1,7 +1,38 @@
+import { EventId } from "@notcodex/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import * as ThreadBackgroundLiveness from "./ThreadBackgroundLiveness.ts";
 
 describe("ThreadBackgroundLiveness", () => {
+  it("keeps background command details through progress and removes them on idle", () => {
+    const service = ThreadBackgroundLiveness.make();
+    const shell = { threadId: "t", taskId: "s", taskType: "local_bash", status: undefined };
+    const startedAt = "2026-12-23T00:00:00.000Z";
+    service.recordTaskLiveness({
+      ...shell,
+      kind: "started",
+      createdAt: startedAt,
+      activityId: EventId.make("started"),
+    });
+    service.recordTaskLiveness({
+      ...shell,
+      kind: "progress",
+      createdAt: "2026-12-23T00:01:00.000Z",
+    });
+    service.recordTaskLiveness({
+      ...shell,
+      taskId: "nested",
+      agentId: "owner",
+      kind: "started",
+      createdAt: startedAt,
+    });
+    expect(service.getBackgroundTasks("t")).toEqual([
+      { taskId: "s", taskType: "local_bash", startedAt, activityId: "started" },
+    ]);
+    service.recordTaskLiveness({ ...shell, kind: "updated", status: "idle" });
+    expect(service.getBackgroundTasks("t")).toBeNull();
+    expect(service.getThreadBackgroundLiveness("t")).toBeNull();
+  });
+
   it("keeps an MCP job working until completion and leaves child work under its owner", () => {
     const liveness = ThreadBackgroundLiveness.make();
     const task = { threadId: "thread", taskId: "export", taskType: "mcp_task", status: undefined };
