@@ -7,6 +7,7 @@ import {
   ProviderInstanceId,
   RunId,
   ThreadId,
+  TurnId,
   type ClientOrchestrationCommand,
 } from "@notcodex/contracts";
 import { describe, expect, it } from "@effect/vitest";
@@ -30,6 +31,7 @@ import {
   controlQueue,
   cancelQueuedRun,
   queueThreadMessage,
+  steerThreadMessage,
   interruptRun,
   settleThread,
   startThreadTurn,
@@ -345,6 +347,19 @@ describe("environment commands", () => {
               : [],
           creationSource,
         } as const;
+        const targetTurnId = TurnId.make("current-turn");
+        yield* steerThreadMessage({
+          ...input,
+          commandId: CommandId.make("steer"),
+          targetTurnId,
+        }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
+        expect(dispatched.pop()).toEqual({
+          ...input,
+          commandId: "steer",
+          type: "message.dispatch",
+          createdBy: "user",
+          dispatchMode: { type: "steer_active", targetTurnId },
+        });
         yield* queueThreadMessage(input).pipe(
           Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
         );

@@ -91,7 +91,10 @@ rl.on("line", (line) => {
     write({ id, result: fixture.responses.threadStart });
     return;
   }
-  if (script.injection && (method === "thread/inject_items" || method === "turn/start")) {
+  if (
+    script.injection &&
+    (method === "thread/inject_items" || method === "turn/start" || method === "turn/steer")
+  ) {
     NodeFS.appendFileSync(
       `${process.env.NOT_CODEX_COLLAB_SCRIPT}.requests`,
       `${JSON.stringify({ method, params: message.params })}\n`,
@@ -108,6 +111,12 @@ rl.on("line", (line) => {
         });
       return;
     }
+  }
+  if (method === "turn/steer") {
+    if (message.params.expectedTurnId !== script.expectedActiveTurnId || script.rejectSteer)
+      write({ id, error: { code: -32602, message: "Active turn changed" } });
+    else write({ id, result: { turnId: script.expectedActiveTurnId } });
+    return;
   }
   if (method === "turn/start") {
     const turnId = script.turnIds?.[turnStartCount];

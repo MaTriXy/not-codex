@@ -1,3 +1,4 @@
+import { makeActiveSteering } from "./ActiveSteering.ts";
 import { makeContextHandoffs } from "./ContextHandoff.ts";
 import { makePreparedRuns } from "./PreparedRun.ts";
 import { makeRunProjection } from "./RunProjection.ts";
@@ -44,6 +45,7 @@ export class TurnWorkspaceChanged extends Schema.TaggedErrorClass<TurnWorkspaceC
 export const makeEffectOutbox = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const runs = yield* makeRunProjection;
+  const steering = yield* makeActiveSteering(runs);
   const preparations = yield* makePreparedRuns;
   const handoffs = yield* makeContextHandoffs;
   const { nextWaiting, reorderWaiting, setQueueHeld } = yield* makeQueuedRunOrder;
@@ -144,6 +146,9 @@ export const makeEffectOutbox = Effect.gen(function* () {
     }
     yield* preparations.invalidate(event);
     switch (event.type) {
+      case "thread.message-sent":
+        if (event.payload.steerTargetRunId) yield* steering.record(event);
+        return;
       case "thread.turn-start-requested":
         if (event.payload.preparationRetry) return;
         if (event.payload.releasedRunId !== undefined) {
@@ -176,11 +181,17 @@ export const makeEffectOutbox = Effect.gen(function* () {
       case "thread.reverted":
       case "thread.session-stop-requested":
       case "thread.turn-interrupt-requested":
-        // An interrupt targeting a concrete running turn must not cancel a later message.
+        // Removing one waiting message has no effect on the current turn.
         if (
           event.type === "thread.turn-interrupt-requested" &&
-          (event.payload.turnId !== undefined || event.payload.queuedMessageId !== undefined)
+          event.payload.queuedMessageId !== undefined
         )
+          return;
+        yield* sql`UPDATE orchestration_v2_effect_outbox SET status='cancelled',updated_at=${event.occurredAt},completed_at=${event.occurredAt}
+          WHERE thread_id=${event.payload.threadId} AND status='pending' AND effect_type='provider-turn.steer'
+            AND ${event.type !== "thread.turn-interrupt-requested" || !event.payload.turnId ? sql`1` : sql`json_extract(payload_json,'$.turnId')=${event.payload.turnId}`}`;
+        // An interrupt targeting a concrete running turn must not cancel a later message.
+        if (event.type === "thread.turn-interrupt-requested" && event.payload.turnId !== undefined)
           return;
         if (event.type === "thread.deleted") {
           yield* sql`DELETE FROM orchestration_v2_pending_context_handoffs WHERE thread_id=${event.payload.threadId}`;
@@ -199,7 +210,7 @@ export const makeEffectOutbox = Effect.gen(function* () {
     effect_id: string;
   }>`
     SELECT event_sequence,effect_id FROM orchestration_v2_effect_outbox
-    WHERE status='pending' AND effect_type IN ('provider-turn.start','provider-turn.wait') AND event_sequence>${after} AND event_sequence<=${through}
+    WHERE status='pending' AND effect_type IN ('provider-turn.start','provider-turn.wait','provider-turn.steer') AND event_sequence>${after} AND event_sequence<=${through}
     ORDER BY event_sequence LIMIT 128
   `;
   const isPending = (event: TurnStart) =>
@@ -279,6 +290,7 @@ export const makeEffectOutbox = Effect.gen(function* () {
       }),
     );
   return {
+    steering,
     preparations,
     prepareWorktree,
     advancePreparation,

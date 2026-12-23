@@ -53,6 +53,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   threadSettlement: Schema.optionalKey(Schema.Boolean),
   /** Accepts user message.dispatch with start_immediately and stored attachments. */
   messageDispatch: Schema.optionalKey(Schema.Boolean),
+  /** Can bind follow-ups to a live Codex attempt without starting a run. */
+  codexActiveSteering: Schema.optionalKey(Schema.Boolean),
   runInterrupt: Schema.optionalKey(Schema.Boolean),
   /** Explicit provider handoffs and changes to the current instance's model. */
   providerSwitch: Schema.optionalKey(Schema.Boolean),

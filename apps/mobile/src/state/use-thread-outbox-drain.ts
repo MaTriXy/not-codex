@@ -1,3 +1,4 @@
+import { mergeComposerDraftContent } from "./use-composer-drafts";
 import { useAtomValue } from "@effect/atom-react";
 import type {
   EnvironmentProject,
@@ -6,6 +7,7 @@ import type {
 import type { AtomCommandResult } from "@notcodex/client-runtime/state/runtime";
 import {
   CommandId,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   DEFAULT_PROVIDER_INTERACTION_MODE,
   DEFAULT_RUNTIME_MODE,
   type MessageId,
@@ -80,6 +82,7 @@ function settingsCommandId(message: QueuedThreadMessage, setting: string): Comma
 }
 
 export function useThreadOutboxDrain(): void {
+  const steerMessage = useAtomCommand(threadEnvironment.steerMessage, "steer active turn");
   const queueMessage = useAtomCommand(threadEnvironment.queueMessage, { reportFailure: false });
   const startTurn = useAtomCommand(threadEnvironment.startTurn, { reportFailure: false });
   const setThreadModelSelection = useAtomCommand(threadEnvironment.setModelSelection, {
@@ -149,6 +152,27 @@ export function useThreadOutboxDrain(): void {
       }
 
       try {
+        // A stale target is a definitive rejection. Restore the draft before
+        // removing it, even if a new message was typed during the request.
+        if (queuedMessage.steerTurnId && AsyncResult.isFailure(deliveryResult)) {
+          await mergeComposerDraftContent(
+            scopedThreadKey(queuedMessage.environmentId, queuedMessage.threadId),
+            {
+              text: queuedMessage.text,
+              attachments: queuedMessage.attachments,
+              sourceShareId: "steer:" + queuedMessage.messageId,
+            },
+            {
+              captureSnapshot: (draft) => {
+                const ids = new Set(
+                  [...draft.attachments, ...queuedMessage.attachments].map((item) => item.id),
+                );
+                if (ids.size > PROVIDER_SEND_TURN_MAX_ATTACHMENTS)
+                  throw new Error("Waiting for space in the draft to restore attachments.");
+              },
+            },
+          );
+        }
         await removeThreadOutboxMessage(queuedMessage);
         return true;
       } catch (error) {
@@ -169,22 +193,26 @@ export function useThreadOutboxDrain(): void {
       const settings = resolveQueuedThreadSettings(queuedMessage, thread);
       const { reportFailure, completeDelivery } = makeDeliveryHelpers(queuedMessage);
 
-      if (queuedMessage.queueAfterActive) {
+      if (queuedMessage.queueAfterActive || queuedMessage.steerTurnId) {
         // The current run keeps its own settings. Delivery of this model
         // selection belongs to the server when it releases the waiting run.
+        const environmentId = queuedMessage.environmentId;
+        const input = {
+          threadId: queuedMessage.threadId,
+          commandId: queuedMessage.commandId,
+          messageId: queuedMessage.messageId,
+          text: queuedMessage.text,
+          attachments: toUploadChatImageAttachments(queuedMessage.attachments),
+          creationSource: "mobile" as const,
+          modelSelection: settings.modelSelection,
+        };
         return completeDelivery(
-          await queueMessage({
-            environmentId: queuedMessage.environmentId,
-            input: {
-              threadId: queuedMessage.threadId,
-              commandId: queuedMessage.commandId,
-              messageId: queuedMessage.messageId,
-              text: queuedMessage.text,
-              attachments: toUploadChatImageAttachments(queuedMessage.attachments),
-              creationSource: "mobile",
-              modelSelection: settings.modelSelection,
-            },
-          }),
+          queuedMessage.steerTurnId
+            ? await steerMessage({
+                environmentId,
+                input: { ...input, targetTurnId: queuedMessage.steerTurnId },
+              })
+            : await queueMessage({ environmentId, input }),
         );
       }
       if (!modelSelectionsEqual(settings.modelSelection, thread.modelSelection)) {
@@ -260,6 +288,7 @@ export function useThreadOutboxDrain(): void {
     [
       makeDeliveryHelpers,
       queueMessage,
+      steerMessage,
       setThreadInteractionMode,
       setThreadRuntimeMode,
       startTurn,
@@ -343,6 +372,8 @@ export function useThreadOutboxDrain(): void {
         supportsMessageDispatch: capabilities?.messageDispatch,
         modelSelectionCommand: nextQueuedMessage.modelSelectionCommand,
         supportsModelSelectionCommand: capabilities?.threadModelSelection,
+        steerTurnId: nextQueuedMessage.steerTurnId,
+        supportsSteering: capabilities?.codexActiveSteering,
         queueAfterActive: nextQueuedMessage.queueAfterActive,
         supportsQueueAfterActive: capabilities?.queueAfterActive,
         hasInlineImages: nextQueuedMessage.attachments.length > 0,

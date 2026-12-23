@@ -991,6 +991,29 @@ build. Keep the custom glass chrome and Not Codex title during that port.
 The ledger also tracks outstanding settings, theme and stash work. Leave
 the integration checkpoint in place while those changes remain open.
 
+## Live Codex follow-ups
+
+Continue `de34391427` against the public snapshot at `76e478689f`. The
+`codexActiveSteering` capability lets web and mobile capture the active
+turn when the user sends a follow-up. The server resolves that turn to its
+run, or accepts the upstream `steer_active` target run directly. Check
+ownership, workspace, modes and open requests during admission and again
+when claiming delivery. Codex receives the native thread, expected turn,
+message identity and input through `turn/steer`.
+
+An accepted follow-up adds one user message to the existing turn. Cancellation
+of unrelated queued work leaves the follow-up intact. A rejected delivery
+adds an error activity while the run continues. Recovery can deliver pending
+work to a surviving attempt. It marks an interrupted RPC with an unknown
+outcome as failed and never repeats it. Only acknowledged follow-ups enter
+the bounded history on a provider switch.
+
+Keep slash commands and skill mentions on the ordinary send path, preserving
+`67f3aacf66`. The mobile outbox stores the turn in version 6 and waits
+during a server downgrade. Other adapters retain their existing behavior.
+Steering during startup, unread-message recovery and explicit restart
+steering need separate work. The audit baseline stays in place.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `660cddd3bc`. The

@@ -10,6 +10,7 @@ import {
   ProviderInteractionMode,
   RuntimeMode,
   ThreadId,
+  TurnId,
   type ModelSelection as ModelSelectionType,
   type ProjectId as ProjectIdType,
   type ProviderInteractionMode as ProviderInteractionModeType,
@@ -26,6 +27,7 @@ const THREAD_OUTBOX_SCHEMA_VERSION = 3;
 // wait as a steering command. Ordinary sends stay readable by those clients.
 const WAITING_MESSAGE_SCHEMA_VERSION = 4;
 const WAITING_IMAGE_SCHEMA_VERSION = 5;
+const STEER_SCHEMA_VERSION = 6;
 const THREAD_OUTBOX_MAX_RETRY_DELAY_MS = 16_000;
 
 const QueuedThreadCreationSchema = Schema.Struct({
@@ -47,6 +49,7 @@ export const QueuedThreadMessageSchema = Schema.Struct({
     THREAD_OUTBOX_SCHEMA_VERSION,
     WAITING_MESSAGE_SCHEMA_VERSION,
     WAITING_IMAGE_SCHEMA_VERSION,
+    STEER_SCHEMA_VERSION,
   ]),
   environmentId: EnvironmentId,
   threadId: ThreadId,
@@ -54,6 +57,7 @@ export const QueuedThreadMessageSchema = Schema.Struct({
   commandId: CommandId,
   messageDispatchSource: Schema.optionalKey(Schema.Literal("mobile")),
   modelSelectionCommand: Schema.optionalKey(Schema.Literal(true)),
+  steerTurnId: Schema.optionalKey(TurnId),
   queueAfterActive: Schema.optionalKey(Schema.Literal(true)),
   text: Schema.String,
   attachments: Schema.Array(DraftComposerImageAttachmentSchema),
@@ -66,6 +70,17 @@ export const QueuedThreadMessageSchema = Schema.Struct({
   createdAt: IsoDateTime,
 }).check(
   Schema.makeFilter((message) => {
+    if (message.steerTurnId || message.schemaVersion === STEER_SCHEMA_VERSION)
+      return (
+        (message.schemaVersion === STEER_SCHEMA_VERSION &&
+          !!message.steerTurnId &&
+          !message.creation &&
+          !message.modelSelectionCommand &&
+          !message.queueAfterActive &&
+          message.messageDispatchSource === "mobile" &&
+          (message.text.trim().length > 0 || message.attachments.length > 0)) ||
+        "Steering requires a target on an existing thread."
+      );
     if (message.schemaVersion < WAITING_MESSAGE_SCHEMA_VERSION)
       return !message.queueAfterActive || "Waiting messages require a newer outbox version.";
     const hasImages = message.attachments.length > 0;
@@ -103,6 +118,7 @@ export interface QueuedThreadMessage {
   readonly messageDispatchSource?: "mobile";
   readonly modelSelectionCommand?: true;
   readonly queueAfterActive?: true;
+  readonly steerTurnId?: TurnId;
   readonly text: string;
   readonly attachments: ReadonlyArray<DraftComposerImageAttachment>;
   readonly modelSelection?: ModelSelectionType;
@@ -146,11 +162,13 @@ export { modelSelectionsEqual } from "@notcodex/shared/model";
 export function encodeQueuedThreadMessage(message: QueuedThreadMessage): unknown {
   return encodeStoredQueuedThreadMessage({
     ...message,
-    schemaVersion: message.queueAfterActive
-      ? message.attachments.length > 0
-        ? WAITING_IMAGE_SCHEMA_VERSION
-        : WAITING_MESSAGE_SCHEMA_VERSION
-      : THREAD_OUTBOX_SCHEMA_VERSION,
+    schemaVersion: message.steerTurnId
+      ? STEER_SCHEMA_VERSION
+      : message.queueAfterActive
+        ? message.attachments.length > 0
+          ? WAITING_IMAGE_SCHEMA_VERSION
+          : WAITING_MESSAGE_SCHEMA_VERSION
+        : THREAD_OUTBOX_SCHEMA_VERSION,
   });
 }
 
@@ -203,8 +221,18 @@ export function resolveThreadOutboxDeliveryAction(input: {
   readonly queueAfterActive?: boolean | undefined;
   readonly supportsQueueAfterActive?: boolean | undefined;
   readonly hasInlineImages?: boolean;
+  readonly steerTurnId?: TurnId | undefined;
+  readonly supportsSteering?: boolean | undefined;
   readonly supportsQueuedImages?: boolean | undefined;
 }): ThreadOutboxDeliveryAction {
+  if (
+    input.steerTurnId &&
+    (input.isCreation ||
+      input.queueAfterActive ||
+      !input.messageDispatchSource ||
+      !input.supportsSteering)
+  )
+    return "wait";
   if (input.queueAfterActive && (input.isCreation || !input.messageDispatchSource)) return "wait";
   if (input.isCreation) {
     // A pending task creates its thread on delivery. If the thread already

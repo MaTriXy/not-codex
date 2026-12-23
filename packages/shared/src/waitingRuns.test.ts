@@ -1,6 +1,40 @@
-import { RunId } from "@notcodex/contracts";
+import { RunId, ProviderInstanceId, TurnId, ThreadId } from "@notcodex/contracts";
 import { describe, expect, it } from "vite-plus/test";
-import { moveWaitingRun } from "./waitingRuns.ts";
+import { codexSteerTarget, moveWaitingRun } from "./waitingRuns.ts";
+
+it("steers only compatible messages on the current Codex session", () => {
+  const instanceId = ProviderInstanceId.make("custom-codex");
+  const settings = {
+    interactionMode: "default",
+    runtimeMode: "approval-required",
+    modelSelection: { instanceId, model: "gpt-5" },
+  } as const;
+  const session = {
+    threadId: ThreadId.make("test"),
+    providerName: "codex",
+    providerInstanceId: instanceId,
+    status: "running",
+    runtimeMode: settings.runtimeMode,
+    activeTurnId: TurnId.make("live"),
+    lastError: null,
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  } as const;
+  const thread = { ...settings, session };
+  const message = { ...settings, text: "also review this file" };
+  expect(codexSteerTarget(thread, message)).toBe("live");
+  for (const text of ["$review this", "invoke $review", " /compact"])
+    expect(codexSteerTarget(thread, { ...message, text })).toBeUndefined();
+  expect(codexSteerTarget(thread, { ...message, interactionMode: "plan" })).toBeUndefined();
+  expect(
+    codexSteerTarget(thread, { ...message, modelSelection: { instanceId, model: "another" } }),
+  ).toBeUndefined();
+  expect(
+    codexSteerTarget({ ...thread, session: { ...session, providerName: "claude" } }, message),
+  ).toBeUndefined();
+  expect(
+    codexSteerTarget({ ...thread, session: { ...session, activeTurnId: null } }, message),
+  ).toBeUndefined();
+});
 
 describe("moveWaitingRun", () => {
   const runs = ["a", "b", "c", "d"].map((id) => ({ runId: RunId.make(id) }));

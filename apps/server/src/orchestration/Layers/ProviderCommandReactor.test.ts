@@ -4992,6 +4992,19 @@ describe("ProviderCommandReactor", () => {
             },
           }),
         );
+        if (status === "running" && !native) {
+          for (const id of ["first", "rejected", "last"]) {
+            if (id === "rejected")
+              harness.sendTurn.mockImplementationOnce(() => Effect.die(new Error("rejected")));
+            await harness.runEffect(
+              harness.engine.dispatch({
+                ...queueAfterActive(id),
+                dispatchMode: { type: "steer_active", targetTurnId: turnId },
+              }),
+            );
+            await harness.drain();
+          }
+        }
       }
       const messageId = asMessageId("original-assistant");
       await harness.runEffect(
@@ -5032,7 +5045,7 @@ describe("ProviderCommandReactor", () => {
       const target = restart
         ? await createHarness({ baseDir, fileBacked: true, threadModelSelection: source })
         : harness;
-      const offset = restart ? 0 : 1;
+      const offset = restart ? 0 : harness.sendTurn.mock.calls.length;
       const send = async (id: string) => {
         await target.runEffect(
           target.engine.dispatch({
@@ -5053,10 +5066,12 @@ describe("ProviderCommandReactor", () => {
       expect((await target.detail())?.messages.some((m) => m.text === "later stale")).toBe(false);
       await send("next");
       await waitFor(() => target.sendTurn.mock.calls.length === offset + 1);
-      expect(target.startSession.mock.calls[offset]?.[1]).toMatchObject({
+      expect(target.startSession.mock.calls[restart ? 0 : 1]?.[1]).toMatchObject({
         providerInstanceId: change.modelSelection.instanceId,
       });
-      expect(target.startSession.mock.calls[offset]?.[1]).not.toHaveProperty("resumeCursor");
+      expect(target.startSession.mock.calls[restart ? 0 : 1]?.[1]).not.toHaveProperty(
+        "resumeCursor",
+      );
       const request = target.sendTurn.mock.calls[offset]?.[0] as { input: string };
       if (native) {
         expect(request.input).toBe("later next");
@@ -5068,6 +5083,11 @@ describe("ProviderCommandReactor", () => {
       } else {
         expect(request).not.toHaveProperty("history");
         expect(request.input).toContain("message for thread-1");
+        expect(request.input).toContain("later first");
+        expect(request.input.indexOf("later last")).toBeGreaterThan(
+          request.input.indexOf("later first"),
+        );
+        expect(request.input).not.toContain("later rejected");
         expect(request.input).toContain("after the build.");
         expect(request.input).not.toContain("/compact");
         expect(request.input).toMatch(/User message:\nlater next$/);
@@ -5639,6 +5659,163 @@ describe("ProviderCommandReactor", () => {
       expect(restarted.sendTurn).toHaveBeenCalledTimes(1);
     },
   );
+
+  it.each(["run", "turn"] as const)(
+    "steers the active %s once, keeping the same attempt and queued work",
+    async (target) => {
+      const h = await createHarness();
+      const turn = turnFor("thread-1");
+      await h.runEffect(h.engine.dispatch(turn));
+      await waitFor(async () => (await h.history()).runs[0]?.status === "running");
+      const run = (await h.history()).runs[0]!;
+      const setActive = makeActiveSessionSetter(h, turn, ProviderInstanceId.make("codex"));
+      await setActive("turn-1");
+      const steer = {
+        ...queueAfterActive("steer"),
+        dispatchMode:
+          target === "run"
+            ? { type: "steer_active" as const, targetRunId: run.id }
+            : { type: "steer_active" as const, targetTurnId: asTurnId("turn-1") },
+      };
+      for (const dispatchMode of [
+        { type: "steer_active", targetRunId: RunId.make("stale") },
+        { type: "steer_active", targetTurnId: asTurnId("stale") },
+      ] as const) {
+        await expect(
+          h.runEffect(
+            h.engine.dispatch({
+              ...steer,
+              commandId: CommandId.make("wrong-" + target),
+              dispatchMode,
+            }),
+          ),
+        ).rejects.toThrow(/active/);
+      }
+      await h.runEffect(h.engine.dispatch(queueAfterActive("waiting")));
+      await h.runEffect(h.engine.dispatch(steer));
+      await h.drain();
+      expect(h.sendTurn.mock.calls[1]?.[0]).toMatchObject({
+        input: steer.text,
+        steer: { expectedTurnId: "turn-1", clientUserMessageId: steer.messageId },
+      });
+      expect(h.startSession).toHaveBeenCalledTimes(1);
+      const history = await h.history();
+      expect(history.runs).toMatchObject([{ id: run.id, status: "running" }, { status: "queued" }]);
+      expect(history.attempts).toHaveLength(1);
+      expect(
+        (await h.readModel()).threads[0]?.messages.filter((m) => m.id === steer.messageId),
+      ).toMatchObject([{ turnId: "turn-1" }]);
+      await setActive(null);
+      await h.runEffect(h.engine.dispatch(steer));
+      await expect(
+        h.runEffect(
+          h.engine.dispatch({
+            ...steer,
+            dispatchMode: { type: "steer_active", targetRunId: RunId.make("other") },
+          }),
+        ),
+      ).rejects.toThrow(/already used/);
+      await h.drain();
+      await waitFor(() => h.sendTurn.mock.calls.length === 3, 1000);
+      expect(h.sendTurn).toHaveBeenCalledTimes(3);
+    },
+  );
+
+  it.each([true, false])(
+    "recovers only unclaimed steering for the same live attempt (matching %s)",
+    async (matching) => {
+      const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-steer-"));
+      const options = { baseDir, fileBacked: true };
+      const h = await createHarness(options);
+      const turn = turnFor("thread-1");
+      await h.runEffect(h.engine.dispatch(turn));
+      await waitFor(async () => (await h.history()).runs[0]?.status === "running");
+      await makeActiveSessionSetter(h, turn, ProviderInstanceId.make("codex"))("turn-1");
+      const steer = (id: string) =>
+        ({
+          ...queueAfterActive(id),
+          dispatchMode: { type: "steer_active", targetTurnId: asTurnId("turn-1") },
+        }) as const;
+      for (const [index, text] of ["$review code", "run $review", "/compact"].entries()) {
+        await expect(
+          h.runEffect(h.engine.dispatch({ ...steer("skill-" + index), text })),
+        ).rejects.toThrow(/cannot steer/);
+      }
+      h.sendTurn.mockImplementationOnce(() => Effect.never);
+      await h.runEffect(h.engine.dispatch(steer("unknown")));
+      await waitFor(() => h.sendTurn.mock.calls.length === 2);
+      await h.runEffect(h.engine.dispatch(steer("pending")));
+      await h.runEffect(h.engine.dispatch(queueAfterActive("unrelated")));
+      const waiting = (await h.history()).runs[1]!;
+      await h.runEffect(
+        h.engine.dispatch({
+          type: "queued-run.cancel",
+          commandId: CommandId.make("cancel-neighbor"),
+          threadId: turn.threadId,
+          runId: waiting.id,
+        }),
+      );
+      const live = h.runtimeSessions[0]!;
+      await closeHarness();
+      const next = await createHarness({
+        ...options,
+        liveSessions: [
+          { ...live, status: "running", activeTurnId: asTurnId(matching ? "turn-1" : "other") },
+        ],
+      });
+      const db = new NodeSqlite.DatabaseSync(NodePath.join(next.stateDir, "state.sqlite"), {
+        readOnly: true,
+      });
+      try {
+        const status = () =>
+          db
+            .prepare(
+              "SELECT status, attempt_count FROM orchestration_v2_effect_outbox WHERE effect_type='provider-turn.steer' ORDER BY event_sequence",
+            )
+            .all();
+        await waitFor(
+          () => status().every((r) => r.status === "failed" || r.status === "succeeded"),
+          2000,
+        );
+        expect(status()).toMatchObject([
+          { status: "failed", attempt_count: 1 },
+          { status: matching ? "succeeded" : "failed", attempt_count: 1 },
+        ]);
+        expect(next.sendTurn.mock.calls).toMatchObject(
+          matching ? [[{ input: "later pending", steer: { expectedTurnId: "turn-1" } }]] : [],
+        );
+        expect(next.startSession).not.toHaveBeenCalled();
+        expect((await next.history()).runs).toMatchObject([
+          { status: matching ? "running" : "interrupted" },
+          { status: "cancelled" },
+        ]);
+      } finally {
+        db.close();
+      }
+    },
+  );
+
+  it("reports a rejected steer without failing or replacing the active turn", async () => {
+    const h = await createHarness();
+    const turn = turnFor("thread-1");
+    await h.runEffect(h.engine.dispatch(turn));
+    await waitFor(async () => (await h.history()).runs[0]?.status === "running");
+    await makeActiveSessionSetter(h, turn)("turn-1");
+    h.sendTurn.mockImplementationOnce(() => Effect.die(new Error("Active turn changed")));
+    const steer = {
+      ...queueAfterActive("steer"),
+      dispatchMode: { type: "steer_active", targetTurnId: asTurnId("turn-1") },
+    } as const;
+    await h.runEffect(h.engine.dispatch(steer));
+    await h.drain();
+    const thread = (await h.readModel()).threads[0];
+    expect(thread?.activities.at(-1)?.kind).toBe("provider.turn.steer.failed");
+    expect(thread?.session?.status).toBe("running");
+    expect((await h.history()).runs).toMatchObject([{ status: "running" }]);
+    await h.runEffect(h.engine.dispatch(steer));
+    await h.drain();
+    expect(h.sendTurn).toHaveBeenCalledTimes(2);
+  });
 
   it("interrupts only the named active run and deduplicates retries after completion", async () => {
     const harness = await createHarness({ secondThread: true });

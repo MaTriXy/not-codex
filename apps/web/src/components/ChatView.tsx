@@ -1,3 +1,4 @@
+import { codexSteerTarget } from "@notcodex/shared/waitingRuns";
 import { isImageAttachment } from "../types";
 import { shouldShowPlanFollowUpPrompt } from "./ChatView.logic";
 import {
@@ -1173,6 +1174,9 @@ function ChatViewContent(props: ChatViewProps) {
     reportFailure: false,
   });
   const startThreadTurn = useAtomCommand(threadEnvironment.startTurn, { reportFailure: false });
+  const steerThreadMessage = useAtomCommand(threadEnvironment.steerMessage, {
+    reportFailure: false,
+  });
   const queueThreadMessage = useAtomCommand(threadEnvironment.queueMessage, {
     reportFailure: false,
   });
@@ -4933,12 +4937,6 @@ function ChatViewContent(props: ChatViewProps) {
         return;
       }
     }
-    if (!queueAfterActive)
-      beginLocalDispatch({
-        preparingWorktree: Boolean(baseBranchForWorktree),
-        dispatchedMessageId: messageIdForSend,
-      });
-
     const composerTerminalContextsSnapshot = [...sendableComposerTerminalContexts];
     const composerElementContextsSnapshot = [...composerElementContexts];
     const composerPreviewAnnotationsSnapshot = [...composerPreviewAnnotations];
@@ -4963,6 +4961,24 @@ function ChatViewContent(props: ChatViewProps) {
       effort: ctxSelectedPromptEffort,
       text: messageTextForSend || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
     });
+    const steerTurnId =
+      !queueAfterActive &&
+      canQueueMessage &&
+      serverThread &&
+      attachmentEnvironmentConfig?.environment.capabilities.codexActiveSteering
+        ? codexSteerTarget(serverThread, {
+            text: outgoingMessageText,
+            modelSelection: ctxSelectedModelSelection,
+            runtimeMode,
+            interactionMode,
+          })
+        : undefined;
+    if (!queueAfterActive && !steerTurnId)
+      beginLocalDispatch({
+        preparingWorktree: Boolean(baseBranchForWorktree),
+        dispatchedMessageId: messageIdForSend,
+      });
+
     const turnAttachmentsPromise = Promise.all(
       composerAttachmentsSnapshot.map(async (attachment) => {
         if (turnUsesAttachmentUploads) {
@@ -5092,7 +5108,7 @@ function ChatViewContent(props: ChatViewProps) {
       }
     }
 
-    if (failure === null && isServerThread && !queueAfterActive) {
+    if (failure === null && isServerThread && !queueAfterActive && !steerTurnId) {
       const settingsResult = await persistThreadSettingsForNextTurn({
         threadId: threadIdForSend,
         createdAt: messageCreatedAt,
@@ -5149,48 +5165,61 @@ function ChatViewContent(props: ChatViewProps) {
                 : {}),
             }
           : undefined;
-      if (!queueAfterActive)
+      if (!queueAfterActive && !steerTurnId)
         beginLocalDispatch({
           preparingWorktree: false,
           dispatchedMessageId: messageIdForSend,
         });
       const capabilities = appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)
         ?.environment.capabilities;
-      const startResult = queuedAttachments
-        ? await queueThreadMessage({
+      const startResult = steerTurnId
+        ? await steerThreadMessage({
             environmentId,
             input: {
               threadId: threadIdForSend,
+              targetTurnId: steerTurnId,
               messageId: messageIdForSend,
               text: outgoingMessageText,
-              attachments: queuedAttachments,
+              attachments: turnAttachmentsResult.value,
               creationSource: "web",
               modelSelection: ctxSelectedModelSelection,
-              titleSeed: title,
             },
           })
-        : await startThreadTurn({
-            environmentId,
-            input: {
-              messageDispatchSource,
-              deferredWorktreeLaunch: capabilities?.deferredWorktreeLaunch,
-              deferredExistingWorktreeLaunch: capabilities?.deferredExistingWorktreeLaunch,
-              deferredRootLaunch: capabilities?.deferredRootLaunch,
-              threadId: threadIdForSend,
-              message: {
+        : queuedAttachments
+          ? await queueThreadMessage({
+              environmentId,
+              input: {
+                threadId: threadIdForSend,
                 messageId: messageIdForSend,
-                role: "user",
                 text: outgoingMessageText,
-                attachments: turnAttachmentsResult.value,
+                attachments: queuedAttachments,
+                creationSource: "web",
+                modelSelection: ctxSelectedModelSelection,
+                titleSeed: title,
               },
-              modelSelection: ctxSelectedModelSelection,
-              titleSeed: title,
-              runtimeMode,
-              interactionMode,
-              ...(bootstrap ? { bootstrap } : {}),
-              createdAt: messageCreatedAt,
-            },
-          });
+            })
+          : await startThreadTurn({
+              environmentId,
+              input: {
+                messageDispatchSource,
+                deferredWorktreeLaunch: capabilities?.deferredWorktreeLaunch,
+                deferredExistingWorktreeLaunch: capabilities?.deferredExistingWorktreeLaunch,
+                deferredRootLaunch: capabilities?.deferredRootLaunch,
+                threadId: threadIdForSend,
+                message: {
+                  messageId: messageIdForSend,
+                  role: "user",
+                  text: outgoingMessageText,
+                  attachments: turnAttachmentsResult.value,
+                },
+                modelSelection: ctxSelectedModelSelection,
+                titleSeed: title,
+                runtimeMode,
+                interactionMode,
+                ...(bootstrap ? { bootstrap } : {}),
+                createdAt: messageCreatedAt,
+              },
+            });
       if (startResult._tag === "Failure") {
         failure = startResult;
       } else {

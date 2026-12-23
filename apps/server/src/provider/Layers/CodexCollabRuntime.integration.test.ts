@@ -675,6 +675,69 @@ describe("CodexSessionRuntime collab integration", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
+  for (const rejectSteer of [false, true]) {
+    it.live(
+      `targets a live Codex turn without starting another on ${rejectSteer ? "rejection" : "success"}`,
+      () =>
+        Effect.gen(function* () {
+          const active = TurnId.make("019fe3e8-f908-7f31-8d51-283f4a47897a");
+          const script = {
+            rootThreadId: ROOT,
+            holdTurnOpen: true,
+            injection: "accepted",
+            turnIds: [active],
+            expectedActiveTurnId: active,
+            rejectSteer,
+            notifications: [],
+          };
+          // @effect-diagnostics-next-line preferSchemaOverJson:off
+          NodeFS.writeFileSync(scriptPath, JSON.stringify(script), "utf8");
+          NodeFS.rmSync(`${scriptPath}.requests`, { force: true });
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() => {
+              NodeFS.rmSync(scriptPath, { force: true });
+              NodeFS.rmSync(`${scriptPath}.requests`, { force: true });
+            }),
+          );
+          const runtime = yield* makeCodexSessionRuntime({
+            threadId: ThreadId.make("thread-steering"),
+            binaryPath: peerPath,
+            cwd: "/tmp",
+            runtimeMode: "full-access",
+            environment: { ...process.env, NOT_CODEX_COLLAB_SCRIPT: scriptPath },
+          });
+          yield* runtime.start();
+          yield* runtime.sendTurn({ input: "work" });
+          const attachment = { type: "localImage" as const, path: "/tmp/image.png" };
+          const steer = { expectedTurnId: active, clientUserMessageId: "steering" };
+          assert.isTrue(
+            yield* Effect.isFailure(
+              runtime.sendTurn({
+                input: "stale",
+                steer: { ...steer, expectedTurnId: TurnId.make("other") },
+              }),
+            ),
+          );
+          const result = yield* Effect.result(
+            runtime.sendTurn({ input: "one more thing", attachments: [attachment], steer }),
+          );
+          assert.equal(result._tag, rejectSteer ? "Failure" : "Success");
+          assert.equal((yield* runtime.getSession).activeTurnId, active);
+          const requests = readRecordedRequests();
+          assert.deepEqual(
+            requests.map((r) => r.method),
+            ["turn/start", "turn/steer"],
+          );
+          assert.deepEqual(requests[1]?.params, {
+            threadId: ROOT,
+            ...steer,
+            input: [{ type: "text", text: "one more thing" }, attachment],
+          });
+          yield* runtime.close;
+        }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    );
+  }
+
   it.live("starts a skill as the next Codex turn and keeps Stop targeted at the active turn", () =>
     Effect.gen(function* () {
       const activeTurnId = "019fe3e8-f908-7f31-8d51-283f4a47897a";

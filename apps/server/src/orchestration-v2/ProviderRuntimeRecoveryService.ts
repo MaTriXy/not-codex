@@ -22,6 +22,11 @@ export const makeProviderRuntimeRecovery = Effect.gen(function* () {
   const interruptOrphans = Effect.fn("ProviderRuntimeRecovery.interruptOrphans")(function* (
     through: number,
   ) {
+    // A claimed steering RPC might have reached Codex before shutdown.
+    // Never replay it into a recovered session.
+    yield* sql`UPDATE orchestration_v2_effect_outbox SET status='failed',last_error='Steering delivery unknown after restart.',
+      updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),completed_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+      WHERE effect_type='provider-turn.steer' AND status='running' AND event_sequence<=${through}`;
     const active = yield* sql<{
       thread_id: ThreadId;
       run_id: string;
@@ -88,8 +93,11 @@ export const makeProviderRuntimeRecovery = Effect.gen(function* () {
           );
           if (
             Option.isSome(event) &&
-            event.value.type === "thread.turn-start-requested" &&
-            runIdForTurn(event.value) === row.effect_id
+            ((event.value.type === "thread.turn-start-requested" &&
+              runIdForTurn(event.value) === row.effect_id) ||
+              (event.value.type === "thread.message-sent" &&
+                event.value.payload.steerTargetRunId &&
+                event.value.eventId === row.effect_id))
           ) {
             yield* processEvent(event.value);
           } else {

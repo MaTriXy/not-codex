@@ -6,6 +6,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   ThreadId,
+  TurnId,
 } from "@notcodex/contracts";
 import { AtomRegistry } from "effect/unstable/reactivity";
 
@@ -64,6 +65,30 @@ describe("thread outbox", () => {
     expect(
       resolveThreadOutboxDeliveryAction({ ...input, supportsModelSelectionCommand: true }),
     ).toBe("send");
+  });
+
+  it("never retargets a saved steer or downgrades it to a new turn", () => {
+    const message = {
+      ...queuedMessage({ messageId: "steer", createdAt: "2026-06-08T10:00:01.000Z" }),
+      messageDispatchSource: "mobile",
+      steerTurnId: TurnId.make("original"),
+    } as const;
+    const stored = encodeQueuedThreadMessage(message);
+    expect(stored).toMatchObject({ schemaVersion: 6 });
+    expect(decodeQueuedThreadMessage(stored)).toEqual(message);
+    expect(() => decodeQueuedThreadMessage({ ...message, schemaVersion: 3 })).toThrow();
+    expect(() => encodeQueuedThreadMessage({ ...message, queueAfterActive: true })).toThrow();
+    const delivery = {
+      ...message,
+      threadBusy: true,
+      environmentConnected: true,
+      shellStatus: "live",
+      threadExists: true,
+      isCreation: false,
+      supportsMessageDispatch: true,
+    } as const;
+    expect(resolveThreadOutboxDeliveryAction(delivery)).toBe("wait");
+    expect(resolveThreadOutboxDeliveryAction({ ...delivery, supportsSteering: true })).toBe("send");
   });
 
   it("keeps explicit waiting sends separate from ordinary messages across restarts", () => {

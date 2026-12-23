@@ -1137,6 +1137,13 @@ it("accepts immediate V2 sends and rejects unsupported intents or impersonation"
   };
   const decode = Schema.decodeUnknownSync(ClientOrchestrationCommand);
   assert.equal(decode(command).type, "message.dispatch");
+  for (const target of [{ targetRunId: "run" }, { targetTurnId: "turn" }])
+    assert.equal(
+      decode({ ...command, dispatchMode: { type: "steer_active", ...target } }).type,
+      "message.dispatch",
+    );
+  for (const target of [{}, { targetRunId: "run", targetTurnId: "turn" }])
+    assert.throws(() => decode({ ...command, dispatchMode: { type: "steer_active", ...target } }));
   assert.equal(
     decode({ ...command, dispatchMode: { type: "queue_after_active" } }).type,
     "message.dispatch",
