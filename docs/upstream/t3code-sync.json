@@ -12,7 +12,7 @@
     "sha": "e0806d726e7d0143f59094036b5ced62ea2ec069"
   },
   "lastAudited": {
-    "sha": "ac3b2adf96e755580fc09e149b7c7eb057d0b282"
+    "sha": "22c311ddecfbab2e541a374a46f2df87d4fc6305"
   },
   "lastIntegrated": {
     "sha": "1a6599437b6ad77330923819613cc28be3b33945"
@@ -5323,6 +5323,11 @@
       "sha": "ac3b2adf96e755580fc09e149b7c7eb057d0b282",
       "disposition": "defer",
       "notes": "Port the configured keyboard shortcut label with the composer stash command and menu. Neither exists in the current Not Codex composer."
+    },
+    {
+      "sha": "22c311ddecfbab2e541a374a46f2df87d4fc6305",
+      "disposition": "port",
+      "notes": "Offer optional unpin confirmation in General settings, shared by the local SidebarV2 controls, context menu and thread.pin shortcut. Keep one-action unpinning by default."
     }
   ]
 }
