@@ -134,6 +134,15 @@ At public head `1d3926b46e` this pass leaves 20,077 unclassified commits and
 238 deferred decisions. The two latest upstream changes concern web shortcuts
 and report links. Neither changed the engine.
 
+## Provider and web follow-up
+
+The shared ACP adapter now explains an MCP initialization failure on session open
+without passing private server details into the conversation. Chat diff, terminal
+and panel toggles defer to open menus and dialogs. Narrow side sheets still accept
+their own close shortcut. Track the report-link fix with the upstream inline HTML
+renderer and document frame. After this review at `1d3926b46e`, 20,074 commits
+remain unclassified and 239 decisions are deferred.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `ff1761012a`. The

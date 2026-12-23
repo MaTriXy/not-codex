@@ -4893,6 +4893,21 @@
       "sha": "2df0ccd63f1e80619529578fdbe7e84dac593873",
       "disposition": "port",
       "notes": "Bind queued turns to the projected workspace, recheck before delivery, interrupt if the checkout changed and report failed worktree recreation. Older outbox entries use workspace edit history. The existing clients surface the interruption as a turn start error."
+    },
+    {
+      "sha": "eaed19f0cfc4b2ca3bfa517b4ce8de3622f4777d",
+      "disposition": "port",
+      "notes": "Explain ACP session-open MCP initialization failures through the shared Cursor and Grok error mapper. Omit private diagnostics from client-facing errors."
+    },
+    {
+      "sha": "810ae392720738d3b7dd51d200ee87c733f89e56",
+      "disposition": "port",
+      "notes": "Block diff, terminal and side panel toggles while chat popups are open, leaving narrow sheets closable. This fork has no independent threadPanel.toggle command."
+    },
+    {
+      "sha": "1d3926b46ead40e053dc3d323e844958cddad3a0",
+      "disposition": "defer",
+      "notes": "Include unsupported-link handling with the inline HTML renderer from 677d1527c3 and document frame from 4fed6cfb35. Neither component exists in this client."
     }
   ]
 }
