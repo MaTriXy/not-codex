@@ -5154,6 +5154,8 @@ function ChatViewContent(props: ChatViewProps) {
           preparingWorktree: false,
           dispatchedMessageId: messageIdForSend,
         });
+      const capabilities = appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)
+        ?.environment.capabilities;
       const startResult = queuedAttachments
         ? await queueThreadMessage({
             environmentId,
@@ -5171,9 +5173,8 @@ function ChatViewContent(props: ChatViewProps) {
             environmentId,
             input: {
               messageDispatchSource,
-              deferredWorktreeLaunch: appAtomRegistry
-                .get(environmentServerConfigsAtom)
-                .get(environmentId)?.environment.capabilities.deferredWorktreeLaunch,
+              deferredWorktreeLaunch: capabilities?.deferredWorktreeLaunch,
+              deferredRootLaunch: capabilities?.deferredRootLaunch,
               threadId: threadIdForSend,
               message: {
                 messageId: messageIdForSend,

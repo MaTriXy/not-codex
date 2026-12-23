@@ -22,7 +22,7 @@ import {
   OrchestrationProposedPlanId,
   ProviderInteractionMode,
   RuntimeMode,
-  WorktreeLaunchStrategy,
+  ThreadLaunchWorkspaceStrategy,
 } from "./orchestration.ts";
 import { ProviderInstanceId } from "./providerInstance.ts";
 
@@ -56,7 +56,7 @@ export const OrchestrationV2Run = Schema.Struct({
   queueHeld: Schema.optional(Schema.Boolean),
   workspacePreparation: Schema.optionalKey(
     Schema.Union([
-      WorktreeLaunchStrategy,
+      ThreadLaunchWorkspaceStrategy,
       Schema.Struct({
         type: Schema.Literal("existing_worktree"),
         branch: Schema.NonEmptyString,

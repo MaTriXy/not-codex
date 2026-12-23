@@ -47,6 +47,7 @@ export type UpdateThreadMetadataInput = CommandInput<"thread.meta.update">;
 export type SetThreadRuntimeModeInput = CommandInput<"thread.runtime-mode.set">;
 export type SetThreadInteractionModeInput = CommandInput<"thread.interaction-mode.set">;
 export type StartThreadTurnInput = CommandInput<"thread.turn.start"> & {
+  readonly deferredRootLaunch?: boolean | undefined;
   readonly deferredWorktreeLaunch?: boolean | undefined;
   readonly messageDispatchSource?: "web" | "mobile" | undefined;
 };
@@ -289,13 +290,26 @@ export const setThreadInteractionMode: (input: SetThreadInteractionModeInput) =>
 export const startThreadTurn: (input: StartThreadTurnInput) => CommandEffect = Effect.fn(
   "EnvironmentCommands.startThreadTurn",
 )(function* (input) {
-  const { messageDispatchSource, deferredWorktreeLaunch, ...legacy } = input;
+  const { messageDispatchSource, deferredWorktreeLaunch, deferredRootLaunch, ...legacy } = input;
   const { message, modelSelection, titleSeed, sourceProposedPlan } = legacy;
   const bootstrap = input.bootstrap;
   const worktree = bootstrap?.prepareWorktree;
   const creation = bootstrap?.createThread;
+  const workspaceStrategy =
+    deferredWorktreeLaunch && worktree?.branch
+      ? {
+          type: "worktree" as const,
+          baseRef: worktree.baseBranch,
+          branch: worktree.branch,
+          ...(worktree.startFromOrigin !== undefined
+            ? { startFromOrigin: worktree.startFromOrigin }
+            : {}),
+        }
+      : deferredRootLaunch && !worktree && !bootstrap?.runSetupScript
+        ? { type: "root" as const, ...(creation?.branch ? { branch: creation.branch } : {}) }
+        : undefined;
   const deferred =
-    deferredWorktreeLaunch && creation && !creation.worktreePath && worktree?.branch
+    workspaceStrategy && creation && !creation.worktreePath
       ? {
           type: "defer_start" as const,
           createThread: {
@@ -306,14 +320,7 @@ export const startThreadTurn: (input: StartThreadTurnInput) => CommandEffect = E
             interactionMode: creation.interactionMode,
             createdAt: creation.createdAt,
           },
-          workspaceStrategy: {
-            type: "worktree" as const,
-            baseRef: worktree.baseBranch,
-            branch: worktree.branch,
-            ...(worktree.startFromOrigin !== undefined
-              ? { startFromOrigin: worktree.startFromOrigin }
-              : {}),
-          },
+          workspaceStrategy,
           runSetupScript: bootstrap?.runSetupScript === true,
         }
       : undefined;

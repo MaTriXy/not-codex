@@ -859,12 +859,20 @@ export const WorktreeLaunchStrategy = Schema.Struct({
   startFromOrigin: Schema.optionalKey(Schema.Boolean),
 });
 export type WorktreeLaunchStrategy = typeof WorktreeLaunchStrategy.Type;
-const DeferredWorktreeLaunch = Schema.Struct({
+export const ThreadLaunchWorkspaceStrategy = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("root"),
+    branch: Schema.optionalKey(TrimmedNonEmptyString),
+  }),
+  WorktreeLaunchStrategy,
+]);
+export type ThreadLaunchWorkspaceStrategy = typeof ThreadLaunchWorkspaceStrategy.Type;
+const DeferredThreadLaunch = Schema.Struct({
   type: Schema.Literal("defer_start"),
   createThread: ThreadTurnStartBootstrapCreateThread.mapFields(
     ({ branch: _, worktreePath: __, ...rest }) => rest,
   ),
-  workspaceStrategy: WorktreeLaunchStrategy,
+  workspaceStrategy: ThreadLaunchWorkspaceStrategy,
   runSetupScript: Schema.Boolean,
 });
 export const OrchestrationV2MessageDispatch = Schema.Struct({
@@ -881,7 +889,7 @@ export const OrchestrationV2MessageDispatch = Schema.Struct({
   sourcePlanRef: Schema.optional(SourceProposedPlanReference),
   dispatchMode: Schema.Union([
     Schema.Struct({ type: Schema.Literals(["start_immediately", "queue_after_active"]) }),
-    DeferredWorktreeLaunch,
+    DeferredThreadLaunch,
   ]),
 }).annotate({ parseOptions: { onExcessProperty: "error" } });
 export type OrchestrationV2MessageDispatch = typeof OrchestrationV2MessageDispatch.Type;
@@ -1167,7 +1175,7 @@ export const ThreadTurnStartRequestedPayload = Schema.Struct({
       continueFrom: Schema.optionalKey(Schema.Literals(["worktree", "setup", "uncertain"])),
       projectId: ProjectId,
       projectRoot: TrimmedNonEmptyString,
-      workspaceStrategy: WorktreeLaunchStrategy,
+      workspaceStrategy: ThreadLaunchWorkspaceStrategy,
       runSetupScript: Schema.Boolean,
     }),
   ),

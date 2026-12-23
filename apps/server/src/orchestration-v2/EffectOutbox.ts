@@ -1,7 +1,7 @@
 import { makeContextHandoffs } from "./ContextHandoff.ts";
 import { makePreparedRuns } from "./PreparedRun.ts";
 import { makeRunProjection } from "./RunProjection.ts";
-import { WorktreeLaunchStrategy } from "@notcodex/contracts";
+import { ThreadLaunchWorkspaceStrategy } from "@notcodex/contracts";
 import type {
   ContextHandoffId,
   MessageId,
@@ -19,7 +19,7 @@ import * as SqlClient from "effect/unstable/sql/SqlClient";
 import { makeQueuedRunOrder, runIdForTurn, type TurnStart } from "./QueuedRunOrder.ts";
 export type { TurnStart } from "./QueuedRunOrder.ts";
 
-const encodeStrategy = Schema.encodeSync(Schema.fromJsonString(WorktreeLaunchStrategy));
+const encodeStrategy = Schema.encodeSync(Schema.fromJsonString(ThreadLaunchWorkspaceStrategy));
 
 export class ContextHandoffChanged extends Schema.TaggedErrorClass<ContextHandoffChanged>()(
   "ContextHandoffChanged",
@@ -68,7 +68,7 @@ export const makeEffectOutbox = Effect.gen(function* () {
         json_type(payload_json,'$.workspace') IS NULL AS legacy,
         CASE WHEN json_type(payload_json,'$.branch') IS NULL THEN 1 ELSE EXISTS(
           SELECT 1 FROM projection_threads t JOIN projection_projects p ON p.project_id=t.project_id
-          WHERE t.thread_id=e.thread_id AND t.branch=json_extract(e.payload_json,'$.branch')
+          WHERE t.thread_id=e.thread_id AND t.branch IS json_extract(e.payload_json,'$.branch')
           AND p.workspace_root=json_extract(e.payload_json,'$.projectRoot')
         ) END AS preparationMatches
       FROM orchestration_v2_effect_outbox e WHERE effect_id=${runIdForTurn(event)} AND event_sequence=${event.sequence} AND status='pending'`;
@@ -163,7 +163,7 @@ export const makeEffectOutbox = Effect.gen(function* () {
         const launch = event.payload.deferredLaunch;
         if (launch) {
           yield* sql`UPDATE orchestration_v2_effect_outbox SET payload_json=json_set(payload_json,
-            '$.branch',${launch.workspaceStrategy.branch},'$.projectRoot',${launch.projectRoot},'$.phase',${launch.continueFrom ?? "worktree"})
+            '$.branch',${launch.workspaceStrategy.branch ?? null},'$.projectRoot',${launch.projectRoot},'$.phase',${launch.workspaceStrategy.type === "root" ? "released" : (launch.continueFrom ?? "worktree")})
             WHERE effect_id=${runIdForTurn(event)} AND event_sequence=${event.sequence} AND status='pending'`;
           if (event.payload.releasedRunId)
             yield* sql`UPDATE orchestration_v2_projection_runs SET status='preparing',

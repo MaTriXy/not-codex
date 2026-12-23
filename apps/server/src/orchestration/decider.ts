@@ -935,15 +935,17 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
         projectId: createThread.projectId,
       });
       if (
-        !launchPath ||
         project.deletedAt !== null ||
-        [workspaceStrategy.branch, workspaceStrategy.baseRef].some(
-          (ref) => ref.startsWith("-") || /[\p{Cc}\s]/u.test(ref),
-        )
+        (workspaceStrategy.type === "root"
+          ? launch.runSetupScript
+          : !launchPath ||
+            [workspaceStrategy.branch, workspaceStrategy.baseRef].some(
+              (ref) => ref.startsWith("-") || /[\p{Cc}\s]/u.test(ref),
+            ))
       ) {
         return yield* new OrchestrationCommandInvariantError({
           commandType: command.type,
-          detail: "Invalid project or Git reference for a worktree launch.",
+          detail: "Invalid project or workspace strategy for a thread launch.",
         });
       }
       const created = yield* createThreadEvent(
@@ -952,8 +954,8 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
           type: "thread.create",
           threadId: command.threadId,
           commandId: command.commandId,
-          branch: workspaceStrategy.branch,
-          worktreePath: launchPath,
+          branch: workspaceStrategy.branch ?? null,
+          worktreePath: workspaceStrategy.type === "worktree" ? (launchPath ?? null) : null,
         },
         readModel,
       );

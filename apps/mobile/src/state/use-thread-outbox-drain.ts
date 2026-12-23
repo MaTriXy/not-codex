@@ -279,12 +279,13 @@ export function useThreadOutboxDrain(): void {
         return false;
       }
       const { completeDelivery } = makeDeliveryHelpers(queuedMessage);
+      const capabilities = serverConfigs.get(queuedMessage.environmentId)?.environment.capabilities;
       const deliveryResult = await startTurn({
         environmentId: queuedMessage.environmentId,
         input: buildProjectThreadStartTurnInput({
           projectId: creation.projectId,
-          deferredWorktreeLaunch: serverConfigs.get(queuedMessage.environmentId)?.environment
-            .capabilities.deferredWorktreeLaunch,
+          deferredWorktreeLaunch: capabilities?.deferredWorktreeLaunch,
+          deferredRootLaunch: capabilities?.deferredRootLaunch,
           projectCwd,
           threadId: queuedMessage.threadId,
           commandId: queuedMessage.commandId,

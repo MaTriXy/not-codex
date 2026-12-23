@@ -38,6 +38,7 @@ export interface ProjectThreadStartTurnSpec {
   readonly branch: string | null;
   readonly worktreePath: string | null;
   readonly startFromOrigin: boolean;
+  readonly deferredRootLaunch?: boolean | undefined;
   readonly deferredWorktreeLaunch?: boolean | undefined;
 }
 
@@ -52,7 +53,9 @@ export function buildProjectThreadStartTurnInput(spec: ProjectThreadStartTurnSpe
   return {
     ...(isWorktree && spec.deferredWorktreeLaunch
       ? { messageDispatchSource: "mobile" as const, deferredWorktreeLaunch: true }
-      : {}),
+      : !isWorktree && spec.deferredRootLaunch && !spec.worktreePath
+        ? { messageDispatchSource: "mobile" as const, deferredRootLaunch: true }
+        : {}),
     commandId: CommandId.make(spec.commandId),
     threadId: ThreadId.make(spec.threadId),
     message: {

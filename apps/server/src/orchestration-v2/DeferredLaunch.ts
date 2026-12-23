@@ -35,14 +35,18 @@ export const makeDeferredLaunch = (outbox: Effect.Success<typeof makeEffectOutbo
       const { worktreePath, branch, projectId } = thread;
       if (
         !launch ||
-        !worktreePath ||
         projectId !== launch.projectId ||
-        branch !== launch.workspaceStrategy.branch
+        branch !== (launch.workspaceStrategy.branch ?? null)
       )
         return yield* new TurnWorkspaceChanged({});
       // A soft-deleted draft can reuse its ID. Wait for the prior incarnation
       // to release its terminals and sessions before acquiring either resource.
       yield* deletions.drainThrough(event.sequence);
+      if (launch.workspaceStrategy.type === "root") {
+        if (worktreePath !== null) return yield* new TurnWorkspaceChanged({});
+        return yield* outbox.validateWorkspace(event, launch.projectRoot);
+      }
+      if (!worktreePath || !branch) return yield* new TurnWorkspaceChanged({});
       const phase = yield* outbox.preparations.phase(event);
       if (!phase || !(yield* outbox.validateWorkspace(event, worktreePath))) return false;
       const cwd = launch.projectRoot;

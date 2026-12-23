@@ -32,5 +32,12 @@ it("reuses the command UUID for the temporary branch on mobile outbox replay", (
   expect(build()).toEqual(immediate);
   const legacy = buildProjectThreadStartTurnInput(draft);
   expect(legacy.bootstrap.prepareWorktree?.branch).toBe("notcodex/deadbeef");
-  expect(legacy.messageDispatchSource).toBeUndefined();
+  expect(legacy).not.toHaveProperty("messageDispatchSource");
+  const local = buildProjectThreadStartTurnInput({
+    ...draft,
+    workspaceMode: "local",
+    deferredRootLaunch: true,
+  });
+  expect(local).toMatchObject({ messageDispatchSource: "mobile", deferredRootLaunch: true });
+  expect(local.bootstrap).not.toHaveProperty("prepareWorktree");
 });

@@ -1,6 +1,7 @@
 import type {
   OrchestrationEvent,
   OrchestrationReadModel,
+  ThreadLaunchWorkspaceStrategy,
   ProjectId,
   ThreadId,
 } from "@notcodex/contracts";
@@ -50,6 +51,20 @@ import {
   type OrchestrationEngineShape,
   type CommandDispatchResult,
 } from "../Services/OrchestrationEngine.ts";
+
+function sameWorkspaceStrategy(
+  original: ThreadLaunchWorkspaceStrategy,
+  requested: ThreadLaunchWorkspaceStrategy,
+) {
+  if (original.branch !== requested.branch) return false;
+  if (original.type === "root") return requested.type === "root";
+  return (
+    requested.type === "worktree" &&
+    original.baseRef === requested.baseRef &&
+    !!original.startFromOrigin === !!requested.startFromOrigin
+  );
+}
+
 const isOrchestrationCommandPreviouslyRejectedError = Schema.is(
   OrchestrationCommandPreviouslyRejectedError,
 );
@@ -161,12 +176,10 @@ const makeOrchestrationEngine = Effect.gen(function* () {
             mode !== requested.type ||
             (requested.type === "defer_start" &&
               (request?.deferredLaunch?.projectId !== requested.createThread.projectId ||
-                request.deferredLaunch.workspaceStrategy.branch !==
-                  requested.workspaceStrategy.branch ||
-                request.deferredLaunch.workspaceStrategy.baseRef !==
-                  requested.workspaceStrategy.baseRef ||
-                !!request.deferredLaunch.workspaceStrategy.startFromOrigin !==
-                  !!requested.workspaceStrategy.startFromOrigin ||
+                !sameWorkspaceStrategy(
+                  request.deferredLaunch.workspaceStrategy,
+                  requested.workspaceStrategy,
+                ) ||
                 request.deferredLaunch.runSetupScript !== requested.runSetupScript))
           ) {
             return yield* new OrchestrationCommandIdConflictError({
@@ -386,7 +399,8 @@ const makeOrchestrationEngine = Effect.gen(function* () {
           // client path or branch name. A replay uses the committed event.
           launchPath:
             canonicalCommand.type === "message.dispatch" &&
-            canonicalCommand.dispatchMode.type === "defer_start"
+            canonicalCommand.dispatchMode.type === "defer_start" &&
+            canonicalCommand.dispatchMode.workspaceStrategy.type === "worktree"
               ? path.join(worktreesDir, "launch", yield* crypto.randomUUIDv4.pipe(Effect.orDie))
               : undefined,
           control,
