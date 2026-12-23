@@ -4,6 +4,7 @@ import { Atom } from "effect/unstable/reactivity";
 import { createAtomCommandScheduler, createEnvironmentCommand } from "./runtime.ts";
 import {
   type ArchiveThreadInput,
+  type MergeBackInput,
   type ForkThreadInput,
   type CreateSideChatInput,
   type CreateThreadInput,
@@ -37,6 +38,7 @@ import {
   type UnsnoozeThreadInput,
   type UpdateThreadMetadataInput,
   archiveThread,
+  mergeBack,
   forkThread,
   createSideChat,
   createThread,
@@ -74,6 +76,7 @@ import type { EnvironmentRegistry } from "../connection/registry.ts";
 
 export type {
   ArchiveThreadInput,
+  MergeBackInput,
   ForkThreadInput,
   CreateSideChatInput,
   CreateThreadInput,
@@ -120,6 +123,12 @@ export function createThreadEnvironmentAtoms<R, E>(
     create: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:create",
       execute: (input: CreateThreadInput) => createThread(input),
+      scheduler,
+      concurrency,
+    }),
+    mergeBack: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:merge-back",
+      execute: (input: MergeBackInput) => mergeBack(input),
       scheduler,
       concurrency,
     }),

@@ -1747,6 +1747,28 @@ It uses the final thread record so an earlier deletion cannot cancel work
 for a new thread with the same ID. Migration 060 indexes open sessions and turns.
 The repair keeps completed turns, provider resume data and other threads intact.
 
+## Return context from a fork
+
+The `thread.merge_back` command targets the parent with `threadId`.
+Not Codex identifies the selected reply by `sourceThreadId` and `sourceTurnId`.
+The public command uses a source point and a target thread ID.
+The existing Not Codex wire protocol carries the selection in an activity event.
+Older servers omit the `threadMergeBack` capability.
+
+Migration 061 stores one pending selection per parent. The receipt transaction
+checks the original fork relationship, creation order, visible reply and queue.
+A new selection from the same fork replaces the previous selection. Another
+fork must wait. Deleting or rewinding either thread removes the pending selection.
+
+The provider receives bounded, quoted conversation text from completed fork turns.
+The selection excludes inherited history, tool payloads, attachments and later turns.
+The server consumes the selection when it claims the parent send. Provider setup
+can fail before that point. The transfer remains available for a later attempt.
+
+This adapts the ownership and queue checks in `349a289d78`, `ad621cc20e`
+and `0804c60a9c`. Keep `854f02bc2d` open for explicit fresh-context boundaries.
+The upstream tool summaries and full context transfer event stream also remain open.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `c50b0b4ef8`. The

@@ -101,9 +101,11 @@ export interface ThreadDetailScreenProps {
   readonly connectionError: string | null;
   readonly environmentLabel: string | null;
   readonly onForkTurn?: ((turnId: TurnId) => void) | undefined;
+  readonly mergeSourceTitle?: string | undefined;
   readonly forkSourceTitle?: string | undefined;
   readonly onNewSideChat?: (() => void) | undefined;
   readonly onOpenSideChat?: (threadId: ThreadId) => void;
+  readonly onMergeBack?: (() => void) | undefined;
   readonly onOpenForkSource?: (() => void) | undefined;
   readonly selectedThreadFeed: ReadonlyArray<ThreadFeedEntry>;
   readonly activeWorkStartedAt: string | null;
@@ -703,6 +705,11 @@ export const ThreadDetailScreen = memo(function ThreadDetailScreen(props: Thread
           onTouchEnd={handleFeedTouchEnd}
           onTouchCancel={handleFeedTouchCancel}
         >
+          {props.mergeSourceTitle && (
+            <Text className="px-4 py-2 text-xs text-foreground-secondary">
+              Your next message will include recent context from {props.mergeSourceTitle}.
+            </Text>
+          )}
           {props.forkSourceTitle && (
             <Text
               numberOfLines={2}
@@ -712,6 +719,16 @@ export const ThreadDetailScreen = memo(function ThreadDetailScreen(props: Thread
             >
               {props.selectedThread.sideChatOf ? "Context from" : "Forked from"}{" "}
               {props.forkSourceTitle}
+            </Text>
+          )}
+          {props.onMergeBack && (
+            <Text
+              accessibilityRole="button"
+              onPress={props.onMergeBack}
+              className="px-4 pb-3 text-sm text-foreground"
+            >
+              Merge back · Include recent fork messages with the next parent message. Files stay
+              unchanged.
             </Text>
           )}
           <ThreadFeed

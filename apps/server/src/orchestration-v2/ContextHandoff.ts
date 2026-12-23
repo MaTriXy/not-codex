@@ -90,17 +90,20 @@ export const makeContextHandoffs = Effect.gen(function* () {
       AND r.thread_id=e.thread_id AND r.provider_instance_id=json_extract(e.payload_json,'$.returnToOwner')`;
     return row?.target;
   });
+  const isBusy = Effect.fn("ContextHandoff.isBusy")(function* (threadId: ThreadId) {
+    const busy = yield* sql`SELECT 1 FROM orchestration_v2_projection_runs
+      WHERE thread_id=${threadId} AND status IN ('queued','preparing','starting','running')
+      UNION ALL SELECT 1 FROM orchestration_v2_effect_outbox WHERE thread_id=${threadId}
+        AND status IN ('pending','running') LIMIT 1`;
+    return busy.length !== 0;
+  });
   const schedule = Effect.fn("ContextHandoff.schedule")(function* (
     threadId: ThreadId,
     id: string,
     target: ProviderInstanceId,
     source: ProviderInstanceId | undefined,
   ) {
-    const busy = yield* sql`SELECT 1 FROM orchestration_v2_projection_runs
-      WHERE thread_id=${threadId} AND status IN ('queued','preparing','starting','running')
-      UNION ALL SELECT 1 FROM orchestration_v2_effect_outbox WHERE thread_id=${threadId}
-        AND status IN ('pending','running') LIMIT 1`;
-    if (busy.length) return false;
+    if (yield* isBusy(threadId)) return false;
     yield* stage(threadId, id, target, source);
     return true;
   });
@@ -152,6 +155,7 @@ export const makeContextHandoffs = Effect.gen(function* () {
     threadId: ThreadId,
     restartId: string | null,
     through: number | null,
+    includeInherited = true,
   ) {
     // Read from the visible projection after any rollback, and bound each
     // column in SQLite. Never include tool payloads, attachments or queued text.
@@ -195,7 +199,7 @@ export const makeContextHandoffs = Effect.gen(function* () {
         AND (((t.state='completed' OR t.row_id=${through}) AND replaced.run_id IS NULL) OR replaced.run_id=${restartId})
       ORDER BY t.row_id DESC LIMIT ${PROVIDER_HISTORY_EXCHANGE_LIMIT}`;
     const remaining = PROVIDER_HISTORY_EXCHANGE_LIMIT - exchanges.length;
-    if (!remaining) return exchanges;
+    if (!includeInherited || !remaining) return exchanges;
     // Oldest context comes from the immutable parent snapshot. Position -1
     // keeps it out of the incremental history of a resumed native session.
     const inherited = yield* sql<
@@ -344,6 +348,8 @@ export const makeContextHandoffs = Effect.gen(function* () {
     return rows.length === 1;
   });
   return {
+    isBusy,
+    readExchanges,
     forkHistory,
     rememberNativeReply,
     saveFork,

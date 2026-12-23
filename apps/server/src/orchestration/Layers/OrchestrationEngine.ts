@@ -304,13 +304,16 @@ const makeOrchestrationEngine = Effect.gen(function* () {
               commandAggregateId: command.sourceThreadId,
             });
         }
-        if (command.type === "thread.fork") {
+        if (command.type === "thread.fork" || command.type === "thread.merge_back") {
           const original = yield* originalEvent();
           const source =
-            Option.isSome(original) &&
-            original.value.type === "thread.created" &&
-            original.value.commandId === command.commandId
-              ? original.value.payload.forkedFrom
+            Option.isSome(original) && original.value.commandId === command.commandId
+              ? original.value.type === "thread.created" && command.type === "thread.fork"
+                ? original.value.payload.forkedFrom
+                : original.value.type === "thread.activity-appended" &&
+                    command.type === "thread.merge_back"
+                  ? original.value.payload.mergeBack
+                  : undefined
               : undefined;
           if (source?.threadId !== command.sourceThreadId || source.turnId !== command.sourceTurnId)
             return yield* new OrchestrationCommandIdConflictError({
@@ -574,6 +577,7 @@ const makeOrchestrationEngine = Effect.gen(function* () {
 
         const control =
           canonicalCommand.type === "thread.workspace.move" ||
+          canonicalCommand.type === "thread.merge_back" ||
           canonicalCommand.type === "thread.settle" ||
           canonicalCommand.type === "thread.snooze" ||
           (canonicalCommand.type === "message.dispatch" &&

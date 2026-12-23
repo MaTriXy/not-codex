@@ -2,6 +2,7 @@ import { makeActiveRestart } from "./ActiveRestart.ts";
 import { makeActiveSteering } from "./ActiveSteering.ts";
 import { makeContextHandoffs } from "./ContextHandoff.ts";
 import { retireDeletedProviderWork } from "./DeletedProviderWork.ts";
+import { makeMergeBacks } from "./MergeBack.ts";
 import { makePreparedRuns } from "./PreparedRun.ts";
 import { makeRunProjection } from "./RunProjection.ts";
 import { ThreadLaunchWorkspaceStrategy } from "@notcodex/contracts";
@@ -52,6 +53,7 @@ export const makeEffectOutbox = Effect.gen(function* () {
   const restart = yield* makeActiveRestart(runs);
   const preparations = yield* makePreparedRuns;
   const handoffs = yield* makeContextHandoffs;
+  const mergeBacks = yield* makeMergeBacks(handoffs);
   const { nextWaiting, reorderWaiting, setQueueHeld } = yield* makeQueuedRunOrder;
   // Resolve from the projections inside the same transaction as the event or
   // claim. A queued worktree message must never fall back to the project root.
@@ -150,6 +152,8 @@ export const makeEffectOutbox = Effect.gen(function* () {
         event.payload.activity.kind === "context-compaction")
     ) {
       yield* handoffs.invalidate(event.payload.threadId);
+      if (event.type !== "thread.activity-appended")
+        yield* mergeBacks.invalidate(event.payload.threadId);
     }
     yield* preparations.invalidate(event);
     switch (event.type) {
@@ -252,6 +256,7 @@ export const makeEffectOutbox = Effect.gen(function* () {
     handoffId: ContextHandoffId | undefined,
     identity: string | undefined,
     previousRunId: string | undefined,
+    mergeBackId?: string,
   ) =>
     sql.withTransaction(
       Effect.gen(function* () {
@@ -264,6 +269,8 @@ export const makeEffectOutbox = Effect.gen(function* () {
           AND (json_type(payload_json,'$.phase') IS NULL OR json_extract(payload_json,'$.phase')='released')
         RETURNING updated_at`;
         if (!row) return false;
+        if (mergeBackId && !(yield* mergeBacks.consume(event.payload.threadId, mergeBackId)))
+          return yield* new ContextHandoffChanged({});
         if (
           handoffId &&
           !(yield* handoffs.consume(event.payload.threadId, handoffId, selection.instanceId))
@@ -318,6 +325,7 @@ export const makeEffectOutbox = Effect.gen(function* () {
     prepareWorktree,
     advancePreparation,
     handoffs,
+    mergeBacks,
     record,
     nextWaiting,
     setQueueHeld,

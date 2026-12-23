@@ -531,6 +531,11 @@ function reduceThreadDetailEvent(
         thread: {
           ...thread,
           session: event.payload.session,
+          ...(thread.pendingMergeBackFrom &&
+          event.payload.session.status === "running" &&
+          event.payload.session.activeTurnId
+            ? { pendingMergeBackFrom: undefined }
+            : {}),
           ...heldQueuePatch(thread, event.payload.holdQueue),
           ...(event.payload.failedPreparationRunId
             ? { failedPreparationRunId: event.payload.failedPreparationRunId }
@@ -659,6 +664,7 @@ function reduceThreadDetailEvent(
         kind: "updated",
         thread: {
           ...thread,
+          ...(thread.pendingMergeBackFrom ? { pendingMergeBackFrom: undefined } : {}),
           ...(thread.waitingRuns?.length ? { waitingRuns: [] } : {}),
           checkpoints,
           messages,
@@ -711,7 +717,14 @@ function reduceThreadDetailEvent(
 
       return {
         kind: "updated",
-        thread: { ...thread, activities, updatedAt: event.occurredAt },
+        thread: {
+          ...thread,
+          activities,
+          ...(event.payload.mergeBack
+            ? { pendingMergeBackFrom: event.payload.mergeBack.threadId }
+            : {}),
+          updatedAt: event.occurredAt,
+        },
       };
     }
 

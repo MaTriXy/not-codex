@@ -5194,11 +5194,15 @@ describe("ProviderCommandReactor", () => {
     expect(thread?.session?.runtimeMode).toBe("full-access");
   });
 
-  function conversationFixture(harness: Awaited<ReturnType<typeof createHarness>>) {
-    const { threadId } = switchProvider;
-    let sequence = 0;
+  function conversationFixture(
+    harness: Awaited<ReturnType<typeof createHarness>>,
+    threadId = switchProvider.threadId,
+    initial = 0,
+  ) {
+    const prefix = threadId === switchProvider.threadId ? "" : threadId + "-";
+    let sequence = initial;
     harness.sendTurn.mockImplementation(() =>
-      Effect.succeed({ threadId, turnId: asTurnId("turn-" + ++sequence) }),
+      Effect.succeed({ threadId, turnId: asTurnId("turn-" + prefix + ++sequence) }),
     );
     const complete = async (
       index: number,
@@ -5206,16 +5210,19 @@ describe("ProviderCommandReactor", () => {
       answer?: string,
       nativeForkPoint?: { sessionId: string; messageId: string; sessionFile?: string },
     ) => {
-      const id = String(index);
+      const id = prefix + index;
       const turnId = asTurnId("turn-" + id);
       const createdAt = "2026-01-01T00:00:00.000Z";
       await harness.runEffect(
         harness.engine.dispatch({
           ...queueAfterActive(id),
+          threadId,
           dispatchMode: { type: "start_immediately" },
         }),
       );
-      await waitFor(async () => (await harness.history()).runs[index - 1]?.status === "running");
+      await waitFor(
+        async () => (await harness.history(0, threadId)).runs[index - 1]?.status === "running",
+      );
       for (const status of ["running", "ready"] as const) {
         await harness.runEffect(
           harness.engine.dispatch({
@@ -5274,6 +5281,187 @@ describe("ProviderCommandReactor", () => {
     threadId: ThreadId.make("fork-thread"),
     createdAt: "2026-01-01T01:00:00.000Z",
   } as const;
+
+  const mergeBack = {
+    type: "thread.merge_back",
+    commandId: CommandId.make("merge-back"),
+    threadId: fork.sourceThreadId,
+    sourceThreadId: fork.threadId,
+    sourceTurnId: asTurnId("turn-fork-thread-1"),
+    createdAt: fork.createdAt,
+  } as const;
+  async function setupMergeBack(h: Awaited<ReturnType<typeof createHarness>>) {
+    const codex = ProviderInstanceId.make("codex");
+    await conversationFixture(h).complete(1, codex, "inherited parent");
+    await h.runEffect(h.engine.dispatch(fork));
+    const child = conversationFixture(h, fork.threadId);
+    await child.complete(1, codex, "fork reply /clear");
+    await h.drain();
+    return child;
+  }
+
+  it("delivers only the selected merge-back delta once after restart", async () => {
+    const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-merge-"));
+    const options = { baseDir, fileBacked: true };
+    const h = await createHarness(options);
+    const child = await setupMergeBack(h);
+    const codex = ProviderInstanceId.make("codex");
+    await child.complete(2, codex, "later fork reply");
+    await h.drain();
+    const ack = await h.runEffect(h.engine.dispatch(mergeBack));
+    expect(h.sendTurn).toHaveBeenCalledTimes(3);
+    await closeHarness();
+    const next = await createHarness(options);
+    expect((await next.detail())?.pendingMergeBackFrom).toBe(fork.threadId);
+    expect(await next.runEffect(next.engine.dispatch(mergeBack))).toEqual({
+      ...ack,
+      replayed: true,
+    });
+    await expect(
+      next.runEffect(
+        next.engine.dispatch({ ...mergeBack, sourceTurnId: asTurnId("turn-fork-thread-2") }),
+      ),
+    ).rejects.toThrow();
+    await expect(next.runEffect(next.engine.dispatch(queueAfterActive("pending")))).rejects.toThrow(
+      /fork context/i,
+    );
+    await expect(
+      next.runEffect(
+        next.engine.dispatch({
+          ...queueAfterActive("slash"),
+          text: "/clear",
+          dispatchMode: { type: "start_immediately" },
+        }),
+      ),
+    ).rejects.toThrow(/fork context/i);
+    const parent = conversationFixture(next, fork.sourceThreadId, 1);
+    await parent.complete(2, codex);
+    expect((await next.detail())?.pendingMergeBackFrom).toBeUndefined();
+    const request = next.sendTurn.mock.calls[0]?.[0];
+    expect(request).toMatchObject({ input: expect.stringContaining("fork reply") });
+    expect(JSON.stringify(request)).not.toMatch(/later fork reply|inherited parent|\/clear/);
+    expect((await next.detail())?.messages.find((m) => m.id === "queued-2")?.text).toBe("later 2");
+    await parent.complete(3, codex);
+    expect(next.sendTurn.mock.calls[1]?.[0]).toMatchObject({ input: "later 3" });
+  });
+
+  it("refuses a merge-back from a different thread, missing reply or busy parent", async () => {
+    const h = await createHarness({ secondThread: true });
+    await setupMergeBack(h);
+    await expect(
+      h.runEffect(
+        h.engine.dispatch({
+          ...mergeBack,
+          commandId: CommandId.make("wrong-parent"),
+          threadId: ThreadId.make("thread-2"),
+        }),
+      ),
+    ).rejects.toThrow(/fork/i);
+    await expect(
+      h.runEffect(
+        h.engine.dispatch({
+          ...mergeBack,
+          commandId: CommandId.make("wrong-point"),
+          sourceTurnId: asTurnId("absent"),
+        }),
+      ),
+    ).rejects.toThrow(/completed/i);
+    await h.runEffect(h.engine.dispatch(turnFor("thread-1")));
+    await expect(h.runEffect(h.engine.dispatch(mergeBack))).rejects.toThrow(/active work/i);
+  });
+
+  it("updates a merge-back from the same fork and rejects a competing fork", async () => {
+    const h = await createHarness();
+    const child = await setupMergeBack(h);
+    await h.runEffect(h.engine.dispatch(mergeBack));
+    const codex = ProviderInstanceId.make("codex");
+    await child.complete(2, codex, "updated fork answer");
+    await h.runEffect(
+      h.engine.dispatch({
+        ...mergeBack,
+        commandId: CommandId.make("update-merge"),
+        sourceTurnId: asTurnId("turn-fork-thread-2"),
+      }),
+    );
+    const other = ThreadId.make("other-fork");
+    await h.runEffect(
+      h.engine.dispatch({ ...fork, threadId: other, commandId: CommandId.make("other") }),
+    );
+    await conversationFixture(h, other).complete(1, codex, "other fork answer");
+    await expect(
+      h.runEffect(
+        h.engine.dispatch({
+          ...mergeBack,
+          commandId: CommandId.make("competing"),
+          sourceThreadId: other,
+          sourceTurnId: asTurnId("turn-other-fork-1"),
+        }),
+      ),
+    ).rejects.toThrow(/another fork/i);
+    await conversationFixture(h, fork.sourceThreadId, 1).complete(2, codex);
+    const request = h.sendTurn.mock.calls.at(-1)?.[0];
+    expect(request).toMatchObject({ input: expect.stringContaining("updated fork answer") });
+    expect(JSON.stringify(request)).not.toContain("other fork answer");
+  });
+
+  it("rejects merge-back to an archived or recreated parent", async () => {
+    const h = await createHarness();
+    await setupMergeBack(h);
+    await h.runEffect(
+      h.engine.dispatch({
+        type: "thread.archive",
+        commandId: CommandId.make("archive-parent"),
+        threadId: fork.sourceThreadId,
+      }),
+    );
+    await expect(
+      h.runEffect(
+        h.engine.dispatch({ ...mergeBack, commandId: CommandId.make("archived-parent") }),
+      ),
+    ).rejects.toThrow();
+    await h.runEffect(
+      h.engine.dispatch({
+        type: "thread.delete",
+        commandId: CommandId.make("delete-parent"),
+        threadId: fork.sourceThreadId,
+      }),
+    );
+    await h.runEffect(
+      h.engine.dispatch({
+        type: "thread.create",
+        threadId: fork.sourceThreadId,
+        commandId: CommandId.make("recreate-parent"),
+        projectId: asProjectId("project-1"),
+        title: "New thread",
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5-codex" },
+        interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+        runtimeMode: "approval-required",
+        branch: null,
+        worktreePath: null,
+        createdAt: fork.createdAt,
+      }),
+    );
+    await expect(h.runEffect(h.engine.dispatch(mergeBack))).rejects.toThrow(/fork/i);
+    expect((await h.detail())?.pendingMergeBackFrom).toBeUndefined();
+  });
+
+  it("discards pending merge-back context on source deletion", async () => {
+    const h = await createHarness();
+    await setupMergeBack(h);
+    await h.runEffect(h.engine.dispatch(mergeBack));
+    await h.runEffect(
+      h.engine.dispatch({
+        type: "thread.delete",
+        commandId: CommandId.make("remove-fork"),
+        threadId: fork.threadId,
+      }),
+    );
+    await conversationFixture(h, fork.sourceThreadId, 1).complete(
+      2,
+      ProviderInstanceId.make("codex"),
+    );
+    expect(h.sendTurn.mock.calls.at(-1)?.[0]).toMatchObject({ input: "later 2" });
+  });
 
   const sideChat = {
     type: "thread.side-chat.create",
