@@ -117,7 +117,13 @@ function threadHasQueuedTurnStart(
     readonly session: { readonly status: string } | null;
   },
   occurredAt: string,
+  control?: ThreadControlState,
 ): boolean {
+  // An orphaned immediate start becomes dismissible on session failure. An
+  // explicit wait still belongs to the user, even after that failure.
+  if (control?.hasWaitingRun) return true;
+  if (control?.hasQueuedRun !== undefined)
+    return thread.session?.status !== "error" && control.hasQueuedRun;
   const latestUserMessageAtMs = thread.messages.reduce(
     (latest, message) =>
       message.role === "user" ? Math.max(latest, Date.parse(message.createdAt)) : latest,
@@ -458,7 +464,7 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
       }
       const occurredAt = yield* nowIso;
       // Settling inside the adoption window would hide just-requested work.
-      if (control?.hasQueuedRun ?? threadHasQueuedTurnStart(thread, occurredAt)) {
+      if (threadHasQueuedTurnStart(thread, occurredAt, control)) {
         return yield* Effect.fail(
           new OrchestrationCommandInvariantError({
             commandType: command.type,
@@ -588,7 +594,7 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
       // invisible pending work: no session, no pending flags. Snoozing in
       // that window would hide a just-requested turn exactly the way settle
       // would.
-      if (control?.hasQueuedRun ?? threadHasQueuedTurnStart(thread, occurredAt)) {
+      if (threadHasQueuedTurnStart(thread, occurredAt, control)) {
         return yield* Effect.fail(
           new OrchestrationCommandInvariantError({
             commandType: command.type,

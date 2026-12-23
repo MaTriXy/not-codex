@@ -23,6 +23,7 @@ import { runIdForTurn, type TurnStart } from "./QueuedRunOrder.ts";
 export interface ThreadControlState {
   readonly hasOpenRequest: boolean;
   readonly hasActiveRun: boolean;
+  readonly hasWaitingRun: boolean;
   /** Older threads without run records still use the adoption grace period. */
   readonly hasQueuedRun: boolean | undefined;
 }
@@ -306,12 +307,20 @@ export const makeRunProjection = Effect.gen(function* () {
   // One summary row and indexed existence checks. The in-memory command
   // model deliberately omits message and activity histories on startup.
   const threadControl = Effect.fn("RunProjection.threadControl")(function* (threadId: ThreadId) {
-    const [row] = yield* sql<{ pending: number; active: number; queued: number; tracked: number }>`
+    const [row] = yield* sql<{
+      pending: number;
+      active: number;
+      queued: number;
+      waiting: number;
+      tracked: number;
+    }>`
       SELECT pending_approval_count + pending_user_input_count AS pending,
         EXISTS(SELECT 1 FROM orchestration_v2_projection_runs
           WHERE thread_id=${threadId} AND status IN ('starting','running')) AS active,
         EXISTS(SELECT 1 FROM orchestration_v2_projection_runs
           WHERE thread_id=${threadId} AND status='queued') AS queued,
+        EXISTS(SELECT 1 FROM orchestration_v2_effect_outbox
+          WHERE thread_id=${threadId} AND status='pending' AND effect_type='provider-turn.wait') AS waiting,
         EXISTS(SELECT 1 FROM orchestration_v2_projection_runs
           WHERE thread_id=${threadId}) AS tracked
       FROM projection_threads WHERE thread_id=${threadId}`;
@@ -319,6 +328,7 @@ export const makeRunProjection = Effect.gen(function* () {
     return {
       hasOpenRequest: row.pending > 0,
       hasActiveRun: row.active === 1,
+      hasWaitingRun: row.waiting === 1,
       hasQueuedRun: row.tracked === 1 ? row.queued === 1 : undefined,
     } satisfies ThreadControlState;
   });

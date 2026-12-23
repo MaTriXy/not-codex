@@ -795,6 +795,24 @@ describe("ProviderCommandReactor", () => {
     const first = await createHarness(options);
     const queued = queueAfterActive("before-restart");
     await first.runEffect(first.engine.dispatch(queued));
+    const now = "2026-01-01T00:00:00.000Z";
+    await first.runEffect(
+      first.engine.dispatch({
+        type: "thread.session.set",
+        threadId: queued.threadId,
+        commandId: CommandId.make("orphaned-session"),
+        createdAt: now,
+        session: {
+          threadId: queued.threadId,
+          status: "error",
+          providerName: "codex",
+          runtimeMode: "approval-required",
+          activeTurnId: null,
+          lastError: "Session ended",
+          updatedAt: now,
+        },
+      }),
+    );
     const waiting = (await first.history()).runs[0]!;
     await closeHarness();
     const second = await createHarness(options);

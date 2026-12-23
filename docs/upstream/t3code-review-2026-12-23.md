@@ -491,7 +491,9 @@ commits after this decision.
 A thread can have waiting work after a restart even though the command
 worker starts without a transcript. Settle and snooze now read the stored
 pending request counts and check indexed run statuses for that thread.
-A waiting run blocks both commands. A running session still allows snoozing.
+An explicit wait in the outbox blocks both commands, including after a
+session error. A failed immediate start can still be dismissed after restart.
+A running session still allows snoozing.
 Older threads without V2 runs keep the adoption grace period. SQLite restart
 tests cover queue cancellation and resolution of approval and input requests.
 
