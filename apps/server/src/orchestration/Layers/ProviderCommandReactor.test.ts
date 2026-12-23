@@ -228,7 +228,12 @@ describe("ProviderCommandReactor", () => {
       return (startSessionEffect?.(session) ?? Effect.succeed(session)).pipe(
         Effect.tap((startedSession) =>
           Effect.sync(() => {
-            runtimeSessions.push(startedSession);
+            // ProviderService retires the previous owner after a successful start.
+            const previous = runtimeSessions.findIndex(
+              (session) => session.threadId === startedSession.threadId,
+            );
+            if (previous === -1) runtimeSessions.push(startedSession);
+            else runtimeSessions[previous] = startedSession;
           }),
         ),
       );
@@ -2969,6 +2974,17 @@ describe("ProviderCommandReactor", () => {
     expect(
       thread?.activities.find((activity) => activity.kind === "provider.turn.start.failed"),
     ).toBeUndefined();
+
+    await harness.runEffect(
+      harness.engine.dispatch({
+        ...queueAfterActive("implicit"),
+        dispatchMode: { type: "start_immediately" },
+      }),
+    );
+    await harness.drain();
+    expect(harness.sendTurn).toHaveBeenCalledTimes(2);
+    expect(harness.startSession).toHaveBeenCalledTimes(1);
+    expect((await harness.history()).runs[1]?.providerInstanceId).toBe("claudeAgent");
   });
 
   it("reuses the same provider session when runtime mode is unchanged", async () => {
@@ -3417,6 +3433,133 @@ describe("ProviderCommandReactor", () => {
     expect(thread?.session?.threadId).toBe("thread-1");
     expect(thread?.session?.runtimeMode).toBe("full-access");
   });
+
+  const switchProvider = {
+    type: "provider.switch",
+    commandId: CommandId.make("switch-provider"),
+    threadId: ThreadId.make("thread-1"),
+    modelSelection: {
+      instanceId: ProviderInstanceId.make("claudeAgent"),
+      model: "claude-sonnet-4-6",
+    },
+  } as const;
+
+  it("refuses a provider switch while a turn is waiting for activation", async () => {
+    const harness = await createHarness({ serverActivation: Effect.never, turnBeforeStart: true });
+    await expect(harness.runEffect(harness.engine.dispatch(switchProvider))).rejects.toThrow(
+      /pending|active|queued/,
+    );
+    expect((await harness.detail())?.modelSelection.instanceId).toBe("codex");
+  });
+
+  it.each([false, true])(
+    "hands off only completed text once, including after restart %s",
+    async (restart) => {
+      const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-switch-"));
+      const harness = await createHarness({ baseDir, fileBacked: true });
+      const turn = turnFor("thread-1");
+      const { threadId, createdAt } = turn;
+      const turnId = asTurnId("turn-1");
+      await harness.runEffect(harness.engine.dispatch(turn));
+      await waitFor(async () => (await harness.history()).runs[0]?.status === "running");
+      for (const status of ["running", "ready"] as const) {
+        await harness.runEffect(
+          harness.engine.dispatch({
+            type: "thread.session.set",
+            commandId: CommandId.make("session-" + status),
+            threadId,
+            createdAt,
+            session: {
+              threadId,
+              providerName: "codex",
+              providerInstanceId: ProviderInstanceId.make("codex"),
+              status,
+              runtimeMode: "approval-required",
+              activeTurnId: status === "running" ? turnId : null,
+              lastError: null,
+              updatedAt: createdAt,
+            },
+          }),
+        );
+      }
+      const messageId = asMessageId("original-assistant");
+      await harness.runEffect(
+        harness.engine.dispatch({
+          type: "thread.message.assistant.delta",
+          commandId: CommandId.make("assistant"),
+          messageId,
+          threadId,
+          turnId,
+          delta: "Use /compact after the build.",
+          createdAt,
+        }),
+      );
+      await harness.runEffect(
+        harness.engine.dispatch({
+          type: "thread.message.assistant.complete",
+          commandId: CommandId.make("assistant-done"),
+          messageId,
+          threadId,
+          turnId,
+          createdAt,
+        }),
+      );
+      const accepted = await harness.runEffect(harness.engine.dispatch(switchProvider));
+      expect(await harness.runEffect(harness.engine.dispatch(switchProvider))).toEqual({
+        ...accepted,
+        replayed: true,
+      });
+      await expect(
+        harness.runEffect(
+          harness.engine.dispatch({
+            ...switchProvider,
+            modelSelection: { ...switchProvider.modelSelection, model: "other" },
+          }),
+        ),
+      ).rejects.toThrow();
+      if (restart) await closeHarness();
+      const target = restart ? await createHarness({ baseDir, fileBacked: true }) : harness;
+      const offset = restart ? 0 : 1;
+      const send = async (id: string) => {
+        await target.runEffect(
+          target.engine.dispatch({
+            ...queueAfterActive(id),
+            dispatchMode: { type: "start_immediately" },
+          }),
+        );
+      };
+      expect((await target.detail())?.providerSwitchTarget).toBe("claudeAgent");
+      await expect(
+        target.runEffect(
+          target.engine.dispatch({
+            ...queueAfterActive("stale"),
+            modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+          }),
+        ),
+      ).rejects.toThrow(/selected provider changed/);
+      expect((await target.detail())?.messages.some((m) => m.text === "later stale")).toBe(false);
+      await send("next");
+      await waitFor(() => target.sendTurn.mock.calls.length === offset + 1);
+      expect(target.startSession.mock.calls[offset]?.[1]).toMatchObject({
+        providerInstanceId: "claudeAgent",
+      });
+      expect(target.startSession.mock.calls[offset]?.[1]).not.toHaveProperty("resumeCursor");
+      const request = target.sendTurn.mock.calls[offset]?.[0] as { input: string };
+      expect(request.input).toContain("message for thread-1");
+      expect(request.input).toContain("after the build.");
+      expect(request.input).not.toContain("/compact");
+      expect(request.input).toMatch(/User message:\nlater next$/);
+      expect((await target.detail())?.messages.at(-1)?.text).toBe("later next");
+      expect((await target.history()).runs[1]?.contextHandoffId).toBeTruthy();
+      expect((await target.detail())?.providerSwitchTarget).toBeUndefined();
+      await send("followup");
+      await waitFor(() => target.sendTurn.mock.calls.length === offset + 2);
+      expect(target.sendTurn.mock.calls[offset + 1]?.[0]).toMatchObject({
+        input: "later followup",
+      });
+      expect((await target.history()).runs[2]?.contextHandoffId).toBeNull();
+    },
+  );
 
   it("rejects provider changes after a thread is already bound to a session provider", async () => {
     const harness = await createHarness();

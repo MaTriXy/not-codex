@@ -603,6 +603,37 @@ describe("ProviderRuntimeIngestion", () => {
       }),
   );
 
+  it("ignores a retired provider instance exiting after the replacement starts", async () => {
+    const harness = await createHarness();
+    const threadId = asThreadId("thread-1");
+    const provider = ProviderDriverKind.make("codex");
+    harness.emit({
+      type: "turn.started",
+      eventId: asEventId("evt-current-start"),
+      provider,
+      providerInstanceId: ProviderInstanceId.make("work"),
+      threadId,
+      turnId: asTurnId("work-turn"),
+      createdAt: "2026-01-01T00:00:01.000Z",
+    });
+    await waitForThread(
+      harness.readModel,
+      (thread) => thread.session?.activeTurnId === "work-turn",
+    );
+    harness.emit({
+      type: "session.exited",
+      eventId: asEventId("evt-old-exit"),
+      provider,
+      providerInstanceId: ProviderInstanceId.make("old"),
+      threadId,
+      createdAt: "2026-01-01T00:00:02.000Z",
+    });
+    await harness.drain();
+    const thread = (await harness.readModel()).threads.find((t) => t.id === threadId);
+    expect(thread?.session?.activeTurnId).toBe("work-turn");
+    expect(thread?.session?.providerInstanceId).toBe("work");
+  });
+
   it("does not clear active turn when session/thread started arrives mid-turn", async () => {
     const harness = await createHarness();
     const now = "2026-01-01T00:00:00.000Z";

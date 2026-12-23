@@ -1,3 +1,4 @@
+import { isRetiredProviderEvent } from "../../orchestration-v2/ProviderSessionTransitionPolicy.ts";
 import {
   ApprovalRequestId,
   type AssistantDeliveryMode,
@@ -1484,7 +1485,7 @@ const make = Effect.gen(function* () {
   const processRuntimeEvent = (event: ProviderRuntimeEvent) =>
     Effect.gen(function* () {
       const thread = yield* resolveThreadShell(event.threadId);
-      if (!thread) return;
+      if (!thread || isRetiredProviderEvent(thread.session, event)) return;
 
       let loadedThreadDetail: OrchestrationThread | null | undefined;
       const getLoadedThreadDetail = () =>

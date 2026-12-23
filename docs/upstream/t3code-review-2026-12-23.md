@@ -295,6 +295,36 @@ layouts and thread groups, pooled usage, inline HTML, cross-repository
 previews, fork targets and GitLab merge trains. The ledger has 20,069
 unclassified commits and 254 deferred decisions at this head.
 
+## Provider switching and context handoff
+
+The audit at `ce9b60078923f519a6cd412e7fe457f7255d8d59` found 20,073
+unclassified commits. The following work continues the engine port from
+`de343914273eceb852a1d1d739cd1d38df7796ee`. The four commits after
+`05541bb566` remain in the review queue.
+
+An idle thread can change providers from the web or mobile model picker
+when the server advertises `providerSwitch`. Compatible instances retain
+native resume. A switch across incompatible instances asks the user before
+sharing conversation text. The server checks availability, open requests
+and unfinished runs. It commits a `provider.switch` receipt and a metadata
+event with the pending destination. Switch back before sending to cancel.
+Ordinary sends cannot authorize a transfer.
+
+Migration 052 stores a thread, destination and handoff ID. The next eligible
+turn sends quoted text from up to 24 recent completed exchanges, bounded
+to 3,072 characters per message and 32,768 characters of history. Earlier
+attachment bodies, credentials and tool events stay out of the transfer.
+The original conversation and message IDs remain intact. A slash command
+or a prompt with insufficient room defers the transfer. Claiming the send
+and consuming the pending handoff share a transaction. If delivery becomes
+uncertain after the claim, the server does not resend history automatically.
+
+Provider ownership uses both driver and configured instance. Replacements
+do not inherit implicit cursors or runtime payloads. Delayed lifecycle and
+checkpoint events from a retired instance cannot overwrite the new owner.
+Native context injection, incremental handoffs when revisiting a provider
+and nested checkpoint scopes still need integration.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `ff1761012a`. The

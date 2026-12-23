@@ -89,3 +89,20 @@ export function decideProviderSessionTransition(input: {
   // Apply interaction mode on the next turn.
   return { type: "reuse" };
 }
+
+// Legacy sessions without an instance id remain readable. Once a replacement
+// owns a thread, events already in flight from its predecessor are stale.
+export function isRetiredProviderEvent(
+  session: {
+    readonly providerInstanceId?: string | undefined;
+    readonly providerName: string | null;
+  } | null,
+  event: { readonly providerInstanceId?: string | undefined; readonly provider: string },
+): boolean {
+  return (
+    session?.providerInstanceId !== undefined &&
+    event.providerInstanceId !== undefined &&
+    (session.providerInstanceId !== event.providerInstanceId ||
+      (session.providerName !== null && session.providerName !== event.provider))
+  );
+}

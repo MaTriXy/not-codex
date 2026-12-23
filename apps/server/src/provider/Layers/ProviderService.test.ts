@@ -1207,6 +1207,42 @@ routing.layer("ProviderServiceLive routing", (it) => {
     }),
   );
 
+  it.effect("routes only to the persisted owner while an old adapter is still exiting", () =>
+    Effect.gen(function* () {
+      const service = yield* ProviderService.ProviderService;
+      const threadId = asThreadId("slow-exit");
+      yield* service.startSession(threadId, {
+        threadId,
+        providerInstanceId: codexInstanceId,
+        provider: CODEX_DRIVER,
+        runtimeMode: "approval-required",
+      });
+      routing.codex.stopSession.mockImplementationOnce(() => Effect.void);
+      yield* service.startSession(threadId, {
+        threadId,
+        providerInstanceId: claudeAgentInstanceId,
+        provider: ProviderDriverKind.make("claudeAgent"),
+        runtimeMode: "approval-required",
+      });
+      const owners = (yield* service.listSessions()).filter((entry) => entry.threadId === threadId);
+      assert.deepEqual(
+        owners.map((entry) => entry.providerInstanceId),
+        [claudeAgentInstanceId],
+      );
+      routing.claude.sendTurn.mockClear();
+      const failure = yield* Effect.flip(
+        service.sendTurn({
+          threadId,
+          input: "private history",
+          modelSelection: { instanceId: codexInstanceId, model: "gpt-5" },
+        }),
+      );
+      assert.instanceOf(failure, ProviderValidationError);
+      assert.equal(routing.claude.sendTurn.mock.calls.length, 0);
+      yield* routing.codex.stopSession(threadId);
+    }),
+  );
+
   it.effect("recovers stale sessions for sendTurn using persisted cwd", () =>
     Effect.gen(function* () {
       const provider = yield* ProviderService.ProviderService;

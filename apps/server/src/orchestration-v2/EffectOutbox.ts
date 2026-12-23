@@ -1,5 +1,7 @@
+import { makeContextHandoffs } from "./ContextHandoff.ts";
 import { makeRunProjection } from "./RunProjection.ts";
 import type {
+  ContextHandoffId,
   MessageId,
   OrchestrationV2QueuedRunCancel,
   OrchestrationEvent,
@@ -13,6 +15,15 @@ import * as SqlClient from "effect/unstable/sql/SqlClient";
 
 import { makeQueuedRunOrder, runIdForTurn, type TurnStart } from "./QueuedRunOrder.ts";
 export type { TurnStart } from "./QueuedRunOrder.ts";
+
+export class ContextHandoffChanged extends Schema.TaggedErrorClass<ContextHandoffChanged>()(
+  "ContextHandoffChanged",
+  {},
+) {
+  override get message() {
+    return "The provider handoff changed before delivery. Refresh the thread before sending.";
+  }
+}
 
 export class TurnWorkspaceChanged extends Schema.TaggedErrorClass<TurnWorkspaceChanged>()(
   "TurnWorkspaceChanged",
@@ -28,6 +39,7 @@ export class TurnWorkspaceChanged extends Schema.TaggedErrorClass<TurnWorkspaceC
 export const makeEffectOutbox = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const runs = yield* makeRunProjection;
+  const handoffs = yield* makeContextHandoffs;
   const { nextWaiting, reorderWaiting } = yield* makeQueuedRunOrder;
   // Resolve from the projections inside the same transaction as the event or
   // claim. A queued worktree message must never fall back to the project root.
@@ -110,6 +122,9 @@ export const makeEffectOutbox = Effect.gen(function* () {
           (event.payload.turnId !== undefined || event.payload.queuedMessageId !== undefined)
         )
           return;
+        if (event.type === "thread.deleted") {
+          yield* sql`DELETE FROM orchestration_v2_pending_context_handoffs WHERE thread_id=${event.payload.threadId}`;
+        }
         const cancelled = yield* sql<{ effect_id: string }>`
           UPDATE orchestration_v2_effect_outbox
           SET status='cancelled',updated_at=${event.occurredAt},completed_at=${event.occurredAt}
@@ -141,6 +156,7 @@ export const makeEffectOutbox = Effect.gen(function* () {
     runtimeMode: RuntimeMode,
     openedWorkspace: string | undefined,
     nativeThreadId: string | undefined,
+    handoffId?: ContextHandoffId,
   ) =>
     sql.withTransaction(
       Effect.gen(function* () {
@@ -152,7 +168,13 @@ export const makeEffectOutbox = Effect.gen(function* () {
           AND thread_id=${event.payload.threadId} AND status='pending' AND effect_type='provider-turn.start'
         RETURNING updated_at`;
         if (!row) return false;
-        yield* runs.start(event, selection, runtimeMode, row.updated_at, nativeThreadId);
+        if (
+          handoffId &&
+          !(yield* handoffs.consume(event.payload.threadId, handoffId, selection.instanceId))
+        ) {
+          return yield* new ContextHandoffChanged({});
+        }
+        yield* runs.start(event, selection, runtimeMode, row.updated_at, nativeThreadId, handoffId);
         return true;
       }),
     );
@@ -180,6 +202,7 @@ export const makeEffectOutbox = Effect.gen(function* () {
       }),
     );
   return {
+    handoffs,
     record,
     nextWaiting,
     reorderWaiting,

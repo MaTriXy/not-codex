@@ -915,6 +915,40 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
         payload: { ...request, threadId: command.threadId, releasedRunId: command.runId },
       };
     }
+    case "provider.switch": {
+      const thread = yield* requireThreadNotArchived({
+        readModel,
+        command,
+        threadId: command.threadId,
+      });
+      const updatedAt = yield* nowIso;
+      if (
+        thread.session?.status === "starting" ||
+        thread.session?.status === "running" ||
+        thread.session?.activeTurnId != null ||
+        hasOpenBlockingRequest(thread)
+      ) {
+        return yield* new OrchestrationCommandInvariantError({
+          commandType: command.type,
+          detail: "Finish active work and pending requests before switching providers.",
+        });
+      }
+      return {
+        ...(yield* withEventBase({
+          aggregateKind: "thread",
+          aggregateId: command.threadId,
+          occurredAt: updatedAt,
+          commandId: command.commandId,
+        })),
+        type: "thread.meta-updated",
+        payload: {
+          threadId: command.threadId,
+          modelSelection: command.modelSelection,
+          providerSwitch: true,
+          updatedAt,
+        },
+      };
+    }
     case "queued-run.reorder": {
       yield* requireThreadNotArchived({ readModel, command, threadId: command.threadId });
       const updatedAt = yield* nowIso;

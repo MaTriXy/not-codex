@@ -125,23 +125,30 @@ const makeProviderSessionDirectory = Effect.gen(function* () {
         issue: "providerInstanceId is required for provider session runtime bindings.",
       });
     }
+    // A native cursor and its metadata belong to one driver and instance.
+    // Compatible restarts can still supply an explicit cursor from the caller.
+    const previous =
+      existingRuntime &&
+      !providerChanged &&
+      (existingRuntime.providerInstanceId ?? defaultInstanceIdForDriver(binding.provider)) ===
+        providerInstanceId
+        ? existingRuntime
+        : undefined;
     yield* repository
       .upsert({
         threadId: resolvedThreadId,
         providerName: binding.provider,
         providerInstanceId,
-        adapterKey:
-          binding.adapterKey ??
-          (providerChanged ? binding.provider : (existingRuntime?.adapterKey ?? binding.provider)),
-        runtimeMode: binding.runtimeMode ?? existingRuntime?.runtimeMode ?? "full-access",
-        status: binding.status ?? existingRuntime?.status ?? "running",
+        adapterKey: binding.adapterKey ?? previous?.adapterKey ?? binding.provider,
+        runtimeMode: binding.runtimeMode ?? previous?.runtimeMode ?? "full-access",
+        status: binding.status ?? previous?.status ?? "running",
         lastSeenAt: now,
         resumeCursor:
           binding.resumeCursor !== undefined
             ? binding.resumeCursor
-            : (existingRuntime?.resumeCursor ?? null),
+            : (previous?.resumeCursor ?? null),
         runtimePayload: mergeRuntimePayload(
-          existingRuntime?.runtimePayload ?? null,
+          previous?.runtimePayload ?? null,
           binding.runtimePayload,
         ),
       })

@@ -1189,3 +1189,16 @@ it.effect("queued-run.cancel requires a run and cannot target a live turn", () =
     }
   }),
 );
+
+it("provider.switch targets one model selection and accepts no client-supplied history", () => {
+  const decode = Schema.decodeUnknownSync(ClientOrchestrationCommand);
+  const command = {
+    type: "provider.switch",
+    threadId: "thread",
+    commandId: "switch",
+    modelSelection: { instanceId: "work", model: "example-model" },
+  };
+  assert.deepEqual<unknown>(decode(command), command);
+  assert.throws(() => decode({ ...command, context: "injected" }));
+  assert.throws(() => decode({ ...command, modelSelection: undefined }));
+});

@@ -4,6 +4,7 @@ import {
   MODEL_SLUG_ALIASES_BY_PROVIDER,
   type ModelCapabilities,
   type ModelSelection,
+  type ServerProvider,
   ProviderDriverKind,
   ProviderInstanceId,
   type ProviderOptionDescriptor,
@@ -382,4 +383,32 @@ export function modelSelectionsEqual(left: ModelSelection, right: ModelSelection
     ({ id, value }, index) =>
       id === rightOptions[index]?.id && value === rightOptions[index]?.value,
   );
+}
+
+// Only an explicitly shared continuation identity permits a native resume.
+export function needsProviderHandoff(
+  providers: ReadonlyArray<Pick<ServerProvider, "instanceId" | "driver" | "continuation">>,
+  sourceId: string,
+  targetId: string,
+): boolean {
+  if (sourceId === targetId) return false;
+  const source = providers.find((entry) => entry.instanceId === sourceId);
+  const target = providers.find((entry) => entry.instanceId === targetId);
+  return (
+    !source?.continuation?.groupKey ||
+    source.driver !== target?.driver ||
+    source.continuation.groupKey !== target.continuation?.groupKey
+  );
+}
+
+export function providerHandoffPrompt(
+  target: Pick<ServerProvider, "instanceId" | "displayName">,
+  returning: boolean,
+): string {
+  const name = target.displayName
+    ? `${target.displayName} (${target.instanceId})`
+    : target.instanceId;
+  return returning
+    ? `Cancel the pending switch and keep using ${name}?`
+    : `Switch this thread to ${name}? Your next regular message will share recent completed conversation text with this provider. The handoff excludes previous attachments and session credentials.`;
 }

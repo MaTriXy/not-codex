@@ -43,6 +43,25 @@ export const makeEventSink = Effect.gen(function* () {
 
           for (const nextEvent of eventBases) {
             let event = nextEvent;
+            if (command.type === "provider.switch") {
+              const thread = nextCommandReadModel.threads.find(
+                (candidate) => candidate.id === command.threadId,
+              );
+              if (
+                !thread ||
+                !(yield* outbox.handoffs.schedule(
+                  command.threadId,
+                  nextEvent.eventId,
+                  command.modelSelection.instanceId,
+                  thread.session?.providerInstanceId ?? thread.modelSelection.instanceId,
+                ))
+              ) {
+                return yield* new OrchestrationCommandInvariantError({
+                  commandType: command.type,
+                  detail: "Finish active and queued runs before switching providers.",
+                });
+              }
+            }
             if (command.type === "queued-run.reorder" && !(yield* outbox.reorderWaiting(command))) {
               return yield* new OrchestrationCommandInvariantError({
                 commandType: command.type,
@@ -112,7 +131,22 @@ export const makeEventSink = Effect.gen(function* () {
                   commandType: command.type,
                   detail: "Turn request has no thread.",
                 });
-              yield* outbox.runs.enqueue(savedEvent, thread.modelSelection);
+              const pending = yield* outbox.handoffs.pending(thread.id);
+              if (
+                pending &&
+                pending.target !==
+                  (savedEvent.payload.modelSelection ?? thread.modelSelection).instanceId
+              ) {
+                return yield* new OrchestrationCommandInvariantError({
+                  commandType: command.type,
+                  detail: "The selected provider changed. Refresh the thread before sending.",
+                });
+              }
+              yield* outbox.runs.enqueue(
+                savedEvent,
+                thread.modelSelection,
+                pending ? undefined : thread.session?.providerInstanceId,
+              );
             }
             yield* outbox.record(savedEvent);
             yield* outbox.runs.project(savedEvent);

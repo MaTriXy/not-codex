@@ -4,6 +4,7 @@ import {
   CheckpointRef,
   IsoDateTime,
   MessageId,
+  ProviderInstanceId,
   RunId,
   NonNegativeInt,
   OrchestrationCheckpointFile,
@@ -480,6 +481,24 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
         ORDER BY project_id ASC, archived_at DESC, thread_id DESC
       `,
   });
+
+  const listSwitchTargets = SqlSchema.findAll({
+    Request: Schema.NullOr(ThreadId),
+    Result: Schema.Struct({ threadId: ThreadId, target: ProviderInstanceId }),
+    execute: (threadId) => sql`SELECT thread_id AS "threadId", provider_instance_id AS target
+      FROM orchestration_v2_pending_context_handoffs
+      ${threadId === null ? sql`` : sql`WHERE thread_id=${threadId}`}`,
+  });
+  const switchTargets = (threadId: ThreadId | null) =>
+    listSwitchTargets(threadId).pipe(
+      Effect.map((rows) => new Map(rows.map((row) => [row.threadId, row.target]))),
+      Effect.mapError(
+        toPersistenceSqlOrDecodeError(
+          "ProjectionSnapshotQuery.switchTargets:query",
+          "ProjectionSnapshotQuery.switchTargets:decodeRows",
+        ),
+      ),
+    );
 
   const listWaitingRows = SqlSchema.findAll({
     Request: Schema.NullOr(ThreadId),
@@ -979,7 +998,10 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
             'thread.reverted',
             'thread.session-set'
           )
-          OR (event_type = 'thread.meta-updated' AND json_extract(payload_json, '$.queueMove') IS NOT NULL)
+          OR (event_type = 'thread.meta-updated' AND (
+            json_extract(payload_json, '$.queueMove') IS NOT NULL
+            OR json_extract(payload_json, '$.providerSwitch') = 1
+          ))
           OR (event_type = 'thread.turn-start-requested' AND (
             json_extract(payload_json, '$.queueAfterActive') = 1
             OR json_extract(payload_json, '$.releasedRunId') IS NOT NULL
@@ -1326,6 +1348,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
             ),
           ),
           waitingRows(null),
+          switchTargets(null),
           listThreadMessageRows(undefined).pipe(
             Effect.mapError(
               toPersistenceSqlOrDecodeError(
@@ -1390,6 +1413,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
             projectRows,
             threadRows,
             waiting,
+            targets,
             messageRows,
             proposedPlanRows,
             activityRows,
@@ -1585,6 +1609,9 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
                 pinOrderKey: row.pinOrderKey ?? null,
                 titleRegeneration: mapTitleRegeneration(row),
                 deletedAt: row.deletedAt,
+                ...(targets.has(row.threadId)
+                  ? { providerSwitchTarget: targets.get(row.threadId) }
+                  : {}),
                 ...(waitingByThread.has(row.threadId)
                   ? { waitingRuns: waitingByThread.get(row.threadId)! }
                   : {}),
@@ -2368,6 +2395,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
       const [
         threadRow,
         waiting,
+        targets,
         messageRows,
         proposedPlanRows,
         activityRows,
@@ -2385,6 +2413,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           ),
         ),
         waitingRows(threadId),
+        switchTargets(threadId),
         (bounds === undefined
           ? listThreadMessageRowsByThread({ threadId })
           : listThreadMessageRowsByThreadWindow({ threadId, ...bounds })
@@ -2489,6 +2518,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
         pinOrderKey: threadRow.value.pinOrderKey ?? null,
         titleRegeneration: mapTitleRegeneration(threadRow.value),
         deletedAt: null,
+        ...(targets.has(threadId) ? { providerSwitchTarget: targets.get(threadId) } : {}),
         ...(waiting.length > 0
           ? { waitingRuns: waiting.map(({ runId, messageId }) => ({ runId, messageId })) }
           : {}),

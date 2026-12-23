@@ -1,3 +1,7 @@
+import { Alert } from "react-native";
+import { needsProviderHandoff, providerHandoffPrompt } from "@notcodex/shared/model";
+import { threadEnvironment } from "./threads";
+import { useAtomCommand } from "./use-atom-command";
 import { useAtomValue } from "@effect/atom-react";
 import { useCallback, useEffect, useMemo } from "react";
 
@@ -76,8 +80,9 @@ export function useThreadDraftForThread(input: {
 export function useThreadComposerState() {
   const { selectedThread: selectedThreadShell } = useThreadSelection();
   const selectedThreadDetail = useSelectedThreadDetail();
-  const capabilities = useEnvironmentServerConfig(selectedThreadShell?.environmentId ?? null)
-    ?.environment.capabilities;
+  const config = useEnvironmentServerConfig(selectedThreadShell?.environmentId ?? null);
+  const capabilities = config?.environment.capabilities;
+  const switchProvider = useAtomCommand(threadEnvironment.switchProvider, "switch thread provider");
   const supportsMessageDispatch = capabilities?.messageDispatch;
   const composerDrafts = useAtomValue(composerDraftsAtom);
   const queuedMessagesByThreadKey = useThreadOutboxMessages();
@@ -103,7 +108,19 @@ export function useThreadComposerState() {
   const draftAttachments = selectedDraft?.attachments ?? [];
   const selectedThreadQueueCount = selectedThreadQueuedMessages.length;
   const selectedThread = selectedThreadDetail ?? selectedThreadShell;
-  const modelSelection = selectedDraft?.modelSelection ?? selectedThread?.modelSelection ?? null;
+  // A switch committed on another device supersedes an incompatible local pick.
+  const resolveDraftModel = useCallback(
+    (draft: ModelSelection | null | undefined, saved: ModelSelection) =>
+      draft &&
+      (!config?.environment.capabilities.providerSwitch ||
+        !needsProviderHandoff(config.providers, saved.instanceId, draft.instanceId))
+        ? draft
+        : saved,
+    [config],
+  );
+  const modelSelection = selectedThread
+    ? resolveDraftModel(selectedDraft?.modelSelection, selectedThread.modelSelection)
+    : null;
   const runtimeMode = selectedDraft?.runtimeMode ?? selectedThread?.runtimeMode ?? null;
   const interactionMode = selectedDraft?.interactionMode ?? selectedThread?.interactionMode ?? null;
 
@@ -181,7 +198,7 @@ export function useThreadComposerState() {
           ...(queueAfterActive ? { queueAfterActive: true as const } : {}),
           text,
           attachments,
-          modelSelection: draft.modelSelection ?? thread.modelSelection,
+          modelSelection: resolveDraftModel(draft.modelSelection, thread.modelSelection),
           runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
           interactionMode: draft.interactionMode ?? thread.interactionMode,
           createdAt: metadata.createdAt,
@@ -195,7 +212,13 @@ export function useThreadComposerState() {
         return null;
       }
     },
-    [selectedThreadDetail, selectedThreadShell, supportsMessageDispatch, canQueueMessage],
+    [
+      selectedThreadDetail,
+      selectedThreadShell,
+      supportsMessageDispatch,
+      canQueueMessage,
+      resolveDraftModel,
+    ],
   );
 
   const onChangeDraftMessage = useCallback(
@@ -288,12 +311,51 @@ export function useThreadComposerState() {
 
   const onUpdateModelSelection = useCallback(
     (value: ModelSelection) => {
-      if (!selectedThreadKey) {
+      if (!selectedThreadKey || !selectedThreadShell || !selectedThread) return;
+      const save = () => updateComposerDraftSettings(selectedThreadKey, { modelSelection: value });
+      const saved = selectedThread.modelSelection.instanceId;
+      const source = selectedThread.session?.providerInstanceId ?? saved;
+      if (
+        value.instanceId === saved ||
+        !config?.environment.capabilities.providerSwitch ||
+        (!needsProviderHandoff(config.providers, source, saved) &&
+          !needsProviderHandoff(config.providers, source, value.instanceId))
+      ) {
+        save();
         return;
       }
-      updateComposerDraftSettings(selectedThreadKey, { modelSelection: value });
+      const entry = config.providers.find((provider) => provider.instanceId === value.instanceId);
+      if (!entry || selectedThreadQueueCount > 0) return;
+      Alert.alert("Switch provider", providerHandoffPrompt(entry, source === value.instanceId), [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Switch",
+          onPress: async () => {
+            const result = await switchProvider({
+              environmentId: selectedThreadShell.environmentId,
+              input: {
+                threadId: selectedThreadShell.id,
+                modelSelection: value,
+              },
+            });
+            if (result._tag === "Success") save();
+            else
+              Alert.alert(
+                "Could not switch providers",
+                "Check the connection and finish pending work before switching.",
+              );
+          },
+        },
+      ]);
     },
-    [selectedThreadKey],
+    [
+      config,
+      selectedThreadKey,
+      selectedThreadShell,
+      selectedThread,
+      selectedThreadQueueCount,
+      switchProvider,
+    ],
   );
 
   const onUpdateRuntimeMode = useCallback(

@@ -5,6 +5,7 @@ import type {
   ThreadId,
 } from "@notcodex/contracts";
 import { OrchestrationCommand } from "@notcodex/contracts";
+import { modelSelectionsEqual } from "@notcodex/shared/model";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Crypto from "effect/Crypto";
@@ -154,6 +155,27 @@ const makeOrchestrationEngine = Effect.gen(function* () {
               receiptAggregateId: request?.messageId ?? "unknown",
               commandAggregateKind: "message",
               commandAggregateId: command.messageId,
+            });
+          }
+        }
+        if (command.type === "provider.switch") {
+          const original = yield* originalEvent();
+          const selection =
+            Option.isSome(original) &&
+            original.value.type === "thread.meta-updated" &&
+            original.value.commandId === command.commandId &&
+            original.value.payload.providerSwitch
+              ? original.value.payload.modelSelection
+              : undefined;
+          if (!selection || !modelSelectionsEqual(selection, command.modelSelection)) {
+            return yield* new OrchestrationCommandIdConflictError({
+              commandId: command.commandId,
+              receiptAggregateKind: "provider selection",
+              receiptAggregateId: selection?.instanceId ?? "unknown",
+              commandAggregateKind: "provider selection",
+              commandAggregateId: command.modelSelection.instanceId,
+              receiptCommandType: command.type,
+              commandType: command.type,
             });
           }
         }

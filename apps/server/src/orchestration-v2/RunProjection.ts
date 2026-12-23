@@ -1,4 +1,6 @@
 import {
+  type ContextHandoffId,
+  type ProviderInstanceId,
   type ModelSelection,
   type OrchestrationEvent,
   OrchestrationV2Run,
@@ -42,9 +44,21 @@ export const makeRunProjection = Effect.gen(function* () {
   const enqueue = Effect.fn("RunProjection.enqueue")(function* (
     event: TurnStart,
     fallback: ModelSelection,
+    owner?: ProviderInstanceId,
   ) {
     const { threadId, messageId, sourceProposedPlan, createdAt } = event.payload;
-    const modelSelection = event.payload.modelSelection ?? fallback;
+    let modelSelection = event.payload.modelSelection ?? fallback;
+    // A first turn may select a different instance from the thread default.
+    // Subsequent implicit sends must stay on the instance that owns the session.
+    if (!event.payload.modelSelection && owner && owner !== fallback.instanceId) {
+      const [previous] = yield* sql<Row>`SELECT payload_json FROM orchestration_v2_projection_runs
+        WHERE thread_id=${threadId} AND provider_instance_id=${owner}
+          AND status IN ('starting','running','completed','interrupted')
+        ORDER BY ordinal DESC LIMIT 1`;
+      if (previous)
+        modelSelection = (yield* decodeRun(previous.payload_json).pipe(Effect.mapError(invalidRun)))
+          .modelSelection;
+    }
     const [last] = yield* sql<{
       ordinal: number;
     }>`SELECT ordinal FROM orchestration_v2_projection_runs
@@ -80,6 +94,7 @@ export const makeRunProjection = Effect.gen(function* () {
     runtimeMode: RuntimeMode,
     now: string,
     nativeThreadId: string | undefined,
+    handoffId?: ContextHandoffId,
   ) {
     // A pending effect can predate migration 051. Give it an identity only
     // when the original durable claim succeeds.
@@ -108,6 +123,7 @@ export const makeRunProjection = Effect.gen(function* () {
     const encodedAttempt = yield* encodeAttempt(attempt).pipe(Effect.mapError(invalidRun));
     const encodedRun = yield* encodeRun({
       ...run,
+      contextHandoffId: handoffId ?? null,
       providerThreadId,
       rootNodeId: attempt.rootNodeId,
       activeAttemptId: attempt.id,
