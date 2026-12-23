@@ -4953,6 +4953,36 @@
       "sha": "196c184f2df2d7ce98ec669355043118dfb198d5",
       "disposition": "port",
       "notes": "Discover Claude personal plugin skills with managed settings and installed plugin precedence. Preserve project overrides, ordinary skill frontmatter and Not Codex composer names."
+    },
+    {
+      "sha": "b2c44cf42566bdd7108c0ad498dbf8e7d12dd938",
+      "disposition": "port",
+      "notes": "Check the ASCII label prefix before allocating a code point array for title truncation."
+    },
+    {
+      "sha": "668eb4a2c6fc4d4573d8be823f65c47eabbdc75d",
+      "disposition": "port",
+      "notes": "Keep CRLF pairs and prepend clusters intact when cutting shared labels."
+    },
+    {
+      "sha": "af6c882c5367a792c47f37510f23850a964afc18",
+      "disposition": "port",
+      "notes": "Match the default font label, resolved family and installed fonts with the shared accent folding function. Keep the existing English label."
+    },
+    {
+      "sha": "b9d7e315dacad6bbd6dfc9a982cb4e8aafb8204f",
+      "disposition": "port",
+      "notes": "Port grapheme-aware truncation for chat titles and imported theme names, including Sinhala conjuncts and normalized Thai and Lao AM. Keep room for duplicate suffixes. The V2 search and compact mobile branch menus are absent here."
+    },
+    {
+      "sha": "f83b7c9b836e43dbb7472452ea83a176c8fd4c24",
+      "disposition": "defer",
+      "notes": "Retain unreadable credentials on cleanup failure when importing the issue tracker binding store and connection management service."
+    },
+    {
+      "sha": "def979b0ede02757ebeabd12583d30fdda39c73f",
+      "disposition": "defer",
+      "notes": "Coalesce transient extension status events with the V2 provider session manager. The legacy event stream has no provider-session.updated events and still needs contiguous replay."
     }
   ]
 }

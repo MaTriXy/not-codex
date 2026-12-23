@@ -20,6 +20,24 @@ import {
   MIN_TERMINAL_FONT_SIZE,
 } from "@notcodex/contracts";
 
+import { foldSearchText } from "@notcodex/shared/path";
+
+export const DEFAULT_FONT_VALUE = "__default__";
+
+export function filterFontFamilies(
+  families: readonly string[],
+  defaultFamily: string,
+  defaultLabel: string,
+  query: string,
+): string[] {
+  const needle = foldSearchText(query.trim());
+  if (!needle) return [DEFAULT_FONT_VALUE, ...families];
+  const matches = (name: string) => foldSearchText(name).includes(needle);
+  const result = families.filter(matches);
+  if (matches(defaultFamily) || matches(defaultLabel)) result.unshift(DEFAULT_FONT_VALUE);
+  return result;
+}
+
 export const DEFAULT_SANS_FONT_STACK =
   '-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif';
 

@@ -1,3 +1,4 @@
+import { graphemePrefix } from "@notcodex/shared/String";
 import { DownloadIcon, PlusIcon } from "lucide-react";
 import type { ChangeEvent, DragEvent, UIEvent } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -327,7 +328,7 @@ export function ThemeImportDialog({
     if (preferredName && preferredName.toLowerCase() !== theme.label.toLowerCase()) {
       const candidate = parseThemeFile({
         version: THEME_FILE_VERSION,
-        name: preferredName.slice(0, 48),
+        name: graphemePrefix(preferredName, 48),
         appearance: theme.appearance,
         colors: theme.colors,
         ...(theme.variants ? { variants: theme.variants } : {}),
@@ -338,7 +339,7 @@ export function ThemeImportDialog({
     for (let copy = 1; copy < 100; copy += 1) {
       const candidate = parseThemeFile({
         version: THEME_FILE_VERSION,
-        name: `${theme.label.slice(0, 48 - ` (${copy})`.length)} (${copy})`,
+        name: `${graphemePrefix(theme.label, 48 - ` (${copy})`.length)} (${copy})`,
         appearance: theme.appearance,
         colors: theme.colors,
         ...(theme.variants ? { variants: theme.variants } : {}),

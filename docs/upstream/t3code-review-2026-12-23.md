@@ -224,6 +224,16 @@ can return to ready without stopping a live provider.
 The shared client exposes the command. Queue editing, queue ordering controls
 and a dedicated queue interface remain open.
 
+## Text boundaries and font search
+
+At `def979b0ed`, shared title truncation keeps joined emoji, Sinhala conjuncts
+and normalized Thai and Lao AM vowels together. Imported theme names keep
+whole characters within their 48-unit field and leave room for duplicate
+suffixes. The font picker searches both its default label and font names
+without requiring accents. Issue tracker cleanup and transient extension status
+events await their respective upstream services. The ledger has 20,069
+unclassified commits and 246 deferred decisions.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `ff1761012a`. The
