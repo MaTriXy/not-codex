@@ -60,6 +60,7 @@ import {
   DropdownMenuTrigger,
 } from "./ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
+import { useWorkspaceMutationRefresh } from "../hooks/useWorkspaceMutationRefresh";
 import { useEnvironmentQuery } from "../state/query";
 import { serverEnvironment } from "../state/server";
 import { reviewEnvironment } from "../state/review";
@@ -178,6 +179,7 @@ interface DiffPanelProps {
   mode?: DiffPanelMode;
   composerDraftTarget: ScopedThreadRef | DraftId;
   initialGitScope: "branch" | "unstaged";
+  workspaceMutationId: string | null;
 }
 
 export { DiffWorkerPoolProvider } from "./DiffWorkerPoolProvider";
@@ -186,6 +188,7 @@ export default function DiffPanel({
   mode = "inline",
   composerDraftTarget,
   initialGitScope: initialGitScopeProp,
+  workspaceMutationId,
 }: DiffPanelProps) {
   const { resolvedTheme } = useTheme();
   const settings = useClientSettings();
@@ -356,6 +359,20 @@ export default function DiffPanel({
   const branchDiffPreview = shouldRetryBranchDiffAtEnvironmentCwd
     ? fallbackBranchDiffPreview
     : primaryBranchDiffPreview;
+  // Keep historical turn diffs pinned. Refresh only the live worktree query,
+  // including the environment fallback when a checkout is out of scope.
+  useWorkspaceMutationRefresh({
+    enabled: selectedTurnId === null && !!activeThread && !!activeCwd,
+    mutationId: workspaceMutationId,
+    refresh: branchDiffPreview.refresh,
+    resourceKey: JSON.stringify([
+      activeThread?.environmentId,
+      activeThread?.id,
+      shouldRetryBranchDiffAtEnvironmentCwd ? serverConfig?.cwd : activeCwd,
+      selectedBaseRef,
+      diffIgnoreWhitespace,
+    ]),
+  });
   const selectedGitSource = branchDiffPreview.data?.sources.find(
     (source) => source.kind === (selectedGitScope === "unstaged" ? "working-tree" : "branch-range"),
   );

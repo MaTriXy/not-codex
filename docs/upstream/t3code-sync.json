@@ -12,7 +12,7 @@
     "sha": "e0806d726e7d0143f59094036b5ced62ea2ec069"
   },
   "lastAudited": {
-    "sha": "5885a68adb61805460047512040838bbb5e7ed65"
+    "sha": "e09b88b6a51bb7e4309498f01c2f36bf5ada43f4"
   },
   "lastIntegrated": {
     "sha": "1a6599437b6ad77330923819613cc28be3b33945"
@@ -5643,6 +5643,11 @@
       "sha": "b909bbbd0a8da0c9b31b77dae3cc741a07d1b2ac",
       "disposition": "port",
       "notes": "Display the wrapped program for known stdbuf, setsid, caffeinate and ionice options in the work log. Retain the original command and leave unsupported options alone."
+    },
+    {
+      "sha": "e09b88b6a51bb7e4309498f01c2f36bf5ada43f4",
+      "disposition": "port",
+      "notes": "Refresh the live Git status, diff, file list and open text file after a workspace mutation or checkpoint. Defer the file refresh until the local save completes. Not Codex uses its existing text editor and environment fallback."
     }
   ]
 }
