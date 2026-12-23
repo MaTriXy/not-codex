@@ -19,6 +19,8 @@ import {
   type SDKUserMessage,
   type ModelUsage,
 } from "@anthropic-ai/claude-agent-sdk";
+import { startsWithClaudePath } from "@notcodex/shared/waitingRuns";
+import { makeClaudeSteerReceipts } from "./ClaudeSteerReceipts.ts";
 import { readClaudeLaunchArgs } from "../Drivers/ClaudeLaunchArgs.ts";
 import {
   ApprovalRequestId,
@@ -139,6 +141,7 @@ interface ClaudeTurnState {
    * steered instead (the queued message continues the same turn).
    */
   readonly synthetic?: boolean;
+  readonly steering?: ReturnType<typeof makeClaudeSteerReceipts>;
   readonly items: Array<unknown>;
   readonly assistantTextBlocks: Map<number, AssistantTextBlockState>;
   readonly assistantTextBlockOrder: Array<AssistantTextBlockState>;
@@ -335,7 +338,7 @@ export interface ClaudeAdapterLiveOptions {
   readonly nativeEventLogger?: EventNdjsonLogger;
 }
 
-function isUuid(value: string): boolean {
+function isUuid(value: string): value is NonNullable<SDKUserMessage["uuid"]> {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 }
 
@@ -2205,6 +2208,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     errorMessage?: string,
     result?: SDKResultMessage,
   ) {
+    const unreadSteerIds = context.turnState?.steering?.close(status === "completed");
     const resultContextWindow = maxClaudeContextWindowFromModelUsage(result?.modelUsage);
     if (resultContextWindow !== undefined) {
       context.lastKnownContextWindow = resultContextWindow;
@@ -2370,6 +2374,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       turnId: turnState.turnId,
       payload: {
         state: status,
+        ...(unreadSteerIds?.length ? { unreadSteerIds } : {}),
         ...(result?.stop_reason !== undefined ? { stopReason: result.stop_reason } : {}),
         ...(result?.usage ? { usage: result.usage } : {}),
         ...(result?.modelUsage ? { modelUsage: result.modelUsage } : {}),
@@ -3002,6 +3007,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     }
 
     const status = turnStatusFromResult(message);
+    if (status === "completed" && context.turnState?.steering?.hold(message)) return;
     const errorMessage = resultUserFacingError(message);
 
     if (status === "failed") {
@@ -3562,7 +3568,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     yield* logNativeSdkMessage(context, message);
     yield* ensureThreadId(context, message);
 
-    // Wire-only command bookkeeping has no user-facing T3 lifecycle.
+    const released = context.turnState?.steering?.observe(message);
+    if (released) yield* handleResultMessage(context, released);
+
+    // Wire-only command bookkeeping is consumed above.
     if (sdkMessageType(message) === "command_lifecycle") {
       return;
     }
@@ -4508,6 +4517,57 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         ? input.modelSelection
         : undefined;
 
+    if (input.steer) {
+      const target = context.turnState;
+      const { expectedTurnId, nativeThreadId, clientUserMessageId } = input.steer;
+      const unavailable = () =>
+        new ProviderAdapterRequestError({
+          provider: PROVIDER,
+          method: "turn/steer",
+          detail: "The targeted Claude turn is no longer available for steering.",
+        });
+      if (
+        !target?.steering ||
+        target.turnId !== expectedTurnId ||
+        (nativeThreadId && nativeThreadId !== context.resumeSessionId)
+      )
+        return yield* unavailable();
+
+      const prompt = yield* buildUserMessageEffect(input, {
+        fileSystem,
+        attachmentsDir: serverConfig.attachmentsDir,
+        boundInstanceId,
+      });
+      const uuid = yield* randomUUIDv4;
+      if (!isUuid(uuid))
+        return yield* new ProviderAdapterRequestError({
+          provider: PROVIDER,
+          method: "turn/steer",
+          detail: "Could not allocate a Claude prompt UUID.",
+        });
+      const message: SDKUserMessage = {
+        ...prompt,
+        uuid,
+        priority: "next",
+        ...(startsWithClaudePath(input.input ?? "") ? { client_composed: true } : {}),
+      };
+      // Reading attachments can outlast the target. Keep this check and
+      // the unbounded queue offer synchronous so a late send cannot start
+      // an untracked turn or change a replacement session's settings.
+      if (
+        context.stopped ||
+        context.turnState !== target ||
+        context.pendingApprovals.size > 0 ||
+        context.pendingUserInputs.size > 0 ||
+        (nativeThreadId && nativeThreadId !== context.resumeSessionId) ||
+        !target.steering.offer(uuid, clientUserMessageId, () =>
+          Queue.offerUnsafe(context.promptQueue, { type: "message", message }),
+        )
+      )
+        return yield* unavailable();
+      return { threadId: context.session.threadId, turnId: target.turnId };
+    }
+
     // A sendTurn while a real turn is running is a steer: the message is
     // queued into the live SDK agent loop and the work continues as the same
     // turn — no synthetic turn boundary. Stale synthetic turns (from
@@ -4560,6 +4620,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     const turnId = steeringTurnState?.turnId ?? TurnId.make(yield* randomUUIDv4);
     if (steeringTurnState === null) {
       const turnState: ClaudeTurnState = {
+        steering: makeClaudeSteerReceipts(),
         turnId,
         startedAt: yield* nowIso,
         items: [],

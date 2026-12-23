@@ -1,5 +1,5 @@
 import { validateDraftFileAttachments } from "../lib/attachmentUpload";
-import { codexSteerTarget } from "@notcodex/shared/waitingRuns";
+import { activeSteerTarget } from "@notcodex/shared/waitingRuns";
 import { Alert } from "react-native";
 import {
   needsProviderHandoff,
@@ -211,16 +211,19 @@ export function useThreadComposerState() {
         ? restartTurnId
         : !queueAfterActive &&
             supportsMessageDispatch &&
-            capabilities?.codexActiveSteering &&
             !selectedThreadShell.hasPendingApprovals &&
             !selectedThreadShell.hasPendingUserInput
-          ? codexSteerTarget(thread, {
-              hasAttachments: attachments.length > 0,
-              text,
-              modelSelection: outgoingModel,
-              runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
-              interactionMode: draft.interactionMode ?? thread.interactionMode,
-            })
+          ? activeSteerTarget(
+              thread,
+              {
+                hasAttachments: attachments.length > 0,
+                text,
+                modelSelection: outgoingModel,
+                runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
+                interactionMode: draft.interactionMode ?? thread.interactionMode,
+              },
+              capabilities,
+            )
           : undefined;
       const messageDispatchSource = mobileMessageDispatchSource(
         supportsMessageDispatch,
@@ -276,10 +279,7 @@ export function useThreadComposerState() {
       selectedThreadShell,
       supportsMessageDispatch,
       config,
-      capabilities?.threadModelSelection,
-      capabilities?.restartWithProvider,
-      capabilities?.queuedImages,
-      capabilities?.codexActiveSteering,
+      capabilities,
       canQueueMessage,
       restartTurnId,
       resolveDraftModel,

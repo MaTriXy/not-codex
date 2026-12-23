@@ -1266,6 +1266,85 @@ describe("ClaudeAdapterLive", () => {
     );
   });
 
+  for (const outcome of ["started", "discarded", "echoed", "legacy"] as const) {
+    it.effect("tracks targeted Claude delivery when a follow-up is " + outcome, () => {
+      const harness = makeHarness();
+      return Effect.gen(function* () {
+        const adapter = yield* ClaudeAdapter;
+        const events = yield* Stream.takeUntil(
+          adapter.streamEvents,
+          (e) => e.type === "turn.completed",
+        ).pipe(Stream.runCollect, Effect.forkChild);
+        const { threadId } = yield* adapter.startSession({
+          threadId: THREAD_ID,
+          provider: ProviderDriverKind.make("claudeAgent"),
+          runtimeMode: "full-access",
+        });
+        const turn = yield* adapter.sendTurn({ threadId, input: "first", attachments: [] });
+        const steer = { expectedTurnId: turn.turnId, clientUserMessageId: "follow" };
+        const send = { threadId, input: "/src/file.ts needs tests", attachments: [], steer };
+        for (const wrong of [
+          { ...steer, expectedTurnId: TurnId.make("stale") },
+          { ...steer, nativeThreadId: "replaced" },
+        ]) {
+          assert.equal(
+            (yield* adapter.sendTurn({ ...send, steer: wrong }).pipe(Effect.result))._tag,
+            "Failure",
+          );
+        }
+        assert.equal((yield* adapter.sendTurn(send)).turnId, turn.turnId);
+        const [, prompt] = yield* Effect.promise(() =>
+          readPromptMessages(harness.getLastCreateQueryInput(), 2),
+        );
+        assert.ok(prompt?.uuid);
+        assert.equal(prompt.priority, "next");
+        assert.equal(Reflect.get(prompt, "client_composed"), true);
+        const result = {
+          type: "result",
+          subtype: "success",
+          is_error: false,
+          errors: [],
+          session_id: "sdk-steer",
+          uuid: "first-result",
+          stop_reason: "first",
+        };
+        harness.query.emit({
+          ...result,
+          ...(outcome === "legacy" ? {} : { user_message_uuids: ["first"] }),
+        } as unknown as SDKMessage);
+        if (outcome === "started" || outcome === "discarded")
+          harness.query.emit({
+            type: "command_lifecycle",
+            command_uuid: prompt.uuid,
+            state: outcome,
+          } as unknown as SDKMessage);
+        if (outcome === "started" || outcome === "echoed")
+          harness.query.emit({
+            ...result,
+            uuid: "follow-result",
+            user_message_uuid: prompt.uuid,
+            stop_reason: "second",
+          } as unknown as SDKMessage);
+        const collected = Array.from(yield* Fiber.join(events));
+        assert.equal(collected.filter((e) => e.type === "turn.started").length, 1);
+        const ended = collected.find((e) => e.type === "turn.completed");
+        assert.equal(ended?.turnId, turn.turnId);
+        assert.equal(
+          ended?.payload.stopReason,
+          outcome === "discarded" || outcome === "legacy" ? "first" : "second",
+        );
+        assert.deepEqual(
+          ended?.payload.unreadSteerIds,
+          outcome === "discarded" ? ["follow"] : undefined,
+        );
+        assert.equal((yield* adapter.sendTurn(send).pipe(Effect.result))._tag, "Failure");
+      }).pipe(
+        Effect.provideService(Random.Random, makeDeterministicRandomService()),
+        Effect.provide(harness.layer),
+      );
+    });
+  }
+
   it.effect("steers a running turn instead of opening a new one on mid-turn sendTurn", () => {
     const harness = makeHarness();
     return Effect.gen(function* () {

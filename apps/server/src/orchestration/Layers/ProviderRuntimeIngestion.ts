@@ -1,3 +1,4 @@
+import { isSteeringProvider } from "@notcodex/shared/waitingRuns";
 import { makeSupersededTurnLookup } from "../../orchestration-v2/ActiveRestart.ts";
 import { isRetiredProviderEvent } from "../../orchestration-v2/ProviderSessionTransitionPolicy.ts";
 import {
@@ -1650,7 +1651,7 @@ const make = Effect.gen(function* () {
               ? { completedTurnId: eventTurnId }
               : {}),
             ...(event.type === "turn.completed" &&
-            event.provider === "codex" &&
+            isSteeringProvider(event.provider) &&
             eventTurnId &&
             event.payload.unreadSteerIds?.length
               ? {

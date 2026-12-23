@@ -5,7 +5,7 @@ import {
 } from "./chat/ComposerServerUpdateStatus";
 import { type CodexArtifactTemplate } from "@notcodex/client-runtime/codex-artifact-templates";
 import { codexArtifactTemplatePromptToAppend } from "./ChatView.logic";
-import { codexSteerTarget } from "@notcodex/shared/waitingRuns";
+import { activeSteerTarget } from "@notcodex/shared/waitingRuns";
 import { isImageAttachment } from "../types";
 import { shouldShowPlanFollowUpPrompt } from "./ChatView.logic";
 import {
@@ -5140,17 +5140,18 @@ function ChatViewContent(props: ChatViewProps) {
     });
     const steerTurnId = restart
       ? restartTurnId
-      : !queueAfterActive &&
-          canQueueMessage &&
-          serverThread &&
-          attachmentEnvironmentConfig?.environment.capabilities.codexActiveSteering
-        ? codexSteerTarget(serverThread, {
-            hasAttachments: composerAttachmentsSnapshot.length > 0,
-            text: outgoingMessageText,
-            modelSelection: ctxSelectedModelSelection,
-            runtimeMode,
-            interactionMode,
-          })
+      : !queueAfterActive && canQueueMessage && serverThread
+        ? activeSteerTarget(
+            serverThread,
+            {
+              hasAttachments: composerAttachmentsSnapshot.length > 0,
+              text: outgoingMessageText,
+              modelSelection: ctxSelectedModelSelection,
+              runtimeMode,
+              interactionMode,
+            },
+            attachmentEnvironmentConfig?.environment.capabilities,
+          )
         : undefined;
     if (!queueAfterActive && !steerTurnId)
       beginLocalDispatch({

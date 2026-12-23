@@ -1,3 +1,4 @@
+import { supportsActiveSteering } from "@notcodex/shared/waitingRuns";
 import { mergeComposerDraftContent } from "./use-composer-drafts";
 import { useAtomValue } from "@effect/atom-react";
 import type {
@@ -421,7 +422,7 @@ export function useThreadOutboxDrain(): void {
         modelSelectionCommand: nextQueuedMessage.modelSelectionCommand,
         supportsModelSelectionCommand: capabilities?.threadModelSelection,
         steerTurnId: nextQueuedMessage.steerTurnId,
-        supportsSteering: capabilities?.codexActiveSteering,
+        supportsSteering: supportsActiveSteering(thread?.session?.providerName, capabilities),
         restartActive: nextQueuedMessage.restartActive,
         supportsRestart: capabilities?.restartActiveRun,
         sourceProviderInstanceId: nextQueuedMessage.sourceProviderInstanceId,

@@ -25,7 +25,7 @@ export const makeProviderRuntimeRecovery = Effect.gen(function* () {
   const providerService = yield* ProviderService;
   const outbox = yield* makeEffectOutbox;
 
-  // A claimed steer can reach Codex before its RPC reply reaches us. Only
+  // A claimed steer can reach the provider before its RPC reply reaches us. Only
   // replay the notice. Its stable receipt covers a crash between dispatch
   // and retiring the outbox row. Completed recovery already owns unread rows.
   const reconcileSteers = Effect.fn("ProviderRuntimeRecovery.reconcileSteers")(function* (
