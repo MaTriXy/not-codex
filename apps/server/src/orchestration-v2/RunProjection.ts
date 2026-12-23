@@ -112,6 +112,9 @@ export const makeRunProjection = Effect.gen(function* () {
       rootNodeId: null,
       activeAttemptId: null,
       ...(inheritsHold ? { queueHeld: true } : {}),
+      ...(event.payload.steerWhenReadyRunId && !inheritsHold
+        ? { steerWhenReadyRunId: event.payload.steerWhenReadyRunId }
+        : {}),
       status: event.payload.deferredLaunch ? "preparing" : "queued",
       ...(event.payload.deferredLaunch
         ? { workspacePreparation: event.payload.deferredLaunch.workspaceStrategy }
@@ -163,8 +166,9 @@ export const makeRunProjection = Effect.gen(function* () {
       startedModes: { runtimeMode, interactionMode: event.payload.interactionMode },
     };
     const encodedAttempt = yield* encodeAttempt(attempt).pipe(Effect.mapError(invalidRun));
+    const { steerWhenReadyRunId: _, ...starting } = run;
     const encodedRun = yield* encodeRun({
-      ...run,
+      ...starting,
       contextHandoffId: handoffId ?? null,
       providerThreadId,
       rootNodeId: attempt.rootNodeId,

@@ -1185,6 +1185,8 @@ export type ClientOrchestrationCommand = typeof ClientOrchestrationCommand.Type;
 export const ThreadTurnStartRequestedPayload = Schema.Struct({
   // A command may have to wait even when the client requested immediate
   // delivery. Retain its original identity for retries after queue release.
+  // A starting run has no provider turn ID. Older clients see an ordinary queued request.
+  steerWhenReadyRunId: Schema.optionalKey(RunId),
   queuedFrom: Schema.optionalKey(
     Schema.Union([
       Schema.Struct({ type: Schema.Literal("start_immediately") }),
@@ -1317,9 +1319,34 @@ const PreparedRunFailCommand = Schema.Struct({
   createdAt: IsoDateTime,
 });
 
+export const ThreadMessageSentPayload = Schema.Struct({
+  steerTargetRunId: Schema.optionalKey(RunId),
+  editedQueuedRunId: Schema.optionalKey(RunId),
+  editedQueuedAttachmentsHash: Schema.optionalKey(Schema.String),
+  editedQueuedModelSelection: Schema.optionalKey(ModelSelection),
+  queueAfterActive: Schema.optionalKey(Schema.Literal(true)),
+  threadId: ThreadId,
+  messageId: MessageId,
+  role: OrchestrationMessageRole,
+  text: Schema.String,
+  attachments: Schema.optional(Schema.Array(ChatAttachment)),
+  turnId: Schema.NullOr(TurnId),
+  streaming: Schema.Boolean,
+  createdAt: IsoDateTime,
+  updatedAt: IsoDateTime,
+});
+
 const InternalOrchestrationCommand = Schema.Union([
   PreparedRunFailCommand,
   ReleaseQueuedTurnCommand,
+  Schema.Struct({
+    type: Schema.Literal("queued-message.promote-to-steer"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    runId: RunId,
+    targetRunId: RunId,
+    message: ThreadMessageSentPayload,
+  }),
   ThreadSessionSetCommand,
   ThreadMessageAssistantDeltaCommand,
   ThreadMessageAssistantCompleteCommand,
@@ -1514,23 +1541,6 @@ export const ThreadInteractionModeSetPayload = Schema.Struct({
   interactionMode: ProviderInteractionMode.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_PROVIDER_INTERACTION_MODE)),
   ),
-  updatedAt: IsoDateTime,
-});
-
-export const ThreadMessageSentPayload = Schema.Struct({
-  steerTargetRunId: Schema.optionalKey(RunId),
-  editedQueuedRunId: Schema.optionalKey(RunId),
-  editedQueuedAttachmentsHash: Schema.optionalKey(Schema.String),
-  editedQueuedModelSelection: Schema.optionalKey(ModelSelection),
-  queueAfterActive: Schema.optionalKey(Schema.Literal(true)),
-  threadId: ThreadId,
-  messageId: MessageId,
-  role: OrchestrationMessageRole,
-  text: Schema.String,
-  attachments: Schema.optional(Schema.Array(ChatAttachment)),
-  turnId: Schema.NullOr(TurnId),
-  streaming: Schema.Boolean,
-  createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
 });
 

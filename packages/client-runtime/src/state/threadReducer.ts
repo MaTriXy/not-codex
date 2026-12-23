@@ -466,6 +466,10 @@ function reduceThreadDetailEvent(
         thread: {
           ...thread,
           messages,
+          ...(event.payload.steerTargetRunId &&
+          thread.waitingRuns?.some((run) => run.messageId === message.id)
+            ? { waitingRuns: thread.waitingRuns.filter((run) => run.messageId !== message.id) }
+            : {}),
           checkpoints,
           latestTurn,
           updatedAt: event.occurredAt,

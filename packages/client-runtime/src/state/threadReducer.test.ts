@@ -145,6 +145,24 @@ describe("applyThreadDetailEvent", () => {
       { runId: "event-1", messageId: "a" },
       { runId: "second", messageId: "b" },
     ]);
+    const promoted = applyThreadDetailEvent(b.thread, {
+      ...event,
+      type: "thread.message-sent",
+      payload: {
+        threadId: baseThread.id,
+        messageId: payload.messageId,
+        role: "user",
+        text: "early",
+        turnId: TurnId.make("active"),
+        steerTargetRunId: RunId.make("original"),
+        streaming: false,
+        createdAt: event.occurredAt,
+        updatedAt: event.occurredAt,
+      },
+    });
+    expect(promoted).toMatchObject({
+      thread: { waitingRuns: [{ runId: "second", messageId: "b" }] },
+    });
     const reordered = applyThreadDetailEvent(b.thread, {
       ...event,
       sequence: 3,

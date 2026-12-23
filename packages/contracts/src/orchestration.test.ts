@@ -1150,6 +1150,25 @@ it("accepts immediate V2 sends and rejects unsupported intents or impersonation"
   );
   assert.throws(() =>
     decode({
+      type: "queued-message.promote-to-steer",
+      threadId: "thread",
+      commandId: "bad",
+      runId: "pending",
+      targetRunId: "active",
+      message: {
+        threadId: "thread",
+        messageId: "pending",
+        role: "user",
+        text: "test",
+        turnId: "turn",
+        streaming: false,
+        createdAt: "2026-12-23T00:00:00Z",
+        updatedAt: "2026-12-23T00:00:00Z",
+      },
+    }),
+  );
+  assert.throws(() =>
+    decode({
       type: "thread.queued-turn.release",
       threadId: "thread",
       commandId: "bad",

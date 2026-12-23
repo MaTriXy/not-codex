@@ -25,6 +25,7 @@ export const dispatchMessage = Effect.fn("ThreadMessageIntake.dispatch")(functio
     { type: "thread.turn-start-requested" }
   >["payload"]["deferredLaunch"],
   hasMaintenanceTurn = false,
+  parkSteer = false,
 ) {
   const input =
     command.type === "message.dispatch"
@@ -46,10 +47,11 @@ export const dispatchMessage = Effect.fn("ThreadMessageIntake.dispatch")(functio
   const active = targetThread.session;
   if (
     steer &&
-    (active?.status !== "running" ||
-      active.providerName !== "codex" ||
-      !active.activeTurnId ||
-      ("targetTurnId" in steer && steer.targetTurnId !== active.activeTurnId) ||
+    ((!parkSteer &&
+      (active?.status !== "running" ||
+        active.providerName !== "codex" ||
+        !active.activeTurnId ||
+        ("targetTurnId" in steer && steer.targetTurnId !== active.activeTurnId))) ||
       input.sourcePlanRef ||
       (!input.text.trim() && !input.attachments.length))
   )
@@ -84,11 +86,12 @@ export const dispatchMessage = Effect.fn("ThreadMessageIntake.dispatch")(functio
   // Starting a command during live work can replace the current task.
   // Skills need a new turn to load, and maintenance turns accept no input.
   const waitForTurn =
-    command.type === "message.dispatch" &&
-    active?.status === "running" &&
-    active.providerName === "codex" &&
-    (steer || command.dispatchMode.type === "start_immediately") &&
-    (hasMaintenanceTurn || !canSteerCodexMessage(input.text, input.attachments.length > 0));
+    parkSteer ||
+    (command.type === "message.dispatch" &&
+      active?.status === "running" &&
+      active.providerName === "codex" &&
+      (steer || command.dispatchMode.type === "start_immediately") &&
+      (hasMaintenanceTurn || !canSteerCodexMessage(input.text, input.attachments.length > 0)));
   const queueMode =
     waitForTurn ||
     (command.type === "message.dispatch" && command.dispatchMode.type === "queue_after_active")
@@ -128,6 +131,9 @@ export const dispatchMessage = Effect.fn("ThreadMessageIntake.dispatch")(functio
       threadId: command.threadId,
       messageId: input.messageId,
       ...queueMode,
+      ...(parkSteer && steer && "targetRunId" in steer
+        ? { steerWhenReadyRunId: steer.targetRunId }
+        : {}),
       ...(waitForTurn && !steer ? { queuedFrom: { type: "start_immediately" as const } } : {}),
       ...(deferredLaunch ? { deferredLaunch } : {}),
       ...(command.type === "message.dispatch" ? { creationSource: command.creationSource } : {}),

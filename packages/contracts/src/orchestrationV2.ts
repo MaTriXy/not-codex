@@ -54,6 +54,7 @@ export const OrchestrationV2Run = Schema.Struct({
   status: OrchestrationV2RunStatus,
   queuePosition: Schema.optional(Schema.NullOr(PositiveInt)),
   queueHeld: Schema.optional(Schema.Boolean),
+  steerWhenReadyRunId: Schema.optionalKey(RunId),
   workspacePreparation: Schema.optionalKey(ThreadLaunchWorkspaceStrategy),
   requestedAt: IsoDateTime,
   startedAt: Schema.NullOr(IsoDateTime),

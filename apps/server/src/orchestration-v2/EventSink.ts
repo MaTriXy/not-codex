@@ -132,9 +132,19 @@ export const makeEventSink = Effect.gen(function* () {
             const activeTurnId =
               commandReadModel.threads.find((thread) => thread.id === command.threadId)?.session
                 ?.activeTurnId ?? null;
-            const target = yield* outbox.steering.target(command.threadId, activeTurnId);
+            const parked = eventBases.some(
+              (event) =>
+                event.type === "thread.turn-start-requested" &&
+                "steerWhenReadyRunId" in event.payload,
+            );
+            const target =
+              parked && "targetRunId" in command.dispatchMode
+                ? yield* outbox.steering.starting(
+                    command.threadId,
+                    command.dispatchMode.targetRunId,
+                  )
+                : yield* outbox.steering.target(command.threadId, activeTurnId);
             if (
-              !activeTurnId ||
               !target ||
               ("targetRunId" in command.dispatchMode &&
                 command.dispatchMode.targetRunId !== target.id) ||
@@ -149,9 +159,12 @@ export const makeEventSink = Effect.gen(function* () {
               });
 
             return {
-              type: "steer_active" as const,
-              steerTargetRunId: target.id,
-              turnId: activeTurnId,
+              modelSelection: target.modelSelection,
+              origin: {
+                type: "steer_active" as const,
+                steerTargetRunId: target.id,
+                turnId: parked ? null : activeTurnId,
+              },
             };
           });
           for (const nextEvent of eventBases) {
@@ -292,6 +305,22 @@ export const makeEventSink = Effect.gen(function* () {
                 payload: { ...nextEvent.payload, modelSelection: run.modelSelection },
               };
             }
+            if (command.type === "queued-message.promote-to-steer") {
+              const current = yield* outbox.steering.promotion(command);
+              if (
+                !current ||
+                nextEvent.type !== "thread.message-sent" ||
+                (yield* outbox.cancelQueued(
+                  { ...command, type: "queued-run.cancel" },
+                  nextEvent.occurredAt,
+                )) !== current.messageId
+              )
+                return yield* new OrchestrationCommandInvariantError({
+                  commandType: command.type,
+                  detail: "The waiting message changed before steering.",
+                });
+              event = { ...nextEvent, payload: { ...current, updatedAt: nextEvent.occurredAt } };
+            }
             if (steering) {
               if (
                 nextEvent.type === "thread.message-sent" &&
@@ -299,10 +328,21 @@ export const makeEventSink = Effect.gen(function* () {
               ) {
                 event = {
                   ...nextEvent,
-                  payload: { ...nextEvent.payload, steerTargetRunId: steering.steerTargetRunId },
+                  payload: {
+                    ...nextEvent.payload,
+                    steerTargetRunId: steering.origin.steerTargetRunId,
+                  },
                 };
               } else if (nextEvent.type === "thread.turn-start-requested") {
-                event = { ...nextEvent, payload: { ...nextEvent.payload, queuedFrom: steering } };
+                event = {
+                  ...nextEvent,
+                  payload: {
+                    ...nextEvent.payload,
+                    ...(steering.origin.turnId === null
+                      ? { modelSelection: steering.modelSelection }
+                      : { queuedFrom: { ...steering.origin, turnId: steering.origin.turnId } }),
+                  },
+                };
               }
             }
             const turnId =
@@ -483,6 +523,10 @@ export const makeEventSink = Effect.gen(function* () {
   });
   return {
     writeWithEffects,
+    shouldPark: (threadId: ThreadId, runId: RunId) =>
+      outbox.steering
+        .starting(threadId, runId)
+        .pipe(Effect.map(Boolean), Effect.mapError(toPersistenceSqlError("EventSink.shouldPark"))),
     preparationRequest: Effect.fn("EventSink.preparationRequest")(function* (
       command: Extract<OrchestrationCommand, { type: "prepared-run.retry" }>,
     ) {
