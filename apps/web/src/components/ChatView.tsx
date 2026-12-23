@@ -1180,6 +1180,9 @@ function ChatViewContent(props: ChatViewProps) {
   const switchThreadProvider = useAtomCommand(threadEnvironment.switchProvider, {
     reportFailure: false,
   });
+  const editQueuedRun = useAtomCommand(threadEnvironment.editQueuedRun, {
+    reportFailure: false,
+  });
   const reorderQueuedRun = useAtomCommand(threadEnvironment.reorderQueuedRun, {
     reportFailure: false,
   });
@@ -4660,18 +4663,21 @@ function ChatViewContent(props: ChatViewProps) {
     serverThread.interactionMode === interactionMode;
   const updateWaitingRun = async (
     action:
+      | { type: "edit"; runId: RunId; text: string }
       | { type: "cancel"; runId: RunId }
       | { type: "move"; runId: RunId; beforeRunId: RunId | null },
   ) => {
-    if (!serverThread) return;
+    if (!serverThread) return false;
     const input = { threadId: serverThread.id, runId: action.runId };
     const result =
-      action.type === "move"
-        ? await reorderQueuedRun({
-            environmentId,
-            input: { ...input, beforeRunId: action.beforeRunId },
-          })
-        : await cancelQueuedRun({ environmentId, input });
+      action.type === "edit"
+        ? await editQueuedRun({ environmentId, input: { ...input, text: action.text } })
+        : action.type === "move"
+          ? await reorderQueuedRun({
+              environmentId,
+              input: { ...input, beforeRunId: action.beforeRunId },
+            })
+          : await cancelQueuedRun({ environmentId, input });
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
       setThreadError(
@@ -4679,6 +4685,7 @@ function ChatViewContent(props: ChatViewProps) {
         error instanceof Error ? error.message : "Could not update the queued message.",
       );
     }
+    return result._tag !== "Failure";
   };
 
   const onSend = async (e?: { preventDefault: () => void }, queueAfterActive = false) => {
@@ -6360,6 +6367,11 @@ function ChatViewContent(props: ChatViewProps) {
                         composerElementContextsRef={composerElementContextsRef}
                         onSend={onSend}
                         canQueueMessage={canQueueMessage}
+                        onEditWaiting={
+                          attachmentEnvironmentConfig?.environment.capabilities.queuedRunEdit
+                            ? (runId, text) => updateWaitingRun({ type: "edit", runId, text })
+                            : undefined
+                        }
                         onMoveWaiting={
                           attachmentEnvironmentConfig?.environment.capabilities.queuedRunReorder
                             ? (runId, beforeRunId) =>

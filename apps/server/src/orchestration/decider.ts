@@ -2,6 +2,7 @@ import type { ThreadControlState } from "../orchestration-v2/RunProjection.ts";
 import { withEventBase } from "./eventBase.ts";
 import { dispatchMessage } from "../orchestration-v2/ThreadMessageIntake.ts";
 import {
+  type MessageId,
   type OrchestrationCommand,
   type OrchestrationEvent,
   type OrchestrationReadModel,
@@ -194,7 +195,9 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
   command,
   readModel,
   control,
+  waitingMessage,
 }: {
+  readonly waitingMessage?: { messageId: MessageId; createdAt: string } | undefined;
   readonly control?: ThreadControlState | undefined;
   readonly command: OrchestrationCommand;
   readonly readModel: OrchestrationReadModel;
@@ -969,6 +972,36 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
           threadId: command.threadId,
           modelSelection: command.modelSelection,
           ...(command.type === "provider.switch" ? { providerSwitch: true as const } : {}),
+          updatedAt,
+        },
+      };
+    }
+    case "queued-run.edit": {
+      yield* requireThreadNotArchived({ readModel, command, threadId: command.threadId });
+      if (!waitingMessage || !command.text.trim()) {
+        return yield* new OrchestrationCommandInvariantError({
+          commandType: command.type,
+          detail: "A waiting message and nonempty text are required.",
+        });
+      }
+      const updatedAt = yield* nowIso;
+      return {
+        ...(yield* withEventBase({
+          aggregateKind: "thread",
+          aggregateId: command.threadId,
+          occurredAt: updatedAt,
+          commandId: command.commandId,
+        })),
+        type: "thread.message-sent",
+        payload: {
+          ...waitingMessage,
+          threadId: command.threadId,
+          editedQueuedRunId: command.runId,
+          queueAfterActive: true,
+          role: "user",
+          text: command.text,
+          turnId: null,
+          streaming: false,
           updatedAt,
         },
       };

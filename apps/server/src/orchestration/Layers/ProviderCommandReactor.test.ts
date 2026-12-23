@@ -980,6 +980,81 @@ describe("ProviderCommandReactor", () => {
     expect(harness.sendTurn).not.toHaveBeenCalled();
   });
 
+  it("edits only waiting text, preserves image and queue order and replays the receipt after release", async () => {
+    const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-queue-edit-"));
+    const options = { baseDir, fileBacked: true, serverActivation: Effect.never };
+    const first = await createHarness(options);
+    const image = {
+      type: "image",
+      id: "thread-1-screenshot",
+      name: "screenshot.png",
+      mimeType: "image/png",
+      sizeBytes: 6,
+    } as const;
+    await first.runEffect(
+      first.engine.dispatch({ ...queueAfterActive("a"), attachments: [image] }),
+    );
+    await first.runEffect(first.engine.dispatch(queueAfterActive("b")));
+    const [a, b] = (await first.history()).runs;
+    if (!a || !b) throw new Error("Missing waiting runs");
+    const original = await first.detail();
+    await closeHarness();
+    const editing = await createHarness(options);
+    const edit = {
+      type: "queued-run.edit",
+      threadId: a.threadId,
+      runId: a.id,
+      commandId: CommandId.make("edit-a"),
+      text: "updated text",
+    } as const;
+    const receipt = await editing.runEffect(editing.engine.dispatch(edit));
+    const after = await editing.detail();
+    expect(after?.waitingRuns).toEqual(original?.waitingRuns);
+    expect(after?.messages).toMatchObject([
+      {
+        id: a.userMessageId,
+        text: edit.text,
+        createdAt: original?.messages[0]?.createdAt,
+        attachments: [image],
+      },
+      { id: b.userMessageId, text: "later b" },
+    ]);
+    for (const changed of [{ text: "different" }, { runId: b.id }]) {
+      await expect(
+        editing.runEffect(editing.engine.dispatch({ ...edit, ...changed })),
+      ).rejects.toThrow(/already used/);
+    }
+    await editing.runEffect(
+      editing.engine.dispatch({
+        type: "queued-run.cancel",
+        threadId: b.threadId,
+        runId: b.id,
+        commandId: CommandId.make("cancel-b"),
+      }),
+    );
+    await expect(
+      editing.runEffect(
+        editing.engine.dispatch({ ...edit, runId: b.id, commandId: CommandId.make("cancelled") }),
+      ),
+    ).rejects.toThrow(/waiting/);
+    await closeHarness();
+    const released = await createHarness({ baseDir, fileBacked: true });
+    await waitFor(async () => (await released.history()).runs[0]?.status === "running");
+    expect(released.sendTurn.mock.calls).toMatchObject([
+      [{ input: edit.text, attachments: [image] }],
+    ]);
+    await expect(
+      released.runEffect(
+        released.engine.dispatch({ ...edit, text: "too late", commandId: CommandId.make("late") }),
+      ),
+    ).rejects.toThrow(/waiting/);
+    expect(await released.runEffect(released.engine.dispatch(edit))).toMatchObject({
+      sequence: receipt.sequence,
+      replayed: true,
+    });
+    expect((await released.detail())?.messages[0]?.text).toBe(edit.text);
+  });
+
   it("reorders only waiting runs and preserves receipt, history and delivery order on restart", async () => {
     const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-reorder-"));
     const first = await createHarness({

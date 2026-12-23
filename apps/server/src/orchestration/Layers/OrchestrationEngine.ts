@@ -180,6 +180,24 @@ const makeOrchestrationEngine = Effect.gen(function* () {
             });
           }
         }
+        if (command.type === "queued-run.edit") {
+          const original = yield* originalEvent();
+          const edit =
+            Option.isSome(original) &&
+            original.value.type === "thread.message-sent" &&
+            original.value.commandId === command.commandId
+              ? original.value.payload
+              : undefined;
+          if (edit?.editedQueuedRunId !== command.runId || edit.text !== command.text) {
+            return yield* new OrchestrationCommandIdConflictError({
+              commandId: command.commandId,
+              receiptAggregateKind: "queue edit",
+              receiptAggregateId: edit?.editedQueuedRunId ?? "unknown",
+              commandAggregateKind: "queue edit",
+              commandAggregateId: command.runId,
+            });
+          }
+        }
         if (command.type === "queued-run.reorder") {
           const original = yield* originalEvent();
           const move =
@@ -285,6 +303,10 @@ const makeOrchestrationEngine = Effect.gen(function* () {
             : undefined;
         const eventBase = yield* decideOrchestrationCommand({
           control,
+          waitingMessage:
+            canonicalCommand.type === "queued-run.edit"
+              ? yield* sink.waitingMessage(canonicalCommand)
+              : undefined,
           command: canonicalCommand,
           readModel: commandReadModel,
         }).pipe(

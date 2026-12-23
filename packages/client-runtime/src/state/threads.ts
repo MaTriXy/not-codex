@@ -570,17 +570,29 @@ export * from "./threadShell.ts";
 export * from "./threadState.ts";
 
 /** Match by message ID because delivery and display order may differ. */
-export function waitingRunLabels(
+export function waitingRunContent(
   runs: NonNullable<OrchestrationThread["waitingRuns"]>,
   messages: OrchestrationThread["messages"],
 ) {
   const remaining = new Set(runs.map((run) => run.messageId));
-  const result = new Map<string, string>();
+  const result = new Map<string, { text: string; label: string }>();
   for (let index = messages.length - 1; index >= 0 && remaining.size; index--) {
     const message = messages[index];
     if (message && remaining.delete(message.id)) {
-      result.set(message.id, message.text.trim() || message.attachments?.[0]?.name || "Message");
+      result.set(message.id, {
+        text: message.text,
+        label: message.text.trim() || message.attachments?.[0]?.name || "Message",
+      });
     }
   }
   return result;
+}
+
+export function waitingRunLabels(
+  runs: NonNullable<OrchestrationThread["waitingRuns"]>,
+  messages: OrchestrationThread["messages"],
+) {
+  return new Map(
+    Array.from(waitingRunContent(runs, messages), ([id, content]) => [id, content.label]),
+  );
 }
