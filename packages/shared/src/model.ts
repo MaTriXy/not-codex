@@ -369,3 +369,17 @@ export function applyClaudePromptEffortPrefix(
   }
   return `Ultrathink:\n${trimmed}`;
 }
+
+/** Option order may differ across clients. Keep duplicate ids in first-match order. */
+export function modelSelectionsEqual(left: ModelSelection, right: ModelSelection): boolean {
+  if (left.instanceId !== right.instanceId || left.model !== right.model) return false;
+  if (left.options === right.options) return true;
+  if ((left.options?.length ?? 0) !== (right.options?.length ?? 0)) return false;
+  const sorted = (selection: ModelSelection) =>
+    [...(selection.options ?? [])].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const rightOptions = sorted(right);
+  return sorted(left).every(
+    ({ id, value }, index) =>
+      id === rightOptions[index]?.id && value === rightOptions[index]?.value,
+  );
+}

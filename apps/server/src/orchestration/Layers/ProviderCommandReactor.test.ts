@@ -35,7 +35,10 @@ import { deriveServerPaths, ServerConfig } from "../../config.ts";
 import { ProviderAdapterRequestError } from "../../provider/Errors.ts";
 import { OrchestrationEventStoreLive } from "../../persistence/Layers/OrchestrationEventStore.ts";
 import { OrchestrationCommandReceiptRepositoryLive } from "../../persistence/Layers/OrchestrationCommandReceipts.ts";
-import { SqlitePersistenceMemory } from "../../persistence/Layers/Sqlite.ts";
+import {
+  makeSqlitePersistenceLive,
+  SqlitePersistenceMemory,
+} from "../../persistence/Layers/Sqlite.ts";
 import {
   ProviderService,
   type ProviderServiceShape,
@@ -99,14 +102,7 @@ describe("ProviderCommandReactor", () => {
   const createdBaseDirs = new Set<string>();
 
   afterEach(async () => {
-    if (scope) {
-      await Effect.runPromise(Scope.close(scope, Exit.void));
-    }
-    scope = null;
-    if (runtime) {
-      await runtime.dispose();
-    }
-    runtime = null;
+    await closeHarness();
     for (const stateDir of createdStateDirs) {
       NodeFS.rmSync(stateDir, { recursive: true, force: true });
     }
@@ -147,6 +143,9 @@ describe("ProviderCommandReactor", () => {
     readonly sessionModelSwitch?: "unsupported" | "in-session";
     readonly requiresNewThreadForModelChange?: boolean;
     readonly titleRegenerationCompletionDispatchFailures?: number;
+    readonly fileBacked?: boolean;
+    readonly secondThread?: boolean;
+    readonly turnBeforeStart?: boolean;
     readonly titleRegenerationBeforeStart?: "one" | "two";
     readonly serverActivation?: Effect.Effect<void>;
     readonly interruptTurnEffect?: () => Effect.Effect<void, ProviderAdapterRequestError>;
@@ -355,6 +354,9 @@ describe("ProviderCommandReactor", () => {
       },
     };
 
+    const database = input?.fileBacked
+      ? makeSqlitePersistenceLive(NodePath.join(stateDir, "state.sqlite"))
+      : SqlitePersistenceMemory;
     const orchestrationLayer = OrchestrationEngineLive.pipe(
       Layer.provide(OrchestrationProjectionSnapshotQueryLive),
       Layer.provide(ThreadBackgroundLiveness.layer),
@@ -362,12 +364,12 @@ describe("ProviderCommandReactor", () => {
       Layer.provide(OrchestrationEventStoreLive),
       Layer.provide(OrchestrationCommandReceiptRepositoryLive),
       Layer.provide(RepositoryIdentityResolver.layer),
-      Layer.provide(SqlitePersistenceMemory),
+      Layer.provide(database),
     );
     const projectionSnapshotLayer = OrchestrationProjectionSnapshotQueryLive.pipe(
       Layer.provide(ThreadBackgroundLiveness.layer),
       Layer.provide(RepositoryIdentityResolver.layer),
-      Layer.provide(SqlitePersistenceMemory),
+      Layer.provide(database),
     );
     let titleRegenerationCompletionDispatchAttempts = 0;
     const reactorOrchestrationLayer = Layer.effect(
@@ -397,6 +399,7 @@ describe("ProviderCommandReactor", () => {
       }),
     ).pipe(Layer.provide(orchestrationLayer));
     const layer = ProviderCommandReactorLive.pipe(
+      Layer.provide(database),
       Layer.provideMerge(reactorOrchestrationLayer),
       Layer.provideMerge(projectionSnapshotLayer),
       Layer.provideMerge(Layer.succeed(ProviderService, service)),
@@ -460,7 +463,7 @@ describe("ProviderCommandReactor", () => {
         createdAt: now,
       }),
     );
-    if (input?.titleRegenerationBeforeStart === "two") {
+    if (input?.titleRegenerationBeforeStart === "two" || input?.secondThread) {
       await Effect.runPromise(
         engine.dispatch({
           type: "thread.create",
@@ -496,6 +499,24 @@ describe("ProviderCommandReactor", () => {
       );
     }
 
+    if (input?.turnBeforeStart) {
+      await runEffect(
+        engine.dispatch({
+          type: "thread.turn.start",
+          commandId: CommandId.make("before-start"),
+          threadId: ThreadId.make("thread-1"),
+          message: {
+            messageId: asMessageId("before-start-message"),
+            role: "user",
+            text: "recover me",
+            attachments: [],
+          },
+          interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+          runtimeMode: "approval-required",
+          createdAt: now,
+        }),
+      );
+    }
     scope = await Effect.runPromise(Scope.make("sequential"));
     await Effect.runPromise(
       reactor
@@ -532,6 +553,162 @@ describe("ProviderCommandReactor", () => {
     };
   }
 
+  async function closeHarness() {
+    if (scope) await Effect.runPromise(Scope.close(scope, Exit.void));
+    scope = null;
+    await runtime?.dispose();
+    runtime = null;
+  }
+
+  it("recovers only unsent turns across two real SQLite restarts", async () => {
+    const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-restart-"));
+    const first = await createHarness({
+      baseDir,
+      fileBacked: true,
+      turnBeforeStart: true,
+      serverActivation: Effect.never,
+    });
+    await closeHarness();
+    expect(first.sendTurn).not.toHaveBeenCalled();
+    const second = await createHarness({ baseDir, fileBacked: true });
+    await waitFor(() => second.sendTurn.mock.calls.length === 1);
+    await second.drain();
+    expect(second.sendTurn.mock.calls[0]?.[0]).toMatchObject({ input: "recover me" });
+    await closeHarness();
+    const third = await createHarness({ baseDir, fileBacked: true, secondThread: true });
+    await third.runEffect(third.engine.dispatch(turnFor("thread-2")));
+    await waitFor(() => third.sendTurn.mock.calls.length > 0);
+    await third.drain();
+    expect(third.sendTurn.mock.calls.map(([input]) => input)).toEqual([
+      expect.objectContaining({ threadId: "thread-2" }),
+    ]);
+  });
+
+  it("does not resend an in-flight prompt with an unknown outcome after restart", async () => {
+    const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-running-"));
+    const first = await createHarness({ baseDir, fileBacked: true });
+    first.sendTurn.mockImplementation(() => Effect.never);
+    await first.runEffect(first.engine.dispatch(turnFor("thread-1")));
+    await waitFor(() => first.sendTurn.mock.calls.length === 1);
+    await closeHarness();
+    const second = await createHarness({ baseDir, fileBacked: true, secondThread: true });
+    await second.runEffect(second.engine.dispatch(turnFor("thread-2")));
+    await waitFor(() => second.sendTurn.mock.calls.length > 0);
+    await second.drain();
+    expect(second.sendTurn.mock.calls.map(([input]) => input)).toEqual([
+      expect.objectContaining({ threadId: "thread-2" }),
+    ]);
+  });
+
+  function turnFor(id: string) {
+    return {
+      type: "thread.turn.start",
+      commandId: CommandId.make("start-" + id),
+      threadId: ThreadId.make(id),
+      message: {
+        messageId: asMessageId("msg-" + id),
+        role: "user",
+        text: "message for " + id,
+        attachments: [],
+      },
+      interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+      runtimeMode: "approval-required",
+      createdAt: "2026-01-01T00:00:00.000Z",
+    } as const;
+  }
+
+  it("does not deliver a turn stopped while its provider session was opening", async () => {
+    const gate = Deferred.makeUnsafe<void>();
+    const harness = await createHarness({
+      startSessionEffect: (session) => Deferred.await(gate).pipe(Effect.as(session)),
+    });
+    await harness.runEffect(harness.engine.dispatch(turnFor("thread-1")));
+    await waitFor(() => harness.startSession.mock.calls.length === 1);
+    await harness.runEffect(
+      harness.engine.dispatch({
+        type: "thread.session.stop",
+        threadId: ThreadId.make("thread-1"),
+        commandId: CommandId.make("stop-opening"),
+        createdAt: "2026-01-01T00:00:01.000Z",
+      }),
+    );
+    await harness.runEffect(Deferred.succeed(gate, undefined));
+    await waitFor(() => harness.stopSession.mock.calls.length === 1);
+    await harness.drain();
+    expect(harness.sendTurn).not.toHaveBeenCalled();
+  });
+
+  it("recovers a turn if the server exits during provider setup", async () => {
+    const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-setup-restart-"));
+    const first = await createHarness({
+      baseDir,
+      fileBacked: true,
+      turnBeforeStart: true,
+      startSessionEffect: () => Effect.never,
+    });
+    await waitFor(() => first.startSession.mock.calls.length === 1);
+    await closeHarness();
+    expect(first.sendTurn).not.toHaveBeenCalled();
+    const second = await createHarness({ baseDir, fileBacked: true });
+    await waitFor(() => second.sendTurn.mock.calls.length === 1);
+    expect(second.sendTurn.mock.calls[0]?.[0]).toMatchObject({ input: "recover me" });
+  });
+
+  it("lets another thread send while the first one is starting", async () => {
+    const gate = Deferred.makeUnsafe<void>();
+    const harness = await createHarness({
+      secondThread: true,
+      startSessionEffect: (session) =>
+        session.threadId === "thread-1"
+          ? Deferred.await(gate).pipe(Effect.as(session))
+          : Effect.succeed(session),
+    });
+    try {
+      await harness.runEffect(harness.engine.dispatch(turnFor("thread-1")));
+      await waitFor(() => harness.startSession.mock.calls.length === 1);
+      await harness.runEffect(harness.engine.dispatch(turnFor("thread-2")));
+      await waitFor(() => harness.sendTurn.mock.calls.length === 1);
+      expect(harness.sendTurn.mock.calls[0]?.[0]).toMatchObject({ threadId: "thread-2" });
+    } finally {
+      await harness.runEffect(Deferred.succeed(gate, undefined));
+    }
+    await waitFor(() => harness.sendTurn.mock.calls.length === 2);
+    expect(harness.sendTurn.mock.calls[1]?.[0]).toMatchObject({ threadId: "thread-1" });
+  });
+
+  it("cancels a pending start when the thread is deleted before activation", async () => {
+    const gate = Deferred.makeUnsafe<void>();
+    const harness = await createHarness({
+      turnBeforeStart: true,
+      secondThread: true,
+      serverActivation: Deferred.await(gate),
+    });
+    await harness.runEffect(
+      harness.engine.dispatch({
+        type: "thread.delete",
+        threadId: ThreadId.make("thread-1"),
+        commandId: CommandId.make("delete-before-start"),
+      }),
+    );
+    await harness.runEffect(harness.engine.dispatch(turnFor("thread-2")));
+    await harness.runEffect(Deferred.succeed(gate, undefined));
+    await waitFor(() => harness.sendTurn.mock.calls.length > 0);
+    await harness.drain();
+    expect(harness.sendTurn.mock.calls.map(([input]) => input)).toEqual([
+      expect.objectContaining({ threadId: "thread-2" }),
+    ]);
+  });
+
+  it("recovers a committed provider turn from before subscription exactly once", async () => {
+    const harness = await createHarness({ turnBeforeStart: true });
+    await waitFor(() => harness.sendTurn.mock.calls.length === 1);
+    await harness.drain();
+    expect(harness.sendTurn).toHaveBeenCalledTimes(1);
+    expect(harness.sendTurn.mock.calls[0]?.[0]).toMatchObject({
+      threadId: "thread-1",
+      input: "recover me",
+    });
+  });
   it("reacts to thread.turn.start by ensuring session and sending provider turn", async () => {
     const harness = await createHarness();
     const now = "2026-01-01T00:00:00.000Z";
@@ -3253,6 +3430,7 @@ describe("ProviderCommandReactor", () => {
     );
 
     await waitFor(() => harness.stopSession.mock.calls.length === 1);
+    await harness.drain();
     const readModel = await harness.readModel();
     const thread = readModel.threads.find((entry) => entry.id === ThreadId.make("thread-1"));
     expect(thread?.session).not.toBeNull();

@@ -1,3 +1,4 @@
+import * as SqlClient from "effect/unstable/sql/SqlClient";
 // @effect-diagnostics nodeBuiltinImport:off - Integration coverage needs two filesystem aliases.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -83,7 +84,7 @@ async function createOrchestrationSystem(options?: {
     Layer.provide(OrchestrationEventStoreLive),
     Layer.provide(OrchestrationCommandReceiptRepositoryLive),
     Layer.provide(RepositoryIdentityResolver.layer),
-    Layer.provide(SqlitePersistenceMemory),
+    Layer.provideMerge(SqlitePersistenceMemory),
     Layer.provideMerge(ServerConfigLayer),
     Layer.provideMerge(controlledNodeServices),
   );
@@ -91,6 +92,7 @@ async function createOrchestrationSystem(options?: {
   const engine = await runtime.runPromise(Effect.service(OrchestrationEngineService));
   const snapshotQuery = await runtime.runPromise(Effect.service(ProjectionSnapshotQuery));
   return {
+    sql: await runtime.runPromise(Effect.service(SqlClient.SqlClient)),
     engine,
     readModel: () => runtime.runPromise(snapshotQuery.getSnapshot()),
     run: <A, E>(effect: Effect.Effect<A, E>) => runtime.runPromise(effect),
@@ -1392,9 +1394,29 @@ describe("OrchestrationEngine", () => {
       createdAt,
     } as const;
 
+    const { sql } = system;
+    await system.run(sql`CREATE TRIGGER reject_outbox BEFORE INSERT ON orchestration_v2_effect_outbox
+      BEGIN SELECT RAISE(ABORT,'injected outbox failure'); END`);
+    await expect(system.run(engine.dispatch(turnStart))).rejects.toThrow();
+    expect((await system.readModel()).threads[0]?.messages).toHaveLength(0);
+    expect(
+      await system.run(
+        sql`SELECT 1 FROM orchestration_command_receipts WHERE command_id=${turnStart.commandId}`,
+      ),
+    ).toHaveLength(0);
+    expect(
+      await system.run(
+        sql`SELECT 1 FROM orchestration_events WHERE command_id=${turnStart.commandId}`,
+      ),
+    ).toHaveLength(0);
+    await system.run(sql`DROP TRIGGER reject_outbox`);
+
     const first = await system.run(engine.dispatch(turnStart));
     const second = await system.run(engine.dispatch(turnStart));
     expect(second.sequence).toBe(first.sequence);
+    expect(await system.run(sql`SELECT status FROM orchestration_v2_effect_outbox`)).toEqual([
+      { status: "pending" },
+    ]);
 
     const readModel = await system.readModel();
     const thread = readModel.threads.find((candidate) => candidate.id === "thread-retry");
@@ -1479,6 +1501,15 @@ describe("OrchestrationEngine", () => {
       ),
     ).rejects.toThrow("already used for thread 'thread-conflict-a'");
 
+    await expect(
+      system.run(
+        system.engine.dispatch({
+          type: "thread.delete",
+          commandId: CommandId.make("cmd-conflict-turn-start"),
+          threadId: ThreadId.make("thread-conflict-a"),
+        }),
+      ),
+    ).rejects.toThrow("already used");
     const readModel = await system.readModel();
     const targetThread = readModel.threads.find(
       (candidate) => candidate.id === "thread-conflict-b",

@@ -4878,6 +4878,16 @@
       "sha": "cf441f03a26dea9d08e788d540eda5340db72beb",
       "disposition": "defer",
       "notes": "Include focus restoration in the side chat migration from 50c1c5dc53. Local thread routes have no side chat panel."
+    },
+    {
+      "sha": "de343914273eceb852a1d1d739cd1d38df7796ee",
+      "disposition": "defer",
+      "notes": "Integrated the transactional event sink, typed receipts, per-thread provider execution, turn-start effect recovery and provider transition policy on the existing protocol. Continue with V2 run and attempt history, session ownership, context handoff, checkpoints and client events."
+    },
+    {
+      "sha": "fc480ea66a7c189bb83556c327eca0a161fca7b4",
+      "disposition": "port",
+      "notes": "Preserve model option arrays across SQLite subqueries in migration 026 and repair affected Not Codex databases in 050. Keep the existing runtime pin."
     }
   ]
 }

@@ -20,7 +20,6 @@ import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import * as SqlClient from "effect/unstable/sql/SqlClient";
 
 import {
   metricAttributes,
@@ -28,7 +27,6 @@ import {
   orchestrationCommandsTotal,
   orchestrationCommandDuration,
 } from "../../observability/Metrics.ts";
-import { toPersistenceSqlError } from "../../persistence/Errors.ts";
 import { OrchestrationEventStore } from "../../persistence/Services/OrchestrationEventStore.ts";
 import { OrchestrationCommandReceiptRepository } from "../../persistence/Services/OrchestrationCommandReceipts.ts";
 import {
@@ -40,6 +38,7 @@ import {
 } from "../Errors.ts";
 import { decideOrchestrationCommand } from "../decider.ts";
 import { createEmptyReadModel, projectEvent } from "../projector.ts";
+import { makeEventSink } from "../../orchestration-v2/EventSink.ts";
 import * as WorkspaceIdentity from "../workspaceIdentity.ts";
 import { OrchestrationProjectionPipeline } from "../Services/ProjectionPipeline.ts";
 import { ProjectionSnapshotQuery } from "../Services/ProjectionSnapshotQuery.ts";
@@ -80,7 +79,7 @@ function commandToAggregateRef(command: OrchestrationCommand): {
 }
 
 const makeOrchestrationEngine = Effect.gen(function* () {
-  const sql = yield* SqlClient.SqlClient;
+  const sink = yield* makeEventSink;
   const eventStore = yield* OrchestrationEventStore;
   const commandReceiptRepository = yield* OrchestrationCommandReceiptRepository;
   const projectionPipeline = yield* OrchestrationProjectionPipeline;
@@ -148,10 +147,14 @@ const makeOrchestrationEngine = Effect.gen(function* () {
           // work that never happened.
           if (
             existingReceipt.value.aggregateKind !== aggregateRef.aggregateKind ||
-            existingReceipt.value.aggregateId !== aggregateRef.aggregateId
+            existingReceipt.value.aggregateId !== aggregateRef.aggregateId ||
+            (existingReceipt.value.commandType !== "legacy" &&
+              existingReceipt.value.commandType !== envelope.command.type)
           ) {
             return yield* new OrchestrationCommandIdConflictError({
               commandId: envelope.command.commandId,
+              receiptCommandType: existingReceipt.value.commandType,
+              commandType: envelope.command.type,
               receiptAggregateKind: existingReceipt.value.aggregateKind,
               receiptAggregateId: existingReceipt.value.aggregateId,
               commandAggregateKind: aggregateRef.aggregateKind,
@@ -196,55 +199,12 @@ const makeOrchestrationEngine = Effect.gen(function* () {
           ),
         );
         const eventBases = Array.isArray(eventBase) ? eventBase : [eventBase];
-        const committedCommand = yield* sql
-          .withTransaction(
-            Effect.gen(function* () {
-              const committedEvents: OrchestrationEvent[] = [];
-              const attachmentCleanups: Effect.Effect<void>[] = [];
-              let nextCommandReadModel = commandReadModel;
-
-              for (const nextEvent of eventBases) {
-                const savedEvent = yield* eventStore.append(nextEvent);
-                nextCommandReadModel = yield* projectEvent(nextCommandReadModel, savedEvent);
-                const cleanup = yield* projectionPipeline.projectEventDeferred(savedEvent);
-                attachmentCleanups.push(cleanup);
-                committedEvents.push(savedEvent);
-              }
-
-              const lastSavedEvent = committedEvents.at(-1) ?? null;
-              if (lastSavedEvent === null) {
-                return yield* new OrchestrationCommandInvariantError({
-                  commandType: envelope.command.type,
-                  detail: "Command produced no events.",
-                });
-              }
-
-              yield* commandReceiptRepository.upsert({
-                commandId: envelope.command.commandId,
-                aggregateKind: lastSavedEvent.aggregateKind,
-                aggregateId: lastSavedEvent.aggregateId,
-                acceptedAt: lastSavedEvent.occurredAt,
-                resultSequence: lastSavedEvent.sequence,
-                status: "accepted",
-                error: null,
-              });
-
-              return {
-                committedEvents,
-                attachmentCleanups,
-                lastSequence: lastSavedEvent.sequence,
-                nextCommandReadModel,
-              } as const;
-            }),
-          )
-          .pipe(
-            Effect.catchTag("SqlError", (sqlError) =>
-              Effect.fail(
-                toPersistenceSqlError("OrchestrationEngine.processEnvelope:transaction")(sqlError),
-              ),
-            ),
-          );
-
+        const committedCommand = yield* sink.writeWithEffects(
+          envelope.command,
+          aggregateRef,
+          eventBases,
+          commandReadModel,
+        );
         commandReadModel = committedCommand.nextCommandReadModel;
         for (const cleanup of committedCommand.attachmentCleanups) {
           yield* cleanup;
@@ -317,7 +277,8 @@ const makeOrchestrationEngine = Effect.gen(function* () {
 
             if (isOrchestrationCommandInvariantError(error)) {
               yield* commandReceiptRepository
-                .upsert({
+                .insert({
+                  commandType: envelope.command.type,
                   commandId: envelope.command.commandId,
                   aggregateKind: aggregateRef.aggregateKind,
                   aggregateId: aggregateRef.aggregateId,
