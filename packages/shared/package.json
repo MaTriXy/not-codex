@@ -23,6 +23,10 @@
       "types": "./src/agentAwareness.ts",
       "import": "./src/agentAwareness.ts"
     },
+    "./cloneUrl": {
+      "types": "./src/cloneUrl.ts",
+      "import": "./src/cloneUrl.ts"
+    },
     "./git": {
       "types": "./src/git.ts",
       "import": "./src/git.ts"
