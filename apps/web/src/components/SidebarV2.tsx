@@ -147,6 +147,7 @@ import {
   snoozeWakeLabel,
   type SnoozePreset,
 } from "./Sidebar.snooze";
+import { useSidebarProjectScope } from "./sidebar/useSidebarProjectScope";
 import { SidebarProjectScopeTrigger } from "./sidebar/SidebarProjectScopeTrigger";
 import { ProjectFavicon } from "./ProjectFavicon";
 import { ProviderInstanceIcon } from "./chat/ProviderInstanceIcon";
@@ -1528,7 +1529,6 @@ export default function SidebarV2() {
 
   // Project scope: one menu above the list. Scoping filters the list without
   // making the header width depend on the number or length of project names.
-  const [projectScopeKey, setProjectScopeKey] = useState<string | null>(null);
   const projectScopeItems = useMemo(
     () => [
       { value: "all", label: "All projects" },
@@ -1543,6 +1543,7 @@ export default function SidebarV2() {
     () => new Map(projectGroups.map((project) => [project.projectKey, project] as const)),
     [projectGroups],
   );
+  const [projectScopeKey, setProjectScopeKey] = useSidebarProjectScope(projectGroupByScopeKey);
   const selectedProjectScopeItem = useMemo(
     () =>
       projectScopeItems.find((item) => item.value === (projectScopeKey ?? "all")) ??
@@ -1579,11 +1580,6 @@ export default function SidebarV2() {
           ),
     [scopedProjectGroup],
   );
-  useEffect(() => {
-    if (projectScopeKey !== null && scopedProjectGroup === null) {
-      setProjectScopeKey(null);
-    }
-  }, [projectScopeKey, scopedProjectGroup]);
   const routeDraftIdForRows = routeTarget?.kind === "draft" ? routeTarget.draftId : null;
   const visibleDraftSessionCount = useComposerDraftStore((store) => {
     let count = 0;

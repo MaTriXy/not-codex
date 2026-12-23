@@ -5673,6 +5673,41 @@
       "sha": "8b817cbcaad71a53e2ef73f3881067f8aa8094bc",
       "disposition": "port",
       "notes": "Show a circle alert for warnings and failed tools while retaining the local tool icon, accessible failure label and expandable details."
+    },
+    {
+      "sha": "1611f3c98d6066b857b253d6de10f2f1692ff475",
+      "disposition": "defer",
+      "notes": "Set --ignore-submodules=none and --submodule=short for review guide diffs when the guide service lands. The existing PR viewer does not produce these agent excerpts."
+    },
+    {
+      "sha": "05f815fd9029f128e054b1f2c76bfd1e745b9acc",
+      "disposition": "port",
+      "notes": "Restore the single V2 sidebar project scope from session storage on reload. Seed new tabs from the shared choice and keep the tab preference while environments reconnect."
+    },
+    {
+      "sha": "66d411f9b45f6f363b1231a6ea74a1f0a3d16d58",
+      "disposition": "defer",
+      "notes": "Set --inter-hunk-context=0 on zero-context PR guide excerpts when integrating the guide service. Leave the normal patch viewer context intact."
+    },
+    {
+      "sha": "a7e3252199731566d1c2c2e1c51035bad043b752",
+      "disposition": "defer",
+      "notes": "Index localized language names when integrating the shared app language selector. Neither client currently has the upstream language catalog."
+    },
+    {
+      "sha": "2a1be26af11892c2cd896117d46f34f7967fba1b",
+      "disposition": "defer",
+      "notes": "Localize accessible date and navigation labels with the custom snooze calendar. The current sidebar uses preset times without that DayPicker control."
+    },
+    {
+      "sha": "2ad6fdc475253110ba15c0260532e2b37eeecae9",
+      "disposition": "port",
+      "notes": "Try a typed non-Latin effort label before the physical letter in the existing TraitsPicker radio group. Leave Latin typeahead, composition and modifier shortcuts alone."
+    },
+    {
+      "sha": "56e272e22c91f941a2e65dd4c05ea1b0f8115c84",
+      "disposition": "defer",
+      "notes": "Include the GitLab push cancellation caveat when adding the pull_request_merge MCP tool. The GitLab CLI already distinguishes immediate merge and auto-merge, but the tool description is absent."
     }
   ]
 }

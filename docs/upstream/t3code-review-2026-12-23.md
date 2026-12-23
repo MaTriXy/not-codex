@@ -1145,6 +1145,21 @@ Keep Not Codex project scripts and `NOT_CODEX_PROJECT_ROOT`. Settled turns
 already fold interim messages as in `17c48f7fc1`. Apply `8b817cbcaa` to
 warning and failure indicators while retaining the tool identity and details.
 
+## Public head at `56e272e22c`
+
+The seven changes since `b909bbbd0a` include two fixes for existing surfaces.
+In the V2 sidebar, a new tab inherits the most recent project choice. Reloading
+a tab restores its own filter, including an explicit selection of all projects.
+An unavailable group falls back to showing all projects until it reconnects.
+
+The effort menu looks for the typed letter in the visible labels before
+using the physical key on a non-Latin layout. Keep the menu's existing
+handling of Latin letters, modified shortcuts and text composition.
+
+The PR review guide, merge tool description, translated settings search and
+calendar labels depend on their respective upstream features. Keep the five
+corresponding commits deferred in the ledger.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `352710d497`. The
