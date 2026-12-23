@@ -1234,7 +1234,7 @@ it("provider.switch targets one model selection and accepts no client-supplied h
   assert.throws(() => decode({ ...command, modelSelection: undefined }));
 });
 
-it("accepts text edits by run ID and rejects unsupported replacements", () => {
+it("accepts queued attachment edits and rejects empty messages and forged claims", () => {
   const decode = Schema.decodeUnknownSync(ClientOrchestrationCommand);
   const command = {
     type: "queued-run.edit",
@@ -1244,13 +1244,40 @@ it("accepts text edits by run ID and rejects unsupported replacements", () => {
     text: "  keep spaces  ",
   };
   assert.deepEqual<unknown>(decode(command), command);
+  const image = {
+    type: "image",
+    id: "pending-1",
+    name: "saved.png",
+    mimeType: "image/png",
+    sizeBytes: 2,
+  };
+  for (const update of [
+    { text: "", attachments: [image] },
+    { attachments: [] },
+    {
+      text: "",
+      attachments: [
+        {
+          type: "image",
+          name: image.name,
+          mimeType: image.mimeType,
+          sizeBytes: image.sizeBytes,
+          dataUrl: "data:image/png;base64,YWI=",
+        },
+      ],
+    },
+  ]) {
+    assert.equal(decode({ ...command, ...update }).type, "queued-run.edit");
+  }
+  assert.throws(() => decode({ ...command, attachments: Array.from({ length: 9 }, () => image) }));
   const replacement = {
     ...command,
     modelSelection: { instanceId: "codex", model: "gpt-5.1-codex" },
   };
   assert.deepEqual<unknown>(decode(replacement), replacement);
   for (const fields of [
-    { attachments: [] },
+    { attachments: [], text: " " },
+    { attachmentClaims: { sourceHash: "bogus", ids: [] } },
     { text: "  " },
     { runId: undefined },
     { messageId: "someone-else" },

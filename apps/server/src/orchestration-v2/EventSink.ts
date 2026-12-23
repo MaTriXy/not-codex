@@ -1,4 +1,5 @@
 import type {
+  ChatAttachment,
   MessageId,
   OrchestrationV2QueuedRunEdit,
   OrchestrationCommand,
@@ -43,6 +44,37 @@ export const makeEventSink = Effect.gen(function* () {
         AND r.status='queued' AND m.role='user' AND m.turn_id IS NULL`;
     return message;
   });
+  const ownsEditAttachments = Effect.fn("EventSink.ownsEditAttachments")(function* (
+    command: OrchestrationV2QueuedRunEdit,
+    messageId: MessageId,
+  ) {
+    if (command.attachments === undefined) return command.attachmentClaims === undefined;
+    if (!command.attachmentClaims) return false;
+    const fresh = new Set(command.attachmentClaims.ids);
+    const ids = new Set(command.attachments.map((a) => a.id));
+    if (ids.size !== command.attachments.length) return false;
+    const retained = command.attachments.filter((a) => !fresh.has(a.id));
+    if (!retained.length) return true;
+    // A thread-scoped filename is insufficient. A different queued message
+    // can own a file in that same thread, or a previous edit may have removed it.
+    const current = yield* sql<ChatAttachment>`
+      SELECT json_extract(a.value,'$.id') AS id,json_extract(a.value,'$.type') AS type,
+        json_extract(a.value,'$.name') AS name,json_extract(a.value,'$.mimeType') AS "mimeType",
+        json_extract(a.value,'$.sizeBytes') AS "sizeBytes"
+      FROM projection_thread_messages m,json_each(m.attachments_json) a
+      WHERE m.thread_id=${command.threadId} AND m.message_id=${messageId}`;
+    return retained.every((item) =>
+      current.some(
+        (previous) =>
+          previous.id === item.id &&
+          previous.type === item.type &&
+          previous.name === item.name &&
+          previous.mimeType === item.mimeType &&
+          previous.sizeBytes === item.sizeBytes,
+      ),
+    );
+  });
+
   const writeWithEffects = Effect.fn("EventSink.writeWithEffects")(function* (
     command: OrchestrationCommand,
     aggregate: {
@@ -103,6 +135,16 @@ export const makeEventSink = Effect.gen(function* () {
               return yield* new OrchestrationCommandInvariantError({
                 commandType: command.type,
                 detail: "This message is no longer waiting on this thread.",
+              });
+            }
+            if (
+              command.type === "queued-run.edit" &&
+              "messageId" in nextEvent.payload &&
+              !(yield* ownsEditAttachments(command, nextEvent.payload.messageId))
+            ) {
+              return yield* new OrchestrationCommandInvariantError({
+                commandType: command.type,
+                detail: "Attachments must belong to this queued message or be new uploads.",
               });
             }
             if (

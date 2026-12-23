@@ -108,11 +108,72 @@ it("keeps an edit on failure and saves against the same run without submitting t
     expect(host.querySelector<HTMLInputElement>('input[type="checkbox"]')?.checked).toBe(true);
     await click("Save queued edit");
     expect(onEdit.mock.calls).toEqual([
-      ["run", "revised"],
-      ["run", "revised", selected],
+      [{ runId: "run", text: "revised" }],
+      [{ runId: "run", text: "revised", modelSelection: selected }],
     ]);
     expect(host.querySelector("textarea")).toBeNull();
     expect(onSubmit).not.toHaveBeenCalled();
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it("can replace a queued file without sending the composer or dropping edits on a capability change", async () => {
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const onEdit = vi.fn().mockResolvedValue(true);
+  const id = MessageId.make("message");
+  const file = {
+    type: "image" as const,
+    id: "thread_old",
+    name: "old.png",
+    mimeType: "image/png",
+    sizeBytes: 2,
+  };
+  const upload = { ...file, id: "pending_new", name: "new.png" };
+  const render = (enabled: boolean) =>
+    act(() =>
+      root.render(
+        <WaitingRuns
+          runs={[{ runId: RunId.make("run"), messageId: id }]}
+          messages={[
+            {
+              id,
+              role: "user",
+              text: "",
+              attachments: [file],
+              streaming: false,
+              turnId: null,
+              createdAt: "2026-12-23T00:00:00Z",
+              updatedAt: "2026-12-23T00:00:00Z",
+            },
+          ]}
+          onEdit={onEdit}
+          onCancel={undefined}
+          disabled={false}
+          editAttachments={enabled ? [upload] : undefined}
+        />,
+      ),
+    );
+  const button = (name: string) =>
+    host.querySelector<HTMLButtonElement>('[aria-label="' + name + '"]');
+  const click = async (name: string) => await act(async () => button(name)!.click());
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  try {
+    render(false);
+    await click("Edit queued message 1");
+    expect(button("Remove old.png")).toBeNull();
+    render(true);
+    await click("Remove old.png");
+    expect(button("Save queued edit")?.disabled).toBe(true);
+    await click("Add new.png from composer");
+    expect(button("Add new.png from composer")).toBeNull();
+    render(false);
+    expect(button("Save queued edit")?.disabled).toBe(true);
+    render(true);
+    await click("Save queued edit");
+    expect(onEdit.mock.calls).toEqual([[{ runId: "run", text: "", attachments: [upload] }]]);
   } finally {
     act(() => root.unmount());
     vi.unstubAllGlobals();

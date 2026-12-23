@@ -745,6 +745,9 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
           environmentId={props.environmentId}
           threadId={props.selectedThread.id}
           canEdit={props.serverConfig?.environment.capabilities.queuedRunEdit === true}
+          canEditAttachments={
+            props.serverConfig?.environment.capabilities.queuedRunAttachmentEdit === true
+          }
           editModel={
             props.serverConfig?.environment.capabilities.queuedRunModelEdit === true
               ? currentModelSelection

@@ -1,5 +1,15 @@
-import { waitingRunContent } from "@notcodex/client-runtime/state/threads";
-import type { ModelSelection, EnvironmentId, RunId, ThreadId } from "@notcodex/contracts";
+import {
+  waitingRunContent,
+  waitingRunEdit,
+  type WaitingRunEdit,
+} from "@notcodex/client-runtime/state/threads";
+import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@notcodex/contracts";
+import {
+  type DraftComposerImageAttachment,
+  pickComposerImages,
+  toUploadChatImageAttachment,
+} from "../../lib/composerImages";
+import type { ChatAttachment, ModelSelection, EnvironmentId, ThreadId } from "@notcodex/contracts";
 import * as Option from "effect/Option";
 import { useMemo, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
@@ -14,6 +24,7 @@ export function WaitingThreadMessages(props: {
   canCancel: boolean;
   canMove: boolean;
   canEdit: boolean;
+  canEditAttachments: boolean;
   editModel?: ModelSelection | undefined;
   connected: boolean;
 }) {
@@ -28,17 +39,31 @@ export function WaitingThreadMessages(props: {
   const move = useAtomCommand(threadEnvironment.reorderQueuedRun, "reorder queued message");
   const cancel = useAtomCommand(threadEnvironment.cancelQueuedRun, "cancel queued message");
   const edit = useAtomCommand(threadEnvironment.editQueuedRun, "edit queued message");
-  const [draft, setDraft] = useState<{
-    runId: RunId;
-    text: string;
-    modelSelection?: ModelSelection | undefined;
-    saving?: boolean;
-  } | null>(null);
+  const [draft, setDraft] = useState<
+    | (Omit<WaitingRunEdit, "attachments"> & {
+        attachments?: readonly (ChatAttachment | DraftComposerImageAttachment)[];
+        saving?: boolean;
+        picking?: boolean;
+        error?: string | null;
+      })
+    | null
+  >(null);
   if (!runs?.length || !content) return null;
   const offline = !props.connected || detail.status !== "live";
-  const editing = runs.some((run) => run.runId === draft?.runId);
+  const target = runs.find((run) => run.runId === draft?.runId);
+  const editing = target !== undefined;
+  const currentFiles = target ? (content.get(target.messageId)?.attachments ?? []) : [];
+  const files = draft?.attachments ?? currentFiles;
+  const editInput =
+    draft && target
+      ? waitingRunEdit(draft, currentFiles, props.canEditAttachments, !!props.editModel)
+      : null;
   return (
-    <ScrollView style={{ maxHeight: 120 }} keyboardShouldPersistTaps="handled" nestedScrollEnabled>
+    <ScrollView
+      style={{ maxHeight: editing ? 220 : 120 }}
+      keyboardShouldPersistTaps="handled"
+      nestedScrollEnabled
+    >
       {runs.map(({ runId, messageId }, index) => (
         <View key={runId} className="min-h-10 flex-row items-center gap-2 px-2">
           <Text className="text-xs text-foreground-muted">Queued {index + 1}</Text>
@@ -49,17 +74,81 @@ export function WaitingThreadMessages(props: {
                   accessibilityLabel="Queued message text"
                   className="text-sm text-foreground"
                   multiline
-                  editable={!draft.saving}
+                  editable={!draft.saving && !draft.picking}
                   value={draft.text}
                   onChangeText={(text) => setDraft({ ...draft, text })}
                 />
+                {props.canEditAttachments ? (
+                  <>
+                    {files.map((file, i) => (
+                      <Pressable
+                        key={file.id}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Remove ${file.name}`}
+                        disabled={draft.saving || draft.picking}
+                        className="min-h-11 justify-center"
+                        onPress={() =>
+                          setDraft({
+                            ...draft,
+                            attachments: files.filter((_, index) => i !== index),
+                            error: null,
+                          })
+                        }
+                      >
+                        <Text className="text-xs text-foreground-muted" numberOfLines={1}>
+                          × {file.name}
+                        </Text>
+                      </Pressable>
+                    ))}
+                    {files.length < PROVIDER_SEND_TURN_MAX_ATTACHMENTS ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="Add images"
+                        disabled={draft.saving || draft.picking}
+                        className="min-h-11 justify-center"
+                        onPress={async () => {
+                          const picking = { ...draft, picking: true, error: null };
+                          setDraft(picking);
+                          try {
+                            const { images, error } = await pickComposerImages({
+                              existingCount: files.length,
+                            });
+
+                            setDraft((current) =>
+                              current === picking
+                                ? {
+                                    ...draft,
+                                    error,
+                                    ...(images.length
+                                      ? { attachments: [...files, ...images] }
+                                      : {}),
+                                  }
+                                : current,
+                            );
+                          } catch {
+                            setDraft((current) =>
+                              current === picking
+                                ? { ...draft, error: "Could not load images." }
+                                : current,
+                            );
+                          }
+                        }}
+                      >
+                        <Text className="text-xs text-foreground">Add images</Text>
+                      </Pressable>
+                    ) : null}
+                    {draft.error ? (
+                      <Text className="text-xs text-foreground">{draft.error}</Text>
+                    ) : null}
+                  </>
+                ) : null}
                 {props.editModel ? (
                   <Pressable
                     accessibilityRole="checkbox"
                     accessibilityState={{ checked: draft.modelSelection !== undefined }}
                     accessibilityLabel={`Use ${(draft.modelSelection ?? props.editModel).model} for this queued message`}
                     className="min-h-11 justify-center"
-                    disabled={draft.saving}
+                    disabled={draft.saving || draft.picking}
                     onPress={() =>
                       setDraft({
                         ...draft,
@@ -78,17 +167,21 @@ export function WaitingThreadMessages(props: {
                 accessibilityRole="button"
                 accessibilityLabel="Save queued edit"
                 className="min-h-11 justify-center px-2 disabled:opacity-50"
-                disabled={offline || draft.saving || !draft.text.trim()}
+                disabled={offline || draft.saving || draft.picking || !editInput}
                 onPress={async () => {
+                  if (!editInput) return;
                   setDraft({ ...draft, saving: true });
                   const result = await edit({
                     environmentId: props.environmentId,
                     input: {
                       threadId: props.threadId,
-                      runId,
-                      text: draft.text,
-                      ...(props.editModel && draft.modelSelection
-                        ? { modelSelection: draft.modelSelection }
+                      ...editInput,
+                      ...(draft.attachments
+                        ? {
+                            attachments: draft.attachments.map((file) =>
+                              "dataUrl" in file ? toUploadChatImageAttachment(file) : file,
+                            ),
+                          }
                         : {}),
                     },
                   });

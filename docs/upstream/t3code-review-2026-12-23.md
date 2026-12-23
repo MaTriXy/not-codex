@@ -683,6 +683,21 @@ the thread default so an active session cannot apply a stale model. Preserve the
 order and attachments. Verify both paths across SQLite restarts. Context
 and attachment replacement remain open.
 
+## Editing attachments on waiting runs
+
+Continue the queue edit in `de34391427` against the `e97c1c7da0` snapshot.
+Servers advertise `queuedRunAttachmentEdit` separately. Omitting the list
+preserves files. An empty list clears them when text remains. Web can copy
+ready composer uploads and mobile can pick images. Neither changes the
+next message draft.
+
+Verify ownership on the waiting message inside the transaction. Keep files
+shared with other messages. Test stale references, duplicate uploads, clearing
+text on a file-only request and retries after upload expiry or server restart.
+Keep the parent disposition open for context edits and remaining engine work.
+The refreshed range has 20,060 unclassified commits and 266 decisions remain
+deferred across the ledger.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `cb49e5d720`. The

@@ -1,4 +1,4 @@
-import type { RunId } from "@notcodex/contracts";
+import type { ChatAttachment, UploadChatAttachment, RunId } from "@notcodex/contracts";
 
 /** Use stable run IDs across reconnects. A null destination means the end. */
 export function moveWaitingRun<T extends { readonly runId: RunId }>(
@@ -17,4 +17,32 @@ export function moveWaitingRun<T extends { readonly runId: RunId }>(
   reordered.splice(from, 1);
   reordered.splice(from < to ? to - 1 : to, 0, runs[from]!);
   return reordered;
+}
+
+/** Empty stream completions keep accumulated text. A queued file-only edit explicitly clears it. */
+export function projectMessageText(
+  previous: string,
+  payload: {
+    readonly streaming: boolean;
+    readonly text: string;
+    readonly editedQueuedRunId?: RunId | undefined;
+  },
+): string {
+  if (payload.streaming) return previous + payload.text;
+  return payload.editedQueuedRunId !== undefined || payload.text.length > 0
+    ? payload.text
+    : previous;
+}
+
+// Check source IDs before claiming pending uploads, which creates a new ID for each copy.
+export function hasDuplicateQueuedAttachments(
+  files: readonly (ChatAttachment | UploadChatAttachment)[],
+): boolean {
+  const ids = new Set<string>();
+  for (const file of files) {
+    if ("dataUrl" in file) continue;
+    if (ids.has(file.id)) return true;
+    ids.add(file.id);
+  }
+  return false;
 }

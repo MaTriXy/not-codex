@@ -1,8 +1,12 @@
+import { hasDuplicateQueuedAttachments } from "@notcodex/shared/waitingRuns";
+import * as NodeCrypto from "node:crypto";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import {
+  type ChatAttachment,
+  type UploadChatAttachment,
   type ClientOrchestrationCommand,
   type IsoDateTime,
   type OrchestrationCommand,
@@ -16,6 +20,7 @@ import {
   PENDING_ATTACHMENT_THREAD_SEGMENT,
   parseThreadSegmentFromAttachmentId,
   resolveAttachmentPath,
+  toSafeThreadAttachmentSegment,
 } from "../attachmentStore.ts";
 import type {
   CommandDispatchResult,
@@ -76,6 +81,25 @@ const removeClaimedAttachmentPaths = Effect.fn("Normalizer.removeClaimedAttachme
   },
 );
 
+// Copying a pending upload assigns a fresh ID every time. Compare retries
+// by their original ordered inputs without storing pending IDs or image data.
+function attachmentSourceHash(attachments: readonly (ChatAttachment | UploadChatAttachment)[]) {
+  const hash = NodeCrypto.createHash("sha256");
+  for (const attachment of attachments) {
+    for (const field of [
+      attachment.type,
+      attachment.name,
+      attachment.mimeType,
+      String(attachment.sizeBytes),
+      "dataUrl" in attachment ? "inline" : "stored",
+      "dataUrl" in attachment ? attachment.dataUrl : attachment.id,
+    ]) {
+      hash.update(String(Buffer.byteLength(field)) + ":").update(field);
+    }
+  }
+  return hash.digest("hex");
+}
+
 export const normalizeDispatchCommand = (command: ClientOrchestrationCommand) =>
   Effect.gen(function* () {
     const receivedAt = DateTime.formatIso(yield* DateTime.now);
@@ -135,19 +159,55 @@ export const normalizeDispatchCommand = (command: ClientOrchestrationCommand) =>
 
     if (
       canonicalCommand.type !== "thread.turn.start" &&
-      canonicalCommand.type !== "message.dispatch"
+      canonicalCommand.type !== "message.dispatch" &&
+      (canonicalCommand.type !== "queued-run.edit" || canonicalCommand.attachments === undefined)
     ) {
       return canonicalCommand as OrchestrationCommand;
     }
 
     const claimedAttachmentPaths: string[] = [];
+    const inputs =
+      canonicalCommand.type === "thread.turn.start"
+        ? canonicalCommand.message.attachments
+        : (canonicalCommand.attachments ?? []);
+    if (canonicalCommand.type === "queued-run.edit" && hasDuplicateQueuedAttachments(inputs)) {
+      return yield* new OrchestrationDispatchCommandError({
+        message: "A queued attachment cannot be added twice.",
+      });
+    }
     const normalizedAttachments = yield* Effect.forEach(
-      canonicalCommand.type === "message.dispatch"
-        ? canonicalCommand.attachments
-        : canonicalCommand.message.attachments,
+      inputs,
       (attachment) =>
         Effect.gen(function* () {
           if (!("dataUrl" in attachment)) {
+            if (
+              canonicalCommand.type === "queued-run.edit" &&
+              parseThreadSegmentFromAttachmentId(attachment.id) !==
+                PENDING_ATTACHMENT_THREAD_SEGMENT
+            ) {
+              // Exact message ownership is rechecked inside the commit transaction.
+              const path = resolveAttachmentPath({
+                attachmentsDir: serverConfig.attachmentsDir,
+                attachment,
+              });
+              const segment = parseThreadSegmentFromAttachmentId(attachment.id);
+              if (
+                !segment ||
+                segment !== toSafeThreadAttachmentSegment(canonicalCommand.threadId) ||
+                !path
+              ) {
+                return yield* new OrchestrationDispatchCommandError({
+                  message: "Invalid attachment for this queued message.",
+                });
+              }
+              const file = yield* fileSystem.stat(path).pipe(Effect.orElseSucceed(() => null));
+              if (!file || file.type !== "File" || Number(file.size) !== attachment.sizeBytes) {
+                return yield* new OrchestrationDispatchCommandError({
+                  message: "Queued attachment is missing or has changed.",
+                });
+              }
+              return attachment;
+            }
             const claim = planAttachmentClaim({
               attachmentsDir: serverConfig.attachmentsDir,
               threadId: canonicalCommand.threadId,
@@ -270,6 +330,19 @@ export const normalizeDispatchCommand = (command: ClientOrchestrationCommand) =>
       { concurrency: 1 },
     ).pipe(Effect.tapError(() => removeClaimedAttachmentPaths(claimedAttachmentPaths)));
 
+    if (canonicalCommand.type === "queued-run.edit") {
+      return {
+        ...canonicalCommand,
+        attachments: normalizedAttachments,
+        attachmentClaims: {
+          sourceHash: attachmentSourceHash(inputs),
+          ids: normalizedAttachments.flatMap((item, index) => {
+            const original = inputs[index]!;
+            return "dataUrl" in original || original.id !== item.id ? [item.id] : [];
+          }),
+        },
+      } satisfies OrchestrationCommand;
+    }
     if (canonicalCommand.type === "message.dispatch")
       return {
         ...canonicalCommand,
@@ -293,6 +366,15 @@ export const normalizeOrReplayDispatch = Effect.fn("Normalizer.normalizeOrReplay
   ) {
     const normalized = yield* Effect.result(normalizeDispatchCommand(command));
     if (normalized._tag === "Success") return { command: normalized.success } as const;
+    if (command.type === "queued-run.edit" && command.attachments !== undefined) {
+      // The accepted edit can outlive both the pending upload and files subsequently removed.
+      const replay = yield* engine.replayCommand({
+        ...command,
+        attachments: [],
+        attachmentClaims: { sourceHash: attachmentSourceHash(command.attachments), ids: [] },
+      });
+      if (replay) return { sequence: replay.sequence } as const;
+    }
     if (command.type === "message.dispatch" && command.attachments.length > 0) {
       // Replay checks the command, thread, message and dispatch mode. Never
       // let unnormalized inline payloads cross the durable command boundary.
@@ -310,17 +392,22 @@ export const cleanupUncommittedAttachments = Effect.fn("Normalizer.cleanupUncomm
     reason: "rejected" | "replayed" = "rejected",
   ) {
     if (
-      (command.type !== "thread.turn.start" && command.type !== "message.dispatch") ||
+      (command.type !== "thread.turn.start" &&
+        command.type !== "message.dispatch" &&
+        command.type !== "queued-run.edit") ||
       (normalizedCommand.type !== "thread.turn.start" &&
-        normalizedCommand.type !== "message.dispatch")
+        normalizedCommand.type !== "message.dispatch" &&
+        normalizedCommand.type !== "queued-run.edit")
     )
       return;
     const originalAttachments =
-      command.type === "message.dispatch" ? command.attachments : command.message.attachments;
+      command.type === "thread.turn.start"
+        ? command.message.attachments
+        : (command.attachments ?? []);
     const normalizedAttachments =
-      normalizedCommand.type === "message.dispatch"
-        ? normalizedCommand.attachments
-        : normalizedCommand.message.attachments;
+      normalizedCommand.type === "thread.turn.start"
+        ? normalizedCommand.message.attachments
+        : (normalizedCommand.attachments ?? []);
 
     const serverConfig = yield* ServerConfig;
     const claimedPaths: string[] = [];
@@ -329,7 +416,7 @@ export const cleanupUncommittedAttachments = Effect.fn("Normalizer.cleanupUncomm
       if (
         !original ||
         ("dataUrl" in original
-          ? command.type !== "message.dispatch" && reason !== "replayed"
+          ? command.type === "thread.turn.start" && reason !== "replayed"
           : parseThreadSegmentFromAttachmentId(original.id) !== PENDING_ATTACHMENT_THREAD_SEGMENT)
       ) {
         continue;

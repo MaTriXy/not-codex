@@ -16,13 +16,19 @@ export interface DraftComposerImageAttachment extends UploadChatImageAttachment 
 export function toUploadChatImageAttachments(
   attachments: ReadonlyArray<DraftComposerImageAttachment>,
 ): ReadonlyArray<UploadChatImageAttachment> {
-  return attachments.map((attachment) => ({
+  return attachments.map(toUploadChatImageAttachment);
+}
+
+export function toUploadChatImageAttachment(
+  attachment: DraftComposerImageAttachment,
+): UploadChatImageAttachment {
+  return {
     type: attachment.type,
     name: attachment.name,
     mimeType: attachment.mimeType,
     sizeBytes: attachment.sizeBytes,
     dataUrl: attachment.dataUrl,
-  }));
+  };
 }
 
 const OWNED_PASTED_IMAGE_DIRECTORY = "notcodex-composer-paste";
