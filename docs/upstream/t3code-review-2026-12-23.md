@@ -725,6 +725,19 @@ threads. Concurrent taps share a request only within the same environment.
 Do not commit a staged model on refresh. Leave the upstream disposition
 open for connection readiness, stale idle events and steer admission.
 
+## OpenCode event stream readiness
+
+Continue `cb49e5d720` by waiting for the first `server.connected` event before
+publishing a ready session, sending a prompt or restoring pending requests.
+Concurrent starts share the published connection. Stop and startup cancellation
+release waiters. A delayed stop cannot remove a replacement session on the same
+thread. A timeout releases local resources after ten seconds of waiting without
+aborting a resumed remote session.
+
+Verified against OpenCode 1.15.13 in a temporary profile by creating a session,
+reading its thread, stopping it, resuming the same cursor and shutting down.
+No prompt was sent. Steer admission and idle reconciliation remain open.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `cb49e5d720`. The

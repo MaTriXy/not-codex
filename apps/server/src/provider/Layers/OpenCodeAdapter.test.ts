@@ -76,6 +76,9 @@ const runtimeMock = {
     onPrompt: undefined as undefined | ((signal?: AbortSignal) => Promise<void>),
     closeError: null as Error | null,
     messages: [] as MessageEntry[],
+    autoConnect: true,
+    eventSubscribeObserved: undefined as (() => void) | undefined,
+    createdSessionIds: [] as string[],
     subscribedEvents: [] as unknown[],
     parents: new Map<string, string>(),
     lookup: undefined as undefined | ((id: string, signal?: AbortSignal) => Promise<void>),
@@ -103,6 +106,9 @@ const runtimeMock = {
     this.state.onPrompt = undefined;
     this.state.closeError = null;
     this.state.messages = [];
+    this.state.autoConnect = true;
+    this.state.eventSubscribeObserved = undefined;
+    this.state.createdSessionIds = [];
     this.state.subscribedEvents = [];
     this.state.parents.clear();
     this.state.lookup = undefined;
@@ -171,7 +177,9 @@ const OpenCodeRuntimeTestDouble: OpenCodeRuntimeShape = {
           runtimeMock.state.authHeaders.push(
             serverPassword ? `Basic ${btoa(`opencode:${serverPassword}`)}` : null,
           );
-          return { data: { id: `${baseUrl}/session` } };
+          return {
+            data: { id: runtimeMock.state.createdSessionIds.shift() ?? `${baseUrl}/session` },
+          };
         },
         get: async ({ sessionID }: { sessionID: string }, options?: { signal: AbortSignal }) => {
           await runtimeMock.state.lookup?.(sessionID, options?.signal);
@@ -244,6 +252,8 @@ const OpenCodeRuntimeTestDouble: OpenCodeRuntimeShape = {
       event: {
         subscribe: async () => ({
           stream: (async function* () {
+            runtimeMock.state.eventSubscribeObserved?.();
+            if (runtimeMock.state.autoConnect) yield { type: "server.connected", properties: {} };
             for (const event of runtimeMock.state.subscribedEvents) {
               yield event;
             }
@@ -318,6 +328,317 @@ const advanceTestClock = (ms: number) =>
   TestClock.adjust(`${ms} millis`).pipe(Effect.andThen(Effect.yieldNow));
 
 it.layer(OpenCodeAdapterTestLayer)("OpenCodeAdapterLive", (it) => {
+  it.effect("fails startup when the OpenCode event stream does not connect", () =>
+    Effect.gen(function* () {
+      const adapter = yield* OpenCodeAdapter;
+      const threadId = asThreadId("thread-opencode-connect-timeout");
+      runtimeMock.state.autoConnect = false;
+
+      const startFiber = yield* adapter
+        .startSession({
+          provider: ProviderDriverKind.make("opencode"),
+          threadId,
+          runtimeMode: "full-access",
+        })
+        .pipe(Effect.result, Effect.forkChild);
+      yield* Effect.yieldNow;
+      yield* advanceTestClock(10_000);
+
+      const result = yield* Fiber.join(startFiber);
+      NodeAssert.equal(result._tag, "Failure");
+      NodeAssert.equal(result.failure._tag, "ProviderAdapterRequestError");
+      NodeAssert.equal(result.failure.method, "event.subscribe");
+      NodeAssert.equal(yield* adapter.hasSession(threadId), false);
+    }),
+  );
+
+  it.effect("closes a connecting session when startup is interrupted", () =>
+    Effect.gen(function* () {
+      const adapter = yield* OpenCodeAdapter;
+      const threadId = asThreadId("thread-opencode-connect-interrupted");
+      const eventSubscribeObserved = Promise.withResolvers<void>();
+      runtimeMock.state.autoConnect = false;
+      runtimeMock.state.eventSubscribeObserved = () => eventSubscribeObserved.resolve(undefined);
+
+      const startFiber = yield* adapter
+        .startSession({
+          provider: ProviderDriverKind.make("opencode"),
+          threadId,
+          runtimeMode: "full-access",
+        })
+        .pipe(Effect.forkChild);
+      yield* Effect.promise(() => eventSubscribeObserved.promise);
+      yield* Effect.yieldNow;
+      yield* Fiber.interrupt(startFiber);
+
+      NodeAssert.deepEqual(runtimeMock.state.closeCalls, ["http://127.0.0.1:9999"]);
+      NodeAssert.deepEqual(runtimeMock.state.abortCalls, ["http://127.0.0.1:9999/session"]);
+      NodeAssert.equal(yield* adapter.hasSession(threadId), false);
+    }),
+  );
+
+  it.effect("stops a connecting session and rejects its waiting send", () =>
+    Effect.gen(function* () {
+      const adapter = yield* OpenCodeAdapter;
+      const threadId = asThreadId("thread-opencode-stop-connecting");
+      const eventSubscribeObserved = Promise.withResolvers<void>();
+      runtimeMock.state.autoConnect = false;
+      runtimeMock.state.eventSubscribeObserved = () => eventSubscribeObserved.resolve(undefined);
+
+      const startFiber = yield* adapter
+        .startSession({
+          provider: ProviderDriverKind.make("opencode"),
+          threadId,
+          runtimeMode: "full-access",
+        })
+        .pipe(Effect.result, Effect.forkChild);
+      yield* Effect.promise(() => eventSubscribeObserved.promise);
+      const connecting = (yield* adapter.listSessions()).find(
+        (session) => session.threadId === threadId,
+      );
+      NodeAssert.equal(connecting?.status, "connecting");
+
+      const sendFiber = yield* adapter
+        .sendTurn({
+          threadId,
+          input: "Must not be sent",
+          modelSelection: createModelSelection(
+            ProviderInstanceId.make("opencode"),
+            "opencode/kimi-k3",
+          ),
+        })
+        .pipe(Effect.exit, Effect.forkChild);
+      yield* Effect.yieldNow;
+      NodeAssert.equal(runtimeMock.state.promptCalls.length, 0);
+
+      yield* adapter.stopSession(threadId);
+      const startResult = yield* Fiber.join(startFiber);
+      const sendResult = yield* Fiber.join(sendFiber);
+      NodeAssert.equal(startResult._tag, "Failure");
+      NodeAssert.equal(sendResult._tag, "Failure");
+      NodeAssert.equal(runtimeMock.state.promptCalls.length, 0);
+      NodeAssert.deepEqual(runtimeMock.state.closeCalls, ["http://127.0.0.1:9999"]);
+      NodeAssert.equal(yield* adapter.hasSession(threadId), false);
+    }),
+  );
+
+  it.effect("stopAll closes a connecting session and releases startup", () =>
+    Effect.gen(function* () {
+      const adapter = yield* OpenCodeAdapter;
+      const threadId = asThreadId("thread-opencode-stop-all-connecting");
+      const eventSubscribeObserved = Promise.withResolvers<void>();
+      runtimeMock.state.autoConnect = false;
+      runtimeMock.state.eventSubscribeObserved = () => eventSubscribeObserved.resolve(undefined);
+
+      const startFiber = yield* adapter
+        .startSession({
+          provider: ProviderDriverKind.make("opencode"),
+          threadId,
+          runtimeMode: "full-access",
+        })
+        .pipe(Effect.result, Effect.forkChild);
+      yield* Effect.promise(() => eventSubscribeObserved.promise);
+      const sessionCount = (yield* adapter.listSessions()).length;
+
+      yield* adapter.stopAll();
+      const startResult = yield* Fiber.join(startFiber);
+      NodeAssert.equal(startResult._tag, "Failure");
+      NodeAssert.equal(runtimeMock.state.closeCalls.length, sessionCount);
+      NodeAssert.equal(yield* adapter.hasSession(threadId), false);
+    }),
+  );
+
+  it.effect("keeps one session when concurrent starts cross the connection barrier", () =>
+    Effect.gen(function* () {
+      const adapter = yield* OpenCodeAdapter;
+      const threadId = asThreadId("thread-opencode-concurrent-start");
+      const connectionEvent = Promise.withResolvers<unknown>();
+      runtimeMock.state.autoConnect = false;
+      runtimeMock.state.createdSessionIds.push("ses_race_a", "ses_race_b");
+      runtimeMock.state.subscribedEvents = [connectionEvent.promise];
+
+      const firstStart = yield* adapter
+        .startSession({
+          provider: ProviderDriverKind.make("opencode"),
+          threadId,
+          runtimeMode: "full-access",
+        })
+        .pipe(Effect.forkChild);
+      const secondStart = yield* adapter
+        .startSession({
+          provider: ProviderDriverKind.make("opencode"),
+          threadId,
+          runtimeMode: "full-access",
+        })
+        .pipe(Effect.forkChild);
+      yield* Effect.yieldNow;
+      connectionEvent.resolve({
+        id: "evt-concurrent-start-connected",
+        type: "server.connected",
+        properties: {},
+      });
+
+      const [firstSession, secondSession] = yield* Effect.all([
+        Fiber.join(firstStart),
+        Fiber.join(secondStart),
+      ]);
+      const sessions = yield* adapter.listSessions();
+      const threadSessions = sessions.filter((session) => session.threadId === threadId);
+      NodeAssert.equal(threadSessions.length, 1);
+      NodeAssert.deepEqual(firstSession.resumeCursor, secondSession.resumeCursor);
+      NodeAssert.equal(firstSession.status, "ready");
+      NodeAssert.equal(secondSession.status, "ready");
+      const winnerId = (threadSessions[0]?.resumeCursor as { sessionId?: string } | undefined)
+        ?.sessionId;
+      NodeAssert.ok(winnerId === "ses_race_a" || winnerId === "ses_race_b");
+      NodeAssert.deepEqual(runtimeMock.state.abortCalls, [
+        winnerId === "ses_race_a" ? "ses_race_b" : "ses_race_a",
+      ]);
+      yield* adapter.stopSession(threadId);
+    }),
+  );
+
+  it.effect("reuses a published connecting session after it becomes ready", () =>
+    Effect.gen(function* () {
+      const adapter = yield* OpenCodeAdapter;
+      const threadId = asThreadId("thread-opencode-reuse-connecting");
+      const connectionEvent = Promise.withResolvers<unknown>();
+      const eventSubscribeObserved = Promise.withResolvers<void>();
+      runtimeMock.state.autoConnect = false;
+      runtimeMock.state.eventSubscribeObserved = () => eventSubscribeObserved.resolve(undefined);
+      runtimeMock.state.subscribedEvents = [connectionEvent.promise];
+
+      const owningStart = yield* adapter
+        .startSession({
+          provider: ProviderDriverKind.make("opencode"),
+          threadId,
+          runtimeMode: "full-access",
+        })
+        .pipe(Effect.forkChild);
+      yield* Effect.promise(() => eventSubscribeObserved.promise);
+      const reusedStart = yield* adapter
+        .startSession({
+          provider: ProviderDriverKind.make("opencode"),
+          threadId,
+          runtimeMode: "full-access",
+        })
+        .pipe(Effect.forkChild);
+      yield* Effect.yieldNow;
+      NodeAssert.equal(runtimeMock.state.sessionCreateUrls.length, 1);
+
+      connectionEvent.resolve({
+        id: "evt-reused-start-connected",
+        type: "server.connected",
+        properties: {},
+      });
+      const [ownedSession, reusedSession] = yield* Effect.all([
+        Fiber.join(owningStart),
+        Fiber.join(reusedStart),
+      ]);
+      NodeAssert.equal(ownedSession.status, "ready");
+      NodeAssert.equal(reusedSession.status, "ready");
+      NodeAssert.deepEqual(ownedSession.resumeCursor, reusedSession.resumeCursor);
+
+      yield* adapter.stopSession(threadId);
+    }),
+  );
+
+  it.effect("does not let an old held stop delete its replacement", () =>
+    Effect.gen(function* () {
+      const adapter = yield* OpenCodeAdapter;
+      const threadId = asThreadId("thread-opencode-old-stop-replacement");
+      const abortStarted = Promise.withResolvers<void>();
+      const abortRelease = Promise.withResolvers<void>();
+      runtimeMock.state.createdSessionIds.push("ses_old", "ses_replacement");
+
+      const oldSession = yield* adapter.startSession({
+        provider: ProviderDriverKind.make("opencode"),
+        threadId,
+        runtimeMode: "full-access",
+      });
+      runtimeMock.state.onAbort = async () => {
+        abortStarted.resolve(undefined);
+        await abortRelease.promise;
+      };
+      const oldStop = yield* adapter.stopSession(threadId).pipe(Effect.forkChild);
+      yield* Effect.promise(() => abortStarted.promise);
+
+      const replacement = yield* adapter.startSession({
+        provider: ProviderDriverKind.make("opencode"),
+        threadId,
+        runtimeMode: "full-access",
+      });
+      NodeAssert.deepEqual(oldSession.resumeCursor, { schemaVersion: 1, sessionId: "ses_old" });
+      NodeAssert.deepEqual(replacement.resumeCursor, {
+        schemaVersion: 1,
+        sessionId: "ses_replacement",
+      });
+
+      abortRelease.resolve(undefined);
+      yield* Fiber.join(oldStop);
+      const current = (yield* adapter.listSessions()).find(
+        (session) => session.threadId === threadId,
+      );
+      NodeAssert.deepEqual(current?.resumeCursor, replacement.resumeCursor);
+
+      runtimeMock.state.onAbort = undefined;
+      yield* adapter.stopSession(threadId);
+    }),
+  );
+
+  it.effect("replaces a stopped connecting session while its teardown is held", () =>
+    Effect.gen(function* () {
+      const adapter = yield* OpenCodeAdapter;
+      const threadId = asThreadId("thread-opencode-stopped-connecting-retry");
+      const eventSubscribeObserved = Promise.withResolvers<void>();
+      const abortStarted = Promise.withResolvers<void>();
+      const abortRelease = Promise.withResolvers<void>();
+      runtimeMock.state.autoConnect = false;
+      runtimeMock.state.eventSubscribeObserved = () => eventSubscribeObserved.resolve(undefined);
+      runtimeMock.state.createdSessionIds.push("ses_connecting_old", "ses_connecting_replacement");
+
+      const oldStart = yield* adapter
+        .startSession({
+          provider: ProviderDriverKind.make("opencode"),
+          threadId,
+          runtimeMode: "full-access",
+        })
+        .pipe(Effect.result, Effect.forkChild);
+      yield* Effect.promise(() => eventSubscribeObserved.promise);
+
+      runtimeMock.state.onAbort = async () => {
+        abortStarted.resolve(undefined);
+        await abortRelease.promise;
+      };
+      const oldStop = yield* adapter.stopSession(threadId).pipe(Effect.forkChild);
+      yield* Effect.promise(() => abortStarted.promise);
+
+      runtimeMock.state.autoConnect = true;
+      runtimeMock.state.onAbort = undefined;
+      const replacement = yield* adapter.startSession({
+        provider: ProviderDriverKind.make("opencode"),
+        threadId,
+        runtimeMode: "full-access",
+      });
+      NodeAssert.equal(replacement.status, "ready");
+      NodeAssert.deepEqual(replacement.resumeCursor, {
+        schemaVersion: 1,
+        sessionId: "ses_connecting_replacement",
+      });
+
+      abortRelease.resolve(undefined);
+      const oldStartResult = yield* Fiber.join(oldStart);
+      yield* Fiber.join(oldStop);
+      NodeAssert.equal(oldStartResult._tag, "Failure");
+      const current = (yield* adapter.listSessions()).find(
+        (session) => session.threadId === threadId,
+      );
+      NodeAssert.deepEqual(current?.resumeCursor, replacement.resumeCursor);
+
+      yield* adapter.stopSession(threadId);
+    }),
+  );
+
   const permission = (id: string, sessionID: string) => ({
     id,
     sessionID,
