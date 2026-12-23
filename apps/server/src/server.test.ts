@@ -6165,64 +6165,149 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
       }).pipe(Effect.provide(NodeHttpServer.layerTest), TestClock.withLive),
   );
 
+  const setupV2AttachmentThread = Effect.fn("setupV2AttachmentThread")(function* () {
+    const harness = yield* Effect.acquireRelease(
+      makeOrchestrationIntegrationHarness(),
+      (h) => h.dispose,
+    );
+    const createdAt = "2026-01-01T00:00:00.000Z";
+    const provider = ProviderDriverKind.make("codex");
+    yield* harness.engine.dispatch({
+      type: "project.create",
+      projectId: defaultProjectId,
+      commandId: CommandId.make("web-v2-project"),
+      workspaceRoot: harness.workspaceDir,
+      title: "Project",
+      defaultModelSelection,
+      createdAt,
+    });
+    yield* harness.engine.dispatch({
+      type: "thread.create",
+      projectId: defaultProjectId,
+      commandId: CommandId.make("web-v2-thread"),
+      threadId: defaultThreadId,
+      title: "Test V2",
+      modelSelection: defaultModelSelection,
+      runtimeMode: "approval-required",
+      interactionMode: "default",
+      worktreePath: harness.workspaceDir,
+      branch: "main",
+      createdAt,
+    });
+    yield* harness.adapterHarness!.queueTurnResponseForNextSession(
+      makeRecordedTransferTurn(provider, 0),
+    );
+    const config = yield* buildAppUnderTest({
+      layers: {
+        providerRegistry: {
+          getProviders: Effect.succeed([
+            {
+              instanceId: ProviderInstanceId.make("work"),
+              driver: ProviderDriverKind.make("claudeAgent"),
+              enabled: true,
+              installed: true,
+              version: "1.0.0",
+              status: "ready",
+              auth: { status: "authenticated" },
+              checkedAt: createdAt,
+              models: [],
+              slashCommands: [],
+              skills: [],
+            },
+          ]),
+        },
+        orchestrationEngine: harness.engine,
+        projectionSnapshotQuery: harness.snapshotQuery,
+      },
+    });
+    return { config, harness };
+  });
+
+  it.effect(
+    "persists mobile video and inline images across V2 dispatch retries after upload cleanup",
+    () =>
+      Effect.gen(function* () {
+        const { config, harness } = yield* setupV2AttachmentThread();
+        const wsUrl = yield* getWsServerUrl("/ws");
+        yield* Effect.scoped(
+          withWsRpcClient(wsUrl, (client) =>
+            Effect.gen(function* () {
+              const video = {
+                type: "file",
+                name: "demo.mp4",
+                mimeType: "video/mp4",
+                sizeBytes: 6,
+              } as const;
+              const upload = yield* client[WS_METHODS.attachmentsCreateUploadUrl](video);
+              const response = yield* HttpClient.post(upload.relativeUrl, {
+                body: HttpBody.uint8Array(new Uint8Array([1, 2, 3, 4, 5, 6]), video.mimeType),
+              });
+              assert.equal(response.status, 204);
+              const message = {
+                type: "message.dispatch",
+                threadId: defaultThreadId,
+                commandId: CommandId.make("mobile-v2-media"),
+                messageId: MessageId.make("mobile-media"),
+                dispatchMode: { type: "queue_after_active" },
+                createdBy: "user",
+                creationSource: "mobile",
+                text: "Check these",
+                attachments: [
+                  { ...video, id: upload.attachmentId },
+                  {
+                    type: "image",
+                    name: "frame.png",
+                    mimeType: "image/png",
+                    sizeBytes: 6,
+                    dataUrl: "data:image/png;base64,cGl4ZWxz",
+                  },
+                ],
+              } as const;
+              const send = client[ORCHESTRATION_WS_METHODS.dispatchCommand];
+              const receipt = yield* send(message);
+              yield* client[WS_METHODS.attachmentsDelete]({ attachmentId: upload.attachmentId });
+              assert.deepEqual(yield* send(message), receipt);
+              yield* harness.waitForReceipt(
+                (r) => r.type === "turn.processing.quiesced" && r.threadId === defaultThreadId,
+              );
+              const history = yield* client[ORCHESTRATION_WS_METHODS.getRunHistory]({
+                threadId: defaultThreadId,
+              });
+              assert.equal(history.runs.length, 1);
+              assert.equal(history.attempts.length, 1);
+              assert.equal(history.attempts[0]?.status, "completed");
+              const snapshot = Option.getOrThrow(
+                yield* harness.snapshotQuery.getThreadDetailSnapshot(defaultThreadId),
+              );
+              const users = snapshot.thread.messages.filter((m) => m.role === "user");
+              assert.equal(users.length, 1);
+              const files = users[0]?.attachments ?? [];
+              assert.deepEqual(
+                files.map((a) => a.name),
+                ["demo.mp4", "frame.png"],
+              );
+              assert.notEqual(files[0]?.id, upload.attachmentId);
+              const fs = yield* FileSystem.FileSystem;
+              const path = yield* Path.Path;
+              const copies = yield* fs.readDirectory(config.attachmentsDir);
+              assert.equal(copies.length, 2);
+              const saved = copies.find((file) => file.startsWith(files[0]!.id));
+              assert.isDefined(saved);
+              assert.deepEqual(
+                Array.from(yield* fs.readFile(path.join(config.attachmentsDir, saved!))),
+                [1, 2, 3, 4, 5, 6],
+              );
+            }),
+          ),
+        );
+      }).pipe(Effect.provide(NodeHttpServer.layerTest), TestClock.withLive),
+  );
+
   it.effect(
     "sends a V2 message over WebSocket and reads the completed run and legacy transcript",
     () =>
       Effect.gen(function* () {
-        const harness = yield* Effect.acquireRelease(
-          makeOrchestrationIntegrationHarness(),
-          (h) => h.dispose,
-        );
-        const createdAt = "2026-01-01T00:00:00.000Z";
-        const provider = ProviderDriverKind.make("codex");
-        yield* harness.engine.dispatch({
-          type: "project.create",
-          projectId: defaultProjectId,
-          commandId: CommandId.make("web-v2-project"),
-          workspaceRoot: harness.workspaceDir,
-          title: "Project",
-          defaultModelSelection,
-          createdAt,
-        });
-        yield* harness.engine.dispatch({
-          type: "thread.create",
-          projectId: defaultProjectId,
-          commandId: CommandId.make("web-v2-thread"),
-          threadId: defaultThreadId,
-          title: "Test V2",
-          modelSelection: defaultModelSelection,
-          runtimeMode: "approval-required",
-          interactionMode: "default",
-          worktreePath: harness.workspaceDir,
-          branch: "main",
-          createdAt,
-        });
-        yield* harness.adapterHarness!.queueTurnResponseForNextSession(
-          makeRecordedTransferTurn(provider, 0),
-        );
-        const config = yield* buildAppUnderTest({
-          layers: {
-            providerRegistry: {
-              getProviders: Effect.succeed([
-                {
-                  instanceId: ProviderInstanceId.make("work"),
-                  driver: ProviderDriverKind.make("claudeAgent"),
-                  enabled: true,
-                  installed: true,
-                  version: "1.0.0",
-                  status: "ready",
-                  auth: { status: "authenticated" },
-                  checkedAt: createdAt,
-                  models: [],
-                  slashCommands: [],
-                  skills: [],
-                },
-              ]),
-            },
-            orchestrationEngine: harness.engine,
-            projectionSnapshotQuery: harness.snapshotQuery,
-          },
-        });
+        const { config, harness } = yield* setupV2AttachmentThread();
         const wsUrl = yield* getWsServerUrl("/ws");
         yield* Effect.scoped(
           withWsRpcClient(wsUrl, (client) =>

@@ -1,3 +1,6 @@
+import { selectIncomingShareAttachmentsForServer } from "../sharing/incoming-share-model";
+import { ComposerAttachmentButton } from "../../components/ComposerAttachmentButton";
+import { useEnvironmentServerConfig } from "../../state/entities";
 import { NativeHeaderToolbar, NativeStackScreenOptions } from "../../native/StackHeader";
 import {
   StackActions,
@@ -44,7 +47,12 @@ import {
 } from "./use-thread-settings-sheet-presentation";
 
 import { makeTurnCommandMetadata } from "../../lib/commandMetadata";
-import { convertPastedImagesToAttachments, pickComposerImages } from "../../lib/composerImages";
+import {
+  convertPastedImagesToAttachments,
+  composerFileUploadLimit,
+  pickComposerAttachments,
+  type ComposerAttachmentSource,
+} from "../../lib/composerImages";
 import { useScaledTextRole } from "../settings/appearance/useScaledTextRole";
 import {
   clearComposerDraftContent,
@@ -56,7 +64,8 @@ import {
 import { useEnvironmentShellState, useProjects } from "../../state/entities";
 import { deriveThreadTitleFromPrompt } from "../../lib/projectThreadStartTurn";
 import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/remoteRegistration";
-import { enqueueThreadOutboxMessage, removeThreadOutboxMessage } from "../../state/thread-outbox";
+import { removeThreadOutboxMessage } from "../../state/thread-outbox-removal";
+import { enqueueThreadOutboxMessage } from "../../state/thread-outbox";
 import { useRemoteConnectionStatus } from "../../state/use-remote-environment-registry";
 import { useNewTaskFlow } from "./new-task-flow-provider";
 import { useCreateProjectThread } from "./use-project-actions";
@@ -113,6 +122,8 @@ export function NewTaskDraftScreen(props: {
   );
   const createProjectThread = useCreateProjectThread();
   const flow = useNewTaskFlow();
+  const serverConfig = useEnvironmentServerConfig(flow.selectedProject?.environmentId ?? null);
+  const fileLimit = composerFileUploadLimit(serverConfig?.environment.capabilities);
   const navigation = useNavigation();
   const {
     consumeShare,
@@ -462,6 +473,11 @@ export function NewTaskDraftScreen(props: {
     }
     startedShareImportKeyRef.current = importKey;
     let draftBackup = shareImportDraftBackupRef.current.get(importKey);
+    const selection = selectIncomingShareAttachmentsForServer({
+      attachments: incomingShare.attachments,
+      serverConfig,
+    });
+    if (selection.status === "pending") return;
     const importToken = Symbol(importKey);
     let didReserveShare = false;
     let needsDraftRestore = false;
@@ -486,7 +502,7 @@ export function NewTaskDraftScreen(props: {
         draftKey,
         {
           text: incomingShare.text,
-          attachments: incomingShare.attachments,
+          attachments: selection.attachments,
           sourceShareId: shareId,
         },
         {
@@ -520,10 +536,10 @@ export function NewTaskDraftScreen(props: {
       if (!shareImportMountedRef.current || activeShareImportTokenRef.current !== importToken) {
         return;
       }
-      const warnings = [...incomingShare.warnings];
+      const warnings = [...incomingShare.warnings, ...selection.warnings];
       if (skippedAttachmentCount > 0) {
         warnings.push(
-          `${skippedAttachmentCount} shared image${skippedAttachmentCount === 1 ? " was" : "s were"} skipped because this draft reached the attachment limit.`,
+          `${skippedAttachmentCount} shared attachment${skippedAttachmentCount === 1 ? " was" : "s were"} skipped because this draft reached the attachment limit.`,
         );
       }
       if (warnings.length > 0) {
@@ -626,6 +642,7 @@ export function NewTaskDraftScreen(props: {
       });
   }, [
     consumeShare,
+    serverConfig,
     cancelledIncomingShareId,
     flow.draftKey,
     hasImportedIncomingShare,
@@ -661,14 +678,15 @@ export function NewTaskDraftScreen(props: {
   });
   const showBranchLoading = flow.branchesLoading && flow.availableBranches.length === 0;
 
-  async function handlePickImages(): Promise<void> {
-    if (isIncomingShareTransferPending) {
-      return;
-    }
-    const result = await pickComposerImages({ existingCount: flow.attachments.length });
-    if (result.images.length > 0) {
-      flow.appendAttachments(result.images);
-    }
+  async function handlePickAttachments(source: ComposerAttachmentSource) {
+    if (isIncomingShareTransferPending || !flow.draftKey) return;
+    const result = await pickComposerAttachments(source, flow.attachments.length, fileLimit);
+    const overflow = flow.appendAttachments(result.attachments);
+    if (result.error || overflow)
+      Alert.alert(
+        "Could not attach an item",
+        result.error ?? "The attachment limit has been reached.",
+      );
   }
 
   const handleNativePasteImages = useCallback(
@@ -776,6 +794,7 @@ export function NewTaskDraftScreen(props: {
       interactionMode,
       initialMessageText,
       initialAttachments: draft.attachments,
+      draftKey,
       ...(editingPendingTask
         ? {
             turnMetadata: {
@@ -849,7 +868,7 @@ export function NewTaskDraftScreen(props: {
       // The context-first screen intentionally opens with the keyboard closed.
       // Focusing is a user action, so presenting the form sheet has one motion.
       autoFocus={false}
-      editable={!isIncomingShareTransferPending}
+      editable={!isIncomingShareTransferPending && !flow.submitting}
       multiline
       scrollEnabled
       value={flow.prompt}
@@ -1025,7 +1044,11 @@ export function NewTaskDraftScreen(props: {
               attachments={flow.attachments}
               imageBorderRadius={16}
               imageSize={72}
-              onRemove={isIncomingShareTransferPending ? () => undefined : flow.removeAttachment}
+              onRemove={
+                isIncomingShareTransferPending || flow.submitting
+                  ? () => undefined
+                  : flow.removeAttachment
+              }
             />
           </View>
         ) : null}
@@ -1038,12 +1061,10 @@ export function NewTaskDraftScreen(props: {
             fadeTransparent={sheetFadeTransparent}
             contentPaddingRight={8}
           >
-            <ComposerToolbarButton
-              accessibilityLabel="Add attachment"
-              disabled={isIncomingShareTransferPending}
-              icon="plus"
-              onPress={() => void handlePickImages()}
-              showChevron={false}
+            <ComposerAttachmentButton
+              disabled={isIncomingShareTransferPending || flow.submitting || !flow.draftKey}
+              supportsFiles={!!fileLimit}
+              onPick={handlePickAttachments}
             />
             <ComposerInlineControl
               accessibilityLabel="Model and reasoning settings"

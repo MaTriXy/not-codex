@@ -16,12 +16,21 @@ import * as Cause from "effect/Cause";
 import { AsyncResult, Atom } from "effect/unstable/reactivity";
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { scopedThreadKey } from "../lib/scopedEntities";
+import { scopedThreadKey, scopedProjectKey } from "../lib/scopedEntities";
 import { buildProjectThreadStartTurnInput } from "../lib/projectThreadStartTurn";
-import { toUploadChatImageAttachments } from "../lib/composerImages";
+import { prepareQueuedMessage } from "./prepare-queued-message";
+import {
+  validateDraftFileAttachments,
+  type UploadedMobileAttachment,
+} from "../lib/attachmentUpload";
 import { appAtomRegistry } from "./atom-registry";
 import { useProjects, useServerConfigs, useThreadShells } from "./entities";
-import { ensureThreadOutboxLoaded, removeThreadOutboxMessage } from "./thread-outbox";
+import { removeThreadOutboxMessage } from "./thread-outbox-removal";
+import {
+  confirmThreadOutboxMessageQueued,
+  ensureThreadOutboxLoaded,
+  threadOutboxRevision,
+} from "./thread-outbox";
 import {
   isQueuedThreadCreationSendable,
   modelSelectionsEqual,
@@ -40,7 +49,42 @@ import {
   useThreadOutboxMessages,
   useThreadOutboxShellStatuses,
 } from "./use-thread-outbox";
-import { useRemoteConnectionStatus } from "./use-remote-environment-registry";
+import {
+  setPendingConnectionError,
+  useRemoteConnectionStatus,
+} from "./use-remote-environment-registry";
+
+// A durable import receipt prevents a failed outbox removal or process
+// restart from appending the same prompt twice. Preserve any concurrent text.
+async function restoreUndeliverableMessage(queuedMessage: QueuedThreadMessage, reason: string) {
+  const { messageId, environmentId, creation, attachments, text } = queuedMessage;
+  const canRestore = () => !appAtomRegistry.get(editingQueuedMessageIdsAtom)[messageId];
+  if (!(await confirmThreadOutboxMessageQueued(queuedMessage)) || !canRestore()) return false;
+  const revision = threadOutboxRevision(messageId);
+  const draftKey = creation
+    ? `new-task:${scopedProjectKey(environmentId, creation.projectId)}`
+    : scopedThreadKey(environmentId, queuedMessage.threadId);
+  await mergeComposerDraftContent(
+    draftKey,
+    {
+      text,
+      attachments,
+      sourceShareId: (queuedMessage.steerTurnId ? "steer:" : "outbox:") + messageId,
+    },
+    {
+      captureSnapshot: (draft) => {
+        const ids = new Set([...draft.attachments, ...attachments].map((a) => a.id));
+        if (ids.size > PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
+          setPendingConnectionError("Make room in the draft to restore the unsent attachments.");
+          throw new Error("Waiting for space in the draft to restore attachments.");
+        }
+      },
+    },
+  );
+  if (!(await removeThreadOutboxMessage(queuedMessage, revision, canRestore))) return false;
+  setPendingConnectionError(reason);
+  return true;
+}
 
 export const dispatchingQueuedMessageIdAtom = Atom.make<MessageId | null>(null).pipe(
   Atom.keepAlive,
@@ -121,6 +165,7 @@ export function useThreadOutboxDrain(): void {
   }, []);
 
   const makeDeliveryHelpers = useCallback((queuedMessage: QueuedThreadMessage) => {
+    const revision = threadOutboxRevision(queuedMessage.messageId);
     const reportFailure = (
       commandResult: AtomCommandResult<unknown, unknown>,
       stage: ThreadOutboxCommandStage,
@@ -152,29 +197,20 @@ export function useThreadOutboxDrain(): void {
       }
 
       try {
-        // A stale target is a definitive rejection. Restore the draft before
-        // removing it, even if a new message was typed during the request.
-        if (queuedMessage.steerTurnId && AsyncResult.isFailure(deliveryResult)) {
-          await mergeComposerDraftContent(
-            scopedThreadKey(queuedMessage.environmentId, queuedMessage.threadId),
-            {
-              text: queuedMessage.text,
-              attachments: queuedMessage.attachments,
-              sourceShareId: "steer:" + queuedMessage.messageId,
-            },
-            {
-              captureSnapshot: (draft) => {
-                const ids = new Set(
-                  [...draft.attachments, ...queuedMessage.attachments].map((item) => item.id),
-                );
-                if (ids.size > PROVIDER_SEND_TURN_MAX_ATTACHMENTS)
-                  throw new Error("Waiting for space in the draft to restore attachments.");
-              },
-            },
+        if (
+          AsyncResult.isFailure(deliveryResult) &&
+          (queuedMessage.steerTurnId || queuedMessage.attachments.some((a) => a.type === "file"))
+        ) {
+          return restoreUndeliverableMessage(
+            queuedMessage,
+            "The server rejected this send. Check the restored draft.",
           );
         }
-        await removeThreadOutboxMessage(queuedMessage);
-        return true;
+        return await removeThreadOutboxMessage(
+          queuedMessage,
+          revision,
+          () => !appAtomRegistry.get(editingQueuedMessageIdsAtom)[queuedMessage.messageId],
+        );
       } catch (error) {
         console.warn("[thread-outbox] failed to remove delivered queued message", {
           environmentId: queuedMessage.environmentId,
@@ -189,7 +225,11 @@ export function useThreadOutboxDrain(): void {
   }, []);
 
   const sendQueuedMessage = useCallback(
-    async (queuedMessage: QueuedThreadMessage, thread: EnvironmentThreadShell) => {
+    async (
+      queuedMessage: QueuedThreadMessage,
+      thread: EnvironmentThreadShell,
+      attachments: ReadonlyArray<UploadedMobileAttachment>,
+    ) => {
       const settings = resolveQueuedThreadSettings(queuedMessage, thread);
       const { reportFailure, completeDelivery } = makeDeliveryHelpers(queuedMessage);
 
@@ -202,7 +242,7 @@ export function useThreadOutboxDrain(): void {
           commandId: queuedMessage.commandId,
           messageId: queuedMessage.messageId,
           text: queuedMessage.text,
-          attachments: toUploadChatImageAttachments(queuedMessage.attachments),
+          attachments,
           creationSource: "mobile" as const,
           modelSelection: settings.modelSelection,
         };
@@ -282,7 +322,7 @@ export function useThreadOutboxDrain(): void {
             messageId: queuedMessage.messageId,
             role: "user",
             text: queuedMessage.text,
-            attachments: toUploadChatImageAttachments(queuedMessage.attachments),
+            attachments,
           },
           modelSelection: settings.modelSelection,
           runtimeMode: settings.runtimeMode,
@@ -309,6 +349,7 @@ export function useThreadOutboxDrain(): void {
       queuedMessage: QueuedThreadMessage,
       creation: QueuedThreadCreation,
       projectCwd: string,
+      attachments: ReadonlyArray<UploadedMobileAttachment>,
     ) => {
       const modelSelection = queuedMessage.modelSelection;
       if (modelSelection === undefined) {
@@ -329,7 +370,7 @@ export function useThreadOutboxDrain(): void {
           messageId: queuedMessage.messageId,
           createdAt: queuedMessage.createdAt,
           text: queuedMessage.text.trim(),
-          attachments: queuedMessage.attachments,
+          attachments,
           modelSelection,
           runtimeMode: queuedMessage.runtimeMode ?? DEFAULT_RUNTIME_MODE,
           interactionMode: queuedMessage.interactionMode ?? DEFAULT_PROVIDER_INTERACTION_MODE,
@@ -417,10 +458,20 @@ export function useThreadOutboxDrain(): void {
         }
       }
 
+      const serverConfig = serverConfigs.get(nextQueuedMessage.environmentId) ?? null;
+      const blocked = validateDraftFileAttachments({
+        attachments: nextQueuedMessage.attachments,
+        serverConfig,
+      });
       beginDispatchingQueuedMessage(nextQueuedMessage.messageId);
+      const revision = threadOutboxRevision(nextQueuedMessage.messageId);
       const removeQueuedMessage = (warning: string) =>
-        removeThreadOutboxMessage(nextQueuedMessage).then(
-          () => true,
+        removeThreadOutboxMessage(
+          nextQueuedMessage,
+          revision,
+          () => !appAtomRegistry.get(editingQueuedMessageIdsAtom)[nextQueuedMessage.messageId],
+        ).then(
+          (removed) => removed,
           (error) => {
             console.warn(warning, {
               environmentId: nextQueuedMessage.environmentId,
@@ -431,19 +482,36 @@ export function useThreadOutboxDrain(): void {
             return false;
           },
         );
-      // Not Codex publishes queued messages only after their durable write
-      // succeeds, so the visible atom entry is already safe to dispatch.
-      const delivery =
-        deliveryAction === "remove"
-          ? removeQueuedMessage("[thread-outbox] failed to remove message for a missing thread")
-          : creation !== undefined
-            ? creationProjectCwd !== null
-              ? sendQueuedCreation(nextQueuedMessage, creation, creationProjectCwd)
-              : removeQueuedMessage("[thread-outbox] dropped pending task for a missing project")
-            : thread !== undefined
-              ? sendQueuedMessage(nextQueuedMessage, thread)
-              : Promise.resolve(false);
-      void delivery
+      const deliver = async () => {
+        if (deliveryAction === "remove")
+          return removeQueuedMessage(
+            "[thread-outbox] failed to remove message for a missing thread",
+          );
+        if (creation && creationProjectCwd === null)
+          return removeQueuedMessage("[thread-outbox] dropped pending task for a missing project");
+        if (blocked) {
+          if (!serverConfig) return false;
+          return restoreUndeliverableMessage(nextQueuedMessage, blocked);
+        }
+        const prepared = await prepareQueuedMessage(
+          nextQueuedMessage,
+          () => !!appAtomRegistry.get(editingQueuedMessageIdsAtom)[nextQueuedMessage.messageId],
+        );
+        if (!prepared) return false;
+        if (creation && creationProjectCwd !== null)
+          return sendQueuedCreation(
+            prepared.message,
+            creation,
+            creationProjectCwd,
+            prepared.attachments,
+          );
+        return thread ? sendQueuedMessage(prepared.message, thread, prepared.attachments) : false;
+      };
+      void deliver()
+        .catch((error: unknown) => {
+          console.warn("[thread-outbox] delivery interrupted", error);
+          return false;
+        })
         .then((sent) => {
           if (sent) {
             retryAttemptRef.current.delete(nextQueuedMessage.messageId);

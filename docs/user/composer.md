@@ -60,6 +60,19 @@ HEIC and HEIF photos are converted to JPEG automatically. Conversion is bounded 
 decoded pixel count so unusually large or malformed files are rejected before they can exhaust the
 browser tab.
 
+## Files and videos on mobile
+
+Tap **+** in a thread or a new task. With a server that accepts files,
+choose **Photo Library** for pictures and videos or **Choose Files** for
+documents and other files. On older servers, **+** opens the photo picker.
+You can also share items to Not Codex from another app and choose a project.
+
+A message can contain up to eight attachments. Each image can be up to
+10 MiB. Videos and other files use the server's limit, up to 50 MiB each.
+Not Codex saves a local copy with your draft or queued message and uploads
+it when you send. If the server no longer accepts a queued file, check the
+restored draft and remove or replace the file before sending again.
+
 ## Files on web and desktop
 
 Use **Attach files**, drag files into the composer, or paste them. A message can contain up

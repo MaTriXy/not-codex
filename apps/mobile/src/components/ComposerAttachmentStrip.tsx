@@ -1,12 +1,13 @@
+import { AppText as Text } from "./AppText";
 import { SymbolView } from "../components/AppSymbol";
 import { Image, Pressable, ScrollView, View } from "react-native";
 import { useThemeColor } from "../lib/useThemeColor";
 
-import type { DraftComposerImageAttachment } from "../lib/composerImages";
+import type { DraftComposerAttachment } from "../lib/composerImages";
 
 export interface ComposerAttachmentStripProps {
   /** Attachment images to display. */
-  readonly attachments: ReadonlyArray<DraftComposerImageAttachment>;
+  readonly attachments: ReadonlyArray<DraftComposerAttachment>;
   /** Called when the user taps the remove button on an image. */
   readonly onRemove: (imageId: string) => void;
   /** Called when the user taps on an image thumbnail to preview it. */
@@ -43,7 +44,7 @@ export function ComposerAttachmentStrip(props: ComposerAttachmentStripProps) {
     >
       <View className="flex-row gap-2.5">
         {props.attachments.map((image) => {
-          const previewUri = image.previewUri ?? image.dataUrl;
+          const previewUri = image.type === "image" ? (image.previewUri ?? image.dataUrl) : null;
           return (
             <View
               key={image.id}
@@ -53,21 +54,43 @@ export function ComposerAttachmentStrip(props: ComposerAttachmentStripProps) {
                 paddingRight: removeButtonGutter,
               }}
             >
-              <Pressable
-                onPress={props.onPressImage ? () => props.onPressImage!(previewUri) : undefined}
-              >
-                <Image
-                  source={{ uri: previewUri }}
+              {previewUri === null ? (
+                <View
+                  className="items-center justify-center gap-1 px-1"
                   style={{
                     width: size,
                     height: size,
                     borderRadius: radius,
                     backgroundColor: subtleBg,
                   }}
-                  resizeMode="cover"
-                />
-              </Pressable>
+                >
+                  <SymbolView name="doc.text" size={20} type="monochrome" />
+                  <Text
+                    className="text-foreground text-2xs"
+                    numberOfLines={2}
+                    ellipsizeMode="middle"
+                  >
+                    {image.name}
+                  </Text>
+                </View>
+              ) : (
+                <Pressable
+                  onPress={props.onPressImage ? () => props.onPressImage!(previewUri) : undefined}
+                >
+                  <Image
+                    source={{ uri: previewUri }}
+                    style={{
+                      width: size,
+                      height: size,
+                      borderRadius: radius,
+                      backgroundColor: subtleBg,
+                    }}
+                    resizeMode="cover"
+                  />
+                </Pressable>
+              )}
               <Pressable
+                accessibilityLabel={`Remove ${image.name}`}
                 className="absolute h-[22px] w-[22px] items-center justify-center rounded-[11px] bg-black/55"
                 style={{
                   top: removeButtonPlacement === "gutter" ? 0 : 4,

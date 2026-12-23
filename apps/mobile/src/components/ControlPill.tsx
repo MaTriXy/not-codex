@@ -1,3 +1,4 @@
+import { withMenuActionIconColors } from "../lib/menu-action-colors";
 import { MenuView } from "@react-native-menu/menu";
 import * as Haptics from "expo-haptics";
 import {
@@ -118,6 +119,8 @@ export function ControlPillMenu(
   },
 ) {
   const isDarkMode = useColorScheme() === "dark";
+  const icon = useThemeColor("--color-icon");
+  const destructiveIcon = useThemeColor("--color-danger");
 
   if (Platform.OS === "android") {
     // Long-press menus keep their child interactive: the child element gets
@@ -171,7 +174,11 @@ export function ControlPillMenu(
     });
   }
   return (
-    <MenuView {...menuProps} themeVariant={isDarkMode ? "dark" : "light"}>
+    <MenuView
+      {...menuProps}
+      actions={withMenuActionIconColors(menuProps.actions, { icon, destructiveIcon })}
+      themeVariant={isDarkMode ? "dark" : "light"}
+    >
       {children}
     </MenuView>
   );

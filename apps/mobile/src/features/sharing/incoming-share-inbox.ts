@@ -20,6 +20,7 @@ export interface IncomingShareInboxDependencies {
   }) => Promise<{
     readonly draft: IncomingShareDraft;
     readonly cleanup: () => Promise<void>;
+    readonly cleanupUncommitted?: () => Promise<void>;
   }>;
   readonly prepareReplayedPayloadCleanup?: (
     payloads: ReadonlyArray<SharePayload>,
@@ -166,7 +167,12 @@ export class IncomingShareInbox {
       // native handoff first: a process termination must leave one recoverable
       // copy on one side of the boundary.
       const pendingAcknowledgement = { ...draft, nativeReplayKey: replayKey };
-      await this.dependencies.writeDraft(pendingAcknowledgement);
+      try {
+        await this.dependencies.writeDraft(pendingAcknowledgement);
+      } catch (error) {
+        if (built.cleanupUncommitted) await this.cleanup(built.cleanupUncommitted);
+        throw error;
+      }
       if (!this.clearNativePayloads()) {
         return incomingShareSnapshot(await this.dependencies.loadDrafts());
       }
