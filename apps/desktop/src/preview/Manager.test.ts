@@ -27,21 +27,30 @@ const {
   showItemInFolder,
   webviewSend,
   writeFile,
-  writeImage,
+  writeClipboard,
 } = vi.hoisted(() => ({
-  createFromPath: vi.fn((): { readonly isEmpty: () => boolean } => ({ isEmpty: () => false })),
+  createFromPath: vi.fn(() => ({
+    isEmpty: (): boolean => false,
+    toPNG: () => Buffer.from([137, 80, 78, 71]),
+  })),
   fromId: vi.fn(() => null),
   getFocusedWebContents: vi.fn(() => null),
   mkdir: vi.fn((_path: string) => undefined),
   showItemInFolder: vi.fn(),
   webviewSend: vi.fn(),
   writeFile: vi.fn((_path: string, _data: Uint8Array) => undefined),
-  writeImage: vi.fn(),
+  writeClipboard: vi.fn(async (_items: { data: Record<string, Blob> }[]) => undefined),
 }));
 
 vi.mock("electron", () => ({
+  ClipboardItem: class {
+    readonly data: Record<string, Blob>;
+    constructor(data: Record<string, Blob>) {
+      this.data = data;
+    }
+  },
   clipboard: {
-    writeImage,
+    write: writeClipboard,
   },
   nativeImage: {
     createFromPath,
@@ -114,7 +123,7 @@ describe("PreviewManager", () => {
     mkdir.mockClear();
     writeFile.mockClear();
     showItemInFolder.mockClear();
-    writeImage.mockClear();
+    writeClipboard.mockClear();
     createFromPath.mockClear();
     webviewSend.mockClear();
   });
@@ -814,7 +823,22 @@ describe("PreviewManager", () => {
         yield* manager.copyArtifactToClipboard(artifactPath);
 
         expect(createFromPath).toHaveBeenCalledWith(artifactPath);
-        expect(writeImage).toHaveBeenCalledOnce();
+        expect(writeClipboard).toHaveBeenCalledOnce();
+        const image = writeClipboard.mock.calls[0]![0][0]!.data["image/png"]!;
+        expect(image.type).toBe("image/png");
+        expect(new Uint8Array(yield* Effect.promise(() => image.arrayBuffer()))).toEqual(
+          new Uint8Array([137, 80, 78, 71]),
+        );
+
+        writeClipboard.mockRejectedValueOnce(new Error("Clipboard busy"));
+        const failed = yield* Effect.exit(manager.copyArtifactToClipboard(artifactPath));
+        expect(Exit.isFailure(failed)).toBe(true);
+        if (Exit.isSuccess(failed)) return;
+        expect(Option.getOrThrow(Cause.findErrorOption(failed.cause))).toMatchObject({
+          _tag: "PreviewOperationError",
+          operation: "copyArtifactToClipboard.write",
+          artifactPath,
+        });
         const exit = yield* Effect.exit(
           manager.copyArtifactToClipboard("/tmp/notcodex/dev/settings.json"),
         );
@@ -828,7 +852,7 @@ describe("PreviewManager", () => {
         });
         expect("cause" in error).toBe(false);
 
-        createFromPath.mockReturnValueOnce({ isEmpty: () => true });
+        createFromPath.mockReturnValueOnce({ isEmpty: () => true, toPNG: () => Buffer.alloc(0) });
         const invalidImageExit = yield* Effect.exit(manager.copyArtifactToClipboard(artifactPath));
         expect(Exit.isFailure(invalidImageExit)).toBe(true);
         if (Exit.isSuccess(invalidImageExit)) return;

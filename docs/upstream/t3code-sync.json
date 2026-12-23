@@ -12,7 +12,7 @@
     "sha": "e0806d726e7d0143f59094036b5ced62ea2ec069"
   },
   "lastAudited": {
-    "sha": "5ce92c2f192040bf77c0211fa33bf03c74c031ef"
+    "sha": "4a9d2d0ced2a2b899dbee9e4a5162fd83f81edb8"
   },
   "lastIntegrated": {
     "sha": "1a6599437b6ad77330923819613cc28be3b33945"
@@ -5923,6 +5923,51 @@
       "sha": "5ee8ba2899ed3e753cd72590ba57a50d3a991b46",
       "disposition": "port",
       "notes": "Show readable Claude MCP names during streaming, then apply bounded display metadata by item ID. Keep approval rules separate and expose a single lifecycle row on web and mobile."
+    },
+    {
+      "sha": "4a9d2d0ced2a2b899dbee9e4a5162fd83f81edb8",
+      "disposition": "port",
+      "notes": "Remove WebSQL from guest storage cleanup and tests. The desktop runtime is pinned to the newer public Electron 44.13.3."
+    },
+    {
+      "sha": "c0594dce5393fc91b2f869f2fbce3e022afb6dad",
+      "disposition": "port",
+      "notes": "Use Electron 44.13.3, with the existing Not Codex installation script, packaging and preview partition."
+    },
+    {
+      "sha": "61e2747f2ea801c58bb40c11dfec7acf2d80e2f4",
+      "disposition": "replaced",
+      "notes": "Superseded by the Electron 44.13.3 pin in c0594dce53. No additional release age exceptions needed."
+    },
+    {
+      "sha": "6d82a22e9df93f1dd14afa89d820b7dd1b624eef",
+      "disposition": "replaced",
+      "notes": "Superseded by the Electron 44.13.3 pin in c0594dce53. No additional release age exceptions needed."
+    },
+    {
+      "sha": "ad4bb6d6fa0af9072fef92b540c12f04997036d5",
+      "disposition": "replaced",
+      "notes": "Superseded by the Electron 44.13.3 pin in c0594dce53. No additional release age exceptions needed."
+    },
+    {
+      "sha": "4cca992e4ff42b70e19c39a4492bdc0815a25a77",
+      "disposition": "replaced",
+      "notes": "Superseded by the Electron 44.13.3 pin in c0594dce53. No additional release age exceptions needed."
+    },
+    {
+      "sha": "299404a754f52c02c69634528d8856b3c93b378c",
+      "disposition": "defer",
+      "notes": "Adapt async clipboard writes for text and preview PNGs to Electron 44. General native window capture still needs separate permission and platform review."
+    },
+    {
+      "sha": "52e4b4429359904441039a286c61eaafe8474451",
+      "disposition": "defer",
+      "notes": "The newer desktop pin covers the Electron version. Review the other package updates and Windows packaging separately."
+    },
+    {
+      "sha": "d9f7c0caed5cc0fe84cec97f2b6f002084542a4e",
+      "disposition": "defer",
+      "notes": "The Electron version is superseded. Compare browser tab behavior, fullscreen and shortcuts with the local preview stack separately."
     }
   ]
 }

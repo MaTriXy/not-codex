@@ -1366,9 +1366,23 @@ Only highlight tools on a running turn with a live work indicator. Keep the
 existing disclosure, copy actions and colors. Pause the animation on loss
 of focus, in the background or with reduced motion enabled.
 
+## Desktop runtime
+
+Use Electron 44.13.3 from `c0594dce53` with the guest storage cleanup in
+`4a9d2d0ced` and the async clipboard APIs in `299404a754`. Report rejected
+text and PNG writes to callers. Preserve the preview artifact checks, app
+identity, profile locations and packaging. Native window capture is separate
+from recording an embedded preview and still needs review.
+
+On isolated Linux X11 and Wayland displays the built app opened a new thread,
+cleared guest cookies, copied text and PNGs, recorded decodable H.264 across
+a resize and closed detached DevTools without closing the main window.
+Chromium's displayless Ozone mode crashed at first window creation. Use a
+virtual display for Linux smoke tests. Windows and macOS remain untested.
+
 ## Continuing the review
 
-Resume the [bounded audit](./t3code-sync.md#local-audit) at `4a9d2d0ced`. The
+Resume the [bounded audit](./t3code-sync.md#local-audit) at `ef84bc9873`. The
 orchestration replacement in `de34391427` touches 1,907 files and changes provider
 ownership. Test migration and reconnects using isolated copies of older databases.
 Review hosted services, analytics and product identity separately.
