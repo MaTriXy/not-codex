@@ -20,8 +20,8 @@ describe("ComposerBannerStack", () => {
     );
 
     expect(markup.indexOf("front warning")).toBeLessThan(markup.indexOf("stacked warning"));
-    expect(markup).toContain("group-hover/banner-stack:pointer-events-auto");
-    expect(markup).toContain("group-focus-within/banner-stack:opacity-100");
+    expect(markup).toContain('aria-label="Show other notices"');
+    expect(markup).toContain('aria-expanded="false"');
   });
 
   it("colors the collapsed stack cap by the hidden banner's variant", () => {
@@ -32,7 +32,7 @@ describe("ComposerBannerStack", () => {
     expect(infoBehind).not.toContain("border-warning/24");
 
     const warningBehind = renderToStaticMarkup(
-      <ComposerBannerStack items={[banner("front", "info"), banner("stacked", "warning")]} />,
+      <ComposerBannerStack items={[banner("front", "error"), banner("stacked", "warning")]} />,
     );
     expect(warningBehind).toContain("border-warning/24");
   });
@@ -42,7 +42,7 @@ describe("ComposerBannerStack", () => {
 
     expect(markup).not.toContain("border-warning/24");
     expect(markup).toContain("front warning");
-    expect(markup).not.toContain("group-hover/banner-stack:pointer-events-auto");
+    expect(markup).not.toContain('aria-label="Show other notices"');
   });
 
   it("renders a disabled compaction action on the shared accessible banner surface", () => {

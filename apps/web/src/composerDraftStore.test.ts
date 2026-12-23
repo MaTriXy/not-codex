@@ -585,6 +585,22 @@ describe("composerDraftStore moveComposerPromptAndImages", () => {
     URL.revokeObjectURL = originalRevokeObjectUrl;
   });
 
+  it("stashes the prompt and attachments while keeping terminal context in the source", () => {
+    const ref = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("stash-source"));
+    const store = useComposerDraftStore.getState();
+    store.addTerminalContext(ref, makeTerminalContext({ id: "ctx-stay" }));
+    store.setPrompt(ref, `${INLINE_TERMINAL_CONTEXT_PLACEHOLDER} review this`);
+    store.addImages(ref, [makeImage({ id: "img-stash", previewUrl: "blob:stash" })]);
+    store.addFiles(ref, [makeFile("file-stash")]);
+    store.clearComposerContent(ref, { keepContexts: true });
+    const draft = store.getComposerDraft(ref);
+    expect(draft?.prompt).toBe(INLINE_TERMINAL_CONTEXT_PLACEHOLDER);
+    expect(draft?.terminalContexts.map((context) => context.id)).toEqual(["ctx-stay"]);
+    expect(draft?.images).toEqual([]);
+    expect(draft?.files).toEqual([]);
+    expect(revokeSpy).toHaveBeenCalledWith("blob:stash");
+  });
+
   it("moves prompt and images to the destination without revoking preview URLs", () => {
     const store = useComposerDraftStore.getState();
     store.setPrompt(sourceDraftId, "fix the login redirect");

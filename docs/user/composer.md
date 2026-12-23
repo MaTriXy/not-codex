@@ -9,6 +9,31 @@ the selected provider and project. Selecting a skill adds `$name` to your messag
 On web and desktop, turn off **Show skills in slash menu** in **Settings → General** to
 show only commands when you type `/`. The `$` shortcut still works.
 
+## Activity and notices
+
+On web and desktop, the timer shows elapsed time for the current turn. Select a live
+command or a summary to see individual updates. Subagent actions remain visible when
+a group is closed. Select **Tasks** above the composer to expand the current plan.
+
+When several notices are waiting, hover over the edge above the attached notice, tap it,
+or press Tab to focus **Show other notices** and press Enter or Space. Escape closes
+the list and returns focus. Loading and syncing messages appear in the same area.
+
+## Prompt stash
+
+Press **Cmd+S** on macOS or **Ctrl+S** on Windows or Linux to save the current prompt
+and its attachments. The stash holds the 20 most recent entries in this browser or
+desktop profile. Terminal selections and other session context stay in the source draft.
+
+Select **Stash** or use the shortcut with an empty composer. Choose a prompt to append
+it to the current draft. You can switch providers before restoring. Use the original
+environment for uploaded files. Once the pending upload expires, select **Attach again**
+to replace it. The server normally keeps pending uploads for 24 hours.
+
+Images may be compressed to fit browser storage. Check the stash for warnings about
+images that could not be saved. If browser storage is unavailable, the stash lasts
+only for the current session.
+
 ## Follow up while Codex is working
 
 On an updated server, send another message to guide the current Codex turn.

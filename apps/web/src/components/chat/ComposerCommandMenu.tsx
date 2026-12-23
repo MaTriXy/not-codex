@@ -1,3 +1,4 @@
+import { ComposerBanner } from "./ComposerBanner";
 import {
   type ProjectEntry,
   type ProviderDriverKind,
@@ -143,12 +144,13 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
         );
       }}
     >
-      <div
+      <ComposerBanner.Surface
         ref={listRef}
-        className="relative w-full overflow-hidden rounded-[20px] border border-border/80 bg-popover/96 shadow-lg/8 backdrop-blur-xs"
+        data-composer-command-drawer="true"
+        className="w-full overflow-hidden pb-(--chat-composer-attachment-overlap)"
       >
         {props.items.length > 0 ? (
-          <CommandList className="max-h-72">
+          <CommandList className="max-h-[min(18rem,40dvh)]">
             {groups.map((group, groupIndex) => (
               <div key={group.id}>
                 {groupIndex > 0 ? <CommandSeparator className="my-0.5" /> : null}
@@ -199,7 +201,7 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
             )}
           </div>
         )}
-      </div>
+      </ComposerBanner.Surface>
     </Command>
   );
 });

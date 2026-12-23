@@ -1,3 +1,4 @@
+import type { ServerUpdateState } from "@notcodex/client-runtime/state/server";
 import type { EnvironmentId, ServerConfig, ServerSelfUpdateCapability } from "@notcodex/contracts";
 import { compareSemverVersions, parseSemver } from "@notcodex/shared/semver";
 import * as Schema from "effect/Schema";
@@ -12,6 +13,18 @@ export interface VersionMismatch {
 }
 
 export const VERSION_MISMATCH_DISMISSALS_STORAGE_KEY = "notcodex:version-mismatch-dismissals:v1";
+
+// Runtime failures retain their identity until the next attempt. Dismiss only
+// that attempt, across chat remounts, without clearing the error in Settings.
+const dismissedServerUpdateFailures = new WeakSet<ServerUpdateState>();
+
+export function isServerUpdateFailureDismissed(state: ServerUpdateState): boolean {
+  return state.status === "failed" && dismissedServerUpdateFailures.has(state);
+}
+
+export function dismissServerUpdateFailure(state: ServerUpdateState): void {
+  if (state.status === "failed") dismissedServerUpdateFailures.add(state);
+}
 
 const VersionMismatchDismissalsSchema = Schema.Struct({
   keys: Schema.Array(Schema.String),
