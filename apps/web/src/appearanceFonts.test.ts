@@ -11,6 +11,8 @@ import {
   areFontAdvancesMonospace,
   cssFontFamilies,
   resolveDefaultFamilyLabel,
+  filterFontFamilies,
+  DEFAULT_FONT_VALUE,
 } from "./appearanceFonts";
 
 describe("cssFontFamilies", () => {
@@ -87,5 +89,25 @@ describe("areFontAdvancesMonospace", () => {
   it("does not block fonts when metrics are unavailable", () => {
     expect(areFontAdvancesMonospace([])).toBe(true);
     expect(areFontAdvancesMonospace([Number.NaN, 10])).toBe(true);
+  });
+});
+
+describe("filterFontFamilies", () => {
+  const families = ["Écriture", "Menlo", "Consolas"];
+  it("matches a translated default label without accents", () => {
+    expect(filterFontFamilies(families, "Menlo", "Par défaut", " DEFAUT ")).toEqual([
+      DEFAULT_FONT_VALUE,
+    ]);
+  });
+  it("keeps the system preference separate from choosing its concrete family", () => {
+    expect(filterFontFamilies(families, "Menlo", "default", "men")).toEqual([
+      DEFAULT_FONT_VALUE,
+      "Menlo",
+    ]);
+    expect(filterFontFamilies(families, "Menlo", "default", "ecr")).toEqual(["Écriture"]);
+    expect(filterFontFamilies(families, "Menlo", "default", "")).toEqual([
+      DEFAULT_FONT_VALUE,
+      ...families,
+    ]);
   });
 });

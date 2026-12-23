@@ -1,3 +1,4 @@
+import { graphemePrefix } from "@notcodex/shared/String";
 import { sha256 } from "@noble/hashes/sha2";
 import JSZip from "jszip";
 import { parse, type ParseError } from "jsonc-parser";
@@ -783,7 +784,7 @@ export async function importOpenVsxThemeExtension(
   const themes = resolveThemeLabelCollisions(paired.map((theme) => ({ theme })));
   const collection = {
     id: extension.collectionId,
-    label: extension.name.slice(0, 48),
+    label: graphemePrefix(extension.name, 48),
   };
   return themes.map((theme) => ({ ...theme, collection }));
 }

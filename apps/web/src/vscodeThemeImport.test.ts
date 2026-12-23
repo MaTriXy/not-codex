@@ -287,3 +287,13 @@ describe("VS Code theme import", () => {
     );
   });
 });
+
+it("keeps joined characters whole and reserves room for duplicate theme suffixes", () => {
+  const prefix = "a".repeat(46);
+  const theme = parseVsCodeThemeFile({ ...VSCODE_DARK, name: prefix + "👩‍💻tail" });
+  expect(theme.label).toBe(prefix);
+  const full = parseVsCodeThemeFile({ ...VSCODE_DARK, name: prefix + "bc" });
+  const [first, second] = resolveThemeLabelCollisions([{ theme: full }, { theme: full }]);
+  expect(first?.id).not.toBe(second?.id);
+  expect(second?.label).toBe(prefix + " 2");
+});

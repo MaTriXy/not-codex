@@ -1,3 +1,4 @@
+import { graphemePrefix } from "@notcodex/shared/String";
 import {
   createVividThemeColors,
   getThemeModes,
@@ -179,7 +180,7 @@ function resolveName(value: Record<string, unknown>): string {
   for (const candidate of [value.displayName, value.name]) {
     if (typeof candidate !== "string") continue;
     const humanized = humanizeThemeName(candidate);
-    if (humanized.length > 0) return humanized.slice(0, 48);
+    if (humanized.length > 0) return graphemePrefix(humanized, 48);
   }
   return "VS Code theme";
 }
@@ -410,7 +411,7 @@ export function resolveThemeLabelCollisions(
     try {
       return parseThemeFile({
         version: THEME_FILE_VERSION,
-        name: name.slice(0, 48),
+        name: graphemePrefix(name, 48),
         appearance: theme.appearance,
         colors: theme.colors,
         ...(theme.variants ? { variants: theme.variants } : {}),
@@ -443,7 +444,11 @@ export function resolveThemeLabelCollisions(
       return theme;
     }
     for (let suffix = 2; suffix < 100; suffix += 1) {
-      const candidate = rename(theme, `${theme.label} ${suffix}`);
+      const suffixText = " " + suffix;
+      const candidate = rename(
+        theme,
+        graphemePrefix(theme.label, 48 - suffixText.length) + suffixText,
+      );
       if (candidate && !seen.has(candidate.id)) {
         seen.add(candidate.id);
         return candidate;

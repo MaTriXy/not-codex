@@ -1,7 +1,12 @@
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { CheckIcon, ChevronDownIcon, SearchIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { isMonospaceFamily, queryInstalledFontFamilies } from "../../appearanceFonts";
+import {
+  DEFAULT_FONT_VALUE,
+  filterFontFamilies,
+  isMonospaceFamily,
+  queryInstalledFontFamilies,
+} from "../../appearanceFonts";
 import {
   Combobox,
   ComboboxEmpty,
@@ -12,7 +17,7 @@ import {
   ComboboxTrigger,
 } from "../ui/combobox";
 
-const DEFAULT_FONT_VALUE = "__default__";
+const DEFAULT_FONT_LABEL = "default";
 
 function supportsFontEnumeration(): boolean {
   return (
@@ -144,17 +149,10 @@ export function FontFamilyPicker({
     return requireMonospace ? enumeration.families.filter(isMonospaceFamily) : enumeration.families;
   }, [enumeration, requireMonospace]);
 
-  const items = useMemo(() => {
-    const trimmedQuery = query.trim().toLowerCase();
-    const result: string[] = [];
-    if (trimmedQuery.length === 0) result.push(DEFAULT_FONT_VALUE);
-    result.push(
-      ...families.filter(
-        (family) => trimmedQuery.length === 0 || family.toLowerCase().includes(trimmedQuery),
-      ),
-    );
-    return result;
-  }, [query, families]);
+  const items = useMemo(
+    () => filterFontFamilies(families, defaultFamily, DEFAULT_FONT_LABEL, query),
+    [query, families, defaultFamily],
+  );
 
   const selectedValue = selectedFamily.length === 0 ? DEFAULT_FONT_VALUE : selectedFamily;
 
@@ -174,7 +172,7 @@ export function FontFamilyPicker({
           </span>
           <span className="flex shrink-0 items-center gap-1.5">
             {isDefault ? (
-              <span className="text-[10px] text-muted-foreground/60">default</span>
+              <span className="text-[10px] text-muted-foreground/60">{DEFAULT_FONT_LABEL}</span>
             ) : null}
             {item === selectedValue ? (
               <CheckIcon className="size-3.5 text-muted-foreground" />
