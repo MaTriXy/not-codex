@@ -1,5 +1,6 @@
 import {
   EnvironmentId,
+  ThreadId,
   ORCHESTRATION_WS_METHODS,
   OrchestrationGetSnapshotError,
   type OrchestrationShellSnapshot,
@@ -240,8 +241,38 @@ describe("environment shell synchronization", () => {
         Stream.runHead,
       );
       yield* TestClock.adjust("250 millis");
-      expect((yield* Queue.take(subscribeInputs)).afterSequence).toBe(9);
+      expect(yield* Queue.take(subscribeInputs)).toEqual({
+        afterSequence: 9,
+        acceptShellDeltas: true,
+        compactShell: true,
+        compactIds: true,
+      });
       expect(yield* Ref.get(loaderCalls)).toBe(1);
+      yield* Queue.offer(events, {
+        kind: "thread.patched",
+        threadId: ThreadId.make("missing"),
+        sequence: 10,
+        patch: { title: "unknown" },
+      });
+      expect(yield* Queue.take(subscribeInputs)).toEqual({});
+      yield* Queue.offer(events, { kind: "cursor", sequence: 11 });
+      yield* Queue.offer(events, {
+        kind: "snapshot",
+        snapshot: { ...resetSnapshot, snapshotSequence: 12 },
+      });
+      yield* SubscriptionRef.changes(shellState).pipe(
+        Stream.filter(
+          (value) => Option.isSome(value.snapshot) && value.snapshot.value.snapshotSequence === 12,
+        ),
+        Stream.runHead,
+      );
+      yield* Queue.offer(wakeups, "application-active");
+      expect(yield* Queue.take(subscribeInputs)).toEqual({
+        afterSequence: 12,
+        acceptShellDeltas: true,
+        compactShell: true,
+        compactIds: true,
+      });
     }),
   );
 

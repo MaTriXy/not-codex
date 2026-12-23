@@ -73,6 +73,8 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   });
   const lastAuthoritativeSession = yield* Ref.make<RpcSession | null>(null);
   const activeSubscriptionSession = yield* Ref.make<RpcSession | null>(null);
+  const refresh = yield* Queue.sliding<void>(1);
+  const needsSnapshot = yield* Ref.make(false);
   const persistence = yield* Queue.sliding<OrchestrationShellSnapshot>(1);
 
   const persist = Effect.fn("EnvironmentShellState.persist")(function* (
@@ -133,6 +135,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     item: OrchestrationShellStreamItem,
   ) {
     const current = yield* SubscriptionRef.get(state);
+    if (item.kind !== "snapshot" && (yield* Ref.get(needsSnapshot))) return;
     const nextSnapshot =
       item.kind === "snapshot"
         ? item.snapshot
@@ -143,6 +146,16 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
                 ? applyShellStreamEvent(snapshot, item)
                 : snapshot,
           });
+    if (
+      item.kind === "thread.patched" &&
+      (nextSnapshot === null || nextSnapshot.snapshotSequence < item.sequence)
+    ) {
+      yield* Ref.set(needsSnapshot, true);
+      yield* Ref.set(lastAuthoritativeSession, null);
+      yield* setSynchronizing;
+      yield* Queue.offer(refresh, undefined);
+      return;
+    }
     if (nextSnapshot === null) {
       return;
     }
@@ -153,6 +166,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
       error: Option.none(),
     });
     if (item.kind === "snapshot") {
+      yield* Ref.set(needsSnapshot, false);
       const session = yield* Ref.get(activeSubscriptionSession);
       if (session !== null) {
         yield* Ref.set(lastAuthoritativeSession, session);
@@ -173,6 +187,9 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
       Effect.fn("EnvironmentShellState.makeSubscribeInput")(function* (session) {
         yield* Ref.set(activeSubscriptionSession, session);
         yield* setSynchronizing;
+        // A patch arrived without its row. Start with an authoritative socket
+        // snapshot and use complete rows until the next normal subscription.
+        if (yield* Ref.get(needsSnapshot)) return {};
 
         // Foreground resubscriptions on the same live session resume from the
         // in-memory cursor. A replacement session reloads the authoritative
@@ -206,19 +223,24 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         // If the authoritative refresh failed, omit the cached cursor so the
         // socket fallback sends a complete snapshot for this new session.
         if (!canResume || Option.isNone(current.snapshot)) {
-          return {};
+          return { acceptShellDeltas: true, compactShell: true, compactIds: true };
         }
         yield* SubscriptionRef.update(state, (value) => ({
           ...value,
           status: "live" as const,
           error: Option.none(),
         }));
-        return { afterSequence: current.snapshot.value.snapshotSequence };
+        return {
+          acceptShellDeltas: true,
+          compactShell: true,
+          compactIds: true,
+          afterSequence: current.snapshot.value.snapshotSequence,
+        };
       }),
       {
         onExpectedFailure: (cause) => setStreamError(Cause.squash(cause)),
         retryExpectedFailureAfter: "250 millis",
-        resubscribe: foregroundResubscriptions,
+        resubscribe: Stream.merge(foregroundResubscriptions, Stream.fromQueue(refresh)),
       },
     ).pipe(Stream.runForEach(applyItem)),
   );

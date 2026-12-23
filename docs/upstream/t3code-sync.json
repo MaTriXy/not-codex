@@ -6033,6 +6033,11 @@
       "sha": "a2a1f2b50f0188e66c353fe7a7e23469cce0491b",
       "disposition": "port",
       "notes": "Cap thread replay at 128 visible events and 1 MiB each for stored and projected wire bytes. Stop estimating on overflow and send a fresh snapshot without sending a partial replay."
+    },
+    {
+      "sha": "005e265698370ae0a1294cb175efa2776bd1ee2e",
+      "disposition": "port",
+      "notes": "Adapt compact HTTP, archive and live shell rows, repeated string references, and negotiated field patches to the shared Not Codex shell. Retain every sequence and updatedAt for optimistic commands. Refresh if a row is missing. Older settled paging remains part of the separate projection migration."
     }
   ]
 }

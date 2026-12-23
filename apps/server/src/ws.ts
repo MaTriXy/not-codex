@@ -1,3 +1,4 @@
+import { shellStreamForSubscriber, shellWireMarkers } from "./orchestration-v2/ShellStream.ts";
 import { clientCommandOptions } from "./orchestration/ClientOrigin.ts";
 import * as Cause from "effect/Cause";
 import * as Crypto from "effect/Crypto";
@@ -1500,21 +1501,28 @@ const makeWsRpcLayer = (
                   );
                 if (changes !== undefined) {
                   const rows = yield* coalesceShellEvents(changes);
-                  return Stream.concat(Stream.fromIterable(rows), liveAfter(head));
+                  return shellStreamForSubscriber(
+                    Stream.concat(Stream.fromIterable(rows), liveAfter(head)),
+                    input,
+                  );
                 }
               }
               const snapshot = yield* loadSnapshot;
-              return Stream.concat(
-                Stream.make({ kind: "snapshot" as const, snapshot }),
-                liveAfter(snapshot.snapshotSequence),
+              return shellStreamForSubscriber(
+                Stream.concat(
+                  Stream.make({ kind: "snapshot" as const, snapshot }),
+                  liveAfter(snapshot.snapshotSequence),
+                ),
+                input,
               );
             }),
             { "rpc.aggregate": "orchestration" },
           ),
-        [ORCHESTRATION_WS_METHODS.getArchivedShellSnapshot]: (_input) =>
+        [ORCHESTRATION_WS_METHODS.getArchivedShellSnapshot]: (input) =>
           observeRpcEffect(
             ORCHESTRATION_WS_METHODS.getArchivedShellSnapshot,
             projectionSnapshotQuery.getArchivedShellSnapshot().pipe(
+              Effect.map((snapshot) => ({ ...snapshot, ...shellWireMarkers(input) })),
               Effect.tapError((cause) =>
                 Effect.logError("orchestration archived shell snapshot load failed", { cause }),
               ),

@@ -19,6 +19,16 @@ export function applyShellStreamEvent(
   if (event.sequence <= snapshot.snapshotSequence) return snapshot;
 
   switch (event.kind) {
+    case "cursor":
+      return { ...snapshot, snapshotSequence: event.sequence };
+    case "thread.patched": {
+      const index = snapshot.threads.findIndex((row) => row.id === event.threadId);
+      // Never pass the missing baseline. The subscription will request a snapshot.
+      if (index < 0) return snapshot;
+      const threads = snapshot.threads.slice();
+      threads[index] = { ...threads[index]!, ...event.patch };
+      return { ...snapshot, threads, snapshotSequence: event.sequence };
+    }
     case "project-upserted": {
       const projects = snapshot.projects.some((p) => p.id === event.project.id)
         ? Arr.map(snapshot.projects, (p) => (p.id === event.project.id ? event.project : p))

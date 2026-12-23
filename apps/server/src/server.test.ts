@@ -5980,6 +5980,61 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
       assert.equal(reads, 2);
     }).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
+  for (const acceptShellDeltas of [true, false]) {
+    it.effect("negotiates sparse shell rows over authenticated RPC - " + acceptShellDeltas, () =>
+      Effect.gen(function* () {
+        const live = yield* PubSub.unbounded<OrchestrationEvent>();
+        const row = makeDefaultOrchestrationThreadShell({
+          id: defaultThreadId,
+          interactionMode: "plan",
+          settledOverride: "active",
+          pinnedAt: "2026-01-01T00:00:00.000Z",
+          backgroundLiveness: "monitoring",
+        });
+        yield* buildAppUnderTest({
+          layers: {
+            orchestrationEngine: {
+              subscribeDomainEvents: PubSub.subscribe(live).pipe(
+                Effect.map(Stream.fromSubscription),
+              ),
+            },
+            projectionSnapshotQuery: {
+              getShellSnapshot: () =>
+                Effect.gen(function* () {
+                  yield* PubSub.publish(live, bufferedMessageEvent);
+                  return {
+                    snapshotSequence: 1,
+                    projects: [],
+                    threads: [row],
+                    updatedAt: row.updatedAt,
+                  };
+                }),
+              getThreadShellById: () =>
+                Effect.succeed(Option.some({ ...row, title: "Updated", pinnedAt: null })),
+            },
+          },
+        });
+        const url = yield* getWsServerUrl("/ws");
+        const items = yield* Effect.scoped(
+          withWsRpcClient(url, (client) =>
+            client[ORCHESTRATION_WS_METHODS.subscribeShell](
+              acceptShellDeltas ? { acceptShellDeltas, compactShell: true, compactIds: true } : {},
+            ).pipe(Stream.take(2), Stream.runCollect),
+          ),
+        ).pipe(Effect.timeout("3 seconds"));
+        assert.equal(items[0]?.kind, "snapshot");
+        if (acceptShellDeltas)
+          assert.deepEqual(items[1], {
+            kind: "thread.patched",
+            sequence: 2,
+            threadId: row.id,
+            patch: { title: "Updated", pinnedAt: null },
+          });
+        else assert.equal(items[1]?.kind, "thread-upserted");
+      }).pipe(Effect.provide(NodeHttpServer.layerTest), TestClock.withLive),
+    );
+  }
+
   it.effect("buffers shell events published while the initial snapshot loads", () =>
     Effect.gen(function* () {
       const liveEvents = yield* PubSub.unbounded<OrchestrationEvent>();
