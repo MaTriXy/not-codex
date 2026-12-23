@@ -31,6 +31,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { ProviderAdapterRequestError } from "../../provider/Errors.ts";
 import * as CheckpointStore from "../../checkpointing/CheckpointStore.ts";
 import * as VcsDriverRegistry from "../../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
@@ -84,7 +85,7 @@ function createProviderServiceHarness(
 ) {
   const now = "2026-01-01T00:00:00.000Z";
   const runtimeEventPubSub = Effect.runSync(PubSub.unbounded<ProviderRuntimeEvent>());
-  const rollbackConversation = vi.fn(
+  const rollbackConversation = vi.fn<ProviderServiceShape["rollbackConversation"]>(
     (_input: { readonly threadId: ThreadId; readonly numTurns: number }) => Effect.void,
   );
 
@@ -445,6 +446,7 @@ describe("CheckpointReactor", () => {
     return {
       engine,
       reactor,
+      checkpointStore,
       readModel: () => Effect.runPromise(snapshotQuery.getSnapshot()),
       provider,
       cwd,
@@ -508,6 +510,85 @@ describe("CheckpointReactor", () => {
         });
       }),
     20_000,
+  );
+
+  effectIt.effect(
+    "restores staged, unstaged and untracked files in every repository when the provider rejects a rewind",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* Effect.promise(() =>
+          createHarness({ seedFilesystemCheckpoints: false }),
+        );
+        const source = createGitRepository();
+        tempDirs.push(source);
+        runGit(harness.cwd, [
+          "-c",
+          "protocol.file.allow=always",
+          "submodule",
+          "add",
+          source,
+          "child",
+        ]);
+        runGit(harness.cwd, ["commit", "-m", "Add child"]);
+        const child = NodePath.join(harness.cwd, "child");
+        const threadId = ThreadId.make("thread-1");
+        const createdAt = "2026-01-01T00:00:00.000Z";
+        yield* harness.reactor.prepareBaseline(threadId, createdAt);
+        const checkpointRef = checkpointRefForThreadTurn(threadId, 1);
+        for (const cwd of [harness.cwd, child]) {
+          NodeFS.writeFileSync(NodePath.join(cwd, "README.md"), "staged\n");
+          runGit(cwd, ["add", "README.md"]);
+          NodeFS.writeFileSync(NodePath.join(cwd, "README.md"), "worktree\n");
+          NodeFS.writeFileSync(NodePath.join(cwd, "new.txt"), "untracked\n");
+        }
+        yield* harness.checkpointStore.captureCheckpoint({ cwd: harness.cwd, checkpointRef });
+        yield* harness.engine.dispatch({
+          type: "thread.turn.diff.complete",
+          commandId: CommandId.make("captured-1"),
+          threadId,
+          turnId: asTurnId("turn-1"),
+          checkpointRef,
+          checkpointTurnCount: 1,
+          completedAt: createdAt,
+          createdAt,
+          files: [],
+          status: "ready",
+        });
+        harness.provider.rollbackConversation.mockImplementationOnce(() =>
+          Effect.fail(
+            new ProviderAdapterRequestError({
+              provider: "codex",
+              method: "thread/rollback",
+              detail: "Provider rejected rewind",
+            }),
+          ),
+        );
+        yield* harness.engine.dispatch({
+          type: "thread.checkpoint.revert",
+          commandId: CommandId.make("reject-rewind"),
+          threadId,
+          turnCount: 0,
+          createdAt,
+        });
+        const thread = yield* Effect.promise(() =>
+          waitForThread(harness.readModel, (entry) =>
+            entry.activities.some((a) => a.kind === "checkpoint.revert.failed"),
+          ),
+        );
+        expect(harness.provider.rollbackConversation).toHaveBeenCalledTimes(1);
+        expect(thread.checkpoints).toHaveLength(1);
+        for (const cwd of [harness.cwd, child]) {
+          expect(runGit(cwd, ["show", ":README.md"])).toBe("staged\n");
+          expect(NodeFS.readFileSync(NodePath.join(cwd, "README.md"), "utf8")).toBe("worktree\n");
+          expect(NodeFS.readFileSync(NodePath.join(cwd, "new.txt"), "utf8")).toBe("untracked\n");
+          expect(runGit(cwd, ["diff", "--cached", "--name-only"]).trim()).toBe("README.md");
+          expect(gitRefExists(cwd, checkpointRef)).toBe(true);
+          expect(
+            runGit(cwd, ["for-each-ref", "--format=%(refname)", "refs/notcodex"]),
+          ).not.toContain("pre-rewind");
+        }
+      }),
+    20000,
   );
 
   it("captures pre-turn baseline on turn.started and post-turn checkpoint on turn.completed", async () => {
@@ -1120,6 +1201,10 @@ describe("CheckpointReactor", () => {
     );
 
     await waitForEvent(harness.engine, (event) => event.type === "thread.reverted");
+    await harness.drain();
+    expect(
+      runGit(harness.cwd, ["for-each-ref", "--format=%(refname)", "refs/notcodex"]),
+    ).not.toContain("pre-rewind");
     const thread = await waitForThread(
       harness.readModel,
       (entry) => entry.checkpoints.length === 1,
@@ -1201,6 +1286,10 @@ describe("CheckpointReactor", () => {
     );
 
     await waitForEvent(harness.engine, (event) => event.type === "thread.reverted");
+    await harness.drain();
+    expect(
+      runGit(harness.cwd, ["for-each-ref", "--format=%(refname)", "refs/notcodex"]),
+    ).not.toContain("pre-rewind");
     expect(harness.provider.rollbackConversation).toHaveBeenCalledTimes(1);
     expect(harness.provider.rollbackConversation).toHaveBeenCalledWith({
       threadId: ThreadId.make("thread-1"),

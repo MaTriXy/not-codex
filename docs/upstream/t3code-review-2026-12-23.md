@@ -447,6 +447,26 @@ The audit through this revision covered 20,146 commits and reported
 20,061 commits remain unclassified. The continuous checkpoints remain
 unchanged.
 
+## Rewind recovery through `65564c6f2d`
+
+The server now saves working files and each Git index before changing
+a repository. It prepares the parent and participating submodules before
+applying any restore. If Git or the provider refuses the rewind, the
+scope restores files and staging in reverse order. A lock held by another
+process remains intact. If recovery fails, the server logs the retained
+`refs/notcodex/checkpoints/pre-rewind/` ref and backup directory.
+Superseded refs are removed after the timeline records completion.
+
+The recovery scope covers the filesystem restore and provider request.
+Provider acceptance and database persistence remain separate operations.
+A process crash or an ambiguous provider response can still require manual
+reconciliation. Tests cover rejected requests, locked indexes, intent-to-add
+in a linked worktree, and saved state when another process blocks recovery.
+
+The public tip fixes PDF text matching across line breaks. Defer that change
+until the client has a PDF search layer. Of 20,147 commits in the audited
+range, 20,060 remain unclassified after these two decisions.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `ff1761012a`. The

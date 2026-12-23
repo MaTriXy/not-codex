@@ -105,6 +105,113 @@ it.layer(TestLayer)("CheckpointStore.layer", (it) => {
     });
 
     it.effect(
+      "keeps the recovery ref and saved staging if another Git operation blocks recovery",
+      () =>
+        Effect.gen(function* () {
+          const store = yield* CheckpointStore.CheckpointStore;
+          const fs = yield* FileSystem.FileSystem;
+          const cwd = yield* makeTmpDir();
+          yield* initRepoWithCommit(cwd);
+          const checkpointRef = checkpointRefForThreadTurn(ThreadId.make("retain"), 0);
+          yield* store.captureCheckpoint({ cwd, checkpointRef });
+          yield* writeTextFile(NodePath.join(cwd, "README.md"), "index content\n");
+          yield* git(cwd, ["add", "README.md"]);
+          yield* writeTextFile(NodePath.join(cwd, "README.md"), "working content\n");
+          const gitDir = NodePath.join(cwd, ".git");
+          const lock = NodePath.join(gitDir, "index.lock");
+          const failure = yield* Effect.gen(function* () {
+            expect(yield* store.rewindCheckpoint({ cwd, checkpointRef })).toBe(true);
+            yield* writeTextFile(lock, "other process");
+            return yield* Effect.fail("provider rejected");
+          }).pipe(Effect.scoped, Effect.flip);
+          expect(failure).toBe("provider rejected");
+          expect(yield* fs.readFileString(lock)).toBe("other process");
+          const ref = yield* git(cwd, [
+            "for-each-ref",
+            "--format=%(refname)",
+            "refs/notcodex/checkpoints/pre-rewind",
+          ]);
+          expect(yield* git(cwd, ["show", ref + ":README.md"])).toBe("working content");
+          const dirs = (yield* fs.readDirectory(gitDir)).filter((name) =>
+            name.startsWith("notcodex-pre-rewind-"),
+          );
+          expect(dirs).toHaveLength(1);
+          const process = yield* VcsProcess.VcsProcess;
+          const saved = yield* process.run({
+            operation: "CheckpointStore.test.savedIndex",
+            command: "git",
+            cwd,
+            args: ["show", ":README.md"],
+            env: { GIT_INDEX_FILE: NodePath.join(gitDir, dirs[0]!, "index") },
+            timeoutMs: 10000,
+          });
+          expect(saved.stdout).toBe("index content\n");
+        }),
+      20000,
+    );
+
+    it.effect(
+      "refuses a rewind before touching the parent when a child index is locked",
+      () =>
+        Effect.gen(function* () {
+          const store = yield* CheckpointStore.CheckpointStore;
+          const fs = yield* FileSystem.FileSystem;
+          const cwd = yield* makeTmpDir();
+          const source = yield* makeTmpDir();
+          for (const dir of [cwd, source]) yield* initRepoWithCommit(dir);
+          const child = yield* addSubmodule(cwd, source, "lib");
+          const checkpointRef = checkpointRefForThreadTurn(ThreadId.make("locked"), 0);
+          yield* store.captureCheckpoint({ cwd, checkpointRef });
+          yield* writeTextFile(NodePath.join(cwd, "README.md"), "pending\n");
+          yield* git(cwd, ["add", "README.md"]);
+          const lock = NodePath.resolve(
+            child,
+            yield* git(child, ["rev-parse", "--git-path", "index.lock"]),
+          );
+          yield* writeTextFile(lock, "busy");
+          const failure = yield* store
+            .rewindCheckpoint({ cwd, checkpointRef })
+            .pipe(Effect.scoped, Effect.flip);
+          expect(failure.message).toContain("index is locked");
+          expect(yield* fs.readFileString(lock)).toBe("busy");
+          expect(yield* git(cwd, ["show", ":README.md"])).toBe("pending");
+          expect(yield* fs.readFileString(NodePath.join(cwd, "README.md"))).toBe("pending\n");
+          expect(
+            yield* git(cwd, ["for-each-ref", "--format=%(refname)", "refs/notcodex"]),
+          ).not.toContain("pre-rewind");
+        }),
+      20000,
+    );
+
+    it.effect(
+      "restores intent-to-add and the split index in a linked worktree",
+      () =>
+        Effect.gen(function* () {
+          const store = yield* CheckpointStore.CheckpointStore;
+          const parent = yield* makeTmpDir();
+          yield* initRepoWithCommit(parent);
+          const cwd = NodePath.join(parent, "linked");
+          yield* git(parent, ["worktree", "add", "--detach", cwd]);
+          const checkpointRef = checkpointRefForThreadTurn(ThreadId.make("split"), 0);
+          yield* store.captureCheckpoint({ cwd, checkpointRef });
+          yield* writeTextFile(NodePath.join(cwd, "new.txt"), "intent\n");
+          yield* git(cwd, ["add", "-N", "new.txt"]);
+          yield* git(cwd, ["update-index", "--split-index"]);
+          const before = yield* git(cwd, ["status", "--porcelain=v1", "-z"]);
+          const failure = yield* Effect.gen(function* () {
+            expect(yield* store.rewindCheckpoint({ cwd, checkpointRef })).toBe(true);
+            expect(yield* git(cwd, ["status", "--porcelain=v1", "-z"])).toBe("");
+            return yield* Effect.fail("rewind rejected");
+          }).pipe(Effect.scoped, Effect.flip);
+          expect(failure).toBe("rewind rejected");
+          expect(yield* git(cwd, ["status", "--porcelain=v1", "-z"])).toBe(before);
+          expect(yield* git(cwd, ["show", ":new.txt"])).toBe("");
+          expect(yield* git(parent, ["diff", "--cached", "--name-only"])).toBe("");
+        }),
+      20000,
+    );
+
+    it.effect(
       "captures, diffs, restores and removes nested snapshots even after .gitmodules disappears",
       () =>
         Effect.gen(function* () {
