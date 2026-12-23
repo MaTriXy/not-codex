@@ -17,40 +17,66 @@ export const quoteSideChatReply = (text: string) =>
 
 const pending = new Map<string, string>();
 
-// Save only a content digest and random identifier. A lost acknowledgement
-// must replay both commands with the same IDs, including after a page reload.
+// A plain UUID also covers attempts saved before we tracked the fork stage.
+// Treat those as possibly sent. Only a fork marker permits a first send.
 export function sideChatAttempt(
   parent: string,
   request: unknown,
   storage: () => Pick<Storage, "getItem" | "setItem" | "removeItem"> = () => window.sessionStorage,
+  previousRequest?: unknown,
 ) {
-  const key =
+  const keyFor = (content: unknown) =>
     "notcodex:side-chat:" +
-    Encoding.encodeHex(sha256(new TextEncoder().encode(JSON.stringify([parent, request]))));
-  let id = pending.get(key);
-  try {
-    id ??= storage().getItem(key) ?? undefined;
-  } catch {
-    /* Storage can be disabled. */
+    Encoding.encodeHex(sha256(new TextEncoder().encode(JSON.stringify([parent, content]))));
+  const read = (key: string) => {
+    const value = pending.get(key);
+    if (value) return value;
+    try {
+      return storage().getItem(key);
+    } catch {
+      return null;
+    }
+  };
+  let key = keyFor(request);
+  let stored = read(key);
+  if (!stored && previousRequest !== undefined) {
+    const previousKey = keyFor(previousRequest);
+    const previous = read(previousKey);
+    if (previous) {
+      stored = previous;
+      key = previousKey;
+    }
   }
-  if (!id || !/^[0-9a-f-]{36}$/i.test(id)) id = randomUUID();
-  const token = id;
-  pending.set(key, token);
-  try {
-    storage().setItem(key, token);
-  } catch {
-    /* Retries in this window can still reuse the ID. */
-  }
+  const match = /^(fork:)?([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$/i.exec(stored ?? "");
+  const token = match?.[2] ?? randomUUID();
+  const needsConfirmation = !!match && !match[1];
+  const save = (value: string) => {
+    pending.set(key, value);
+    try {
+      storage().setItem(key, value);
+    } catch {
+      /* Retries in this window can still reuse the ID. */
+    }
+  };
+  let current = needsConfirmation ? token : "fork:" + token;
+  save(current);
   return {
+    needsConfirmation,
+    markSending() {
+      if (pending.get(key) !== current || current === token) return false;
+      current = token;
+      save(current);
+      return true;
+    },
     threadId: ThreadId.make(token),
     forkId: CommandId.make("side-fork-" + token),
     sendId: CommandId.make("side-send-" + token),
     messageId: MessageId.make("side-message-" + token),
     confirm() {
-      if (pending.get(key) !== token) return;
+      if (pending.get(key) !== current) return;
       pending.delete(key);
       try {
-        if (storage().getItem(key) === token) storage().removeItem(key);
+        if (storage().getItem(key) === current) storage().removeItem(key);
       } catch {
         /* The server also checks command receipts. */
       }

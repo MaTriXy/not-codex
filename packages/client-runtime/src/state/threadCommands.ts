@@ -29,6 +29,7 @@ import {
   type SettleThreadInput,
   type SnoozeThreadInput,
   type StartThreadTurnInput,
+  type SideChatTurnInput,
   type StopThreadSessionInput,
   type UnarchiveThreadInput,
   type UnpinThreadInput,
@@ -61,6 +62,7 @@ import {
   settleThread,
   snoozeThread,
   startThreadTurn,
+  deliverSideChatTurn,
   stopThreadSession,
   unarchiveThread,
   unpinThread,
@@ -208,6 +210,12 @@ export function createThreadEnvironmentAtoms<R, E>(
     setInteractionMode: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:set-interaction-mode",
       execute: (input: SetThreadInteractionModeInput) => setThreadInteractionMode(input),
+      scheduler,
+      concurrency,
+    }),
+    deliverSideChatTurn: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:side-chat:deliver",
+      execute: (input: SideChatTurnInput) => deliverSideChatTurn(input),
       scheduler,
       concurrency,
     }),

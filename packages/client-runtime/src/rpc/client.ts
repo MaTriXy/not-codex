@@ -66,6 +66,11 @@ export type EnvironmentStreamRpcTag =
 export type EnvironmentUnaryRpcTag = Exclude<EnvironmentRpcTag, EnvironmentStreamRpcTag>;
 export const isRpcClientError = Schema.is(RpcClientError.RpcClientError);
 
+// Session shutdown can interrupt an RPC before it reports the socket error.
+export const isLostTransportCause = (cause: Cause.Cause<unknown>) =>
+  Cause.hasInterruptsOnly(cause) ||
+  cause.reasons.some((reason) => Cause.isFailReason(reason) && isRpcClientError(reason.error));
+
 export type EnvironmentRpcInput<TTag extends EnvironmentRpcTag> = Parameters<RpcMethod<TTag>>[0];
 
 export type EnvironmentRpcSuccess<TTag extends EnvironmentUnaryRpcTag> =

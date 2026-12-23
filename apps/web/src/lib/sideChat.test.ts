@@ -14,6 +14,20 @@ describe("side chat commands", () => {
   it("quotes a reply without turning its first line into a command", () => {
     expect(quoteSideChatReply("/plan\nanswer")).toBe("> /plan\n> answer");
   });
+  it("reuses only unsent forks and prevents concurrent sends with storage disabled", () => {
+    const disabled = () => {
+      throw new Error("disabled");
+    };
+    const first = sideChatAttempt("offline", "request", disabled);
+    const second = sideChatAttempt("offline", "request", disabled);
+    expect(second.threadId).toBe(first.threadId);
+    expect(second.needsConfirmation).toBe(false);
+    expect(first.markSending()).toBe(true);
+    expect(second.markSending()).toBe(false);
+    second.confirm();
+    expect(sideChatAttempt("offline", "request", disabled).needsConfirmation).toBe(true);
+    first.confirm();
+  });
   it("reuses unconfirmed IDs after a reload and isolates parents and messages", async () => {
     const values = new Map<string, string>();
     const storage = () => ({
@@ -25,9 +39,16 @@ describe("side chat commands", () => {
     });
     const request = { text: "unconfirmed question", attachments: ["file"] };
     const first = sideChatAttempt("parent-a", request, storage);
+    expect(first.needsConfirmation).toBe(false);
+    expect(first.markSending()).toBe(true);
+    expect(first.markSending()).toBe(false);
     vi.resetModules();
     const { sideChatAttempt: afterReload } = await import("./sideChat");
-    const retry = afterReload("parent-a", request, storage);
+    // Pre-upgrade clients keyed a pending send by the full request.
+    const stableRequest = [request.text, request.attachments];
+    const retry = afterReload("parent-a", stableRequest, storage, request);
+    expect(retry.needsConfirmation).toBe(true);
+    expect(retry.markSending()).toBe(false);
     expect(retry.threadId).toBe(first.threadId);
     expect(retry.sendId).toBe(first.sendId);
     expect(JSON.stringify([...values])).not.toContain(request.text);
@@ -36,9 +57,9 @@ describe("side chat commands", () => {
       first.threadId,
     );
     retry.confirm();
-    const next = afterReload("parent-a", request, storage);
+    const next = afterReload("parent-a", stableRequest, storage, request);
     expect(next.threadId).not.toBe(first.threadId);
     first.confirm();
-    expect(afterReload("parent-a", request, storage).threadId).toBe(next.threadId);
+    expect(afterReload("parent-a", stableRequest, storage, request).threadId).toBe(next.threadId);
   });
 });

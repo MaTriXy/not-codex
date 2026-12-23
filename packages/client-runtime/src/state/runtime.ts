@@ -18,6 +18,7 @@ import {
   type EnvironmentSubscriptionRpcTag,
   type EnvironmentUnaryRpcTag,
   EnvironmentRpcUnavailableError,
+  isLostTransportCause,
   request,
   runStream,
   subscribe,
@@ -289,6 +290,13 @@ export function mapAtomCommandResult<A, E, B>(
 
 export function isAtomCommandInterrupted(result: AtomCommandResult<unknown, unknown>): boolean {
   return result._tag === "Failure" && Cause.hasInterruptsOnly(result.cause);
+}
+
+export function isAtomCommandOutcomeUnknown(result: AtomCommandResult<unknown, unknown>): boolean {
+  return (
+    result._tag === "Failure" &&
+    (isLostTransportCause(result.cause) || result.cause.reasons.some(Cause.isDieReason))
+  );
 }
 
 export function squashAtomCommandFailure(result: {

@@ -3,6 +3,7 @@ import {
   MessageId,
   EnvironmentId,
   ORCHESTRATION_WS_METHODS,
+  OrchestrationDispatchCommandError,
   ProjectId,
   ProviderInstanceId,
   RunId,
@@ -11,6 +12,8 @@ import {
   type ClientOrchestrationCommand,
 } from "@notcodex/contracts";
 import { describe, expect, it } from "@effect/vitest";
+import { RpcClientError } from "effect/unstable/rpc";
+import * as Socket from "effect/unstable/socket/Socket";
 import * as Crypto from "effect/Crypto";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -18,6 +21,7 @@ import * as Option from "effect/Option";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import {
+  type SupervisorConnectionState,
   AVAILABLE_CONNECTION_STATE,
   PrimaryConnectionTarget,
   type PreparedConnection,
@@ -28,12 +32,14 @@ import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import {
   archiveThread,
   createProject,
+  createSideChat,
   controlQueue,
   cancelQueuedRun,
   queueThreadMessage,
   steerThreadMessage,
   interruptRun,
   settleThread,
+  deliverSideChatTurn,
   startThreadTurn,
   stopThreadSession,
   unsettleThread,
@@ -80,6 +86,152 @@ const makeSupervisor = Effect.fn("TestEnvironmentCommands.makeSupervisor")(funct
     disconnect: Effect.void,
     retryNow: Effect.void,
   } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
+});
+
+describe("side chat delivery", () => {
+  const threadId = ThreadId.make("child");
+  const messageId = MessageId.make("first-question");
+  const turn = {
+    commandId: CommandId.make("start"),
+    message: { messageId, role: "user", text: "question", attachments: [] },
+    runtimeMode: "approval-required",
+    interactionMode: "default",
+    messageDispatchSource: "web",
+  } as const;
+
+  it.effect("reuses the exact fork command on two new sessions and stops after a third loss", () =>
+    Effect.gen(function* () {
+      const calls: ClientOrchestrationCommand[] = [];
+      const supervisor = yield* makeSupervisor([]);
+      const session = Option.getOrThrow(yield* SubscriptionRef.get(supervisor.session));
+      yield* SubscriptionRef.set<SupervisorConnectionState>(supervisor.state, {
+        ...AVAILABLE_CONNECTION_STATE,
+        desired: true,
+        phase: "connected",
+      });
+      const client: WsRpcProtocolClient = {
+        [ORCHESTRATION_WS_METHODS.dispatchCommand]: (command: ClientOrchestrationCommand) =>
+          Effect.gen(function* () {
+            calls.push(command);
+            yield* SubscriptionRef.set(supervisor.session, Option.some({ ...session, client }));
+            return yield* new RpcClientError.RpcClientError({
+              reason: new Socket.SocketCloseError({ code: 1006 }),
+            });
+          }),
+      } as unknown as WsRpcProtocolClient;
+      yield* SubscriptionRef.set(supervisor.session, Option.some({ ...session, client }));
+      yield* createSideChat({ threadId, sourceThreadId: ThreadId.make("parent") }).pipe(
+        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+        Effect.flip,
+      );
+      expect(calls).toHaveLength(3);
+      expect(calls[0]).toMatchObject({ type: "thread.side-chat.create", threadId });
+      expect(calls[1]).toEqual(calls[0]);
+      expect(calls[2]).toEqual(calls[0]);
+    }).pipe(Effect.provide(TEST_CRYPTO_LAYER)),
+  );
+  for (const loss of ["interruption", "socket close"] as const) {
+    it.effect(`confirms a lost reply after ${loss} without sending twice`, () =>
+      Effect.gen(function* () {
+        const supervisor = yield* makeSupervisor([]);
+        const session = Option.getOrThrow(yield* SubscriptionRef.get(supervisor.session));
+        const calls: string[] = [];
+        const replacement = {
+          ...session,
+          client: {
+            [ORCHESTRATION_WS_METHODS.getRunHistory]: (input: { threadId: string }) => {
+              calls.push("read " + input.threadId);
+              return Effect.succeed({ runs: [{ threadId, userMessageId: messageId }] });
+            },
+          } as unknown as WsRpcProtocolClient,
+        };
+        const first = {
+          ...session,
+          client: {
+            [ORCHESTRATION_WS_METHODS.dispatchCommand]: (command: ClientOrchestrationCommand) =>
+              Effect.gen(function* () {
+                calls.push(command.type);
+                yield* SubscriptionRef.set(supervisor.session, Option.some(replacement));
+                if (loss === "interruption") return yield* Effect.interrupt;
+                return yield* new RpcClientError.RpcClientError({
+                  reason: new Socket.SocketCloseError({ code: 1006 }),
+                });
+              }),
+          } as unknown as WsRpcProtocolClient,
+        };
+        yield* SubscriptionRef.set<SupervisorConnectionState>(supervisor.state, {
+          ...AVAILABLE_CONNECTION_STATE,
+          desired: true,
+          phase: "connected",
+        });
+        yield* SubscriptionRef.set(supervisor.session, Option.some(first));
+        const accepted = yield* deliverSideChatTurn({ type: "send", threadId, turn }).pipe(
+          Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+        );
+        expect(accepted).toBe(true);
+        expect(calls).toEqual(["message.dispatch", "read child"]);
+      }).pipe(Effect.provide(TEST_CRYPTO_LAYER)),
+    );
+  }
+  it.effect("returns a definite rejection without waiting for another connection", () =>
+    Effect.gen(function* () {
+      const supervisor = yield* makeSupervisor([]);
+      const session = Option.getOrThrow(yield* SubscriptionRef.get(supervisor.session));
+      const error = new OrchestrationDispatchCommandError({ message: "Archived side chat" });
+      yield* SubscriptionRef.set(
+        supervisor.session,
+        Option.some({
+          ...session,
+          client: {
+            [ORCHESTRATION_WS_METHODS.dispatchCommand]: () => Effect.fail(error),
+          } as unknown as WsRpcProtocolClient,
+        }),
+      );
+      const rejected = yield* deliverSideChatTurn({ type: "send", threadId, turn }).pipe(
+        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+        Effect.flip,
+      );
+      expect(rejected).toBe(error);
+    }).pipe(Effect.provide(TEST_CRYPTO_LAYER)),
+  );
+  it.effect("never treats another run, another thread or a failed read as acceptance", () =>
+    Effect.gen(function* () {
+      const dispatched: ClientOrchestrationCommand[] = [];
+      const supervisor = yield* makeSupervisor(dispatched);
+      const session = Option.getOrThrow(yield* SubscriptionRef.get(supervisor.session));
+      for (const history of [
+        Effect.succeed({
+          runs: [
+            { threadId, userMessageId: "other" },
+            { threadId: "other", userMessageId: messageId },
+          ],
+        }),
+        Effect.succeed({ runs: [] }),
+        Effect.fail(
+          new RpcClientError.RpcClientError({
+            reason: new Socket.SocketCloseError({ code: 1006 }),
+          }),
+        ),
+      ]) {
+        yield* SubscriptionRef.set(
+          supervisor.session,
+          Option.some({
+            ...session,
+            client: {
+              ...session.client,
+              [ORCHESTRATION_WS_METHODS.getRunHistory]: () => history,
+            } as unknown as WsRpcProtocolClient,
+          }),
+        );
+        expect(
+          yield* deliverSideChatTurn({ type: "confirm", threadId, messageId }).pipe(
+            Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+          ),
+        ).toBe(false);
+      }
+      expect(dispatched).toEqual([]);
+    }).pipe(Effect.provide(TEST_CRYPTO_LAYER)),
+  );
 });
 
 describe("environment commands", () => {
