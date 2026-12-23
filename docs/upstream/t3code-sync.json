@@ -12,7 +12,7 @@
     "sha": "e0806d726e7d0143f59094036b5ced62ea2ec069"
   },
   "lastAudited": {
-    "sha": "e09b88b6a51bb7e4309498f01c2f36bf5ada43f4"
+    "sha": "8b817cbcaad71a53e2ef73f3881067f8aa8094bc"
   },
   "lastIntegrated": {
     "sha": "1a6599437b6ad77330923819613cc28be3b33945"
@@ -5648,6 +5648,31 @@
       "sha": "e09b88b6a51bb7e4309498f01c2f36bf5ada43f4",
       "disposition": "port",
       "notes": "Refresh the live Git status, diff, file list and open text file after a workspace mutation or checkpoint. Defer the file refresh until the local save completes. Not Codex uses its existing text editor and environment fallback."
+    },
+    {
+      "sha": "c1e70b5f8c93428c1fe7af62f24ee6ff2bffff6e",
+      "disposition": "port",
+      "notes": "Render assistant file citations and artifact template cards in web and mobile. Keep the local composer, file viewer and clipboard paths. Leave pull request bodies outside the directive parser."
+    },
+    {
+      "sha": "2efb8178d83f4f7c4ccc3ae1165f2a2ded0b2742",
+      "disposition": "port",
+      "notes": "Preserve Windows backslashes in copied citation destinations and native Markdown links."
+    },
+    {
+      "sha": "e4f7b14fab0850bff134a3f6bfaf5b71cc8ac9fc",
+      "disposition": "reject",
+      "notes": "The Windows bootstrap modifies the upstream t3.json and links upstream relay credentials. Keep the existing Not Codex worktree setup scripts and project root variable."
+    },
+    {
+      "sha": "17c48f7fc1af66110706b013bf41901ebcd8aedb",
+      "disposition": "already-present",
+      "notes": "Settled turns already fold interim messages and leave the final answer and agent actions visible."
+    },
+    {
+      "sha": "8b817cbcaad71a53e2ef73f3881067f8aa8094bc",
+      "disposition": "port",
+      "notes": "Show a circle alert for warnings and failed tools while retaining the local tool icon, accessible failure label and expandable details."
     }
   ]
 }

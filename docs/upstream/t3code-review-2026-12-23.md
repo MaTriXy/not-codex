@@ -1132,9 +1132,22 @@ finish, then reads the latest version once. Historical checkpoint diffs
 stay pinned. The existing text preview has no separate workspace image
 endpoint to invalidate.
 
+## Citations, template cards and tool failures
+
+Adapt `c1e70b5f8c` and the backslash correction in `2efb8178d8` to both clients.
+A file citation opens through the current file-link handler. Template cards offer
+a prompt in the current draft and leave sending to the user. Code examples,
+malformed directives and pull request bodies keep their literal text. The
+clipboard uses the visible citation and template text.
+
+The Windows setup in `e4f7b14fab` targets upstream project configuration.
+Keep Not Codex project scripts and `NOT_CODEX_PROJECT_ROOT`. Settled turns
+already fold interim messages as in `17c48f7fc1`. Apply `8b817cbcaa` to
+warning and failure indicators while retaining the tool identity and details.
+
 ## Continuing the review
 
-Resume the [bounded audit](./t3code-sync.md#local-audit) at `c1e70b5f8c`. The
+Resume the [bounded audit](./t3code-sync.md#local-audit) at `352710d497`. The
 orchestration replacement in `de34391427` touches 1,907 files and changes provider
 ownership. Test migration and reconnects using isolated copies of older databases.
 Review hosted services, analytics and product identity separately.

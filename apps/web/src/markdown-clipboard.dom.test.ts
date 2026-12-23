@@ -12,6 +12,15 @@ function fragment(html: string) {
 }
 
 describe("copying rendered chat markdown", () => {
+  it("copies a template card without its action", () => {
+    expect(
+      serializeRenderedMarkdownFragment(
+        fragment(
+          '<div data-markdown-copy="Hello World (Document template)">Hello World<button>Use template</button></div>',
+        ),
+      ),
+    ).toBe("Hello World (Document template)");
+  });
   it.each([
     ["<b>a</b><strong>b</strong>", "**ab**"],
     ["<em>a</em><button>Copy</button><i>b</i>", "*ab*"],

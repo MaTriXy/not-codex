@@ -42,6 +42,7 @@ export function PullRequestMarkdown({
               key={segment.id}
               text={segment.text}
               githubPageUrl={githubPageUrl}
+              codexDirectives={false}
               cwd={cwd}
               environmentId={environmentId}
             />
