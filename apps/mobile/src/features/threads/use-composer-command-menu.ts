@@ -72,6 +72,7 @@ export function useComposerCommandMenu({
         selectedProviderStatus,
         hasThread,
         onUpdateInteractionMode !== undefined,
+        trigger.rangeStart,
       );
     }
 

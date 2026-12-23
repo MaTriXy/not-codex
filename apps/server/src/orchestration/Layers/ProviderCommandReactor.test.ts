@@ -413,7 +413,7 @@ describe("ProviderCommandReactor", () => {
         const engine = yield* OrchestrationEngineService;
         return {
           readEvents: engine.readEvents,
-          dispatch: (command) => {
+          dispatch: (command, dispatchOptions) => {
             if (command.type === "thread.title.regeneration.complete") {
               titleRegenerationCompletionDispatchAttempts += 1;
               if (
@@ -423,7 +423,7 @@ describe("ProviderCommandReactor", () => {
                 return Effect.die(new Error("Injected title regeneration completion failure"));
               }
             }
-            return engine.dispatch(command);
+            return engine.dispatch(command, dispatchOptions);
           },
           get streamDomainEvents() {
             return engine.streamDomainEvents;
@@ -1933,8 +1933,11 @@ describe("ProviderCommandReactor", () => {
       modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5-codex" },
       attachments: [],
     } as const;
-    const accepted = await harness.runEffect(harness.engine.dispatch(command));
-    const replay = await harness.runEffect(harness.engine.dispatch(command));
+    const origin = { surface: "mobile", appVersion: "1.2.3" } as const;
+    const accepted = await harness.runEffect(harness.engine.dispatch(command, { origin }));
+    const replay = await harness.runEffect(
+      harness.engine.dispatch(command, { origin: { surface: "cli" } }),
+    );
     expect(replay).toEqual({ ...accepted, replayed: true });
     await waitFor(async () => (await harness.history()).runs[0]?.status === "running");
     expect(harness.sendTurn).toHaveBeenCalledTimes(1);
@@ -1951,6 +1954,7 @@ describe("ProviderCommandReactor", () => {
     );
     expect(Array.from(events)[0]).toMatchObject({
       type: "thread.turn-start-requested",
+      metadata: { origin },
       payload: { creationSource: "mobile" },
     });
   });

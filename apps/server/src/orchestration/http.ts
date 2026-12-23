@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as HttpApiBuilder from "effect/unstable/httpapi/HttpApiBuilder";
 
+import { clientCommandOptions } from "./ClientOrigin.ts";
 import { projectThreadDetailSnapshot } from "./ActivityPayloadProjection.ts";
 import { dispatchWithAttachmentCleanup, normalizeOrReplayDispatch } from "./Normalizer.ts";
 import {
@@ -105,7 +106,10 @@ export const orchestrationHttpApiLayer = HttpApiBuilder.group(
           return yield* dispatchWithAttachmentCleanup(
             args.payload,
             normalizedCommand,
-            orchestrationEngine.dispatch(normalizedCommand),
+            orchestrationEngine.dispatch(
+              normalizedCommand,
+              clientCommandOptions(args.headers["x-notcodex-client-surface"]),
+            ),
           ).pipe(
             Effect.catch((cause) =>
               failEnvironmentInternal("orchestration_dispatch_failed", cause),

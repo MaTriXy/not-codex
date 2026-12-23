@@ -1,3 +1,4 @@
+import { ClientPresentation } from "../platform/capabilities.ts";
 import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
@@ -160,7 +161,16 @@ const makeFactory = Effect.fn("TestRpcSessionFactory.make")(function* () {
     sockets.push(socket);
     return socket as unknown as globalThis.WebSocket;
   });
-  const layer = RpcSession.layer.pipe(Layer.provide(constructorLayer));
+  const layer = RpcSession.layer.pipe(
+    Layer.provide(constructorLayer),
+    Layer.provide(
+      Layer.succeed(ClientPresentation, {
+        metadata: {},
+        scopes: [],
+        origin: { surface: "desktop", appVersion: "2.0.0" },
+      }),
+    ),
+  );
   const factory = yield* RpcSession.RpcSessionFactory.pipe(Effect.provide(layer));
   return { factory, sockets };
 });
@@ -222,7 +232,7 @@ describe("RpcSessionFactory", () => {
       const readyFiber = yield* Effect.forkChild(session.ready);
       const socket = yield* awaitSocket(sockets);
 
-      expect(socket.url).toBe(PREPARED.socketUrl);
+      expect(socket.url).toBe(PREPARED.socketUrl + "&clientSurface=desktop&clientAppVersion=2.0.0");
       socket.open();
       yield* completeInitialConfig(socket);
       yield* Fiber.join(readyFiber);

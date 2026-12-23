@@ -1,5 +1,6 @@
 import {
   type AuthClientPresentationMetadata,
+  type OrchestrationClientOrigin,
   type AuthEnvironmentScope,
   type DesktopSshEnvironmentBootstrap,
   type DesktopSshEnvironmentTarget,
@@ -39,6 +40,7 @@ export class ClientPresentation extends Context.Service<
   ClientPresentation,
   {
     readonly metadata: AuthClientPresentationMetadata;
+    readonly origin?: OrchestrationClientOrigin;
     readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
   }
 >()("@notcodex/client-runtime/platform/capabilities/ClientPresentation") {}

@@ -1,4 +1,5 @@
-import { isLiquidGlassSupported, LiquidGlassView } from "@callstack/liquid-glass";
+import { GlassView } from "expo-glass-effect";
+import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../../native/native-glass";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
@@ -71,16 +72,16 @@ function SidebarHeaderButtonGroup(props: {
   readonly children: ReactNode;
   readonly colorScheme: "light" | "dark";
 }) {
-  if (isLiquidGlassSupported) {
+  if (NATIVE_LIQUID_GLASS_SUPPORTED) {
     return (
-      <LiquidGlassView
+      <GlassView
         colorScheme={props.colorScheme}
-        effect="regular"
-        interactive
+        glassEffectStyle="regular"
+        isInteractive
         style={styles.headerButtonGroup}
       >
         {props.children}
-      </LiquidGlassView>
+      </GlassView>
     );
   }
 

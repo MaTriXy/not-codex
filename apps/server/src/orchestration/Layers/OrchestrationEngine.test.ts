@@ -461,18 +461,21 @@ describe("OrchestrationEngine", () => {
     const createdAt = now();
 
     await system.run(
-      engine.dispatch({
-        type: "project.create",
-        commandId: CommandId.make("cmd-project-replay-create"),
-        projectId: asProjectId("project-replay"),
-        title: "Replay Project",
-        workspaceRoot: "/tmp/project-replay",
-        defaultModelSelection: {
-          instanceId: ProviderInstanceId.make("codex"),
-          model: "gpt-5-codex",
+      engine.dispatch(
+        {
+          type: "project.create",
+          commandId: CommandId.make("cmd-project-replay-create"),
+          projectId: asProjectId("project-replay"),
+          title: "Replay Project",
+          workspaceRoot: "/tmp/project-replay",
+          defaultModelSelection: {
+            instanceId: ProviderInstanceId.make("codex"),
+            model: "gpt-5-codex",
+          },
+          createdAt,
         },
-        createdAt,
-      }),
+        { origin: { surface: "cli" } },
+      ),
     );
     await system.run(
       engine.dispatch({
@@ -509,6 +512,11 @@ describe("OrchestrationEngine", () => {
       "project.created",
       "thread.created",
       "thread.deleted",
+    ]);
+    expect(events.map((event) => event.metadata.origin)).toEqual([
+      { surface: "cli" },
+      undefined,
+      undefined,
     ]);
     await system.dispose();
   });

@@ -1340,9 +1340,22 @@ both colors. Also verify the inspector toggle and Ctrl+W. Keep the broader
 picture-in-picture work in 32af2f0024 open. Server-hosted capture, file
 transfer to remote agents and optional input overlays still need their own ports.
 
+## V2 client attribution and draft submission
+
+The review through `35da581331` includes the CLI origin change in `2921050c69`.
+The engine accepts optional client information per command. Record the original
+surface and version in event metadata, including when one V2 message emits
+multiple events. A retry returns its original receipt. No attribution is required
+for older clients, and a claimed client surface never grants privileges.
+
+The mobile draft waits for submission and share handling before the parent
+sheet navigates. Preserve the offline outbox and live activity setup. The
+existing Expo glass module covers the remaining controls with the same
+non-glass fallbacks. The app configuration stays under `apps/mobile`.
+
 ## Continuing the review
 
-Resume the [bounded audit](./t3code-sync.md#local-audit) at `e9c4775e87`. The
+Resume the [bounded audit](./t3code-sync.md#local-audit) at `5ce92c2f19`. The
 orchestration replacement in `de34391427` touches 1,907 files and changes provider
 ownership. Test migration and reconnects using isolated copies of older databases.
 Review hosted services, analytics and product identity separately.

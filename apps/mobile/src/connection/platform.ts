@@ -1,3 +1,4 @@
+import Constants from "expo-constants";
 import {
   ClientPresentation,
   CloudSession,
@@ -144,6 +145,7 @@ const capabilitiesLayer = Layer.effectContext(
         ClientPresentation,
         ClientPresentation.of({
           metadata: authClientMetadata(),
+          origin: { surface: "mobile", appVersion: Constants.expoConfig?.version },
           scopes: AuthStandardClientScopes,
         }),
       ),

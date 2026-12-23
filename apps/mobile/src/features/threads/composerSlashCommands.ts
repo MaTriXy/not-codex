@@ -1,4 +1,8 @@
-import { searchProviderSkills, slashSkillQuery } from "@notcodex/client-runtime/providerSkills";
+import {
+  searchProviderSkills,
+  slashSkillQuery,
+  slashCommandSkills,
+} from "@notcodex/client-runtime/providerSkills";
 import type { ServerProvider } from "@notcodex/contracts";
 import type { ComposerCommandItem } from "./ComposerCommandPopover";
 
@@ -7,6 +11,7 @@ export function buildSlashCommandItems(
   selectedProviderStatus: Pick<ServerProvider, "driver" | "slashCommands" | "skills"> | null,
   hasThread: boolean,
   canChangeMode: boolean,
+  rangeStart = 0,
 ): ComposerCommandItem[] {
   const q = query.toLowerCase();
   const allBuiltIn = [
@@ -53,7 +58,7 @@ export function buildSlashCommandItems(
   }
 
   const skillItems = searchProviderSkills(
-    selectedProviderStatus?.skills ?? [],
+    slashCommandSkills(selectedProviderStatus?.skills, rangeStart),
     slashSkillQuery(q),
   ).map((skill) => ({
     id: `skill:${skill.name}`,

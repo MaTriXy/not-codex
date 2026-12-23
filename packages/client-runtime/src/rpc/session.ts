@@ -9,6 +9,7 @@ import * as RpcClient from "effect/unstable/rpc/RpcClient";
 import * as RpcSerialization from "effect/unstable/rpc/RpcSerialization";
 import * as Socket from "effect/unstable/socket/Socket";
 
+import { ClientPresentation } from "../platform/capabilities.ts";
 import { makeWsRpcProtocolClient, type WsRpcProtocolClient } from "./protocol.ts";
 import type {
   ConnectionAttemptError,
@@ -66,6 +67,7 @@ function mapSessionRpcError(error: InitialConfigError | ProbeError): ConnectionA
 }
 
 export const make = Effect.gen(function* () {
+  const { origin } = yield* ClientPresentation;
   const webSocketConstructor = yield* Socket.WebSocketConstructor;
 
   const connect = Effect.fnUntraced(function* (connection: PreparedConnection) {
@@ -92,7 +94,12 @@ export const make = Effect.gen(function* () {
         Effect.asVoid,
       ),
     });
-    const socketLayer = Socket.layerWebSocket(connection.socketUrl, {
+    const url = new URL(connection.socketUrl);
+    url.searchParams.delete("clientSurface");
+    url.searchParams.delete("clientAppVersion");
+    if (origin?.surface) url.searchParams.set("clientSurface", origin.surface);
+    if (origin?.appVersion) url.searchParams.set("clientAppVersion", origin.appVersion);
+    const socketLayer = Socket.layerWebSocket(url.toString(), {
       openTimeout: SOCKET_OPEN_TIMEOUT,
     }).pipe(Layer.provide(Layer.succeed(Socket.WebSocketConstructor, webSocketConstructor)));
     const protocolLayer = Layer.effect(

@@ -12,7 +12,7 @@
     "sha": "e0806d726e7d0143f59094036b5ced62ea2ec069"
   },
   "lastAudited": {
-    "sha": "3958111057c10c10350dd9c20ec2a2df00f504be"
+    "sha": "35da5813315dc4e0c20602ed1918ceccc916b7eb"
   },
   "lastIntegrated": {
     "sha": "1a6599437b6ad77330923819613cc28be3b33945"
@@ -5863,6 +5863,51 @@
       "sha": "d50a6fdc30a3e789bd62c39471c29510768429be",
       "disposition": "port",
       "notes": "Keep the first decoded dimensions throughout capture, letterbox resized frames and verify playback after a landscape to portrait resize."
+    },
+    {
+      "sha": "9b2d04317c68233782e0630464ac86d77d0686f3",
+      "disposition": "port",
+      "notes": "Use Expo GlassView for the Not Codex mobile controls, preserve color scheme, interaction and fallback views, and drop the extra native dependency."
+    },
+    {
+      "sha": "f86c5e8c8700b76250ed1073700a5b9db47e2d57",
+      "disposition": "port",
+      "notes": "Skip IDE detection and installation in periodic Claude capability probes. Leave agent sessions alone."
+    },
+    {
+      "sha": "ad38700ac678b8c8a0310d434a44d94a7ee6a47f",
+      "disposition": "reject",
+      "notes": "Keep local review policy. The upstream Macroscope diagnostic instructions address their service."
+    },
+    {
+      "sha": "2921050c698fb195e2f5590b7cfab8fdfe0ec729",
+      "disposition": "port",
+      "notes": "Accept CLI origins and carry optional client surface and version through the serialized V2 command queue, storage and replay. Attribute direct and live CLI project mutations while keeping actor and creation source distinct."
+    },
+    {
+      "sha": "bba79cc254b65969bde6b6bfc3032c3b5b9316ae",
+      "disposition": "port",
+      "notes": "Restrict slash skill completion to the prompt start in web and mobile. Preserve explicit skill completion, local menu settings and provider commands."
+    },
+    {
+      "sha": "746c932e164d49ddb4ac98a42176194b11bf0699",
+      "disposition": "port",
+      "notes": "Wait for the mobile draft removal guard to clear before replacing the parent sheet or returning from offline submission. Retain the share picker and outbox."
+    },
+    {
+      "sha": "4e8e64fc065a4a72535eee5fe60b689f5b48d35c",
+      "disposition": "reject",
+      "notes": "Do not apply upstream CodeRabbit status preferences to local reviews."
+    },
+    {
+      "sha": "038bf3739b871a56b2defdb09605344801448ced",
+      "disposition": "port",
+      "notes": "Remove the identical empty Expo stub at repository root. Keep apps/mobile/app.config.ts as the Not Codex configuration."
+    },
+    {
+      "sha": "35da5813315dc4e0c20602ed1918ceccc916b7eb",
+      "disposition": "port",
+      "notes": "Expose the horizontal scrollbar on wide Markdown tables and preserve vertical scroll chaining."
     }
   ]
 }

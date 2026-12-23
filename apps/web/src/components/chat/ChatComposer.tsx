@@ -172,6 +172,7 @@ import { type ContextWindowSnapshot, formatProviderDisplayName } from "../../lib
 import {
   formatProviderSkillDisplayName,
   searchProviderSkills,
+  slashCommandSkills,
 } from "@notcodex/client-runtime/providerSkills";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import type { ReviewCommentContext } from "../../reviewCommentContext";
@@ -1185,7 +1186,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       );
       const query = composerTrigger.query.trim().toLowerCase();
       const skillItems = (
-        settings.showSkillsInSlashMenu ? (selectedProviderStatus?.skills ?? []) : []
+        settings.showSkillsInSlashMenu
+          ? slashCommandSkills(selectedProviderStatus?.skills, composerTrigger.rangeStart)
+          : []
       )
         .filter((skill) => skill.enabled)
         .map((skill) => ({
