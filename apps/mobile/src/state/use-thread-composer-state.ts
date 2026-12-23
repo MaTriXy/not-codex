@@ -1,3 +1,4 @@
+import { codexSteerTarget } from "@notcodex/shared/waitingRuns";
 import { Alert } from "react-native";
 import {
   needsProviderHandoff,
@@ -177,10 +178,24 @@ export function useThreadComposerState() {
       }
 
       const queueAfterActive = mode === "queue_after_active";
+      const outgoingModel = resolveDraftModel(draft.modelSelection, thread.modelSelection);
+      const steerTurnId =
+        !queueAfterActive &&
+        supportsMessageDispatch &&
+        capabilities?.codexActiveSteering &&
+        !selectedThreadShell.hasPendingApprovals &&
+        !selectedThreadShell.hasPendingUserInput
+          ? codexSteerTarget(thread, {
+              text,
+              modelSelection: outgoingModel,
+              runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
+              interactionMode: draft.interactionMode ?? thread.interactionMode,
+            })
+          : undefined;
       const messageDispatchSource = mobileMessageDispatchSource(
         supportsMessageDispatch,
         attachments.length,
-        queueAfterActive && capabilities?.queuedImages === true,
+        !!steerTurnId || (queueAfterActive && capabilities?.queuedImages === true),
       );
       if (
         queueAfterActive &&
@@ -190,7 +205,6 @@ export function useThreadComposerState() {
           (draft.interactionMode ?? thread.interactionMode) !== selectedThreadShell.interactionMode)
       )
         return null;
-      const outgoingModel = resolveDraftModel(draft.modelSelection, thread.modelSelection);
       const modelSelectionCommand =
         !queueAfterActive &&
         capabilities?.threadModelSelection &&
@@ -205,6 +219,7 @@ export function useThreadComposerState() {
           messageId,
           commandId: CommandId.make(metadata.commandId),
           ...(messageDispatchSource ? { messageDispatchSource } : {}),
+          ...(steerTurnId ? { steerTurnId } : {}),
           ...(queueAfterActive ? { queueAfterActive: true as const } : {}),
           text,
           attachments,
@@ -229,6 +244,7 @@ export function useThreadComposerState() {
       supportsMessageDispatch,
       capabilities?.threadModelSelection,
       capabilities?.queuedImages,
+      capabilities?.codexActiveSteering,
       canQueueMessage,
       resolveDraftModel,
     ],

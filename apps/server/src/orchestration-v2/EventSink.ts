@@ -9,6 +9,7 @@ import type {
   RunId,
   ThreadId,
 } from "@notcodex/contracts";
+import { modelSelectionsEqual } from "@notcodex/shared/model";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
@@ -261,6 +262,34 @@ export const makeEventSink = Effect.gen(function* () {
               event = {
                 ...nextEvent,
                 payload: { ...nextEvent.payload, modelSelection: run.modelSelection },
+              };
+            }
+            if (
+              nextEvent.type === "thread.message-sent" &&
+              "turnId" in nextEvent.payload &&
+              command.type === "message.dispatch" &&
+              command.dispatchMode.type === "steer_active"
+            ) {
+              const target = yield* outbox.steering.target(
+                command.threadId,
+                nextEvent.payload.turnId ?? null,
+              );
+              if (
+                !target ||
+                ("targetRunId" in command.dispatchMode &&
+                  command.dispatchMode.targetRunId !== target.id) ||
+                (command.modelSelection &&
+                  !modelSelectionsEqual(command.modelSelection, target.modelSelection)) ||
+                (yield* sql`SELECT 1 FROM projection_thread_messages WHERE thread_id=${command.threadId} AND message_id=${command.messageId}`)
+                  .length
+              )
+                return yield* new OrchestrationCommandInvariantError({
+                  commandType: command.type,
+                  detail: "The message does not match the active run or has already been sent.",
+                });
+              event = {
+                ...nextEvent,
+                payload: { ...nextEvent.payload, steerTargetRunId: target.id },
               };
             }
             const turnId =

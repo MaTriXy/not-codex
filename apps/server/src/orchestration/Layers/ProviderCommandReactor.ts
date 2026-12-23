@@ -78,6 +78,7 @@ type ProviderIntentEvent = Extract<
       | "thread.meta-updated"
       | "thread.runtime-mode-set"
       | "thread.session-set"
+      | "thread.message-sent"
       | "thread.turn-start-requested"
       | "thread.turn-interrupt-requested"
       | "thread.approval-response-requested"
@@ -368,6 +369,7 @@ const make = Effect.gen(function* () {
   const appendProviderFailureActivity = (input: {
     readonly threadId: ThreadId;
     readonly kind:
+      | "provider.turn.steer.failed"
       | "provider.turn.start.failed"
       | "provider.turn.interrupt.failed"
       | "provider.approval.respond.failed"
@@ -1435,6 +1437,44 @@ const make = Effect.gen(function* () {
     });
   });
 
+  const processSteer = Effect.fn("processSteer")(function* (
+    event: Extract<ProviderIntentEvent, { type: "thread.message-sent" }>,
+  ) {
+    const { threadId, turnId, text, messageId, attachments } = event.payload;
+    const active = yield* outbox.steering.claim(event);
+    if (active === undefined) return;
+    const failure = Effect.fn("failSteer")(function* (detail: string) {
+      yield* outbox.steering.finish(event, detail);
+      yield* appendProviderFailureActivity({
+        threadId,
+        turnId,
+        kind: "provider.turn.steer.failed",
+        summary: "Could not steer the active turn",
+        detail,
+        createdAt: event.occurredAt,
+      });
+    });
+    if (!active) return yield* failure("The target run changed before delivery.");
+    const result = yield* Effect.exit(
+      providerService.sendTurn({
+        threadId,
+        modelSelection: active.modelSelection,
+        steer: {
+          expectedTurnId: active.turnId,
+          clientUserMessageId: messageId,
+          ...(active.nativeThreadId ? { nativeThreadId: active.nativeThreadId } : {}),
+        },
+        ...(text.trim() ? { input: text } : {}),
+        attachments: attachments ?? [],
+      }),
+    );
+    if (Exit.isFailure(result)) {
+      if (Cause.hasInterruptsOnly(result.cause)) return yield* Effect.interrupt;
+      return yield* failure(formatFailureDetail(result.cause));
+    }
+    yield* outbox.steering.finish(event);
+  });
+
   const processTurnInterruptRequested = Effect.fn("processTurnInterruptRequested")(function* (
     event: Extract<ProviderIntentEvent, { type: "thread.turn-interrupt-requested" }>,
   ) {
@@ -1692,6 +1732,9 @@ const make = Effect.gen(function* () {
       case "thread.session-set":
         yield* advanceQueue(event.payload.threadId);
         return;
+      case "thread.message-sent":
+        yield* processSteer(event);
+        return;
       case "thread.turn-start-requested":
         if (event.payload.queueAfterActive) {
           yield* advanceQueue(event.payload.threadId);
@@ -1764,6 +1807,7 @@ const make = Effect.gen(function* () {
         (event.type === "thread.session-set" &&
           event.payload.session.status !== "starting" &&
           event.payload.session.status !== "running") ||
+        (event.type === "thread.message-sent" && event.payload.steerTargetRunId !== undefined) ||
         event.type === "thread.turn-start-requested" ||
         event.type === "thread.turn-interrupt-requested" ||
         event.type === "thread.approval-response-requested" ||

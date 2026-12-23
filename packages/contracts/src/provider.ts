@@ -77,6 +77,13 @@ export const ProviderHistoryExchange = Schema.Struct({ prompt: HistoryText, answ
 export type ProviderHistoryExchange = typeof ProviderHistoryExchange.Type;
 
 export const ProviderSendTurnInput = Schema.Struct({
+  steer: Schema.optionalKey(
+    Schema.Struct({
+      expectedTurnId: TurnId,
+      nativeThreadId: Schema.optionalKey(TrimmedNonEmptyString),
+      clientUserMessageId: TrimmedNonEmptyString,
+    }),
+  ),
   history: Schema.optional(
     Schema.Array(ProviderHistoryExchange).check(
       Schema.isMaxLength(PROVIDER_HISTORY_EXCHANGE_LIMIT),

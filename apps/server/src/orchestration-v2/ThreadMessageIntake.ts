@@ -3,6 +3,7 @@ import type {
   OrchestrationEvent,
   OrchestrationReadModel,
 } from "@notcodex/contracts";
+import { canSteerCodexMessage } from "@notcodex/shared/composerInlineTokens";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { OrchestrationCommandInvariantError } from "../orchestration/Errors.ts";
@@ -37,6 +38,25 @@ export const dispatchMessage = Effect.fn("ThreadMessageIntake.dispatch")(functio
     command,
     threadId: command.threadId,
   });
+  const steer =
+    command.type === "message.dispatch" && command.dispatchMode.type === "steer_active"
+      ? command.dispatchMode
+      : undefined;
+  const active = targetThread.session;
+  if (
+    steer &&
+    (active?.status !== "running" ||
+      active.providerName !== "codex" ||
+      !active.activeTurnId ||
+      ("targetTurnId" in steer && steer.targetTurnId !== active.activeTurnId) ||
+      input.sourcePlanRef ||
+      !canSteerCodexMessage(input.text) ||
+      (!input.text.trim() && !input.attachments.length))
+  )
+    return yield* new OrchestrationCommandInvariantError({
+      commandType: command.type,
+      detail: "This message cannot steer the active Codex turn. Send it as a new turn.",
+    });
   const sourceProposedPlan = input.sourcePlanRef;
   const sourceThread = sourceProposedPlan
     ? yield* requireThread({
@@ -80,7 +100,7 @@ export const dispatchMessage = Effect.fn("ThreadMessageIntake.dispatch")(functio
       role: "user",
       text: input.text,
       attachments: input.attachments,
-      turnId: null,
+      turnId: steer ? (active?.activeTurnId ?? null) : null,
       streaming: false,
       createdAt: createdAt,
       updatedAt: createdAt,
@@ -148,5 +168,5 @@ export const dispatchMessage = Effect.fn("ThreadMessageIntake.dispatch")(functio
     });
   }
 
-  return [...lifecycleResetEvents, userMessageEvent, turnStartRequestedEvent];
+  return [...lifecycleResetEvents, userMessageEvent, ...(steer ? [] : [turnStartRequestedEvent])];
 });

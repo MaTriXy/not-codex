@@ -894,6 +894,14 @@ export const OrchestrationV2MessageDispatch = Schema.Struct({
   sourcePlanRef: Schema.optional(SourceProposedPlanReference),
   dispatchMode: Schema.Union([
     Schema.Struct({ type: Schema.Literals(["start_immediately", "queue_after_active"]) }),
+    Schema.Struct({ type: Schema.Literal("steer_active"), targetRunId: RunId }).annotate({
+      parseOptions: { onExcessProperty: "error" },
+    }),
+    // Existing thread snapshots expose the provider turn. The server binds it
+    // to the owning run in the transaction that accepts the message.
+    Schema.Struct({ type: Schema.Literal("steer_active"), targetTurnId: TurnId }).annotate({
+      parseOptions: { onExcessProperty: "error" },
+    }),
     DeferredThreadLaunch,
   ]),
 }).annotate({ parseOptions: { onExcessProperty: "error" } });
@@ -1498,6 +1506,7 @@ export const ThreadInteractionModeSetPayload = Schema.Struct({
 });
 
 export const ThreadMessageSentPayload = Schema.Struct({
+  steerTargetRunId: Schema.optionalKey(RunId),
   editedQueuedRunId: Schema.optionalKey(RunId),
   editedQueuedAttachmentsHash: Schema.optionalKey(Schema.String),
   editedQueuedModelSelection: Schema.optionalKey(ModelSelection),

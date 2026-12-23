@@ -3,6 +3,7 @@ import {
   ORCHESTRATION_WS_METHODS,
   type ClientOrchestrationCommand,
   type ChatAttachment,
+  type TurnId,
 } from "@notcodex/contracts";
 import * as Crypto from "effect/Crypto";
 import * as DateTime from "effect/DateTime";
@@ -56,6 +57,7 @@ export type QueueThreadMessageInput = Omit<
   CommandInput<"message.dispatch">,
   "createdBy" | "dispatchMode"
 >;
+export type SteerThreadMessageInput = QueueThreadMessageInput & { readonly targetTurnId: TurnId };
 export type SetThreadModelSelectionInput = CommandInput<"thread.model-selection.set">;
 export type SwitchThreadProviderInput = CommandInput<"provider.switch">;
 export type EditQueuedRunInput = CommandInput<"queued-run.edit">;
@@ -385,6 +387,18 @@ export const queueThreadMessage: (input: QueueThreadMessageInput) => CommandEffe
     type: "message.dispatch",
     createdBy: "user",
     dispatchMode: { type: "queue_after_active" },
+    commandId: yield* commandId(input),
+  });
+});
+
+export const steerThreadMessage: (input: SteerThreadMessageInput) => CommandEffect = Effect.fn(
+  "EnvironmentCommands.steerThreadMessage",
+)(function* ({ targetTurnId, ...input }) {
+  return yield* dispatch({
+    ...input,
+    type: "message.dispatch",
+    createdBy: "user",
+    dispatchMode: { type: "steer_active", targetTurnId },
     commandId: yield* commandId(input),
   });
 });

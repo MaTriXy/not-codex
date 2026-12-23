@@ -168,15 +168,28 @@ const makeOrchestrationEngine = Effect.gen(function* () {
             original.value.commandId === command.commandId
               ? original.value.payload
               : undefined;
-          const mode =
-            request?.deferredLaunch && !request.deferredLaunch.continueFrom
+          const steering =
+            Option.isSome(original) &&
+            original.value.type === "thread.message-sent" &&
+            original.value.commandId === command.commandId &&
+            original.value.payload.steerTargetRunId
+              ? original.value.payload
+              : undefined;
+          const messageId = request?.messageId ?? steering?.messageId;
+          const mode = steering
+            ? "steer_active"
+            : request?.deferredLaunch && !request.deferredLaunch.continueFrom
               ? "defer_start"
               : request?.queueAfterActive
                 ? "queue_after_active"
                 : "start_immediately";
           const requested = command.dispatchMode;
           if (
-            request?.messageId !== command.messageId ||
+            messageId !== command.messageId ||
+            (requested.type === "steer_active" &&
+              ("targetRunId" in requested
+                ? requested.targetRunId !== steering?.steerTargetRunId
+                : requested.targetTurnId !== steering?.turnId)) ||
             mode !== requested.type ||
             (requested.type === "defer_start" &&
               (request?.deferredLaunch?.projectId !== requested.createThread.projectId ||
@@ -191,7 +204,7 @@ const makeOrchestrationEngine = Effect.gen(function* () {
               receiptCommandType: mode,
               commandType: command.dispatchMode.type,
               receiptAggregateKind: "message",
-              receiptAggregateId: request?.messageId ?? "unknown",
+              receiptAggregateId: messageId ?? "unknown",
               commandAggregateKind: "message",
               commandAggregateId: command.messageId,
             });

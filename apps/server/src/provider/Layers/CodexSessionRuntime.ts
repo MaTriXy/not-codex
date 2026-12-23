@@ -11,6 +11,7 @@ import {
   type ProviderInteractionMode,
   type ProviderRequestKind,
   type ProviderSession,
+  type ProviderSendTurnInput,
   type ProviderHistoryExchange,
   type ProviderTurnStartResult,
   type ProviderUserInputAnswers,
@@ -117,6 +118,7 @@ export interface CodexSessionRuntimeOptions {
 }
 
 export interface CodexSessionRuntimeSendTurnInput {
+  readonly steer?: ProviderSendTurnInput["steer"];
   readonly history?: ReadonlyArray<ProviderHistoryExchange>;
   readonly input?: string;
   readonly attachments?: ReadonlyArray<{
@@ -167,7 +169,13 @@ export type CodexSessionRuntimeError =
   | CodexSessionRuntimePendingApprovalNotFoundError
   | CodexSessionRuntimePendingUserInputNotFoundError
   | CodexSessionRuntimeInvalidUserInputAnswersError
+  | CodexSessionRuntimeSteerError
   | CodexSessionRuntimeThreadIdMissingError;
+
+class CodexSessionRuntimeSteerError extends Schema.TaggedErrorClass<CodexSessionRuntimeSteerError>()(
+  "CodexSessionRuntimeSteerError",
+  { message: Schema.String },
+) {}
 
 export class CodexSessionRuntimePendingApprovalNotFoundError extends Schema.TaggedErrorClass<CodexSessionRuntimePendingApprovalNotFoundError>()(
   "CodexSessionRuntimePendingApprovalNotFoundError",
@@ -353,6 +361,13 @@ function buildCodexCollaborationMode(input: {
   };
 }
 
+function codexTurnInput(
+  prompt: string | undefined,
+  attachments: CodexSessionRuntimeSendTurnInput["attachments"],
+) {
+  return [...(prompt ? [{ type: "text" as const, text: prompt }] : []), ...(attachments ?? [])];
+}
+
 export function buildTurnStartParams(input: {
   readonly threadId: string;
   readonly runtimeMode: RuntimeMode;
@@ -369,18 +384,9 @@ export function buildTurnStartParams(input: {
   CodexTurnStartParamsWithCollaborationMode,
   CodexErrors.CodexAppServerProtocolParseError
 > {
-  const turnInput: Array<EffectCodexSchema.V2TurnStartParams__UserInput> = [];
-  if (input.prompt) {
-    turnInput.push({
-      type: "text",
-      text: input.prompt,
-    });
-  }
-  for (const attachment of input.attachments ?? []) {
-    turnInput.push(attachment);
-  }
-
+  const turnInput = codexTurnInput(input.prompt, input.attachments);
   const config = runtimeModeToThreadConfig(input.runtimeMode);
+
   const collaborationMode = buildCodexCollaborationMode({
     ...(input.interactionMode ? { interactionMode: input.interactionMode } : {}),
     ...(input.model ? { model: input.model } : {}),
@@ -1991,6 +1997,30 @@ export const makeCodexSessionRuntime = (
       sendTurn: (input) =>
         Effect.gen(function* () {
           const providerThreadId = yield* readProviderThreadId;
+          if (input.steer) {
+            const session = yield* Ref.get(sessionRef);
+            const expected = input.steer.expectedTurnId;
+            if (
+              (input.steer.nativeThreadId && input.steer.nativeThreadId !== providerThreadId) ||
+              session.status !== "running" ||
+              session.activeTurnId !== expected ||
+              input.history?.length
+            )
+              return yield* new CodexSessionRuntimeSteerError({
+                message: "The targeted Codex turn is no longer available for steering.",
+              });
+            const response = yield* client.request("turn/steer", {
+              expectedTurnId: expected,
+              clientUserMessageId: input.steer.clientUserMessageId,
+              threadId: providerThreadId,
+              input: codexTurnInput(input.input, input.attachments),
+            });
+            if (response.turnId !== expected)
+              return yield* new CodexSessionRuntimeSteerError({
+                message: "Codex acknowledged a different turn.",
+              });
+            return { threadId: options.threadId, turnId: expected };
+          }
           if (hasConfiguredMcpServer(options.appServerArgs)) {
             yield* client.request("config/mcpServer/reload", undefined).pipe(
               Effect.catch((cause) =>

@@ -1,9 +1,35 @@
+import { canSteerCodexMessage } from "./composerInlineTokens.ts";
+import { modelSelectionsEqual } from "./model.ts";
 import type {
+  OrchestrationThread,
   OrchestrationEvent,
   ChatAttachment,
   UploadChatAttachment,
   RunId,
 } from "@notcodex/contracts";
+
+// Capture the turn from the rendered thread before async uploads or a
+// reconnect. A delivery must never retarget the next turn on that thread.
+export function codexSteerTarget(
+  thread: Pick<
+    OrchestrationThread,
+    "modelSelection" | "session" | "runtimeMode" | "interactionMode"
+  >,
+  send: Pick<OrchestrationThread, "modelSelection" | "runtimeMode" | "interactionMode"> & {
+    text: string;
+  },
+) {
+  const session = thread.session;
+  return session?.status === "running" &&
+    session.providerName === "codex" &&
+    session.providerInstanceId === send.modelSelection.instanceId &&
+    thread.runtimeMode === send.runtimeMode &&
+    thread.interactionMode === send.interactionMode &&
+    modelSelectionsEqual(thread.modelSelection, send.modelSelection) &&
+    canSteerCodexMessage(send.text)
+    ? (session.activeTurnId ?? undefined)
+    : undefined;
+}
 
 /** A retry belongs to one failed setup, never to a later send or workspace. */
 export function invalidatesPreparedRun(event: OrchestrationEvent): boolean {

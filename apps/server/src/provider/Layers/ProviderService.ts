@@ -702,8 +702,16 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
       const routed = yield* resolveRoutableSession({
         threadId: input.threadId,
         operation: "ProviderService.sendTurn",
-        allowRecovery: true,
+        allowRecovery: !input.steer,
       });
+      if (
+        input.steer &&
+        (routed.adapter.provider !== "codex" || input.history?.length || !input.modelSelection)
+      )
+        return yield* toValidationError(
+          "ProviderService.sendTurn",
+          "Steering requires a live Codex turn on the selected provider.",
+        );
       if (input.modelSelection && input.modelSelection.instanceId !== routed.instanceId) {
         return yield* toValidationError(
           "ProviderService.sendTurn",
@@ -720,6 +728,8 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
       // even when that turn never invokes an MCP tool.
       yield* McpSessionRegistry.touchActiveMcpThread(input.threadId);
       const turn = yield* routed.adapter.sendTurn(input);
+      // A terminal event may already have settled the turn during the RPC.
+      if (input.steer) return turn;
       yield* directory.upsert({
         threadId: input.threadId,
         provider: routed.adapter.provider,

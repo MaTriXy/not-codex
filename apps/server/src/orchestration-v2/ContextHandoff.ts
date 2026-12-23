@@ -101,9 +101,26 @@ export const makeContextHandoffs = Effect.gen(function* () {
     // column in SQLite. Never include tool payloads, attachments or queued text.
     // A code point beyond the limit distinguishes an exact fit from a cut.
     const readLimit = PROVIDER_HISTORY_TEXT_LIMIT + 1;
-    const exchanges = yield* sql<
-      ProviderHistoryExchange & { position: number }
-    >`SELECT t.row_id AS position, substr(u.text,1,${readLimit}) AS prompt, substr(a.text,1,${readLimit}) AS answer
+    // Include acknowledged steers only while both the original prompt and
+    // the follow-up still belong to the visible, completed run. Bound the
+    // most recent follow-ups before concatenating them in delivery order.
+    const exchanges = yield* sql<ProviderHistoryExchange & { position: number }>`WITH steers AS (
+      SELECT e.event_sequence, m.turn_id, json_extract(r.payload_json,'$.userMessageId') AS original,
+        substr(m.text,1,${readLimit}) AS body
+      FROM orchestration_v2_effect_outbox e
+      JOIN orchestration_v2_projection_runs r ON r.run_id=json_extract(e.payload_json,'$.runId')
+        AND r.thread_id=e.thread_id AND r.status='completed'
+      JOIN projection_thread_messages m ON m.thread_id=e.thread_id
+        AND m.message_id=json_extract(e.payload_json,'$.messageId') AND m.role='user'
+        AND m.turn_id=json_extract(e.payload_json,'$.turnId')
+      WHERE e.thread_id=${threadId} AND e.status='succeeded' AND e.effect_type='provider-turn.steer'
+        AND m.text <> ''
+      ORDER BY e.event_sequence DESC LIMIT ${PROVIDER_HISTORY_EXCHANGE_LIMIT}
+    )
+    SELECT t.row_id AS position, substr(u.text || COALESCE((
+      SELECT char(10) || group_concat(body,char(10) ORDER BY event_sequence)
+      FROM steers WHERE turn_id=t.turn_id AND original=t.pending_message_id
+    ),''),1,${readLimit}) AS prompt, substr(a.text,1,${readLimit}) AS answer
       FROM projection_turns t
       LEFT JOIN projection_thread_messages u ON u.thread_id=t.thread_id AND u.message_id=t.pending_message_id AND u.role='user'
       LEFT JOIN projection_thread_messages a ON a.thread_id=t.thread_id AND a.message_id=t.assistant_message_id AND a.role='assistant' AND a.is_streaming=0
