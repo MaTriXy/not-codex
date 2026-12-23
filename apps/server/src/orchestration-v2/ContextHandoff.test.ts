@@ -1,6 +1,11 @@
 import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@notcodex/contracts";
 import { expect, it } from "vite-plus/test";
-import { inlineContext } from "./ContextHandoff.ts";
+import { selectHistory, renderInlineHistory } from "../provider/HandoffHistory.ts";
+
+function inlineContext(...args: Parameters<typeof selectHistory>) {
+  const history = selectHistory(...args);
+  return history && renderInlineHistory(args[0], history);
+}
 
 it("quotes exchanges chronologically and preserves the current message", () => {
   const history = [
@@ -27,4 +32,16 @@ it("defers a transfer for a command or when the user's text needs the whole budg
   expect(result).toContain("question-0");
   expect(result).not.toContain("question-23");
   expect(result.length).toBeLessThan(33000);
+});
+
+it("clips historical text at grapheme boundaries and preserves quoted whitespace", () => {
+  const before = " ".repeat(2) + "x".repeat(3069);
+  const result = selectHistory("continue", [
+    { prompt: before + "e\u0301", answer: before + "👩‍💻" },
+    { prompt: "  original  ", answer: null },
+  ]);
+  expect(result).toEqual([
+    { prompt: "  original  ", answer: null },
+    { prompt: before + "…", answer: before + "…" },
+  ]);
 });

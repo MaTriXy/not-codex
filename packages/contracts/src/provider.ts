@@ -65,7 +65,23 @@ export const ProviderSessionStartInput = Schema.Struct({
 });
 export type ProviderSessionStartInput = typeof ProviderSessionStartInput.Type;
 
+// Internal provider boundary only. Completed text is selected from the
+// server projection, never accepted as part of a client turn command.
+export const PROVIDER_HISTORY_TEXT_LIMIT = 3072;
+export const PROVIDER_HISTORY_EXCHANGE_LIMIT = 24;
+// SQLite counts code points. Each can take two UTF-16 units in a provider request.
+const HistoryText = Schema.NullOr(
+  Schema.String.check(Schema.isMaxLength(PROVIDER_HISTORY_TEXT_LIMIT * 2)),
+);
+export const ProviderHistoryExchange = Schema.Struct({ prompt: HistoryText, answer: HistoryText });
+export type ProviderHistoryExchange = typeof ProviderHistoryExchange.Type;
+
 export const ProviderSendTurnInput = Schema.Struct({
+  history: Schema.optional(
+    Schema.Array(ProviderHistoryExchange).check(
+      Schema.isMaxLength(PROVIDER_HISTORY_EXCHANGE_LIMIT),
+    ),
+  ),
   threadId: ThreadId,
   input: Schema.optional(
     TrimmedNonEmptyString.check(Schema.isMaxLength(PROVIDER_SEND_TURN_MAX_INPUT_CHARS)),

@@ -883,10 +883,12 @@ routing.layer("ProviderServiceLive routing", (it) => {
       yield* provider.sendTurn({
         threadId: session.threadId,
         input: "use this screenshot",
+        history: [{ prompt: "previous", answer: "response" }],
         attachments: [attachment],
       });
 
       const turnInput = routing.codex.sendTurn.mock.calls[0]?.[0] as ProviderSendTurnInput;
+      assert.deepEqual(turnInput.history, [{ prompt: "previous", answer: "response" }]);
       assert.equal(turnInput.input, `use this screenshot\n\n${pathLine}`);
 
       routing.codex.sendTurn.mockClear();

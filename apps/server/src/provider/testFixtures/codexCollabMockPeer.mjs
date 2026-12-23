@@ -91,6 +91,24 @@ rl.on("line", (line) => {
     write({ id, result: fixture.responses.threadStart });
     return;
   }
+  if (script.injection && (method === "thread/inject_items" || method === "turn/start")) {
+    NodeFS.appendFileSync(
+      `${process.env.NOT_CODEX_COLLAB_SCRIPT}.requests`,
+      `${JSON.stringify({ method, params: message.params })}\n`,
+    );
+    if (method === "thread/inject_items") {
+      if (script.injection === "accepted") write({ id, result: {} });
+      else
+        write({
+          id,
+          error: {
+            code: script.injection === "unsupported" ? -32601 : -32603,
+            message: "injection failed",
+          },
+        });
+      return;
+    }
+  }
   if (method === "turn/start") {
     const turnId = script.turnIds?.[turnStartCount];
     const turn = turnId

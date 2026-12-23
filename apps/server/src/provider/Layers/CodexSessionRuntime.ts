@@ -1,3 +1,4 @@
+import { historyResponseItems, renderInlineHistory } from "../HandoffHistory.ts";
 import {
   ApprovalRequestId,
   DEFAULT_MODEL,
@@ -10,6 +11,7 @@ import {
   type ProviderInteractionMode,
   type ProviderRequestKind,
   type ProviderSession,
+  type ProviderHistoryExchange,
   type ProviderTurnStartResult,
   type ProviderUserInputAnswers,
   RuntimeMode,
@@ -115,6 +117,7 @@ export interface CodexSessionRuntimeOptions {
 }
 
 export interface CodexSessionRuntimeSendTurnInput {
+  readonly history?: ReadonlyArray<ProviderHistoryExchange>;
   readonly input?: string;
   readonly attachments?: ReadonlyArray<{
     readonly type: "localImage";
@@ -2000,10 +2003,28 @@ export const makeCodexSessionRuntime = (
           const normalizedModel = normalizeCodexModelSlug(
             input.model ?? (yield* Ref.get(sessionRef)).model,
           );
+          let prompt = input.input;
+          if (input.history?.length) {
+            // Only an unknown method proves no history was appended. A lost
+            // response or protocol error must never duplicate the transfer.
+            const injected = yield* client
+              .request("thread/inject_items", {
+                threadId: providerThreadId,
+                items: historyResponseItems(input.history),
+              })
+              .pipe(
+                Effect.as(true),
+                Effect.catchTags({
+                  CodexAppServerRequestError: (error) =>
+                    error.code === -32601 ? Effect.succeed(false) : Effect.fail(error),
+                }),
+              );
+            if (!injected) prompt = renderInlineHistory(prompt ?? "", input.history);
+          }
           const params = yield* buildTurnStartParams({
             threadId: providerThreadId,
             runtimeMode: options.runtimeMode,
-            ...(input.input ? { prompt: input.input } : {}),
+            ...(prompt ? { prompt } : {}),
             ...(input.attachments ? { attachments: input.attachments } : {}),
             ...(normalizedModel ? { model: normalizedModel } : {}),
             ...(input.serviceTier ? { serviceTier: input.serviceTier } : {}),

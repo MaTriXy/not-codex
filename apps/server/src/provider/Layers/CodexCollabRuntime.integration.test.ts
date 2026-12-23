@@ -9,6 +9,7 @@
  */
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -17,7 +18,7 @@ import { ThreadId, TurnId } from "@notcodex/contracts";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
-import { assert, describe } from "vite-plus/test";
+import { assert, beforeAll, describe } from "vite-plus/test";
 
 import wireFixture from "../testFixtures/codexMultiAgentWire.json" with { type: "json" };
 import { makeCodexSessionRuntime } from "./CodexSessionRuntime.ts";
@@ -146,10 +147,90 @@ function readRecordedRequests() {
     .map((line) => JSON.parse(line) as { method: string; params: Record<string, unknown> });
 }
 
-const scriptPath = NodePath.join(import.meta.dirname, "../testFixtures/.collab-script.json");
+let scriptPath: string;
 const peerPath = NodePath.join(import.meta.dirname, "../testFixtures/codexCollabMockPeer.sh");
 
 describe("CodexSessionRuntime collab integration", () => {
+  // Each suite owns its peer script and logs, including when a targeted run
+  // overlaps the full server suite in the same checkout.
+  beforeAll(() => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-peer-"));
+    scriptPath = NodePath.join(dir, "script.json");
+    return () => NodeFS.rmSync(dir, { recursive: true, force: true });
+  });
+
+  for (const outcome of ["accepted", "unsupported", "ambiguous"] as const) {
+    it.effect(`delivers a provider transfer once when Codex injection is ${outcome}`, () =>
+      Effect.gen(function* () {
+        const script = { rootThreadId: ROOT, notifications: [], injection: outcome };
+        // @effect-diagnostics-next-line preferSchemaOverJson:off
+        NodeFS.writeFileSync(scriptPath, JSON.stringify(script), "utf8");
+        NodeFS.rmSync(`${scriptPath}.requests`, { force: true });
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            NodeFS.rmSync(scriptPath, { force: true });
+            NodeFS.rmSync(`${scriptPath}.requests`, { force: true });
+          }),
+        );
+        const runtime = yield* makeCodexSessionRuntime({
+          threadId: ThreadId.make("provider-switch"),
+          binaryPath: peerPath,
+          cwd: "/tmp",
+          runtimeMode: "approval-required",
+          environment: { ...process.env, NOT_CODEX_COLLAB_SCRIPT: scriptPath },
+        });
+        yield* runtime.start();
+        const result = yield* Effect.result(
+          runtime.sendTurn({
+            input: "continue",
+            history: [{ prompt: "earlier question", answer: "earlier answer" }],
+            attachments: [{ type: "localImage", path: "/tmp/attached.png" }],
+          }),
+        );
+        const requests = readRecordedRequests();
+        assert.equal(requests[0]?.method, "thread/inject_items");
+        assert.equal(requests[0]?.params.threadId, ROOT);
+        const items = requests[0]?.params.items as Array<unknown>;
+        assert.lengthOf(items, 3);
+        assert.deepEqual(items.slice(1), [
+          {
+            type: "message",
+            role: "user",
+            content: [{ type: "input_text", text: "earlier question" }],
+          },
+          {
+            type: "message",
+            role: "assistant",
+            content: [{ type: "output_text", text: "earlier answer" }],
+          },
+        ]);
+        if (outcome === "ambiguous") {
+          assert.equal(result._tag, "Failure");
+          assert.lengthOf(requests, 1);
+          return;
+        }
+        assert.equal(result._tag, "Success");
+        assert.deepEqual(
+          requests.map((r) => r.method),
+          ["thread/inject_items", "turn/start"],
+        );
+        const input = requests[1]?.params.input as Array<{
+          type: string;
+          text?: string;
+          path?: string;
+        }>;
+        assert.deepInclude(input, { type: "localImage", path: "/tmp/attached.png" });
+        const text = input.find((item) => item.type === "text")?.text;
+        if (outcome === "accepted") assert.equal(text, "continue");
+        else {
+          assert.include(text, "earlier question");
+          assert.include(text, "earlier answer");
+          assert.match(text ?? "", /User message:\ncontinue$/);
+        }
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    );
+  }
+
   it.effect("looks up child model metadata once after activity registration", () =>
     Effect.gen(function* () {
       const script = {

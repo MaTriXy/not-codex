@@ -441,11 +441,13 @@ sessionErrorLayer("CodexAdapterLive session errors", (it) => {
       const runtime = customRuntimeFactory.lastRuntime;
       NodeAssert.ok(runtime);
       runtime.sendTurnImpl.mockClear();
+      const history = [{ prompt: "first", answer: "second" }];
 
       yield* Effect.ignore(
         adapter.sendTurn({
           threadId: asThreadId("sess-custom-instance"),
           input: "hello",
+          history,
           modelSelection: createModelSelection(
             ProviderInstanceId.make("codex_personal"),
             "gpt-5.3-codex",
@@ -460,6 +462,7 @@ sessionErrorLayer("CodexAdapterLive session errors", (it) => {
 
       NodeAssert.deepStrictEqual(runtime.sendTurnImpl.mock.calls[0]?.[0], {
         input: "hello",
+        history,
         model: "gpt-5.3-codex",
         effort: "high",
         serviceTier: "flex",
