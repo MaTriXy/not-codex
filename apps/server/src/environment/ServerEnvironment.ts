@@ -162,6 +162,7 @@ export const make = Effect.gen(function* () {
       queuedRunModelEdit: true,
       queuedRunAttachmentEdit: true,
       queuedRunEdit: true,
+      preparedRunRetry: true,
       queueHold: true,
       queuedRunReorder: true,
       queuedRunCancel: true,

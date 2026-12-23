@@ -13,7 +13,7 @@ import {
 } from "@notcodex/contracts";
 import type { OrchestrationThread } from "@notcodex/contracts";
 
-import { waitingQueueControls } from "./threads.ts";
+import { threadDeliveryControls, waitingQueueControls } from "./threads.ts";
 import { applyThreadDetailEvent } from "./threadReducer.ts";
 
 const baseEventFields = {
@@ -48,6 +48,68 @@ const baseThread: OrchestrationThread = {
 };
 
 describe("applyThreadDetailEvent", () => {
+  it("offers setup retry without neighbors only on capable servers and releases held neighbors on replay", () => {
+    const runId = RunId.make("setup");
+    const common = {
+      ...baseEventFields,
+      sequence: 2,
+      occurredAt: baseThread.createdAt,
+      aggregateKind: "thread",
+      aggregateId: baseThread.id,
+    } as const;
+    const failed = applyThreadDetailEvent(baseThread, {
+      ...common,
+      type: "thread.session-set",
+      payload: {
+        threadId: baseThread.id,
+        holdQueue: true,
+        failedPreparationRunId: runId,
+        session: {
+          threadId: baseThread.id,
+          status: "error",
+          providerName: "codex",
+          runtimeMode: "full-access",
+          activeTurnId: null,
+          lastError: "worktree failed",
+          updatedAt: baseThread.createdAt,
+        },
+      },
+    });
+    if (failed.kind !== "updated") throw new Error("Expected failure");
+    const commands: unknown[] = [];
+    const send = (input: unknown) => {
+      commands.push(input);
+    };
+    expect(threadDeliveryControls(failed.thread, {}, send).retryPreparation).toBeUndefined();
+    threadDeliveryControls(failed.thread, { preparedRunRetry: true }, send).retryPreparation?.();
+    expect(commands).toEqual([{ type: "prepared-run.retry", threadId: baseThread.id, runId }]);
+    const neighbor = {
+      runId: RunId.make("later"),
+      messageId: MessageId.make("second"),
+      queueHeld: true,
+    };
+    const retried = applyThreadDetailEvent(
+      { ...failed.thread, waitingRuns: [neighbor] },
+      {
+        ...common,
+        sequence: 3,
+        type: "thread.turn-start-requested",
+        payload: {
+          threadId: baseThread.id,
+          preparationRetry: true,
+          releasedRunId: runId,
+          messageId: MessageId.make("first"),
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          createdAt: baseThread.createdAt,
+        },
+      },
+    );
+    if (retried.kind !== "updated") throw new Error("Expected retry");
+    expect(retried.thread.failedPreparationRunId).toBeUndefined();
+    expect(retried.thread.waitingRuns).toEqual([{ ...neighbor, queueHeld: false }]);
+  });
+
   it("tracks the ordered queue without changing the live turn or its settings", () => {
     const event = {
       ...baseEventFields,

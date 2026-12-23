@@ -3084,6 +3084,209 @@ describe("ProviderCommandReactor", () => {
     },
   );
 
+  async function failedPreparation(fixture: { branch?: string; alone?: boolean } = {}) {
+    const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-preparation-"));
+    const options = { baseDir, fileBacked: true };
+    const gate = Deferred.makeUnsafe<void>();
+    const harness = await createHarness({ ...options, serverActivation: Deferred.await(gate) });
+    const input = turnFor("thread-1");
+    const image = {
+      type: "image",
+      id: "thread-1-original",
+      name: "original.png",
+      mimeType: "image/png",
+      sizeBytes: 6,
+    } as const;
+    const turn = { ...input, message: { ...input.message, attachments: [image] } };
+    const worktreePath = NodePath.join(baseDir, "missing-worktree");
+    await harness.runEffect(
+      harness.engine.dispatch({
+        type: "thread.meta.update",
+        threadId: turn.threadId,
+        commandId: CommandId.make("branch"),
+        worktreePath,
+        branch: fixture.branch ?? "retry-branch",
+      }),
+    );
+    harness.createWorktree.mockImplementationOnce(() =>
+      Effect.die(new Error("Git worktree failed")),
+    );
+    await harness.runEffect(harness.engine.dispatch(turn));
+    if (!fixture.alone)
+      await harness.runEffect(harness.engine.dispatch(queueAfterActive("neighbor")));
+    await harness.runEffect(Deferred.succeed(gate, undefined));
+    await waitFor(async () => (await harness.history()).runs[0]?.status === "failed");
+    await harness.drain();
+    const run = (await harness.history()).runs[0]!;
+    const retry = {
+      type: "prepared-run.retry",
+      threadId: turn.threadId,
+      commandId: CommandId.make("retry-setup"),
+      runId: run.id,
+    } as const;
+    return { harness, retry, turn, options, worktreePath };
+  }
+
+  it("keeps a temporary branch stable until the prepared run is claimed", async () => {
+    const { retry, options } = await failedPreparation({
+      branch: "notcodex/1234abcd",
+      alone: true,
+    });
+    await closeHarness();
+    const gate = Deferred.makeUnsafe<void>();
+    const next = await createHarness({
+      ...options,
+      startSessionEffect: (session) => Deferred.await(gate).pipe(Effect.as(session)),
+    });
+    next.generateBranchName.mockImplementation(() =>
+      Effect.succeed({ branch: "feature/generated" }),
+    );
+    await next.runEffect(next.engine.dispatch(retry));
+    await waitFor(() => next.startSession.mock.calls.length === 1);
+    expect(next.generateBranchName).not.toHaveBeenCalled();
+    await next.runEffect(Deferred.succeed(gate, undefined));
+    await waitFor(() => next.renameBranch.mock.calls.length === 1);
+    await waitFor(async () => (await next.history()).runs[0]?.status === "running");
+    expect(next.sendTurn).toHaveBeenCalledTimes(1);
+  });
+
+  it("retries the same prepared run before its held neighbor across two restarts", async () => {
+    const { harness, retry, turn, options, worktreePath } = await failedPreparation();
+    expect(harness.sendTurn).not.toHaveBeenCalled();
+    expect((await harness.detail())?.failedPreparationRunId).toBe(retry.runId);
+    expect((await harness.readModel()).threads[0]?.failedPreparationRunId).toBe(retry.runId);
+    await closeHarness();
+    const second = await createHarness({ ...options, serverActivation: Effect.never });
+    expect((await second.detail())?.failedPreparationRunId).toBe(retry.runId);
+    await expect(
+      second.runEffect(
+        second.engine.dispatch({
+          ...retry,
+          commandId: CommandId.make("foreign"),
+          threadId: ThreadId.make("thread-2"),
+        }),
+      ),
+    ).rejects.toThrow();
+    const receipt = await second.runEffect(second.engine.dispatch(retry));
+    expect((await second.history()).runs).toMatchObject([
+      { id: retry.runId, status: "preparing", completedAt: null },
+      { status: "queued", queueHeld: false },
+    ]);
+    expect((await second.detail())?.failedPreparationRunId).toBeUndefined();
+    await expect(
+      second.runEffect(second.engine.dispatch({ ...retry, commandId: CommandId.make("repeat") })),
+    ).rejects.toThrow(/preparation/);
+    await closeHarness();
+    const restarted = await createHarness(options);
+    await waitFor(async () => (await restarted.history()).runs[0]?.status === "running");
+    expect(restarted.createWorktree).toHaveBeenCalledWith({
+      cwd: "/tmp/provider-project",
+      refName: "retry-branch",
+      path: worktreePath,
+    });
+    expect(restarted.sendTurn.mock.calls).toMatchObject([
+      [{ input: turn.message.text, attachments: turn.message.attachments }],
+    ]);
+    expect((await restarted.history()).attempts).toMatchObject([{ runId: retry.runId }]);
+    expect(
+      (await restarted.detail())?.messages.filter((m) => m.id === turn.message.messageId),
+    ).toHaveLength(1);
+    expect(await restarted.runEffect(restarted.engine.dispatch(retry))).toMatchObject({
+      sequence: receipt.sequence,
+      replayed: true,
+    });
+    await expect(
+      restarted.runEffect(restarted.engine.dispatch({ ...retry, runId: RunId.make("another") })),
+    ).rejects.toThrow(/already used/);
+    const setActive = makeActiveSessionSetter(restarted, turn, ProviderInstanceId.make("codex"));
+    await setActive("turn-1");
+    await setActive(null);
+    await waitFor(() => restarted.sendTurn.mock.calls.length === 2);
+    expect((await restarted.detail())?.session?.lastError).toBeNull();
+    expect(restarted.sendTurn.mock.calls[1]?.[0]).toMatchObject({ input: "later neighbor" });
+  });
+
+  it.each(["branch", "worktree", "stop", "archive"] as const)(
+    "invalidates a prepared run retry after %s changes",
+    async (change) => {
+      const { harness, retry, turn } = await failedPreparation();
+      const common = {
+        threadId: turn.threadId,
+        commandId: CommandId.make("invalidate"),
+        createdAt: turn.createdAt,
+      };
+      await harness.runEffect(
+        harness.engine.dispatch(
+          change === "stop"
+            ? { type: "thread.session.stop", ...common }
+            : change === "archive"
+              ? { type: "thread.archive", ...common }
+              : {
+                  type: "thread.meta.update",
+                  ...common,
+                  ...(change === "branch" ? { branch: "other" } : { worktreePath: null }),
+                },
+        ),
+      );
+      await expect(harness.runEffect(harness.engine.dispatch(retry))).rejects.toThrow();
+      expect((await harness.detail())?.failedPreparationRunId).toBeUndefined();
+      await harness.drain();
+      expect(harness.sendTurn).not.toHaveBeenCalled();
+    },
+  );
+
+  it("does not activate a prepared run on a different branch after accepting a retry", async () => {
+    const { retry, options, turn } = await failedPreparation();
+    await closeHarness();
+    const gate = Deferred.makeUnsafe<void>();
+    const restarted = await createHarness({ ...options, serverActivation: Deferred.await(gate) });
+    await restarted.runEffect(restarted.engine.dispatch(retry));
+    await restarted.runEffect(
+      restarted.engine.dispatch({
+        type: "thread.meta.update",
+        threadId: turn.threadId,
+        commandId: CommandId.make("change-branch"),
+        branch: "other-branch",
+      }),
+    );
+    await restarted.runEffect(Deferred.succeed(gate, undefined));
+    await waitFor(async () => (await restarted.history()).runs[0]?.status === "interrupted", 2000);
+    await restarted.drain();
+    expect(restarted.createWorktree).not.toHaveBeenCalled();
+    expect(restarted.sendTurn).not.toHaveBeenCalled();
+  });
+
+  it("permits a second setup retry only on a new command after another worktree failure", async () => {
+    const { harness, retry } = await failedPreparation();
+    harness.createWorktree.mockImplementationOnce(() => Effect.die(new Error("still unavailable")));
+    const accepted = await harness.runEffect(harness.engine.dispatch(retry));
+    await waitFor(async () => (await harness.detail())?.failedPreparationRunId === retry.runId);
+    expect((await harness.detail())?.waitingRuns).toMatchObject([{ queueHeld: true }]);
+    expect(await harness.runEffect(harness.engine.dispatch(retry))).toMatchObject({
+      sequence: accepted.sequence,
+      replayed: true,
+    });
+    expect(harness.createWorktree).toHaveBeenCalledTimes(2);
+    await harness.runEffect(
+      harness.engine.dispatch({ ...retry, commandId: CommandId.make("once-more") }),
+    );
+    await waitFor(() => harness.sendTurn.mock.calls.length === 1);
+    expect(harness.createWorktree).toHaveBeenCalledTimes(3);
+    expect((await harness.history()).attempts).toMatchObject([{ runId: retry.runId }]);
+  });
+
+  it("never retries a prepared run after the provider was called", async () => {
+    const { harness, retry } = await failedPreparation();
+    harness.sendTurn.mockImplementationOnce(() => Effect.die(new Error("provider rejected input")));
+    await harness.runEffect(harness.engine.dispatch(retry));
+    await waitFor(async () => (await harness.history()).attempts[0]?.status === "failed");
+    await expect(
+      harness.runEffect(harness.engine.dispatch({ ...retry, commandId: CommandId.make("late") })),
+    ).rejects.toThrow(/preparation/);
+    expect(harness.sendTurn).toHaveBeenCalledTimes(1);
+    expect((await harness.detail())?.waitingRuns).toMatchObject([{ queueHeld: true }]);
+  });
+
   it("holds neighbors after worktree setup fails and checks the original branch on resume", async () => {
     const activation = Deferred.makeUnsafe<void>();
     const harness = await createHarness({ serverActivation: Deferred.await(activation) });
@@ -4543,7 +4746,8 @@ describe("ProviderCommandReactor", () => {
 
   function makeActiveSessionSetter(
     harness: Awaited<ReturnType<typeof createHarness>>,
-    turn: ReturnType<typeof turnFor>,
+    turn: Pick<ReturnType<typeof turnFor>, "threadId" | "createdAt">,
+    providerInstanceId?: ProviderInstanceId,
   ) {
     return (id: string | null) =>
       harness.runEffect(
@@ -4556,6 +4760,7 @@ describe("ProviderCommandReactor", () => {
             threadId: turn.threadId,
             status: id ? "running" : "ready",
             providerName: "codex",
+            ...(providerInstanceId ? { providerInstanceId } : {}),
             runtimeMode: "approval-required",
             activeTurnId: id ? asTurnId(id) : null,
             lastError: null,

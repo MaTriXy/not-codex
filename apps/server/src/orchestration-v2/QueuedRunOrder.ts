@@ -35,7 +35,7 @@ export const makeQueuedRunOrder = Effect.gen(function* () {
       WHERE w.thread_id=${threadId} AND w.status='pending' AND w.effect_type='provider-turn.wait'
         AND (${includeHeld ? 1 : 0}=1 OR COALESCE(json_extract(waiting.payload_json,'$.queueHeld'),0)=0)
         AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs r
-          WHERE r.thread_id=${threadId} AND r.status IN ('starting','running'))
+          WHERE r.thread_id=${threadId} AND r.status IN ('preparing','starting','running'))
         AND NOT EXISTS (SELECT 1 FROM orchestration_v2_effect_outbox p
           WHERE p.thread_id=${threadId} AND p.status='pending' AND p.effect_type='provider-turn.start')
         AND NOT EXISTS (SELECT 1 FROM projection_thread_sessions s

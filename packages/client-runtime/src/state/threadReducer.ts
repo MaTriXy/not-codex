@@ -1,4 +1,5 @@
 import {
+  invalidatesPreparedRun,
   releaseWaitingRuns,
   moveWaitingRun,
   projectMessageText,
@@ -75,6 +76,18 @@ function isResolvableContextWindowActivity(activity: OrchestrationThreadActivity
  * scoped fields like `environmentId`) is the caller's responsibility.
  */
 export function applyThreadDetailEvent(
+  thread: OrchestrationThread,
+  event: OrchestrationEvent,
+): ThreadDetailReducerResult {
+  if (thread.failedPreparationRunId && invalidatesPreparedRun(event)) {
+    const cleared = { ...thread, failedPreparationRunId: undefined };
+    const result = reduceThreadDetailEvent(cleared, event);
+    return result.kind === "unchanged" ? { kind: "updated", thread: cleared } : result;
+  }
+  return reduceThreadDetailEvent(thread, event);
+}
+
+function reduceThreadDetailEvent(
   thread: OrchestrationThread,
   event: OrchestrationEvent,
 ): ThreadDetailReducerResult {
@@ -317,9 +330,11 @@ export function applyThreadDetailEvent(
             : {}),
           ...(event.payload.releasedRunId
             ? {
-                waitingRuns:
-                  thread.waitingRuns?.filter((run) => run.runId !== event.payload.releasedRunId) ??
-                  [],
+                waitingRuns: event.payload.preparationRetry
+                  ? releaseWaitingRuns(thread.waitingRuns ?? [], undefined)
+                  : (thread.waitingRuns?.filter(
+                      (run) => run.runId !== event.payload.releasedRunId,
+                    ) ?? []),
               }
             : {}),
           runtimeMode: event.payload.runtimeMode,
@@ -499,6 +514,9 @@ export function applyThreadDetailEvent(
           ...thread,
           session: event.payload.session,
           ...heldQueuePatch(thread, event.payload.holdQueue),
+          ...(event.payload.failedPreparationRunId
+            ? { failedPreparationRunId: event.payload.failedPreparationRunId }
+            : {}),
           ...(thread.providerSwitchTarget &&
           thread.providerSwitchTarget === event.payload.session.providerInstanceId
             ? { providerSwitchTarget: null }

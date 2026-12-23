@@ -196,7 +196,11 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
   readModel,
   control,
   waitingMessage,
+  preparationRequest,
 }: {
+  readonly preparationRequest?:
+    | Extract<OrchestrationEvent, { type: "thread.turn-start-requested" }>["payload"]
+    | undefined;
   readonly waitingMessage?: { messageId: MessageId; createdAt: string } | undefined;
   readonly control?: ThreadControlState | undefined;
   readonly command: OrchestrationCommand;
@@ -917,9 +921,16 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
     case "thread.turn.start":
       return yield* dispatchMessage(command, readModel);
 
+    case "prepared-run.retry":
     case "thread.queued-turn.release": {
       yield* requireThreadNotArchived({ readModel, command, threadId: command.threadId });
-      const { queueAfterActive: _, ...request } = command.request;
+      const original = command.type === "prepared-run.retry" ? preparationRequest : command.request;
+      if (!original)
+        return yield* new OrchestrationCommandInvariantError({
+          commandType: command.type,
+          detail: "No failed workspace preparation is available to retry.",
+        });
+      const { queueAfterActive: _, ...request } = original;
       return {
         ...(yield* withEventBase({
           aggregateKind: "thread",
@@ -928,7 +939,12 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
           commandId: command.commandId,
         })),
         type: "thread.turn-start-requested",
-        payload: { ...request, threadId: command.threadId, releasedRunId: command.runId },
+        payload: {
+          ...request,
+          threadId: command.threadId,
+          releasedRunId: command.runId,
+          ...(command.type === "prepared-run.retry" ? { preparationRetry: true as const } : {}),
+        },
       };
     }
     case "thread.model-selection.set":
@@ -1208,6 +1224,7 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
       };
     }
 
+    case "prepared-run.fail":
     case "thread.session.set": {
       const thread = yield* requireThread({
         readModel,
@@ -1226,6 +1243,9 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
         payload: {
           threadId: command.threadId,
           session: command.session,
+          ...(command.type === "prepared-run.fail"
+            ? { failedPreparationRunId: command.runId }
+            : {}),
         },
       };
       // Only a session coming alive is activity worth waking a settled thread

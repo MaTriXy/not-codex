@@ -574,6 +574,35 @@ export type WaitingQueueControls =
   | { kind: "hold"; hold: () => void }
   | { kind: "resume"; resume: () => void; start: (runId: RunId) => void };
 
+/** A failed preparation can exist on its own, before any later message is queued. */
+export function threadDeliveryControls(
+  thread:
+    | Pick<
+        OrchestrationThread,
+        "id" | "session" | "waitingRuns" | "failedPreparationRunId" | "archivedAt"
+      >
+    | null
+    | undefined,
+  capabilities: { readonly queueHold?: boolean; readonly preparedRunRetry?: boolean } | undefined,
+  dispatch: (input: ControlQueueInput) => void,
+) {
+  const runId = thread?.failedPreparationRunId;
+  const session = thread?.session;
+  return {
+    waitingControls: waitingQueueControls(thread, capabilities?.queueHold === true, dispatch),
+    retryPreparation:
+      capabilities?.preparedRunRetry &&
+      thread &&
+      runId &&
+      !thread.archivedAt &&
+      !session?.activeTurnId &&
+      session?.status !== "running" &&
+      session?.status !== "starting"
+        ? () => dispatch({ type: "prepared-run.retry", threadId: thread.id, runId })
+        : undefined,
+  };
+}
+
 /** Both clients wait for a stopped session before offering manual delivery. */
 export function waitingQueueControls(
   thread: Pick<OrchestrationThread, "id" | "session" | "waitingRuns"> | null | undefined,

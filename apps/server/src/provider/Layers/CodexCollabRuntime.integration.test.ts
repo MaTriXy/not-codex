@@ -675,7 +675,7 @@ describe("CodexSessionRuntime collab integration", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
-  it.live("Stop targets the active turn when Codex has accepted a queued follow-up", () =>
+  it.live("starts a skill as the next Codex turn and keeps Stop targeted at the active turn", () =>
     Effect.gen(function* () {
       const activeTurnId = "019fe3e8-f908-7f31-8d51-283f4a47897a";
       const queuedTurnId = "019fe3eb-8faf-7de3-a85b-ac64c7f9c8c3";
@@ -683,12 +683,14 @@ describe("CodexSessionRuntime collab integration", () => {
         rootThreadId: ROOT,
         holdTurnOpen: true,
         onlyFirstTurnStarts: true,
+        injection: "accepted",
         turnIds: [activeTurnId, queuedTurnId],
         expectedActiveTurnId: activeTurnId,
         notifications: [],
       };
       // @effect-diagnostics-next-line preferSchemaOverJson:off
       NodeFS.writeFileSync(scriptPath, JSON.stringify(script), "utf8");
+      NodeFS.rmSync(`${scriptPath}.requests`, { force: true });
       const interruptsPath = `${scriptPath}.interrupts`;
       NodeFS.rmSync(interruptsPath, { force: true });
       yield* Effect.addFinalizer(() =>
@@ -708,7 +710,15 @@ describe("CodexSessionRuntime collab integration", () => {
 
       yield* runtime.start();
       yield* runtime.sendTurn({ input: "keep working" });
-      yield* runtime.sendTurn({ input: "queued follow-up" });
+      const skill = "$review check the new changes";
+      const followup = yield* runtime.sendTurn({ input: skill });
+      assert.equal(followup.turnId, queuedTurnId);
+      const requests = readRecordedRequests();
+      assert.deepEqual(
+        requests.map((r) => r.method),
+        ["turn/start", "turn/start"],
+      );
+      assert.deepInclude(requests[1]?.params.input, { type: "text", text: skill });
       yield* runtime.interruptTurn();
 
       const interrupts = NodeFS.readFileSync(interruptsPath, "utf8")

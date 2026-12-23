@@ -30,6 +30,7 @@ import {
   providerReturnIdentity,
   resumeCursorForReturn,
 } from "../../orchestration-v2/ProviderAttemptIdentity.ts";
+import { runIdForTurn } from "../../orchestration-v2/QueuedRunOrder.ts";
 import { makeProviderRuntimeRecovery } from "../../orchestration-v2/ProviderRuntimeRecoveryService.ts";
 import { makeThreadCommandExecutor } from "../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as Cause from "effect/Cause";
@@ -429,6 +430,11 @@ const make = Effect.gen(function* () {
   const setThreadSessionErrorOnTurnStartFailure = Effect.fnUntraced(function* (input: {
     readonly threadId: ThreadId;
     readonly detail: string;
+    readonly preparation?: {
+      readonly event: TurnStart;
+      readonly branch: string;
+      readonly worktreePath: string;
+    };
     readonly createdAt: string;
   }) {
     const thread = yield* resolveThread(input.threadId);
@@ -436,7 +442,7 @@ const make = Effect.gen(function* () {
       return;
     }
     const session = thread.session;
-    yield* setThreadSession({
+    const failure = {
       threadId: input.threadId,
       session: {
         ...(session ?? {
@@ -445,13 +451,25 @@ const make = Effect.gen(function* () {
           providerInstanceId: thread.modelSelection.instanceId,
           runtimeMode: thread.runtimeMode,
         }),
-        status: session?.status === "stopped" ? "stopped" : "error",
+        status: !input.preparation && session?.status === "stopped" ? "stopped" : "error",
         activeTurnId: null,
         lastError: input.detail,
         updatedAt: input.createdAt,
       },
       createdAt: input.createdAt,
-    });
+    } as const;
+    if (input.preparation) {
+      const { event, branch, worktreePath } = input.preparation;
+      yield* orchestrationEngine.dispatch({
+        ...failure,
+        type: "prepared-run.fail",
+        commandId: yield* serverCommandId("prepare-failed"),
+        runId: runIdForTurn(event),
+        requestSequence: event.sequence,
+        branch,
+        worktreePath,
+      });
+    } else yield* setThreadSession(failure);
   });
 
   const resolveProject = Effect.fnUntraced(function* (projectId: ProjectId) {
@@ -1219,12 +1237,15 @@ const make = Effect.gen(function* () {
       return yield* finishStart(event, "failed");
     }
 
-    const handleTurnStartFailure = (cause: Cause.Cause<unknown>) => {
+    const handleTurnStartFailure = (cause: Cause.Cause<unknown>, worktreeFailed = false) => {
       if (Cause.hasInterruptsOnly(cause)) {
         return Effect.void;
       }
       const detail = formatFailureDetail(cause);
       return setThreadSessionErrorOnTurnStartFailure({
+        ...(worktreeFailed && thread.branch && thread.worktreePath
+          ? { preparation: { event, branch: thread.branch, worktreePath: thread.worktreePath } }
+          : {}),
         threadId: event.payload.threadId,
         detail,
         createdAt: event.payload.createdAt,
@@ -1243,8 +1264,8 @@ const make = Effect.gen(function* () {
       );
     };
 
-    const recoverTurnStartFailure = (cause: Cause.Cause<unknown>) =>
-      handleTurnStartFailure(cause).pipe(
+    const recoverTurnStartFailure = (cause: Cause.Cause<unknown>, worktreeFailed = false) =>
+      handleTurnStartFailure(cause, worktreeFailed).pipe(
         Effect.catchCause((recoveryCause) =>
           Effect.logWarning("provider command reactor failed to recover turn start failure", {
             eventType: event.type,
@@ -1255,38 +1276,23 @@ const make = Effect.gen(function* () {
         ),
       );
 
-    const prepare = <A, E>(task: Effect.Effect<A, E>) =>
+    const prepare = <A, E>(task: Effect.Effect<A, E>, worktreeFailed = false) =>
       task.pipe(
-        Effect.catchCause((cause) =>
-          Cause.hasInterruptsOnly(cause)
-            ? Effect.interrupt
-            : recoverTurnStartFailure(cause).pipe(
-                Effect.andThen(
-                  finishStart(
-                    event,
-                    cause.reasons.some(
-                      (reason) =>
-                        Cause.isFailReason(reason) && isTurnWorkspaceChanged(reason.error),
-                    )
-                      ? "interrupted"
-                      : "failed",
-                  ),
-                ),
-                Effect.as(false as const),
-              ),
-        ),
+        Effect.catchCause((cause) => {
+          if (Cause.hasInterruptsOnly(cause)) return Effect.interrupt;
+          const moved = cause.reasons.some(
+            (reason) => Cause.isFailReason(reason) && isTurnWorkspaceChanged(reason.error),
+          );
+          return recoverTurnStartFailure(cause, worktreeFailed && !moved).pipe(
+            Effect.andThen(finishStart(event, moved ? "interrupted" : "failed")),
+            Effect.as(false as const),
+          );
+        }),
       );
-    const ready = yield* prepare(
-      outbox
-        .validateWorkspace(event)
-        .pipe(
-          Effect.flatMap((pending) =>
-            pending ? ensureThreadWorktree(thread).pipe(Effect.as(true)) : Effect.succeed(false),
-          ),
-        ),
-    );
-    if (!ready) return;
+    if (!(yield* prepare(outbox.validateWorkspace(event)))) return;
+    if ((yield* prepare(ensureThreadWorktree(thread), true)) === false) return;
 
+    let renameAfterClaim: Effect.Effect<void> | undefined;
     const isFirstUserMessageTurn =
       thread.messages.filter((entry) => entry.role === "user").length === 1;
     if (isFirstUserMessageTurn) {
@@ -1302,12 +1308,15 @@ const make = Effect.gen(function* () {
         ...(event.payload.titleSeed !== undefined ? { titleSeed: event.payload.titleSeed } : {}),
       };
 
-      yield* maybeGenerateAndRenameWorktreeBranchForFirstTurn({
+      const rename = maybeGenerateAndRenameWorktreeBranchForFirstTurn({
         threadId: event.payload.threadId,
         branch: thread.branch,
         worktreePath: thread.worktreePath,
         ...generationInput,
-      }).pipe(Effect.forkScoped);
+      });
+      // A retry must still match the original branch at claim time.
+      if (event.payload.preparationRetry) renameAfterClaim = rename;
+      else yield* rename.pipe(Effect.forkScoped);
 
       if (canReplaceThreadTitle(thread.title, event.payload.titleSeed)) {
         yield* maybeGenerateThreadTitleForFirstTurn({
@@ -1370,6 +1379,7 @@ const make = Effect.gen(function* () {
       ))
     )
       return;
+    if (renameAfterClaim) yield* renameAfterClaim.pipe(Effect.forkScoped);
     yield* providerService.sendTurn(sendTurnRequest.request).pipe(
       Effect.onExit((exit) =>
         Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)

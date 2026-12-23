@@ -19,6 +19,17 @@ Once the turn stops, choose **Resume queue** to send messages in order. Choose
 **Send first** on a message to send it next and resume the rest in their current
 order. You can still edit, move or cancel individual waiting messages.
 
+## Retry worktree setup
+
+If Not Codex cannot restore a thread's missing worktree, fix the Git problem
+and choose **Retry worktree setup**. This retries the original message with
+its attachments. Waiting messages follow in order after the turn finishes.
+The option is available on updated servers only when setup failed before
+the provider received the message.
+
+To skip the failed message and continue with the next one, choose
+**Resume queue**. Changing the branch or workspace also clears the retry.
+
 ## Image attachments
 
 You can paste or drag images into the web and desktop composer. Images that exceed the provider

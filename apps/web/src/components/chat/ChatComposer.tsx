@@ -517,6 +517,7 @@ export interface ChatComposerProps {
   canEditWaitingAttachments?: boolean;
   onEditWaiting?: ((edit: WaitingRunEdit) => Promise<boolean>) | undefined;
   waitingControls?: WaitingQueueControls | undefined;
+  retryPreparation?: (() => void) | undefined;
   onMoveWaiting?: ((runId: RunId, beforeRunId: RunId | null) => void) | undefined;
   onCancelWaiting?: ((runId: RunId) => void) | undefined;
   onInterrupt: () => void;
@@ -2426,6 +2427,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       className="mx-auto w-full min-w-0 max-w-3xl"
       data-chat-composer-form="true"
     >
+      {props.retryPreparation ? (
+        <button
+          type="button"
+          className="mb-2 rounded-lg border border-border px-3 py-1.5 text-sm hover:bg-accent disabled:opacity-50"
+          disabled={environmentUnavailable !== null || isConnecting}
+          onClick={props.retryPreparation}
+        >
+          Retry worktree setup
+        </button>
+      ) : null}
       {activeThread?.waitingRuns?.length ? (
         <WaitingRuns
           runs={activeThread.waitingRuns}

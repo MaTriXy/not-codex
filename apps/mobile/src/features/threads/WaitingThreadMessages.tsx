@@ -1,5 +1,5 @@
 import {
-  waitingQueueControls,
+  threadDeliveryControls,
   waitingRunContent,
   waitingRunEdit,
   type WaitingRunEdit,
@@ -22,6 +22,7 @@ import { threadEnvironment } from "../../state/threads";
 export function WaitingThreadMessages(props: {
   environmentId: EnvironmentId;
   threadId: ThreadId;
+  canRetryPreparation: boolean;
   canHold: boolean;
   canCancel: boolean;
   canMove: boolean;
@@ -39,9 +40,9 @@ export function WaitingThreadMessages(props: {
     [runs, messages],
   );
   const control = useAtomCommand(threadEnvironment.controlQueue, "update message queue");
-  const controls = waitingQueueControls(
+  const { waitingControls: controls, retryPreparation } = threadDeliveryControls(
     thread,
-    props.canHold,
+    { queueHold: props.canHold, preparedRunRetry: props.canRetryPreparation },
     (input) => void control({ environmentId: props.environmentId, input }),
   );
   const move = useAtomCommand(threadEnvironment.reorderQueuedRun, "reorder queued message");
@@ -56,8 +57,18 @@ export function WaitingThreadMessages(props: {
       })
     | null
   >(null);
-  if (!runs?.length || !content) return null;
   const offline = !props.connected || detail.status !== "live";
+  const retryButton = retryPreparation ? (
+    <Pressable
+      accessibilityRole="button"
+      disabled={offline || !!draft}
+      onPress={retryPreparation}
+      className="min-h-11 justify-center px-2 disabled:opacity-50"
+    >
+      <Text className="text-sm text-foreground">Retry worktree setup</Text>
+    </Pressable>
+  ) : null;
+  if (!runs?.length || !content) return retryButton;
   const target = runs.find((run) => run.runId === draft?.runId);
   const editing = target !== undefined;
   const currentFiles = target ? (content.get(target.messageId)?.attachments ?? []) : [];
@@ -72,6 +83,7 @@ export function WaitingThreadMessages(props: {
       keyboardShouldPersistTaps="handled"
       nestedScrollEnabled
     >
+      {retryButton}
       {controls ? (
         <Pressable
           accessibilityRole="button"

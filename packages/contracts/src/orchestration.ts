@@ -471,6 +471,7 @@ export const OrchestrationThread = Schema.Struct({
   /** Explicit destination while an older native session still owns the thread. */
   providerSwitchTarget: Schema.optional(Schema.NullOr(ProviderInstanceId)),
   /** Only sends still waiting for release. Absent on older servers. */
+  failedPreparationRunId: Schema.optional(RunId),
   waitingRuns: Schema.optionalKey(
     Schema.Array(
       Schema.Struct({
@@ -990,6 +991,12 @@ export const OrchestrationV2QueuedRunStart = Schema.Struct({
   ...queueCommandFields,
   runId: RunId,
 }).annotate({ parseOptions: { onExcessProperty: "error" } });
+export const OrchestrationV2PreparedRunRetry = Schema.Struct({
+  type: Schema.Literal("prepared-run.retry"),
+  commandId: CommandId,
+  threadId: ThreadId,
+  runId: RunId,
+}).annotate({ parseOptions: { onExcessProperty: "error" } });
 export const OrchestrationV2QueueResume = Schema.Struct({
   type: Schema.Literal("queue.resume"),
   ...queueCommandFields,
@@ -1085,6 +1092,7 @@ const DispatchableClientOrchestrationCommand = Schema.Union([
   OrchestrationV2ProviderSwitch,
   OrchestrationV2QueuedRunEdit,
   OrchestrationV2QueuedRunReorder,
+  OrchestrationV2PreparedRunRetry,
   OrchestrationV2QueueResume,
   OrchestrationV2QueuedRunStart,
   OrchestrationV2QueuedRunCancel,
@@ -1122,6 +1130,7 @@ export const ClientOrchestrationCommand = Schema.Union([
   OrchestrationV2ProviderSwitch,
   ClientQueuedRunEdit,
   OrchestrationV2QueuedRunReorder,
+  OrchestrationV2PreparedRunRetry,
   OrchestrationV2QueueResume,
   OrchestrationV2QueuedRunStart,
   OrchestrationV2QueuedRunCancel,
@@ -1135,6 +1144,7 @@ export const ClientOrchestrationCommand = Schema.Union([
 export type ClientOrchestrationCommand = typeof ClientOrchestrationCommand.Type;
 
 export const ThreadTurnStartRequestedPayload = Schema.Struct({
+  preparationRetry: Schema.optionalKey(Schema.Literal(true)),
   queueAfterActive: Schema.optionalKey(Schema.Literal(true)),
   releasedRunId: Schema.optionalKey(RunId),
   creationSource: Schema.optionalKey(MessageCreationSource),
@@ -1234,7 +1244,21 @@ const ThreadTitleRegenerationCompleteCommand = Schema.Struct({
   title: Schema.optional(TrimmedNonEmptyString),
 });
 
+// Only the workspace worker may mark an unclaimed request as retryable.
+const PreparedRunFailCommand = Schema.Struct({
+  type: Schema.Literal("prepared-run.fail"),
+  commandId: CommandId,
+  threadId: ThreadId,
+  runId: RunId,
+  requestSequence: Schema.Int,
+  branch: TrimmedNonEmptyString,
+  worktreePath: TrimmedNonEmptyString,
+  session: OrchestrationSession,
+  createdAt: IsoDateTime,
+});
+
 const InternalOrchestrationCommand = Schema.Union([
+  PreparedRunFailCommand,
   ReleaseQueuedTurnCommand,
   ThreadSessionSetCommand,
   ThreadMessageAssistantDeltaCommand,
@@ -1499,6 +1523,7 @@ export const ThreadSessionStopRequestedPayload = Schema.Struct({
 });
 
 export const ThreadSessionSetPayload = Schema.Struct({
+  failedPreparationRunId: Schema.optionalKey(RunId),
   holdQueue: Schema.optionalKey(Schema.Boolean),
   threadId: ThreadId,
   session: OrchestrationSession,
