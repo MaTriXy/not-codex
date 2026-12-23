@@ -1835,10 +1835,50 @@ export const make = Effect.gen(function* () {
         });
       }
 
-      yield* materializePullRequestHeadBranch(
+      // Git can reject the fetch itself when a deleted checkout still
+      // reserves this branch. Only release an unlocked, prunable entry
+      // for this exact ref. A global prune can break unrelated mounts.
+      const releaseDeletedCheckout = Effect.gen(function* () {
+        const { stdout } = yield* gitCore.execute({
+          operation: "GitManager.preparePullRequestThread.reservations",
+          cwd: input.cwd,
+          args: ["worktree", "list", "--porcelain", "-z"],
+          timeoutMs: 5000,
+        });
+        for (const entry of stdout.split("\0\0")) {
+          const fields = entry.split("\0");
+          if (
+            !fields.includes("branch refs/heads/" + localPullRequestBranch) ||
+            !fields.some((field) => field === "prunable" || field.startsWith("prunable ")) ||
+            fields.some((field) => field === "locked" || field.startsWith("locked "))
+          )
+            continue;
+          const first = fields[0];
+          if (!first?.startsWith("worktree ")) return false;
+          const reserved = first.slice("worktree ".length);
+          if (!reserved || reserved === rootWorktreePath || (yield* fileSystem.exists(reserved)))
+            return false;
+          yield* gitCore.execute({
+            operation: "GitManager.preparePullRequestThread.releaseDeletedCheckout",
+            cwd: input.cwd,
+            args: ["worktree", "remove", "--", reserved],
+            timeoutMs: 15000,
+          });
+          return true;
+        }
+        return false;
+      }).pipe(Effect.orElseSucceed(() => false));
+      const materialize = materializePullRequestHeadBranch(
         input.cwd,
         pullRequestWithRemoteInfo,
         localPullRequestBranch,
+      );
+      yield* materialize.pipe(
+        Effect.catchTag("GitPullRequestMaterializationError", (error) =>
+          releaseDeletedCheckout.pipe(
+            Effect.flatMap((released) => (released ? materialize : Effect.fail(error))),
+          ),
+        ),
       );
 
       const existingBranchAfterFetch = yield* findLocalHeadBranch(input.cwd);
@@ -1865,11 +1905,18 @@ export const make = Effect.gen(function* () {
         });
       }
 
-      const worktree = yield* gitCore.createWorktree({
+      const create = gitCore.createWorktree({
         cwd: input.cwd,
         refName: localPullRequestBranch,
         path: null,
       });
+      const worktree = yield* create.pipe(
+        Effect.catchTag("GitCommandError", (error) =>
+          releaseDeletedCheckout.pipe(
+            Effect.flatMap((released) => (released ? create : Effect.fail(error))),
+          ),
+        ),
+      );
       yield* ensureExistingWorktreeUpstream(worktree.worktree.path);
       yield* maybeRunSetupScript(worktree.worktree.path);
 

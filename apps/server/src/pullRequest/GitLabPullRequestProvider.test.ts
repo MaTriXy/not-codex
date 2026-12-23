@@ -1,5 +1,7 @@
 import { assert, describe, expect, it, vi } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
 import * as Layer from "effect/Layer";
 
 import * as GitLabPullRequestCli from "./GitLabPullRequestCli.ts";
@@ -88,6 +90,48 @@ describe("getChangeRequest base freshness", () => {
     reviewerIds: [],
   };
 
+  for (const mode of ["conflict", "pending", "denied", "failed"] as const) {
+    it.effect(`bounds GitLab mergeability rechecks for ${mode}`, () =>
+      Effect.gen(function* () {
+        let reads = 0;
+        const provider = yield* make.pipe(
+          Effect.provide(
+            Layer.mock(GitLabPullRequestCli.GitLabPullRequestCli)({
+              getMergeRequestDetail: () => {
+                reads++;
+                if (reads > 1 && mode === "failed")
+                  return Effect.fail(
+                    new GitLabPullRequestCli.GitLabMergeRequestReadError({
+                      command: "glab",
+                      operation: "detail",
+                      cwd: "/w",
+                      cause: new Error("unavailable"),
+                    }),
+                  );
+                if (reads > 1 && mode === "conflict")
+                  return Effect.succeed({ ...detail, mergeability: "conflicting" as const });
+                return Effect.succeed({
+                  ...detail,
+                  viewerCanMerge: mode !== "denied",
+                  mergeability: "unknown" as const,
+                  mergeabilityPending: true,
+                });
+              },
+              getProjectMergeCapabilities: () =>
+                Effect.succeed({ merge: true, squash: true, rebase: true }),
+            }),
+          ),
+        );
+        const fiber = yield* provider
+          .getChangeRequest({ cwd: "/w", repository: "acme/web", host: "gitlab.com", number: 7 })
+          .pipe(Effect.forkChild);
+        yield* TestClock.adjust("4 seconds");
+        const result = yield* Fiber.join(fiber);
+        expect(result.mergeability).toBe(mode === "conflict" ? "conflicting" : "unknown");
+        expect(reads).toBe(mode === "pending" ? 4 : mode === "denied" ? 1 : 2);
+      }),
+    );
+  }
   const readWith = (divergence: { readonly divergedCommits?: number }) =>
     Effect.gen(function* () {
       const provider = yield* make;

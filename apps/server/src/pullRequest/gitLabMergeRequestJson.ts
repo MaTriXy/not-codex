@@ -224,6 +224,7 @@ export interface GitLabMergeRequestDetail extends GitLabMergeRequestListItem {
   readonly checks: ReadonlyArray<PullRequestCheck>;
   /** False only where GitLab said so; an answer without the field leaves merging permitted. */
   readonly viewerCanMerge: boolean;
+  readonly mergeabilityPending?: boolean;
   /** The reviewers as GitLab addresses them, which is what writing the set back takes. */
   readonly reviewerIds: ReadonlyArray<number>;
   /** Absent where GitLab named neither auto-merge field, which is not the same as off. */
@@ -259,6 +260,13 @@ function toState(raw: Schema.Schema.Type<typeof RawMergeRequestSchema>): PullReq
       return "open";
   }
 }
+
+const pendingMergeStatuses = new Set([
+  "checking",
+  "unchecked",
+  "cannot_be_merged_recheck",
+  "cannot_be_merged_rechecking",
+]);
 
 function toMergeability(
   raw: Schema.Schema.Type<typeof RawMergeRequestSchema>,
@@ -375,6 +383,11 @@ function toDetail(raw: Schema.Schema.Type<typeof RawMergeRequestSchema>): GitLab
     }),
     checks: toChecks(raw),
     viewerCanMerge: raw.user?.can_merge !== false,
+    ...(listItem.state === "open" &&
+    listItem.mergeability === "unknown" &&
+    pendingMergeStatuses.has(raw.merge_status?.trim().toLowerCase() ?? "")
+      ? { mergeabilityPending: true }
+      : {}),
     reviewerIds: (raw.reviewers ?? []).flatMap((reviewer) =>
       reviewer.id === undefined ? [] : [reviewer.id],
     ),
