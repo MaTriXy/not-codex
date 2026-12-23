@@ -4858,6 +4858,26 @@
       "sha": "074bcd6dc897f9c28b1bbc04737daa6ee3d8e40f",
       "disposition": "port",
       "notes": "Constrain the project picker and its popup to the trigger width."
+    },
+    {
+      "sha": "6e5629adb9cf74357c26eda9e4141c183ea9da64",
+      "disposition": "defer",
+      "notes": "Include dark-mode citation highlights when porting the assistant citation renderer from e7deb2aaf4. There is no matching highlight target here."
+    },
+    {
+      "sha": "ed080ba93b9374553d9d3e7f706c65c8b6c8fa58",
+      "disposition": "defer",
+      "notes": "Apply the snapshot page-count guard with the online backup implementation from 034f3ba918. This launcher takes its update backup offline."
+    },
+    {
+      "sha": "3f386ce1b67deb3d52e60d3d0c9abbd6d6b9dbce",
+      "disposition": "port",
+      "notes": "Let Base UI own the web palette highlight. Only changes to browse action availability affect the footer. This fork has no mobile-nitro palette."
+    },
+    {
+      "sha": "cf441f03a26dea9d08e788d540eda5340db72beb",
+      "disposition": "defer",
+      "notes": "Include focus restoration in the side chat migration from 50c1c5dc53. Local thread routes have no side chat panel."
     }
   ]
 }

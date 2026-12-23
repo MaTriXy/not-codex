@@ -67,6 +67,18 @@ Android file actions and explain DPoP failures across the server, relay and clie
 The first-send retry at `a40aef4ccb` was covered by the attachment pass. The contiguous
 review now reaches that commit, leaving 20,068 unclassified at `3a3b65e216`.
 
+## Public head refresh
+
+The four changes between `3a3b65e216` and `cf441f03a2` have individual ledger entries.
+The web palette now relies on Base UI to highlight results. Moving the pointer to a
+different result and then pressing Arrow Down used to trigger four filter passes in
+the isolated development app. The same sequence now triggers zero. Enter still opens
+the highlighted item. The citation, online update backup and side chat fixes depend
+on features absent here. Track those fixes with their respective migrations.
+
+At this snapshot 20,068 commits remain unclassified and 237 decisions are deferred.
+The contiguous review boundary is unchanged.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `ff1761012a`. The
