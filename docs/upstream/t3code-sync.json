@@ -12,7 +12,7 @@
     "sha": "e0806d726e7d0143f59094036b5ced62ea2ec069"
   },
   "lastAudited": {
-    "sha": "0009aacdf146e0532327fa3d9d0109d5adca68b9"
+    "sha": "0bbecfabf189349b16ad2d7e6558a95a98a3b196"
   },
   "lastIntegrated": {
     "sha": "1a6599437b6ad77330923819613cc28be3b33945"
@@ -5303,6 +5303,16 @@
       "sha": "c509e49a58c8da4a1c75e23dc1170cf448a46af2",
       "disposition": "port",
       "notes": "Match abbreviated skill names and display names on mobile through the shared skill scorer."
+    },
+    {
+      "sha": "cb49e5d7201ef6bcb288bf447785bbd374e8644d",
+      "disposition": "port",
+      "notes": "Adapt OpenCode 1.x child requests, reconnect recovery, cancellation, prompt admission, model refresh and helper ownership to isolated Not Codex chat sessions. See the December 23 review for verification and protocol limits."
+    },
+    {
+      "sha": "0bbecfabf189349b16ad2d7e6558a95a98a3b196",
+      "disposition": "replaced",
+      "notes": "The temporary opt-in mode is superseded by 38154388d7. Keep the existing three-day inactivity default. Review the independent merge preference with its successor."
     }
   ]
 }

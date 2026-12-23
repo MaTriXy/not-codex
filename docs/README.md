@@ -14,6 +14,7 @@
 - [Email routing and DMARC operations](./operations/email-and-dmarc.md)
 - [Publication readiness](./operations/publication-readiness.md)
 - [Providers](./providers/codex.md)
+- [OpenCode setup and troubleshooting](./providers/opencode.md)
 - [Brand assets](./reference/brand-assets.md)
 - [Reference](./reference/encyclopedia.md)
 - [User guides](./user/keybindings.md)
