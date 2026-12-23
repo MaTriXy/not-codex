@@ -194,6 +194,15 @@ adapters guard against a stale turn before stopping the session or its child
 agents. The client runtime exposes the named command to callers with a run ID.
 Queue holds, cross-agent stop attribution and restart following remain deferred.
 
+## Claude personal plugin skills
+
+At `196c184f2d`, Claude's picker recognizes personal plugins under the user
+skills directory. Enabled installations take precedence over personal plugins
+with the same name. Honor managed restrictions and check manifest paths against
+the installation directory after resolving symlinks. Preserve project overrides
+and ordinary skill names from frontmatter. The review still has 20,071
+unclassified commits and 244 deferred decisions.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `ff1761012a`. The

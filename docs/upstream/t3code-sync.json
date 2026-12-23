@@ -4948,6 +4948,11 @@
       "sha": "45282bb54998b6aca186b6bfab556c5d3a7b3fb8",
       "disposition": "defer",
       "notes": "Apply routine trace attributes with the V2 Claude descendant poller and workflow file readers. The current adapter does not have these spans."
+    },
+    {
+      "sha": "196c184f2df2d7ce98ec669355043118dfb198d5",
+      "disposition": "port",
+      "notes": "Discover Claude personal plugin skills with managed settings and installed plugin precedence. Preserve project overrides, ordinary skill frontmatter and Not Codex composer names."
     }
   ]
 }
