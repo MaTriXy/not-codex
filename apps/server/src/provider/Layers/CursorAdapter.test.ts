@@ -22,6 +22,7 @@ import {
   ProviderDriverKind,
   type ProviderRuntimeEvent,
   ThreadId,
+  TurnId,
   ProviderInstanceId,
 } from "@notcodex/contracts";
 
@@ -977,6 +978,7 @@ cursorAdapterTestLayer("CursorAdapterLive", (it) => {
           }
           if (event.type === "request.opened" && !interrupted) {
             interrupted = true;
+            yield* adapter.interruptTurn(threadId, TurnId.make("previous-turn"));
             yield* adapter.interruptTurn(threadId);
             return;
           }
@@ -1043,6 +1045,8 @@ cursorAdapterTestLayer("CursorAdapterLive", (it) => {
       assert.isTrue(approvalResponses.some(isCancelledApprovalResponse));
 
       yield* adapter.stopSession(threadId);
+      const allRequests = yield* Effect.promise(() => readJsonLines(requestLogPath));
+      assert.equal(allRequests.filter((entry) => entry.method === "session/cancel").length, 1);
     }),
   );
   it.effect("stopping a session settles pending approval waits", () =>

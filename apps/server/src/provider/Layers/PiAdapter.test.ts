@@ -5,6 +5,7 @@ import {
   ApprovalRequestId,
   ProviderInstanceId,
   ThreadId,
+  TurnId,
   type ProviderRuntimeEvent,
 } from "@notcodex/contracts";
 import type { PiRpcEvent } from "effect-pi-rpc/schema";
@@ -99,6 +100,8 @@ describe("PiAdapter", () => {
             model: "anthropic/claude-sonnet",
           },
         });
+        yield* adapter.interruptTurn(threadId, TurnId.make("previous-turn"));
+        expect(fake.commands.some((command) => command.type === "abort")).toBe(false);
         yield* Queue.offer(nativeEvents, {
           type: "message_update",
           assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "Hello" },

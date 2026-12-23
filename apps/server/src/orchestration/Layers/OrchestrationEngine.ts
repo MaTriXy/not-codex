@@ -134,6 +134,26 @@ const makeOrchestrationEngine = Effect.gen(function* () {
         });
       }
       if (existingReceipt.value.status === "accepted") {
+        if (command.type === "run.interrupt") {
+          const original = yield* Stream.runHead(
+            eventStore.readFromSequence(existingReceipt.value.resultSequence - 1, 1),
+          );
+          const previousRunId =
+            Option.isSome(original) &&
+            original.value.type === "thread.turn-interrupt-requested" &&
+            original.value.commandId === command.commandId
+              ? original.value.payload.runId
+              : undefined;
+          if (previousRunId !== command.runId) {
+            return yield* new OrchestrationCommandIdConflictError({
+              commandId: command.commandId,
+              receiptAggregateKind: "run",
+              receiptAggregateId: previousRunId ?? "unknown",
+              commandAggregateKind: "run",
+              commandAggregateId: command.runId,
+            });
+          }
+        }
         return {
           sequence: existingReceipt.value.resultSequence,
           replayed: true as const,

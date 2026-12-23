@@ -471,7 +471,11 @@ export const makeXAiPromptCompletionRuntime = Effect.fn("makeXAiPromptCompletion
 
           return yield* Effect.raceFirst(
             runtime.prompt(requestPayload),
-            Deferred.await(fallback.deferred),
+            // Grok can announce success before the last session/update arrives
+            // in a separate read. Keep the notification handler nonblocking so
+            // the transport can deliver that text. The standard response,
+            // cancellation and errors still win immediately.
+            Deferred.await(fallback.deferred).pipe(Effect.tap(() => Effect.sleep("50 millis"))),
           ).pipe(
             Effect.tap((response) =>
               rememberCompletedXAiPromptId(completedPromptIdsRef, response, fallback.promptId),

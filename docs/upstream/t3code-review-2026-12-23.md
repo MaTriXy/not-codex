@@ -180,6 +180,20 @@ since `1d3926b46e` depend on the device hosts, Forgejo project cloning, the agen
 thread-management toolkit and V2 Claude polling. Those integrations remain
 deferred. This leaves 20,071 unclassified commits and 244 deferred decisions.
 
+## Interrupting a running attempt
+
+The V2 `run.interrupt` command checks the requested run against the active
+provider attempt and session in the command transaction. The reactor checks
+again before contacting the provider. Retrying the command acknowledges the
+original request even after completion. Reusing that command ID to interrupt
+a different run fails.
+
+The existing Stop action also uses the run identity when its turn has a live
+attempt. Session-only controls remain available for background work. Provider
+adapters guard against a stale turn before stopping the session or its child
+agents. The client runtime exposes the named command to callers with a run ID.
+Queue holds, cross-agent stop attribution and restart following remain deferred.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `ff1761012a`. The

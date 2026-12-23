@@ -799,8 +799,10 @@ export function makePiAdapter(settings: PiSettings, options?: PiAdapterLiveOptio
     const interruptTurn: PiAdapterShape["interruptTurn"] = Effect.fn("PiAdapter.interruptTurn")(
       function* (threadId, requestedTurnId) {
         const context = yield* requireSession(threadId);
+        if (requestedTurnId !== undefined && requestedTurnId !== context.activeTurnId) return;
+        const turnId = context.activeTurnId;
         yield* request(context, { type: "abort" });
-        const turnId = requestedTurnId ?? context.activeTurnId;
+        if (turnId !== context.activeTurnId) return;
         context.activeTurnId = undefined;
         context.activeTurnResult = undefined;
         yield* updateSession(context, { status: "ready" }, { clearActiveTurnId: true });

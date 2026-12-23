@@ -6,7 +6,9 @@ import * as NodeURL from "node:url";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
+import * as Tracer from "effect/Tracer";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -505,7 +507,7 @@ it.layer(grokAdapterTestLayer)("GrokAdapterLive", (it) => {
 
       yield* Fiber.interrupt(runtimeEventsFiber);
       yield* adapter.stopSession(threadId);
-    }),
+    }).pipe(TestClock.withLive),
   );
 
   it.effect("does not time out a Grok turn before ACP emits progress", () =>
@@ -873,10 +875,17 @@ it.layer(grokAdapterTestLayer)("GrokAdapterLive", (it) => {
         }),
       );
       const adapter = yield* makeTestAdapter(wrapperPath);
-      const contentDelta = yield* Deferred.make<void>();
-      const runtimeEventsFiber = yield* Stream.runForEach(adapter.streamEvents, (event) =>
-        event.type === "content.delta" ? Deferred.succeed(contentDelta, undefined) : Effect.void,
-      ).pipe(Effect.forkChild);
+      // A content delta arrives before the mock process returns its prompt
+      // result. Interrupt at the response boundary to exercise the finalizer
+      // between successful RPC and the normal transcript write.
+      const tracer = Tracer.make({
+        span(options) {
+          const span = new Tracer.NativeSpan(options);
+          if (span.name === "GrokAdapter.markPromptResponseReady")
+            Fiber.getCurrent()?.interruptUnsafe();
+          return span;
+        },
+      });
 
       yield* adapter.startSession({
         threadId,
@@ -892,24 +901,16 @@ it.layer(grokAdapterTestLayer)("GrokAdapterLive", (it) => {
           input: "interrupt after prompt",
           attachments: [],
         })
-        .pipe(Effect.forkChild);
-
-      yield* Deferred.await(contentDelta);
-      for (let yieldAttempt = 0; yieldAttempt < 6; yieldAttempt += 1) {
-        yield* Effect.yieldNow;
-      }
-      yield* Fiber.interrupt(sendTurnFiber);
-      for (let yieldAttempt = 0; yieldAttempt < 4; yieldAttempt += 1) {
-        yield* Effect.yieldNow;
-      }
+        .pipe(Effect.withTracer(tracer), Effect.forkChild);
+      const outcome = yield* Fiber.await(sendTurnFiber).pipe(Effect.timeout("5 seconds"));
+      assert.isTrue(outcome._tag === "Failure" && Cause.hasInterruptsOnly(outcome.cause));
 
       const snapshot = yield* adapter.readThread(threadId);
       assert.equal(snapshot.turns.length, 1);
       assert.equal(snapshot.turns[0]?.items.length, 1);
 
-      yield* Fiber.interrupt(runtimeEventsFiber);
       yield* adapter.stopSession(threadId);
-    }),
+    }).pipe(TestClock.withLive),
   );
 
   it.effect("does not report a synthetic stop reason when xAI omits one", () =>
@@ -962,7 +963,7 @@ it.layer(grokAdapterTestLayer)("GrokAdapterLive", (it) => {
 
       yield* Fiber.interrupt(runtimeEventsFiber);
       yield* adapter.stopSession(threadId);
-    }),
+    }).pipe(TestClock.withLive),
   );
 
   it.effect("lets Stop unblock a fully silent Grok prompt and accept a follow-up turn", () =>
@@ -1272,7 +1273,7 @@ it.layer(grokAdapterTestLayer)("GrokAdapterLive", (it) => {
 
       yield* Fiber.interrupt(runtimeEventsFiber);
       yield* adapter.stopSession(threadId);
-    }),
+    }).pipe(TestClock.withLive),
   );
 
   it.effect("settles the in-flight prompt before emitting completion", () =>

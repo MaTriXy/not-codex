@@ -655,6 +655,9 @@ const program = Effect.gen(function* () {
           });
         }
 
+        // Split the last chunk into a later transport read so the client
+        // cannot rely on the completion and final text sharing one batch.
+        if (emitForeignSessionUpdates) yield* Effect.sleep("20 millis");
         writeJsonRpcNotification("session/update", {
           sessionId: requestedSessionId,
           update: {

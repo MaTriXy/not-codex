@@ -4,6 +4,7 @@ import {
   EnvironmentId,
   ORCHESTRATION_WS_METHODS,
   ProjectId,
+  RunId,
   ThreadId,
   type ClientOrchestrationCommand,
 } from "@notcodex/contracts";
@@ -25,6 +26,7 @@ import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import {
   archiveThread,
   createProject,
+  interruptRun,
   settleThread,
   startThreadTurn,
   stopThreadSession,
@@ -124,6 +126,23 @@ describe("environment commands", () => {
         });
         expect(dispatched[2]).not.toHaveProperty("messageDispatchSource");
       }).pipe(Effect.provide(TEST_CRYPTO_LAYER)),
+  );
+
+  it.effect("keeps the target run ID when interrupting an active attempt", () =>
+    Effect.gen(function* () {
+      const dispatched: ClientOrchestrationCommand[] = [];
+      const supervisor = yield* makeSupervisor(dispatched);
+      const input = {
+        commandId: CommandId.make("stop"),
+        threadId: ThreadId.make("thread"),
+        runId: RunId.make("run"),
+        reason: "stop",
+      };
+      yield* interruptRun(input).pipe(
+        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+      );
+      expect(dispatched).toEqual([{ ...input, type: "run.interrupt" }]);
+    }).pipe(Effect.provide(TEST_CRYPTO_LAYER)),
   );
 
   it.effect("adds generated command metadata", () =>
