@@ -80,8 +80,9 @@ import {
   projectThreadDetailSnapshot,
 } from "./orchestration/ActivityPayloadProjection.ts";
 import {
-  cleanupFailedUploadedAttachments,
+  dispatchWithAttachmentCleanup,
   normalizeDispatchCommand,
+  normalizeOrReplayDispatch,
 } from "./orchestration/Normalizer.ts";
 import * as OrchestrationEngine from "./orchestration/Services/OrchestrationEngine.ts";
 import * as ProjectionSnapshotQuery from "./orchestration/Services/ProjectionSnapshotQuery.ts";
@@ -1114,7 +1115,10 @@ const makeWsRpcLayer = (
 
       const dispatchNormalizedCommand = (
         normalizedCommand: OrchestrationCommand,
-      ): Effect.Effect<{ readonly sequence: number }, OrchestrationDispatchCommandError> => {
+      ): Effect.Effect<
+        OrchestrationEngine.CommandDispatchResult,
+        OrchestrationDispatchCommandError
+      > => {
         const dispatchEffect =
           normalizedCommand.type === "thread.turn.start" && normalizedCommand.bootstrap
             ? dispatchBootstrapTurnStart(normalizedCommand)
@@ -1427,7 +1431,13 @@ const makeWsRpcLayer = (
           observeRpcEffect(
             ORCHESTRATION_WS_METHODS.dispatchCommand,
             Effect.gen(function* () {
-              const normalizedCommand = yield* normalizeDispatchCommand(command);
+              const intake = yield* normalizeOrReplayDispatch(command, orchestrationEngine).pipe(
+                Effect.mapError((cause) =>
+                  toDispatchCommandError(cause, "Failed to prepare orchestration command."),
+                ),
+              );
+              if (intake.sequence !== undefined) return { sequence: intake.sequence };
+              const normalizedCommand = intake.command;
               // Archive and settle both mean "done with this thread", so a
               // live provider session must not keep running background work
               // (PR monitors, dev servers, subagent fleets) after either
@@ -1460,8 +1470,10 @@ const makeWsRpcLayer = (
                     ),
                   )
                 : false;
-              const result = yield* dispatchNormalizedCommand(normalizedCommand).pipe(
-                Effect.tapError(() => cleanupFailedUploadedAttachments(command, normalizedCommand)),
+              const result = yield* dispatchWithAttachmentCleanup(
+                command,
+                normalizedCommand,
+                dispatchNormalizedCommand(normalizedCommand),
               );
               if (parkingCommand) {
                 const parkingKind = parkingCommand.type === "thread.archive" ? "archive" : "settle";

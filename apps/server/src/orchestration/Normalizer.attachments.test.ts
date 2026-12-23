@@ -15,7 +15,7 @@ import * as Layer from "effect/Layer";
 
 import * as ServerConfig from "../config.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
-import { cleanupFailedUploadedAttachments, normalizeDispatchCommand } from "./Normalizer.ts";
+import { cleanupUncommittedAttachments, normalizeDispatchCommand } from "./Normalizer.ts";
 
 const testLayer = Layer.mergeAll(
   WorkspacePaths.layer,
@@ -53,6 +53,40 @@ function turnStartCommand(input: {
 }
 
 describe("normalizeDispatchCommand attachments", () => {
+  it.effect("claims and releases V2 attachments without deleting a retryable upload", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const pending = NodePath.join(config.attachmentsDir, `pending-${attachmentUuid}.png`);
+      NodeFS.writeFileSync(pending, Buffer.from("pixels"));
+      const command = {
+        type: "message.dispatch",
+        threadId: ThreadId.make("thread-1"),
+        commandId: CommandId.make("v2"),
+        messageId: MessageId.make("m"),
+        createdBy: "user",
+        creationSource: "web",
+        text: "look",
+        dispatchMode: { type: "start_immediately" },
+        attachments: [
+          {
+            type: "image",
+            name: "screenshot.png",
+            mimeType: "image/png",
+            id: `pending-${attachmentUuid}`,
+            sizeBytes: 6,
+          },
+        ],
+      } as const;
+      const normalized = yield* normalizeDispatchCommand(command);
+      if (normalized.type !== "message.dispatch") throw new Error("Expected a V2 send");
+      const claimed = NodePath.join(config.attachmentsDir, `${normalized.attachments[0]!.id}.png`);
+      expect(NodeFS.readFileSync(claimed)).toEqual(Buffer.from("pixels"));
+      yield* cleanupUncommittedAttachments(command, normalized);
+      expect(NodeFS.existsSync(claimed)).toBe(false);
+      expect(NodeFS.existsSync(pending)).toBe(true);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
   it.effect("preserves inline image attachments from existing mobile clients", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
@@ -224,11 +258,14 @@ describe("normalizeDispatchCommand attachments", () => {
         config.attachmentsDir,
         `${normalized.message.attachments[1]!.id}.png`,
       );
-      yield* cleanupFailedUploadedAttachments(command, normalized);
+      yield* cleanupUncommittedAttachments(command, normalized);
 
       expect(NodeFS.existsSync(pendingPath)).toBe(true);
       expect(NodeFS.existsSync(claimedPath)).toBe(false);
       expect(NodeFS.existsSync(inlinePath)).toBe(true);
+      yield* cleanupUncommittedAttachments(command, normalized, "replayed");
+      expect(NodeFS.existsSync(inlinePath)).toBe(false);
+      expect(NodeFS.existsSync(pendingPath)).toBe(true);
     }).pipe(Effect.provide(testLayer)),
   );
 
@@ -251,7 +288,7 @@ describe("normalizeDispatchCommand attachments", () => {
       );
       NodeFS.rmSync(pendingPath);
 
-      yield* cleanupFailedUploadedAttachments(command, normalized);
+      yield* cleanupUncommittedAttachments(command, normalized);
 
       expect(NodeFS.existsSync(claimedPath)).toBe(false);
     }).pipe(Effect.provide(testLayer)),
@@ -284,7 +321,7 @@ describe("normalizeDispatchCommand attachments", () => {
       );
       expect(failedPath).not.toBe(succeededPath);
 
-      yield* cleanupFailedUploadedAttachments(command, failed);
+      yield* cleanupUncommittedAttachments(command, failed);
 
       expect(NodeFS.existsSync(pendingPath)).toBe(true);
       expect(NodeFS.existsSync(failedPath)).toBe(false);

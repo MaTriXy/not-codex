@@ -1921,6 +1921,10 @@ function ChatViewContent(props: ChatViewProps) {
   const pullRequestsCapabilityKnown = serverConfig !== null;
   const supportsPullRequests = serverConfig?.environment.capabilities.pullRequests === true;
   const attachmentEnvironmentConfig = environmentById.get(environmentId)?.serverConfig ?? null;
+  const messageDispatchSource =
+    attachmentEnvironmentConfig?.environment.capabilities.messageDispatch === true
+      ? "web"
+      : undefined;
   const attachmentUploadsCapabilityKnown = attachmentEnvironmentConfig !== null;
   const supportsAttachmentUploads =
     attachmentEnvironmentConfig?.environment.capabilities.attachmentUploads === true;
@@ -5029,6 +5033,7 @@ function ChatViewContent(props: ChatViewProps) {
       const startResult = await startThreadTurn({
         environmentId,
         input: {
+          messageDispatchSource,
           threadId: threadIdForSend,
           message: {
             messageId: messageIdForSend,
@@ -5386,6 +5391,7 @@ function ChatViewContent(props: ChatViewProps) {
         const startResult = await startThreadTurn({
           environmentId,
           input: {
+            messageDispatchSource,
             threadId: threadIdForSend,
             message: {
               messageId: messageIdForSend,
@@ -5444,6 +5450,7 @@ function ChatViewContent(props: ChatViewProps) {
       setComposerDraftInteractionMode,
       setThreadError,
       startThreadTurn,
+      messageDispatchSource,
       environmentId,
       composerRef,
     ],
@@ -5521,6 +5528,7 @@ function ChatViewContent(props: ChatViewProps) {
       const startResult = await startThreadTurn({
         environmentId,
         input: {
+          messageDispatchSource,
           threadId: nextThreadId,
           message: {
             messageId: implementationMessageId,
@@ -5606,6 +5614,7 @@ function ChatViewContent(props: ChatViewProps) {
     resetLocalDispatch,
     runtimeMode,
     startThreadTurn,
+    messageDispatchSource,
     environmentId,
     composerRef,
   ]);

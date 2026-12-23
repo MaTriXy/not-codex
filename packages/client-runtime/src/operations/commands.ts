@@ -2,6 +2,7 @@ import {
   CommandId,
   ORCHESTRATION_WS_METHODS,
   type ClientOrchestrationCommand,
+  type ChatAttachment,
 } from "@notcodex/contracts";
 import * as Crypto from "effect/Crypto";
 import * as DateTime from "effect/DateTime";
@@ -45,7 +46,9 @@ export type ReorderPinnedThreadInput = CommandInput<"thread.pin.reorder">;
 export type UpdateThreadMetadataInput = CommandInput<"thread.meta.update">;
 export type SetThreadRuntimeModeInput = CommandInput<"thread.runtime-mode.set">;
 export type SetThreadInteractionModeInput = CommandInput<"thread.interaction-mode.set">;
-export type StartThreadTurnInput = CommandInput<"thread.turn.start">;
+export type StartThreadTurnInput = CommandInput<"thread.turn.start"> & {
+  readonly messageDispatchSource?: "web" | "mobile" | undefined;
+};
 export type InterruptThreadTurnInput = CommandInput<"thread.turn.interrupt">;
 export type RespondToThreadApprovalInput = CommandInput<"thread.approval.respond">;
 export type RespondToThreadUserInputInput = CommandInput<"thread.user-input.respond">;
@@ -266,9 +269,31 @@ export const setThreadInteractionMode: (input: SetThreadInteractionModeInput) =>
 export const startThreadTurn: (input: StartThreadTurnInput) => CommandEffect = Effect.fn(
   "EnvironmentCommands.startThreadTurn",
 )(function* (input) {
+  const { messageDispatchSource, ...legacy } = input;
+  const { message, modelSelection, titleSeed, sourceProposedPlan } = legacy;
+  if (
+    messageDispatchSource &&
+    !input.bootstrap &&
+    message.attachments.every((attachment): attachment is ChatAttachment => "id" in attachment)
+  ) {
+    return yield* dispatch({
+      type: "message.dispatch",
+      commandId: yield* commandId(input),
+      threadId: input.threadId,
+      createdBy: "user",
+      creationSource: messageDispatchSource,
+      messageId: message.messageId,
+      text: message.text,
+      attachments: message.attachments,
+      ...(modelSelection !== undefined ? { modelSelection } : {}),
+      ...(titleSeed !== undefined ? { titleSeed } : {}),
+      ...(sourceProposedPlan !== undefined ? { sourcePlanRef: sourceProposedPlan } : {}),
+      dispatchMode: { type: "start_immediately" },
+    });
+  }
   const metadata = yield* timestampedCommandMetadata(input);
   return yield* dispatch({
-    ...input,
+    ...legacy,
     type: "thread.turn.start",
     commandId: metadata.commandId,
     createdAt: metadata.createdAt,

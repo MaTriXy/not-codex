@@ -45,6 +45,7 @@ import { ProjectionSnapshotQuery } from "../Services/ProjectionSnapshotQuery.ts"
 import {
   OrchestrationEngineService,
   type OrchestrationEngineShape,
+  type CommandDispatchResult,
 } from "../Services/OrchestrationEngine.ts";
 const isOrchestrationCommandPreviouslyRejectedError = Schema.is(
   OrchestrationCommandPreviouslyRejectedError,
@@ -54,7 +55,7 @@ const isOrchestrationCommandInvariantError = Schema.is(OrchestrationCommandInvar
 
 interface CommandEnvelope {
   command: OrchestrationCommand;
-  result: Deferred.Deferred<{ sequence: number }, OrchestrationDispatchError>;
+  result: Deferred.Deferred<CommandDispatchResult, OrchestrationDispatchError>;
   startedAtMs: number;
 }
 
@@ -105,6 +106,48 @@ const makeOrchestrationEngine = Effect.gen(function* () {
       return nextReadModel;
     });
 
+  const replayCommand = Effect.fn("OrchestrationEngine.replayCommand")(function* (
+    command: OrchestrationCommand,
+  ) {
+    const aggregateRef = commandToAggregateRef(command);
+    const existingReceipt = yield* commandReceiptRepository.getByCommandId({
+      commandId: command.commandId,
+    });
+    if (Option.isSome(existingReceipt)) {
+      // A receipt only proves this exact command was handled. Replaying it
+      // for a command aimed at another aggregate would report success for
+      // work that never happened.
+      if (
+        existingReceipt.value.aggregateKind !== aggregateRef.aggregateKind ||
+        existingReceipt.value.aggregateId !== aggregateRef.aggregateId ||
+        (existingReceipt.value.commandType !== "legacy" &&
+          existingReceipt.value.commandType !== command.type)
+      ) {
+        return yield* new OrchestrationCommandIdConflictError({
+          commandId: command.commandId,
+          receiptCommandType: existingReceipt.value.commandType,
+          commandType: command.type,
+          receiptAggregateKind: existingReceipt.value.aggregateKind,
+          receiptAggregateId: existingReceipt.value.aggregateId,
+          commandAggregateKind: aggregateRef.aggregateKind,
+          commandAggregateId: aggregateRef.aggregateId,
+        });
+      }
+      if (existingReceipt.value.status === "accepted") {
+        return {
+          sequence: existingReceipt.value.resultSequence,
+          replayed: true as const,
+        };
+      }
+      return yield* new OrchestrationCommandPreviouslyRejectedError({
+        commandId: command.commandId,
+        detail: existingReceipt.value.error ?? "Previously rejected.",
+      });
+    }
+
+    return undefined;
+  });
+
   const processEnvelope = (envelope: CommandEnvelope): Effect.Effect<void> => {
     const dispatchStartSequence = commandReadModel.snapshotSequence;
     let processingStartedAtMs = 0;
@@ -138,39 +181,8 @@ const makeOrchestrationEngine = Effect.gen(function* () {
           "orchestration.aggregate_id": aggregateRef.aggregateId,
         });
 
-        const existingReceipt = yield* commandReceiptRepository.getByCommandId({
-          commandId: envelope.command.commandId,
-        });
-        if (Option.isSome(existingReceipt)) {
-          // A receipt only proves this exact command was handled. Replaying it
-          // for a command aimed at another aggregate would report success for
-          // work that never happened.
-          if (
-            existingReceipt.value.aggregateKind !== aggregateRef.aggregateKind ||
-            existingReceipt.value.aggregateId !== aggregateRef.aggregateId ||
-            (existingReceipt.value.commandType !== "legacy" &&
-              existingReceipt.value.commandType !== envelope.command.type)
-          ) {
-            return yield* new OrchestrationCommandIdConflictError({
-              commandId: envelope.command.commandId,
-              receiptCommandType: existingReceipt.value.commandType,
-              commandType: envelope.command.type,
-              receiptAggregateKind: existingReceipt.value.aggregateKind,
-              receiptAggregateId: existingReceipt.value.aggregateId,
-              commandAggregateKind: aggregateRef.aggregateKind,
-              commandAggregateId: aggregateRef.aggregateId,
-            });
-          }
-          if (existingReceipt.value.status === "accepted") {
-            return {
-              sequence: existingReceipt.value.resultSequence,
-            };
-          }
-          return yield* new OrchestrationCommandPreviouslyRejectedError({
-            commandId: envelope.command.commandId,
-            detail: existingReceipt.value.error ?? "Previously rejected.",
-          });
-        }
+        const replay = yield* replayCommand(envelope.command);
+        if (replay) return replay;
 
         const canonicalCommand = yield* workspaceIdentity.canonicalizeCommand(envelope.command);
 
@@ -313,7 +325,7 @@ const makeOrchestrationEngine = Effect.gen(function* () {
 
   const dispatch: OrchestrationEngineShape["dispatch"] = (command) =>
     Effect.gen(function* () {
-      const result = yield* Deferred.make<{ sequence: number }, OrchestrationDispatchError>();
+      const result = yield* Deferred.make<CommandDispatchResult, OrchestrationDispatchError>();
       yield* Queue.offer(commandQueue, {
         command,
         result,
@@ -325,6 +337,7 @@ const makeOrchestrationEngine = Effect.gen(function* () {
   return {
     readEvents,
     dispatch,
+    replayCommand,
     subscribeDomainEvents: PubSub.subscribe(eventPubSub).pipe(Effect.map(Stream.fromSubscription)),
     // Each access creates a fresh PubSub subscription so that multiple
     // consumers (wsServer, ProviderRuntimeIngestion, CheckpointReactor, etc.)

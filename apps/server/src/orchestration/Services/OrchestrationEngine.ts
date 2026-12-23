@@ -19,6 +19,12 @@ import type * as Stream from "effect/Stream";
 import type { OrchestrationDispatchError } from "../Errors.ts";
 import type { OrchestrationEventStoreError } from "../../persistence/Errors.ts";
 
+/** Server-only receipt metadata lets intake release unused upload copies. */
+export interface CommandDispatchResult {
+  readonly sequence: number;
+  readonly replayed?: true;
+}
+
 /**
  * OrchestrationEngineShape - Service API for orchestration command and event flow.
  */
@@ -38,6 +44,11 @@ export interface OrchestrationEngineShape {
     limit?: number,
   ) => Stream.Stream<OrchestrationEvent, OrchestrationEventStoreError, never>;
 
+  /** Read a matching receipt without ever deciding or persisting a new command. */
+  readonly replayCommand: (
+    command: OrchestrationCommand,
+  ) => Effect.Effect<CommandDispatchResult | undefined, OrchestrationDispatchError>;
+
   /**
    * Dispatch a validated orchestration command.
    *
@@ -49,7 +60,7 @@ export interface OrchestrationEngineShape {
    */
   readonly dispatch: (
     command: OrchestrationCommand,
-  ) => Effect.Effect<{ sequence: number }, OrchestrationDispatchError, never>;
+  ) => Effect.Effect<CommandDispatchResult, OrchestrationDispatchError, never>;
 
   /**
    * Stream persisted domain events in dispatch order.

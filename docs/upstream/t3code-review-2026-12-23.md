@@ -143,6 +143,20 @@ their own close shortcut. Track the report-link fix with the upstream inline HTM
 renderer and document frame. After this review at `1d3926b46e`, 20,074 commits
 remain unclassified and 239 decisions are deferred.
 
+## Message dispatch
+
+The web client now uses V2 `message.dispatch` for immediate sends when the
+server advertises support. Older servers, thread bootstrap and inline image
+uploads keep their existing path. Both commands share lifecycle and plan
+validation and commit the message and run together.
+
+An authenticated WebSocket test exercises upload, dispatch, retry, expiry,
+rejection, cross-thread command reuse, provider response, run history and the
+existing transcript. HTTP and WebSocket dispatch release unused attachment
+copies and preserve the original receipt after an upload expires. Queue,
+steering and restart modes still need their own lifecycle handling.
+At `1d3926b46e`, 20,073 commits remain unclassified and 239 decisions are deferred.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `ff1761012a`. The
