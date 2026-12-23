@@ -215,6 +215,30 @@ export const makeRunProjection = Effect.gen(function* () {
     return row ? RunId.make(row.run_id) : undefined;
   });
 
+  const latestPendingStart = Effect.fn("RunProjection.latestPendingStart")(function* (
+    threadId: ThreadId,
+  ) {
+    const [row] = yield* sql<Row>`SELECT r.payload_json FROM orchestration_v2_projection_runs r
+      WHERE r.thread_id=${threadId} AND r.status IN ('queued','starting','running')
+      AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_run_attempts a
+        JOIN projection_turns t ON t.thread_id=a.thread_id AND t.turn_id=a.provider_turn_id
+        WHERE a.run_id=r.run_id)
+      ORDER BY r.ordinal DESC LIMIT 1`;
+    if (!row) return undefined;
+    const run = yield* decodeRun(row.payload_json).pipe(Effect.mapError(invalidRun));
+    return {
+      messageId: run.userMessageId,
+      requestedAt: run.requestedAt,
+      ...(run.sourcePlanRef ? { sourceProposedPlan: run.sourcePlanRef } : {}),
+    };
+  });
+
+  const hasUnfinished = (threadId: ThreadId) =>
+    sql`SELECT 1 FROM orchestration_v2_projection_runs
+      WHERE thread_id=${threadId} AND status IN ('queued','starting','running') LIMIT 1`.pipe(
+      Effect.map((rows) => rows.length > 0),
+    );
+
   const history = Effect.fn("RunProjection.history")(function* (
     threadId: ThreadId,
     afterOrdinal = 0,
@@ -252,6 +276,8 @@ export const makeRunProjection = Effect.gen(function* () {
     settle,
     acknowledge,
     activeRunId,
+    hasUnfinished,
+    latestPendingStart,
     project,
     history: (threadId: ThreadId, afterOrdinal?: number) =>
       sql.withTransaction(history(threadId, afterOrdinal)),

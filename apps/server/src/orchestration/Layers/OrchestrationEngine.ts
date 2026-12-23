@@ -134,7 +134,7 @@ const makeOrchestrationEngine = Effect.gen(function* () {
         });
       }
       if (existingReceipt.value.status === "accepted") {
-        if (command.type === "run.interrupt") {
+        if (command.type === "run.interrupt" || command.type === "queued-run.cancel") {
           const original = yield* Stream.runHead(
             eventStore.readFromSequence(existingReceipt.value.resultSequence - 1, 1),
           );

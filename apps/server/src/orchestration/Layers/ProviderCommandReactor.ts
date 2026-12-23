@@ -1283,6 +1283,29 @@ const make = Effect.gen(function* () {
     );
   });
 
+  // A cancellation can commit while setup is waiting on the provider. This
+  // worker runs after setup for the same thread. Clear the temporary starting
+  // status only if that session is idle and the thread has no other work.
+  const reconcileCancelledSetup = Effect.fn("reconcileCancelledSetup")(function* (
+    threadId: ThreadId,
+    createdAt: string,
+  ) {
+    const session = (yield* resolveThread(threadId))?.session;
+    if (session?.status !== "starting" || session.activeTurnId !== null) return;
+    const live = (yield* providerService.listSessions()).find(
+      (candidate) =>
+        candidate.threadId === threadId &&
+        candidate.providerInstanceId === session.providerInstanceId,
+    );
+    if (live?.status !== "ready" || live.activeTurnId !== undefined) return;
+    if (yield* outbox.runs.hasUnfinished(threadId)) return;
+    yield* setThreadSession({
+      threadId,
+      session: { ...session, status: "ready", updatedAt: createdAt },
+      createdAt,
+    });
+  });
+
   const processTurnInterruptRequested = Effect.fn("processTurnInterruptRequested")(function* (
     event: Extract<ProviderIntentEvent, { type: "thread.turn-interrupt-requested" }>,
   ) {
@@ -1546,7 +1569,11 @@ const make = Effect.gen(function* () {
         }
         return;
       case "thread.turn-interrupt-requested":
-        yield* processTurnInterruptRequested(event);
+        if (event.payload.queuedMessageId !== undefined) {
+          yield* reconcileCancelledSetup(event.payload.threadId, event.payload.createdAt);
+        } else {
+          yield* processTurnInterruptRequested(event);
+        }
         return;
       case "thread.approval-response-requested":
         yield* processApprovalResponseRequested(event);

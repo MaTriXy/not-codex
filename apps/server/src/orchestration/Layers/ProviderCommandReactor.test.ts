@@ -701,6 +701,130 @@ describe("ProviderCommandReactor", () => {
     },
   );
 
+  it("cancels only the selected queued run and never sends it on restart", async () => {
+    const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-cancel-queued-"));
+    const first = await createHarness({
+      baseDir,
+      fileBacked: true,
+      secondThread: true,
+      serverActivation: Effect.never,
+      turnBeforeStart: true,
+    });
+    const turn = turnFor("thread-1");
+    await first.runEffect(first.engine.dispatch(turn));
+    const [queued, other] = (await first.history()).runs;
+    if (!queued || !other) throw new Error("Expected two queued runs");
+    const cancel = {
+      type: "queued-run.cancel",
+      threadId: turn.threadId,
+      runId: queued.id,
+      commandId: CommandId.make("cancel-queued"),
+    } as const;
+    await expect(
+      first.runEffect(
+        first.engine.dispatch({
+          ...cancel,
+          threadId: ThreadId.make("thread-2"),
+          commandId: CommandId.make("wrong-thread-cancel"),
+        }),
+      ),
+    ).rejects.toThrow(/not queued/);
+    const accepted = await first.runEffect(first.engine.dispatch(cancel));
+    expect((await first.history()).runs.map((run) => run.status)).toEqual(["cancelled", "queued"]);
+    await expect(
+      first.runEffect(first.engine.dispatch({ ...cancel, runId: other.id })),
+    ).rejects.toThrow(/already used/);
+    await closeHarness();
+    const second = await createHarness({ baseDir, fileBacked: true });
+    await waitFor(async () => (await second.history()).runs[1]?.status === "running");
+    expect(await second.runEffect(second.engine.dispatch(cancel))).toMatchObject({
+      sequence: accepted.sequence,
+      replayed: true,
+    });
+    await expect(
+      second.runEffect(
+        second.engine.dispatch({
+          ...cancel,
+          runId: other.id,
+          commandId: CommandId.make("already-running"),
+        }),
+      ),
+    ).rejects.toThrow(/not queued/);
+    await second.drain();
+    expect(second.sendTurn.mock.calls.map(([input]) => input)).toEqual([
+      expect.objectContaining({ input: "message for thread-1" }),
+    ]);
+    expect(second.interruptTurn).not.toHaveBeenCalled();
+    expect(second.stopSession).not.toHaveBeenCalled();
+  });
+
+  it("restores the earlier pending turn when cancelling the newest waiting message", async () => {
+    const harness = await createHarness({
+      fileBacked: true,
+      serverActivation: Effect.never,
+      turnBeforeStart: true,
+    });
+    const turn = turnFor("thread-1");
+    await harness.runEffect(harness.engine.dispatch(turn));
+    const [first, last] = (await harness.history()).runs;
+    if (!first || !last) throw new Error("Expected two queued runs");
+    await harness.runEffect(
+      harness.engine.dispatch({
+        type: "queued-run.cancel",
+        commandId: CommandId.make("cancel-newest"),
+        threadId: turn.threadId,
+        runId: last.id,
+      }),
+    );
+    const db = new NodeSqlite.DatabaseSync(NodePath.join(harness.stateDir, "state.sqlite"), {
+      readOnly: true,
+    });
+    try {
+      expect(
+        db
+          .prepare(
+            "SELECT pending_message_id FROM projection_turns WHERE thread_id=? AND state='pending'",
+          )
+          .all(turn.threadId),
+      ).toEqual([{ pending_message_id: first.userMessageId }]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("cancels during provider setup without stopping the session or delivering the message", async () => {
+    const gate = Deferred.makeUnsafe<void>();
+    const harness = await createHarness({
+      startSessionEffect: (session) => Deferred.await(gate).pipe(Effect.as(session)),
+    });
+    const turn = turnFor("thread-1");
+    await harness.runEffect(harness.engine.dispatch(turn));
+    await waitFor(() => harness.startSession.mock.calls.length === 1);
+    const [queued] = (await harness.history()).runs;
+    if (!queued) throw new Error("Expected a queued run");
+    try {
+      await harness.runEffect(
+        harness.engine.dispatch({
+          type: "queued-run.cancel",
+          commandId: CommandId.make("cancel-during-setup"),
+          threadId: turn.threadId,
+          runId: queued.id,
+        }),
+      );
+    } finally {
+      await harness.runEffect(Deferred.succeed(gate, undefined));
+    }
+    await harness.drain();
+    expect(await harness.history()).toMatchObject({
+      runs: [{ status: "cancelled" }],
+      attempts: [],
+    });
+    expect((await harness.readModel()).threads[0]?.session?.status).toBe("ready");
+    expect(harness.sendTurn).not.toHaveBeenCalled();
+    expect(harness.interruptTurn).not.toHaveBeenCalled();
+    expect(harness.stopSession).not.toHaveBeenCalled();
+  });
+
   function turnFor(id: string) {
     return {
       type: "thread.turn.start",

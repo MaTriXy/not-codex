@@ -49,6 +49,7 @@ export type SetThreadInteractionModeInput = CommandInput<"thread.interaction-mod
 export type StartThreadTurnInput = CommandInput<"thread.turn.start"> & {
   readonly messageDispatchSource?: "web" | "mobile" | undefined;
 };
+export type CancelQueuedRunInput = CommandInput<"queued-run.cancel">;
 export type InterruptRunInput = CommandInput<"run.interrupt">;
 export type InterruptThreadTurnInput = CommandInput<"thread.turn.interrupt">;
 export type RespondToThreadApprovalInput = CommandInput<"thread.approval.respond">;
@@ -298,6 +299,16 @@ export const startThreadTurn: (input: StartThreadTurnInput) => CommandEffect = E
     type: "thread.turn.start",
     commandId: metadata.commandId,
     createdAt: metadata.createdAt,
+  });
+});
+
+export const cancelQueuedRun: (input: CancelQueuedRunInput) => CommandEffect = Effect.fn(
+  "EnvironmentCommands.cancelQueuedRun",
+)(function* (input) {
+  return yield* dispatch({
+    ...input,
+    type: "queued-run.cancel",
+    commandId: yield* commandId(input),
   });
 });
 
