@@ -155,6 +155,8 @@ export const make = Effect.gen(function* () {
       threadSettlement: true,
       messageDispatch: true,
       runInterrupt: true,
+      queueAfterActive: true,
+      queuedRunCancel: true,
       threadSnooze: true,
       threadPinning: true,
       threadPinReorder: true,

@@ -62,6 +62,7 @@ type ProviderIntentEvent = Extract<
     type:
       | "thread.meta-updated"
       | "thread.runtime-mode-set"
+      | "thread.session-set"
       | "thread.turn-start-requested"
       | "thread.turn-interrupt-requested"
       | "thread.approval-response-requested"
@@ -302,12 +303,41 @@ const make = Effect.gen(function* () {
   const serverEventId = () => crypto.randomUUIDv4.pipe(Effect.map(EventId.make));
   const outbox = yield* makeEffectOutbox;
   const recovery = yield* makeProviderRuntimeRecovery;
+  const advanceQueue = Effect.fn("ProviderCommandReactor.advanceQueue")(function* (
+    threadId: ThreadId,
+  ) {
+    const next = yield* outbox.nextWaiting(threadId);
+    if (!next) return;
+    const original = yield* Stream.runHead(orchestrationEngine.readEvents(next.sequence - 1, 1));
+    if (
+      Option.isNone(original) ||
+      original.value.type !== "thread.turn-start-requested" ||
+      String(original.value.eventId) !== next.runId ||
+      original.value.payload.threadId !== threadId ||
+      !original.value.payload.queueAfterActive
+    ) {
+      return yield* Effect.logError("Waiting turn has no matching committed request", {
+        threadId,
+        runId: next.runId,
+      });
+    }
+    yield* orchestrationEngine
+      .dispatch({
+        type: "thread.queued-turn.release",
+        commandId: yield* serverCommandId("queued-turn-release"),
+        threadId,
+        runId: next.runId,
+        request: original.value.payload,
+      })
+      .pipe(Effect.catchTag("OrchestrationCommandInvariantError", () => Effect.void));
+  });
   const finishStart = (
     event: TurnStart,
     status: { turnId: TurnId } | "failed" | "cancelled" | "interrupted",
     expected: "running" | "pending" = "pending",
   ) =>
     outbox.finish(event, status, expected).pipe(
+      Effect.tap(() => Effect.interruptible(advanceQueue(event.payload.threadId))),
       Effect.catchCause((cause) =>
         Effect.logError("Could not finish provider effect", {
           eventId: event.eventId,
@@ -1285,7 +1315,7 @@ const make = Effect.gen(function* () {
 
   // A cancellation can commit while setup is waiting on the provider. This
   // worker runs after setup for the same thread. Clear the temporary starting
-  // status only if that session is idle and the thread has no other work.
+  // status only if that session is idle and no other run has been assigned to it.
   const reconcileCancelledSetup = Effect.fn("reconcileCancelledSetup")(function* (
     threadId: ThreadId,
     createdAt: string,
@@ -1298,7 +1328,7 @@ const make = Effect.gen(function* () {
         candidate.providerInstanceId === session.providerInstanceId,
     );
     if (live?.status !== "ready" || live.activeTurnId !== undefined) return;
-    if (yield* outbox.runs.hasUnfinished(threadId)) return;
+    if (yield* outbox.runs.hasAssignedTurn(threadId)) return;
     yield* setThreadSession({
       threadId,
       session: { ...session, status: "ready", updatedAt: createdAt },
@@ -1557,7 +1587,14 @@ const make = Effect.gen(function* () {
         );
         return;
       }
+      case "thread.session-set":
+        yield* advanceQueue(event.payload.threadId);
+        return;
       case "thread.turn-start-requested":
+        if (event.payload.queueAfterActive) {
+          yield* advanceQueue(event.payload.threadId);
+          return;
+        }
         if (yield* outbox.isPending(event)) {
           yield* processTurnStartRequested(event).pipe(
             Effect.onExit((exit) =>
@@ -1571,6 +1608,7 @@ const make = Effect.gen(function* () {
       case "thread.turn-interrupt-requested":
         if (event.payload.queuedMessageId !== undefined) {
           yield* reconcileCancelledSetup(event.payload.threadId, event.payload.createdAt);
+          yield* advanceQueue(event.payload.threadId);
         } else {
           yield* processTurnInterruptRequested(event);
         }
@@ -1618,6 +1656,9 @@ const make = Effect.gen(function* () {
       if (
         (event.type === "thread.meta-updated" && event.payload.regenerateTitle === true) ||
         event.type === "thread.runtime-mode-set" ||
+        (event.type === "thread.session-set" &&
+          event.payload.session.status !== "starting" &&
+          event.payload.session.status !== "running") ||
         event.type === "thread.turn-start-requested" ||
         event.type === "thread.turn-interrupt-requested" ||
         event.type === "thread.approval-response-requested" ||

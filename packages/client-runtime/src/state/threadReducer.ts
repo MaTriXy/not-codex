@@ -255,6 +255,7 @@ export function applyThreadDetailEvent(
 
     // ── Turn lifecycle ──────────────────────────────────────────────
     case "thread.turn-start-requested":
+      if (event.payload.queueAfterActive) return { kind: "unchanged" };
       return {
         kind: "updated",
         thread: {

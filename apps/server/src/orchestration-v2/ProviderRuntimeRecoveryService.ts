@@ -7,6 +7,7 @@ import * as SqlClient from "effect/unstable/sql/SqlClient";
 import { OrchestrationEngineService } from "../orchestration/Services/OrchestrationEngine.ts";
 import { ProviderService } from "../provider/Services/ProviderService.ts";
 import { nativeThreadIdForSession } from "./ProviderAttemptIdentity.ts";
+import { runIdForTurn } from "./QueuedRunOrder.ts";
 import { makeEffectOutbox } from "./EffectOutbox.ts";
 
 export const makeProviderRuntimeRecovery = Effect.gen(function* () {
@@ -87,8 +88,8 @@ export const makeProviderRuntimeRecovery = Effect.gen(function* () {
           );
           if (
             Option.isSome(event) &&
-            event.value.eventId === row.effect_id &&
-            event.value.type === "thread.turn-start-requested"
+            event.value.type === "thread.turn-start-requested" &&
+            runIdForTurn(event.value) === row.effect_id
           ) {
             yield* processEvent(event.value);
           } else {

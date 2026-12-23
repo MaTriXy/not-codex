@@ -57,6 +57,10 @@ export const dispatchMessage = Effect.fn("ThreadMessageIntake.dispatch")(functio
       detail: `Proposed plan '${sourceProposedPlan?.planId}' belongs to thread '${sourceThread.id}' in a different project.`,
     });
   }
+  const queueMode =
+    command.type === "message.dispatch" && command.dispatchMode.type === "queue_after_active"
+      ? { queueAfterActive: true as const }
+      : {};
   const userMessageEvent: Omit<OrchestrationEvent, "sequence"> = {
     ...(yield* withEventBase({
       aggregateKind: "thread",
@@ -68,6 +72,7 @@ export const dispatchMessage = Effect.fn("ThreadMessageIntake.dispatch")(functio
     payload: {
       threadId: command.threadId,
       messageId: input.messageId,
+      ...queueMode,
       role: "user",
       text: input.text,
       attachments: input.attachments,
@@ -89,6 +94,7 @@ export const dispatchMessage = Effect.fn("ThreadMessageIntake.dispatch")(functio
     payload: {
       threadId: command.threadId,
       messageId: input.messageId,
+      ...queueMode,
       ...(command.type === "message.dispatch" ? { creationSource: command.creationSource } : {}),
       ...(command.modelSelection !== undefined ? { modelSelection: command.modelSelection } : {}),
       ...(command.titleSeed !== undefined ? { titleSeed: command.titleSeed } : {}),

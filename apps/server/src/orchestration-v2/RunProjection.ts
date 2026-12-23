@@ -16,7 +16,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 import { toPersistenceDecodeError } from "../persistence/Errors.ts";
 import { makeCheckpointProjection } from "./CheckpointProjection.ts";
-import type { TurnStart } from "./EffectOutbox.ts";
+import { runIdForTurn, type TurnStart } from "./QueuedRunOrder.ts";
 
 const runJson = Schema.fromJsonString(OrchestrationV2Run);
 const attemptJson = Schema.fromJsonString(OrchestrationV2RunAttempt);
@@ -35,7 +35,7 @@ export const makeRunProjection = Effect.gen(function* () {
 
   const get = Effect.fn("RunProjection.get")(function* (event: TurnStart) {
     const [row] =
-      yield* sql<Row>`SELECT payload_json FROM orchestration_v2_projection_runs WHERE run_id=${event.eventId}`;
+      yield* sql<Row>`SELECT payload_json FROM orchestration_v2_projection_runs WHERE run_id=${runIdForTurn(event)}`;
     return row ? yield* decodeRun(row.payload_json).pipe(Effect.mapError(invalidRun)) : undefined;
   });
 
@@ -50,7 +50,7 @@ export const makeRunProjection = Effect.gen(function* () {
     }>`SELECT ordinal FROM orchestration_v2_projection_runs
       WHERE thread_id=${threadId} ORDER BY ordinal DESC LIMIT 1`;
     const run: OrchestrationV2Run = {
-      id: RunId.make(event.eventId),
+      id: runIdForTurn(event),
       threadId,
       ordinal: (last?.ordinal ?? 0) + 1,
       providerInstanceId: modelSelection.instanceId,
@@ -164,10 +164,10 @@ export const makeRunProjection = Effect.gen(function* () {
   ) {
     yield* sql`UPDATE orchestration_v2_projection_run_attempts SET status='running',provider_turn_id=${turnId},
       payload_json=json_set(payload_json,'$.status','running','$.providerTurnId',${turnId})
-      WHERE run_id=${event.eventId} AND status='pending'`;
+      WHERE run_id=${runIdForTurn(event)} AND status='pending'`;
     yield* sql`UPDATE orchestration_v2_projection_runs SET status='running',
       payload_json=json_set(payload_json,'$.status','running')
-      WHERE run_id=${event.eventId} AND status='starting'`;
+      WHERE run_id=${runIdForTurn(event)} AND status='starting'`;
     yield* reconcile(event.payload.threadId, at);
   });
 
@@ -220,6 +220,8 @@ export const makeRunProjection = Effect.gen(function* () {
   ) {
     const [row] = yield* sql<Row>`SELECT r.payload_json FROM orchestration_v2_projection_runs r
       WHERE r.thread_id=${threadId} AND r.status IN ('queued','starting','running')
+      AND NOT EXISTS (SELECT 1 FROM orchestration_v2_effect_outbox e
+        WHERE e.effect_id=r.run_id AND e.effect_type='provider-turn.wait')
       AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_run_attempts a
         JOIN projection_turns t ON t.thread_id=a.thread_id AND t.turn_id=a.provider_turn_id
         WHERE a.run_id=r.run_id)
@@ -233,9 +235,11 @@ export const makeRunProjection = Effect.gen(function* () {
     };
   });
 
-  const hasUnfinished = (threadId: ThreadId) =>
-    sql`SELECT 1 FROM orchestration_v2_projection_runs
-      WHERE thread_id=${threadId} AND status IN ('queued','starting','running') LIMIT 1`.pipe(
+  const hasAssignedTurn = (threadId: ThreadId) =>
+    sql`SELECT 1 FROM orchestration_v2_projection_runs r
+      JOIN orchestration_v2_effect_outbox e ON e.effect_id=r.run_id
+      WHERE r.thread_id=${threadId} AND r.status IN ('queued','starting','running')
+        AND e.effect_type='provider-turn.start' LIMIT 1`.pipe(
       Effect.map((rows) => rows.length > 0),
     );
 
@@ -276,7 +280,7 @@ export const makeRunProjection = Effect.gen(function* () {
     settle,
     acknowledge,
     activeRunId,
-    hasUnfinished,
+    hasAssignedTurn,
     latestPendingStart,
     project,
     history: (threadId: ThreadId, afterOrdinal?: number) =>

@@ -27,6 +27,7 @@ import {
   archiveThread,
   createProject,
   cancelQueuedRun,
+  queueThreadMessage,
   interruptRun,
   settleThread,
   startThreadTurn,
@@ -174,6 +175,32 @@ describe("environment commands", () => {
         });
         expect(dispatched[1]).not.toHaveProperty("messageDispatchSource");
       }).pipe(Effect.provide(TEST_CRYPTO_LAYER)),
+  );
+
+  it.effect("queues a user message without changing the default send mode", () =>
+    Effect.gen(function* () {
+      const dispatched: ClientOrchestrationCommand[] = [];
+      const supervisor = yield* makeSupervisor(dispatched);
+      const input = {
+        commandId: CommandId.make("later"),
+        threadId: ThreadId.make("thread"),
+        messageId: MessageId.make("waiting"),
+        text: "later",
+        attachments: [],
+        creationSource: "web",
+      } as const;
+      yield* queueThreadMessage(input).pipe(
+        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+      );
+      expect(dispatched).toEqual([
+        {
+          ...input,
+          type: "message.dispatch",
+          createdBy: "user",
+          dispatchMode: { type: "queue_after_active" },
+        },
+      ]);
+    }).pipe(Effect.provide(TEST_CRYPTO_LAYER)),
   );
 
   it.effect("cancels a queued run by id without interrupting the provider", () =>

@@ -134,10 +134,31 @@ const makeOrchestrationEngine = Effect.gen(function* () {
         });
       }
       if (existingReceipt.value.status === "accepted") {
+        const originalEvent = () =>
+          Stream.runHead(eventStore.readFromSequence(existingReceipt.value.resultSequence - 1, 1));
+        if (command.type === "message.dispatch") {
+          const original = yield* originalEvent();
+          const request =
+            Option.isSome(original) &&
+            original.value.type === "thread.turn-start-requested" &&
+            original.value.commandId === command.commandId
+              ? original.value.payload
+              : undefined;
+          const mode = request?.queueAfterActive ? "queue_after_active" : "start_immediately";
+          if (request?.messageId !== command.messageId || mode !== command.dispatchMode.type) {
+            return yield* new OrchestrationCommandIdConflictError({
+              commandId: command.commandId,
+              receiptCommandType: mode,
+              commandType: command.dispatchMode.type,
+              receiptAggregateKind: "message",
+              receiptAggregateId: request?.messageId ?? "unknown",
+              commandAggregateKind: "message",
+              commandAggregateId: command.messageId,
+            });
+          }
+        }
         if (command.type === "run.interrupt" || command.type === "queued-run.cancel") {
-          const original = yield* Stream.runHead(
-            eventStore.readFromSequence(existingReceipt.value.resultSequence - 1, 1),
-          );
+          const original = yield* originalEvent();
           const previousRunId =
             Option.isSome(original) &&
             original.value.type === "thread.turn-interrupt-requested" &&

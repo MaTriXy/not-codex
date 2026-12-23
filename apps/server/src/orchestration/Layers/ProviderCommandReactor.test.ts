@@ -701,6 +701,199 @@ describe("ProviderCommandReactor", () => {
     },
   );
 
+  const queueAfterActive = (id: string) =>
+    ({
+      type: "message.dispatch",
+      commandId: CommandId.make("queue-" + id),
+      threadId: ThreadId.make("thread-1"),
+      messageId: asMessageId("queued-" + id),
+      text: "later " + id,
+      createdBy: "user",
+      creationSource: "web",
+      attachments: [],
+      dispatchMode: { type: "queue_after_active" },
+    }) as const;
+
+  it.each([false, true])(
+    "releases one waiting message at a time, including completion before acknowledgement %s",
+    async (late) => {
+      const harness = await createHarness({ fileBacked: true });
+      const turn = turnFor("thread-1");
+      let n = 0;
+      const gate = Deferred.makeUnsafe<void>();
+      harness.sendTurn.mockImplementation(() => {
+        const index = ++n;
+        const result = { threadId: turn.threadId, turnId: asTurnId("turn-" + index) };
+        return index === 1 && late
+          ? Deferred.await(gate).pipe(Effect.as(result))
+          : Effect.succeed(result);
+      });
+      const session = (id: number, active: boolean) =>
+        harness.runEffect(
+          harness.engine.dispatch({
+            type: "thread.session.set",
+            commandId: CommandId.make("state-" + id + "-" + active),
+            threadId: turn.threadId,
+            createdAt: turn.createdAt,
+            session: {
+              threadId: turn.threadId,
+              providerName: "codex",
+              providerInstanceId: ProviderInstanceId.make("codex"),
+              status: active ? "running" : "ready",
+              runtimeMode: "approval-required",
+              activeTurnId: active ? asTurnId("turn-" + id) : null,
+              lastError: null,
+              updatedAt: turn.createdAt,
+            },
+          }),
+        );
+      await harness.runEffect(harness.engine.dispatch(turn));
+      await waitFor(() => harness.sendTurn.mock.calls.length === 1);
+      await session(1, true);
+      const first = queueAfterActive("a");
+      const enqueued = await harness.runEffect(harness.engine.dispatch(first));
+      await harness.runEffect(harness.engine.dispatch(queueAfterActive("b")));
+      await harness.drain();
+      expect(harness.sendTurn).toHaveBeenCalledTimes(1);
+      const waiting = await harness.history();
+      expect(waiting.runs.slice(1).map((r) => r.status)).toEqual(["queued", "queued"]);
+      const db = new NodeSqlite.DatabaseSync(NodePath.join(harness.stateDir, "state.sqlite"), {
+        readOnly: true,
+      });
+      try {
+        expect(
+          db.prepare("SELECT pending_message_id FROM projection_turns WHERE state='pending'").all(),
+        ).toEqual([]);
+      } finally {
+        db.close();
+      }
+      await session(1, false);
+      await harness.runEffect(Deferred.succeed(gate, undefined));
+      await waitFor(async () => (await harness.history()).runs[1]?.status === "running");
+      expect(harness.sendTurn).toHaveBeenCalledTimes(2);
+      expect(await harness.runEffect(harness.engine.dispatch(first))).toMatchObject({
+        sequence: enqueued.sequence,
+        replayed: true,
+      });
+      await session(2, true);
+      await session(2, false);
+      await waitFor(async () => (await harness.history()).runs[2]?.status === "running");
+      const final = await harness.history();
+      expect(final.runs.map((r) => r.id)).toEqual(waiting.runs.map((r) => r.id));
+      expect(final.runs.map((r) => r.status)).toEqual(["completed", "completed", "running"]);
+      expect(final.attempts.map((a) => a.providerTurnId)).toEqual(["turn-1", "turn-2", "turn-3"]);
+      expect(harness.sendTurn.mock.calls.map(([input]) => input)).toMatchObject([
+        { input: "message for thread-1" },
+        { input: "later a" },
+        { input: "later b" },
+      ]);
+    },
+  );
+
+  it("rejects changing a queue receipt into a send or a different message", async () => {
+    const harness = await createHarness({ serverActivation: Effect.never });
+    const queued = queueAfterActive("one");
+    await harness.runEffect(harness.engine.dispatch(queued));
+    for (const other of [
+      { ...queued, dispatchMode: { type: "start_immediately" } as const },
+      { ...queued, messageId: asMessageId("other") },
+    ]) {
+      await expect(harness.runEffect(harness.engine.dispatch(other))).rejects.toThrow(
+        /already used/,
+      );
+    }
+    expect((await harness.history()).runs).toHaveLength(1);
+  });
+
+  it("retains the original workspace across queue release", async () => {
+    const gate = Deferred.makeUnsafe<void>();
+    const harness = await createHarness({ serverActivation: Deferred.await(gate) });
+    const queued = queueAfterActive("checkout");
+    await harness.runEffect(harness.engine.dispatch(queued));
+    await harness.runEffect(
+      harness.engine.dispatch({
+        type: "thread.meta.update",
+        commandId: CommandId.make("changed-workspace"),
+        threadId: queued.threadId,
+        worktreePath: NodePath.join(harness.stateDir, "other"),
+      }),
+    );
+    await harness.runEffect(Deferred.succeed(gate, undefined));
+    await waitFor(async () => (await harness.history()).runs[0]?.status === "interrupted");
+    expect(harness.startSession).not.toHaveBeenCalled();
+    expect(harness.sendTurn).not.toHaveBeenCalled();
+  });
+
+  it("starts an idle queue once on restart and leaves a cancelled neighbor unsent", async () => {
+    const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-waiting-"));
+    const first = await createHarness({
+      baseDir,
+      fileBacked: true,
+      serverActivation: Effect.never,
+    });
+    await first.runEffect(first.engine.dispatch(queueAfterActive("a")));
+    await first.runEffect(first.engine.dispatch(queueAfterActive("b")));
+    const [a, b] = (await first.history()).runs;
+    if (!a || !b) throw new Error("Expected waiting sends");
+    await first.runEffect(
+      first.engine.dispatch({
+        type: "queued-run.cancel",
+        threadId: a.threadId,
+        runId: a.id,
+        commandId: CommandId.make("drop-first"),
+      }),
+    );
+    await closeHarness();
+    const second = await createHarness({ baseDir, fileBacked: true });
+    await waitFor(async () => (await second.history()).runs[1]?.status === "running");
+    expect((await second.history()).runs).toMatchObject([
+      { id: a.id, status: "cancelled" },
+      { id: b.id, status: "running" },
+    ]);
+    expect(second.sendTurn.mock.calls).toMatchObject([[{ input: "later b" }]]);
+  });
+
+  it("recovers a released message during session setup with the original run id", async () => {
+    const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-released-"));
+    const first = await createHarness({
+      baseDir,
+      fileBacked: true,
+      startSessionEffect: () => Effect.never,
+    });
+    await first.runEffect(first.engine.dispatch(queueAfterActive("setup")));
+    await waitFor(() => first.startSession.mock.calls.length === 1);
+    const queued = (await first.history()).runs[0];
+    expect(queued?.status).toBe("queued");
+    await closeHarness();
+    const second = await createHarness({ baseDir, fileBacked: true });
+    await waitFor(async () => (await second.history()).runs[0]?.status === "running");
+    expect((await second.history()).runs).toMatchObject([{ id: queued?.id, ordinal: 1 }]);
+    expect(second.sendTurn.mock.calls).toMatchObject([[{ input: "later setup" }]]);
+  });
+
+  it("releases a waiting neighbor after cancellation during setup", async () => {
+    const gate = Deferred.makeUnsafe<void>();
+    const harness = await createHarness({
+      startSessionEffect: (session) => Deferred.await(gate).pipe(Effect.as(session)),
+    });
+    await harness.runEffect(harness.engine.dispatch(queueAfterActive("first")));
+    await waitFor(() => harness.startSession.mock.calls.length === 1);
+    const [first] = (await harness.history()).runs;
+    if (!first) throw new Error("Expected a run");
+    await harness.runEffect(harness.engine.dispatch(queueAfterActive("next")));
+    await harness.runEffect(
+      harness.engine.dispatch({
+        type: "queued-run.cancel",
+        commandId: CommandId.make("cancel-starting"),
+        threadId: first.threadId,
+        runId: first.id,
+      }),
+    );
+    await harness.runEffect(Deferred.succeed(gate, undefined));
+    await waitFor(async () => (await harness.history()).runs[1]?.status === "running", 3000);
+    expect(harness.sendTurn.mock.calls).toMatchObject([[{ input: "later next" }]]);
+  });
+
   it("cancels only the selected queued run and never sends it on restart", async () => {
     const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-cancel-queued-"));
     const first = await createHarness({
