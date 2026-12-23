@@ -196,6 +196,8 @@ const makeOrchestrationEngine = Effect.gen(function* () {
           if (
             edit?.editedQueuedRunId !== command.runId ||
             edit.text !== command.text ||
+            edit.editedQueuedAttachmentsHash !== command.attachmentClaims?.sourceHash ||
+            (edit.attachments !== undefined) !== (command.attachments !== undefined) ||
             !matchesSelection
           ) {
             return yield* new OrchestrationCommandIdConflictError({

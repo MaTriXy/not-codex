@@ -925,15 +925,45 @@ export const OrchestrationV2ProviderSwitch = Schema.Struct({
 }).annotate({ parseOptions: { onExcessProperty: "error" } });
 export type OrchestrationV2ProviderSwitch = typeof OrchestrationV2ProviderSwitch.Type;
 
-// Omitting modelSelection keeps the admitted model. Provider ownership stays fixed.
-export const OrchestrationV2QueuedRunEdit = Schema.Struct({
+// Omitted fields keep the admitted selection and files. An explicit empty
+// list clears the files. The provider instance is fixed at admission.
+const queuedRunEditFields = {
   type: Schema.Literal("queued-run.edit"),
   modelSelection: Schema.optional(ModelSelection),
   commandId: CommandId,
   threadId: ThreadId,
   runId: RunId,
-  text: Schema.String.check(Schema.isPattern(/\S/)),
-}).annotate({ parseOptions: { onExcessProperty: "error" } });
+  text: Schema.String.check(Schema.isMaxLength(PROVIDER_SEND_TURN_MAX_INPUT_CHARS)),
+};
+const hasQueuedContent = Schema.makeFilter(
+  (input: { readonly text: string; readonly attachments?: readonly unknown[] | undefined }) =>
+    !!input.text.trim() ||
+    !!input.attachments?.length ||
+    "A queued message needs text or an attachment.",
+);
+const ClientQueuedRunEdit = Schema.Struct({
+  ...queuedRunEditFields,
+  attachments: Schema.optional(
+    ClientMessageAttachments.check(Schema.isMaxLength(PROVIDER_SEND_TURN_MAX_ATTACHMENTS)),
+  ),
+})
+  .check(hasQueuedContent)
+  .annotate({ parseOptions: { onExcessProperty: "error" } });
+export const OrchestrationV2QueuedRunEdit = Schema.Struct({
+  ...queuedRunEditFields,
+  attachments: Schema.optional(
+    Schema.Array(ChatAttachment).check(Schema.isMaxLength(PROVIDER_SEND_TURN_MAX_ATTACHMENTS)),
+  ),
+  // Only the server normalizer can attest fresh copies. Never accept this on the wire.
+  attachmentClaims: Schema.optionalKey(
+    Schema.Struct({
+      sourceHash: Schema.String,
+      ids: Schema.Array(ChatAttachmentId),
+    }),
+  ),
+})
+  .check(hasQueuedContent)
+  .annotate({ parseOptions: { onExcessProperty: "error" } });
 export type OrchestrationV2QueuedRunEdit = typeof OrchestrationV2QueuedRunEdit.Type;
 
 const WaitingRunMove = Schema.Struct({
@@ -1069,7 +1099,7 @@ export const ClientOrchestrationCommand = Schema.Union([
   ClientThreadTurnStartCommand,
   OrchestrationV2ThreadModelSelectionSet,
   OrchestrationV2ProviderSwitch,
-  OrchestrationV2QueuedRunEdit,
+  ClientQueuedRunEdit,
   OrchestrationV2QueuedRunReorder,
   OrchestrationV2QueuedRunCancel,
   OrchestrationV2RunInterrupt,
@@ -1381,6 +1411,7 @@ export const ThreadInteractionModeSetPayload = Schema.Struct({
 
 export const ThreadMessageSentPayload = Schema.Struct({
   editedQueuedRunId: Schema.optionalKey(RunId),
+  editedQueuedAttachmentsHash: Schema.optionalKey(Schema.String),
   editedQueuedModelSelection: Schema.optionalKey(ModelSelection),
   queueAfterActive: Schema.optionalKey(Schema.Literal(true)),
   threadId: ThreadId,

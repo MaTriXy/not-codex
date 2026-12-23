@@ -1,4 +1,4 @@
-import { moveWaitingRun } from "@notcodex/shared/waitingRuns";
+import { moveWaitingRun, projectMessageText } from "@notcodex/shared/waitingRuns";
 import { pipe } from "effect/Function";
 import * as Arr from "effect/Array";
 import * as O from "effect/Order";
@@ -359,11 +359,7 @@ export function applyThreadDetailEvent(
               ? entry
               : {
                   ...entry,
-                  text: message.streaming
-                    ? `${entry.text}${message.text}`
-                    : message.text.length > 0
-                      ? message.text
-                      : entry.text,
+                  text: projectMessageText(entry.text, event.payload),
                   streaming: message.streaming,
                   ...(message.turnId !== undefined ? { turnId: message.turnId } : {}),
                   ...(message.streaming ? {} : { updatedAt: message.updatedAt }),

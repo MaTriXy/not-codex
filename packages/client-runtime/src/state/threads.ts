@@ -568,6 +568,7 @@ export * from "./threadDetail.ts";
 export * from "./threadReducer.ts";
 export * from "./threadShell.ts";
 export * from "./threadState.ts";
+export * from "./waitingRunEdit.ts";
 
 /** Match by message ID because delivery and display order may differ. */
 export function waitingRunContent(
@@ -575,12 +576,20 @@ export function waitingRunContent(
   messages: OrchestrationThread["messages"],
 ) {
   const remaining = new Set(runs.map((run) => run.messageId));
-  const result = new Map<string, { text: string; label: string }>();
+  const result = new Map<
+    string,
+    {
+      text: string;
+      label: string;
+      attachments: NonNullable<OrchestrationThread["messages"][number]["attachments"]>;
+    }
+  >();
   for (let index = messages.length - 1; index >= 0 && remaining.size; index--) {
     const message = messages[index];
     if (message && remaining.delete(message.id)) {
       result.set(message.id, {
         text: message.text,
+        attachments: message.attachments ?? [],
         label: message.text.trim() || message.attachments?.[0]?.name || "Message",
       });
     }

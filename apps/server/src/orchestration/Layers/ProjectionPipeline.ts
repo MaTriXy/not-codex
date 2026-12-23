@@ -1,3 +1,4 @@
+import { projectMessageText } from "@notcodex/shared/waitingRuns";
 import {
   ApprovalRequestId,
   type ChatAttachment,
@@ -103,6 +104,7 @@ interface ProjectorDefinition {
 
 interface AttachmentSideEffects {
   readonly deletedThreadIds: Set<string>;
+  readonly removedAttachments: Map<string, Set<string>>;
   readonly prunedThreadRelativePaths: Map<string, Set<string>>;
 }
 
@@ -470,7 +472,8 @@ const runAttachmentSideEffects = Effect.fn("runAttachmentSideEffects")(function*
       return;
     }
 
-    const entries = yield* readAttachmentRootEntries;
+    const candidates = sideEffects.removedAttachments.get(threadId);
+    const entries = candidates ? [...candidates] : yield* readAttachmentRootEntries;
     yield* Effect.forEach(
       entries,
       (entry) => pruneThreadAttachmentEntry(threadSegment, keptThreadRelativePaths, entry),
@@ -1012,18 +1015,25 @@ const makeOrchestrationProjectionPipeline = Effect.fn("makeOrchestrationProjecti
             messageId: event.payload.messageId,
           });
           const previousMessage = Option.getOrUndefined(existingMessage);
-          const nextText = Option.match(existingMessage, {
-            onNone: () => event.payload.text,
-            onSome: (message) => {
-              if (event.payload.streaming) {
-                return `${message.text}${event.payload.text}`;
-              }
-              if (event.payload.text.length === 0) {
-                return message.text;
-              }
-              return event.payload.text;
-            },
-          });
+          const nextText = projectMessageText(previousMessage?.text ?? "", event.payload);
+          if (
+            event.payload.editedQueuedRunId &&
+            event.payload.attachments !== undefined &&
+            previousMessage?.attachments?.length
+          ) {
+            // Only consider the old files. A full directory sweep can remove a
+            // concurrent upload that has been claimed but has not yet committed.
+            const candidates = collectThreadAttachmentRelativePaths(event.payload.threadId, [
+              previousMessage,
+            ]);
+            for (const item of event.payload.attachments) {
+              const path = attachmentRelativePath(item);
+              if (path) candidates.delete(path);
+            }
+            if (candidates.size) {
+              attachmentSideEffects.removedAttachments.set(event.payload.threadId, candidates);
+            }
+          }
           const nextAttachments =
             event.payload.attachments !== undefined
               ? yield* materializeAttachmentsForProjection({
@@ -1762,6 +1772,7 @@ const makeOrchestrationProjectionPipeline = Effect.fn("makeOrchestrationProjecti
       function* (event: OrchestrationEvent, sideEffects: AttachmentSideEffects) {
         if (
           sideEffects.deletedThreadIds.size === 0 &&
+          sideEffects.removedAttachments.size === 0 &&
           sideEffects.prunedThreadRelativePaths.size === 0
         ) {
           return;
@@ -1782,6 +1793,25 @@ const makeOrchestrationProjectionPipeline = Effect.fn("makeOrchestrationProjecti
 
         // Later events in the same transaction can add attachment references.
         const prunedThreadRelativePaths = new Map<string, Set<string>>();
+        for (const [threadId, candidates] of sideEffects.removedAttachments) {
+          // A queued edit can drop at most one message's files. Check just those
+          // IDs without materializing the thread's full transcript.
+          const ids = Array.from(candidates, parseAttachmentIdFromRelativePath);
+          const references = yield* sql<{ id: string }>`
+            SELECT DISTINCT json_extract(a.value, '$.id') AS id
+            FROM projection_thread_messages m, json_each(m.attachments_json) a
+            WHERE m.thread_id = ${threadId}
+              AND json_extract(a.value, '$.id') IN ${sql.in(ids)}`;
+          const kept = new Set(references.map((row) => row.id));
+          prunedThreadRelativePaths.set(
+            threadId,
+            new Set(
+              [...candidates].filter((entry) =>
+                kept.has(parseAttachmentIdFromRelativePath(entry) ?? ""),
+              ),
+            ),
+          );
+        }
         for (const threadId of sideEffects.prunedThreadRelativePaths.keys()) {
           const messages = yield* projectionThreadMessageRepository.listByThreadId({
             threadId: ThreadId.make(threadId),
@@ -1792,7 +1822,11 @@ const makeOrchestrationProjectionPipeline = Effect.fn("makeOrchestrationProjecti
           );
         }
 
-        yield* runAttachmentSideEffects({ deletedThreadIds, prunedThreadRelativePaths });
+        yield* runAttachmentSideEffects({
+          deletedThreadIds,
+          prunedThreadRelativePaths,
+          removedAttachments: sideEffects.removedAttachments,
+        });
       },
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
@@ -1828,6 +1862,7 @@ const makeOrchestrationProjectionPipeline = Effect.fn("makeOrchestrationProjecti
     ) {
       const attachmentSideEffects: AttachmentSideEffects = {
         deletedThreadIds: new Set<string>(),
+        removedAttachments: new Map(),
         prunedThreadRelativePaths: new Map<string, Set<string>>(),
       };
 
@@ -1857,6 +1892,7 @@ const makeOrchestrationProjectionPipeline = Effect.fn("makeOrchestrationProjecti
         function* (event) {
           const attachmentSideEffects: AttachmentSideEffects = {
             deletedThreadIds: new Set<string>(),
+            removedAttachments: new Map(),
             prunedThreadRelativePaths: new Map<string, Set<string>>(),
           };
           yield* sql.withTransaction(

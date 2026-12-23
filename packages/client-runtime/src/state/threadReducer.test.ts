@@ -1055,7 +1055,7 @@ describe("applyThreadDetailEvent", () => {
   });
 });
 
-it("projects an edited queued prompt once and keeps the image and live turn", () => {
+it.each(["after", ""])("projects queued text %j with the retained image and live turn", (text) => {
   const id = MessageId.make("photo");
   const runId = RunId.make("queued");
   const message = {
@@ -1091,7 +1091,7 @@ it("projects an edited queued prompt once and keeps the image and live turn", ()
       editedQueuedRunId: runId,
       queueAfterActive: true,
       role: "user",
-      text: "after",
+      text,
       turnId: null,
       streaming: false,
       createdAt: message.createdAt,
@@ -1102,7 +1102,7 @@ it("projects an edited queued prompt once and keeps the image and live turn", ()
     kind: "updated",
     thread: {
       waitingRuns: thread.waitingRuns,
-      messages: [{ ...message, text: "after", updatedAt }],
+      messages: [{ ...message, text, updatedAt }],
       latestTurn: thread.latestTurn,
     },
   });

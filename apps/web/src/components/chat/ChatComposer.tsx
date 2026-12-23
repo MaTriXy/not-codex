@@ -13,6 +13,7 @@ import {
   shouldHandleComposerAttachmentPaste,
 } from "./composerAttachmentFiles";
 import {
+  getUploadedAttachments,
   releaseAttachmentUpload,
   releaseDraftAttachment,
   retryAttachmentUpload,
@@ -104,6 +105,7 @@ import {
   runtimeModeConfig,
   runtimeModeOptions,
 } from "./RuntimeModeMenuOption";
+import type { WaitingRunEdit } from "@notcodex/client-runtime/state/threads";
 import { WaitingRuns } from "./WaitingRuns";
 import { ComposerPrimaryActions } from "./ComposerPrimaryActions";
 import { ComposerPendingApprovalPanel } from "./ComposerPendingApprovalPanel";
@@ -510,9 +512,8 @@ export interface ChatComposerProps {
   onSend: (e?: { preventDefault: () => void }, queueAfterActive?: boolean) => void;
   canQueueMessage?: boolean;
   canEditWaitingModel?: boolean;
-  onEditWaiting?:
-    | ((runId: RunId, text: string, modelSelection?: ModelSelection) => Promise<boolean>)
-    | undefined;
+  canEditWaitingAttachments?: boolean;
+  onEditWaiting?: ((edit: WaitingRunEdit) => Promise<boolean>) | undefined;
   onMoveWaiting?: ((runId: RunId, beforeRunId: RunId | null) => void) | undefined;
   onCancelWaiting?: ((runId: RunId) => void) | undefined;
   onInterrupt: () => void;
@@ -613,6 +614,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     onCancelWaiting,
     onEditWaiting,
     canEditWaitingModel,
+    canEditWaitingAttachments,
     onMoveWaiting,
     onInterrupt,
     onImplementPlanInNewThread,
@@ -2407,6 +2409,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           messages={activeThread.messages}
           onCancel={onCancelWaiting}
           onEdit={onEditWaiting}
+          editAttachments={
+            canEditWaitingAttachments
+              ? supportsAttachmentUploads && !attachmentBlockReason
+                ? (getUploadedAttachments({
+                    environmentId,
+                    images: [...composerImages, ...composerFiles],
+                  }) ?? [])
+                : []
+              : undefined
+          }
           editModel={canEditWaitingModel ? selectedModelSelection : undefined}
           onMove={onMoveWaiting}
           disabled={environmentUnavailable !== null || isConnecting}

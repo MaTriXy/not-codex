@@ -1,3 +1,4 @@
+import { projectMessageText } from "@notcodex/shared/waitingRuns";
 import type { OrchestrationEvent, OrchestrationReadModel, ThreadId } from "@notcodex/contracts";
 import {
   OrchestrationCheckpointSummary,
@@ -540,11 +541,7 @@ export function projectEvent(
               entry.id === message.id
                 ? {
                     ...entry,
-                    text: message.streaming
-                      ? `${entry.text}${message.text}`
-                      : message.text.length > 0
-                        ? message.text
-                        : entry.text,
+                    text: projectMessageText(entry.text, payload),
                     streaming: message.streaming,
                     updatedAt: message.updatedAt,
                     turnId: message.turnId,

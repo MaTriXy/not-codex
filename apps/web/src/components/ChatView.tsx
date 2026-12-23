@@ -221,6 +221,7 @@ import {
 import { terminalEnvironment } from "../state/terminal";
 import { threadEnvironment, useEnvironmentThread } from "../state/threads";
 import {
+  type WaitingRunEdit,
   requestOlderThreadTurns,
   threadHasOlderTurns,
 } from "@notcodex/client-runtime/state/threads";
@@ -4663,7 +4664,7 @@ function ChatViewContent(props: ChatViewProps) {
     serverThread.interactionMode === interactionMode;
   const updateWaitingRun = async (
     action:
-      | { type: "edit"; runId: RunId; text: string; modelSelection?: ModelSelection | undefined }
+      | ({ type: "edit" } & WaitingRunEdit)
       | { type: "cancel"; runId: RunId }
       | { type: "move"; runId: RunId; beforeRunId: RunId | null },
   ) => {
@@ -4676,6 +4677,7 @@ function ChatViewContent(props: ChatViewProps) {
             input: {
               ...input,
               text: action.text,
+              ...(action.attachments ? { attachments: action.attachments } : {}),
               ...(action.modelSelection ? { modelSelection: action.modelSelection } : {}),
             },
           })
@@ -6374,14 +6376,17 @@ function ChatViewContent(props: ChatViewProps) {
                         composerElementContextsRef={composerElementContextsRef}
                         onSend={onSend}
                         canQueueMessage={canQueueMessage}
+                        canEditWaitingAttachments={
+                          attachmentEnvironmentConfig?.environment.capabilities
+                            .queuedRunAttachmentEdit === true
+                        }
                         canEditWaitingModel={
                           attachmentEnvironmentConfig?.environment.capabilities
                             .queuedRunModelEdit === true
                         }
                         onEditWaiting={
                           attachmentEnvironmentConfig?.environment.capabilities.queuedRunEdit
-                            ? (runId, text, modelSelection) =>
-                                updateWaitingRun({ type: "edit", runId, text, modelSelection })
+                            ? (edit) => updateWaitingRun({ type: "edit", ...edit })
                             : undefined
                         }
                         onMoveWaiting={

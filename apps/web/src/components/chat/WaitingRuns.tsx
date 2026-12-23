@@ -1,5 +1,15 @@
-import { waitingRunContent } from "@notcodex/client-runtime/state/threads";
-import type { ModelSelection, OrchestrationThread, RunId } from "@notcodex/contracts";
+import {
+  waitingRunContent,
+  waitingRunEdit,
+  type WaitingRunEdit,
+} from "@notcodex/client-runtime/state/threads";
+import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@notcodex/contracts";
+import type {
+  ChatAttachment,
+  ModelSelection,
+  OrchestrationThread,
+  RunId,
+} from "@notcodex/contracts";
 import { PencilIcon, ArrowUpIcon, ArrowDownIcon, XIcon } from "lucide-react";
 import { useMemo, useState } from "react";
 
@@ -10,29 +20,37 @@ export function WaitingRuns({
   onMove,
   onEdit,
   editModel,
+  editAttachments,
   disabled,
 }: {
   runs: NonNullable<OrchestrationThread["waitingRuns"]>;
   messages: OrchestrationThread["messages"];
+  editAttachments?: readonly ChatAttachment[] | undefined;
   editModel?: ModelSelection | undefined;
-  onEdit?:
-    | ((runId: RunId, text: string, modelSelection?: ModelSelection) => Promise<boolean>)
-    | undefined;
+  onEdit?: ((edit: WaitingRunEdit) => Promise<boolean>) | undefined;
   onMove?: ((runId: RunId, beforeRunId: RunId | null) => void) | undefined;
   onCancel: ((runId: RunId) => void) | undefined;
   disabled: boolean;
 }) {
-  const [draft, setDraft] = useState<{
-    runId: RunId;
-    text: string;
-    modelSelection?: ModelSelection | undefined;
-    saving?: boolean;
-  } | null>(null);
+  const [draft, setDraft] = useState<
+    | (Omit<WaitingRunEdit, "attachments"> & {
+        attachments?: readonly ChatAttachment[];
+        saving?: boolean;
+      })
+    | null
+  >(null);
   const content = useMemo(() => waitingRunContent(runs, messages), [runs, messages]);
-  const editing = runs.some((run) => run.runId === draft?.runId);
+  const target = runs.find((run) => run.runId === draft?.runId);
+  const editing = target !== undefined;
+  const currentFiles = target ? (content.get(target.messageId)?.attachments ?? []) : [];
+  const files = draft?.attachments ?? currentFiles;
+  const editInput =
+    draft && target
+      ? waitingRunEdit(draft, currentFiles, editAttachments !== undefined, !!editModel)
+      : null;
   return (
     <ol
-      className="mx-2 mb-1 max-h-28 overflow-y-auto rounded-xl border border-border/60 bg-background px-2 py-1 text-xs"
+      className={`mx-2 mb-1 overflow-y-auto rounded-xl border border-border/60 bg-background px-2 py-1 text-xs ${editing ? "max-h-56" : "max-h-28"}`}
       aria-label="Queued messages"
     >
       {runs.map(({ runId, messageId }, index) => (
@@ -53,6 +71,46 @@ export function WaitingRuns({
                     if (event.key === "Escape" && !draft.saving) setDraft(null);
                   }}
                 />
+                {editAttachments && (
+                  <div className="mt-1 flex flex-col items-start gap-1 text-muted-foreground">
+                    {files.map((file, i) => (
+                      <button
+                        type="button"
+                        key={file.id}
+                        className="max-w-full truncate hover:text-foreground"
+                        aria-label={`Remove ${file.name}`}
+                        disabled={draft.saving}
+                        onClick={() =>
+                          setDraft({
+                            ...draft,
+                            attachments: files.filter((_, index) => i !== index),
+                          })
+                        }
+                      >
+                        × {file.name}
+                      </button>
+                    ))}
+                    {files.length < PROVIDER_SEND_TURN_MAX_ATTACHMENTS &&
+                      (editAttachments.length ? (
+                        editAttachments.map((file) =>
+                          files.some((existing) => existing.id === file.id) ? null : (
+                            <button
+                              type="button"
+                              key={file.id}
+                              className="max-w-full truncate text-primary"
+                              disabled={draft.saving}
+                              aria-label={`Add ${file.name} from composer`}
+                              onClick={() => setDraft({ ...draft, attachments: [...files, file] })}
+                            >
+                              + {file.name} from composer
+                            </button>
+                          ),
+                        )
+                      ) : (
+                        <span>Attach files in the composer to add them here.</span>
+                      ))}
+                  </div>
+                )}
                 {editModel && (
                   <label className="mt-1 flex min-w-0 items-center gap-1 text-muted-foreground">
                     <input
@@ -77,13 +135,11 @@ export function WaitingRuns({
                 type="button"
                 aria-label="Save queued edit"
                 className="text-primary disabled:opacity-40"
-                disabled={disabled || draft.saving || !draft.text.trim()}
+                disabled={disabled || draft.saving || !editInput}
                 onClick={async () => {
+                  if (!editInput) return;
                   setDraft({ ...draft, saving: true });
-                  const saved =
-                    editModel && draft.modelSelection
-                      ? await onEdit(runId, draft.text, draft.modelSelection)
-                      : await onEdit(runId, draft.text);
+                  const saved = await onEdit(editInput);
                   setDraft((current) =>
                     current?.runId === runId ? (saved ? null : draft) : current,
                   );

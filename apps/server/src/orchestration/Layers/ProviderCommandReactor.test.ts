@@ -7,6 +7,7 @@ import * as NodeSqlite from "node:sqlite";
 import {
   ApprovalRequestId,
   CheckpointRef,
+  type ClientOrchestrationCommand,
   CommandId,
   DEFAULT_PROVIDER_INTERACTION_MODE,
   EventId,
@@ -34,6 +35,8 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
+import * as WorkspacePaths from "../../workspace/WorkspacePaths.ts";
+import { dispatchWithAttachmentCleanup, normalizeOrReplayDispatch } from "../Normalizer.ts";
 import { deriveServerPaths, ServerConfig } from "../../config.ts";
 import { ProviderAdapterRequestError } from "../../provider/Errors.ts";
 import { OrchestrationEventStoreLive } from "../../persistence/Layers/OrchestrationEventStore.ts";
@@ -1081,6 +1084,145 @@ describe("ProviderCommandReactor", () => {
       ).rejects.toThrow(/waiting/);
     },
   );
+
+  it("replaces queued files atomically, rejects stale references, and replays expired uploads", async () => {
+    const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-file-edit-"));
+    const options = { baseDir, fileBacked: true, serverActivation: Effect.never };
+    const first = await createHarness(options);
+    const dir = deriveServerPathsSync(baseDir, undefined).attachmentsDir;
+    const image = (owner: string, last: string) => ({
+      type: "image" as const,
+      id: owner + "-00000000-0000-4000-8000-0000000000" + last,
+      name: last + ".png",
+      mimeType: "image/png",
+      sizeBytes: 6,
+    });
+    const old = image("thread-1", "aa"),
+      retained = image("thread-1", "bb"),
+      pending = image("pending", "cc");
+    const unrelated = image("thread-1", "dd"),
+      foreign = image("thread-2", "ee");
+    const file = (item: { id: string }) => NodePath.join(dir, item.id + ".png");
+    for (const item of [old, retained, pending, unrelated, foreign])
+      NodeFS.writeFileSync(file(item), "pixels");
+    const queued = queueAfterActive("files");
+    await first.runEffect(first.engine.dispatch({ ...queued, attachments: [old, retained] }));
+    const [run] = (await first.history()).runs;
+    if (!run) throw new Error("No run");
+    const edit = {
+      type: "queued-run.edit",
+      threadId: queued.threadId,
+      runId: run.id,
+      commandId: CommandId.make("replace-attachments"),
+      text: "",
+      attachments: [retained, pending],
+    } as const;
+    const apply = (
+      h: typeof first,
+      command: Extract<ClientOrchestrationCommand, { type: "queued-run.edit" }>,
+    ) =>
+      h.runEffect(
+        Effect.gen(function* () {
+          const intake = yield* normalizeOrReplayDispatch(command, h.engine);
+          if ("sequence" in intake) return { sequence: intake.sequence };
+          return yield* dispatchWithAttachmentCleanup(
+            command,
+            intake.command,
+            h.engine.dispatch(intake.command),
+          );
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              ServerConfig.layerTest(process.cwd(), baseDir),
+              WorkspacePaths.layer,
+            ).pipe(Layer.provideMerge(NodeServices.layer)),
+          ),
+        ),
+      );
+    const other = queueAfterActive("other-files");
+    await first.runEffect(first.engine.dispatch({ ...other, attachments: [retained, unrelated] }));
+    const otherRun = (await first.history()).runs[1]!;
+    const initial = NodeFS.readdirSync(dir);
+    for (const bad of [
+      pending,
+      unrelated,
+      foreign,
+      { ...old, name: "forged.png" },
+      { ...old, sizeBytes: 2 },
+    ]) {
+      await expect(
+        apply(first, {
+          ...edit,
+          commandId: CommandId.make("bad-" + bad.name + bad.sizeBytes),
+          attachments: [pending, bad],
+        }),
+      ).rejects.toThrow(/attachment/i);
+      expect(NodeFS.readdirSync(dir)).toEqual(initial);
+    }
+    const result = await apply(first, edit);
+    const after = (await first.detail())?.messages[0];
+    expect(after?.text).toBe("");
+    const [kept, copy] = after?.attachments ?? [];
+    expect(kept).toEqual(retained);
+    if (!copy) throw new Error("No copy");
+    expect(copy.id).toMatch(/^thread-1-/);
+    expect(NodeFS.readFileSync(file(copy), "utf8")).toBe("pixels");
+    expect(NodeFS.existsSync(file(old))).toBe(false);
+    for (const item of [retained, pending, unrelated, foreign])
+      expect(NodeFS.existsSync(file(item))).toBe(true);
+    const inline = {
+      type: "image",
+      name: "mobile.png",
+      mimeType: "image/png",
+      sizeBytes: 6,
+      dataUrl: "data:image/png;base64,cGl4ZWxz",
+    } as const;
+    const mobile = {
+      ...edit,
+      commandId: CommandId.make("mobile"),
+      runId: otherRun.id,
+      attachments: [inline],
+    };
+    const mobileResult = await apply(first, mobile);
+    const uploaded = (await first.detail())?.messages[1]?.attachments?.[0];
+    if (!uploaded) throw new Error("Missing mobile attachment");
+    expect(uploaded).not.toHaveProperty("dataUrl");
+    expect(NodeFS.existsSync(file(retained))).toBe(true);
+    expect(NodeFS.readFileSync(file(uploaded), "utf8")).toBe("pixels");
+    await apply(first, {
+      ...mobile,
+      commandId: CommandId.make("clear"),
+      attachments: [],
+      text: "cleared",
+    });
+    expect((await first.detail())?.messages[1]?.attachments).toEqual([]);
+    expect(NodeFS.existsSync(file(uploaded))).toBe(false);
+    const cleaned = NodeFS.readdirSync(dir);
+    expect(await apply(first, mobile)).toEqual(mobileResult);
+    await expect(
+      apply(first, {
+        ...mobile,
+        attachments: [{ ...inline, dataUrl: "data:image/png;base64,YWJjZGVm" }],
+      }),
+    ).rejects.toThrow(/already used/);
+    expect(NodeFS.readdirSync(dir)).toEqual(cleaned);
+    NodeFS.unlinkSync(file(pending));
+    await closeHarness();
+    const retry = await createHarness(options);
+    expect(await apply(retry, edit)).toEqual(result);
+    await expect(apply(retry, { ...edit, attachments: [retained] })).rejects.toThrow(
+      /already used/,
+    );
+    await expect(
+      apply(retry, { ...edit, commandId: CommandId.make("stale"), attachments: [old] }),
+    ).rejects.toThrow(/attachment/i);
+    await closeHarness();
+    const released = await createHarness({ baseDir, fileBacked: true });
+    await waitFor(() => released.sendTurn.mock.calls.length === 1);
+    expect(released.sendTurn.mock.calls[0]?.[0]).toMatchObject({ attachments: [retained, copy] });
+    expect(released.sendTurn.mock.calls[0]?.[0]).not.toHaveProperty("input");
+    expect(await apply(released, edit)).toEqual(result);
+  });
 
   it("edits only waiting text, preserves image and queue order and replays the receipt after release", async () => {
     const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-queue-edit-"));

@@ -978,10 +978,10 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
     }
     case "queued-run.edit": {
       yield* requireThreadNotArchived({ readModel, command, threadId: command.threadId });
-      if (!waitingMessage || !command.text.trim()) {
+      if (!waitingMessage || (!command.text.trim() && !command.attachments?.length)) {
         return yield* new OrchestrationCommandInvariantError({
           commandType: command.type,
-          detail: "A waiting message and nonempty text are required.",
+          detail: "A waiting message with text or an attachment is required.",
         });
       }
       const updatedAt = yield* nowIso;
@@ -997,6 +997,10 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
           ...waitingMessage,
           threadId: command.threadId,
           editedQueuedRunId: command.runId,
+          ...(command.attachments !== undefined ? { attachments: command.attachments } : {}),
+          ...(command.attachmentClaims
+            ? { editedQueuedAttachmentsHash: command.attachmentClaims.sourceHash }
+            : {}),
           ...(command.modelSelection ? { editedQueuedModelSelection: command.modelSelection } : {}),
           queueAfterActive: true,
           role: "user",
