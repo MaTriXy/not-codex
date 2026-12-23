@@ -157,6 +157,56 @@ type DecideOrchestrationCommandResult =
   | PlannedOrchestrationEvent
   | ReadonlyArray<PlannedOrchestrationEvent>;
 
+function workspaceIsBusy(
+  thread: OrchestrationReadModel["threads"][number],
+  control?: ThreadControlState,
+) {
+  return (
+    thread.session?.status === "starting" ||
+    thread.session?.status === "running" ||
+    thread.session?.activeTurnId != null ||
+    control?.hasActiveRun ||
+    control?.hasMaintenanceTurn ||
+    control?.hasWaitingRun ||
+    control?.hasQueuedRun ||
+    (control?.hasOpenRequest ?? hasOpenBlockingRequest(thread))
+  );
+}
+
+const workspaceChange = Effect.fn("workspaceChange")(function* (
+  command: Extract<
+    OrchestrationCommand,
+    { type: "thread.workspace.move" | "project.workspace.repair" }
+  >,
+  thread: OrchestrationReadModel["threads"][number],
+  updatedAt: string,
+  movePath?: string,
+) {
+  const worktreePath = command.type === "thread.workspace.move" ? command.worktreePath : null;
+  return {
+    ...(yield* withEventBase({
+      aggregateKind: "thread",
+      aggregateId: thread.id,
+      occurredAt: updatedAt,
+      commandId: command.commandId,
+    })),
+    type: "thread.meta-updated" as const,
+    payload: {
+      threadId: thread.id,
+      workspaceMove: {
+        projectId: command.projectId,
+        worktreePath,
+        expectedProjectId: thread.projectId,
+        expectedWorktreePath: thread.worktreePath,
+      },
+      worktreePath: worktreePath === null ? null : (movePath ?? worktreePath),
+      branch: null,
+      linkedPullRequest: null,
+      updatedAt,
+    },
+  };
+});
+
 const createThreadEvent = Effect.fn("createThreadEvent")(function* (
   command: Extract<OrchestrationCommand, { type: "thread.create" }>,
   readModel: OrchestrationReadModel,
@@ -292,6 +342,54 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
       };
     }
 
+    case "project.workspace.repair": {
+      const project = yield* requireProject({ readModel, command, projectId: command.projectId });
+      const reject = (detail: string) =>
+        new OrchestrationCommandInvariantError({ commandType: command.type, detail });
+      if (
+        project.deletedAt !== null ||
+        project.workspaceRoot !== command.expectedMissingWorkspaceRoot
+      )
+        return yield* reject("The project folder changed. Refresh and try again.");
+      if (!movePath) return yield* reject("The destination folder is unavailable.");
+      yield* requireActiveProjectWorkspaceRootAbsent({
+        readModel,
+        command,
+        workspaceRoot: movePath,
+        exceptProjectId: project.id,
+      });
+      const updatedAt = yield* nowIso;
+      const events: PlannedOrchestrationEvent[] = [];
+      for (const thread of listThreadsByProjectId(readModel, project.id)) {
+        if (thread.deletedAt !== null || thread.worktreePath !== null) continue;
+        if (workspaceIsBusy(thread))
+          return yield* reject(
+            "Finish active work in “" + thread.title + "” before changing the project folder.",
+          );
+        events.push(yield* workspaceChange(command, thread, updatedAt));
+      }
+      // The final event belongs to the receipt's aggregate. The original
+      // paths permit replay even if the destination symlink later changes.
+      events.push({
+        ...(yield* withEventBase({
+          aggregateKind: "project",
+          aggregateId: project.id,
+          occurredAt: updatedAt,
+          commandId: command.commandId,
+        })),
+        type: "project.meta-updated",
+        payload: {
+          projectId: project.id,
+          workspaceRoot: movePath,
+          updatedAt,
+          workspaceRepair: {
+            expectedMissingWorkspaceRoot: command.expectedMissingWorkspaceRoot,
+            workspaceRoot: command.workspaceRoot,
+          },
+        },
+      });
+      return events;
+    }
     case "project.meta.update": {
       yield* requireProject({
         readModel,
@@ -1038,42 +1136,11 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
         thread.worktreePath !== command.expectedWorktreePath
       )
         return yield* reject("The thread's workspace changed. Refresh and try again.");
-      if (
-        thread.session?.status === "starting" ||
-        thread.session?.status === "running" ||
-        thread.session?.activeTurnId != null ||
-        control?.hasActiveRun ||
-        control?.hasMaintenanceTurn ||
-        control?.hasWaitingRun ||
-        control?.hasQueuedRun ||
-        (control?.hasOpenRequest ?? hasOpenBlockingRequest(thread))
-      )
+      if (workspaceIsBusy(thread, control))
         return yield* reject(
           "Finish active work, queued runs and pending requests before changing workspace.",
         );
-      const updatedAt = yield* nowIso;
-      return {
-        ...(yield* withEventBase({
-          aggregateKind: "thread",
-          aggregateId: thread.id,
-          occurredAt: updatedAt,
-          commandId: command.commandId,
-        })),
-        type: "thread.meta-updated",
-        payload: {
-          threadId: thread.id,
-          workspaceMove: {
-            projectId: command.projectId,
-            worktreePath: command.worktreePath,
-            expectedProjectId: command.expectedProjectId,
-            expectedWorktreePath: command.expectedWorktreePath,
-          },
-          worktreePath: command.worktreePath === null ? null : (movePath ?? command.worktreePath),
-          branch: null,
-          linkedPullRequest: null,
-          updatedAt,
-        },
-      };
+      return yield* workspaceChange(command, thread, yield* nowIso, movePath);
     }
     case "thread.model-selection.set":
     case "provider.switch": {

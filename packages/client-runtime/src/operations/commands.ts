@@ -32,6 +32,7 @@ type CommandInput<T extends CommandType> = Omit<
     : {});
 
 export type CreateProjectInput = CommandInput<"project.create">;
+export type RepairProjectWorkspaceInput = CommandInput<"project.workspace.repair">;
 export type UpdateProjectInput = CommandInput<"project.meta.update">;
 export type DeleteProjectInput = CommandInput<"project.delete">;
 export type CreateThreadInput = CommandInput<"thread.create">;
@@ -144,6 +145,15 @@ export const updateProject: (input: UpdateProjectInput) => CommandEffect = Effec
     commandId: yield* commandId(input),
   });
 });
+
+export const repairProjectWorkspace: (input: RepairProjectWorkspaceInput) => CommandEffect =
+  Effect.fn("EnvironmentCommands.repairProjectWorkspace")(function* (input) {
+    return yield* dispatch({
+      ...input,
+      type: "project.workspace.repair",
+      commandId: yield* commandId(input),
+    });
+  });
 
 export const deleteProject: (input: DeleteProjectInput) => CommandEffect = Effect.fn(
   "EnvironmentCommands.deleteProject",

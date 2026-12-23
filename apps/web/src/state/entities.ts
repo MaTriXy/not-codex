@@ -219,6 +219,13 @@ export function supportsWorkspaceMove(environmentId: EnvironmentId): boolean {
   );
 }
 
+export function supportsProjectRepair(environmentId: EnvironmentId): boolean {
+  return (
+    appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities
+      .projectWorkspaceRepair === true
+  );
+}
+
 /** Whether the environment's server understands thread.snooze/unsnooze.
     Same version-skew contract as settlement. */
 export function readEnvironmentSupportsSnooze(environmentId: EnvironmentId): boolean {

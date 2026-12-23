@@ -1,6 +1,7 @@
 import {
   makeWorkspaceActivity,
   resolveWorkspaceDirectory,
+  workspaceIsMissing,
 } from "../../orchestration-v2/WorkspaceActivity.ts";
 import { makeShellChangeLog } from "../../orchestration-v2/ShellChangeLog.ts";
 import type {
@@ -94,6 +95,7 @@ function commandToAggregateRef(command: OrchestrationCommand): {
   readonly aggregateId: ProjectId | ThreadId;
 } {
   switch (command.type) {
+    case "project.workspace.repair":
     case "project.create":
     case "project.meta.update":
     case "project.delete":
@@ -257,6 +259,29 @@ const makeOrchestrationEngine = Effect.gen(function* () {
               commandAggregateId: command.messageId,
             });
           }
+        }
+        if (command.type === "project.workspace.repair") {
+          const original = yield* originalEvent();
+          const repair =
+            Option.isSome(original) &&
+            original.value.type === "project.meta-updated" &&
+            original.value.commandId === command.commandId
+              ? original.value.payload.workspaceRepair
+              : undefined;
+          if (
+            !repair ||
+            repair.workspaceRoot !== command.workspaceRoot ||
+            repair.expectedMissingWorkspaceRoot !== command.expectedMissingWorkspaceRoot
+          )
+            return yield* new OrchestrationCommandIdConflictError({
+              commandId: command.commandId,
+              receiptCommandType: command.type,
+              commandType: command.type,
+              receiptAggregateKind: "workspace",
+              receiptAggregateId: repair?.workspaceRoot ?? "unknown",
+              commandAggregateKind: "workspace",
+              commandAggregateId: command.workspaceRoot,
+            });
         }
         if (command.type === "thread.workspace.move") {
           const original = yield* originalEvent();
@@ -498,6 +523,7 @@ const makeOrchestrationEngine = Effect.gen(function* () {
         const canonicalCommand = yield* workspaceIdentity.canonicalizeCommand(envelope.command);
 
         if (
+          canonicalCommand.type === "project.workspace.repair" ||
           canonicalCommand.type === "project.create" ||
           (canonicalCommand.type === "project.meta.update" &&
             canonicalCommand.workspaceRoot !== undefined)
@@ -528,7 +554,10 @@ const makeOrchestrationEngine = Effect.gen(function* () {
             ? canonicalCommand.dispatchMode.workspaceStrategy
             : undefined;
         let movePath: string | undefined;
-        if (canonicalCommand.type === "thread.workspace.move") {
+        if (
+          canonicalCommand.type === "thread.workspace.move" ||
+          canonicalCommand.type === "project.workspace.repair"
+        ) {
           const command = canonicalCommand;
           const reject = (detail: string) =>
             new OrchestrationCommandInvariantError({ commandType: command.type, detail });
@@ -536,16 +565,23 @@ const makeOrchestrationEngine = Effect.gen(function* () {
             (p) => p.id === command.projectId && p.deletedAt === null,
           );
           if (!project) return yield* reject("The destination project is unavailable.");
-          const selected = command.worktreePath ?? project.workspaceRoot;
+          const selected =
+            command.type === "project.workspace.repair"
+              ? command.workspaceRoot
+              : (command.worktreePath ?? project.workspaceRoot);
           if (!path.isAbsolute(selected))
             return yield* reject("Enter an absolute folder on this environment.");
           movePath = yield* resolveWorkspaceDirectory(fs, selected);
           if (!movePath) return yield* reject("The destination folder is unavailable.");
-          const shell = yield* projectionSnapshotQuery
-            .getThreadShellById(command.threadId)
-            .pipe(Effect.mapError(() => reject("Could not verify the thread's background work.")));
-          if (Option.isSome(shell) && shell.value.backgroundLiveness)
-            return yield* reject("Stop background work before changing workspace.");
+          if (command.type === "thread.workspace.move") {
+            const shell = yield* projectionSnapshotQuery
+              .getThreadShellById(command.threadId)
+              .pipe(
+                Effect.mapError(() => reject("Could not verify the thread's background work.")),
+              );
+            if (Option.isSome(shell) && shell.value.backgroundLiveness)
+              return yield* reject("Stop background work before changing workspace.");
+          }
         }
         const eventBase = yield* decideOrchestrationCommand({
           // A new checkout gets a private destination, independent of any
@@ -602,23 +638,47 @@ const makeOrchestrationEngine = Effect.gen(function* () {
           commandReadModel,
           envelope.origin,
         );
-        const committedCommand = yield* canonicalCommand.type === "thread.workspace.move"
-          ? workspaceActivity.move(
-              canonicalCommand.threadId,
-              write.pipe(
-                Effect.tap((result) =>
-                  Effect.sync(() => {
-                    const event = result.committedEvents[0]!;
-                    workspaceActivity.moved(
-                      canonicalCommand.threadId,
-                      event.sequence,
-                      event.occurredAt,
-                    );
-                  }),
-                ),
+        const commitMove = (target: ThreadId | readonly ThreadId[]) =>
+          workspaceActivity.move(
+            target,
+            write.pipe(
+              Effect.tap((result) =>
+                Effect.sync(() => {
+                  for (const event of result.committedEvents) {
+                    if (event.type === "thread.meta-updated" && event.payload.workspaceMove)
+                      workspaceActivity.moved(
+                        event.payload.threadId,
+                        event.sequence,
+                        event.occurredAt,
+                      );
+                  }
+                }),
               ),
-            )
-          : write;
+            ),
+          );
+        let commit = write;
+        if (canonicalCommand.type === "thread.workspace.move") {
+          commit = commitMove(canonicalCommand.threadId);
+        } else if (canonicalCommand.type === "project.workspace.repair") {
+          const command = canonicalCommand;
+          const reject = (detail: string) =>
+            new OrchestrationCommandInvariantError({ commandType: command.type, detail });
+          // Check the old path last. Never repoint an existing or inaccessible root.
+          if (!(yield* workspaceIsMissing(fs, command.expectedMissingWorkspaceRoot)))
+            return yield* reject(
+              "The original project folder must be missing. Check the folder and try again.",
+            );
+          const targets = eventBases.flatMap((event) =>
+            event.type === "thread.meta-updated" && event.payload.workspaceMove
+              ? [event.payload.threadId]
+              : [],
+          );
+          const hasWork = projectionSnapshotQuery.hasBackgroundWork;
+          if (!hasWork || targets.some(hasWork))
+            return yield* reject("Stop background work before changing the project folder.");
+          commit = commitMove(targets);
+        }
+        const committedCommand = yield* commit;
         if (canonicalCommand.type === "thread.delete")
           workspaceActivity.forget(canonicalCommand.threadId);
         commandReadModel = committedCommand.nextCommandReadModel;

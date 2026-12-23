@@ -1291,6 +1291,25 @@ it("requires the original workspace and rejects client session state on moves", 
   }
 });
 
+it("requires both project paths and rejects extra repair options", () => {
+  const decode = Schema.decodeUnknownSync(ClientOrchestrationCommand);
+  const command = {
+    type: "project.workspace.repair",
+    commandId: "repair",
+    projectId: "project",
+    expectedMissingWorkspaceRoot: "/old",
+    workspaceRoot: "/new",
+  };
+  assert.deepEqual<unknown>(decode(command), command);
+  for (const fields of [
+    { expectedMissingWorkspaceRoot: undefined },
+    { workspaceRoot: " " },
+    { force: true },
+  ]) {
+    assert.throws(() => decode({ ...command, ...fields }));
+  }
+});
+
 it("provider.switch targets one model selection and accepts no client-supplied history", () => {
   const decode = Schema.decodeUnknownSync(ClientOrchestrationCommand);
   const command = {

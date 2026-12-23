@@ -63,6 +63,7 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   runInterrupt: Schema.optionalKey(Schema.Boolean),
   /** Explicit provider handoffs and changes to the current instance's model. */
   providerSwitch: Schema.optionalKey(Schema.Boolean),
+  projectWorkspaceRepair: Schema.optionalKey(Schema.Boolean),
   threadWorkspaceMove: Schema.optionalKey(Schema.Boolean),
   threadModelSelection: Schema.optionalKey(Schema.Boolean),
   /** Server can delay message.dispatch until the active turn finishes. */

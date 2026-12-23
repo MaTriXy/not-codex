@@ -6102,12 +6102,12 @@
     {
       "sha": "cb1ea9a21331e4430b6dd69df8198d771c02a092",
       "disposition": "defer",
-      "notes": "Ported project and directory moves to the Not Codex command engine, web, desktop and mobile. Preserve thread history, reject stale or busy moves and start a fresh provider session in the destination. Scratch projects, missing-folder prompts and shared project root repair remain open."
+      "notes": "Ported moves between projects and directories and explicit missing project folder repair to web, desktop and mobile. Preserve conversation history and start new provider sessions. Scratch projects and automatic recovery prompts remain open."
     },
     {
       "sha": "56d114d5168988d60dfde0919388aedbb206ac02",
-      "disposition": "defer",
-      "notes": "Reserve checkpoint work before enqueueing and exclude per-thread moves until it finishes. Shared project root repair still needs checks across all rooted threads, including archived threads."
+      "disposition": "port",
+      "notes": "Reserve all threads using the project folder before committing a repair. Block checkpoint capture in both directions, including archived siblings. Reject pending effects in the same transaction."
     },
     {
       "sha": "0c90f2b88970b547b0a63aff7236cbc4392a9417",
@@ -6118,6 +6118,21 @@
       "sha": "2eae88f4b5d3e53328602b8f46835137c7882989",
       "disposition": "already-present",
       "notes": "ActiveSteering.promotion selects the requested queue run and current message by ID. The target query checks the live attempt and session. The command model omits message history. Promotion tests cover edited messages and provider selection."
+    },
+    {
+      "sha": "cf5449bc409704c0303f91a1a9adfcd73d08a673",
+      "disposition": "defer",
+      "notes": "Group provider accounts across environments after mapping the account routes to Not Codex mobile settings. Retain per-environment controls."
+    },
+    {
+      "sha": "1741338e68478846a9c6dad6c0fd909b3a02700c",
+      "disposition": "defer",
+      "notes": "Carry locked state through nested header and variable editing when integrating the mobile MCP server sheet. This fork lacks that sheet."
+    },
+    {
+      "sha": "8c10bef71a3bf7a4afae44e131323e96310cb87d",
+      "disposition": "defer",
+      "notes": "Review GitLab reviewer state, continuation and cache invalidation together. This fork uses the server GitLab CLI provider without the upstream shared provider page contract."
     }
   ]
 }

@@ -48,3 +48,21 @@ Not Codex keeps your messages and run history. It removes the previous branch an
 Files and open terminals stay in their original locations.
 The next message starts a new provider session with recent conversation context.
 You can undo changes from the new workspace only.
+
+## Repair a missing project folder
+
+Use this option if you moved or renamed the project folder outside Not Codex.
+
+1. Finish active and queued work in all threads that use the project folder.
+2. Open the menu of a thread that uses the project folder.
+3. Select **Move thread…** and keep the current project.
+4. Select **Repair missing project folder**.
+5. Enter the absolute path of the existing replacement folder.
+6. Select **Repair project**.
+
+The server checks that the old folder is missing.
+The repair applies to all threads that use that folder, including archived threads.
+They keep their messages and run history.
+They lose the old branch and pull request links.
+Their next messages start new provider sessions.
+Separate worktrees, files and open terminals stay unchanged.

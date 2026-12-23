@@ -14,7 +14,12 @@ import {
 } from "@notcodex/contracts";
 import type { OrchestrationThread } from "@notcodex/contracts";
 
-import { threadDeliveryControls, waitingQueueControls, workspaceMoveInput } from "./threads.ts";
+import {
+  threadDeliveryControls,
+  waitingQueueControls,
+  workspaceMoveInput,
+  workspaceRepairInput,
+} from "./threads.ts";
 import { applyThreadDetailEvent } from "./threadReducer.ts";
 
 const baseEventFields = {
@@ -1386,6 +1391,28 @@ describe("workspaceMoveInput", () => {
       ),
     ).toBeNull();
     expect(workspaceMoveInput(thread, project, "   /project ")).toBeNull();
+  });
+  it("only repairs the original project root with a different absolute folder", () => {
+    const repair = (folder: string) => workspaceRepairInput(thread, project, "/project", folder);
+    for (const path of ["", ".", "relative", "/project "]) expect(repair(path)).toBeNull();
+    expect(repair(" /new ")).toEqual({
+      projectId: thread.projectId,
+      expectedMissingWorkspaceRoot: "/project",
+      workspaceRoot: "/new",
+    });
+    expect(repair("C:\\new")?.workspaceRoot).toBe("C:\\new");
+    expect(workspaceRepairInput(thread, project, "/stale", "/new")).toBeNull();
+    expect(
+      workspaceRepairInput({ ...thread, worktreePath: "/checkout" }, project, "/project", "/new"),
+    ).toBeNull();
+    expect(
+      workspaceRepairInput(
+        thread,
+        { ...project, environmentId: EnvironmentId.make("other") },
+        "/project",
+        "/new",
+      ),
+    ).toBeNull();
   });
   it("keeps the expected source folder for a stale move check", () => {
     const source = { ...thread, worktreePath: "/old" };

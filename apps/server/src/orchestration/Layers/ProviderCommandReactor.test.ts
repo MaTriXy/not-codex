@@ -148,6 +148,7 @@ describe("ProviderCommandReactor", () => {
 
   async function createHarness(input?: {
     readonly baseDir?: string;
+    readonly projectRoot?: string;
     readonly threadModelSelection?: ModelSelection;
     readonly sessionModelSwitch?: "unsupported" | "in-session";
     readonly requiresNewThreadForModelChange?: boolean;
@@ -395,9 +396,14 @@ describe("ProviderCommandReactor", () => {
     const database = input?.fileBacked
       ? makeSqlitePersistenceLive(NodePath.join(stateDir, "state.sqlite"))
       : SqlitePersistenceMemory;
+    const liveness = ThreadBackgroundLiveness.make();
+    const livenessLayer = Layer.succeed(
+      ThreadBackgroundLiveness.ThreadBackgroundLivenessService,
+      liveness,
+    );
     const orchestrationLayer = OrchestrationEngineLive.pipe(
       Layer.provide(OrchestrationProjectionSnapshotQueryLive),
-      Layer.provide(ThreadBackgroundLiveness.layer),
+      Layer.provide(livenessLayer),
       Layer.provide(OrchestrationProjectionPipelineLive),
       Layer.provide(OrchestrationEventStoreLive),
       Layer.provide(OrchestrationCommandReceiptRepositoryLive),
@@ -405,7 +411,7 @@ describe("ProviderCommandReactor", () => {
       Layer.provide(database),
     );
     const projectionSnapshotLayer = OrchestrationProjectionSnapshotQueryLive.pipe(
-      Layer.provide(ThreadBackgroundLiveness.layer),
+      Layer.provide(livenessLayer),
       Layer.provide(RepositoryIdentityResolver.layer),
       Layer.provide(database),
     );
@@ -519,7 +525,7 @@ describe("ProviderCommandReactor", () => {
         commandId: CommandId.make("cmd-project-create"),
         projectId: asProjectId("project-1"),
         title: "Provider Project",
-        workspaceRoot: "/tmp/provider-project",
+        workspaceRoot: input?.projectRoot ?? "/tmp/provider-project",
         defaultModelSelection: modelSelection,
         createdAt: now,
       }),
@@ -635,6 +641,7 @@ describe("ProviderCommandReactor", () => {
       runtimeSessions,
       stateDir,
       drain,
+      liveness,
       runEffect,
       get titleRegenerationCompletionDispatchAttempts() {
         return titleRegenerationCompletionDispatchAttempts;
@@ -4894,6 +4901,165 @@ describe("ProviderCommandReactor", () => {
     const thread = readModel.threads.find((entry) => entry.id === ThreadId.make("thread-1"));
     expect(thread?.session?.threadId).toBe("thread-1");
     expect(thread?.session?.runtimeMode).toBe("full-access");
+  });
+
+  async function repairFixture(paused = false) {
+    const baseDir = NodeFS.realpathSync(
+      NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-repair-")),
+    );
+    const projectRoot = NodePath.join(baseDir, "original");
+    const workspaceRoot = NodePath.join(baseDir, "new");
+    NodeFS.mkdirSync(workspaceRoot);
+    const options = {
+      baseDir,
+      fileBacked: true,
+      projectRoot,
+      secondThread: true,
+      ...(paused ? { serverActivation: Effect.never } : {}),
+    };
+    const h = await createHarness(options);
+    const repair = {
+      type: "project.workspace.repair",
+      commandId: CommandId.make("repair"),
+      projectId: asProjectId("project-1"),
+      expectedMissingWorkspaceRoot: projectRoot,
+      workspaceRoot,
+    } as const;
+    return { h, options, repair, projectRoot, workspaceRoot, baseDir };
+  }
+
+  it("repairs a missing project folder for every rooted thread and replays after restart", async () => {
+    const { h, options, repair, projectRoot, workspaceRoot, baseDir } = await repairFixture();
+    const checkout = NodePath.join(baseDir, "other");
+    NodeFS.mkdirSync(checkout);
+    const third = ThreadId.make("isolated");
+    await h.runEffect(
+      h.engine.dispatch({
+        type: "thread.create",
+        threadId: third,
+        commandId: CommandId.make("create-isolated"),
+        projectId: repair.projectId,
+        title: "Private checkout",
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5-codex" },
+        interactionMode: "default",
+        runtimeMode: "approval-required",
+        branch: "feature",
+        worktreePath: checkout,
+        createdAt: turnFor("thread-1").createdAt,
+      }),
+    );
+    const result = await h.runEffect(h.engine.dispatch(repair));
+    const snapshot = await h.readModel();
+    expect(snapshot.projects[0]?.workspaceRoot).toBe(workspaceRoot);
+    for (const id of ["thread-1", "thread-2"]) {
+      expect(snapshot.threads.find((t) => t.id === id)).toMatchObject({
+        worktreePath: null,
+        session: null,
+        providerSwitchTarget: "codex",
+      });
+      expect(
+        await h.runEffect(
+          h.engine.replayThread(ThreadId.make(id), result.sequence - 3, result.sequence),
+        ),
+      ).toMatchObject([
+        {
+          type: "thread.meta-updated",
+          payload: { workspaceMove: { projectId: repair.projectId } },
+        },
+      ]);
+    }
+    expect(snapshot.threads.find((t) => t.id === third)).toMatchObject({
+      worktreePath: checkout,
+      branch: "feature",
+    });
+    expect(
+      await h.runEffect(h.engine.replayThread(third, result.sequence - 3, result.sequence)),
+    ).toEqual([]);
+    expect(NodeFS.existsSync(projectRoot)).toBe(false);
+    await closeHarness();
+    const next = await createHarness(options);
+    expect(await next.runEffect(next.engine.dispatch(repair))).toEqual({
+      ...result,
+      replayed: true,
+    });
+    await expect(
+      next.runEffect(next.engine.dispatch({ ...repair, workspaceRoot: checkout })),
+    ).rejects.toThrow(/already used/);
+    await expect(
+      next.runEffect(next.engine.dispatch({ ...repair, commandId: CommandId.make("stale") })),
+    ).rejects.toThrow(/changed/);
+    await next.runEffect(next.engine.dispatch(turnFor("thread-2")));
+    await waitFor(() => next.sendTurn.mock.calls.length === 1);
+    expect(next.startSession.mock.calls[0]?.[1]).toMatchObject({
+      freshWorkspace: true,
+      cwd: workspaceRoot,
+    });
+    expect(next.startSession.mock.calls[0]?.[1]).not.toHaveProperty("resumeCursor");
+  });
+
+  it("rejects a project repair for existing roots, invalid destinations and duplicate projects", async () => {
+    const { h, repair, projectRoot, workspaceRoot } = await repairFixture();
+    const attempt = (id: string, root = workspaceRoot) =>
+      h.runEffect(
+        h.engine.dispatch({ ...repair, commandId: CommandId.make(id), workspaceRoot: root }),
+      );
+    NodeFS.mkdirSync(projectRoot);
+    await expect(attempt("exists")).rejects.toThrow(/must be missing/);
+    NodeFS.rmdirSync(projectRoot);
+    NodeFS.writeFileSync(projectRoot, "keep");
+    await expect(attempt("file")).rejects.toThrow(/must be missing/);
+    NodeFS.unlinkSync(projectRoot);
+    await expect(attempt("relative", "./new")).rejects.toThrow(/absolute/);
+    await expect(attempt("missing", projectRoot)).rejects.toThrow(/unavailable/);
+    await h.runEffect(h.engine.dispatch(createDestination(workspaceRoot)));
+    await expect(attempt("duplicate")).rejects.toThrow(/already exists/);
+    expect(
+      (await h.readModel()).projects.find((p) => p.id === repair.projectId)?.workspaceRoot,
+    ).toBe(projectRoot);
+  });
+
+  it("rolls back project repair when a sibling has queued work", async () => {
+    const { h, repair, projectRoot } = await repairFixture(true);
+    await h.runEffect(h.engine.dispatch(turnFor("thread-2")));
+    const before = await h.readModel();
+    await expect(h.runEffect(h.engine.dispatch(repair))).rejects.toThrow(/queued|active/);
+    const after = await h.readModel();
+    expect(after.snapshotSequence).toBe(before.snapshotSequence);
+    expect(after.projects[0]?.workspaceRoot).toBe(projectRoot);
+    expect(after.threads.find((t) => t.id === "thread-1")?.providerSwitchTarget).toBeUndefined();
+    expect(h.stopSession).not.toHaveBeenCalled();
+  });
+
+  it("blocks project repair until a sibling background task finishes", async () => {
+    const { h, repair, projectRoot, workspaceRoot } = await repairFixture();
+    const task = { threadId: "thread-2", taskId: "worker", taskType: undefined };
+    h.liveness.recordTaskLiveness({ ...task, kind: "started", status: "running" });
+    await expect(h.runEffect(h.engine.dispatch(repair))).rejects.toThrow(/background work/);
+    expect((await h.readModel()).projects[0]?.workspaceRoot).toBe(projectRoot);
+    h.liveness.recordTaskLiveness({ ...task, kind: "completed", status: "completed" });
+    await h.runEffect(h.engine.dispatch({ ...repair, commandId: CommandId.make("after-worker") }));
+    expect((await h.readModel()).projects[0]?.workspaceRoot).toBe(workspaceRoot);
+  });
+
+  it("blocks project repair during checkpoint capture on an archived sibling", async () => {
+    const { h, repair, projectRoot, workspaceRoot } = await repairFixture();
+    const threadId = ThreadId.make("thread-2");
+    await h.runEffect(
+      h.engine.dispatch({
+        type: "thread.archive",
+        threadId,
+        commandId: CommandId.make("archive-sibling"),
+      }),
+    );
+    const release = h.engine.workspaceActivity!.reserve(threadId, { sequence: 1 });
+    expect(release).not.toBeNull();
+    await expect(h.runEffect(h.engine.dispatch(repair))).rejects.toThrow(/checkpoint/);
+    expect((await h.readModel()).projects[0]?.workspaceRoot).toBe(projectRoot);
+    release!();
+    await h.runEffect(h.engine.dispatch({ ...repair, commandId: CommandId.make("after-save") }));
+    const model = await h.readModel();
+    expect(model.projects[0]?.workspaceRoot).toBe(workspaceRoot);
+    expect(model.threads.find((t) => t.id === threadId)?.archivedAt).toBeTruthy();
   });
 
   const moveWorkspace = {

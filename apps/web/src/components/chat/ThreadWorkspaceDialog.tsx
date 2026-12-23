@@ -1,11 +1,12 @@
-import { workspaceMoveInput } from "@notcodex/client-runtime/state/threads";
+import { projectEnvironment } from "~/state/projects";
+import { workspaceMoveInput, workspaceRepairInput } from "@notcodex/client-runtime/state/threads";
 import { useState } from "react";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@notcodex/client-runtime/state/runtime";
 import { useWorkspaceMove } from "~/state/threadWorkspace";
-import { useProjects, type readThreadShell } from "~/state/entities";
+import { supportsProjectRepair, useProjects, type readThreadShell } from "~/state/entities";
 import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { Button } from "../ui/button";
@@ -36,17 +37,28 @@ function WorkspaceForm({ thread }: { thread: NonNullable<ReturnType<typeof readT
   const source = projects.find((p) => p.id === thread.projectId);
   const target = projects.find((p) => p.id === projectId);
   const cwd = thread.worktreePath ?? source?.workspaceRoot;
-  const input = workspaceMoveInput(thread, target, folder);
+  const supportsRepair = supportsProjectRepair(thread.environmentId);
+  const [originalRoot] = useState(target?.workspaceRoot);
+  const [repairing, setRepairing] = useState(false);
+  const showRepair =
+    supportsRepair && thread.worktreePath === null && projectId === thread.projectId;
+  const input = repairing
+    ? showRepair
+      ? workspaceRepairInput(thread, target, originalRoot, folder)
+      : null
+    : workspaceMoveInput(thread, target, folder);
+  const repair = useAtomCommand(projectEnvironment.repairWorkspace, { reportFailure: false });
   const move = useAtomCommand(threadEnvironment.moveWorkspace, { reportFailure: false });
   const close = () => useWorkspaceMove.setState({ thread: null });
   const submit = async () => {
     if (!target || saving || !input) return;
     setSaving(true);
     setError(null);
-    const result = await move({
-      environmentId: thread.environmentId,
-      input,
-    });
+    const environmentId = thread.environmentId;
+    const result =
+      "workspaceRoot" in input
+        ? await repair({ environmentId, input })
+        : await move({ environmentId, input });
     setSaving(false);
     if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) {
@@ -54,7 +66,7 @@ function WorkspaceForm({ thread }: { thread: NonNullable<ReturnType<typeof readT
         setError(
           reason instanceof Error
             ? reason.message
-            : "Could not move this thread. Check the folder and try again.",
+            : "Could not change the working folder. Check the folder and try again.",
         );
       }
       return;
@@ -62,8 +74,11 @@ function WorkspaceForm({ thread }: { thread: NonNullable<ReturnType<typeof readT
     close();
     toastManager.add({
       type: "success",
-      title: "Thread moved",
-      description: input.worktreePath ?? target.workspaceRoot,
+      title: repairing ? "Project folder repaired" : "Thread moved",
+      description:
+        "workspaceRoot" in input
+          ? input.workspaceRoot
+          : (input.worktreePath ?? target.workspaceRoot),
     });
   };
   return (
@@ -75,6 +90,7 @@ function WorkspaceForm({ thread }: { thread: NonNullable<ReturnType<typeof readT
     >
       <DialogPopup className="max-w-lg">
         <form
+          className="flex min-h-0 flex-col"
           onSubmit={(event) => {
             event.preventDefault();
             void submit();
@@ -103,6 +119,7 @@ function WorkspaceForm({ thread }: { thread: NonNullable<ReturnType<typeof readT
                   const project = projects.find((p) => p.id === value);
                   if (project) {
                     setProjectId(project.id);
+                    setRepairing(false);
                     setFolder("");
                     setError(null);
                   }
@@ -125,6 +142,27 @@ function WorkspaceForm({ thread }: { thread: NonNullable<ReturnType<typeof readT
                 </SelectPopup>
               </Select>
             </div>
+            {showRepair && (
+              <label className="flex items-center gap-2 text-sm font-medium">
+                <input
+                  type="checkbox"
+                  disabled={saving}
+                  checked={repairing}
+                  onChange={(event) => {
+                    setRepairing(event.target.checked);
+                    setError(null);
+                  }}
+                />
+                Repair missing project folder
+              </label>
+            )}
+            {repairing && (
+              <p className="text-sm text-muted-foreground">
+                All threads that use this project folder will start new sessions. They keep their
+                history and lose their branch and pull request links. Separate worktrees, files and
+                terminals stay unchanged.
+              </p>
+            )}
             <label className="grid gap-1.5 text-sm font-medium">
               Working folder
               <Input
@@ -137,7 +175,9 @@ function WorkspaceForm({ thread }: { thread: NonNullable<ReturnType<typeof readT
                 }}
               />
               <span className="text-xs font-normal text-muted-foreground">
-                Leave blank for the project root or enter an absolute path on this environment.
+                {repairing
+                  ? "Enter the absolute path of the replacement folder."
+                  : "Leave blank for the project root or enter an absolute path on this environment."}
               </span>
             </label>
             {error && (
@@ -151,7 +191,13 @@ function WorkspaceForm({ thread }: { thread: NonNullable<ReturnType<typeof readT
               Cancel
             </Button>
             <Button type="submit" disabled={saving || !input}>
-              {saving ? "Moving…" : "Move thread"}
+              {repairing
+                ? saving
+                  ? "Repairing…"
+                  : "Repair project"
+                : saving
+                  ? "Moving…"
+                  : "Move thread"}
             </Button>
           </DialogFooter>
         </form>
