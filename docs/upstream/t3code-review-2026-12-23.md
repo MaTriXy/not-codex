@@ -1788,6 +1788,24 @@ This covers interactive history transfer in `854f02bc2d`. The upstream MCP
 app context path remains open. Review background tasks and scheduled
 runs separately from interactive sends.
 
+## Claude task lists
+
+Adapt `a8bdfdb541`, `29aec6b887`, `bda042aada`, `f276ed3af3` and
+`1ba3c781d0` to the existing provider adapter and activity stream.
+The Claude process uses the thread ID unless the instance sets
+`CLAUDE_CODE_TASK_LIST_ID`. Each instance keeps its own configuration directory.
+When a thread has only a session directory, copy its numbered task files and
+high watermark before launching Claude. Leave the original directory intact.
+
+The first task result loads the saved list unless it supplies a full snapshot.
+Subagent calls can send text instead of structured results. Match those results
+by tool ID and ignore unsuccessful or cancelled changes.
+
+Migration 063 indexes the last plan per thread. A paged thread read includes
+an unfinished Claude plan even when its turn falls outside the activity window.
+The composer checks the owning instance before showing tasks between turns.
+A new session can see saved tasks without receiving the earlier chat transcript.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `c50b0b4ef8`. The

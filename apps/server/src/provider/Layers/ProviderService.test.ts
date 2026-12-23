@@ -1693,6 +1693,28 @@ routing.layer("ProviderServiceLive routing", (it) => {
   );
 });
 
+const migration = makeProviderServiceLayer();
+migration.layer("Claude task lists", (it) => {
+  it.effect("keeps Claude task migration separate from conversation resume", () =>
+    Effect.gen(function* () {
+      const provider = yield* ProviderService.ProviderService;
+      const cursor = { resume: "550e8400-e29b-41d4-a716-446655440000" };
+      const input = {
+        provider: CLAUDE_AGENT_DRIVER,
+        providerInstanceId: claudeAgentInstanceId,
+        threadId: asThreadId("old-claude"),
+        runtimeMode: "full-access",
+      } as const;
+      yield* provider.startSession(input.threadId, { ...input, resumeCursor: cursor });
+      yield* provider.stopSession({ threadId: input.threadId });
+      yield* provider.startSession(input.threadId, { ...input, freshWorkspace: true });
+      const request = migration.claude.startSession.mock.calls.at(-1)?.[0];
+      assert.equal(request?.resumeCursor, undefined);
+      assert.deepInclude(request as object, { previousClaudeTaskCursor: cursor });
+    }),
+  );
+});
+
 const fanout = makeProviderServiceLayer();
 fanout.layer("ProviderServiceLive fanout", (it) => {
   it.effect("fans out adapter turn completion events", () =>

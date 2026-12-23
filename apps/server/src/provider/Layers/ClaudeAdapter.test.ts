@@ -154,6 +154,7 @@ class FakeClaudeQuery implements AsyncIterable<SDKMessage> {
 }
 
 function makeHarness(config?: {
+  readonly environment?: NodeJS.ProcessEnv;
   readonly nativeEventLogPath?: string;
   readonly nativeEventLogger?: ClaudeAdapterLiveOptions["nativeEventLogger"];
   readonly cwd?: string;
@@ -170,6 +171,7 @@ function makeHarness(config?: {
     | undefined;
 
   const adapterOptions: ClaudeAdapterLiveOptions = {
+    ...(config?.environment ? { environment: config.environment } : {}),
     ...(config?.instanceId ? { instanceId: config.instanceId } : {}),
     createQuery: (input) => {
       createInput = input;
@@ -511,6 +513,187 @@ describe("ClaudeAdapterLive", () => {
       Effect.provide(harness.layer),
     );
   });
+
+  it.effect(
+    "keeps Claude tasks in the same thread across a fresh session without inheriting the old chat",
+    () => {
+      const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-claude-tasks-"));
+      const oldId = "550e8400-e29b-41d4-a716-446655440000";
+      const source = NodePath.join(root, "tasks", oldId);
+      const dest = NodePath.join(root, "tasks", THREAD_ID);
+      NodeFS.mkdirSync(source, { recursive: true });
+      NodeFS.writeFileSync(
+        NodePath.join(source, "1.json"),
+        JSON.stringify({ id: "1", subject: "Retain", status: "pending" }),
+      );
+      NodeFS.writeFileSync(NodePath.join(source, ".highwatermark"), "7");
+      NodeFS.writeFileSync(NodePath.join(source, ".lock"), "not a task");
+      const environment = { CLAUDE_CONFIG_DIR: root };
+      const harness = makeHarness({ environment });
+      return Effect.gen(function* () {
+        const adapter = yield* ClaudeAdapter;
+        yield* adapter.startSession({
+          threadId: THREAD_ID,
+          provider: ProviderDriverKind.make("claudeAgent"),
+          runtimeMode: "full-access",
+          freshWorkspace: true,
+          previousClaudeTaskCursor: { resume: oldId },
+        });
+        const options = harness.getLastCreateQueryInput()?.options;
+        assert.equal(options?.env?.CLAUDE_CODE_TASK_LIST_ID, THREAD_ID);
+        assert.equal(options?.resume, undefined);
+        assert.notEqual(options?.sessionId, oldId);
+        assert.deepEqual(environment, { CLAUDE_CONFIG_DIR: root });
+        assert.deepEqual(NodeFS.readdirSync(dest).sort(), [".highwatermark", "1.json"]);
+        assert.equal(NodeFS.readFileSync(NodePath.join(dest, ".highwatermark"), "utf8"), "7");
+        assert.ok(NodeFS.existsSync(NodePath.join(source, "1.json")));
+      }).pipe(
+        Effect.provide(harness.layer),
+        Effect.ensuring(Effect.sync(() => NodeFS.rmSync(root, { recursive: true, force: true }))),
+      );
+    },
+  );
+
+  it.effect("honors a configured Claude task list instead of adopting session files", () => {
+    const harness = makeHarness({
+      environment: { CLAUDE_CODE_TASK_LIST_ID: "  deliberate-share  " },
+    });
+    return Effect.gen(function* () {
+      const adapter = yield* ClaudeAdapter;
+      yield* adapter.startSession({
+        threadId: THREAD_ID,
+        provider: ProviderDriverKind.make("claudeAgent"),
+        runtimeMode: "full-access",
+      });
+      assert.equal(
+        harness.getLastCreateQueryInput()?.options.env?.CLAUDE_CODE_TASK_LIST_ID,
+        "deliberate-share",
+      );
+    }).pipe(Effect.provide(harness.layer));
+  });
+
+  it.effect.each(["session", "thread"] as const)(
+    "restores Claude tasks in numeric order from the %s store and applies subagent results after a restart",
+    (store) => {
+      const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-claude-restart-"));
+      const oldId = "550e8400-e29b-41d4-a716-446655440000";
+      const directory = NodePath.join(
+        root,
+        "config",
+        "tasks",
+        store === "thread" ? THREAD_ID : oldId,
+      );
+      NodeFS.mkdirSync(directory, { recursive: true });
+      for (const [id, subject] of [
+        ["10", "Release"],
+        ["2", "Test"],
+        ["1", "Private"],
+      ] as const) {
+        NodeFS.writeFileSync(
+          NodePath.join(directory, id + ".json"),
+          JSON.stringify({
+            id,
+            subject,
+            status: "pending",
+            metadata: { _internal: id === "1" },
+            blockedBy: id === "10" ? ["2"] : [],
+          }),
+        );
+      }
+      NodeFS.writeFileSync(NodePath.join(directory, "3.json"), "{");
+      if (store === "thread") {
+        const source = NodePath.join(root, "config", "tasks", oldId);
+        NodeFS.mkdirSync(source, { recursive: true });
+        NodeFS.writeFileSync(
+          NodePath.join(source, "2.json"),
+          JSON.stringify({ id: "2", subject: "Stale", status: "completed" }),
+        );
+      }
+      const harness = makeHarness({ environment: { CLAUDE_CONFIG_DIR: "config" } });
+      return Effect.gen(function* () {
+        const adapter = yield* ClaudeAdapter;
+        const collected = yield* adapter.streamEvents.pipe(
+          Stream.takeUntil((event) => event.type === "turn.completed"),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        yield* adapter.startSession({
+          threadId: THREAD_ID,
+          provider: ProviderDriverKind.make("claudeAgent"),
+          runtimeMode: "full-access",
+          cwd: root,
+          resumeCursor: { resume: oldId },
+        });
+        yield* adapter.sendTurn({ threadId: THREAD_ID, input: "check", attachments: [] });
+        const send = (frame: Record<string, unknown>) =>
+          harness.query.emit({
+            session_id: oldId,
+            parent_tool_use_id: "agent",
+            ...frame,
+          } as unknown as SDKMessage);
+        const tool = (
+          id: string,
+          name: string,
+          input: Record<string, unknown>,
+          content: string,
+          extra: Record<string, unknown> = {},
+        ) => {
+          send({
+            type: "assistant",
+            uuid: id + "-use",
+            message: { role: "assistant", content: [{ type: "tool_use", id, name, input }] },
+          });
+          send({
+            type: "user",
+            uuid: id + "-result",
+            message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content }] },
+            ...extra,
+          });
+        };
+        tool("a", "TaskUpdate", { taskId: "2", status: "in_progress" }, "Updated task #2 status");
+        tool("b", "TaskCreate", { subject: "Deploy" }, "Task #11 created successfully: Deploy");
+        tool("c", "TaskUpdate", { taskId: "11", status: "completed" }, "No such task");
+        tool(
+          "cancelled",
+          "TaskUpdate",
+          { taskId: "11", status: "completed" },
+          "Updated task #11 status",
+          { tool_result_meta: [{ id: "cancelled", non_execution_kind: "cancelled" }] },
+        );
+        tool(
+          "failed",
+          "TaskUpdate",
+          { taskId: "11", status: "completed" },
+          "Updated task #11 status",
+          { tool_use_result: { success: false, taskId: "11" } },
+        );
+        tool("d", "TaskUpdate", { taskId: "10", status: "deleted" }, "Updated task #10 status");
+        tool("e", "TaskList", {}, "List", {
+          parent_tool_use_id: null,
+          tool_use_result: { tasks: [] },
+        });
+        send({
+          type: "result",
+          uuid: "finished",
+          subtype: "success",
+          parent_tool_use_id: null,
+          is_error: false,
+          errors: [],
+        });
+        const events = Array.from(yield* Fiber.join(collected));
+        const plans = events.flatMap((event) =>
+          event.type === "turn.plan.updated" ? [event.payload.plan] : [],
+        );
+        const test = { step: "Test", status: "inProgress" } as const;
+        const release = { step: "Release (blocked by #2)", status: "pending" } as const;
+        const deploy = { step: "Deploy", status: "pending" } as const;
+        assert.deepEqual(plans, [[test, release], [test, release, deploy], [test, deploy], []]);
+      }).pipe(
+        Effect.provide(harness.layer),
+        Effect.ensuring(Effect.sync(() => NodeFS.rmSync(root, { recursive: true, force: true }))),
+      );
+    },
+  );
 
   it.effect("runs Claude SDK sessions with the configured CLAUDE_CONFIG_DIR", () => {
     const harness = makeHarness({ claudeConfig: { homePath: "~/.claude-work" } });

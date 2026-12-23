@@ -1863,6 +1863,10 @@ projectionSnapshotLayer("ProjectionSnapshotQuery paginated thread detail", (it) 
         WHERE thread_id = 'thread-page'
       `;
 
+      // Only the most recent list can survive outside the activity window.
+      yield* sql`INSERT INTO projection_thread_activities(activity_id,thread_id,turn_id,tone,kind,summary,payload_json,sequence,created_at)
+        VALUES ('tasks-old','thread-page','turn-1','info','turn.plan.updated','Tasks','{"claudeTaskInstanceId":"work","plan":[{"step":"old","status":"pending"}]}',NULL,'2026-08-01T00:00:01.000Z'),
+        ('tasks-latest','thread-page','turn-2','info','turn.plan.updated','Tasks','{"claudeTaskInstanceId":"work","plan":[{"step":"new","status":"pending"}]}',NULL,'2026-08-01T00:00:02.000Z')`;
       const withPinnedRequests = yield* snapshotQuery.getThreadDetailSnapshot(threadId, {
         turnLimit: 2,
       });
@@ -1871,11 +1875,21 @@ projectionSnapshotLayer("ProjectionSnapshotQuery paginated thread detail", (it) 
         const ids = new Set(
           withPinnedRequests.value.thread.activities.map((activity) => activity.id),
         );
-        assert.equal(withPinnedRequests.value.thread.activities.length, 502);
+        assert.equal(withPinnedRequests.value.thread.activities.length, 503);
+        assert.equal(ids.has(asEventId("tasks-old")), false);
+        assert.equal(ids.has(asEventId("tasks-latest")), true);
         assert.equal(ids.has(asEventId("approval-old")), true);
         assert.equal(ids.has(asEventId("user-input-old")), true);
         assert.equal(ids.has(asEventId("user-input-closed")), false);
       }
+      yield* sql`INSERT INTO projection_thread_activities(activity_id,thread_id,turn_id,tone,kind,summary,payload_json,sequence,created_at)
+        VALUES ('tasks-clear','thread-page','turn-2','info','turn.plan.updated','Tasks','{"claudeTaskInstanceId":"work","plan":[]}',NULL,'2026-08-01T00:00:03.000Z')`;
+      const cleared = yield* snapshotQuery.getThreadDetailSnapshot(threadId, { turnLimit: 2 });
+      assert.equal(cleared._tag, "Some");
+      if (cleared._tag === "Some")
+        assert.isFalse(
+          cleared.value.thread.activities.some((row) => row.kind === "turn.plan.updated"),
+        );
     }),
   );
 });

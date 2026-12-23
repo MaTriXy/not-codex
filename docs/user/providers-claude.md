@@ -2,6 +2,15 @@
 
 Not Codex supports the Claude Code provider, including multiple configured Claude instances.
 
+## Task lists
+
+The web and desktop apps show unfinished Claude tasks above the composer.
+Select **Tasks** to see the full list. The list stays with the thread after
+a restart or `/clear`. New forks and side chats get their own lists.
+
+If you set `CLAUDE_CODE_TASK_LIST_ID`, Claude uses that list instead.
+Threads with the same list ID and Claude configuration directory share tasks.
+
 ## Reduce Context Usage
 
 In Settings, open a Claude provider and set **Auto-compact after** to a token count between

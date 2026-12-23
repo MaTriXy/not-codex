@@ -139,6 +139,7 @@ export interface PendingUserInput {
 }
 
 export interface ActivePlanState {
+  claudeTaskInstanceId?: string;
   createdAt: string;
   turnId: TurnId | null;
   explanation?: string | null;
@@ -616,6 +617,9 @@ function planStateFromActivity(activity: OrchestrationThreadActivity): ActivePla
   return {
     createdAt: activity.createdAt,
     turnId: activity.turnId,
+    ...(typeof payload?.claudeTaskInstanceId === "string"
+      ? { claudeTaskInstanceId: payload.claudeTaskInstanceId }
+      : {}),
     ...(payload && "explanation" in payload
       ? { explanation: payload.explanation as string | null }
       : {}),
@@ -708,6 +712,30 @@ export function deriveActivePlanState(
     (activity) => planStateFromActivity(activity) === null,
   );
   return addPlanStepDurations(plan, matchingActivities.slice(latestClearIndex + 1));
+}
+
+// Claude tasks span turns in the same instance. Only the live turn gets
+// a running indicator. Other providers keep their turn-local behavior.
+export function composerTaskProgress(
+  plan: ActivePlanState | null,
+  turnId: TurnId | undefined,
+  settled: boolean,
+  instanceId: string | undefined,
+) {
+  if (!plan) return null;
+  const live = !!turnId && !settled && plan.turnId === turnId;
+  if (!live && (!plan.claudeTaskInstanceId || plan.claudeTaskInstanceId !== instanceId))
+    return null;
+  const current =
+    plan.steps.find((step) => step.status === "inProgress") ??
+    plan.steps.find((step) => step.status === "pending");
+  if (!current) return null;
+  return {
+    step: current.step,
+    completedSteps: plan.steps.filter((step) => step.status === "completed").length,
+    totalSteps: plan.steps.length,
+    live,
+  };
 }
 
 export interface TurnPlanEntry {

@@ -6,6 +6,7 @@ import { cn } from "~/lib/utils";
 import { ComposerBanner } from "./ComposerBanner";
 
 export interface ComposerTasksProgress {
+  readonly live: boolean;
   readonly step: string;
   readonly completedSteps: number;
   readonly totalSteps: number;
@@ -176,7 +177,7 @@ export const ComposerTasksContent = memo(function ComposerTasksContent({
                   >
                     {step.durationMs !== undefined
                       ? formatDuration(step.durationMs)
-                      : step.status === "inProgress"
+                      : progress.live && step.status === "inProgress"
                         ? "now"
                         : null}
                   </span>

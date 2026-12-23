@@ -1179,7 +1179,19 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
             )
             AND json_extract(activity.payload_json, '$.requestId') IS NOT NULL
         ),
+        latest_plan AS (
+          SELECT activity_id, payload_json
+          FROM projection_thread_activities
+          WHERE thread_id = ${threadId} AND kind = 'turn.plan.updated'
+          ORDER BY sequence DESC, created_at DESC, activity_id DESC
+          LIMIT 1
+        ),
         pinned_activity_ids AS (
+          SELECT activity_id FROM latest_plan
+          WHERE json_type(payload_json,'$.claudeTaskInstanceId')='text'
+            AND EXISTS (SELECT 1 FROM json_each(payload_json,'$.plan') AS step
+              WHERE CASE WHEN step.type='object' THEN json_extract(step.value,'$.status') END IN ('pending','inProgress'))
+          UNION ALL
           SELECT activity_id
           FROM pending_approval_activities
           WHERE request_order = 1

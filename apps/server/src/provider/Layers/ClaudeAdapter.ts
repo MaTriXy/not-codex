@@ -84,6 +84,12 @@ import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import { ServerConfig } from "../../config.ts";
 import * as McpProviderSession from "../../mcp/McpProviderSession.ts";
 import { resolveClaudeSdkExecutablePath } from "../Drivers/ClaudeExecutable.ts";
+import {
+  type ClaudeTaskList,
+  type PlanStep,
+  isClaudeTaskTool,
+  makeClaudeTaskList,
+} from "./ClaudeTaskList.ts";
 import { makeClaudeEnvironment } from "../Drivers/ClaudeHome.ts";
 import {
   getClaudeModelCapabilities,
@@ -227,13 +233,6 @@ interface ToolInFlight {
   readonly parentToolUseId?: string;
 }
 
-interface ClaudeTaskState {
-  readonly id: string;
-  subject: string;
-  status: PlanStep["status"];
-  readonly blockedBy: Set<string>;
-}
-
 /**
  * Agent identity captured from task_started and repeated on every subsequent
  * task.* payload, so client folds can reconstruct an agent even when its
@@ -301,7 +300,7 @@ interface ClaudeSessionContext {
     items: Array<unknown>;
   }>;
   readonly inFlightTools: Map<number, ToolInFlight>;
-  readonly claudeTasks: Map<string, ClaudeTaskState>;
+  readonly claudeTasks: ClaudeTaskList;
   readonly taskAgents: Map<string, ClaudeTaskAgentState>;
   /**
    * Authoritative subagent models from assistant snapshots that arrived before
@@ -852,11 +851,6 @@ function isTodoTool(toolName: string): boolean {
   return toolName.toLowerCase().includes("todowrite");
 }
 
-type PlanStep = {
-  step: string;
-  status: "pending" | "inProgress" | "completed";
-};
-
 function extractPlanStepsFromTodoInput(input: Record<string, unknown>): PlanStep[] | null {
   // TodoWrite format: { todos: [{ content, status, activeForm? }] }
   const todos = input.todos;
@@ -879,24 +873,6 @@ function extractPlanStepsFromTodoInput(input: Record<string, unknown>): PlanStep
     }));
 }
 
-function isClaudeTaskTool(toolName: string): boolean {
-  return toolName === "TaskCreate" || toolName === "TaskUpdate" || toolName === "TaskList";
-}
-
-function normalizeClaudeTaskStatus(value: unknown): PlanStep["status"] {
-  return value === "completed" ? "completed" : value === "in_progress" ? "inProgress" : "pending";
-}
-
-function readString(value: unknown): string | undefined {
-  return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
-}
-
-function readStringArray(value: unknown): Array<string> {
-  return Array.isArray(value)
-    ? value.filter((entry): entry is string => typeof entry === "string" && entry.length > 0)
-    : [];
-}
-
 function readClaudeToolUseResult(message: SDKMessage): Record<string, unknown> | undefined {
   if (message.type !== "user") {
     return undefined;
@@ -905,112 +881,6 @@ function readClaudeToolUseResult(message: SDKMessage): Record<string, unknown> |
   return result !== null && typeof result === "object" && !Array.isArray(result)
     ? (result as Record<string, unknown>)
     : undefined;
-}
-
-function readClaudeTaskFromResult(
-  result: Record<string, unknown> | undefined,
-): Record<string, unknown> | undefined {
-  const task = result?.task;
-  return task !== null && typeof task === "object" && !Array.isArray(task)
-    ? (task as Record<string, unknown>)
-    : undefined;
-}
-
-function applyClaudeTaskToolResult(
-  tasks: Map<string, ClaudeTaskState>,
-  tool: ToolInFlight,
-  result: Record<string, unknown> | undefined,
-): boolean {
-  if (!isClaudeTaskTool(tool.toolName)) {
-    return false;
-  }
-
-  let changed = false;
-  if (tool.toolName === "TaskList") {
-    const resultTasks = result?.tasks;
-    if (!Array.isArray(resultTasks)) {
-      return false;
-    }
-    tasks.clear();
-    for (const entry of resultTasks) {
-      if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
-        continue;
-      }
-      const task = entry as Record<string, unknown>;
-      const id = readString(task.id);
-      const subject = readString(task.subject);
-      if (!id || !subject) {
-        continue;
-      }
-      tasks.set(id, {
-        id,
-        subject,
-        status: normalizeClaudeTaskStatus(task.status),
-        blockedBy: new Set(readStringArray(task.blockedBy)),
-      });
-    }
-    return tasks.size > 0;
-  }
-
-  if (tool.toolName === "TaskCreate") {
-    const resultTask = readClaudeTaskFromResult(result);
-    const id = readString(resultTask?.id);
-    const subject = readString(resultTask?.subject) ?? readString(tool.input.subject);
-    if (!id || !subject) {
-      return false;
-    }
-    tasks.set(id, {
-      id,
-      subject,
-      status: normalizeClaudeTaskStatus(tool.input.status),
-      blockedBy: new Set(readStringArray(tool.input.blockedBy)),
-    });
-    return true;
-  }
-
-  const taskId = readString(tool.input.taskId) ?? readString(result?.taskId);
-  if (!taskId) {
-    return false;
-  }
-  const task = tasks.get(taskId);
-  if (!task) {
-    return false;
-  }
-  const subject = readString(tool.input.subject);
-  if (subject && task.subject !== subject) {
-    task.subject = subject;
-    changed = true;
-  }
-  if (typeof tool.input.status === "string") {
-    const status = normalizeClaudeTaskStatus(tool.input.status);
-    if (task.status !== status) {
-      task.status = status;
-      changed = true;
-    }
-  }
-  for (const dependency of readStringArray(tool.input.addBlockedBy)) {
-    if (!task.blockedBy.has(dependency)) {
-      task.blockedBy.add(dependency);
-      changed = true;
-    }
-  }
-  for (const dependency of readStringArray(tool.input.removeBlockedBy)) {
-    if (task.blockedBy.delete(dependency)) {
-      changed = true;
-    }
-  }
-  return changed;
-}
-
-function planStepsFromClaudeTasks(tasks: Map<string, ClaudeTaskState>): PlanStep[] {
-  return Array.from(tasks.values()).map((task) => {
-    const blockedBy = Array.from(task.blockedBy);
-    const blockedSuffix = blockedBy.length > 0 ? ` (blocked by #${blockedBy.join(", #")})` : "";
-    return {
-      step: `${task.subject}${blockedSuffix}`,
-      status: task.status,
-    };
-  });
 }
 
 /** Only http/https survive; anything else (javascript:, file:, …) is dropped. */
@@ -2243,10 +2113,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       readonly rawPayload: unknown;
     },
   ) {
-    const plan = planStepsFromClaudeTasks(context.claudeTasks);
-    if (plan.length === 0) {
-      return;
-    }
+    const plan = context.claudeTasks.plan();
 
     const stamp = yield* makeEventStamp();
     yield* offerRuntimeEvent({
@@ -2813,6 +2680,35 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       const toolEntry = Array.from(context.inFlightTools.entries()).find(
         ([, tool]) => tool.itemId === toolResult.toolUseId,
       );
+      const taskTool = context.claudeTasks.pending.get(toolResult.toolUseId) ?? toolEntry?.[1];
+      if (taskTool && isClaudeTaskTool(taskTool.toolName)) {
+        context.claudeTasks.pending.delete(toolResult.toolUseId);
+        const metadata = Reflect.get(message, "tool_result_meta");
+        const skipped =
+          Array.isArray(metadata) &&
+          metadata.some(
+            (entry) =>
+              entry &&
+              typeof entry === "object" &&
+              Reflect.get(entry, "id") === toolResult.toolUseId &&
+              Reflect.get(entry, "non_execution_kind"),
+          );
+        if (
+          !toolResult.isError &&
+          !skipped &&
+          (yield* context.claudeTasks.update(
+            taskTool,
+            readClaudeToolUseResult(message),
+            toolResult.text,
+          ))
+        ) {
+          yield* emitClaudeTaskPlanUpdated(context, {
+            toolUseId: toolResult.toolUseId,
+            rawMethod: "claude/user",
+            rawPayload: message,
+          });
+        }
+      }
       if (!toolEntry) {
         continue;
       }
@@ -2945,17 +2841,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         }
       }
 
-      if (
-        !toolResult.isError &&
-        applyClaudeTaskToolResult(context.claudeTasks, tool, toolUseResult)
-      ) {
-        yield* emitClaudeTaskPlanUpdated(context, {
-          toolUseId: tool.itemId,
-          rawMethod: "claude/user",
-          rawPayload: message,
-        });
-      }
-
       context.inFlightTools.delete(index);
     }
   });
@@ -2966,6 +2851,24 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
   ) {
     if (message.type !== "assistant") {
       return;
+    }
+
+    // Snapshots also carry tool inputs for agents without streamed tool blocks.
+    // Correlate by tool ID so concurrent agents can reuse the same block index.
+    for (const block of message.message.content ?? []) {
+      if (block.type !== "tool_use" || !isClaudeTaskTool(block.name)) continue;
+      const pending = context.claudeTasks.pending;
+      if (pending.size >= 256) {
+        const oldest = pending.keys().next().value;
+        if (oldest !== undefined) pending.delete(oldest);
+      }
+      pending.set(block.id, {
+        toolName: block.name,
+        input:
+          block.input && typeof block.input === "object"
+            ? (block.input as Record<string, unknown>)
+            : {},
+      });
     }
 
     // The SDK can supply a display name after input streaming. Match by
@@ -4002,7 +3905,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       const pendingApprovals = new Map<ApprovalRequestId, PendingApproval>();
       const pendingUserInputs = new Map<ApprovalRequestId, PendingUserInput>();
       const inFlightTools = new Map<number, ToolInFlight>();
-      const claudeTasks = new Map<string, ClaudeTaskState>();
+      const claudeTasks = yield* makeClaudeTaskList({
+        fileSystem,
+        path,
+        environment: claudeEnvironment,
+        cwd: input.cwd,
+        threadId,
+        previousSession:
+          resumeState?.resume ?? readClaudeResumeState(input.previousClaudeTaskCursor)?.resume,
+      });
       const taskAgents = new Map<string, ClaudeTaskAgentState>();
       const pendingTaskModels = new Map<string, string>();
       const workflowMemberFingerprints = new Map<string, string>();
@@ -4445,7 +4356,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         canUseTool,
         onUserDialog,
         supportedDialogKinds: ["resume_return"],
-        env: claudeEnvironment,
+        env: { ...claudeEnvironment, CLAUDE_CODE_TASK_LIST_ID: claudeTasks.listId },
         ...(input.cwd ? { additionalDirectories: [input.cwd] } : {}),
         ...(Object.keys(extraArgs).length > 0 ? { extraArgs } : {}),
         ...(mcpSession

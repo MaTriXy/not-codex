@@ -99,6 +99,7 @@ Send `/clear` by itself in an existing conversation. Send the next message
 to start a fresh provider session. You can cancel before you send that message.
 The thread keeps its earlier messages and working folder.
 The provider can still read files in that folder.
+Claude also keeps its [task list](./providers-claude.md#task-lists).
 
 If the agent is busy, the next message waits for the current turn.
 Send any pending fork content to the parent before you use `/clear`.
