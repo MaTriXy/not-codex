@@ -644,6 +644,13 @@ describe("quiet timeline: nested agents", () => {
           createdAt: "2026-04-01T00:00:02.000Z",
           payload: { taskId: "sh-1", agentId: "owner", agentKind: "background" },
         }),
+        makeActivity({
+          id: EventId.make("legacy-mcp-done"),
+          kind: "task.completed",
+          summary: "Export finished",
+          createdAt: "2026-04-01T00:00:02.500Z",
+          payload: { taskId: "export", taskType: "mcp_task", agentId: "owner", agentKind: "agent" },
+        }),
         // A nested AGENT's completion: mobile has no Agents sheet, so this
         // terminal row is the only signal it ever finished.
         makeActivity({

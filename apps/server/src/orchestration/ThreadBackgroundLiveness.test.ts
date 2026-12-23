@@ -2,6 +2,17 @@ import { describe, expect, it } from "vite-plus/test";
 import * as ThreadBackgroundLiveness from "./ThreadBackgroundLiveness.ts";
 
 describe("ThreadBackgroundLiveness", () => {
+  it("keeps an MCP job working until completion and leaves child work under its owner", () => {
+    const liveness = ThreadBackgroundLiveness.make();
+    const task = { threadId: "thread", taskId: "export", taskType: "mcp_task", status: undefined };
+    liveness.recordTaskLiveness({ ...task, kind: "started" });
+    expect(liveness.getThreadBackgroundLiveness("thread")).toBe("working");
+    liveness.recordTaskLiveness({ ...task, kind: "completed" });
+    expect(liveness.getThreadBackgroundLiveness("thread")).toBeNull();
+    liveness.recordTaskLiveness({ ...task, kind: "started", agentId: "owner" });
+    expect(liveness.getThreadBackgroundLiveness("thread")).toBeNull();
+  });
+
   it("does not let status-free progress or metadata restart an idle task", () => {
     const liveness = ThreadBackgroundLiveness.make();
     liveness.recordTaskLiveness({

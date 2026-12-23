@@ -15,7 +15,7 @@
  *
  * @module ThreadBackgroundLivenessService
  */
-import { INERT_TASK_TYPES, MONITOR_TASK_TYPES } from "@notcodex/contracts";
+import { classifyTaskAgentKind, INERT_TASK_TYPES, MONITOR_TASK_TYPES } from "@notcodex/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -23,7 +23,7 @@ import * as Layer from "effect/Layer";
 export type ThreadBackgroundLiveness = "working" | "monitoring" | null;
 
 interface ThreadLivenessState {
-  readonly agents: Set<string>;
+  readonly working: Set<string>;
   readonly monitors: Set<string>;
 }
 
@@ -65,7 +65,7 @@ export class ThreadBackgroundLivenessService extends Context.Service<
     readonly clearThreadLiveness: (threadId: string) => void;
 
     /**
-     * Two-state vocabulary by design: any live agent work is "working";
+     * Two-state vocabulary by design: any live agent or MCP job is "working";
      * "monitoring" only when watch loops are the ONLY live work.
      */
     readonly getThreadBackgroundLiveness: (threadId: string) => ThreadBackgroundLiveness;
@@ -80,7 +80,7 @@ export function make(): ThreadBackgroundLivenessService["Service"] {
     if (existing) {
       return existing;
     }
-    const created: ThreadLivenessState = { agents: new Set(), monitors: new Set() };
+    const created: ThreadLivenessState = { working: new Set(), monitors: new Set() };
     stateByThreadId.set(threadId, created);
     return created;
   };
@@ -94,9 +94,9 @@ export function make(): ThreadBackgroundLivenessService["Service"] {
     if (!state) {
       return;
     }
-    state.agents.delete(taskId);
+    state.working.delete(taskId);
     state.monitors.delete(taskId);
-    if (state.agents.size === 0 && state.monitors.size === 0) {
+    if (state.working.size === 0 && state.monitors.size === 0) {
       stateByThreadId.delete(threadId);
     }
   };
@@ -111,10 +111,7 @@ export function make(): ThreadBackgroundLivenessService["Service"] {
       // A subagent's internal non-agent work (its own shells/monitors) is
       // covered by the owning agent's liveness. Nested agents fall through:
       // they can outlive their parent (review finding).
-      if (
-        input.agentId !== undefined &&
-        (taskType === undefined || MONITOR_TASK_TYPES.has(taskType))
-      ) {
+      if (input.agentId !== undefined && classifyTaskAgentKind(input) === "background") {
         drop(input.threadId, input.taskId);
         return;
       }
@@ -136,7 +133,7 @@ export function make(): ThreadBackgroundLivenessService["Service"] {
         const existing = stateByThreadId.get(input.threadId);
         const stillLive =
           existing !== undefined &&
-          (existing.agents.has(input.taskId) || existing.monitors.has(input.taskId));
+          (existing.working.has(input.taskId) || existing.monitors.has(input.taskId));
         if (!stillLive) {
           return;
         }
@@ -145,7 +142,7 @@ export function make(): ThreadBackgroundLivenessService["Service"] {
       drop(input.threadId, input.taskId);
       const state = stateFor(input.threadId);
       const bucket =
-        taskType !== undefined && MONITOR_TASK_TYPES.has(taskType) ? state.monitors : state.agents;
+        taskType !== undefined && MONITOR_TASK_TYPES.has(taskType) ? state.monitors : state.working;
       bucket.add(input.taskId);
     },
 
@@ -158,7 +155,7 @@ export function make(): ThreadBackgroundLivenessService["Service"] {
       if (!state) {
         return null;
       }
-      if (state.agents.size > 0) {
+      if (state.working.size > 0) {
         return "working";
       }
       if (state.monitors.size > 0) {

@@ -1,3 +1,4 @@
+import { isBackgroundTaskActivity } from "@notcodex/client-runtime/state/subagentRuntime";
 import { isNoContentRuntimeWarning } from "@notcodex/client-runtime/state/thread-activity";
 import { ApprovalRequestId, isToolLifecycleItemType } from "@notcodex/contracts";
 import type {
@@ -304,7 +305,7 @@ function isAgentInternalActivity(activity: OrchestrationThreadActivity): boolean
   if (!ownedByAgent) {
     return false;
   }
-  return !(isTerminalTaskRow && payload.agentKind === "agent");
+  return !isTerminalTaskRow || isBackgroundTaskActivity(payload);
 }
 
 function deriveWorkLogEntries(

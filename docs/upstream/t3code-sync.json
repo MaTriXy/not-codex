@@ -5093,6 +5093,21 @@
       "sha": "60863edc4162fcabf46c48a5316dc3d17eb092db",
       "disposition": "defer",
       "notes": "V2 history now records root and repository scopes for populated submodules. Project folder selection, independent repositories, non-Git parents and coordinated recovery still need integration."
+    },
+    {
+      "sha": "2611cb2ce477cd6641c391c27872c0c996bf8b2b",
+      "disposition": "reject",
+      "notes": "The Rust checkout and Cargo cache target upstream-only native/resource-monitor, kde-snap-shot and hyprland-snap-shot crates. No matching workspace is present here."
+    },
+    {
+      "sha": "f5c92ca1471fe0394c71ac653b5c084f4cadb257",
+      "disposition": "port",
+      "notes": "Keep Claude mcp_task events in background work, including on older rows with an agent stamp. Retain top-level job liveness and genuine nested agents. Local goal handling has no equivalent roster gate."
+    },
+    {
+      "sha": "474fe55e413ec40033753bb26d885f272b3f6652",
+      "disposition": "port",
+      "notes": "Load offline project orchestration and the full server only on demand. Live commands keep the local SQLite-backed administrative authentication flow. Test CLI construction with a fresh Node module graph."
     }
   ]
 }

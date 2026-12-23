@@ -404,6 +404,28 @@ coverage, inherited fork history and side chats remain open. The local
 Codex 0.179.0 app-server accepted an ephemeral history injection with no
 model turn. Mock peers exercise the send order and both failure paths.
 
+## Public head at `474fe55e41`
+
+Reviewed the three public commits after `a7224e44c5`. Claude MCP jobs stay
+visible as background work without creating empty subagent entries. Correct
+the old agent stamp during display so reopening a saved thread needs no
+rewrite. Top-level jobs remain active until completion. Jobs owned by a
+nested agent stay under that agent, and genuine nested agents retain their
+own lifecycle.
+
+The CLI now defers loading the server and offline project orchestration
+until the corresponding command path needs them. Live project operations
+still use Not Codex's SQLite-backed local authentication to obtain and
+revoke a short-lived session. Keep that access control in place. The Rust
+checkout and cache workflow applies to three upstream native crates that
+are absent here.
+
+The audit at `02d4eee2c4` found 20,144 commits in the range and 2,941
+conflicts in a simulated whole-tree merge. After classifying these three
+changes, 20,065 commits remain unclassified. Several commits may cover the
+same feature or already have a local equivalent. The continuous audit and
+integration checkpoints stay in place.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `ff1761012a`. The

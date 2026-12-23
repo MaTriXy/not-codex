@@ -514,6 +514,8 @@ export const MONITOR_TASK_TYPES: ReadonlySet<string> = new Set([
   "local_bash",
   "shell",
 ]);
+/** A live tool job. It has no agent transcript or model of its own. */
+export const CLAUDE_MCP_TASK_TYPE = "mcp_task";
 /** Task types that are neither agents nor watch loops (plan-mode bookkeeping). */
 export const INERT_TASK_TYPES: ReadonlySet<string> = new Set(["plan", "dream"]);
 
@@ -532,7 +534,9 @@ export function classifyTaskAgentKind(input: {
 }): "agent" | "background" {
   const { taskType, agentId } = input;
   const nonAgentType =
-    taskType !== undefined && (MONITOR_TASK_TYPES.has(taskType) || INERT_TASK_TYPES.has(taskType));
+    taskType === CLAUDE_MCP_TASK_TYPE ||
+    (taskType !== undefined &&
+      (MONITOR_TASK_TYPES.has(taskType) || INERT_TASK_TYPES.has(taskType)));
   if (agentId !== undefined && agentId.trim().length > 0) {
     return taskType === undefined || nonAgentType ? "background" : "agent";
   }
