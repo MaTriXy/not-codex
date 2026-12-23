@@ -154,8 +154,9 @@ export function mapRemoteEnvironmentError(
       });
     case "EnvironmentInternalError":
       return new ConnectionTransientError({
-        reason: "remote-unavailable",
-        detail: "The environment could not authorize the connection.",
+        reason: "server-error",
+        detail:
+          "Not Codex on the host returned an internal error (HTTP 500). If this continues, check the host logs for the trace ID.",
         traceId: error.traceId,
       });
     case "RemoteEnvironmentAuthInvalidJsonError":

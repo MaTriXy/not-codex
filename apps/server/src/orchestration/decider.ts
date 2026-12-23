@@ -1,3 +1,4 @@
+import type { ThreadControlState } from "../orchestration-v2/RunProjection.ts";
 import { withEventBase } from "./eventBase.ts";
 import { dispatchMessage } from "../orchestration-v2/ThreadMessageIntake.ts";
 import {
@@ -116,7 +117,13 @@ function threadHasQueuedTurnStart(
     readonly session: { readonly status: string } | null;
   },
   occurredAt: string,
+  control?: ThreadControlState,
 ): boolean {
+  // An orphaned immediate start becomes dismissible on session failure. An
+  // explicit wait still belongs to the user, even after that failure.
+  if (control?.hasWaitingRun) return true;
+  if (control?.hasQueuedRun !== undefined)
+    return thread.session?.status !== "error" && control.hasQueuedRun;
   const latestUserMessageAtMs = thread.messages.reduce(
     (latest, message) =>
       message.role === "user" ? Math.max(latest, Date.parse(message.createdAt)) : latest,
@@ -186,7 +193,9 @@ const decideCommandSequence = Effect.fn("decideCommandSequence")(function* ({
 export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand")(function* ({
   command,
   readModel,
+  control,
 }: {
+  readonly control?: ThreadControlState | undefined;
   readonly command: OrchestrationCommand;
   readonly readModel: OrchestrationReadModel;
 }): Effect.fn.Return<
@@ -430,7 +439,11 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
       // Server-side twin of the client's canSettle session check: a stale
       // or raced client must not settle a thread whose session is coming
       // alive or working.
-      if (thread.session?.status === "starting" || thread.session?.status === "running") {
+      if (
+        control?.hasActiveRun ||
+        thread.session?.status === "starting" ||
+        thread.session?.status === "running"
+      ) {
         return yield* Effect.fail(
           new OrchestrationCommandInvariantError({
             commandType: command.type,
@@ -441,7 +454,7 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
       // Pending approval / user-input requests are blocked-on-you work: a
       // raced or stale client must not park them behind a settled override
       // that would surface only after the request resolves.
-      if (hasOpenBlockingRequest(thread)) {
+      if (control?.hasOpenRequest ?? hasOpenBlockingRequest(thread)) {
         return yield* Effect.fail(
           new OrchestrationCommandInvariantError({
             commandType: command.type,
@@ -451,7 +464,7 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
       }
       const occurredAt = yield* nowIso;
       // Settling inside the adoption window would hide just-requested work.
-      if (threadHasQueuedTurnStart(thread, occurredAt)) {
+      if (threadHasQueuedTurnStart(thread, occurredAt, control)) {
         return yield* Effect.fail(
           new OrchestrationCommandInvariantError({
             commandType: command.type,
@@ -569,7 +582,7 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
       // user-input request is the agent waiting on the user, and hiding it
       // defeats the request. (A running session IS snoozable — snooze only
       // affects visibility, never the agent.)
-      if (hasOpenBlockingRequest(thread)) {
+      if (control?.hasOpenRequest ?? hasOpenBlockingRequest(thread)) {
         return yield* Effect.fail(
           new OrchestrationCommandInvariantError({
             commandType: command.type,
@@ -581,7 +594,7 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
       // invisible pending work: no session, no pending flags. Snoozing in
       // that window would hide a just-requested turn exactly the way settle
       // would.
-      if (threadHasQueuedTurnStart(thread, occurredAt)) {
+      if (threadHasQueuedTurnStart(thread, occurredAt, control)) {
         return yield* Effect.fail(
           new OrchestrationCommandInvariantError({
             commandType: command.type,

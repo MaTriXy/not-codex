@@ -64,6 +64,7 @@ export const ConnectionTransientReason = Schema.Literals([
   "endpoint-unavailable",
   "relay-unavailable",
   "remote-unavailable",
+  "server-error",
 ]);
 export type ConnectionTransientReason = typeof ConnectionTransientReason.Type;
 

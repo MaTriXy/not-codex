@@ -734,6 +734,120 @@ describe("ProviderCommandReactor", () => {
       dispatchMode: { type: "queue_after_active" },
     }) as const;
 
+  it.each(["approval", "user-input"] as const)(
+    "protects an open %s after restart and allows settlement after resolution",
+    async (kind) => {
+      const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-control-"));
+      const options = { baseDir, fileBacked: true, serverActivation: Effect.never };
+      const first = await createHarness(options);
+      const threadId = ThreadId.make("thread-1");
+      const activity = (state: "requested" | "resolved") => {
+        const createdAt =
+          state === "requested" ? "2026-01-01T00:00:00.000Z" : "2026-01-01T00:00:01.000Z";
+        return {
+          type: "thread.activity.append",
+          commandId: CommandId.make(state),
+          threadId,
+          createdAt,
+          activity: {
+            id: EventId.make(state),
+            tone: "approval",
+            kind: kind + "." + state,
+            summary: kind,
+            payload: { requestId: "request-1", requestKind: "command" },
+            turnId: null,
+            createdAt,
+          },
+        } as const;
+      };
+      await first.runEffect(first.engine.dispatch(activity("requested")));
+      await closeHarness();
+      const second = await createHarness(options);
+      const settle = {
+        type: "thread.settle",
+        threadId,
+        commandId: CommandId.make("pending-settle"),
+      } as const;
+      await expect(second.runEffect(second.engine.dispatch(settle))).rejects.toThrow(
+        /pending approval or user-input/,
+      );
+      await expect(
+        second.runEffect(
+          second.engine.dispatch({
+            type: "thread.snooze",
+            commandId: CommandId.make("pending-snooze"),
+            threadId,
+            snoozedUntil: "2099-05-01T00:00:00.000Z",
+          }),
+        ),
+      ).rejects.toThrow(/pending approval or user-input/);
+      await second.runEffect(second.engine.dispatch(activity("resolved")));
+      await second.runEffect(
+        second.engine.dispatch({ ...settle, commandId: CommandId.make("resolved-settle") }),
+      );
+      expect((await second.detail())?.settledOverride).toBe("settled");
+    },
+  );
+
+  it("keeps a waiting run visible across restart even without in-memory messages", async () => {
+    const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-control-"));
+    const options = { baseDir, fileBacked: true, serverActivation: Effect.never };
+    const first = await createHarness(options);
+    const queued = queueAfterActive("before-restart");
+    await first.runEffect(first.engine.dispatch(queued));
+    const now = "2026-01-01T00:00:00.000Z";
+    await first.runEffect(
+      first.engine.dispatch({
+        type: "thread.session.set",
+        threadId: queued.threadId,
+        commandId: CommandId.make("orphaned-session"),
+        createdAt: now,
+        session: {
+          threadId: queued.threadId,
+          status: "error",
+          providerName: "codex",
+          runtimeMode: "approval-required",
+          activeTurnId: null,
+          lastError: "Session ended",
+          updatedAt: now,
+        },
+      }),
+    );
+    const waiting = (await first.history()).runs[0]!;
+    await closeHarness();
+    const second = await createHarness(options);
+    const { threadId } = queued;
+    const settle = {
+      type: "thread.settle",
+      threadId,
+      commandId: CommandId.make("settle-while-waiting"),
+    } as const;
+    await expect(second.runEffect(second.engine.dispatch(settle))).rejects.toThrow(/queued/);
+    await expect(
+      second.runEffect(
+        second.engine.dispatch({
+          type: "thread.snooze",
+          commandId: CommandId.make("snooze-while-waiting"),
+          threadId,
+          snoozedUntil: "2099-05-01T00:00:00.000Z",
+        }),
+      ),
+    ).rejects.toThrow(/queued/);
+    await second.runEffect(
+      second.engine.dispatch({
+        type: "queued-run.cancel",
+        commandId: CommandId.make("cancel-before-settle"),
+        threadId,
+        runId: waiting.id,
+      }),
+    );
+    await second.runEffect(
+      second.engine.dispatch({ ...settle, commandId: CommandId.make("settle-after-cancel") }),
+    );
+    expect((await second.detail())?.settledOverride).toBe("settled");
+    expect(second.sendTurn).not.toHaveBeenCalled();
+  });
+
   it.each([false, true])(
     "releases one waiting message at a time, including completion before acknowledgement %s",
     async (late) => {

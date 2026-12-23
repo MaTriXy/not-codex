@@ -486,6 +486,24 @@ This adapts the queue ordering guarantee in `3e5c575acc` to the existing
 inline transport. The audit through `65564c6f2d` has 20,059 unclassified
 commits after this decision.
 
+## Public head at `cdc5f80399`
+
+A thread can have waiting work after a restart even though the command
+worker starts without a transcript. Settle and snooze now read the stored
+pending request counts and check indexed run statuses for that thread.
+An explicit wait in the outbox blocks both commands, including after a
+session error. A failed immediate start can still be dismissed after restart.
+A running session still allows snoozing.
+Older threads without V2 runs keep the adoption grace period. SQLite restart
+tests cover queue cancellation and resolution of approval and input requests.
+
+A host returning HTTP 500 now reports a server error in the shared connection
+model. Web and mobile retain the trace ID and continue retrying. The user
+can check Not Codex logs on the host without seeing internal error details.
+
+The audit through this revision covered 20,149 commits. After these two
+ports 20,059 remain unclassified. The continuous checkpoints remain unchanged.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `ff1761012a`. The
