@@ -26,6 +26,7 @@ export function WaitingThreadMessages(props: {
   workspaceMissing?: boolean;
   canResumeInterruptedCodex: boolean;
   canResumeInterruptedClaude: boolean;
+  canResumeInterruptedOpenCode: boolean;
   canResumeUnsentRun: boolean;
   canRetryPreparation: boolean;
   canHold: boolean;
@@ -63,6 +64,7 @@ export function WaitingThreadMessages(props: {
       preparedRunRetry: props.canRetryPreparation,
       resumeInterruptedCodex: props.canResumeInterruptedCodex,
       resumeInterruptedClaude: props.canResumeInterruptedClaude,
+      resumeInterruptedOpenCode: props.canResumeInterruptedOpenCode,
       resumeUnsentRun: props.canResumeUnsentRun,
     },
     (input) => void control({ environmentId: props.environmentId, input }),

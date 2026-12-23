@@ -37,5 +37,11 @@ the turn, Not Codex waits for OpenCode to confirm the stop before starting
 another prompt. If the stop times out, check the thread and retry the stop
 before sending more work.
 
+On a supported server, select **Resume OpenCode** to continue in the same
+OpenCode 1.x session. Not Codex keeps your draft and does not resend the
+original message or attachments. If the session is missing or its directory
+has changed, resume stops and shows an error. Check the project folder and
+the selected OpenCode profile before you send a new message.
+
 After reconnecting, pending approval requests and questions from child sessions
 can reappear in the parent thread. You can respond to them there.

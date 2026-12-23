@@ -110,6 +110,13 @@ It keeps your draft and does not resend your original files.
 If the saved conversation is unavailable, Not Codex shows an error.
 Check the selected Claude profile and its saved conversations.
 
+### Resume an interrupted OpenCode run
+
+Select **Resume OpenCode** after OpenCode confirms the stop.
+You can also press Enter in an empty message box on desktop and web.
+Not Codex keeps your draft and continues the original conversation.
+See [OpenCode](../providers/opencode.md) for supported versions and recovery.
+
 ## Start a thread without a project
 
 Select **Add project** and then **No project** on a supported server.

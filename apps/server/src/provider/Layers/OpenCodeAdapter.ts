@@ -1324,7 +1324,7 @@ export function makeOpenCodeAdapter(
       yield* emit({
         ...(yield* buildEventBase({ threadId: context.session.threadId, turnId })),
         type: "turn.aborted",
-        payload: { reason: "Interrupted by user." },
+        payload: { reason: "Interrupted by user.", interruptedByUser: true },
       });
     });
 
@@ -2060,6 +2060,21 @@ export function makeOpenCodeAdapter(
                     ? adopted
                     : undefined;
 
+                // An ordinary send may create or fork a session. A manual
+                // continuation may only reopen the exact interrupted session.
+                if (
+                  input.nativeResume &&
+                  (input.freshWorkspace ||
+                    !reusable ||
+                    reusable.id !== input.nativeResume.nativeThreadId ||
+                    resumeSessionId !== input.nativeResume.nativeThreadId)
+                )
+                  return yield* new OpenCodeRuntimeError({
+                    operation: "session.get",
+                    detail:
+                      "The interrupted OpenCode session is no longer available in this workspace.",
+                  });
+
                 if (reusable) {
                   yield* runOpenCodeSdk("session.update", () =>
                     client.session.update({
@@ -2275,7 +2290,25 @@ export function makeOpenCodeAdapter(
                   attachment,
                 }),
             });
-            if ((!text || text.length === 0) && fileParts.length === 0) {
+            // OpenCode continues a stopped turn on an empty parts array.
+            // Never steer a live turn or replay a prompt on this path.
+            if (
+              input.nativeResume &&
+              (input.nativeResume.nativeThreadId !== context.openCodeSessionId ||
+                context.activeTurnId ||
+                context.cancellation ||
+                input.steer ||
+                input.input ||
+                input.attachments?.length ||
+                input.history?.length)
+            ) {
+              return yield* new ProviderAdapterValidationError({
+                provider: PROVIDER,
+                operation: "sendTurn",
+                issue: "OpenCode resume requires the same idle session and no new input.",
+              });
+            }
+            if (!input.nativeResume && !text && fileParts.length === 0) {
               return yield* new ProviderAdapterValidationError({
                 provider: PROVIDER,
                 operation: "sendTurn",

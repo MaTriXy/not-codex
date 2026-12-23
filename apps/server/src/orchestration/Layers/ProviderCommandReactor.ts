@@ -831,7 +831,9 @@ const make = Effect.gen(function* () {
           ...(thread.title ? { title: thread.title } : {}),
           modelSelection: desiredModelSelection,
           ...(input?.resumeCursor !== undefined ? { resumeCursor: input.resumeCursor } : {}),
-          ...(options?.nativeContinuation && options.returnTo && preferredProvider === "claudeAgent"
+          ...(options?.nativeContinuation &&
+          options.returnTo &&
+          (preferredProvider === "claudeAgent" || preferredProvider === "opencode")
             ? { nativeResume: { nativeThreadId: options.returnTo.nativeThreadId } }
             : {}),
           ...(options?.freshWorkspace ? { freshWorkspace: true } : {}),

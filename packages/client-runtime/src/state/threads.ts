@@ -624,6 +624,7 @@ export function threadDeliveryControls(
         readonly claudeActiveSteering?: boolean;
         readonly resumeInterruptedCodex?: boolean;
         readonly resumeInterruptedClaude?: boolean;
+        readonly resumeInterruptedOpenCode?: boolean;
         readonly resumeUnsentRun?: boolean;
         readonly preparedRunRetry?: boolean;
       }
@@ -632,6 +633,14 @@ export function threadDeliveryControls(
   workspaceMissing = false,
 ) {
   const runId = thread?.failedPreparationRunId;
+  const resumeLabel =
+    thread?.session?.providerName === "codex" && capabilities?.resumeInterruptedCodex
+      ? "Resume Codex"
+      : thread?.session?.providerName === "claudeAgent" && capabilities?.resumeInterruptedClaude
+        ? "Resume Claude"
+        : thread?.session?.providerName === "opencode" && capabilities?.resumeInterruptedOpenCode
+          ? "Resume OpenCode"
+          : undefined;
   const nativeResumeRunId = thread?.nativeResumeRunId;
   const resumableRunId = thread?.resumableRunId;
   const session = thread?.session;
@@ -651,13 +660,9 @@ export function threadDeliveryControls(
         (session?.providerName !== "claudeAgent" || capabilities.claudeActiveSteering === true),
     ),
     resumeInterrupted:
-      idle &&
-      !workspaceMissing &&
-      nativeResumeRunId &&
-      ((session?.providerName === "codex" && capabilities?.resumeInterruptedCodex) ||
-        (session?.providerName === "claudeAgent" && capabilities?.resumeInterruptedClaude))
+      idle && !workspaceMissing && nativeResumeRunId && resumeLabel
         ? {
-            label: session.providerName === "codex" ? "Resume Codex" : "Resume Claude",
+            label: resumeLabel,
             run: () =>
               dispatch({
                 type: "run.resume",

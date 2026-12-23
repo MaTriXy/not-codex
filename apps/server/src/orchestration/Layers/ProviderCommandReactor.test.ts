@@ -6891,18 +6891,29 @@ describe("ProviderCommandReactor", () => {
       },
     );
 
-  const interruptedRun = async (driver: "codex" | "claudeAgent" = "codex") => {
+  const interruptedRun = async (driver: "codex" | "claudeAgent" | "opencode" = "codex") => {
     const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-native-"));
     const instanceId = ProviderInstanceId.make(driver);
     const claude = driver === "claudeAgent";
     const options = {
-      ...(claude ? { threadModelSelection: { instanceId, model: "claude-sonnet-4-6" } } : {}),
+      ...(driver !== "codex"
+        ? {
+            threadModelSelection: {
+              instanceId,
+              model: claude ? "claude-sonnet-4-6" : "anthropic/sonnet",
+            },
+          }
+        : {}),
       baseDir,
       fileBacked: true,
       startSessionEffect: (session: ProviderSession) =>
         Effect.succeed({
           ...session,
-          resumeCursor: claude ? { resume: "native-1" } : { threadId: "native-1" },
+          resumeCursor: claude
+            ? { resume: "native-1" }
+            : driver === "opencode"
+              ? { schemaVersion: 1, sessionId: "native-1" }
+              : { threadId: "native-1" },
         }),
     };
     const h = await createHarness(options);
@@ -6958,6 +6969,31 @@ describe("ProviderCommandReactor", () => {
     } as const;
     return { h, options, turn, source, finish, resume };
   };
+
+  it("starts a native OpenCode continuation after restart without replaying files or text", async () => {
+    const { h, options, finish, turn, resume, source } = await interruptedRun("opencode");
+    await h.runEffect(h.engine.dispatch(finish));
+    await closeHarness();
+    const next = await createHarness(options);
+    expect((await next.detail())?.nativeResumeRunId).toBe(source.id);
+    next.sendTurn.mockImplementationOnce(() =>
+      Effect.succeed({ threadId: turn.threadId, turnId: asTurnId("oc-turn-2") }),
+    );
+    await next.runEffect(next.engine.dispatch(resume));
+    await waitFor(async () => (await next.history()).runs[1]?.status === "running");
+    const nativeResume = { nativeThreadId: "native-1" };
+    expect(next.startSession.mock.calls.at(-1)?.[1]).toMatchObject({
+      provider: "opencode",
+      nativeResume,
+      resumeCursor: { schemaVersion: 1, sessionId: "native-1" },
+    });
+    const request = next.sendTurn.mock.calls.at(-1)?.[0];
+    expect(request).toMatchObject({ nativeResume });
+    for (const key of ["input", "history", "attachments", "steer"])
+      expect(request).not.toHaveProperty(key);
+    expect((await next.history()).runs[1]?.manualContinuationOfRunId).toBe(source.id);
+    expect((await next.detail())?.messages.filter((m) => m.role === "user")).toHaveLength(1);
+  });
 
   it.each([false, true])(
     "reopens the exact Claude transcript for a native continuation after the process exits (restart %s)",

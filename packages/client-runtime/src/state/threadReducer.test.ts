@@ -166,6 +166,12 @@ describe("applyThreadDetailEvent", () => {
       threadDeliveryControls(claude, { resumeInterruptedClaude: true }, send).resumeInterrupted
         ?.label,
     ).toBe("Resume Claude");
+    const openCode = { ...claude, session: { ...claude.session, providerName: "opencode" } };
+    expect(threadDeliveryControls(openCode, caps, send).resumeInterrupted).toBeUndefined();
+    expect(
+      threadDeliveryControls(openCode, { resumeInterruptedOpenCode: true }, send).resumeInterrupted
+        ?.label,
+    ).toBe("Resume OpenCode");
     controls.resumeInterrupted?.run();
     expect(sent).toEqual([{ type: "run.resume", native: true, threadId: baseThread.id, runId }]);
     const moved = applyThreadDetailEvent(result.thread, {

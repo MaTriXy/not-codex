@@ -1951,6 +1951,27 @@ The immediate and restart cases each made one continuation request and
 kept the same session ID. A missing transcript produced a visible error
 and no request. The draft survived in all three cases.
 
+## Resume an interrupted OpenCode run
+
+Continue `9e19b7f7e1` on the OpenCode 1.x adapter. OpenCode can report a
+submission error and a confirmed stop through the same abort event. Mark
+the confirmed interruption explicitly and check the active turn ID.
+Keep the original user message and hold the queue until the user acts.
+
+Send an empty parts array to the same idle session. Check the session ID
+and working directory before changing permissions. A missing session or
+a different directory stops the operation before it can create a session
+or fork the old one. Regular sends keep their existing recovery behavior.
+
+The browser tests used OpenCode 1.15.13 with a local model endpoint.
+Immediate resume and resume after a restart each kept the original session,
+one user message and the draft. Removing the isolated OpenCode profile
+before restart produced an error without another model request.
+
+OpenCode 2.x still uses a separate protocol. Cursor uses ACP here.
+Upstream `0b308312d5` relies on the Cursor SDK and native checkpoints.
+Reopening an ACP session alone cannot prove that Cursor continued the turn.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `c50b0b4ef8`. The

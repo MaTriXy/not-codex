@@ -1501,8 +1501,16 @@ const make = Effect.gen(function* () {
     },
   );
 
-  const processRuntimeEvent = (event: ProviderRuntimeEvent) =>
+  const processRuntimeEvent = (incoming: ProviderRuntimeEvent) =>
     Effect.gen(function* () {
+      // OpenCode also emits turn.aborted on submission errors. Only its confirmed
+      // user interrupt should settle the turn and allow a manual continuation.
+      const event: ProviderRuntimeEvent =
+        incoming.type === "turn.aborted" &&
+        incoming.provider === "opencode" &&
+        incoming.payload.interruptedByUser
+          ? { ...incoming, type: "turn.completed", payload: { state: "interrupted" } }
+          : incoming;
       const thread = yield* resolveThreadShell(event.threadId);
       if (!thread || isRetiredProviderEvent(thread.session, event)) return;
       // A delayed notification from the detached session must not bind it

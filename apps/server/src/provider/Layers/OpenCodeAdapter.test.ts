@@ -1109,6 +1109,69 @@ it.layer(OpenCodeAdapterTestLayer)("OpenCodeAdapterLive", (it) => {
     }),
   );
 
+  it.effect(
+    "sends empty parts only for an explicit native OpenCode continuation on the idle session",
+    () =>
+      Effect.gen(function* () {
+        const adapter = yield* OpenCodeAdapter;
+        const threadId = asThreadId("thread-resume-native");
+        const nativeResume = { nativeThreadId: "ses_stopped" };
+        const modelSelection = createModelSelection(
+          ProviderInstanceId.make("opencode"),
+          "anthropic/sonnet",
+        );
+        yield* adapter.startSession({
+          threadId,
+          provider: ProviderDriverKind.make("opencode"),
+          runtimeMode: "full-access",
+          resumeCursor: { schemaVersion: 1, sessionId: nativeResume.nativeThreadId },
+          nativeResume,
+        });
+        const resume = { threadId, modelSelection, nativeResume };
+        let offers = 0;
+        const offer = Effect.sync(() => {
+          offers++;
+        });
+        yield* Effect.flip(adapter.sendTurn({ threadId, modelSelection }, offer));
+        yield* Effect.flip(adapter.sendTurn({ ...resume, input: "duplicate" }, offer));
+        yield* Effect.flip(
+          adapter.sendTurn({ ...resume, nativeResume: { nativeThreadId: "ses_foreign" } }, offer),
+        );
+        yield* adapter.sendTurn(resume, offer);
+        yield* Effect.flip(adapter.sendTurn(resume, offer));
+        NodeAssert.equal(offers, 1);
+        NodeAssert.equal(runtimeMock.state.promptCalls.length, 1);
+        const request = runtimeMock.state.promptCalls[0] as { sessionID: string; parts: unknown[] };
+        NodeAssert.equal(request.sessionID, nativeResume.nativeThreadId);
+        NodeAssert.deepEqual(request.parts, []);
+        yield* adapter.stopSession(threadId);
+      }),
+  );
+
+  it.effect("never replaces or forks a missing or moved native OpenCode continuation", () =>
+    Effect.gen(function* () {
+      const adapter = yield* OpenCodeAdapter;
+      runtimeMock.state.missingSessionIds.add("ses_missing");
+      runtimeMock.state.sessionDirectoryById.set("ses_moved", "/different");
+      for (const id of ["ses_missing", "ses_moved", "ses_mismatch"]) {
+        yield* Effect.flip(
+          adapter.startSession({
+            threadId: asThreadId("thread-" + id),
+            provider: ProviderDriverKind.make("opencode"),
+            runtimeMode: "full-access",
+            cwd: "/workspace",
+            resumeCursor: { schemaVersion: 1, sessionId: id },
+            nativeResume: { nativeThreadId: id === "ses_mismatch" ? "ses_previous" : id },
+          }),
+        );
+      }
+      NodeAssert.deepEqual(runtimeMock.state.sessionCreateUrls, []);
+      NodeAssert.deepEqual(runtimeMock.state.sessionUpdateCalls, []);
+      NodeAssert.deepEqual(runtimeMock.state.forkCalls, []);
+      NodeAssert.deepEqual(runtimeMock.state.promptCalls, []);
+    }),
+  );
+
   it.effect("starts fresh only for a confirmed missing resume session", () =>
     Effect.gen(function* () {
       const adapter = yield* OpenCodeAdapter;
@@ -1516,10 +1579,9 @@ it.layer(OpenCodeAdapterTestLayer)("OpenCodeAdapterLive", (it) => {
           NodeAssert.equal((yield* Fiber.join(stop))._tag, succeeds ? "Success" : "Failure");
           yield* advanceTestClock(1);
           NodeAssert.ok(events.pollUnsafe());
-          NodeAssert.equal(
-            Array.from(yield* Fiber.join(events))[0]?.type,
-            succeeds ? "turn.aborted" : "turn.completed",
-          );
+          const end = Array.from(yield* Fiber.join(events))[0];
+          NodeAssert.equal(end?.type, succeeds ? "turn.aborted" : "turn.completed");
+          if (end?.type === "turn.aborted") NodeAssert.equal(end.payload.interruptedByUser, true);
           runtimeMock.state.onAbort = undefined;
           yield* adapter.stopSession(threadId);
         }),

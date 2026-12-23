@@ -6572,7 +6572,7 @@
     {
       "sha": "9e19b7f7e1ab504e05ee73df51c7fc7700f246af",
       "disposition": "defer",
-      "notes": "Codex and Claude continue interrupted V2 runs in the same provider conversation on web, desktop and mobile. Keep unsent workspace recovery separate. Other provider drivers need individual review."
+      "notes": "OpenCode 1.x resumes with empty prompt parts on the same native session. Codex and Claude already use their own continuation protocols. OpenCode 2.x still requires interactive session support."
     },
     {
       "sha": "a34427662be58a39191192b54f631f3e628bf617",
@@ -6582,7 +6582,12 @@
     {
       "sha": "78d74598d47fad98f449f9890d62c72b604d937c",
       "disposition": "port",
-      "notes": "Expose native continuation only for confirmed Codex and Claude interruptions with server and provider support. Keep recovery of undelivered workspace requests separate. Unsupported providers never resend an interrupted prompt."
+      "notes": "Show Resume only for confirmed interruptions when both the provider and server support the requested continuation. Codex, Claude and OpenCode 1.x have separate capabilities. Unsent workspace recovery remains independent."
+    },
+    {
+      "sha": "0b308312d53f0e434e4ff58b32bc6de0221454ff",
+      "disposition": "defer",
+      "notes": "The local Cursor adapter uses ACP. Session resume reopens an agent but does not implement the Cursor SDK checkpoint resume action. Keep interrupted turn resume hidden until the SDK path can distinguish checkpointed work from an undelivered request."
     }
   ]
 }
