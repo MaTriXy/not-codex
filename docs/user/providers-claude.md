@@ -29,7 +29,8 @@ Select **Stop** to end the session and stop all its background work.
 Reloading the page keeps the list while the same Claude process runs.
 
 Claude can reply when a background command finishes. Not Codex records
-that reply as a separate run. You do not need to send the prompt again.
+that reply as a separate run. The sidebar shows **Working** when Claude
+starts the reply. You do not need to send the prompt again.
 Messages that you put on hold stay in the queue.
 
 ## Reduce Context Usage

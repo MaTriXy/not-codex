@@ -2656,72 +2656,106 @@ describe("ClaudeAdapterLive", () => {
     },
   );
 
-  it.effect(
-    "attributes one provider wake to idle completions and ignores nested and replayed replies",
-    () => {
-      const harness = makeHarness();
-      return Effect.gen(function* () {
-        const adapter = yield* ClaudeAdapter;
-        const all = yield* adapter.streamEvents.pipe(
-          Stream.takeUntil((e) => e.type === "session.exited"),
-          Stream.runCollect,
-          Effect.forkChild,
-        );
-        yield* adapter.startSession({
-          threadId: THREAD_ID,
-          provider: ProviderDriverKind.make("claudeAgent"),
-          runtimeMode: "full-access",
-        });
-        yield* adapter.sendTurn({ threadId: THREAD_ID, input: "Build", attachments: [] });
-        let n = 0;
-        const emit = (data: Record<string, unknown>) =>
-          harness.query.emit({
-            type: "system",
-            session_id: "native",
-            uuid: "e" + n++,
-            ...data,
-          } as unknown as SDKMessage);
-        const result = { type: "result", subtype: "success", is_error: false, errors: [] };
-        emit({ subtype: "init", model: "claude-sonnet-4-6" });
-        emit({
-          subtype: "background_tasks_changed",
-          tasks: [
-            { task_id: "build", task_type: "local_bash" },
-            { task_id: "nested", task_type: "local_bash", parent_task_id: "sub" },
-          ],
-        });
-        emit(result);
-        emit({ subtype: "background_tasks_changed", tasks: [] });
-        for (const id of ["build", "nested", "build"])
-          emit({ subtype: "task_notification", task_id: id, status: "completed", summary: "done" });
-        const reply = {
-          type: "assistant",
-          uuid: "answer",
-          parent_tool_use_id: null,
-          message: { role: "assistant", content: [{ type: "text", text: "Built" }] },
-        };
-        emit({ ...reply, parent_tool_use_id: "sub" });
-        emit({ ...reply, session_id: "old" });
-        emit(reply);
-        emit(result);
-        emit(reply);
-        emit(result);
-        harness.query.finish();
-        const events = Array.from(yield* Fiber.join(all));
-        const starts = events.filter((e) => e.type === "turn.started");
-        assert.lengthOf(starts, 2);
-        assert.deepEqual(starts[1]?.payload.backgroundWake, {
-          nativeThreadId: "native",
-          taskIds: [RuntimeTaskId.make("build")],
-        });
-        assert.isUndefined(starts[0]?.payload.backgroundWake);
-        assert.lengthOf(
-          events.filter((e) => e.type === "turn.completed"),
-          2,
-        );
-      }).pipe(Effect.provide(harness.layer));
-    },
-  );
+  for (const opening of ["init", "assistant"] as const) {
+    it.effect(
+      `starts one provider wake at the first root ${opening} and ignores nested and replayed replies`,
+      () => {
+        const harness = makeHarness();
+        return Effect.gen(function* () {
+          const adapter = yield* ClaudeAdapter;
+          const all = yield* adapter.streamEvents.pipe(
+            Stream.takeUntil((e) => e.type === "session.exited"),
+            Stream.runCollect,
+            Effect.forkChild,
+          );
+          yield* adapter.startSession({
+            threadId: THREAD_ID,
+            provider: ProviderDriverKind.make("claudeAgent"),
+            runtimeMode: "full-access",
+          });
+          yield* adapter.sendTurn({ threadId: THREAD_ID, input: "Build", attachments: [] });
+          let n = 0;
+          const emit = (data: Record<string, unknown>) =>
+            harness.query.emit({
+              type: "system",
+              session_id: "native",
+              uuid: "e" + n++,
+              ...data,
+            } as unknown as SDKMessage);
+          const result = { type: "result", subtype: "success", is_error: false, errors: [] };
+          emit({ subtype: "init", model: "claude-sonnet-4-6" });
+          emit({
+            subtype: "background_tasks_changed",
+            tasks: [
+              { task_id: "build", task_type: "local_bash" },
+              { task_id: "nested", task_type: "local_bash", parent_task_id: "sub" },
+            ],
+          });
+          emit(result);
+          emit({ subtype: "background_tasks_changed", tasks: [] });
+          for (const id of ["build", "nested", "build"])
+            emit({
+              subtype: "task_notification",
+              task_id: id,
+              status: "completed",
+              summary: "done",
+            });
+          emit({ subtype: "init", parent_tool_use_id: "sub", session_id: "nested" });
+          if (opening === "init") {
+            emit({ subtype: "init", parent_tool_use_id: null });
+            emit({ ...result, session_id: "old" });
+          }
+          const reply = {
+            type: "assistant",
+            uuid: "answer",
+            parent_tool_use_id: null,
+            message: { role: "assistant", content: [{ type: "text", text: "Built" }] },
+          };
+          emit({ ...reply, parent_tool_use_id: "sub" });
+          emit({
+            ...reply,
+            session_id: "old",
+            uuid: "old-reply",
+            message: { role: "assistant", content: [{ type: "text", text: "Stale" }] },
+          });
+          emit(reply);
+          emit(result);
+          emit(reply);
+          emit(result);
+          // A later init without a pending task must not start another run.
+          emit({ subtype: "init", parent_tool_use_id: null });
+          harness.query.finish();
+          const events = Array.from(yield* Fiber.join(all));
+          const starts = events.filter((e) => e.type === "turn.started");
+          assert.lengthOf(starts, 2);
+          assert.deepEqual(starts[1]?.payload.backgroundWake, {
+            nativeThreadId: "native",
+            taskIds: [RuntimeTaskId.make("build")],
+          });
+          assert.isUndefined(starts[0]?.payload.backgroundWake);
+          const output = events.filter((e) => e.type === "content.delta");
+          assert.deepEqual(
+            output.map((e) => e.payload.delta),
+            ["Built"],
+          );
+          assert.equal(output[0]?.turnId, starts[1]?.turnId);
+          const configs = events.filter(
+            (e) => e.type === "session.configured" && e.raw?.messageType === "system:init",
+          );
+          assert.lengthOf(configs, opening === "init" ? 3 : 2);
+          assert.isUndefined(configs.at(-1)?.turnId);
+          if (opening === "init") {
+            assert.equal(configs[1]?.turnId, starts[1]?.turnId);
+            assert.isBelow(events.indexOf(starts[1]!), events.indexOf(configs[1]!));
+          }
+          assert.lengthOf(
+            events.filter((e) => e.type === "turn.completed"),
+            2,
+          );
+        }).pipe(Effect.provide(harness.layer));
+      },
+    );
+  }
 
   it.effect("binds background waits to live top-level work through native session changes", () => {
     const harness = makeHarness();

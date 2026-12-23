@@ -2867,6 +2867,61 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     }
   });
 
+  const startBackgroundTurn = Effect.fn("ClaudeAdapter.startBackgroundTurn")(function* (
+    context: ClaudeSessionContext,
+  ) {
+    if (context.turnState || context.stopped) return;
+    const taskIds = Array.from(context.pendingWakeTasks, (id) => RuntimeTaskId.make(id));
+    context.pendingWakeTasks.clear();
+    const selection = context.selection.modelSelection;
+    const turnId = TurnId.make(yield* randomUUIDv4);
+    const startedAt = yield* nowIso;
+    context.turnState = {
+      turnId,
+      startedAt,
+      synthetic: true,
+      items: [],
+      assistantTextBlocks: new Map(),
+      assistantTextBlockOrder: [],
+      capturedProposedPlanKeys: new Set(),
+      latestAssistantUsage: undefined,
+      compactedSinceLatestAssistantUsage: false,
+      nextSyntheticAssistantBlockIndex: -1,
+    };
+    context.session = {
+      ...context.session,
+      status: "running",
+      activeTurnId: turnId,
+      updatedAt: startedAt,
+    };
+    const turnStartedStamp = yield* makeEventStamp();
+    yield* offerRuntimeEvent({
+      type: "turn.started",
+      eventId: turnStartedStamp.eventId,
+      provider: PROVIDER,
+      createdAt: turnStartedStamp.createdAt,
+      threadId: context.session.threadId,
+      turnId,
+      payload: {
+        backgroundWake: {
+          taskIds,
+          ...(context.resumeSessionId ? { nativeThreadId: context.resumeSessionId } : {}),
+          ...(selection?.model ? { model: selection.model } : {}),
+          ...(selection?.options ? { options: selection.options } : {}),
+        },
+      },
+      providerRefs: {
+        ...nativeProviderRefs(context),
+        providerTurnId: turnId,
+      },
+      raw: {
+        source: "claude.sdk.message",
+        method: "claude/synthetic-turn-start",
+        payload: {},
+      },
+    });
+  });
+
   const handleAssistantMessage = Effect.fn("handleAssistantMessage")(function* (
     context: ClaudeSessionContext,
     message: SDKMessage,
@@ -2948,63 +3003,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       return;
     }
 
-    // Auto-start a synthetic turn for assistant messages that arrive without
-    // an active turn (e.g., background agent/subagent responses between user prompts).
-    if (!context.turnState) {
+    // Older providers can send an assistant snapshot without a preceding init.
+    if (!context.turnState || context.turnState.synthetic) {
       if (
         (context.initializedSession && message.session_id !== context.initializedSession) ||
-        message.uuid === context.lastAssistantUuid
+        (!context.turnState?.items.length && message.uuid === context.lastAssistantUuid)
       )
         return;
-      const taskIds = Array.from(context.pendingWakeTasks, (id) => RuntimeTaskId.make(id));
-      context.pendingWakeTasks.clear();
-      const selection = context.selection.modelSelection;
-      const turnId = TurnId.make(yield* randomUUIDv4);
-      const startedAt = yield* nowIso;
-      context.turnState = {
-        turnId,
-        startedAt,
-        synthetic: true,
-        items: [],
-        assistantTextBlocks: new Map(),
-        assistantTextBlockOrder: [],
-        capturedProposedPlanKeys: new Set(),
-        latestAssistantUsage: undefined,
-        compactedSinceLatestAssistantUsage: false,
-        nextSyntheticAssistantBlockIndex: -1,
-      };
-      context.session = {
-        ...context.session,
-        status: "running",
-        activeTurnId: turnId,
-        updatedAt: startedAt,
-      };
-      const turnStartedStamp = yield* makeEventStamp();
-      yield* offerRuntimeEvent({
-        type: "turn.started",
-        eventId: turnStartedStamp.eventId,
-        provider: PROVIDER,
-        createdAt: turnStartedStamp.createdAt,
-        threadId: context.session.threadId,
-        turnId,
-        payload: {
-          backgroundWake: {
-            taskIds,
-            ...(context.resumeSessionId ? { nativeThreadId: context.resumeSessionId } : {}),
-            ...(selection?.model ? { model: selection.model } : {}),
-            ...(selection?.options ? { options: selection.options } : {}),
-          },
-        },
-        providerRefs: {
-          ...nativeProviderRefs(context),
-          providerTurnId: turnId,
-        },
-        raw: {
-          source: "claude.sdk.message",
-          method: "claude/synthetic-turn-start",
-          payload: {},
-        },
-      });
+      if (!context.turnState) yield* startBackgroundTurn(context);
     }
 
     const content = message.message?.content;
@@ -3215,6 +3221,16 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
   ) {
     if (message.type !== "system") {
       return;
+    }
+
+    // A task notification can be absorbed without a new turn. A root init
+    // confirms Claude has started work, even if the first token takes seconds.
+    if (
+      message.subtype === "init" &&
+      context.pendingWakeTasks.size > 0 &&
+      message.session_id === context.initializedSession
+    ) {
+      yield* startBackgroundTurn(context);
     }
 
     const stamp = yield* makeEventStamp();
@@ -3788,6 +3804,21 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     message: SDKMessage,
   ) {
     yield* logNativeSdkMessage(context, message);
+    // A child init must not replace the parent's resume cursor. A late
+    // result from the old session must not close a newly started wake.
+    if (
+      message.type === "system" &&
+      message.subtype === "init" &&
+      trimmedString(Reflect.get(message, "parent_tool_use_id"))
+    )
+      return;
+    if (
+      message.type === "result" &&
+      context.turnState?.synthetic &&
+      context.initializedSession &&
+      message.session_id !== context.initializedSession
+    )
+      return;
     yield* ensureThreadId(context, message);
 
     const released = context.turnState?.steering?.observe(message);

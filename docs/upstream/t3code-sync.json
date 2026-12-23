@@ -6542,7 +6542,12 @@
     {
       "sha": "4b1426f5ece007f2e9620a81a13507911f785974",
       "disposition": "defer",
-      "notes": "Create a run only on the first idle assistant reply. A notification alone cannot leave a pending run. Review wait settlement before output."
+      "notes": "A notification alone cannot leave a pending run. Start on root init or assistant output. Review process exit and wait settlement before Claude starts."
+    },
+    {
+      "sha": "5bf19d12b0fd54fc9999579869bcf264bc555874",
+      "disposition": "port",
+      "notes": "Start the automatic run on a root Claude init after an idle task notification. Keep Working visible while Claude prepares its reply. Ignore nested init frames."
     }
   ]
 }
