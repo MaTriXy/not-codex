@@ -738,6 +738,18 @@ Verified against OpenCode 1.15.13 in a temporary profile by creating a session,
 reading its thread, stopping it, resuming the same cursor and shutting down.
 No prompt was sent. Steer admission and idle reconciliation remain open.
 
+## Composer menus on new tasks and existing threads
+
+The earlier entries for `e723501227` and `9da0fab08e` missed two integration
+points. The grouped web menu dropped skills and the client setting was absent.
+The web and desktop setting now defaults to on. Disabling it leaves `$` available.
+Mobile new tasks and threads share one menu. Only existing Codex threads offer
+feedback. Legacy plan commands follow the local preference on both screens.
+
+The shared skill search covers canonical Unicode equivalents, abbreviated names,
+and exact names ahead of description matches. These changes cover `e898008959`,
+`9301770ae9`, `3437fda0c3` and `c509e49a58` independently of the audit boundary.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `cb49e5d720`. The

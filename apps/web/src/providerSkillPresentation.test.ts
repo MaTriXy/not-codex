@@ -3,7 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   formatProviderSkillDisplayName,
   formatProviderSkillInstallSource,
-} from "./providerSkillPresentation";
+} from "@notcodex/client-runtime/providerSkills";
 
 describe("formatProviderSkillDisplayName", () => {
   it("prefers the provider display name", () => {

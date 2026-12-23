@@ -3962,7 +3962,7 @@
     {
       "sha": "e723501227b7d1d0b960eb8fcfd9c8d6099d805e",
       "disposition": "port",
-      "notes": "Port or semantically adapt upstream behavior: feat(composer): list skills with slash commands (#7737)"
+      "notes": "Show enabled skills alongside built-in and provider slash commands on both clients. Selecting a skill inserts the same token as the dedicated skill picker."
     },
     {
       "sha": "6d3bf01b4f021eb3fbd2feaf07fcacaa4f55881d",
@@ -4232,7 +4232,7 @@
     {
       "sha": "9da0fab08e0ee444affdfb4916e294c579158bb6",
       "disposition": "port",
-      "notes": "Port or semantically adapt upstream behavior: feat(web): redesign skills in `$` menu and in `/` menu (#8009)"
+      "notes": "Preserve skill source labels and dedicated search. Add the web and desktop preference for showing skills in the slash menu, including General settings reset and persistence."
     },
     {
       "sha": "09df91f729c1c61e637e7dd0ef22827cfc8a6cb1",
@@ -5283,6 +5283,26 @@
       "sha": "e97c1c7da001d8bb3d9487fd9052a67b9ca312fc",
       "disposition": "defer",
       "notes": "Scope FTS triggers and column-only thread touches with the V2 projection_threads and message search migrations. The current projection uses different tables."
+    },
+    {
+      "sha": "e898008959247befda6b5e6c40079cd6dee33cad",
+      "disposition": "port",
+      "notes": "Share composer menus between mobile new tasks and active threads. Scope path search to the selected project and keep session-only feedback out of new tasks."
+    },
+    {
+      "sha": "9301770ae9e595a65e23d83702b86121c380e919",
+      "disposition": "port",
+      "notes": "Use shared ranking for mobile slash skills. Exact names precede description matches."
+    },
+    {
+      "sha": "3437fda0c3beb18ba92522061bf511d8e2167234",
+      "disposition": "port",
+      "notes": "Normalize skill names, descriptions and queries to NFC on both clients while preserving original insertion tokens."
+    },
+    {
+      "sha": "c509e49a58c8da4a1c75e23dc1170cf448a46af2",
+      "disposition": "port",
+      "notes": "Match abbreviated skill names and display names on mobile through the shared skill scorer."
     }
   ]
 }
