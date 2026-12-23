@@ -263,7 +263,14 @@ the draft intact when queueing is unavailable. Enter still sends immediately.
 The thread stream and snapshots restore the ordered waiting list on reconnect.
 Cancelling a waiting message targets its run ID and preserves the transcript.
 
-Mobile queue controls, manual reordering, steering restarts, automation
+The expanded mobile toolbar also offers Queue for text while a compatible
+environment is busy. Save the requested delivery mode before clearing the
+draft. Older apps skip version 4 outbox files. An older server leaves an
+explicit wait pending until it supports that command again. Ordinary sends,
+inline images and new tasks retain version 3. The server waiting list remains
+separate from the local delivery count. Cancellation requires a live thread.
+
+Queueing mobile attachments, manual reordering, steering restarts, automation
 notifications and delegated completion priority remain open.
 
 ## Public head at `05541bb566`

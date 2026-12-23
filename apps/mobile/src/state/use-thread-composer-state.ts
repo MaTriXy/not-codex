@@ -76,9 +76,9 @@ export function useThreadDraftForThread(input: {
 export function useThreadComposerState() {
   const { selectedThread: selectedThreadShell } = useThreadSelection();
   const selectedThreadDetail = useSelectedThreadDetail();
-  const supportsMessageDispatch = useEnvironmentServerConfig(
-    selectedThreadShell?.environmentId ?? null,
-  )?.environment.capabilities.messageDispatch;
+  const capabilities = useEnvironmentServerConfig(selectedThreadShell?.environmentId ?? null)
+    ?.environment.capabilities;
+  const supportsMessageDispatch = capabilities?.messageDispatch;
   const composerDrafts = useAtomValue(composerDraftsAtom);
   const queuedMessagesByThreadKey = useThreadOutboxMessages();
 
@@ -132,49 +132,71 @@ export function useThreadComposerState() {
     );
   }, [selectedThreadDetail, selectedThreadSessionActivity, selectedThreadShell]);
 
-  const onSendMessage = useCallback(async () => {
-    if (!selectedThreadShell) {
-      return null;
-    }
+  const canQueueMessage = Boolean(
+    selectedThreadShell &&
+    supportsMessageDispatch &&
+    capabilities?.queueAfterActive &&
+    selectedThreadShell.runtimeMode === runtimeMode &&
+    selectedThreadShell.interactionMode === interactionMode &&
+    draftAttachments.length === 0 &&
+    draftMessage.trim(),
+  );
+  const onSendMessage = useCallback(
+    async (mode?: "queue_after_active") => {
+      if (!selectedThreadShell) {
+        return null;
+      }
 
-    const threadKey = scopedThreadKey(selectedThreadShell.environmentId, selectedThreadShell.id);
-    const draft = getComposerDraftSnapshot(threadKey);
-    const thread = selectedThreadDetail ?? selectedThreadShell;
-    const text = draft.text.trim();
-    const attachments = draft.attachments;
-    if (text.length === 0 && attachments.length === 0) {
-      return null;
-    }
+      const threadKey = scopedThreadKey(selectedThreadShell.environmentId, selectedThreadShell.id);
+      const draft = getComposerDraftSnapshot(threadKey);
+      const thread = selectedThreadDetail ?? selectedThreadShell;
+      const text = draft.text.trim();
+      const attachments = draft.attachments;
+      if (text.length === 0 && attachments.length === 0) {
+        return null;
+      }
 
-    const messageDispatchSource = mobileMessageDispatchSource(
-      supportsMessageDispatch,
-      attachments.length,
-    );
-    const metadata = makeQueuedMessageMetadata();
-    const messageId = MessageId.make(metadata.messageId);
-    try {
-      await enqueueThreadOutboxMessage({
-        environmentId: selectedThreadShell.environmentId,
-        threadId: selectedThreadShell.id,
-        messageId,
-        commandId: CommandId.make(metadata.commandId),
-        ...(messageDispatchSource ? { messageDispatchSource } : {}),
-        text,
-        attachments,
-        modelSelection: draft.modelSelection ?? thread.modelSelection,
-        runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
-        interactionMode: draft.interactionMode ?? thread.interactionMode,
-        createdAt: metadata.createdAt,
-      });
-      clearComposerDraftContent(threadKey);
-      return messageId;
-    } catch (error) {
-      setPendingConnectionError(
-        error instanceof Error ? error.message : "Failed to save the queued message.",
+      const messageDispatchSource = mobileMessageDispatchSource(
+        supportsMessageDispatch,
+        attachments.length,
       );
-      return null;
-    }
-  }, [selectedThreadDetail, selectedThreadShell, supportsMessageDispatch]);
+      const queueAfterActive = mode === "queue_after_active";
+      if (
+        queueAfterActive &&
+        (!canQueueMessage ||
+          !messageDispatchSource ||
+          (draft.runtimeMode ?? thread.runtimeMode) !== selectedThreadShell.runtimeMode ||
+          (draft.interactionMode ?? thread.interactionMode) !== selectedThreadShell.interactionMode)
+      )
+        return null;
+      const metadata = makeQueuedMessageMetadata();
+      const messageId = MessageId.make(metadata.messageId);
+      try {
+        await enqueueThreadOutboxMessage({
+          environmentId: selectedThreadShell.environmentId,
+          threadId: selectedThreadShell.id,
+          messageId,
+          commandId: CommandId.make(metadata.commandId),
+          ...(messageDispatchSource ? { messageDispatchSource } : {}),
+          ...(queueAfterActive ? { queueAfterActive: true as const } : {}),
+          text,
+          attachments,
+          modelSelection: draft.modelSelection ?? thread.modelSelection,
+          runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
+          interactionMode: draft.interactionMode ?? thread.interactionMode,
+          createdAt: metadata.createdAt,
+        });
+        clearComposerDraftContent(threadKey);
+        return messageId;
+      } catch (error) {
+        setPendingConnectionError(
+          error instanceof Error ? error.message : "Failed to save the queued message.",
+        );
+        return null;
+      }
+    },
+    [selectedThreadDetail, selectedThreadShell, supportsMessageDispatch, canQueueMessage],
+  );
 
   const onChangeDraftMessage = useCallback(
     (value: string) => {
@@ -296,6 +318,7 @@ export function useThreadComposerState() {
 
   return {
     selectedThreadFeed,
+    canQueueMessage,
     selectedThreadQueueCount,
     activeWorkStartedAt,
     draftMessage,

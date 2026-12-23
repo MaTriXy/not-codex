@@ -44,6 +44,60 @@ function queuedMessage(input: {
 }
 
 describe("thread outbox", () => {
+  it("keeps explicit waiting sends separate from ordinary messages across restarts", () => {
+    const message = queuedMessage({ messageId: "later", createdAt: "2026-06-08T10:00:01.000Z" });
+    const waiting = {
+      ...message,
+      messageDispatchSource: "mobile",
+      queueAfterActive: true,
+    } as const;
+    const persisted = encodeQueuedThreadMessage(waiting);
+    expect(persisted).toMatchObject({ schemaVersion: 4 });
+    expect(decodeQueuedThreadMessage(persisted)).toEqual(waiting);
+    expect(encodeQueuedThreadMessage(message)).toMatchObject({ schemaVersion: 3 });
+    expect(() => encodeQueuedThreadMessage({ ...message, queueAfterActive: true })).toThrow();
+    expect(() => encodeQueuedThreadMessage({ ...waiting, text: "   " })).toThrow();
+    expect(() => decodeQueuedThreadMessage({ ...message, schemaVersion: 4 })).toThrow();
+    expect(() => decodeQueuedThreadMessage({ ...waiting, schemaVersion: 3 })).toThrow();
+    expect(() =>
+      decodeQueuedThreadMessage({ ...message, queueAfterActive: true, schemaVersion: 4 }),
+    ).toThrow();
+  });
+
+  it("leaves waiting sends in storage if only immediate V2 dispatch is available", () => {
+    const input = {
+      isCreation: false,
+      threadExists: true,
+      shellStatus: "live",
+      environmentConnected: true,
+      threadBusy: true,
+      messageDispatchSource: "mobile",
+      queueAfterActive: true,
+      supportsMessageDispatch: true,
+    } as const;
+    expect(resolveThreadOutboxDeliveryAction(input)).toBe("wait");
+    expect(resolveThreadOutboxDeliveryAction({ ...input, supportsQueueAfterActive: false })).toBe(
+      "wait",
+    );
+    expect(
+      resolveThreadOutboxDeliveryAction({
+        ...input,
+        supportsQueueAfterActive: true,
+        environmentConnected: false,
+      }),
+    ).toBe("wait");
+    expect(resolveThreadOutboxDeliveryAction({ ...input, supportsQueueAfterActive: true })).toBe(
+      "send",
+    );
+    expect(
+      resolveThreadOutboxDeliveryAction({
+        ...input,
+        supportsQueueAfterActive: true,
+        threadBusy: false,
+      }),
+    ).toBe("send");
+  });
+
   it("persists the V2 text command for retries while old messages and image uploads stay legacy", () => {
     const message = queuedMessage({ messageId: "queued-1", createdAt: "2026-06-08T10:00:01.000Z" });
     expect(mobileMessageDispatchSource(false, 0)).toBeUndefined();
