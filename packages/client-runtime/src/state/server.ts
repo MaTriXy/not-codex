@@ -19,9 +19,10 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { AsyncResult, Atom } from "effect/unstable/reactivity";
+import { AsyncResult, Atom, type AtomRegistry } from "effect/unstable/reactivity";
 
 import {
+  type AtomCommandScheduler,
   createAtomCommandScheduler,
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
@@ -470,6 +471,27 @@ export function resolveServerConfigValue(
   return initialConfig ?? projection?.config ?? null;
 }
 
+const configConcurrency = {
+  mode: "serial" as const,
+  key: ({ environmentId }: { readonly environmentId: string }) => environmentId,
+};
+
+export function scheduleServerUpdate<A, E, R>(
+  registry: AtomRegistry.AtomRegistry,
+  scheduler: AtomCommandScheduler,
+  target: { readonly environmentId: string },
+  update: Effect.Effect<A, E, R>,
+) {
+  // Wait for earlier config writes, then free the scheduler while the download runs.
+  return scheduleAtomCommandEffect(
+    registry,
+    scheduler,
+    configConcurrency,
+    target,
+    Effect.void,
+  ).pipe(Effect.andThen(update));
+}
+
 export function createServerEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | EnvironmentCacheStore | R, E>,
   options: {
@@ -479,12 +501,8 @@ export function createServerEnvironmentAtoms<R, E>(
   },
 ) {
   const configScheduler = createAtomCommandScheduler();
-  // Updates stay serial end-to-end, but only their handoff phase occupies the config lane.
+  // Updates for one environment stay serial until the server reconnects.
   const updateScheduler = createAtomCommandScheduler();
-  const configConcurrency = {
-    mode: "serial" as const,
-    key: ({ environmentId }: { readonly environmentId: string }) => environmentId,
-  };
   const configProjectionFamily = Atom.family((environmentId: EnvironmentId) =>
     runtime
       .atom(serverConfigStateChanges(environmentId))
@@ -550,10 +568,9 @@ export function createServerEnvironmentAtoms<R, E>(
 
       return Effect.gen(function* () {
         const environmentRegistry = yield* EnvironmentRegistry;
-        const result = yield* scheduleAtomCommandEffect(
+        const result = yield* scheduleServerUpdate(
           atomRegistry,
           configScheduler,
-          configConcurrency,
           target,
           Effect.gen(function* () {
             const currentConfig = atomRegistry.get(configValueAtom(target.environmentId));

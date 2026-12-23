@@ -78,6 +78,7 @@ function isFreshRow(createdAt: string): boolean {
 }
 
 export function ThreadWorkLog(props: {
+  readonly revealedByExpansion: boolean;
   readonly activities: ReadonlyArray<ThreadFeedActivity>;
   readonly copiedRowId: string | null;
   readonly expandedRows: Readonly<Record<string, boolean>>;
@@ -115,7 +116,9 @@ export function ThreadWorkLog(props: {
           return (
             <Animated.View
               key={row.id}
-              {...(isFreshRow(row.createdAt) ? { entering: FadeIn.duration(200) } : {})}
+              {...(!props.revealedByExpansion && isFreshRow(row.createdAt)
+                ? { entering: FadeIn.duration(200) }
+                : {})}
             >
               <Pressable
                 accessibilityRole={canExpand ? "button" : undefined}
