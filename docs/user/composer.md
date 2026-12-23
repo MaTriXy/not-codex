@@ -34,14 +34,18 @@ Images may be compressed to fit browser storage. Check the stash for warnings ab
 images that could not be saved. If browser storage is unavailable, the stash lasts
 only for the current session.
 
-## Follow up while Codex is working
+## Follow up while Codex or Claude is working
 
-On an updated server, send another message to guide the current Codex turn.
+On an updated server, send another message to guide the current Codex or Claude turn.
 To save a message for the next turn, use the queue action.
 
 A slash command such as `/review` waits for its own turn. Messages that
-mention a skill also wait so Codex can load the skill. While Codex runs
+mention a skill also wait so the agent can load the skill. While Codex runs
 `/compact` or `/logout`, follow-ups appear in the queue until that turn ends.
+
+If Claude reports that it discarded a follow-up, Not Codex queues that message
+again when the turn finishes successfully. After a stop or an error, check the
+conversation before resending a message marked as unconfirmed.
 
 ## Pause a queue
 

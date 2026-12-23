@@ -1,3 +1,4 @@
+import { isSteeringProvider } from "@notcodex/shared/waitingRuns";
 import { restartFailureActivity } from "../../orchestration-v2/ActiveRestart.ts";
 import { restoreWorktree } from "../../orchestration-v2/LaunchWorkspace.ts";
 import type { ProviderReturn } from "../../orchestration-v2/ContextHandoff.ts";
@@ -1973,7 +1974,7 @@ const make = Effect.gen(function* () {
         (event.type === "thread.session-set" &&
           event.payload.session.status !== "starting" &&
           (event.payload.session.status !== "running" ||
-            (event.payload.session.providerName === "codex" &&
+            (isSteeringProvider(event.payload.session.providerName) &&
               event.payload.session.activeTurnId !== null))) ||
         (event.type === "thread.message-sent" &&
           (event.payload.steerTargetRunId !== undefined || event.payload.restart !== undefined)) ||

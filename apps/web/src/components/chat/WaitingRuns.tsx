@@ -42,7 +42,11 @@ export function WaitingRuns({
       })
     | null
   >(null);
-  const content = useMemo(() => waitingRunContent(runs, messages), [runs, messages]);
+  const provider = controls?.kind === "hold" ? controls.steerProvider : undefined;
+  const content = useMemo(
+    () => waitingRunContent(runs, messages, provider),
+    [runs, messages, provider],
+  );
   const target = runs.find((run) => run.runId === draft?.runId);
   const editing = target !== undefined;
   const currentFiles = target ? (content.get(target.messageId)?.attachments ?? []) : [];

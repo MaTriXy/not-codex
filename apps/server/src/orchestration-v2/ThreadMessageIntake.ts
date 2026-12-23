@@ -3,7 +3,7 @@ import type {
   OrchestrationEvent,
   OrchestrationReadModel,
 } from "@notcodex/contracts";
-import { canSteerCodexMessage } from "@notcodex/shared/composerInlineTokens";
+import { canSteerMessage, isSteeringProvider } from "@notcodex/shared/waitingRuns";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { OrchestrationCommandInvariantError } from "../orchestration/Errors.ts";
@@ -64,7 +64,7 @@ export const dispatchMessage = Effect.fn("ThreadMessageIntake.dispatch")(functio
     steer &&
     ((!parkSteer &&
       (active?.status !== "running" ||
-        active.providerName !== "codex" ||
+        !isSteeringProvider(active.providerName) ||
         !active.activeTurnId ||
         ("targetTurnId" in steer && steer.targetTurnId !== active.activeTurnId))) ||
       input.sourcePlanRef ||
@@ -72,7 +72,7 @@ export const dispatchMessage = Effect.fn("ThreadMessageIntake.dispatch")(functio
   )
     return yield* new OrchestrationCommandInvariantError({
       commandType: command.type,
-      detail: "This message cannot steer the active Codex turn. Send it as a new turn.",
+      detail: "This message cannot steer the active turn. Send it as a new turn.",
     });
   const sourceProposedPlan = input.sourcePlanRef;
   const sourceThread = sourceProposedPlan
@@ -104,9 +104,10 @@ export const dispatchMessage = Effect.fn("ThreadMessageIntake.dispatch")(functio
     parkSteer ||
     (command.type === "message.dispatch" &&
       active?.status === "running" &&
-      active.providerName === "codex" &&
+      isSteeringProvider(active.providerName) &&
       (steer || command.dispatchMode.type === "start_immediately") &&
-      (hasMaintenanceTurn || !canSteerCodexMessage(input.text, input.attachments.length > 0)));
+      (hasMaintenanceTurn ||
+        !canSteerMessage(active.providerName, input.text, input.attachments.length > 0)));
   const queueMode =
     waitForTurn ||
     (command.type === "message.dispatch" && command.dispatchMode.type === "queue_after_active")

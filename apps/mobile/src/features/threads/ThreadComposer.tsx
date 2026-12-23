@@ -583,6 +583,9 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
           canRetryPreparation={
             props.serverConfig?.environment.capabilities.preparedRunRetry === true
           }
+          claudeActiveSteering={
+            props.serverConfig?.environment.capabilities.claudeActiveSteering === true
+          }
           canPromote={props.serverConfig?.environment.capabilities.promoteQueuedMessage === true}
           canHold={props.serverConfig?.environment.capabilities.queueHold === true}
           canMove={props.serverConfig?.environment.capabilities.queuedRunReorder === true}

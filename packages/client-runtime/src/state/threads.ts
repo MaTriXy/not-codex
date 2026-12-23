@@ -1,4 +1,4 @@
-import { canSteerCodexMessage } from "@notcodex/shared/composerInlineTokens";
+import { canSteerMessage, isSteeringProvider } from "@notcodex/shared/waitingRuns";
 import type { ControlQueueInput } from "../operations/commands.ts";
 import {
   ORCHESTRATION_WS_METHODS,
@@ -572,7 +572,7 @@ export * from "./threadReducer.ts";
 export * from "./threadShell.ts";
 export * from "./threadState.ts";
 export type WaitingQueueControls =
-  | { kind: "hold"; hold: () => void; steer?: (queuedRunId: RunId) => void }
+  | { kind: "hold"; steerProvider?: string; hold: () => void; steer?: (queuedRunId: RunId) => void }
   | { kind: "resume"; resume: () => void; start: (runId: RunId) => void };
 
 /** A failed preparation can exist on its own, before any later message is queued. */
@@ -588,6 +588,7 @@ export function threadDeliveryControls(
     | {
         readonly queueHold?: boolean;
         readonly promoteQueuedMessage?: boolean;
+        readonly claudeActiveSteering?: boolean;
         readonly preparedRunRetry?: boolean;
       }
     | undefined,
@@ -600,7 +601,9 @@ export function threadDeliveryControls(
       thread,
       capabilities?.queueHold === true,
       dispatch,
-      capabilities?.promoteQueuedMessage === true && !thread?.archivedAt,
+      capabilities?.promoteQueuedMessage === true &&
+        !thread?.archivedAt &&
+        (session?.providerName !== "claudeAgent" || capabilities.claudeActiveSteering === true),
     ),
     retryPreparation:
       capabilities?.preparedRunRetry &&
@@ -637,8 +640,9 @@ export function waitingQueueControls(
   if (!turnId || session?.status !== "running") return;
   return {
     kind: "hold",
-    ...(canPromote && session.providerName === "codex"
+    ...(canPromote && isSteeringProvider(session.providerName)
       ? {
+          steerProvider: session.providerName,
           steer: (queuedRunId: RunId) =>
             dispatch({
               type: "queued-message.promote-to-steer",
@@ -658,6 +662,7 @@ export * from "./waitingRunEdit.ts";
 export function waitingRunContent(
   runs: NonNullable<OrchestrationThread["waitingRuns"]>,
   messages: OrchestrationThread["messages"],
+  provider = "codex",
 ) {
   const remaining = new Set(runs.map((run) => run.messageId));
   const result = new Map<
@@ -675,7 +680,7 @@ export function waitingRunContent(
       result.set(message.id, {
         text: message.text,
         attachments: message.attachments ?? [],
-        steerable: canSteerCodexMessage(message.text, !!message.attachments?.length),
+        steerable: canSteerMessage(provider, message.text, !!message.attachments?.length),
         label: message.text.trim() || message.attachments?.[0]?.name || "Message",
       });
     }

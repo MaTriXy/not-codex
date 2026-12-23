@@ -11,7 +11,7 @@ import {
   type ThreadId,
   type TurnId,
 } from "@notcodex/contracts";
-import { canSteerCodexMessage } from "@notcodex/shared/composerInlineTokens";
+import { canSteerMessage, isSteeringProvider } from "@notcodex/shared/waitingRuns";
 import { modelSelectionsEqual } from "@notcodex/shared/model";
 import * as Schema from "effect/Schema";
 import { toPersistenceDecodeError } from "../persistence/Errors.ts";
@@ -39,13 +39,13 @@ export function unconfirmedSteerActivity(input: {
     createdAt,
     tone: "error",
     kind: "provider.turn.steer.unconfirmed",
-    summary: "Codex did not confirm reading your follow-up",
+    summary: "Follow-up delivery was not confirmed",
     payload: {
       messageId,
       detail:
         reason === "restart"
           ? "The server restarted during delivery. Check the conversation before resending the message."
-          : "The turn ended before Codex confirmed delivery. Resend the message if needed.",
+          : "The turn ended before the provider confirmed delivery. Resend the message if needed.",
     },
   };
 }
@@ -63,8 +63,8 @@ export const makeActiveSteering = Effect.fn("ActiveSteering.make")(function* (
     if (!turnId) return;
     const id = yield* runs.activeRunId(threadId, turnId);
     if (!id) return;
-    const [row] = yield* sql<{ nativeThreadId: string | null }>`
-      SELECT json_extract(a.payload_json,'$.nativeThreadId') AS "nativeThreadId"
+    const [row] = yield* sql<{ nativeThreadId: string | null; provider: string }>`
+      SELECT s.provider_name AS provider, json_extract(a.payload_json,'$.nativeThreadId') AS "nativeThreadId"
       FROM orchestration_v2_effect_outbox e
       JOIN projection_threads t ON t.thread_id=e.thread_id
       JOIN projection_projects p ON p.project_id=t.project_id
@@ -75,14 +75,20 @@ export const makeActiveSteering = Effect.fn("ActiveSteering.make")(function* (
           AND ended.turn_id=a.provider_turn_id AND ended.state IN ('interrupted','completed','error'))
         AND NOT EXISTS (SELECT 1 FROM orchestration_v2_effect_outbox restart
           WHERE restart.thread_id=e.thread_id AND restart.effect_type='provider-turn.restart' AND restart.status IN ('pending','running'))
-        AND s.provider_name='codex' AND t.archived_at IS NULL AND t.deleted_at IS NULL AND p.deleted_at IS NULL
+        AND t.archived_at IS NULL AND t.deleted_at IS NULL AND p.deleted_at IS NULL
         AND t.pending_approval_count=0 AND t.pending_user_input_count=0
         AND t.runtime_mode=json_extract(a.payload_json,'$.startedModes.runtimeMode')
         AND t.interaction_mode=json_extract(a.payload_json,'$.startedModes.interactionMode')
         AND COALESCE(t.worktree_path,p.workspace_root)=json_extract(e.payload_json,'$.workspace')`;
-    if (!row) return;
+    if (!row || !isSteeringProvider(row.provider)) return;
     const run = yield* runs.getById(id);
-    if (run) return { id, modelSelection: run.modelSelection, nativeThreadId: row.nativeThreadId };
+    if (run)
+      return {
+        id,
+        provider: row.provider,
+        modelSelection: run.modelSelection,
+        nativeThreadId: row.nativeThreadId,
+      };
   });
   // The session event and provider acknowledgement can arrive in either
   // order. Only a named run can accept a follow-up before both have arrived.
@@ -94,7 +100,7 @@ export const makeActiveSteering = Effect.fn("ActiveSteering.make")(function* (
       JOIN projection_projects p ON p.project_id=t.project_id
       LEFT JOIN projection_thread_sessions s ON s.thread_id=r.thread_id
       WHERE r.thread_id=${threadId} AND r.run_id=${id} AND t.archived_at IS NULL AND t.deleted_at IS NULL AND p.deleted_at IS NULL
-        AND (r.provider_instance_id='codex' OR (s.provider_name='codex' AND s.provider_instance_id=r.provider_instance_id))
+        AND (r.provider_instance_id IN ('codex','claudeAgent') OR (s.provider_name IN ('codex','claudeAgent') AND s.provider_instance_id=r.provider_instance_id))
         AND (r.status IN ('preparing','starting') OR (r.status='running' AND s.active_turn_id IS NULL))
         AND t.pending_approval_count=0 AND t.pending_user_input_count=0
         AND COALESCE(t.worktree_path,p.workspace_root)=json_extract(e.payload_json,'$.workspace')`;
@@ -151,7 +157,7 @@ export const makeActiveSteering = Effect.fn("ActiveSteering.make")(function* (
     const attachments = yield* decodeAttachments(row.attachments ?? "[]").pipe(
       Effect.mapError(toPersistenceDecodeError("ActiveSteering.attachments")),
     );
-    if (!canSteerCodexMessage(row.text, attachments.length > 0)) return;
+    if (!canSteerMessage(active.provider, row.text, attachments.length > 0)) return;
     return {
       ...row,
       attachments,
@@ -185,7 +191,8 @@ export const makeActiveSteering = Effect.fn("ActiveSteering.make")(function* (
     if (
       !unreadSteers ||
       (session.status !== "ready" && session.status !== "error") ||
-      session.providerName !== "codex" ||
+      !isSteeringProvider(session.providerName) ||
+      session.providerName !== thread.session?.providerName ||
       session.activeTurnId !== null ||
       (session.providerInstanceId &&
         session.providerInstanceId !== thread.session?.providerInstanceId)
@@ -236,7 +243,7 @@ export const makeActiveSteering = Effect.fn("ActiveSteering.make")(function* (
       });
       yield* sql`UPDATE orchestration_v2_effect_outbox SET payload_json=json_set(payload_json,'$.unread',1)
         WHERE effect_id=${row.id}`;
-      // Stop wins even if Codex races it with a normal completion. A
+      // Stop wins even if the provider races it with a normal completion. A
       // changed destination or a failed turn also needs a user decision.
       if (!active) {
         const notice = event("notice");

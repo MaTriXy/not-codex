@@ -25,6 +25,7 @@ export function WaitingThreadMessages(props: {
   canRetryPreparation: boolean;
   canHold: boolean;
   canPromote: boolean;
+  claudeActiveSteering: boolean;
   canCancel: boolean;
   canMove: boolean;
   canEdit: boolean;
@@ -36,9 +37,10 @@ export function WaitingThreadMessages(props: {
   const thread = Option.getOrNull(detail.data);
   const runs = thread?.waitingRuns;
   const messages = thread?.messages;
+  const provider = thread?.session?.providerName ?? undefined;
   const content = useMemo(
-    () => (runs?.length && messages ? waitingRunContent(runs, messages) : null),
-    [runs, messages],
+    () => (runs?.length && messages ? waitingRunContent(runs, messages, provider) : null),
+    [runs, messages, provider],
   );
   const control = useAtomCommand(threadEnvironment.controlQueue, "update message queue");
   const { waitingControls: controls, retryPreparation } = threadDeliveryControls(
@@ -46,6 +48,7 @@ export function WaitingThreadMessages(props: {
     {
       queueHold: props.canHold,
       promoteQueuedMessage: props.canPromote,
+      claudeActiveSteering: props.claudeActiveSteering,
       preparedRunRetry: props.canRetryPreparation,
     },
     (input) => void control({ environmentId: props.environmentId, input }),

@@ -9,6 +9,7 @@
  *
  * @module ProviderServiceLive
  */
+import { isSteeringProvider } from "@notcodex/shared/waitingRuns";
 import {
   ModelSelection,
   NonNegativeInt,
@@ -706,11 +707,13 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
       });
       if (
         input.steer &&
-        (routed.adapter.provider !== "codex" || input.history?.length || !input.modelSelection)
+        (!isSteeringProvider(routed.adapter.provider) ||
+          input.history?.length ||
+          !input.modelSelection)
       )
         return yield* toValidationError(
           "ProviderService.sendTurn",
-          "Steering requires a live Codex turn on the selected provider.",
+          "Steering requires a live, supported turn on the selected provider.",
         );
       if (input.modelSelection && input.modelSelection.instanceId !== routed.instanceId) {
         return yield* toValidationError(

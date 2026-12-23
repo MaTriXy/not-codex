@@ -1295,6 +1295,18 @@ it("exposes queue controls only on capable servers and never releases into a run
   ).waitingControls;
   if (other?.kind !== "hold") throw new Error("Expected hold");
   expect(other.steer).toBeUndefined();
+  const claude = threadDeliveryControls(
+    { ...thread, session: { ...thread.session, providerName: "claudeAgent" } },
+    { ...eligible, claudeActiveSteering: true },
+    send,
+  ).waitingControls;
+  if (claude?.kind !== "hold" || !claude.steer) throw new Error("Expected Claude promotion");
+  claude.steer(runId);
+  expect(commands.pop()).toMatchObject({
+    type: "queued-message.promote-to-steer",
+    targetTurnId: turnId,
+    queuedRunId: runId,
+  });
   live.hold();
   const held = { ...thread, waitingRuns: waitingRuns.map((r) => ({ ...r, queueHeld: true })) };
   expect(waitingQueueControls(held, true, send)).toBeUndefined();

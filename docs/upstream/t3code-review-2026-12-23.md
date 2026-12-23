@@ -1305,6 +1305,21 @@ The test uses isolated state and a simulated Codex peer.
 The public branch reached `5ee8ba2899` during this port. The contiguous integration
 checkpoint remains at `1a6599437b` while deferred work is outstanding.
 
+## Claude follow-ups on a running V2 attempt
+
+Continue the port of `de34391427` using the Claude adapter at `917cbf39fd`.
+Gate web and mobile delivery and queue promotion on `claudeActiveSteering`.
+Check the provider instance, turn and native session before offering a prompt
+to the live SDK query with next priority. A late send cannot open a new turn.
+Keep explicit Stop, approvals, skill expansion and manual queuing intact.
+
+Track prompt UUIDs across command lifecycle events and result echoes. Hold
+an earlier successful result while the next reply is pending. Retry explicit
+discards in queue order on normal completion. Older CLIs that omit echoes
+cannot establish that a message went unread, so avoid automatic redelivery.
+Live model changes during a steer and moving foreground tools into background
+tasks remain separate work.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `3958111057`. The

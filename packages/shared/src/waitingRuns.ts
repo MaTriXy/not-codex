@@ -8,9 +8,41 @@ import type {
   RunId,
 } from "@notcodex/contracts";
 
+export function isSteeringProvider(provider: string | null | undefined) {
+  return provider === "codex" || provider === "claudeAgent";
+}
+
+type SteeringCapabilities = {
+  readonly codexActiveSteering?: boolean;
+  readonly claudeActiveSteering?: boolean;
+};
+
+export function supportsActiveSteering(
+  provider: string | null | undefined,
+  capabilities?: SteeringCapabilities,
+) {
+  return provider === "codex"
+    ? capabilities?.codexActiveSteering === true
+    : provider === "claudeAgent" && capabilities?.claudeActiveSteering === true;
+}
+
+// Claude holds a slash command for a separate turn even with attachments.
+// A second slash in the first word identifies a path supplied as literal text.
+export function startsWithClaudePath(text: string) {
+  return /^\/[^\s/]*\//u.test(text.trimStart());
+}
+
+export function canSteerMessage(provider: string | null, text: string, hasAttachments = false) {
+  if (provider === "claudeAgent") {
+    const trimmed = text.trimStart();
+    if (trimmed.startsWith("/") && !startsWithClaudePath(trimmed)) return false;
+  }
+  return isSteeringProvider(provider) && canSteerCodexMessage(text, hasAttachments);
+}
+
 // Capture the turn from the rendered thread before async uploads or a
 // reconnect. A delivery must never retarget the next turn on that thread.
-export function codexSteerTarget(
+export function activeSteerTarget(
   thread: Pick<
     OrchestrationThread,
     "modelSelection" | "session" | "runtimeMode" | "interactionMode"
@@ -19,15 +51,16 @@ export function codexSteerTarget(
     text: string;
     hasAttachments?: boolean;
   },
+  capabilities: SteeringCapabilities | undefined,
 ) {
   const session = thread.session;
   return session?.status === "running" &&
-    session.providerName === "codex" &&
+    supportsActiveSteering(session.providerName, capabilities) &&
     session.providerInstanceId === send.modelSelection.instanceId &&
     thread.runtimeMode === send.runtimeMode &&
     thread.interactionMode === send.interactionMode &&
     modelSelectionsEqual(thread.modelSelection, send.modelSelection) &&
-    canSteerCodexMessage(send.text, send.hasAttachments)
+    canSteerMessage(session.providerName, send.text, send.hasAttachments)
     ? (session.activeTurnId ?? undefined)
     : undefined;
 }

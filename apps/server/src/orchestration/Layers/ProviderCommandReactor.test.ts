@@ -5440,6 +5440,7 @@ describe("ProviderCommandReactor", () => {
     harness: Awaited<ReturnType<typeof createHarness>>,
     turn: Pick<ReturnType<typeof turnFor>, "threadId" | "createdAt">,
     providerInstanceId?: ProviderInstanceId,
+    providerName = "codex",
   ) {
     return (id: string | null, unread?: readonly string[], completed = true) =>
       harness.runEffect(
@@ -5454,7 +5455,7 @@ describe("ProviderCommandReactor", () => {
           session: {
             threadId: turn.threadId,
             status: id ? "running" : "ready",
-            providerName: "codex",
+            providerName,
             ...(providerInstanceId ? { providerInstanceId } : {}),
             runtimeMode: "approval-required",
             activeTurnId: id ? asTurnId(id) : null,
@@ -5832,6 +5833,49 @@ describe("ProviderCommandReactor", () => {
     expect(second.sendTurn.mock.calls.map(([input]) => input)).toEqual([
       expect.objectContaining({ threadId: "thread-2" }),
     ]);
+  });
+
+  it("keeps a Claude steer in the same attempt and retries only discarded input before queued commands", async () => {
+    const instanceId = ProviderInstanceId.make("claudeAgent");
+    const h = await createHarness({
+      threadModelSelection: { instanceId, model: "claude-sonnet-4-6" },
+    });
+    const turn = turnFor("thread-1");
+    await h.runEffect(h.engine.dispatch(turn));
+    await waitFor(async () => (await h.history()).runs[0]?.status === "running");
+    const run = (await h.history()).runs[0]!;
+    const setActive = makeActiveSessionSetter(h, turn, instanceId, "claudeAgent");
+    await setActive("turn-1");
+    const follow = {
+      ...queueAfterActive("follow"),
+      dispatchMode: { type: "steer_active" as const, targetRunId: run.id },
+    };
+    await h.runEffect(h.engine.dispatch(follow));
+    await h.runEffect(h.engine.dispatch(follow));
+    await h.runEffect(
+      h.engine.dispatch({
+        ...queueAfterActive("skill"),
+        text: "/plugin:review",
+        dispatchMode: follow.dispatchMode,
+      }),
+    );
+    await h.drain();
+    expect(h.sendTurn).toHaveBeenCalledTimes(2);
+    expect(h.sendTurn.mock.calls[1]?.[0]).toMatchObject({
+      input: follow.text,
+      modelSelection: { instanceId },
+      steer: { expectedTurnId: "turn-1", clientUserMessageId: follow.messageId },
+    });
+    expect((await h.history()).attempts).toHaveLength(1);
+    expect((await h.detail())?.waitingRuns).toMatchObject([{ messageId: "queued-skill" }]);
+    await setActive(null, [follow.messageId]);
+    await waitFor(() => h.sendTurn.mock.calls.length === 3);
+    expect(h.sendTurn.mock.calls[2]?.[0]).toMatchObject({
+      input: follow.text,
+      modelSelection: { instanceId },
+    });
+    expect(h.sendTurn.mock.calls[2]?.[0]).not.toHaveProperty("steer");
+    expect((await h.detail())?.waitingRuns).toMatchObject([{ messageId: "queued-skill" }]);
   });
 
   it.each(["running", "succeeded", "stopped", "interrupted"] as const)(

@@ -155,6 +155,7 @@ export const make = Effect.gen(function* () {
       threadSettlement: true,
       messageDispatch: true,
       codexActiveSteering: true,
+      claudeActiveSteering: true,
       restartActiveRun: true,
       restartWithProvider: true,
       runInterrupt: true,
