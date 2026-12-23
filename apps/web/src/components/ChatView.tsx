@@ -15,6 +15,7 @@ import {
   type ServerProvider,
   type ResolvedKeybindingsConfig,
   type ScopedThreadRef,
+  type RunId,
   type ThreadId,
   type TurnId,
   type KeybindingCommand,
@@ -1167,6 +1168,12 @@ function ChatViewContent(props: ChatViewProps) {
     reportFailure: false,
   });
   const startThreadTurn = useAtomCommand(threadEnvironment.startTurn, { reportFailure: false });
+  const queueThreadMessage = useAtomCommand(threadEnvironment.queueMessage, {
+    reportFailure: false,
+  });
+  const cancelQueuedRun = useAtomCommand(threadEnvironment.cancelQueuedRun, {
+    reportFailure: false,
+  });
   const interruptThreadTurn = useAtomCommand(threadEnvironment.interruptTurn, {
     reportFailure: false,
   });
@@ -4606,8 +4613,35 @@ function ChatViewContent(props: ChatViewProps) {
     ],
   );
 
-  const onSend = async (e?: { preventDefault: () => void }) => {
+  const canQueueMessage =
+    isServerThread &&
+    phase === "running" &&
+    messageDispatchSource === "web" &&
+    attachmentEnvironmentConfig?.environment.capabilities.queueAfterActive === true &&
+    serverThread.messages.length > 0 &&
+    !activePendingProgress &&
+    !activePendingApproval &&
+    !showPlanFollowUpPrompt &&
+    serverThread.runtimeMode === runtimeMode &&
+    serverThread.interactionMode === interactionMode;
+  const onCancelWaiting = async (runId: RunId) => {
+    if (!serverThread) return;
+    const result = await cancelQueuedRun({
+      environmentId,
+      input: { threadId: serverThread.id, runId },
+    });
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      setThreadError(
+        serverThread.id,
+        error instanceof Error ? error.message : "Could not cancel the queued message.",
+      );
+    }
+  };
+
+  const onSend = async (e?: { preventDefault: () => void }, queueAfterActive = false) => {
     e?.preventDefault();
+    if (queueAfterActive && !canQueueMessage) return;
     if (!activeThread || isSendBusy || isConnecting || sendInFlightRef.current) {
       return;
     }
@@ -4685,6 +4719,10 @@ function ChatViewContent(props: ChatViewProps) {
         ? parseStandaloneComposerSlashCommand(trimmed)
         : null;
     if (standaloneSlashCommand) {
+      if (queueAfterActive) {
+        setThreadError(activeThread.id, "Use Send to change the interaction mode.");
+        return;
+      }
       handleInteractionModeChange(standaloneSlashCommand);
       promptRef.current = "";
       clearComposerDraftContent(composerDraftTarget);
@@ -4811,10 +4849,33 @@ function ChatViewContent(props: ChatViewProps) {
       );
       return;
     }
-    beginLocalDispatch({
-      preparingWorktree: Boolean(baseBranchForWorktree),
-      dispatchedMessageId: messageIdForSend,
-    });
+    // Recheck the selected environment after uploads. A queue click must
+    // never become a live steering message after a server downgrade.
+    const queuedAttachments = queueAfterActive
+      ? getUploadedAttachments({ environmentId, images: composerAttachmentsSnapshot })
+      : null;
+    if (queueAfterActive) {
+      const live = appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)
+        ?.environment.capabilities;
+      if (
+        !queuedAttachments ||
+        !live?.messageDispatch ||
+        !live.queueAfterActive ||
+        (queuedAttachments.length > 0 && !live.attachmentUploads)
+      ) {
+        sendInFlightRef.current = false;
+        setThreadError(
+          threadIdForSend,
+          "This environment cannot queue the message. Your draft has been kept.",
+        );
+        return;
+      }
+    }
+    if (!queueAfterActive)
+      beginLocalDispatch({
+        preparingWorktree: Boolean(baseBranchForWorktree),
+        dispatchedMessageId: messageIdForSend,
+      });
 
     const composerTerminalContextsSnapshot = [...sendableComposerTerminalContexts];
     const composerElementContextsSnapshot = [...composerElementContexts];
@@ -4969,7 +5030,7 @@ function ChatViewContent(props: ChatViewProps) {
       }
     }
 
-    if (failure === null && isServerThread) {
+    if (failure === null && isServerThread && !queueAfterActive) {
       const settingsResult = await persistThreadSettingsForNextTurn({
         threadId: threadIdForSend,
         createdAt: messageCreatedAt,
@@ -5026,29 +5087,43 @@ function ChatViewContent(props: ChatViewProps) {
                 : {}),
             }
           : undefined;
-      beginLocalDispatch({
-        preparingWorktree: false,
-        dispatchedMessageId: messageIdForSend,
-      });
-      const startResult = await startThreadTurn({
-        environmentId,
-        input: {
-          messageDispatchSource,
-          threadId: threadIdForSend,
-          message: {
-            messageId: messageIdForSend,
-            role: "user",
-            text: outgoingMessageText,
-            attachments: turnAttachmentsResult.value,
-          },
-          modelSelection: ctxSelectedModelSelection,
-          titleSeed: title,
-          runtimeMode,
-          interactionMode,
-          ...(bootstrap ? { bootstrap } : {}),
-          createdAt: messageCreatedAt,
-        },
-      });
+      if (!queueAfterActive)
+        beginLocalDispatch({
+          preparingWorktree: false,
+          dispatchedMessageId: messageIdForSend,
+        });
+      const startResult = queuedAttachments
+        ? await queueThreadMessage({
+            environmentId,
+            input: {
+              threadId: threadIdForSend,
+              messageId: messageIdForSend,
+              text: outgoingMessageText,
+              attachments: queuedAttachments,
+              creationSource: "web",
+              modelSelection: ctxSelectedModelSelection,
+              titleSeed: title,
+            },
+          })
+        : await startThreadTurn({
+            environmentId,
+            input: {
+              messageDispatchSource,
+              threadId: threadIdForSend,
+              message: {
+                messageId: messageIdForSend,
+                role: "user",
+                text: outgoingMessageText,
+                attachments: turnAttachmentsResult.value,
+              },
+              modelSelection: ctxSelectedModelSelection,
+              titleSeed: title,
+              runtimeMode,
+              interactionMode,
+              ...(bootstrap ? { bootstrap } : {}),
+              createdAt: messageCreatedAt,
+            },
+          });
       if (startResult._tag === "Failure") {
         failure = startResult;
       } else {
@@ -6182,6 +6257,13 @@ function ChatViewContent(props: ChatViewProps) {
                         composerTerminalContextsRef={composerTerminalContextsRef}
                         composerElementContextsRef={composerElementContextsRef}
                         onSend={onSend}
+                        canQueueMessage={canQueueMessage}
+                        onCancelWaiting={
+                          attachmentEnvironmentConfig?.environment.capabilities.queuedRunCancel ===
+                          true
+                            ? onCancelWaiting
+                            : undefined
+                        }
                         onInterrupt={onInterrupt}
                         onImplementPlanInNewThread={onImplementPlanInNewThread}
                         onRespondToApproval={onRespondToApproval}

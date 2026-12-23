@@ -8,6 +8,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   ThreadId,
+  RunId,
   TurnId,
 } from "@notcodex/contracts";
 import type { OrchestrationThread } from "@notcodex/contracts";
@@ -46,6 +47,79 @@ const baseThread: OrchestrationThread = {
 };
 
 describe("applyThreadDetailEvent", () => {
+  it("tracks the ordered queue without changing the live turn or its settings", () => {
+    const event = {
+      ...baseEventFields,
+      sequence: 1,
+      occurredAt: baseThread.createdAt,
+      aggregateKind: "thread",
+      aggregateId: baseThread.id,
+    } as const;
+    const payload = {
+      threadId: baseThread.id,
+      messageId: MessageId.make("a"),
+      runtimeMode: "approval-required",
+      interactionMode: "default",
+      createdAt: baseThread.createdAt,
+    } as const;
+    const first = {
+      ...event,
+      type: "thread.turn-start-requested",
+      payload: { ...payload, queueAfterActive: true },
+    } as const;
+    const a = applyThreadDetailEvent(baseThread, first);
+    if (a.kind !== "updated") throw new Error("Missing first message");
+    expect(a.thread.runtimeMode).toBe(baseThread.runtimeMode);
+    expect(applyThreadDetailEvent(a.thread, first).kind).toBe("unchanged");
+    const b = applyThreadDetailEvent(a.thread, {
+      ...first,
+      sequence: 2,
+      eventId: EventId.make("second"),
+      payload: { ...first.payload, messageId: MessageId.make("b") },
+    });
+    if (b.kind !== "updated") throw new Error("Missing second message");
+    expect(b.thread.waitingRuns).toEqual([
+      { runId: "event-1", messageId: "a" },
+      { runId: "second", messageId: "b" },
+    ]);
+    const interrupt = {
+      ...event,
+      type: "thread.turn-interrupt-requested",
+      payload: { threadId: baseThread.id, createdAt: baseThread.createdAt },
+    } as const;
+    expect(
+      applyThreadDetailEvent(b.thread, {
+        ...interrupt,
+        payload: { ...interrupt.payload, turnId: TurnId.make("active") },
+      }).kind,
+    ).toBe("unchanged");
+    expect(applyThreadDetailEvent(b.thread, interrupt)).toMatchObject({
+      thread: { waitingRuns: [] },
+    });
+    const cancelled = applyThreadDetailEvent(b.thread, {
+      ...interrupt,
+      payload: {
+        ...interrupt.payload,
+        queuedMessageId: MessageId.make("b"),
+        runId: RunId.make("second"),
+      },
+    });
+    if (cancelled.kind !== "updated") throw new Error("Expected a cancellation");
+    expect(cancelled.thread.waitingRuns).toEqual(a.thread.waitingRuns);
+    expect(
+      applyThreadDetailEvent(cancelled.thread, {
+        ...first,
+        payload: { ...payload, releasedRunId: RunId.make("event-1") },
+      }),
+    ).toMatchObject({ thread: { waitingRuns: [], runtimeMode: "approval-required" } });
+    expect(
+      applyThreadDetailEvent(b.thread, {
+        ...event,
+        type: "thread.session-stop-requested",
+        payload: interrupt.payload,
+      }),
+    ).toMatchObject({ thread: { waitingRuns: [] } });
+  });
   describe("project events", () => {
     it("returns unchanged for project.created", () => {
       const result = applyThreadDetailEvent(baseThread, {

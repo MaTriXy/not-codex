@@ -1,6 +1,7 @@
 import { pipe } from "effect/Function";
 import * as Arr from "effect/Array";
 import * as O from "effect/Order";
+import { RunId } from "@notcodex/contracts";
 import type {
   MessageId,
   OrchestrationCheckpointSummary,
@@ -112,6 +113,7 @@ export function applyThreadDetailEvent(
         kind: "updated",
         thread: {
           ...thread,
+          ...(thread.waitingRuns?.length ? { waitingRuns: [] } : {}),
           archivedAt: event.payload.archivedAt,
           titleRegeneration: null,
           updatedAt: event.payload.updatedAt,
@@ -255,13 +257,33 @@ export function applyThreadDetailEvent(
 
     // ── Turn lifecycle ──────────────────────────────────────────────
     case "thread.turn-start-requested":
-      if (event.payload.queueAfterActive) return { kind: "unchanged" };
+      if (event.payload.queueAfterActive) {
+        const runId = RunId.make(event.eventId);
+        if (thread.waitingRuns?.some((run) => run.runId === runId)) return { kind: "unchanged" };
+        return {
+          kind: "updated",
+          thread: {
+            ...thread,
+            waitingRuns: [
+              ...(thread.waitingRuns ?? []),
+              { runId, messageId: event.payload.messageId },
+            ],
+          },
+        };
+      }
       return {
         kind: "updated",
         thread: {
           ...thread,
           ...(event.payload.modelSelection !== undefined
             ? { modelSelection: event.payload.modelSelection }
+            : {}),
+          ...(event.payload.releasedRunId
+            ? {
+                waitingRuns:
+                  thread.waitingRuns?.filter((run) => run.runId !== event.payload.releasedRunId) ??
+                  [],
+              }
             : {}),
           runtimeMode: event.payload.runtimeMode,
           interactionMode: event.payload.interactionMode,
@@ -271,6 +293,14 @@ export function applyThreadDetailEvent(
 
     case "thread.turn-interrupt-requested": {
       if (event.payload.turnId === undefined) {
+        if (thread.waitingRuns?.length) {
+          const waitingRuns =
+            event.payload.queuedMessageId === undefined
+              ? []
+              : thread.waitingRuns.filter((run) => run.runId !== event.payload.runId);
+          if (waitingRuns.length !== thread.waitingRuns.length)
+            return { kind: "updated", thread: { ...thread, waitingRuns } };
+        }
         return { kind: "unchanged" };
       }
       const latestTurn = thread.latestTurn;
@@ -440,11 +470,14 @@ export function applyThreadDetailEvent(
 
     case "thread.session-stop-requested":
       return thread.session === null
-        ? { kind: "unchanged" }
+        ? thread.waitingRuns?.length
+          ? { kind: "updated", thread: { ...thread, waitingRuns: [] } }
+          : { kind: "unchanged" }
         : {
             kind: "updated",
             thread: {
               ...thread,
+              ...(thread.waitingRuns?.length ? { waitingRuns: [] } : {}),
               session: {
                 ...thread.session,
                 status: "stopped",
@@ -549,6 +582,7 @@ export function applyThreadDetailEvent(
         kind: "updated",
         thread: {
           ...thread,
+          ...(thread.waitingRuns?.length ? { waitingRuns: [] } : {}),
           checkpoints,
           messages,
           proposedPlans,

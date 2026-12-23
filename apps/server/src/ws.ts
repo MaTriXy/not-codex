@@ -301,11 +301,17 @@ function projectSetupScriptCompatibilityDetail(
   }
 }
 
+// Keep this filter aligned with getThreadEventWatermarkRow. A watermark
+// for an event the client never receives stalls older-page loading.
 export function isThreadDetailEvent(event: OrchestrationEvent): event is Extract<
   OrchestrationEvent,
   {
     type:
       | "thread.message-sent"
+      | "thread.turn-start-requested"
+      | "thread.turn-interrupt-requested"
+      | "thread.session-stop-requested"
+      | "thread.archived"
       | "thread.proposed-plan-upserted"
       | "thread.activity-appended"
       | "thread.turn-diff-completed"
@@ -315,6 +321,11 @@ export function isThreadDetailEvent(event: OrchestrationEvent): event is Extract
 > {
   return (
     event.type === "thread.message-sent" ||
+    (event.type === "thread.turn-start-requested" &&
+      (event.payload.queueAfterActive === true || event.payload.releasedRunId !== undefined)) ||
+    (event.type === "thread.turn-interrupt-requested" && event.payload.turnId === undefined) ||
+    event.type === "thread.session-stop-requested" ||
+    event.type === "thread.archived" ||
     event.type === "thread.proposed-plan-upserted" ||
     event.type === "thread.activity-appended" ||
     event.type === "thread.turn-diff-completed" ||

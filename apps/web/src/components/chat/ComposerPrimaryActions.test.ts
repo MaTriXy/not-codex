@@ -1,10 +1,13 @@
-import { createElement } from "react";
+import { type ComponentProps, createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vite-plus/test";
 
 import { ComposerPrimaryActions, formatPendingPrimaryActionLabel } from "./ComposerPrimaryActions";
 
-const renderPendingActions = (isRunning: boolean) =>
+const renderPendingActions = (
+  isRunning: boolean,
+  overrides: Partial<ComponentProps<typeof ComposerPrimaryActions>> = {},
+) =>
   renderToStaticMarkup(
     createElement(ComposerPrimaryActions, {
       compact: false,
@@ -26,10 +29,34 @@ const renderPendingActions = (isRunning: boolean) =>
       onPreviousPendingQuestion: () => undefined,
       onInterrupt: () => undefined,
       onImplementPlanInNewThread: () => undefined,
+      ...overrides,
     }),
   );
 
 describe("ComposerPrimaryActions", () => {
+  it("offers a separate queue button only for supported active turns with content", () => {
+    const options = { pendingAction: null, hasSendableContent: true, onQueue: () => undefined };
+    const label = 'aria-label="Queue after current run"';
+    const enabled = renderPendingActions(true, options);
+    expect(enabled).toContain(label);
+    expect(enabled).toContain('aria-label="Stop generation"');
+    expect(enabled).not.toContain('type="submit"');
+    expect(renderPendingActions(false, options)).not.toContain(label);
+    expect(renderPendingActions(true, { ...options, onQueue: undefined })).not.toContain(label);
+    expect(renderPendingActions(true, { ...options, hasSendableContent: false })).not.toContain(
+      label,
+    );
+    expect(renderPendingActions(true, { ...options, showPlanFollowUpPrompt: true })).not.toContain(
+      label,
+    );
+    expect(renderPendingActions(true, { ...options, isEnvironmentUnavailable: true })).toContain(
+      "disabled",
+    );
+    expect(
+      renderPendingActions(true, { onQueue: options.onQueue, hasSendableContent: true }),
+    ).not.toContain(label);
+  });
+
   it("keeps Stop generation available while user input is pending", () => {
     expect(renderPendingActions(true)).toContain('aria-label="Stop generation"');
   });
