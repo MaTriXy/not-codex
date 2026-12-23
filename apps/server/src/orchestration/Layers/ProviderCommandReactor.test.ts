@@ -18,6 +18,7 @@ import {
   ModelSelection,
   ProjectId,
   RunId,
+  RuntimeTaskId,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderRuntimeEvent,
@@ -1055,6 +1056,203 @@ describe("ProviderCommandReactor", () => {
       expect((await second.detail())?.settledOverride).toBe("settled");
     },
   );
+
+  function backgroundWake(id = "wake-1") {
+    const createdAt = "2026-01-02T00:00:00.000Z";
+    const threadId = ThreadId.make("thread-1");
+    return {
+      type: "thread.session.set",
+      threadId,
+      createdAt,
+      commandId: CommandId.make("begin-" + id),
+      backgroundWake: {
+        taskIds: [RuntimeTaskId.make("build")],
+        nativeThreadId: "native-live",
+        model: "sonnet",
+      },
+      session: {
+        threadId,
+        status: "running",
+        providerName: "claudeAgent",
+        providerInstanceId: ProviderInstanceId.make("team-claude"),
+        runtimeMode: "approval-required",
+        activeTurnId: asTurnId(id),
+        lastError: null,
+        updatedAt: createdAt,
+      },
+    } as const;
+  }
+
+  function finishWake(start: ReturnType<typeof backgroundWake>) {
+    return {
+      type: "thread.session.set",
+      threadId: start.threadId,
+      createdAt: start.createdAt,
+      commandId: CommandId.make("end-" + start.session.activeTurnId),
+      completedTurnId: start.session.activeTurnId,
+      session: { ...start.session, status: "ready", activeTurnId: null },
+    } as const;
+  }
+
+  const wakeSelection = { instanceId: ProviderInstanceId.make("team-claude"), model: "original" };
+
+  it("records one provider wake without a prompt or delivery and settles its own attempt", async () => {
+    const h = await createHarness({ threadModelSelection: wakeSelection });
+    const start = backgroundWake();
+    await h.runEffect(h.engine.dispatch(start));
+    await h.runEffect(h.engine.dispatch(start));
+    const history = await h.history();
+    expect(history.runs).toHaveLength(1);
+    const run = history.runs[0]!;
+    expect(run).toMatchObject({
+      ordinal: 1,
+      modelSelection: { ...wakeSelection, model: "sonnet" },
+      status: "running",
+      backgroundWake: { taskIds: ["build"] },
+    });
+    expect(history.attempts).toMatchObject([
+      {
+        id: run.activeAttemptId,
+        runId: run.id,
+        providerTurnId: "wake-1",
+        nativeThreadId: "native-live",
+        status: "running",
+      },
+    ]);
+    await h.runEffect(h.engine.dispatch(finishWake(start)));
+    await h.drain();
+    expect(await h.history()).toMatchObject({
+      runs: [{ status: "completed", activeAttemptId: null }],
+      attempts: [{ status: "completed" }],
+    });
+    expect((await h.detail())?.messages).toEqual([]);
+    expect(h.sendTurn).not.toHaveBeenCalled();
+    expect(h.startSession).not.toHaveBeenCalled();
+    await expect(
+      h.runEffect(h.engine.dispatch({ ...start, commandId: CommandId.make("stale") })),
+    ).rejects.toThrow(/wake/);
+    expect((await h.detail())?.session?.status).toBe("ready");
+  });
+
+  it("rejects a provider wake from a different instance or over an assigned user turn", async () => {
+    const h = await createHarness({
+      threadModelSelection: wakeSelection,
+      serverActivation: Effect.never,
+    });
+    const start = backgroundWake();
+    await expect(
+      h.runEffect(
+        h.engine.dispatch({
+          ...start,
+          commandId: CommandId.make("foreign"),
+          session: { ...start.session, providerInstanceId: ProviderInstanceId.make("foreign") },
+        }),
+      ),
+    ).rejects.toThrow(/wake/);
+    await h.runEffect(h.engine.dispatch(turnFor("thread-1")));
+    await expect(h.runEffect(h.engine.dispatch(start))).rejects.toThrow(/wake/);
+    expect((await h.history()).runs).toMatchObject([
+      { status: "queued", userMessageId: "msg-thread-1" },
+    ]);
+    expect((await h.detail())?.messages.map((m) => m.text)).toEqual(["message for thread-1"]);
+  });
+
+  it("targets Stop at the provider wake and leaves a waiting message held", async () => {
+    const h = await createHarness({ threadModelSelection: wakeSelection });
+    const start = backgroundWake();
+    await h.runEffect(h.engine.dispatch(start));
+    const [run] = (await h.history()).runs;
+    await h.runEffect(h.engine.dispatch(queueAfterActive("later")));
+    await h.runEffect(
+      h.engine.dispatch({
+        type: "run.interrupt",
+        threadId: start.threadId,
+        commandId: CommandId.make("stop-wake"),
+        runId: run!.id,
+        holdQueue: true,
+      }),
+    );
+    await waitFor(() => h.interruptTurn.mock.calls.length === 1);
+    await h.drain();
+    expect(h.interruptTurn).toHaveBeenCalledWith({
+      threadId: start.threadId,
+      turnId: start.session.activeTurnId,
+    });
+    expect((await h.history()).runs[1]).toMatchObject({ status: "queued", queueHeld: true });
+    expect(h.sendTurn).not.toHaveBeenCalled();
+
+    await h.runEffect(h.engine.dispatch(finishWake(start)));
+    await h.runEffect(h.engine.dispatch(backgroundWake("wake-2")));
+    await h.drain();
+    expect((await h.history()).runs.slice(1)).toMatchObject([
+      { status: "queued", queueHeld: true },
+      { status: "running", backgroundWake: { taskIds: ["build"] } },
+    ]);
+    expect(h.sendTurn).not.toHaveBeenCalled();
+  });
+
+  it("sends only the replacement prompt after a provider wake confirms restart", async () => {
+    const instanceId = ProviderInstanceId.make("claudeAgent");
+    const h = await createHarness({ threadModelSelection: { ...wakeSelection, instanceId } });
+    const wake = backgroundWake();
+    const start = { ...wake, session: { ...wake.session, providerInstanceId: instanceId } };
+    await h.runEffect(h.engine.dispatch(start));
+    const [run] = (await h.history()).runs;
+    const live = {
+      provider: ProviderDriverKind.make("claudeAgent"),
+      providerInstanceId: instanceId,
+      runtimeMode: start.session.runtimeMode,
+      threadId: start.threadId,
+      model: start.backgroundWake.model,
+      cwd: h.projectRoot,
+      resumeCursor: { resume: start.backgroundWake.nativeThreadId },
+      createdAt: start.createdAt,
+      updatedAt: start.createdAt,
+    };
+    h.runtimeSessions.push({
+      ...live,
+      status: "running",
+      activeTurnId: start.session.activeTurnId,
+    });
+    const replacement = {
+      ...queueAfterActive("replacement"),
+      dispatchMode: { type: "restart_active", targetRunId: run!.id },
+    } as const;
+    await h.runEffect(h.engine.dispatch(replacement));
+    await waitFor(() => h.interruptTurn.mock.calls.length === 1);
+    await h.drain();
+    expect(h.sendTurn).not.toHaveBeenCalled();
+    h.runtimeSessions[0] = { ...live, status: "ready" };
+    await h.runEffect(h.engine.dispatch(finishWake(start)));
+    await h.drain();
+    expect(h.sendTurn).toHaveBeenCalledTimes(1);
+    expect(h.sendTurn).toHaveBeenCalledWith(expect.objectContaining({ input: replacement.text }));
+    expect(await h.history()).toMatchObject({
+      runs: [{ id: run!.id, status: "running", userMessageId: replacement.messageId }],
+      attempts: [{ status: "superseded" }, { status: "running" }],
+    });
+  });
+
+  it("interrupts a lost provider wake after restart without replaying a user prompt", async () => {
+    const options = {
+      threadModelSelection: wakeSelection,
+      baseDir: NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-wake-")),
+      fileBacked: true,
+    };
+    const h = await createHarness(options);
+    await h.runEffect(h.engine.dispatch(backgroundWake()));
+    await h.drain();
+    await closeHarness();
+    const next = await createHarness({ ...options, secondThread: true });
+    await next.runEffect(next.engine.dispatch(turnFor("thread-2")));
+    await waitFor(() => next.sendTurn.mock.calls.length === 1);
+    await next.drain();
+    expect(await next.history()).toMatchObject({
+      runs: [{ status: "interrupted" }],
+      attempts: [{ status: "interrupted" }],
+    });
+    expect(next.sendTurn.mock.calls[0]?.[0]).toMatchObject({ threadId: "thread-2" });
+  });
 
   it("rejects stale settle and snooze commands for live background waits", async () => {
     const h = await createHarness();

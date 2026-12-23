@@ -1595,6 +1595,9 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
           ...(command.type === "prepared-run.fail"
             ? { failedPreparationRunId: command.runId }
             : {}),
+          ...(command.type === "thread.session.set" && command.backgroundWake
+            ? { backgroundWake: command.backgroundWake }
+            : {}),
         },
       };
       // Only a session coming alive is activity worth waking a settled thread

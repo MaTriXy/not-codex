@@ -28,6 +28,10 @@ You can settle the thread after Claude releases the wait or the task ends.
 Select **Stop** to end the session and stop all its background work.
 Reloading the page keeps the list while the same Claude process runs.
 
+Claude can reply when a background command finishes. Not Codex records
+that reply as a separate run. You do not need to send the prompt again.
+Messages that you put on hold stay in the queue.
+
 ## Reduce Context Usage
 
 In Settings, open a Claude provider and set **Auto-compact after** to a token count between

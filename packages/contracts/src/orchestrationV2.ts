@@ -12,6 +12,7 @@ import {
   ProviderThreadId,
   ProviderTurnId,
   RunAttemptId,
+  RuntimeTaskId,
   RunId,
   ThreadId,
 } from "./baseSchemas.ts";
@@ -48,6 +49,13 @@ export const OrchestrationV2RunStatus = Schema.Literals([
 export type OrchestrationV2RunStatus = typeof OrchestrationV2RunStatus.Type;
 
 export const OrchestrationV2Run = Schema.Struct({
+  /** The provider already received this notification. Its input ID is internal. */
+  backgroundWake: Schema.optionalKey(
+    Schema.Struct({
+      eventSequence: PositiveInt,
+      taskIds: Schema.Array(RuntimeTaskId),
+    }),
+  ),
   freshContext: Schema.optionalKey(Schema.Boolean),
   id: RunId,
   threadId: ThreadId,

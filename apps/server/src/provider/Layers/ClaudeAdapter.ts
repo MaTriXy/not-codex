@@ -324,6 +324,7 @@ interface ClaudeSessionContext {
   /** Task ids that have started and not yet reached a terminal state. */
   readonly liveTaskIds: Set<string>;
   readonly background: ReturnType<typeof makeClaudeBackgroundTasks>;
+  readonly pendingWakeTasks: Set<string>;
   initializedSession?: string;
   turnState: ClaudeTurnState | undefined;
   lastKnownContextWindow: number | undefined;
@@ -2950,6 +2951,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     // Auto-start a synthetic turn for assistant messages that arrive without
     // an active turn (e.g., background agent/subagent responses between user prompts).
     if (!context.turnState) {
+      if (
+        (context.initializedSession && message.session_id !== context.initializedSession) ||
+        message.uuid === context.lastAssistantUuid
+      )
+        return;
+      const taskIds = Array.from(context.pendingWakeTasks, (id) => RuntimeTaskId.make(id));
+      context.pendingWakeTasks.clear();
+      const selection = context.selection.modelSelection;
       const turnId = TurnId.make(yield* randomUUIDv4);
       const startedAt = yield* nowIso;
       context.turnState = {
@@ -2978,7 +2987,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         createdAt: turnStartedStamp.createdAt,
         threadId: context.session.threadId,
         turnId,
-        payload: {},
+        payload: {
+          backgroundWake: {
+            taskIds,
+            ...(context.resumeSessionId ? { nativeThreadId: context.resumeSessionId } : {}),
+            ...(selection?.model ? { model: selection.model } : {}),
+            ...(selection?.options ? { options: selection.options } : {}),
+          },
+        },
         providerRefs: {
           ...nativeProviderRefs(context),
           providerTurnId: turnId,
@@ -3540,6 +3556,20 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           !context.background.finish(message.task_id, true)
         )
           return;
+        if (
+          !context.turnState &&
+          task &&
+          !task.owningAgentId &&
+          isClaudeBackgroundTask(task.taskType)
+        ) {
+          // Several results can prompt one native reply. Bound the attribution
+          // if the provider reports completions but never sends a reply.
+          if (context.pendingWakeTasks.size >= 128) {
+            const first = context.pendingWakeTasks.values().next().value;
+            if (first !== undefined) context.pendingWakeTasks.delete(first);
+          }
+          context.pendingWakeTasks.add(message.task_id);
+        }
         context.liveTaskIds.delete(message.task_id);
         context.turnState?.moves?.finish(
           message.tool_use_id ?? context.taskAgents.get(message.task_id)?.toolUseId,
@@ -4629,6 +4659,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         liveTaskIds,
         turnState: undefined,
         background: makeClaudeBackgroundTasks(),
+        pendingWakeTasks: new Set(),
         lastKnownContextWindow: initialContextWindow,
         lastKnownTokenUsage: undefined,
         lastKnownTotalProcessedTokens: undefined,
@@ -4938,6 +4969,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       };
 
       const updatedAt = yield* nowIso;
+      context.pendingWakeTasks.clear();
       context.turnState = turnState;
       context.session = {
         ...context.session,

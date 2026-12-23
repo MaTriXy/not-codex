@@ -2,7 +2,8 @@ import {
   type ContextHandoffId,
   type ProviderInstanceId,
   type ModelSelection,
-  type MessageId,
+  MessageId,
+  type ProviderInteractionMode,
   type OrchestrationEvent,
   OrchestrationV2Run,
   OrchestrationV2RunAttempt,
@@ -74,6 +75,47 @@ export const makeRunProjection = Effect.gen(function* () {
     return true;
   });
 
+  const insertRun = Effect.fn("RunProjection.insertRun")(function* (
+    input: Pick<
+      OrchestrationV2Run,
+      | "id"
+      | "threadId"
+      | "modelSelection"
+      | "userMessageId"
+      | "requestedAt"
+      | "status"
+      | "backgroundWake"
+      | "freshContext"
+      | "queueHeld"
+      | "steerWhenReadyRunId"
+      | "workspacePreparation"
+      | "sourcePlanRef"
+    >,
+  ) {
+    const { threadId, requestedAt: createdAt } = input;
+    const [last] = yield* sql<{
+      ordinal: number;
+    }>`SELECT ordinal FROM orchestration_v2_projection_runs
+      WHERE thread_id=${threadId} ORDER BY ordinal DESC LIMIT 1`;
+    const run: OrchestrationV2Run = {
+      ...input,
+      ordinal: (last?.ordinal ?? 0) + 1,
+      providerInstanceId: input.modelSelection.instanceId,
+      providerThreadId: null,
+      rootNodeId: null,
+      activeAttemptId: null,
+      startedAt: null,
+      completedAt: null,
+      checkpointId: null,
+      contextHandoffId: null,
+    };
+    const encoded = yield* encodeRun(run).pipe(Effect.mapError(invalidRun));
+    yield* sql`INSERT INTO orchestration_v2_projection_runs
+      (run_id,thread_id,ordinal,provider,provider_instance_id,status,requested_at,payload_json)
+      VALUES (${run.id},${threadId},${run.ordinal},${run.providerInstanceId},${run.providerInstanceId},${run.status},${createdAt},${encoded})`;
+    return run;
+  });
+
   const enqueue = Effect.fn("RunProjection.enqueue")(function* (
     event: TurnStart,
     fallback: ModelSelection,
@@ -92,27 +134,18 @@ export const makeRunProjection = Effect.gen(function* () {
         modelSelection = (yield* decodeRun(previous.payload_json).pipe(Effect.mapError(invalidRun)))
           .modelSelection;
     }
-    const [last] = yield* sql<{
-      ordinal: number;
-    }>`SELECT ordinal FROM orchestration_v2_projection_runs
-      WHERE thread_id=${threadId} ORDER BY ordinal DESC LIMIT 1`;
     // A follow-up sent to a paused queue must not bypass older messages.
     const inheritsHold =
       event.payload.queueAfterActive &&
       (yield* sql`
       SELECT 1 FROM orchestration_v2_projection_runs WHERE thread_id=${threadId}
         AND status='queued' AND json_extract(payload_json,'$.queueHeld')=1 LIMIT 1`).length > 0;
-    const run: OrchestrationV2Run = {
+    return yield* insertRun({
       ...(event.payload.freshContext ? { freshContext: true } : {}),
       id: runIdForTurn(event),
       threadId,
-      ordinal: (last?.ordinal ?? 0) + 1,
-      providerInstanceId: modelSelection.instanceId,
       modelSelection,
-      providerThreadId: null,
       userMessageId: messageId,
-      rootNodeId: null,
-      activeAttemptId: null,
       ...(inheritsHold ? { queueHeld: true } : {}),
       ...(event.payload.steerWhenReadyRunId && !inheritsHold
         ? { steerWhenReadyRunId: event.payload.steerWhenReadyRunId }
@@ -122,17 +155,8 @@ export const makeRunProjection = Effect.gen(function* () {
         ? { workspacePreparation: event.payload.deferredLaunch.workspaceStrategy }
         : {}),
       requestedAt: createdAt,
-      startedAt: null,
-      completedAt: null,
-      checkpointId: null,
-      contextHandoffId: null,
       ...(sourceProposedPlan ? { sourcePlanRef: sourceProposedPlan } : {}),
-    };
-    const encoded = yield* encodeRun(run).pipe(Effect.mapError(invalidRun));
-    yield* sql`INSERT INTO orchestration_v2_projection_runs
-      (run_id,thread_id,ordinal,provider,provider_instance_id,status,requested_at,payload_json)
-      VALUES (${run.id},${threadId},${run.ordinal},${run.providerInstanceId},${run.providerInstanceId},${run.status},${createdAt},${encoded})`;
-    return run;
+    });
   });
 
   // Called in the same transaction as the terminal session update and
@@ -176,13 +200,32 @@ export const makeRunProjection = Effect.gen(function* () {
     // A pending effect can predate migration 051. Give it an identity only
     // when the original durable claim succeeds.
     const run = (yield* get(event)) ?? (yield* enqueue(event, selection));
+    yield* startAttempt(
+      run,
+      event.payload.restartAttemptOrdinal ?? 1,
+      event.payload.interactionMode,
+      runtimeMode,
+      now,
+      nativeThreadId,
+      handoffId,
+    );
+  });
+
+  const startAttempt = Effect.fn("RunProjection.startAttempt")(function* (
+    run: OrchestrationV2Run,
+    ordinal: number,
+    interactionMode: ProviderInteractionMode,
+    runtimeMode: RuntimeMode,
+    now: string,
+    nativeThreadId: string | undefined,
+    handoffId?: ContextHandoffId,
+  ) {
     const { threadId, providerInstanceId } = run;
     // The existing adapters own one logical session per instance and thread.
     // This key never substitutes for a provider's native resume cursor.
     const providerThreadId = ProviderThreadId.make(
       `session:${providerInstanceId.length}:${providerInstanceId}:${threadId}`,
     );
-    const ordinal = event.payload.restartAttemptOrdinal ?? 1;
     const attempt: OrchestrationV2RunAttempt = {
       id: RunAttemptId.make(`${run.id}:${ordinal}`),
       runId: run.id,
@@ -197,7 +240,7 @@ export const makeRunProjection = Effect.gen(function* () {
       status: "pending",
       startedAt: now,
       completedAt: null,
-      startedModes: { runtimeMode, interactionMode: event.payload.interactionMode },
+      startedModes: { runtimeMode, interactionMode },
     };
     const encodedAttempt = yield* encodeAttempt(attempt).pipe(Effect.mapError(invalidRun));
     const { steerWhenReadyRunId: _, ...starting } = run;
@@ -254,17 +297,44 @@ export const makeRunProjection = Effect.gen(function* () {
   });
 
   const acknowledge = Effect.fn("RunProjection.acknowledge")(function* (
-    event: TurnStart,
+    threadId: ThreadId,
+    runId: RunId,
     turnId: TurnId,
     at: string,
   ) {
     yield* sql`UPDATE orchestration_v2_projection_run_attempts SET status='running',provider_turn_id=${turnId},
       payload_json=json_set(payload_json,'$.status','running','$.providerTurnId',${turnId})
-      WHERE run_id=${runIdForTurn(event)} AND status='pending'`;
+      WHERE run_id=${runId} AND status='pending'`;
     yield* sql`UPDATE orchestration_v2_projection_runs SET status='running',
       payload_json=json_set(payload_json,'$.status','running')
-      WHERE run_id=${runIdForTurn(event)} AND status='starting'`;
-    yield* reconcile(event.payload.threadId, at);
+      WHERE run_id=${runId} AND status='starting'`;
+    yield* reconcile(threadId, at);
+  });
+
+  // A provider notification is the input to this run. Use its own ID for
+  // history without inserting a user-authored message into the transcript.
+  const startWake = Effect.fn("RunProjection.startWake")(function* (
+    event: Extract<OrchestrationEvent, { type: "thread.session-set" }>,
+    fallback: ModelSelection,
+    interactionMode: ProviderInteractionMode,
+  ) {
+    const { session, backgroundWake: wake, threadId } = event.payload;
+    if (!wake || !session.activeTurnId) return;
+    const instanceId = session.providerInstanceId ?? fallback.instanceId;
+    const now = session.updatedAt;
+    const run = yield* insertRun({
+      id: RunId.make(event.eventId),
+      threadId,
+      requestedAt: now,
+      userMessageId: MessageId.make("notification:" + event.eventId),
+      modelSelection: wake.model
+        ? { instanceId, model: wake.model, ...(wake.options ? { options: wake.options } : {}) }
+        : { ...fallback, instanceId },
+      status: "queued",
+      backgroundWake: { eventSequence: event.sequence, taskIds: wake.taskIds },
+    });
+    yield* startAttempt(run, 1, interactionMode, session.runtimeMode, now, wake.nativeThreadId);
+    yield* acknowledge(threadId, run.id, session.activeTurnId, now);
   });
 
   const project = Effect.fn("RunProjection.project")(function* (event: OrchestrationEvent) {
@@ -281,7 +351,13 @@ export const makeRunProjection = Effect.gen(function* () {
         const removed = yield* sql<{
           run_id: string;
         }>`SELECT run_id FROM orchestration_v2_projection_runs r
-          WHERE thread_id=${event.payload.threadId} AND status!='rolled_back' AND NOT EXISTS (
+          WHERE thread_id=${event.payload.threadId} AND status!='rolled_back'
+            AND NOT EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_run_attempts a
+              JOIN projection_turns t ON t.thread_id=a.thread_id AND t.turn_id=a.provider_turn_id
+              WHERE json_type(r.payload_json,'$.backgroundWake')='object'
+                AND a.run_id=r.run_id AND a.thread_id=r.thread_id AND a.status!='superseded')
+            AND NOT EXISTS (
             SELECT 1 FROM projection_thread_messages m WHERE m.thread_id=r.thread_id
               AND m.message_id=json_extract(r.payload_json,'$.userMessageId'))`;
         for (const row of removed) yield* settle(row.run_id, "rolled_back", event.occurredAt);
@@ -437,6 +513,7 @@ export const makeRunProjection = Effect.gen(function* () {
     getById,
     editWaitingModel,
     enqueue,
+    startWake,
     supersede,
     start,
     settle,

@@ -1,5 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import { ProviderOptionSelections } from "./model.ts";
 import {
   EventId,
   IsoDateTime,
@@ -357,7 +358,17 @@ const ThreadRealtimeClosedPayload = Schema.Struct({
 });
 export type ThreadRealtimeClosedPayload = typeof ThreadRealtimeClosedPayload.Type;
 
+// A provider can start a reply while the app has no prompt in flight.
+// Never carry the full resume cursor or command text in the attribution.
+export const ProviderBackgroundWake = Schema.Struct({
+  taskIds: Schema.Array(RuntimeTaskId),
+  nativeThreadId: Schema.optionalKey(TrimmedNonEmptyString),
+  model: Schema.optionalKey(TrimmedNonEmptyString),
+  options: Schema.optionalKey(ProviderOptionSelections),
+});
+
 const TurnStartedPayload = Schema.Struct({
+  backgroundWake: Schema.optionalKey(ProviderBackgroundWake),
   model: Schema.optional(TrimmedNonEmptyStringSchema),
   effort: Schema.optional(TrimmedNonEmptyStringSchema),
 });

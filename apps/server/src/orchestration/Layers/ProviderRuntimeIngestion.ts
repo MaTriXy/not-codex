@@ -908,6 +908,14 @@ const make = Effect.gen(function* () {
       Effect.map((uuid) => CommandId.make(`provider:${event.eventId}:${tag}:${uuid}`)),
     );
 
+  // A late wake can lose the race with a user send. Its following deltas
+  // and terminal frame must never attach to that pending prompt.
+  const rejectedWakeTurns = yield* Cache.make<string, boolean>({
+    capacity: TURN_MESSAGE_IDS_BY_TURN_CACHE_CAPACITY,
+    timeToLive: TURN_MESSAGE_IDS_BY_TURN_TTL,
+    lookup: () => Effect.succeed(false),
+  });
+
   const turnMessageIdsByTurnKey = yield* Cache.make<string, Set<MessageId>>({
     capacity: TURN_MESSAGE_IDS_BY_TURN_CACHE_CAPACITY,
     timeToLive: TURN_MESSAGE_IDS_BY_TURN_TTL,
@@ -1514,6 +1522,21 @@ const make = Effect.gen(function* () {
       const now = event.createdAt;
       const eventTurnId = toTurnId(event.turnId);
       const activeTurnId = thread.session?.activeTurnId ?? null;
+      const wake = event.type === "turn.started" ? event.payload?.backgroundWake : undefined;
+      const turnKey = eventTurnId ? providerTurnKey(thread.id, eventTurnId) : undefined;
+      if (
+        event.provider === "claudeAgent" &&
+        turnKey &&
+        (yield* Cache.has(rejectedWakeTurns, turnKey))
+      )
+        return;
+      if (wake) {
+        if (!turnKey || activeTurnId === eventTurnId) return;
+        if (activeTurnId || thread.session?.status === "starting") {
+          yield* Cache.set(rejectedWakeTurns, turnKey, true);
+          return;
+        }
+      }
       // During the gap between attempts the replacement has no native turn
       // ID yet. Do not allow a replay from the superseded attempt to bind
       // its pending message or to terminate the replacement session.
@@ -1655,45 +1678,52 @@ const make = Effect.gen(function* () {
             );
           }
 
-          yield* orchestrationEngine.dispatch({
-            type: "thread.session.set",
-            commandId: yield* providerCommandId(event, "thread-session-set"),
-            ...(event.type === "turn.completed" && eventTurnId
-              ? {
-                  completedTurnId: eventTurnId,
-                  ...(event.payload.state === "completed" && event.payload.nativeForkPoint
-                    ? { nativeForkPoint: event.payload.nativeForkPoint }
-                    : {}),
-                }
-              : {}),
-            ...(event.type === "turn.completed" &&
-            isSteeringProvider(event.provider) &&
-            eventTurnId &&
-            (event.payload.unreadSteerIds?.length ||
-              (event.provider === "claudeAgent" && event.payload.state === "completed"))
-              ? {
-                  unreadSteers: {
-                    turnId: eventTurnId,
-                    completed: event.payload.state === "completed",
-                    messageIds: event.payload.unreadSteerIds ?? [],
-                  },
-                }
-              : {}),
-            threadId: thread.id,
-            session: {
-              threadId: thread.id,
-              status,
-              providerName: event.provider,
-              ...(event.providerInstanceId !== undefined
-                ? { providerInstanceId: event.providerInstanceId }
+          yield* orchestrationEngine
+            .dispatch({
+              type: "thread.session.set",
+              commandId: yield* providerCommandId(event, "thread-session-set"),
+              ...(wake ? { backgroundWake: wake } : {}),
+              ...(event.type === "turn.completed" && eventTurnId
+                ? {
+                    completedTurnId: eventTurnId,
+                    ...(event.payload.state === "completed" && event.payload.nativeForkPoint
+                      ? { nativeForkPoint: event.payload.nativeForkPoint }
+                      : {}),
+                  }
                 : {}),
-              runtimeMode: thread.session?.runtimeMode ?? "full-access",
-              activeTurnId: nextActiveTurnId,
-              lastError,
-              updatedAt: now,
-            },
-            createdAt: now,
-          });
+              ...(event.type === "turn.completed" &&
+              isSteeringProvider(event.provider) &&
+              eventTurnId &&
+              (event.payload.unreadSteerIds?.length ||
+                (event.provider === "claudeAgent" && event.payload.state === "completed"))
+                ? {
+                    unreadSteers: {
+                      turnId: eventTurnId,
+                      completed: event.payload.state === "completed",
+                      messageIds: event.payload.unreadSteerIds ?? [],
+                    },
+                  }
+                : {}),
+              threadId: thread.id,
+              session: {
+                threadId: thread.id,
+                status,
+                providerName: event.provider,
+                ...(event.providerInstanceId !== undefined
+                  ? { providerInstanceId: event.providerInstanceId }
+                  : {}),
+                runtimeMode: thread.session?.runtimeMode ?? "full-access",
+                activeTurnId: nextActiveTurnId,
+                lastError,
+                updatedAt: now,
+              },
+              createdAt: now,
+            })
+            .pipe(
+              Effect.tapError(() =>
+                wake && turnKey ? Cache.set(rejectedWakeTurns, turnKey, true) : Effect.void,
+              ),
+            );
         }
       }
 

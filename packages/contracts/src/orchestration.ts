@@ -1,4 +1,4 @@
-import { BackgroundTaskWait, NativeForkPoint } from "./providerRuntime.ts";
+import { BackgroundTaskWait, NativeForkPoint, ProviderBackgroundWake } from "./providerRuntime.ts";
 import { withThreadWire } from "./orchestrationThreadWire.ts";
 import { withShellWire } from "./orchestrationShellWire.ts";
 import * as Effect from "effect/Effect";
@@ -1443,6 +1443,7 @@ const ReleaseQueuedTurnCommand = Schema.Struct({
 });
 
 const ThreadSessionSetCommand = Schema.Struct({
+  backgroundWake: Schema.optionalKey(ProviderBackgroundWake),
   nativeForkPoint: Schema.optionalKey(NativeForkPoint),
   completedTurnId: Schema.optionalKey(TurnId),
   unreadSteers: Schema.optionalKey(
@@ -1823,6 +1824,7 @@ export const ThreadSessionStopRequestedPayload = Schema.Struct({
 });
 
 export const ThreadSessionSetPayload = Schema.Struct({
+  backgroundWake: Schema.optionalKey(ProviderBackgroundWake),
   failedPreparationRunId: Schema.optionalKey(RunId),
   holdQueue: Schema.optionalKey(Schema.Boolean),
   threadId: ThreadId,

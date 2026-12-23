@@ -315,6 +315,29 @@ export const makeEventSink = Effect.gen(function* () {
             const base = eventBases.find((e) => e.type === "thread.session-set");
             if (thread && base) {
               const activeTurnId = command.session.activeTurnId;
+              if (command.backgroundWake) {
+                const owner =
+                  thread.session?.providerInstanceId ?? thread.modelSelection.instanceId;
+                if (
+                  !activeTurnId ||
+                  command.session.status !== "running" ||
+                  command.session.providerName !== "claudeAgent" ||
+                  command.session.providerInstanceId !== owner ||
+                  thread.archivedAt ||
+                  thread.deletedAt ||
+                  thread.providerSwitchTarget ||
+                  thread.session?.activeTurnId ||
+                  thread.session?.status === "starting" ||
+                  thread.session?.status === "stopped" ||
+                  (yield* outbox.runs.hasAssignedTurn(thread.id)) ||
+                  (yield* sql`SELECT 1 FROM projection_turns WHERE thread_id=${thread.id} AND turn_id=${activeTurnId} LIMIT 1`)
+                    .length
+                )
+                  return yield* new OrchestrationCommandInvariantError({
+                    commandType: command.type,
+                    detail: "This provider wake no longer owns the idle thread.",
+                  });
+              }
               if (
                 command.session.status === "running" &&
                 activeTurnId &&
@@ -823,6 +846,21 @@ export const makeEventSink = Effect.gen(function* () {
               );
             }
             yield* outbox.record(savedEvent, command);
+            if (savedEvent.type === "thread.session-set" && savedEvent.payload.backgroundWake) {
+              const thread = nextCommandReadModel.threads.find(
+                (t) => t.id === savedEvent.payload.threadId,
+              );
+              if (!thread)
+                return yield* new OrchestrationCommandInvariantError({
+                  commandType: command.type,
+                  detail: "Missing provider wake thread.",
+                });
+              yield* outbox.runs.startWake(
+                savedEvent,
+                thread.modelSelection,
+                thread.interactionMode,
+              );
+            }
             yield* outbox.runs.project(savedEvent);
             committedEvents.push(savedEvent);
           }
