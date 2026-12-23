@@ -218,6 +218,9 @@ export const makeEffectOutbox = Effect.gen(function* () {
         SET status=${status},updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'), completed_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
         WHERE effect_id=${runIdForTurn(event)} AND status=${expected} RETURNING updated_at`;
         if (!row) return;
+        // A send can fail before the session error event is published. Block
+        // delivery in the same transaction that frees the active run slot.
+        if (outcome === "failed") yield* setQueueHeld(event.payload.threadId, true);
         if (typeof outcome === "string")
           yield* runs.settle(runIdForTurn(event), outcome, row.updated_at);
         else yield* runs.acknowledge(event, outcome.turnId, row.updated_at);

@@ -19,6 +19,12 @@ import type {
   TurnId,
 } from "@notcodex/contracts";
 
+function heldQueuePatch(thread: OrchestrationThread, hold: boolean | undefined) {
+  return hold && thread.waitingRuns?.length
+    ? { waitingRuns: thread.waitingRuns.map((run) => ({ ...run, queueHeld: true })) }
+    : undefined;
+}
+
 export type ThreadDetailReducerResult =
   | { readonly kind: "updated"; readonly thread: OrchestrationThread }
   | { readonly kind: "deleted" }
@@ -323,10 +329,7 @@ export function applyThreadDetailEvent(
       };
 
     case "thread.turn-interrupt-requested": {
-      const held =
-        event.payload.holdQueue && thread.waitingRuns?.length
-          ? { waitingRuns: thread.waitingRuns.map((run) => ({ ...run, queueHeld: true })) }
-          : undefined;
+      const held = heldQueuePatch(thread, event.payload.holdQueue);
 
       if (event.payload.turnId === undefined) {
         if (thread.waitingRuns?.length) {
@@ -495,6 +498,7 @@ export function applyThreadDetailEvent(
         thread: {
           ...thread,
           session: event.payload.session,
+          ...heldQueuePatch(thread, event.payload.holdQueue),
           ...(thread.providerSwitchTarget &&
           thread.providerSwitchTarget === event.payload.session.providerInstanceId
             ? { providerSwitchTarget: null }

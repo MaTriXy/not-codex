@@ -3084,8 +3084,9 @@ describe("ProviderCommandReactor", () => {
     },
   );
 
-  it("does not send after worktree setup fails", async () => {
-    const harness = await createHarness();
+  it("holds neighbors after worktree setup fails and checks the original branch on resume", async () => {
+    const activation = Deferred.makeUnsafe<void>();
+    const harness = await createHarness({ serverActivation: Deferred.await(activation) });
     const turn = turnFor("thread-1");
     await harness.runEffect(
       harness.engine.dispatch({
@@ -3100,6 +3101,8 @@ describe("ProviderCommandReactor", () => {
       Effect.die(new Error("worktree creation failed")),
     );
     await harness.runEffect(harness.engine.dispatch(turn));
+    await harness.runEffect(harness.engine.dispatch(queueAfterActive("worktree")));
+    await harness.runEffect(Deferred.succeed(activation, undefined));
     await waitFor(async () => (await harness.history()).runs[0]?.status === "failed", 2000);
     expect(harness.startSession).not.toHaveBeenCalled();
     expect(harness.sendTurn).not.toHaveBeenCalled();
@@ -3107,6 +3110,24 @@ describe("ProviderCommandReactor", () => {
     expect((await harness.readModel()).threads[0]?.session?.lastError).toContain(
       "worktree creation failed",
     );
+    await harness.drain();
+    expect((await harness.detail())?.waitingRuns).toMatchObject([{ queueHeld: true }]);
+    expect(harness.createWorktree).toHaveBeenCalledTimes(1);
+    await harness.runEffect(
+      harness.engine.dispatch({
+        type: "queue.resume",
+        threadId: turn.threadId,
+        commandId: CommandId.make("retry-worktree"),
+      }),
+    );
+    await waitFor(() => harness.sendTurn.mock.calls.length === 1);
+    expect(harness.createWorktree).toHaveBeenCalledTimes(2);
+    expect(harness.createWorktree).toHaveBeenLastCalledWith({
+      cwd: "/tmp/provider-project",
+      refName: "feature/missing",
+      path: NodePath.join(harness.stateDir, "unavailable"),
+    });
+    expect(harness.sendTurn.mock.calls).toMatchObject([[{ input: "later worktree" }]]);
   });
 
   it("checks the workspace again if it moves while the session is opening", async () => {
@@ -4543,6 +4564,86 @@ describe("ProviderCommandReactor", () => {
         }),
       );
   }
+
+  it.each(["rejected", "active", "early"] as const)(
+    "keeps waiting messages after a provider failure (%s) until explicit recovery",
+    async (phase) => {
+      const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-limited-"));
+      const options = { baseDir, fileBacked: true };
+      const harness = await createHarness(options);
+      const turn = turnFor("thread-1");
+      const gate = Deferred.makeUnsafe<void>();
+      const failure = "Grok usage limit reached. Try again later.";
+      harness.sendTurn.mockImplementationOnce(() =>
+        Deferred.await(gate).pipe(
+          Effect.andThen(
+            phase === "rejected"
+              ? Effect.die(new Error(failure))
+              : Effect.succeed({ threadId: turn.threadId, turnId: asTurnId("turn-1") }),
+          ),
+        ),
+      );
+      await harness.runEffect(harness.engine.dispatch(turn));
+      await waitFor(() => harness.sendTurn.mock.calls.length === 1);
+      if (phase === "active") {
+        await harness.runEffect(Deferred.succeed(gate, undefined));
+        await waitFor(async () => (await harness.history()).runs[0]?.status === "running");
+      }
+      if (phase !== "rejected") await makeActiveSessionSetter(harness, turn)("turn-1");
+      await harness.runEffect(harness.engine.dispatch(queueAfterActive("first")));
+      await harness.runEffect(harness.engine.dispatch(queueAfterActive("second")));
+      if (phase !== "rejected") {
+        await harness.runEffect(
+          harness.engine.dispatch({
+            type: "thread.session.set",
+            commandId: CommandId.make("limit"),
+            threadId: turn.threadId,
+            createdAt: turn.createdAt,
+            session: {
+              threadId: turn.threadId,
+              status: "error",
+              providerName: "codex",
+              runtimeMode: "approval-required",
+              activeTurnId: null,
+              lastError: failure,
+              updatedAt: turn.createdAt,
+            },
+          }),
+        );
+      }
+      if (phase !== "active") await harness.runEffect(Deferred.succeed(gate, undefined));
+      await waitFor(async () => (await harness.detail())?.session?.status === "error");
+      await waitFor(async () => (await harness.history()).runs[0]?.status === "failed");
+      await harness.drain();
+      const expected = [
+        { messageId: "queued-first", queueHeld: true },
+        { messageId: "queued-second", queueHeld: true },
+      ];
+      expect((await harness.detail())?.waitingRuns).toMatchObject(expected);
+      expect(harness.sendTurn).toHaveBeenCalledTimes(1);
+      const events = await harness.runEffect(Stream.runCollect(harness.engine.readEvents(0)));
+      expect(Array.from(events)).toContainEqual(
+        expect.objectContaining({
+          type: "thread.session-set",
+          payload: expect.objectContaining({ holdQueue: true }),
+        }),
+      );
+      await closeHarness();
+      const restarted = await createHarness(options);
+      await restarted.drain();
+      expect((await restarted.detail())?.waitingRuns).toMatchObject(expected);
+      expect(restarted.sendTurn).not.toHaveBeenCalled();
+      await restarted.runEffect(
+        restarted.engine.dispatch({
+          type: "queue.resume",
+          threadId: turn.threadId,
+          commandId: CommandId.make("after-reset"),
+        }),
+      );
+      await waitFor(() => restarted.sendTurn.mock.calls.length === 1);
+      expect(restarted.sendTurn.mock.calls).toMatchObject([[{ input: "later first" }]]);
+    },
+  );
 
   it.each(["queue.resume", "queued-run.start"] as const)(
     "holds a stopped turn's queue across recovery and delivers once with %s",

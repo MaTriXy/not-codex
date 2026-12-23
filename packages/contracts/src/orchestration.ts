@@ -1499,6 +1499,7 @@ export const ThreadSessionStopRequestedPayload = Schema.Struct({
 });
 
 export const ThreadSessionSetPayload = Schema.Struct({
+  holdQueue: Schema.optionalKey(Schema.Boolean),
   threadId: ThreadId,
   session: OrchestrationSession,
 });

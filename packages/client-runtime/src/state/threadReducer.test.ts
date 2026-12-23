@@ -631,6 +631,38 @@ describe("applyThreadDetailEvent", () => {
   });
 
   describe("thread.session-set", () => {
+    it.each([true, false])("uses the server hold decision on provider errors (%s)", (holdQueue) => {
+      const waiting = { runId: RunId.make("queued"), messageId: MessageId.make("waiting") };
+      const result = applyThreadDetailEvent(
+        { ...baseThread, waitingRuns: [waiting] },
+        {
+          ...baseEventFields,
+          sequence: 2,
+          occurredAt: baseThread.createdAt,
+          aggregateKind: "thread",
+          aggregateId: baseThread.id,
+          type: "thread.session-set",
+          payload: {
+            threadId: baseThread.id,
+            ...(holdQueue ? { holdQueue: true } : {}),
+            session: {
+              threadId: baseThread.id,
+              status: "error",
+              providerName: "codex",
+              runtimeMode: "full-access",
+              activeTurnId: null,
+              lastError: "Usage limit reached",
+              updatedAt: baseThread.createdAt,
+            },
+          },
+        },
+      );
+      if (result.kind !== "updated") throw new Error("Missing session");
+      expect(result.thread.waitingRuns).toEqual([
+        holdQueue ? { ...waiting, queueHeld: true } : waiting,
+      ]);
+    });
+
     it("settles a running latestTurn when the session leaves the running status", () => {
       const threadWithRunningTurn: OrchestrationThread = {
         ...baseThread,

@@ -270,6 +270,17 @@ export const makeEventSink = Effect.gen(function* () {
                 event = { ...nextEvent, payload: { ...nextEvent.payload, runId: activeRunId } };
               }
             }
+            // The provider can report an error before acknowledging sendTurn.
+            // Persist the decision before projecting the end of the turn, and
+            // include it in the event so clients need no error-text heuristics.
+            if (
+              nextEvent.type === "thread.session-set" &&
+              command.type === "thread.session.set" &&
+              command.session.status === "error" &&
+              (yield* outbox.setQueueHeld(command.threadId, true))
+            ) {
+              event = { ...nextEvent, payload: { ...nextEvent.payload, holdQueue: true } };
+            }
             const savedEvent = yield* eventStore.append(event);
             nextCommandReadModel = yield* projectEvent(nextCommandReadModel, savedEvent);
             const cleanup = yield* projectionPipeline.projectEventDeferred(savedEvent);

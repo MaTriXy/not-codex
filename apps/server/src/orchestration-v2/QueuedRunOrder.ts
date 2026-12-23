@@ -74,11 +74,12 @@ export const makeQueuedRunOrder = Effect.gen(function* () {
     threadId: ThreadId,
     held: boolean,
   ) {
-    yield* sql`UPDATE orchestration_v2_projection_runs
+    const changed = yield* sql`UPDATE orchestration_v2_projection_runs
       SET payload_json=json_set(payload_json,'$.queueHeld',json(${held ? "true" : "false"}))
       WHERE thread_id=${threadId} AND status='queued' AND run_id IN (
         SELECT effect_id FROM orchestration_v2_effect_outbox WHERE thread_id=${threadId}
-          AND effect_type='provider-turn.wait' AND status='pending')`;
+          AND effect_type='provider-turn.wait' AND status='pending') RETURNING 1`;
+    return changed.length > 0;
   });
   return { nextWaiting, reorderWaiting, setQueueHeld };
 });
