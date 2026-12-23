@@ -4882,7 +4882,7 @@
     {
       "sha": "de343914273eceb852a1d1d739cd1d38df7796ee",
       "disposition": "defer",
-      "notes": "Integrated the transactional event sink, typed receipts, per-thread provider execution, turn-start effect recovery and provider transition policy on the existing protocol. New turns also use run and attempt projections, paged history and runtime recovery. Web clients can negotiate immediate user message.dispatch with compatible servers. Run history resolves existing Git checkpoints by provider turn. Continue with native provider session ownership, context handoff, nested checkpoint scopes, additional V2 commands and client event streams."
+      "notes": "Integrated the transactional event sink, typed receipts, per-thread provider execution, turn-start effect recovery and provider transition policy on the existing protocol. New turns also use run and attempt projections, paged history and runtime recovery. Web clients can negotiate immediate user message.dispatch with compatible servers. Run history resolves existing Git checkpoints by provider turn. Named run interruption verifies active attempts, routes legacy Stop and preserves background controls. Continue with native provider session ownership, context handoff, nested checkpoint scopes, additional V2 commands and client event streams."
     },
     {
       "sha": "fc480ea66a7c189bb83556c327eca0a161fca7b4",

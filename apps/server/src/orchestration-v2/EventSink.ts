@@ -42,7 +42,27 @@ export const makeEventSink = Effect.gen(function* () {
           let nextCommandReadModel = commandReadModel;
 
           for (const nextEvent of eventBases) {
-            const savedEvent = yield* eventStore.append(nextEvent);
+            let event = nextEvent;
+            if (
+              nextEvent.type === "thread.turn-interrupt-requested" &&
+              (command.type === "thread.turn.interrupt" || command.type === "run.interrupt")
+            ) {
+              // Resolve legacy Stop requests too. A session-only stop still
+              // targets background work even when no attempt is running.
+              const turnId =
+                "turnId" in nextEvent.payload ? (nextEvent.payload.turnId ?? undefined) : undefined;
+              const activeRunId = yield* outbox.runs.activeRunId(command.threadId, turnId);
+              if (command.type === "run.interrupt" && command.runId !== activeRunId) {
+                return yield* new OrchestrationCommandInvariantError({
+                  commandType: command.type,
+                  detail: "The requested run is no longer the active run.",
+                });
+              }
+              if (activeRunId !== undefined && command.type === "thread.turn.interrupt") {
+                event = { ...nextEvent, payload: { ...nextEvent.payload, runId: activeRunId } };
+              }
+            }
+            const savedEvent = yield* eventStore.append(event);
             nextCommandReadModel = yield* projectEvent(nextCommandReadModel, savedEvent);
             const cleanup = yield* projectionPipeline.projectEventDeferred(savedEvent);
             attachmentCleanups.push(cleanup);

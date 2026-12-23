@@ -18,6 +18,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   ThreadId,
+  TurnId,
 } from "@notcodex/contracts";
 import { createModelSelection } from "@notcodex/shared/model";
 import { ServerConfig } from "../../config.ts";
@@ -643,6 +644,9 @@ it.layer(OpenCodeAdapterTestLayer)("OpenCodeAdapterLive", (it) => {
           model: "openai/gpt-5",
         },
       });
+
+      yield* adapter.interruptTurn(threadId, TurnId.make("previous-turn"));
+      NodeAssert.equal(runtimeMock.state.abortCalls.length, 0);
 
       // Steer: OpenCode queues the prompt into the busy session, so the
       // active turn id is reused instead of opening a new turn.

@@ -49,6 +49,7 @@ export type SetThreadInteractionModeInput = CommandInput<"thread.interaction-mod
 export type StartThreadTurnInput = CommandInput<"thread.turn.start"> & {
   readonly messageDispatchSource?: "web" | "mobile" | undefined;
 };
+export type InterruptRunInput = CommandInput<"run.interrupt">;
 export type InterruptThreadTurnInput = CommandInput<"thread.turn.interrupt">;
 export type RespondToThreadApprovalInput = CommandInput<"thread.approval.respond">;
 export type RespondToThreadUserInputInput = CommandInput<"thread.user-input.respond">;
@@ -298,6 +299,12 @@ export const startThreadTurn: (input: StartThreadTurnInput) => CommandEffect = E
     commandId: metadata.commandId,
     createdAt: metadata.createdAt,
   });
+});
+
+export const interruptRun: (input: InterruptRunInput) => CommandEffect = Effect.fn(
+  "EnvironmentCommands.interruptRun",
+)(function* (input) {
+  return yield* dispatch({ ...input, type: "run.interrupt", commandId: yield* commandId(input) });
 });
 
 export const interruptThreadTurn: (input: InterruptThreadTurnInput) => CommandEffect = Effect.fn(

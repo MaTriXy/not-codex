@@ -1283,11 +1283,17 @@ const make = Effect.gen(function* () {
   const processTurnInterruptRequested = Effect.fn("processTurnInterruptRequested")(function* (
     event: Extract<ProviderIntentEvent, { type: "thread.turn-interrupt-requested" }>,
   ) {
+    const { threadId, runId, turnId } = event.payload;
+    const stillTargeted = () =>
+      runId === undefined
+        ? Effect.succeed(true)
+        : outbox.runs.activeRunId(threadId, turnId).pipe(Effect.map((active) => active === runId));
     const thread = yield* resolveThread(event.payload.threadId);
     if (!thread) {
       return;
     }
     const session = thread.session;
+    if (turnId !== undefined && session?.activeTurnId !== turnId) return;
     if (!session || session.status === "stopped") {
       return yield* appendProviderFailureActivity({
         threadId: event.payload.threadId,
@@ -1319,6 +1325,7 @@ const make = Effect.gen(function* () {
           return;
         }
 
+        if (!(yield* stillTargeted())) return;
         yield* providerService.stopSession({ threadId: event.payload.threadId }).pipe(
           Effect.catchCause((stopCause) => {
             if (Cause.hasInterruptsOnly(stopCause)) {
@@ -1369,9 +1376,11 @@ const make = Effect.gen(function* () {
       });
     };
 
-    // Orchestration turn ids are not provider turn ids, so interrupt by session.
+    // Only a verified V2 attempt proves the adapter's native turn ID.
+    // Legacy controls also stop background work without a running turn.
+    if (!(yield* stillTargeted())) return;
     yield* providerService
-      .interruptTurn({ threadId: event.payload.threadId })
+      .interruptTurn({ threadId, ...(runId !== undefined ? { turnId } : {}) })
       .pipe(Effect.catchCause(recoverInterruptFailure));
   });
 

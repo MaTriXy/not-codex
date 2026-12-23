@@ -13,6 +13,7 @@ import {
   MessageId,
   ModelSelection,
   ProjectId,
+  RunId,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderRuntimeEvent,
@@ -3070,6 +3071,140 @@ describe("ProviderCommandReactor", () => {
         detail: expect.stringContaining("cannot switch to 'claudeAgent'"),
       },
     });
+  });
+
+  it("interrupts only the named active run and deduplicates retries after completion", async () => {
+    const harness = await createHarness({ secondThread: true });
+    const turn = turnFor("thread-1");
+    await harness.runEffect(harness.engine.dispatch(turn));
+    await waitFor(async () => (await harness.history()).runs[0]?.status === "running");
+    const [run] = (await harness.history()).runs;
+    if (!run) throw new Error("Expected an active run");
+    const runId = run.id;
+    const setActive = (id: string | null) =>
+      harness.runEffect(
+        harness.engine.dispatch({
+          type: "thread.session.set",
+          commandId: CommandId.make("session-" + id),
+          threadId: turn.threadId,
+          createdAt: turn.createdAt,
+          session: {
+            threadId: turn.threadId,
+            status: id ? "running" : "ready",
+            providerName: "codex",
+            runtimeMode: "approval-required",
+            activeTurnId: id ? asTurnId(id) : null,
+            lastError: null,
+            updatedAt: turn.createdAt,
+          },
+        }),
+      );
+    const interrupt = {
+      type: "run.interrupt",
+      commandId: CommandId.make("stop-run"),
+      threadId: turn.threadId,
+      runId,
+      reason: "user requested stop",
+    } as const;
+    await setActive("turn-1");
+    await expect(
+      harness.runEffect(
+        harness.engine.dispatch({
+          ...interrupt,
+          commandId: CommandId.make("wrong-id"),
+          runId: RunId.make("stale"),
+        }),
+      ),
+    ).rejects.toThrow(/active run/);
+    await expect(
+      harness.runEffect(
+        harness.engine.dispatch({
+          ...interrupt,
+          commandId: CommandId.make("wrong-thread"),
+          threadId: ThreadId.make("thread-2"),
+        }),
+      ),
+    ).rejects.toThrow(/active run/);
+    await harness.drain();
+    expect(harness.interruptTurn).not.toHaveBeenCalled();
+    const accepted = await harness.runEffect(harness.engine.dispatch(interrupt));
+    await waitFor(() => harness.interruptTurn.mock.calls.length === 1);
+    expect(harness.interruptTurn).toHaveBeenCalledWith({
+      threadId: turn.threadId,
+      turnId: "turn-1",
+    });
+    await expect(
+      harness.runEffect(harness.engine.dispatch({ ...interrupt, runId: RunId.make("other") })),
+    ).rejects.toThrow(/already used/);
+    await setActive(null);
+    await expect(
+      harness.runEffect(
+        harness.engine.dispatch({
+          type: "thread.turn.interrupt",
+          commandId: CommandId.make("late-after-completion"),
+          threadId: turn.threadId,
+          turnId: asTurnId("turn-1"),
+          createdAt: turn.createdAt,
+        }),
+      ),
+    ).rejects.toThrow(/active turn/);
+    await setActive("turn-2");
+    expect(await harness.runEffect(harness.engine.dispatch(interrupt))).toMatchObject({
+      sequence: accepted.sequence,
+      replayed: true,
+    });
+    await expect(
+      harness.runEffect(
+        harness.engine.dispatch({ ...interrupt, commandId: CommandId.make("stale-stop") }),
+      ),
+    ).rejects.toThrow(/active run/);
+    await harness.drain();
+    expect(harness.interruptTurn).toHaveBeenCalledTimes(1);
+    expect(harness.stopSession).not.toHaveBeenCalled();
+  });
+
+  it("binds legacy Stop to the active run and rejects stale controls after switching turns", async () => {
+    const harness = await createHarness();
+    const turn = turnFor("thread-1");
+    await harness.runEffect(harness.engine.dispatch(turn));
+    await waitFor(async () => (await harness.history()).runs[0]?.status === "running");
+    const turnId = asTurnId("turn-1");
+    await harness.runEffect(
+      harness.engine.dispatch({
+        type: "thread.session.set",
+        commandId: CommandId.make("running-legacy"),
+        threadId: turn.threadId,
+        createdAt: turn.createdAt,
+        session: {
+          threadId: turn.threadId,
+          status: "running",
+          providerName: "codex",
+          runtimeMode: "approval-required",
+          activeTurnId: turnId,
+          lastError: null,
+          updatedAt: turn.createdAt,
+        },
+      }),
+    );
+    const stop = {
+      type: "thread.turn.interrupt",
+      commandId: CommandId.make("stop-legacy"),
+      threadId: turn.threadId,
+      turnId,
+      createdAt: turn.createdAt,
+    } as const;
+    await expect(
+      harness.runEffect(
+        harness.engine.dispatch({
+          ...stop,
+          commandId: CommandId.make("stale-legacy"),
+          turnId: asTurnId("previous"),
+        }),
+      ),
+    ).rejects.toThrow(/active turn/);
+    await harness.runEffect(harness.engine.dispatch(stop));
+    await waitFor(() => harness.interruptTurn.mock.calls.length === 1);
+    expect(harness.interruptTurn).toHaveBeenCalledWith({ threadId: turn.threadId, turnId });
   });
 
   it("reacts to thread.turn.interrupt-requested by calling provider interrupt", async () => {

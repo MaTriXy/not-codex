@@ -17,6 +17,7 @@ import {
   PositiveInt,
   ProjectId,
   ProviderItemId,
+  RunId,
   ThreadId,
   TrimmedNonEmptyString,
   TurnId,
@@ -873,6 +874,15 @@ const ClientThreadTurnStartCommand = Schema.Struct({
   createdAt: IsoDateTime,
 });
 
+export const OrchestrationV2RunInterrupt = Schema.Struct({
+  type: Schema.Literal("run.interrupt"),
+  commandId: CommandId,
+  threadId: ThreadId,
+  runId: RunId,
+  reason: Schema.optional(Schema.String),
+}).annotate({ parseOptions: { onExcessProperty: "error" } });
+export type OrchestrationV2RunInterrupt = typeof OrchestrationV2RunInterrupt.Type;
+
 const ThreadTurnInterruptCommand = Schema.Struct({
   type: Schema.Literal("thread.turn.interrupt"),
   commandId: CommandId,
@@ -940,6 +950,7 @@ const DispatchableClientOrchestrationCommand = Schema.Union([
   ThreadInteractionModeSetCommand,
   OrchestrationV2MessageDispatch,
   ThreadTurnStartCommand,
+  OrchestrationV2RunInterrupt,
   ThreadTurnInterruptCommand,
   ThreadApprovalRespondCommand,
   ThreadUserInputRespondCommand,
@@ -969,6 +980,7 @@ export const ClientOrchestrationCommand = Schema.Union([
   ThreadInteractionModeSetCommand,
   OrchestrationV2MessageDispatch,
   ClientThreadTurnStartCommand,
+  OrchestrationV2RunInterrupt,
   ThreadTurnInterruptCommand,
   ThreadApprovalRespondCommand,
   ThreadUserInputRespondCommand,
@@ -1272,6 +1284,8 @@ export const ThreadTurnStartRequestedPayload = Schema.Struct({
 });
 
 export const ThreadTurnInterruptRequestedPayload = Schema.Struct({
+  runId: Schema.optionalKey(RunId),
+  reason: Schema.optionalKey(Schema.String),
   threadId: ThreadId,
   turnId: Schema.optional(TurnId),
   createdAt: IsoDateTime,

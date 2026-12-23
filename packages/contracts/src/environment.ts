@@ -53,6 +53,7 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   threadSettlement: Schema.optionalKey(Schema.Boolean),
   /** Accepts user message.dispatch with start_immediately and stored attachments. */
   messageDispatch: Schema.optionalKey(Schema.Boolean),
+  runInterrupt: Schema.optionalKey(Schema.Boolean),
   /** Server understands thread.snooze / thread.unsnooze commands. Same
       version-skew contract as threadSettlement. */
   threadSnooze: Schema.optionalKey(Schema.Boolean),

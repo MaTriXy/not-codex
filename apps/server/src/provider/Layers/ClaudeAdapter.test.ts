@@ -19,6 +19,7 @@ import {
   ProviderRuntimeEvent,
   type RuntimeMode,
   ThreadId,
+  TurnId,
   ProviderInstanceId,
 } from "@notcodex/contracts";
 import { createModelSelection } from "@notcodex/shared/model";
@@ -1814,6 +1815,8 @@ describe("ClaudeAdapterLive", () => {
         Stream.runCollect,
         Effect.forkChild,
       );
+      yield* adapter.interruptTurn(session.threadId, TurnId.make("previous-turn"));
+      assert.equal(harness.query.closeCalls, 0);
       yield* adapter.interruptTurn(session.threadId);
 
       // Closing the session is the hard stop because SDK interrupt can leave

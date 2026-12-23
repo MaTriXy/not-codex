@@ -13,7 +13,7 @@ import * as NodePath from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
-import { ThreadId } from "@notcodex/contracts";
+import { ThreadId, TurnId } from "@notcodex/contracts";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
@@ -562,6 +562,11 @@ describe("CodexSessionRuntime collab integration", () => {
         Effect.timeoutOption("15 seconds"),
       );
       assert.isTrue(childBStarted._tag === "Some", "child B turnStarted never arrived");
+
+      yield* runtime.interruptTurn(TurnId.make("previous-turn"));
+      assert.isTrue(
+        !NodeFS.existsSync(interruptsPath) || NodeFS.readFileSync(interruptsPath, "utf8") === "",
+      );
 
       // Stop everything. A's interrupt hangs forever — the bounded child
       // deadline must expire and the parent interrupt must still be sent.

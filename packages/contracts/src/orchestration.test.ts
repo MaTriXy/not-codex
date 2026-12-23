@@ -1124,3 +1124,23 @@ it.effect("preserves exact Git paths in checkpoint summaries", () =>
     assert.isTrue(Exit.isFailure(yield* Effect.exit(decodeCheckpointFile({ ...file, path: "" }))));
   }),
 );
+
+it.effect("run interruption requires a run identity and rejects unsupported queue controls", () =>
+  Effect.gen(function* () {
+    const input = {
+      type: "run.interrupt",
+      threadId: "thread",
+      commandId: "stop",
+      runId: "run",
+      reason: "stop",
+    };
+    assert.deepEqual<unknown>(yield* decodeClientOrchestrationCommand(input), input);
+    for (const invalid of [
+      { ...input, runId: undefined },
+      { ...input, holdQueue: true },
+      { ...input, stoppedBy: {} },
+    ]) {
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(decodeClientOrchestrationCommand(invalid))));
+    }
+  }),
+);

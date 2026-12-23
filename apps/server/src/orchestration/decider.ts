@@ -901,24 +901,46 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
     case "thread.turn.start":
       return yield* dispatchMessage(command, readModel);
 
+    case "run.interrupt":
     case "thread.turn.interrupt": {
-      yield* requireThread({
-        readModel,
-        command,
-        threadId: command.threadId,
-      });
+      const thread = yield* requireThread({ readModel, command, threadId: command.threadId });
+      const createdAt = command.type === "run.interrupt" ? yield* nowIso : command.createdAt;
+      const turnId =
+        command.type === "run.interrupt"
+          ? (thread.session?.activeTurnId ?? undefined)
+          : command.turnId;
+      if (
+        command.type === "thread.turn.interrupt" &&
+        turnId !== undefined &&
+        thread.session?.activeTurnId !== turnId
+      )
+        return yield* new OrchestrationCommandInvariantError({
+          commandType: command.type,
+          detail: "The requested turn is no longer the active turn.",
+        });
+      if (command.type === "run.interrupt" && turnId === undefined)
+        return yield* new OrchestrationCommandInvariantError({
+          commandType: command.type,
+          detail: "The requested run is no longer the active run.",
+        });
       return {
         ...(yield* withEventBase({
           aggregateKind: "thread",
           aggregateId: command.threadId,
-          occurredAt: command.createdAt,
+          occurredAt: createdAt,
           commandId: command.commandId,
         })),
         type: "thread.turn-interrupt-requested",
         payload: {
           threadId: command.threadId,
-          ...(command.turnId !== undefined ? { turnId: command.turnId } : {}),
-          createdAt: command.createdAt,
+          ...(turnId !== undefined ? { turnId } : {}),
+          ...(command.type === "run.interrupt"
+            ? {
+                runId: command.runId,
+                ...(command.reason !== undefined ? { reason: command.reason } : {}),
+              }
+            : {}),
+          createdAt,
         },
       };
     }

@@ -192,6 +192,27 @@ export const makeRunProjection = Effect.gen(function* () {
     }
   });
 
+  // A run can complete between command acceptance and delivery to the adapter.
+  // Resolve its live attempt and session together at both boundaries.
+  const activeRunId = Effect.fn("RunProjection.activeRunId")(function* (
+    threadId: ThreadId,
+    turnId: TurnId | undefined,
+  ) {
+    if (turnId === undefined) return undefined;
+    const [row] = yield* sql<{
+      run_id: string;
+    }>`SELECT r.run_id FROM orchestration_v2_projection_runs r
+      JOIN orchestration_v2_projection_run_attempts a ON a.run_id=r.run_id
+        AND a.attempt_id=json_extract(r.payload_json,'$.activeAttemptId')
+      JOIN projection_thread_sessions s ON s.thread_id=r.thread_id
+      WHERE r.thread_id=${threadId} AND r.status='running'
+        AND a.status='running' AND a.provider_turn_id=${turnId}
+        AND s.active_turn_id=a.provider_turn_id AND s.status='running'
+        AND (s.provider_instance_id IS NULL OR s.provider_instance_id=a.provider_instance_id)
+      ORDER BY r.ordinal DESC LIMIT 1`;
+    return row ? RunId.make(row.run_id) : undefined;
+  });
+
   const history = Effect.fn("RunProjection.history")(function* (
     threadId: ThreadId,
     afterOrdinal = 0,
@@ -228,6 +249,7 @@ export const makeRunProjection = Effect.gen(function* () {
     start,
     settle,
     acknowledge,
+    activeRunId,
     project,
     history: (threadId: ThreadId, afterOrdinal?: number) =>
       sql.withTransaction(history(threadId, afterOrdinal)),
