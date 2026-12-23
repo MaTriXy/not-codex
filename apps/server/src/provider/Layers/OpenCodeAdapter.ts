@@ -194,6 +194,9 @@ interface OpenCodePromptAdmission {
 }
 
 interface OpenCodeCancellation {
+  // A root acknowledgement releases the HTTP wait only. New prompts and
+  // concurrent Stop requests wait on completion until all children settle.
+  readonly rootStopped: Deferred.Deferred<void>;
   readonly turnId: TurnId | undefined;
   readonly completion: Deferred.Deferred<void, ProviderAdapterRequestError>;
   idle?: unknown;
@@ -605,12 +608,59 @@ function releaseSessionWaiters(context: OpenCodeSessionContext) {
   }
 }
 
+// Discover children after stopping each parent, including sessions that
+// started before the event subscription. Work one level at a time so a deep
+// tree cannot multiply the request limit or overflow the call stack.
+const abortOpenCodeDescendants = Effect.fn("abortOpenCodeDescendants")(function* (
+  client: OpencodeClient,
+  rootId: string,
+) {
+  const visited = new Set([rootId]);
+  let frontier = [rootId];
+  let failure: OpenCodeRuntimeError | undefined;
+  const recordFailure = (error: OpenCodeRuntimeError) => {
+    if (!isOpenCodeNotFound(error)) failure ??= error;
+    return Effect.void;
+  };
+  while (frontier.length) {
+    const next: string[] = [];
+    yield* Effect.forEach(
+      frontier,
+      (id) =>
+        Effect.gen(function* () {
+          if (id !== rootId) {
+            yield* runOpenCodeSdk("session.abort", (signal) =>
+              client.session.abort({ sessionID: id }, { signal }),
+            ).pipe(Effect.catch(recordFailure));
+          }
+          const result = yield* runOpenCodeSdk("session.children", (signal) =>
+            client.session.children({ sessionID: id }, { signal }),
+          ).pipe(Effect.catch(recordFailure));
+          for (const child of result?.data ?? []) {
+            if ((child.parentID && child.parentID !== id) || visited.has(child.id)) continue;
+            visited.add(child.id);
+            next.push(child.id);
+          }
+        }),
+      { concurrency: 8, discard: true },
+    );
+    frontier = next;
+  }
+  if (failure) return yield* failure;
+});
+
 // Scope shutdown must finish even when an external OpenCode server has
 // disappeared. Interrupt the HTTP request itself when its grace period ends.
 const abortForTeardown = (client: OpencodeClient, sessionID: string) =>
   runOpenCodeSdk("session.abort", (signal) => client.session.abort({ sessionID }, { signal })).pipe(
     Effect.timeout("1 second"),
     Effect.ignore({ log: true }),
+    Effect.andThen(
+      abortOpenCodeDescendants(client, sessionID).pipe(
+        Effect.timeout("1 second"),
+        Effect.ignore({ log: true }),
+      ),
+    ),
   );
 
 const stopOpenCodeContext = Effect.fn("stopOpenCodeContext")(function* (
@@ -1088,14 +1138,21 @@ export function makeOpenCodeAdapter(
       // No echo or late status can turn this expired admission into a success.
       promptAdmission.cancelled = true;
       const cleanup: OpenCodeCancellation = {
+        rootStopped: Deferred.makeUnsafe<void>(),
         turnId: promptAdmission.turnId,
         completion: Deferred.makeUnsafe<void, ProviderAdapterRequestError>(),
       };
       context.cancellation = cleanup;
       const abortExit = yield* Effect.exit(
-        runOpenCodeSdk("session.abort", (signal) =>
-          context.client.session.abort({ sessionID: context.openCodeSessionId }, { signal }),
-        ).pipe(Effect.timeout("1 second")),
+        Effect.raceFirst(
+          runOpenCodeSdk("session.abort", (signal) =>
+            context.client.session.abort({ sessionID: context.openCodeSessionId }, { signal }),
+          ),
+          Deferred.await(cleanup.rootStopped),
+        ).pipe(
+          Effect.andThen(abortOpenCodeDescendants(context.client, context.openCodeSessionId)),
+          Effect.timeout("1 second"),
+        ),
       );
       if (context.cancellation !== cleanup) return;
       if (Exit.isFailure(abortExit)) {
@@ -1672,13 +1729,13 @@ export function makeOpenCodeAdapter(
           const error = event.properties.error;
           if (error && error.name === "MessageAbortedError") {
             const cancellation = context.cancellation;
-            if (!cancellation && (context.interruptedTurnId || context.reconcileIdleStatus)) break;
+            if (cancellation && cancellation.turnId === turnId) {
+              yield* Deferred.succeed(cancellation.rootStopped, undefined);
+              break;
+            }
+            if (context.interruptedTurnId || context.reconcileIdleStatus) break;
             if (turnId) yield* confirmInterrupted(context, turnId);
             else context.reconcileIdleStatus = true;
-            if (cancellation && cancellation.turnId === turnId) {
-              if (context.cancellation === cancellation) delete context.cancellation;
-              yield* Deferred.succeed(cancellation.completion, undefined);
-            }
             break;
           }
           // Claim the failed turn before waking a pending stop. Its HTTP
@@ -1692,10 +1749,9 @@ export function makeOpenCodeAdapter(
           context.reconcileIdleStatus = false;
           const message = sessionErrorMessage(event.properties.error);
           const cancellation = context.cancellation;
-          if (cancellation) {
-            delete context.cancellation;
-            Deferred.doneUnsafe(cancellation.completion, Exit.void);
-          }
+          // A terminal error settles only the parent. Other callers must
+          // still wait for the child requests to finish.
+          if (cancellation) yield* Deferred.succeed(cancellation.rootStopped, undefined);
           yield* cancelIdleReconciliation(context);
           yield* updateProviderSession(
             context,
@@ -2494,6 +2550,7 @@ export function makeOpenCodeAdapter(
         if (context.cancellation) return yield* Deferred.await(context.cancellation.completion);
         if (yield* Ref.get(context.stopped)) return;
         const cancellation: OpenCodeCancellation = {
+          rootStopped: Deferred.makeUnsafe<void>(),
           turnId: context.activeTurnId,
           completion: Deferred.makeUnsafe<void, ProviderAdapterRequestError>(),
         };
@@ -2521,7 +2578,35 @@ export function makeOpenCodeAdapter(
           ),
           Effect.asVoid,
         );
-        yield* Effect.raceFirst(abort, Deferred.await(cancellation.completion)).pipe(
+        const stopTree = Effect.gen(function* () {
+          const root = yield* Effect.raceFirst(
+            abort,
+            Deferred.await(cancellation.rootStopped),
+          ).pipe(Effect.result);
+          if (root._tag === "Success") yield* Deferred.succeed(cancellation.rootStopped, undefined);
+          const children = yield* abortOpenCodeDescendants(
+            context.client,
+            context.openCodeSessionId,
+          ).pipe(
+            Effect.timeout("10 seconds"),
+            Effect.mapError((cause) =>
+              OpenCodeRuntimeError.is(cause)
+                ? toRequestError(cause)
+                : new ProviderAdapterRequestError({
+                    provider: PROVIDER,
+                    method: "session.abort",
+                    detail: "OpenCode child sessions did not stop within 10 seconds.",
+                    cause,
+                  }),
+            ),
+            Effect.result,
+          );
+          // A late abort event can confirm the root while child requests finish.
+          if (root._tag === "Failure" && !(yield* Deferred.isDone(cancellation.rootStopped)))
+            return yield* root.failure;
+          if (children._tag === "Failure") return yield* children.failure;
+        });
+        yield* Effect.raceFirst(stopTree, Deferred.await(cancellation.completion)).pipe(
           Effect.tap(() =>
             cancellation.turnId
               ? confirmInterrupted(context, cancellation.turnId)
@@ -2532,7 +2617,11 @@ export function makeOpenCodeAdapter(
           Effect.tapError(() =>
             Effect.gen(function* () {
               if (context.cancellation === cancellation) delete context.cancellation;
-              if (cancellation.turnId && cancellation.idle)
+              if (
+                cancellation.turnId &&
+                cancellation.idle &&
+                !(yield* Deferred.isDone(cancellation.rootStopped))
+              )
                 yield* scheduleIdleReconciliation(context, cancellation.turnId, cancellation.idle);
             }),
           ),

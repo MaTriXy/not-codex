@@ -37,6 +37,10 @@ the turn, Not Codex waits for OpenCode to confirm the stop before starting
 another prompt. If the stop times out, check the thread and retry the stop
 before sending more work.
 
+**Stop** also stops child sessions that OpenCode started for that turn.
+Not Codex waits for these requests before it offers **Resume OpenCode**.
+If a child session fails to stop, retry **Stop**.
+
 On a supported server, select **Resume OpenCode** to continue in the same
 OpenCode 1.x session. Not Codex keeps your draft and does not resend the
 original message or attachments. If the session is missing or its directory
