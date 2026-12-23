@@ -279,7 +279,12 @@ const makeOrchestrationEngine = Effect.gen(function* () {
             yield* workspaceIdentity.canonicalizeReadModelRequired(commandReadModel);
         }
 
+        const control =
+          canonicalCommand.type === "thread.settle" || canonicalCommand.type === "thread.snooze"
+            ? yield* sink.threadControl(canonicalCommand.threadId)
+            : undefined;
         const eventBase = yield* decideOrchestrationCommand({
+          control,
           command: canonicalCommand,
           readModel: commandReadModel,
         }).pipe(

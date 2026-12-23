@@ -5153,6 +5153,16 @@
       "sha": "3e5c575accc1c7025c81f0678ea2c997b6f55f1b",
       "disposition": "replaced",
       "notes": "The Not Codex mobile outbox stores image data with the queued command. Send both together through the existing transport and retry at the head of the thread on transient failure. No separate Expo file upload or HTTP retry loop is involved."
+    },
+    {
+      "sha": "3e2e80a7518dd4c363bb4c9fd48179d85f71433d",
+      "disposition": "port",
+      "notes": "Distinguish an HTTP 500 environment response from an unreachable host. Keep the trace ID and transient retry behavior in the Not Codex connection model shared by web and mobile."
+    },
+    {
+      "sha": "cdc5f80399952741e4bb40dca0c400608906f42c",
+      "disposition": "port",
+      "notes": "Settle and snooze use persisted request counts and indexed V2 run existence checks in the serialized command worker. Keep legacy grace checks for threads without V2 records. No automatic restart-continuation chain exists locally."
     }
   ]
 }

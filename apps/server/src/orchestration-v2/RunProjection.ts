@@ -20,6 +20,13 @@ import { toPersistenceDecodeError } from "../persistence/Errors.ts";
 import { makeCheckpointProjection } from "./CheckpointProjection.ts";
 import { runIdForTurn, type TurnStart } from "./QueuedRunOrder.ts";
 
+export interface ThreadControlState {
+  readonly hasOpenRequest: boolean;
+  readonly hasActiveRun: boolean;
+  /** Older threads without run records still use the adoption grace period. */
+  readonly hasQueuedRun: boolean | undefined;
+}
+
 const runJson = Schema.fromJsonString(OrchestrationV2Run);
 const attemptJson = Schema.fromJsonString(OrchestrationV2RunAttempt);
 const encodeRun = Schema.encodeEffect(runJson);
@@ -296,7 +303,27 @@ export const makeRunProjection = Effect.gen(function* () {
       ),
     };
   });
+  // One summary row and indexed existence checks. The in-memory command
+  // model deliberately omits message and activity histories on startup.
+  const threadControl = Effect.fn("RunProjection.threadControl")(function* (threadId: ThreadId) {
+    const [row] = yield* sql<{ pending: number; active: number; queued: number; tracked: number }>`
+      SELECT pending_approval_count + pending_user_input_count AS pending,
+        EXISTS(SELECT 1 FROM orchestration_v2_projection_runs
+          WHERE thread_id=${threadId} AND status IN ('starting','running')) AS active,
+        EXISTS(SELECT 1 FROM orchestration_v2_projection_runs
+          WHERE thread_id=${threadId} AND status='queued') AS queued,
+        EXISTS(SELECT 1 FROM orchestration_v2_projection_runs
+          WHERE thread_id=${threadId}) AS tracked
+      FROM projection_threads WHERE thread_id=${threadId}`;
+    if (!row) return undefined;
+    return {
+      hasOpenRequest: row.pending > 0,
+      hasActiveRun: row.active === 1,
+      hasQueuedRun: row.tracked === 1 ? row.queued === 1 : undefined,
+    } satisfies ThreadControlState;
+  });
   return {
+    threadControl,
     get,
     enqueue,
     start,

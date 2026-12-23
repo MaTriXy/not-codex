@@ -200,5 +200,11 @@ export const makeEventSink = Effect.gen(function* () {
         ),
       );
   });
-  return { writeWithEffects };
+  return {
+    writeWithEffects,
+    threadControl: (threadId: ThreadId) =>
+      outbox.runs
+        .threadControl(threadId)
+        .pipe(Effect.mapError(toPersistenceSqlError("EventSink.threadControl"))),
+  };
 });

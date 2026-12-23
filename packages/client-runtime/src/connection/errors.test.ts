@@ -1,10 +1,32 @@
-import { EnvironmentAuthInvalidError } from "@notcodex/contracts";
+import { EnvironmentAuthInvalidError, EnvironmentInternalError } from "@notcodex/contracts";
 import { RelayAuthInvalidError } from "@notcodex/contracts/relay";
 import { describe, expect, it } from "@effect/vitest";
 
-import { mapManagedRelayError, mapRemoteDpopEnvironmentError } from "./errors.ts";
+import {
+  mapManagedRelayError,
+  mapRemoteDpopEnvironmentError,
+  mapRemoteEnvironmentError,
+} from "./errors.ts";
 import { DPOP_RETRY_HINT, DPOP_UNKNOWN_HINT } from "../relay/errorPresentation.ts";
 import { ManagedRelayRequestFailedError } from "../relay/managedRelay.ts";
+
+it("reports a responding host's internal error with the trace id and retains retries", () => {
+  const mapped = mapRemoteEnvironmentError(
+    new EnvironmentInternalError({
+      code: "internal_error",
+      reason: "websocket_ticket_issuance_failed",
+      traceId: "trace-500",
+    }),
+  );
+  expect(mapped).toMatchObject({
+    _tag: "ConnectionTransientError",
+    reason: "server-error",
+    traceId: "trace-500",
+  });
+  expect(mapped.message).toContain("HTTP 500");
+  expect(mapped.message).toContain("Not Codex");
+  expect(mapped.message).not.toContain("websocket_ticket_issuance_failed");
+});
 
 describe("mapManagedRelayError", () => {
   it("presents clock skew as one possible cause for a generic DPoP error", () => {
