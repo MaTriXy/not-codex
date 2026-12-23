@@ -12,7 +12,7 @@
     "sha": "e0806d726e7d0143f59094036b5ced62ea2ec069"
   },
   "lastAudited": {
-    "sha": "22c311ddecfbab2e541a374a46f2df87d4fc6305"
+    "sha": "702a6ade3c69bf1c9ce06ad0451dbd8e0ecc7be9"
   },
   "lastIntegrated": {
     "sha": "1a6599437b6ad77330923819613cc28be3b33945"
@@ -5373,6 +5373,31 @@
       "sha": "c8f9d13bc74f1afaababda9aa7c213cd9e3e21b4",
       "disposition": "port",
       "notes": "Wait for earlier settings writes before starting a server upgrade. Keep later writes available throughout the download and serialize updates independently per environment."
+    },
+    {
+      "sha": "38154388d7b0274aefd3f29c38db3b2659c46c29",
+      "disposition": "port",
+      "notes": "Keep the three-day inactivity default and independent merge preference. Retain the Not Codex idle guard, active overrides and blockers for pending work. Closed requests still settle idle threads."
+    },
+    {
+      "sha": "8fc7f22941969d7a2c06929dc29aa86ae1b02f33",
+      "disposition": "port",
+      "notes": "Apply a rounded composer box shadow outside the clipped surface with legacy Android elevation and enabled primary button shadows. Local GlassSurface already passes the enum directly to GlassView."
+    },
+    {
+      "sha": "ac3a331918b7b25271058ae7e12f1e15772fb3de",
+      "disposition": "reject",
+      "notes": "Retain the standalone Messages Glass Lab reference project and local Expo lockfile resolutions. It is outside the production app."
+    },
+    {
+      "sha": "3251b7548b4f32c3e47b0e081cd40fd76de13709",
+      "disposition": "reject",
+      "notes": "Keep independent Not Codex package versions and release history."
+    },
+    {
+      "sha": "2bc9e8ef6ad57a2513e4552e8a0b21d53db859e6",
+      "disposition": "reject",
+      "notes": "Leave review governance to the Not Codex repository. The public project changes only its Macroscope policy."
     }
   ]
 }

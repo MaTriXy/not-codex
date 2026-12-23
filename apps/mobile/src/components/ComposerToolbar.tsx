@@ -275,7 +275,7 @@ export function ComposerToolbarButton(props: {
           opacity: props.disabled ? 0.55 : pressed ? 0.72 : 1,
           shadowColor: "#000",
           shadowOffset: { width: 0, height: isDarkMode ? 3 : 2 },
-          shadowOpacity: props.disabled ? 0 : isDarkMode ? 0.24 : 0.08,
+          shadowOpacity: props.disabled || variant !== "primary" ? 0 : isDarkMode ? 0.24 : 0.08,
           shadowRadius: isDarkMode ? 10 : 8,
         },
         props.style,

@@ -837,9 +837,27 @@ In particular, local Git pre-rewind backups can be the only recovery copy of
 the index. Keep these out of automatic scratch cleanup. The contiguous review
 boundary is unchanged. At this snapshot 20,043 commits remain unclassified.
 
+## Settling threads and rendering the composer
+
+Reviewed the contiguous range through `702a6ade3c69bf1c9ce06ad0451dbd8e0ecc7be9`.
+Keep the three-day inactivity default and the one-hour guard for recent work.
+Web and desktop now offer an independent merge switch. Closed pull requests,
+pending work and explicit overrides retain their existing behavior.
+
+The mobile composer sends the glass style directly to the native component.
+Apply the rounded shadow to the outer surface and limit button shadows to
+enabled primary actions. Keep the fallback for older Android devices.
+Keep the standalone glass experiment, local package versions and
+review policy. The Codex input reader already joins fragments at line breaks,
+limits message size in bytes and handles a final line at end of stream.
+
+The review covers 930 consecutive commits since the import. At `c8f9d13bc7`,
+20,038 remain unclassified. Keep the integration baseline in place while
+earlier deferrals remain open.
+
 ## Continuing the review
 
-Resume the [bounded audit](./t3code-sync.md#local-audit) at `38154388d7`. The
+Resume the [bounded audit](./t3code-sync.md#local-audit) at `4669eab8e0`. The
 orchestration replacement in `de34391427` touches 1,907 files and changes provider
 ownership. Test migration and reconnects using isolated copies of older databases.
 Review hosted services, analytics and product identity separately.

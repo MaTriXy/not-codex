@@ -72,6 +72,9 @@ describe("ClientSettings sidebar v2", () => {
     expect(settings.sidebarV2Enabled).toBe(true);
     expect(settings.sidebarV2ConfiguredByUser).toBe(false);
     expect(settings.sidebarAutoSettleAfterDays).toBe(3);
+    expect(settings.sidebarAutoSettleOnMerge).toBe(true);
+    const patch = decodeClientSettingsPatch({ sidebarAutoSettleOnMerge: false });
+    expect(decodeClientSettings(patch).sidebarAutoSettleOnMerge).toBe(false);
   });
 
   it("keeps unpin confirmation opt-in and patchable", () => {

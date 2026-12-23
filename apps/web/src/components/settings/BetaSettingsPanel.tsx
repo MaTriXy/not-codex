@@ -54,6 +54,9 @@ export function BetaSettingsPanel() {
   const sidebarV2Enabled = useClientSettings(
     (settings) => !settings.sidebarV2ConfiguredByUser || settings.sidebarV2Enabled,
   );
+  const sidebarAutoSettleOnMerge = useClientSettings(
+    (settings) => settings.sidebarAutoSettleOnMerge,
+  );
   const sidebarAutoSettleAfterDays = useClientSettings(
     (settings) => settings.sidebarAutoSettleAfterDays,
   );
@@ -81,8 +84,21 @@ export function BetaSettingsPanel() {
         {sidebarV2Enabled ? (
           <>
             <SettingsRow
+              title="Auto-settle threads after merge"
+              description="Settle idle threads when their pull request merges. Closed pull requests still settle idle threads."
+              control={
+                <Switch
+                  checked={sidebarAutoSettleOnMerge}
+                  onCheckedChange={(checked) =>
+                    updateSettings({ sidebarAutoSettleOnMerge: checked })
+                  }
+                  aria-label="Auto-settle threads after merge"
+                />
+              }
+            />
+            <SettingsRow
               title="Auto-settle inactive threads"
-              description="Threads with no activity for this long settle automatically. Threads on merged or closed PRs always settle."
+              description="Settle threads after the selected number of days without activity."
               control={
                 <Switch
                   checked={sidebarAutoSettleAfterDays !== null}

@@ -130,11 +130,19 @@ export function ComposerSurface(props: {
   // (needed to clip content to the pill shape) would clip the shadow on iOS.
   const shadowStyle: ViewStyle = {
     borderRadius: props.style.borderRadius,
-    shadowColor: "#000000",
-    shadowOpacity: props.isDarkMode ? 0.35 : 0.12,
-    shadowRadius: 14,
-    shadowOffset: { width: 0, height: 6 },
-    elevation: 10,
+    // Pre-Android 9 devices need elevation for an outset shadow.
+    ...(Platform.OS === "android" && Platform.Version < 28
+      ? { elevation: 10 }
+      : {
+          boxShadow: [
+            {
+              offsetX: 0,
+              offsetY: 6,
+              blurRadius: 28,
+              color: props.isDarkMode ? "rgba(0,0,0,0.35)" : "rgba(0,0,0,0.12)",
+            },
+          ],
+        }),
   };
 
   return (

@@ -244,6 +244,7 @@ export function effectiveSettled(
   options: {
     readonly now: string;
     readonly autoSettleAfterDays: number | null;
+    readonly autoSettleOnMerge?: boolean;
     readonly changeRequestState?: ChangeRequestStateLike | null;
   },
 ): boolean {
@@ -270,7 +271,10 @@ export function effectiveSettled(
   // "active" is the explicit keep-active pin: it suppresses auto-settle
   // until real activity clears it server-side.
   if (shell.settledOverride === "active") return false;
-  if (options.changeRequestState === "merged" || options.changeRequestState === "closed") {
+  if (
+    (options.changeRequestState === "merged" && options.autoSettleOnMerge !== false) ||
+    options.changeRequestState === "closed"
+  ) {
     // Only an idle thread settles on the merge signal: the signal itself
     // never clears, so without this guard fresh activity (a message sent in
     // a settled thread) would re-settle the moment its turn completed.

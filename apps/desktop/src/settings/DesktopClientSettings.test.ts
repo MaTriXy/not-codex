@@ -34,6 +34,7 @@ const clientSettings: ClientSettings = {
   fontSmoothing: true,
   favorites: [],
   providerModelPreferences: {},
+  sidebarAutoSettleOnMerge: true,
   sidebarAutoSettleAfterDays: 3,
   sidebarProjectGroupingMode: "repository_path",
   sidebarProjectGroupingOverrides: {
