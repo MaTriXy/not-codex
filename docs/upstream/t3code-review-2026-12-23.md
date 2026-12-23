@@ -278,8 +278,8 @@ type for older installations. History remains in request order. A new message
 joins the end even after earlier moves. An attempted move of a released run
 or a stale destination fails without changing delivery order.
 
-Queueing mobile attachments, steering restarts, automation
-notifications and delegated completion priority remain open.
+Steering restarts, automation notifications and delegated completion
+priority remain open.
 
 ## Public head at `05541bb566`
 
@@ -466,6 +466,25 @@ in a linked worktree, and saved state when another process blocks recovery.
 The public tip fixes PDF text matching across line breaks. Defer that change
 until the client has a PDF search layer. Of 20,147 commits in the audited
 range, 20,060 remain unclassified after these two decisions.
+
+## Mobile images in the waiting queue
+
+With `queuedImages`, `messageDispatch` and `queueAfterActive`, the mobile
+composer can queue images with or without text. Save image bytes and the
+command together in outbox version 5 before clearing the draft. Ordinary
+messages still use version 3 and queued text still uses version 4.
+A server downgrade leaves an unsupported image at the front of the thread.
+A connection failure retries the same message and command IDs.
+
+The server normalizes inline images before recording a V2 event. A failed
+batch removes files it already wrote. A duplicate dispatch preserves the
+original attachment and removes the extra copy. The tests cover storage,
+version changes, WebSocket retries and delivery of an image-only request
+after earlier work completes.
+
+This adapts the queue ordering guarantee in `3e5c575acc` to the existing
+inline transport. The audit through `65564c6f2d` has 20,059 unclassified
+commits after this decision.
 
 ## Continuing the review
 

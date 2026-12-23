@@ -159,8 +159,7 @@ export function useThreadComposerState() {
     capabilities?.queueAfterActive &&
     selectedThreadShell.runtimeMode === runtimeMode &&
     selectedThreadShell.interactionMode === interactionMode &&
-    draftAttachments.length === 0 &&
-    draftMessage.trim(),
+    (draftAttachments.length > 0 ? capabilities.queuedImages : draftMessage.trim()),
   );
   const onSendMessage = useCallback(
     async (mode?: "queue_after_active") => {
@@ -177,11 +176,12 @@ export function useThreadComposerState() {
         return null;
       }
 
+      const queueAfterActive = mode === "queue_after_active";
       const messageDispatchSource = mobileMessageDispatchSource(
         supportsMessageDispatch,
         attachments.length,
+        queueAfterActive && capabilities?.queuedImages === true,
       );
-      const queueAfterActive = mode === "queue_after_active";
       if (
         queueAfterActive &&
         (!canQueueMessage ||
@@ -228,6 +228,7 @@ export function useThreadComposerState() {
       selectedThreadShell,
       supportsMessageDispatch,
       capabilities?.threadModelSelection,
+      capabilities?.queuedImages,
       canQueueMessage,
       resolveDraftModel,
     ],

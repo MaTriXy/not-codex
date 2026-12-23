@@ -187,7 +187,18 @@ describe("environment commands", () => {
           threadId: ThreadId.make("thread"),
           messageId: MessageId.make("waiting"),
           text: "later",
-          attachments: [],
+          attachments:
+            creationSource === "mobile"
+              ? [
+                  {
+                    type: "image" as const,
+                    name: "picture.png",
+                    mimeType: "image/png",
+                    sizeBytes: 6,
+                    dataUrl: "data:image/png;base64,cGl4ZWxz",
+                  },
+                ]
+              : [],
           creationSource,
         } as const;
         yield* queueThreadMessage(input).pipe(

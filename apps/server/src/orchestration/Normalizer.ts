@@ -254,6 +254,8 @@ export const normalizeDispatchCommand = (command: ClientOrchestrationCommand) =>
                 }),
             ),
           );
+          // No event refers to this new file if a later attachment fails.
+          claimedAttachmentPaths.push(attachmentPath);
           yield* fileSystem.writeFile(attachmentPath, bytes).pipe(
             Effect.mapError(
               () =>
@@ -292,7 +294,9 @@ export const normalizeOrReplayDispatch = Effect.fn("Normalizer.normalizeOrReplay
     const normalized = yield* Effect.result(normalizeDispatchCommand(command));
     if (normalized._tag === "Success") return { command: normalized.success } as const;
     if (command.type === "message.dispatch" && command.attachments.length > 0) {
-      const replay = yield* engine.replayCommand(command);
+      // Replay checks the command, thread, message and dispatch mode. Never
+      // let unnormalized inline payloads cross the durable command boundary.
+      const replay = yield* engine.replayCommand({ ...command, attachments: [] });
       if (replay) return { sequence: replay.sequence } as const;
     }
     return yield* normalized.failure;
@@ -325,7 +329,7 @@ export const cleanupUncommittedAttachments = Effect.fn("Normalizer.cleanupUncomm
       if (
         !original ||
         ("dataUrl" in original
-          ? reason !== "replayed"
+          ? command.type !== "message.dispatch" && reason !== "replayed"
           : parseThreadSegmentFromAttachmentId(original.id) !== PENDING_ATTACHMENT_THREAD_SEGMENT)
       ) {
         continue;

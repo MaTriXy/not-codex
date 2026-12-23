@@ -25,6 +25,7 @@ const THREAD_OUTBOX_SCHEMA_VERSION = 3;
 // Older readers ignore unknown versions. Never let one interpret an explicit
 // wait as a steering command. Ordinary sends stay readable by those clients.
 const WAITING_MESSAGE_SCHEMA_VERSION = 4;
+const WAITING_IMAGE_SCHEMA_VERSION = 5;
 const THREAD_OUTBOX_MAX_RETRY_DELAY_MS = 16_000;
 
 const QueuedThreadCreationSchema = Schema.Struct({
@@ -45,6 +46,7 @@ export const QueuedThreadMessageSchema = Schema.Struct({
     2,
     THREAD_OUTBOX_SCHEMA_VERSION,
     WAITING_MESSAGE_SCHEMA_VERSION,
+    WAITING_IMAGE_SCHEMA_VERSION,
   ]),
   environmentId: EnvironmentId,
   threadId: ThreadId,
@@ -64,15 +66,18 @@ export const QueuedThreadMessageSchema = Schema.Struct({
   createdAt: IsoDateTime,
 }).check(
   Schema.makeFilter((message) => {
-    if (message.schemaVersion !== WAITING_MESSAGE_SCHEMA_VERSION)
-      return !message.queueAfterActive || "Waiting messages require outbox version 4.";
+    if (message.schemaVersion < WAITING_MESSAGE_SCHEMA_VERSION)
+      return !message.queueAfterActive || "Waiting messages require a newer outbox version.";
+    const hasImages = message.attachments.length > 0;
     return (
       (message.queueAfterActive &&
         message.messageDispatchSource === "mobile" &&
         !message.creation &&
-        message.attachments.length === 0 &&
-        message.text.trim().length > 0) ||
-      "Waiting messages must be text for an existing thread."
+        (hasImages
+          ? message.schemaVersion === WAITING_IMAGE_SCHEMA_VERSION
+          : message.schemaVersion === WAITING_MESSAGE_SCHEMA_VERSION &&
+            message.text.trim().length > 0)) ||
+      "Waiting messages require text or images for an existing thread and a compatible outbox version."
     );
   }),
 );
@@ -112,8 +117,11 @@ export interface QueuedThreadMessage {
 export function mobileMessageDispatchSource(
   supported: boolean | undefined,
   inlineImageCount: number,
+  supportsQueuedImages = false,
 ): "mobile" | undefined {
-  return supported === true && inlineImageCount === 0 ? "mobile" : undefined;
+  return supported === true && (inlineImageCount === 0 || supportsQueuedImages)
+    ? "mobile"
+    : undefined;
 }
 
 export interface ThreadSettingsSnapshot {
@@ -139,7 +147,9 @@ export function encodeQueuedThreadMessage(message: QueuedThreadMessage): unknown
   return encodeStoredQueuedThreadMessage({
     ...message,
     schemaVersion: message.queueAfterActive
-      ? WAITING_MESSAGE_SCHEMA_VERSION
+      ? message.attachments.length > 0
+        ? WAITING_IMAGE_SCHEMA_VERSION
+        : WAITING_MESSAGE_SCHEMA_VERSION
       : THREAD_OUTBOX_SCHEMA_VERSION,
   });
 }
@@ -192,6 +202,8 @@ export function resolveThreadOutboxDeliveryAction(input: {
   readonly supportsMessageDispatch?: boolean | undefined;
   readonly queueAfterActive?: boolean | undefined;
   readonly supportsQueueAfterActive?: boolean | undefined;
+  readonly hasInlineImages?: boolean;
+  readonly supportsQueuedImages?: boolean | undefined;
 }): ThreadOutboxDeliveryAction {
   if (input.queueAfterActive && (input.isCreation || !input.messageDispatchSource)) return "wait";
   if (input.isCreation) {
@@ -212,7 +224,11 @@ export function resolveThreadOutboxDeliveryAction(input: {
   // queued command until its protocol is available again.
   if (input.modelSelectionCommand && !input.supportsModelSelectionCommand) return "wait";
   if (input.messageDispatchSource && !input.supportsMessageDispatch) return "wait";
-  if (input.queueAfterActive && !input.supportsQueueAfterActive) return "wait";
+  if (
+    input.queueAfterActive &&
+    (!input.supportsQueueAfterActive || (input.hasInlineImages && !input.supportsQueuedImages))
+  )
+    return "wait";
   return input.environmentConnected ? "send" : "wait";
 }
 

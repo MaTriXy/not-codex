@@ -86,6 +86,67 @@ describe("thread outbox", () => {
     ).toThrow();
   });
 
+  it("holds a queued image ahead of later text until the connected server supports it", () => {
+    const message = {
+      ...queuedMessage({ messageId: "image", createdAt: "2026-06-08T10:00:00.000Z" }),
+      messageDispatchSource: "mobile",
+      queueAfterActive: true,
+      text: "",
+      attachments: [
+        {
+          type: "image",
+          name: "screenshot.png",
+          id: "local",
+          mimeType: "image/png",
+          sizeBytes: 6,
+          dataUrl: "data:image/png;base64,cGl4ZWxz",
+        },
+      ],
+    } as const;
+    expect(mobileMessageDispatchSource(true, 1, true)).toBe("mobile");
+    expect(mobileMessageDispatchSource(false, 1, true)).toBeUndefined();
+    const encoded = encodeQueuedThreadMessage(message);
+    expect(encoded).toMatchObject({ schemaVersion: 5 });
+    const saved = decodeQueuedThreadMessage(encoded);
+    expect(saved).toEqual(message);
+    expect(() => decodeQueuedThreadMessage({ ...message, schemaVersion: 4 })).toThrow();
+    expect(() =>
+      decodeQueuedThreadMessage({ ...message, schemaVersion: 5, attachments: [], text: "hi" }),
+    ).toThrow();
+    const later = queuedMessage({ messageId: "later", createdAt: "2026-06-08T10:00:01.000Z" });
+    expect(Object.values(groupQueuedThreadMessages([later, saved]))).toEqual([[saved, later]]);
+    const input = {
+      isCreation: false,
+      threadExists: true,
+      shellStatus: "live",
+      environmentConnected: true,
+      threadBusy: true,
+      messageDispatchSource: saved.messageDispatchSource,
+      queueAfterActive: saved.queueAfterActive,
+      supportsMessageDispatch: true,
+      supportsQueueAfterActive: true,
+      hasInlineImages: saved.attachments.length > 0,
+    } as const;
+    expect(resolveThreadOutboxDeliveryAction(input)).toBe("wait");
+    expect(resolveThreadOutboxDeliveryAction({ ...input, supportsQueuedImages: true })).toBe(
+      "send",
+    );
+    expect(
+      resolveThreadOutboxDeliveryAction({
+        ...input,
+        supportsQueuedImages: true,
+        environmentConnected: false,
+      }),
+    ).toBe("wait");
+    expect(
+      resolveThreadOutboxFailureAction({
+        stage: "start-turn",
+        interrupted: false,
+        error: { _tag: "ConnectionTransientError" },
+      }),
+    ).toBe("retry");
+  });
+
   it("leaves waiting sends in storage if only immediate V2 dispatch is available", () => {
     const input = {
       isCreation: false,
