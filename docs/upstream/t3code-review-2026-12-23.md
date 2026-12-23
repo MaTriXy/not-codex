@@ -1390,8 +1390,7 @@ and use its receipt for delivery. A failed move never resends the prompt.
 Use the root assistant message and tool ID to avoid nested tools and
 earlier commands that later calls might depend on. Recheck pending input,
 approvals, task state and the live turn on retries. Apply the prompt
-clarification from `0633beaea7` with our product name. The separate
-background wait MCP tool remains unported.
+clarification from `0633beaea7` with our product name. See [Claude background waits](#claude-background-waits) for the MCP tool.
 
 ## Bounded live streams
 
@@ -1813,8 +1812,8 @@ Track shell commands and MCP tasks in the Claude process that owns them.
 A failed turn can leave that process running. A replacement session ID
 changes the resume cursor but keeps the task list for that process.
 
-An incomplete list cannot remove work. An empty list releases the thread
-while the adapter waits for final results. Ignore duplicate notifications
+An incomplete list cannot remove work. An empty list releases unmarked
+work while the adapter waits for final results. Ignore duplicate notifications
 and stale lists for finished commands. A resumed agent can finish again.
 
 Sidebar updates carry task IDs, types, start times and activity IDs.
@@ -1823,7 +1822,34 @@ leaves the latest page. Command text stays out of sidebar updates.
 
 Continue reviewing `16a6c1c41f`, `447c0129cc` and `53d5d58190`.
 The details view still needs live output and links to child work.
-Explicit waits and automatic wake turns require additional engine work.
+Automatic wake turns require additional engine work.
+
+## Claude background waits
+
+Adapt `b9381c257d`, `613d1ac4f9` and `0633beaea7` to the existing Not Codex
+MCP server. Claude receives `mcp__notcodex__background_wait` when the server
+issues a credential. Check the environment, thread, provider instance and
+session before routing the call. A new process gets a new binding.
+
+Accept one to twenty task IDs. Match only live top-level jobs owned by the
+caller. A wait with no matches fails. An explicit release can succeed after
+the task ends. Serialize requests with native task events. Keep the original
+activity and start time when only the wait changes.
+
+An awaited command keeps the thread working between turns. A request for
+user action takes priority over other waits. An empty task list clears the
+input prompt while the thread waits for the final result. Completion, Stop
+or session exit clears the wait. Mobile and web use the same rules for
+input, snooze and settlement.
+
+Continue reviewing `91ea0e18eb`, `a3ec5c2e55`, `29426f3f6a`, `c4419dadd9`
+and `53d5d58190`. Automatic wake turns, restart recovery, OpenCode waits
+and relay reporting remain open.
+
+In an isolated browser test, the simulated Claude process sent an assistant
+reply and a result after the final task notification. The timeline showed
+that reply once after reload. The run projection still contained only the
+original user run. Cover this case when adding wake turns to run history.
 
 ## Continuing the review
 

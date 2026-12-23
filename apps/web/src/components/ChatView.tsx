@@ -1,3 +1,4 @@
+import { backgroundWait } from "@notcodex/shared/backgroundTasks";
 import {
   armFreshSession,
   disarmFreshSession,
@@ -2385,11 +2386,14 @@ function ChatViewContent(props: ChatViewProps) {
             aria-hidden="true"
           />
         ),
-        title: working
-          ? liveCount > 0
-            ? `${liveCount} ${liveCount === 1 ? "agent" : "agents"} working in the background`
-            : "Background work running"
-          : "Monitoring in the background",
+        title:
+          backgroundWait(backgroundTasks) === "input"
+            ? "Background work needs your input"
+            : working
+              ? liveCount > 0
+                ? `${liveCount} ${liveCount === 1 ? "agent" : "agents"} working in the background`
+                : "Background work running"
+              : "Monitoring in the background",
         actions: (
           <>
             {backgroundTasks?.length ? (

@@ -1,3 +1,4 @@
+import { needsBackgroundInput } from "@notcodex/shared/backgroundTasks";
 import * as React from "react";
 import type { ContextMenuItem } from "@notcodex/contracts";
 import type { SidebarProjectSortOrder, SidebarThreadSortOrder } from "@notcodex/contracts/settings";
@@ -102,6 +103,7 @@ type ThreadStatusInput = Pick<
   | "interactionMode"
   | "latestTurn"
   | "session"
+  | "backgroundTasks"
   | "backgroundLiveness"
 > & {
   lastVisitedAt?: string | undefined;
@@ -450,14 +452,18 @@ export type SidebarV2Status = "approval" | "input" | "working" | "monitoring" | 
 
 type SidebarV2StatusInput = Pick<
   SidebarThreadSummary,
-  "hasPendingApprovals" | "hasPendingUserInput" | "session" | "backgroundLiveness"
+  | "hasPendingApprovals"
+  | "hasPendingUserInput"
+  | "session"
+  | "backgroundLiveness"
+  | "backgroundTasks"
 >;
 
 export function resolveSidebarV2Status(thread: SidebarV2StatusInput): SidebarV2Status {
   if (thread.hasPendingApprovals) {
     return "approval";
   }
-  if (thread.hasPendingUserInput) {
+  if (thread.hasPendingUserInput || needsBackgroundInput(thread)) {
     return "input";
   }
   if (thread.session?.status === "running" || thread.session?.status === "starting") {
@@ -647,7 +653,7 @@ export function resolveThreadStatusPill(input: {
     };
   }
 
-  if (thread.hasPendingUserInput) {
+  if (thread.hasPendingUserInput || needsBackgroundInput(thread)) {
     return {
       label: "Awaiting Input",
       colorClass: "text-indigo-600 dark:text-indigo-300/90",

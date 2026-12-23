@@ -1,3 +1,4 @@
+import { needsBackgroundInput, backgroundWait } from "@notcodex/shared/backgroundTasks";
 import type { StatusTone } from "../../components/StatusPill";
 import type { OrchestrationLatestTurn, OrchestrationSession } from "@notcodex/contracts";
 import { EnvironmentThreadShell } from "@notcodex/client-runtime/state/shell";
@@ -24,6 +25,16 @@ export interface ThreadStatusPresentation extends StatusTone {
   /** Whether the indicator represents in-flight activity. */
   readonly pulse: boolean;
 }
+
+const workingStatus: ThreadStatusPresentation = {
+  kind: "working",
+  label: "Working",
+  pillClassName: "bg-sky-500/12 dark:bg-sky-500/16",
+  textClassName: "text-sky-700 dark:text-sky-300",
+  iconColor: "#0a84ff",
+  iconBackground: "rgba(10,132,255,0.22)",
+  pulse: true,
+};
 
 /** Neutral icon colors for threads with no actionable status. */
 export const THREAD_STATUS_NEUTRAL_ICON = {
@@ -61,7 +72,7 @@ export function resolveThreadStatus(
     };
   }
 
-  if (thread.hasPendingUserInput) {
+  if (thread.hasPendingUserInput || needsBackgroundInput(thread)) {
     return {
       kind: "awaiting-input",
       label: "Awaiting Input",
@@ -73,17 +84,7 @@ export function resolveThreadStatus(
     };
   }
 
-  if (thread.session?.status === "running") {
-    return {
-      kind: "working",
-      label: "Working",
-      pillClassName: "bg-sky-500/12 dark:bg-sky-500/16",
-      textClassName: "text-sky-700 dark:text-sky-300",
-      iconColor: "#0a84ff",
-      iconBackground: "rgba(10,132,255,0.22)",
-      pulse: true,
-    };
-  }
+  if (thread.session?.status === "running") return workingStatus;
 
   if (thread.session?.status === "starting") {
     return {
@@ -125,5 +126,5 @@ export function resolveThreadStatus(
     };
   }
 
-  return null;
+  return backgroundWait(thread.backgroundTasks) === "working" ? workingStatus : null;
 }

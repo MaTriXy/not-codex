@@ -9,6 +9,7 @@ import type { WorkspaceCheckpointBase } from "../../checkpointing/Utils.ts";
  */
 import type {
   CheckpointRef,
+  BackgroundTaskWait,
   OrchestrationCheckpointSummary,
   OrchestrationProject,
   OrchestrationProjectShell,
@@ -64,6 +65,7 @@ export interface ProjectionFullThreadDiffContext {
 export interface ProjectionSnapshotQueryShape {
   /** Read live background activity without loading shell rows for a whole project. */
   readonly hasBackgroundWork?: (threadId: ThreadId) => boolean;
+  readonly getBackgroundWait?: (threadId: ThreadId) => BackgroundTaskWait | null;
   /**
    * Read the lightweight command snapshot used to bootstrap the in-memory
    * orchestration engine without hydrating message/activity/checkpoint bodies.

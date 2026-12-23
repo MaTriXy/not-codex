@@ -1,3 +1,4 @@
+import { backgroundWait } from "@notcodex/shared/backgroundTasks";
 import type { OrchestrationThreadShell } from "@notcodex/contracts";
 
 export type ChangeRequestStateLike = "open" | "closed" | "merged";
@@ -78,11 +79,21 @@ export function hasQueuedTurnStart(
 export function canSettle(
   shell: Pick<
     OrchestrationThreadShell,
-    "hasPendingApprovals" | "hasPendingUserInput" | "session" | "latestUserMessageAt" | "latestTurn"
+    | "backgroundTasks"
+    | "hasPendingApprovals"
+    | "hasPendingUserInput"
+    | "session"
+    | "latestUserMessageAt"
+    | "latestTurn"
   >,
   options: { readonly now: string },
 ): boolean {
-  if (shell.hasPendingApprovals || shell.hasPendingUserInput) return false;
+  if (
+    shell.hasPendingApprovals ||
+    shell.hasPendingUserInput ||
+    backgroundWait(shell.backgroundTasks)
+  )
+    return false;
   if (shell.session?.status === "starting" || shell.session?.status === "running") return false;
   // Queued work is as blocked-on-progress as a live session: settling it
   // (or auto-settling it on a closed PR) would hide a just-requested turn.
@@ -98,6 +109,7 @@ export function canSettle(
  */
 export type ThreadSnoozeShell = Pick<
   OrchestrationThreadShell,
+  | "backgroundTasks"
   | "snoozedUntil"
   | "snoozedAt"
   | "hasPendingApprovals"
@@ -116,7 +128,12 @@ export type ThreadSnoozeShell = Pick<
  * effectiveSettled.
  */
 export function threadRaisedHandWhileSnoozed(shell: ThreadSnoozeShell): boolean {
-  if (shell.hasPendingApprovals || shell.hasPendingUserInput) return true;
+  if (
+    shell.hasPendingApprovals ||
+    shell.hasPendingUserInput ||
+    backgroundWait(shell.backgroundTasks) === "input"
+  )
+    return true;
   // Only a FRESH failure raises the hand: a thread snoozed while already
   // failed stays snoozed — that snooze was the user saying "I saw it, not
   // now". session.updatedAt stamps the status edge, so an error newer than
@@ -149,11 +166,21 @@ export function threadRaisedHandWhileSnoozed(shell: ThreadSnoozeShell): boolean 
 export function canSnooze(
   shell: Pick<
     OrchestrationThreadShell,
-    "hasPendingApprovals" | "hasPendingUserInput" | "latestUserMessageAt" | "latestTurn" | "session"
+    | "backgroundTasks"
+    | "hasPendingApprovals"
+    | "hasPendingUserInput"
+    | "latestUserMessageAt"
+    | "latestTurn"
+    | "session"
   >,
   options: { readonly now: string },
 ): boolean {
-  if (shell.hasPendingApprovals || shell.hasPendingUserInput) return false;
+  if (
+    shell.hasPendingApprovals ||
+    shell.hasPendingUserInput ||
+    backgroundWait(shell.backgroundTasks) === "input"
+  )
+    return false;
   if (hasQueuedTurnStart(shell, options)) return false;
   return true;
 }
@@ -249,7 +276,12 @@ export function effectiveSettled(
   },
 ): boolean {
   // Blocked work must remain visible even when a user explicitly settled it.
-  if (shell.hasPendingApprovals || shell.hasPendingUserInput) return false;
+  if (
+    shell.hasPendingApprovals ||
+    shell.hasPendingUserInput ||
+    backgroundWait(shell.backgroundTasks)
+  )
+    return false;
   if (shell.session?.status === "starting" || shell.session?.status === "running") return false;
   if (hasQueuedTurnStart(shell, { now: options.now })) {
     // The queued-turn blocker alone is forgivable: it is clock-derived, and

@@ -14,6 +14,7 @@ import type {
 import {
   ApprovalRequestId,
   ClaudeSettings,
+  EnvironmentId,
   ProviderDriverKind,
   ProviderItemId,
   ProviderRuntimeEvent,
@@ -36,6 +37,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import { attachmentRelativePath } from "../../attachmentStore.ts";
 import { ServerConfig } from "../../config.ts";
+import * as McpProviderSession from "../../mcp/McpProviderSession.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import { ProviderAdapterProcessError, ProviderAdapterValidationError } from "../Errors.ts";
 import type { ClaudeAdapterShape } from "../Services/ClaudeAdapter.ts";
@@ -2652,6 +2654,97 @@ describe("ClaudeAdapterLive", () => {
       }).pipe(Effect.provide(harness.layer));
     },
   );
+
+  it.effect("binds background waits to live top-level work through native session changes", () => {
+    const harness = makeHarness();
+    const scope = {
+      threadId: THREAD_ID,
+      environmentId: EnvironmentId.make("local"),
+      providerInstanceId: ProviderInstanceId.make("custom-claude"),
+      providerSessionId: "wait-session",
+      capabilities: new Set<"preview">(),
+      issuedAt: 1,
+    };
+    return Effect.gen(function* () {
+      McpProviderSession.setMcpProviderSession({
+        ...scope,
+        endpoint: "http://localhost/mcp",
+        authorizationHeader: "Bearer test",
+      });
+      const adapter = yield* ClaudeAdapter;
+      yield* adapter.startSession({
+        threadId: THREAD_ID,
+        provider: ProviderDriverKind.make("claudeAgent"),
+        runtimeMode: "full-access",
+      });
+      const options = harness.getLastCreateQueryInput()?.options;
+      assert.isTrue(options?.allowedTools?.includes("mcp__notcodex__background_wait"));
+      const prompt = options?.systemPrompt;
+      assert.isTrue(
+        typeof prompt === "object" &&
+          !Array.isArray(prompt) &&
+          prompt.append?.includes("mcp__notcodex__background_wait"),
+      );
+      const wait = McpProviderSession.backgroundWaitFor(scope);
+      assert.isDefined(wait);
+      yield* adapter.sendTurn({ threadId: THREAD_ID, input: "Build", attachments: [] });
+      let n = 0;
+      const emit = (data: Record<string, unknown>) =>
+        harness.query.emit({
+          type: "system",
+          session_id: "old",
+          uuid: "bg-" + n++,
+          ...data,
+        } as unknown as SDKMessage);
+      const shell = { task_id: "shell", task_type: "local_bash", description: "Build" };
+      const child = { ...shell, task_id: "nested", parent_task_id: "agent" };
+      const level = (tasks: unknown[]) => emit({ subtype: "background_tasks_changed", tasks });
+      const until = (predicate: (e: ProviderRuntimeEvent) => boolean) =>
+        adapter.streamEvents.pipe(
+          Stream.takeUntil(predicate),
+          Stream.runCollect,
+          Effect.map(Array.from<ProviderRuntimeEvent>),
+        );
+      emit({ subtype: "init", model: "sonnet" });
+      level([shell, child]);
+      emit({ subtype: "init", model: "sonnet", session_id: "new" });
+      yield* until((e) => e.type === "thread.started" && e.payload.providerThreadId === "new");
+      assert.deepEqual(
+        yield* wait({ taskIds: ["shell", "shell", "nested", "unknown"], needsUserAction: true }),
+        { matched: ["shell"], unmatched: ["nested", "unknown"] },
+      );
+      yield* wait({ taskIds: ["shell"], needsUserAction: true });
+      level([child, shell]);
+      yield* wait({ taskIds: ["shell"], waiting: false, needsUserAction: true });
+      yield* wait({ taskIds: ["shell"], needsUserAction: true });
+      level([]);
+      emit({
+        subtype: "task_notification",
+        task_id: "shell",
+        status: "completed",
+        summary: "Built",
+      });
+      const events = yield* until((e) => e.type === "task.completed");
+      assert.deepEqual(
+        events.flatMap((e) =>
+          e.type === "task.updated" && e.payload.taskId === "shell"
+            ? [e.payload.backgroundWait]
+            : [],
+        ),
+        ["input", null, "input", "working"],
+      );
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(wait({ taskIds: ["shell"] }))));
+      assert.deepEqual(yield* wait({ taskIds: ["shell"], waiting: false }), {
+        matched: [],
+        unmatched: ["shell"],
+      });
+      yield* adapter.stopSession(THREAD_ID);
+      assert.isUndefined(McpProviderSession.backgroundWaitFor(scope));
+    }).pipe(
+      Effect.provide(harness.layer),
+      Effect.ensuring(Effect.sync(() => McpProviderSession.clearMcpProviderSession(THREAD_ID))),
+    );
+  });
 
   it.effect("keeps Claude background work after a failed turn and stops it on session exit", () => {
     const harness = makeHarness();

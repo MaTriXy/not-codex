@@ -603,6 +603,21 @@ const makeOrchestrationEngine = Effect.gen(function* () {
             yield* workspaceIdentity.canonicalizeReadModelRequired(commandReadModel);
         }
 
+        if (
+          canonicalCommand.type === "thread.settle" ||
+          canonicalCommand.type === "thread.snooze"
+        ) {
+          const wait = projectionSnapshotQuery.getBackgroundWait?.(canonicalCommand.threadId);
+          if (wait === "input" || (wait && canonicalCommand.type === "thread.settle")) {
+            return yield* new OrchestrationCommandInvariantError({
+              commandType: canonicalCommand.type,
+              detail:
+                wait === "input"
+                  ? "Background work needs your input."
+                  : "Wait for background work to finish before settling this thread.",
+            });
+          }
+        }
         const control =
           canonicalCommand.type === "thread.workspace.move" ||
           canonicalCommand.type === "thread.merge_back" ||

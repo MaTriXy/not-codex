@@ -9,6 +9,8 @@ import { McpSchema, McpServer } from "effect/unstable/ai";
 import { HttpBody, HttpClient, HttpRouter, HttpServerResponse } from "effect/unstable/http";
 
 import * as McpHttpServer from "./McpHttpServer.ts";
+import * as McpProviderSession from "./McpProviderSession.ts";
+import { BackgroundWaitRegistrationLive } from "./toolkits/orchestrator/backgroundWait.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as PreviewAutomationBroker from "./PreviewAutomationBroker.ts";
 
@@ -36,6 +38,63 @@ const client = McpSchema.McpServerClient.of({
 const TestLayer = McpHttpServer.PreviewToolkitRegistrationLive.pipe(
   Layer.provideMerge(McpServer.McpServer.layer),
   Layer.provideMerge(PreviewAutomationBroker.layer.pipe(Layer.provide(NodeServices.layer))),
+);
+
+it.effect("routes background_wait only to the current authenticated provider process", () =>
+  Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const tool = server.tools.find((entry) => entry.tool.name === "background_wait");
+    expect(tool?.tool.annotations?.readOnlyHint).toBe(true);
+    expect(tool?.tool._meta?.["anthropic/alwaysLoad"]).toBe(true);
+    const config = {
+      ...invocation,
+      endpoint: "http://localhost/mcp",
+      authorizationHeader: "Bearer test",
+    };
+    const call = (args: Record<string, unknown>, scope = invocation) =>
+      server
+        .callTool({ name: "background_wait", arguments: args })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+    const request = { taskIds: ["build"] };
+    expect((yield* call(request)).isError).toBe(true);
+    McpProviderSession.setMcpProviderSession(config);
+    let calls = 0;
+    const unbind = McpProviderSession.bindBackgroundWait(config, (input) => {
+      calls++;
+      return Effect.succeed({ matched: input.taskIds, unmatched: [] });
+    });
+    for (const invalid of [
+      { taskIds: [] },
+      { taskIds: ["  "] },
+      { taskIds: Array(21).fill("a") },
+      { taskId: "a" },
+      { ...request, waiting: "false" },
+    ]) {
+      expect((yield* call(invalid)).isError).toBe(true);
+    }
+    for (const other of [
+      { providerSessionId: "old" },
+      { threadId: ThreadId.make("other") },
+      { environmentId: EnvironmentId.make("other") },
+      { providerInstanceId: ProviderInstanceId.make("other") },
+    ]) {
+      expect((yield* call(request, { ...invocation, ...other })).isError).toBe(true);
+    }
+    expect(calls).toBe(0);
+    expect((yield* call(request)).structuredContent).toEqual({ matched: ["build"], unmatched: [] });
+    McpProviderSession.setMcpProviderSession({ ...config, providerSessionId: "next" });
+    unbind();
+    expect((yield* call(request)).isError).toBe(true);
+    expect(calls).toBe(1);
+  }).pipe(
+    Effect.provide(
+      BackgroundWaitRegistrationLive.pipe(Layer.provideMerge(McpServer.McpServer.layer)),
+    ),
+    Effect.ensuring(Effect.sync(() => McpProviderSession.clearMcpProviderSession(threadId))),
+  ),
 );
 
 it("normalizes empty successful notification responses to accepted", () => {
