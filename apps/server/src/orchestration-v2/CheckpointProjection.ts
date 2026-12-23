@@ -70,7 +70,7 @@ export const makeCheckpointProjection = Effect.gen(function* () {
       LEFT JOIN projection_turns parent ON parent.thread_id=t.thread_id
         AND parent.checkpoint_turn_count=t.checkpoint_turn_count-1
       WHERE r.thread_id=${threadId} AND r.ordinal>${afterOrdinal} AND r.ordinal<=${throughOrdinal}
-        AND r.status!='rolled_back' AND a.status!='superseded'
+        AND r.status!='rolled_back'
         AND t.checkpoint_turn_count IS NOT NULL AND t.completed_at IS NOT NULL
       ORDER BY r.ordinal,a.attempt_ordinal`;
     const checkpoints: OrchestrationV2Checkpoint[] = [];

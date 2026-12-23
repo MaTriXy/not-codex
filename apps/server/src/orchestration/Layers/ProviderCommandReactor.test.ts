@@ -6192,6 +6192,331 @@ describe("ProviderCommandReactor", () => {
     expect(h.sendTurn).toHaveBeenCalledTimes(2);
   });
 
+  async function restartFixture(options: Parameters<typeof createHarness>[0] = {}) {
+    const h = await createHarness(options);
+    const turn = turnFor("thread-1");
+    const threadId = turn.threadId;
+    await h.runEffect(h.engine.dispatch(turn));
+    await waitFor(async () => (await h.history()).runs[0]?.status === "running");
+    const runId = (await h.history()).runs[0]!.id;
+    const setActive = makeActiveSessionSetter(h, turn, ProviderInstanceId.make("codex"));
+    const bind = async (id: string) => {
+      h.runtimeSessions[0] = {
+        ...h.runtimeSessions[0]!,
+        status: "running",
+        activeTurnId: asTurnId(id),
+      };
+      await setActive(id);
+    };
+    await bind("turn-1");
+    const restart = (n: number) =>
+      ({
+        ...queueAfterActive("replacement-" + n),
+        creationSource: "mobile",
+        dispatchMode: { type: "restart_active", targetRunId: runId },
+      }) as const;
+    const complete = async (id: string, confirmed = true) => {
+      const { activeTurnId: _, ...session } = h.runtimeSessions[0]!;
+      h.runtimeSessions[0] = { ...session, status: "ready" };
+      return h.runEffect(
+        h.engine.dispatch({
+          type: "thread.session.set",
+          threadId,
+          commandId: CommandId.make("terminal-" + id),
+          ...(confirmed ? { completedTurnId: asTurnId(id) } : {}),
+          createdAt: turn.createdAt,
+          session: {
+            threadId,
+            status: "ready",
+            providerName: "codex",
+            providerInstanceId: ProviderInstanceId.make("codex"),
+            activeTurnId: null,
+            lastError: null,
+            updatedAt: turn.createdAt,
+            runtimeMode: "approval-required",
+          },
+        }),
+      );
+    };
+    return { h, threadId, runId, bind, restart, complete };
+  }
+
+  it("restarts the same active run twice after terminal confirmation and preserves queue and checkpoints", async () => {
+    const { h, threadId, runId, bind, restart, complete } = await restartFixture();
+    await h.runEffect(h.engine.dispatch(queueAfterActive("neighbor")));
+    for (const n of [1, 2]) {
+      const original = await h.runEffect(h.engine.dispatch(restart(n)));
+      await h.drain();
+      expect(h.interruptTurn.mock.calls).toHaveLength(n);
+      expect(h.interruptTurn).toHaveBeenLastCalledWith({ threadId, turnId: "turn-" + n });
+      expect(h.sendTurn.mock.calls).toHaveLength(n);
+      await expect(h.runEffect(h.engine.dispatch(restart(42)))).rejects.toThrow(
+        /restart is already pending/,
+      );
+      const turnId = asTurnId("turn-" + (n + 1));
+      h.sendTurn.mockImplementationOnce(() => Effect.succeed({ threadId, turnId }));
+      await complete("turn-" + n);
+      await waitFor(async () => (await h.history()).attempts[n]?.status === "running");
+      await bind(turnId);
+      await h.runEffect(
+        h.engine.dispatch({
+          type: "thread.turn.diff.complete",
+          commandId: CommandId.make("old-checkpoint-" + n),
+          threadId,
+          turnId: asTurnId("turn-" + n),
+          checkpointTurnCount: n,
+          checkpointRef: CheckpointRef.make("refs/checkpoints/" + n),
+          status: "ready",
+          files: [],
+          completedAt: "2026-01-01T00:01:00Z",
+          createdAt: "2026-01-01T00:01:00Z",
+        }),
+      );
+      const history = await h.history();
+      expect(history.runs).toMatchObject([
+        {
+          id: runId,
+          status: "running",
+          ordinal: 1,
+          userMessageId: restart(n).messageId,
+          checkpointId: null,
+        },
+        { ordinal: 2, status: "queued" },
+      ]);
+      expect(history.attempts[n - 1]).toMatchObject({
+        runId,
+        status: "superseded",
+        providerTurnId: "turn-" + n,
+      });
+      expect(history.attempts[n]).toMatchObject({
+        runId,
+        reason: "steering_restart",
+        status: "running",
+        attemptOrdinal: n + 1,
+        providerTurnId: turnId,
+      });
+      expect(new Set(history.attempts.map((a) => a.rootNodeId)).size).toBe(n + 1);
+      expect(history.checkpoints).toHaveLength(n);
+      expect((await h.detail())?.waitingRuns).toMatchObject([{ messageId: "queued-neighbor" }]);
+      expect(await h.runEffect(h.engine.dispatch(restart(n)))).toMatchObject({
+        replayed: true,
+        sequence: original.sequence,
+      });
+      await expect(
+        h.runEffect(
+          h.engine.dispatch({
+            ...restart(n),
+            dispatchMode: { type: "restart_active", targetRunId: RunId.make("other") },
+          }),
+        ),
+      ).rejects.toThrow();
+    }
+    h.sendTurn.mockImplementationOnce(() =>
+      Effect.succeed({ threadId, turnId: asTurnId("turn-4") }),
+    );
+    await complete("turn-3");
+    await waitFor(async () => (await h.history()).runs[1]?.status === "running");
+    expect(h.sendTurn.mock.calls).toMatchObject([
+      [{ input: "message for thread-1" }],
+      [{ input: "later replacement-1" }],
+      [{ input: "later replacement-2" }],
+      [{ input: "later neighbor" }],
+    ]);
+    expect((await h.history()).runs[0]?.status).toBe("completed");
+    expect(h.stopSession).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "stale",
+    "duplicate",
+    "provider",
+    "session",
+    "stop",
+    "unconfirmed",
+    "rejected",
+  ] as const)("guards active restart against %s", async (scenario) => {
+    const { h, threadId, runId, restart, complete } = await restartFixture();
+    const request = restart(1);
+    if (scenario === "stale" || scenario === "duplicate" || scenario === "provider") {
+      await expect(
+        h.runEffect(
+          h.engine.dispatch({
+            ...request,
+            ...(scenario === "stale"
+              ? {
+                  dispatchMode: {
+                    type: "restart_active" as const,
+                    targetRunId: RunId.make("wrong"),
+                  },
+                }
+              : {}),
+            ...(scenario === "duplicate"
+              ? { messageId: turnFor("thread-1").message.messageId }
+              : {}),
+            ...(scenario === "provider"
+              ? { modelSelection: { instanceId: ProviderInstanceId.make("other"), model: "model" } }
+              : {}),
+          }),
+        ),
+      ).rejects.toThrow(/active run/);
+      expect((await h.detail())?.messages).toHaveLength(1);
+      expect(h.interruptTurn).not.toHaveBeenCalled();
+      return;
+    }
+    if (scenario === "session")
+      h.runtimeSessions[0] = { ...h.runtimeSessions[0]!, activeTurnId: asTurnId("different") };
+    if (scenario === "rejected")
+      h.interruptTurn.mockImplementationOnce(() =>
+        Effect.fail(
+          new ProviderAdapterRequestError({
+            provider: "codex",
+            method: "turn/interrupt",
+            detail: "refused",
+          }),
+        ),
+      );
+    await h.runEffect(h.engine.dispatch(request));
+    await h.drain();
+    if (scenario === "stop")
+      await h.runEffect(
+        h.engine.dispatch({
+          type: "run.interrupt",
+          threadId,
+          runId,
+          commandId: CommandId.make("cancel-restart"),
+          holdQueue: true,
+        }),
+      );
+    await complete("turn-1", scenario !== "unconfirmed");
+    await h.drain();
+    expect(h.sendTurn).toHaveBeenCalledTimes(1);
+    expect(h.stopSession).not.toHaveBeenCalled();
+    expect((await h.history()).attempts).toHaveLength(1);
+    if (scenario === "session") expect(h.interruptTurn).not.toHaveBeenCalled();
+    if (scenario !== "stop")
+      expect(
+        (await h.detail())?.activities.filter((a) => a.kind === "provider.turn.restart.failed"),
+      ).toHaveLength(1);
+  });
+
+  it("holds the queue if the provider reuses a superseded turn ID", async () => {
+    const { h, restart, complete } = await restartFixture();
+    await h.runEffect(h.engine.dispatch(queueAfterActive("held")));
+    await h.runEffect(h.engine.dispatch(restart(1)));
+    await h.drain();
+    await complete("turn-1");
+    await waitFor(async () => (await h.history()).runs[0]?.status === "failed");
+    await h.drain();
+    expect(h.sendTurn).toHaveBeenCalledTimes(2);
+    expect((await h.history()).runs).toMatchObject([
+      { status: "failed" },
+      { status: "queued", queueHeld: true },
+    ]);
+    await waitFor(
+      async () =>
+        !!(await h.detail())?.activities.some((a) => a.kind === "provider.turn.start.failed"),
+    );
+  });
+
+  it.each(["unclaimed", "interrupt", "replacement", "lost"] as const)(
+    "recovers a restart across a server exit at %s without repeating a claimed interrupt",
+    async (stage) => {
+      const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-restart-"));
+      const options = { baseDir, fileBacked: true };
+      const { h, restart, threadId } = await restartFixture(options);
+      const request = {
+        ...restart(1),
+        dispatchMode: { type: "restart_active" as const, targetTurnId: asTurnId("turn-1") },
+      };
+      await expect(
+        h.runEffect(
+          h.engine.dispatch({
+            ...request,
+            commandId: CommandId.make("stale-restart"),
+            dispatchMode: { type: "restart_active", targetTurnId: asTurnId("old") },
+          }),
+        ),
+      ).rejects.toThrow(/active run/);
+      let first = h;
+      const live = h.runtimeSessions[0]!;
+      if (stage === "unclaimed" || stage === "lost") {
+        await closeHarness();
+        first = await createHarness({
+          ...options,
+          liveSessions: [live],
+          serverActivation: Effect.never,
+        });
+      }
+      const accepted = await first.runEffect(first.engine.dispatch(request));
+      if (stage === "interrupt" || stage === "replacement") {
+        await waitFor(() => h.interruptTurn.mock.calls.length === 1);
+        if (stage === "replacement") {
+          await closeHarness();
+          const pending = await createHarness({
+            ...options,
+            liveSessions: [live],
+            serverActivation: Effect.never,
+          });
+          await pending.runEffect(
+            pending.engine.dispatch({
+              type: "thread.session.set",
+              threadId,
+              commandId: CommandId.make("restart-terminal"),
+              createdAt: live.updatedAt,
+              completedTurnId: asTurnId("turn-1"),
+              session: {
+                threadId,
+                status: "ready",
+                providerName: "codex",
+                providerInstanceId: ProviderInstanceId.make("codex"),
+                runtimeMode: "approval-required",
+                activeTurnId: null,
+                lastError: null,
+                updatedAt: live.updatedAt,
+              },
+            }),
+          );
+        }
+      }
+      await closeHarness();
+      const gate = Deferred.makeUnsafe<void>();
+      const next = await createHarness({
+        ...options,
+        serverActivation: Deferred.await(gate),
+        liveSessions: stage === "replacement" || stage === "lost" ? [] : [live],
+      });
+      next.sendTurn.mockImplementationOnce(() =>
+        Effect.succeed({ threadId, turnId: asTurnId("turn-2") }),
+      );
+      await next.runEffect(Deferred.succeed(gate, undefined));
+      expect(await next.runEffect(next.engine.dispatch(request))).toMatchObject({
+        replayed: true,
+        sequence: accepted.sequence,
+      });
+      if (stage === "unclaimed") {
+        await waitFor(() => next.interruptTurn.mock.calls.length === 1);
+        expect(next.interruptTurn).toHaveBeenCalledWith({ threadId, turnId: "turn-1" });
+      } else if (stage === "replacement") {
+        await waitFor(() => next.sendTurn.mock.calls.length === 1);
+        expect(next.sendTurn.mock.calls).toMatchObject([[{ input: "later replacement-1" }]]);
+        await waitFor(async () => (await next.history()).attempts[1]?.status === "running");
+        expect((await next.history()).attempts).toMatchObject([
+          { status: "superseded", userMessageId: "msg-thread-1" },
+          { reason: "steering_restart", userMessageId: request.messageId },
+        ]);
+      } else {
+        await waitFor(
+          async () =>
+            !!(await next.detail())?.activities.some(
+              (a) => a.kind === "provider.turn.restart.failed",
+            ),
+        );
+      }
+      expect(next.interruptTurn).toHaveBeenCalledTimes(stage === "unclaimed" ? 1 : 0);
+      expect(next.sendTurn).toHaveBeenCalledTimes(stage === "replacement" ? 1 : 0);
+    },
+  );
+
   it("interrupts only the named active run and deduplicates retries after completion", async () => {
     const harness = await createHarness({ secondThread: true });
     const turn = turnFor("thread-1");

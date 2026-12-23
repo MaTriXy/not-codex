@@ -28,6 +28,7 @@ interface ComposerPrimaryActionsProps {
   onPreviousPendingQuestion: () => void;
   onInterrupt: () => void;
   onQueue?: (() => void) | undefined;
+  onRestart?: (() => void) | undefined;
   onImplementPlanInNewThread: () => void;
 }
 
@@ -68,6 +69,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   onPreviousPendingQuestion,
   onInterrupt,
   onQueue,
+  onRestart,
   onImplementPlanInNewThread,
 }: ComposerPrimaryActionsProps) {
   const pointerFocusProps = preserveComposerFocusOnPointerDown
@@ -146,22 +148,49 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   if (isRunning) {
     const stop = renderStopGenerationButton(false);
     if (!onQueue || !hasSendableContent || showPlanFollowUpPrompt) return stop;
+    const disabled = isSendBusy || isConnecting || isEnvironmentUnavailable || isPreparingWorktree;
     return (
       <div className="flex items-center gap-1.5">
-        <Button
-          type="button"
-          size={compact ? "icon-sm" : "sm"}
-          variant="outline"
-          className="rounded-full"
-          {...pointerFocusProps}
-          aria-label="Queue after current run"
-          title="Queue after current run"
-          disabled={isSendBusy || isConnecting || isEnvironmentUnavailable || isPreparingWorktree}
-          onClick={onQueue}
-        >
-          <ListPlusIcon className="size-3.5" aria-hidden="true" />
-          {compact ? null : "Queue"}
-        </Button>
+        <div className="flex items-center">
+          <Button
+            type="button"
+            size={compact ? "icon-sm" : "sm"}
+            variant="outline"
+            className={cn("rounded-full", onRestart && "rounded-r-none")}
+            {...pointerFocusProps}
+            aria-label="Queue after current run"
+            title="Queue after current run"
+            disabled={disabled}
+            onClick={onQueue}
+          >
+            <ListPlusIcon className="size-3.5" aria-hidden="true" />
+            {compact ? null : "Queue"}
+          </Button>
+          {onRestart ? (
+            <Menu>
+              <MenuTrigger
+                render={
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="rounded-l-none rounded-r-full border-l-0 px-1.5"
+                    aria-label="More follow-up actions"
+                    disabled={disabled}
+                    {...pointerFocusProps}
+                  />
+                }
+              >
+                <ChevronDownIcon className="size-3.5" aria-hidden="true" />
+              </MenuTrigger>
+              <MenuPopup align="end" side="top">
+                <MenuItem disabled={disabled} onClick={onRestart}>
+                  Stop and restart with this message
+                </MenuItem>
+              </MenuPopup>
+            </Menu>
+          ) : null}
+        </div>
         {stop}
       </div>
     );

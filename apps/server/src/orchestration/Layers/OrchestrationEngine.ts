@@ -182,19 +182,32 @@ const makeOrchestrationEngine = Effect.gen(function* () {
                   original.value.payload.steerTargetRunId
                 ? original.value.payload
                 : undefined;
-          const messageId = request?.messageId ?? steering?.messageId;
+          const restarted =
+            Option.isSome(original) &&
+            original.value.type === "thread.message-sent" &&
+            original.value.commandId === command.commandId &&
+            original.value.payload.restart
+              ? original.value.payload
+              : undefined;
+          const messageId = request?.messageId ?? steering?.messageId ?? restarted?.messageId;
           const mode =
             request?.queuedFrom?.type ??
-            (steering
-              ? "steer_active"
-              : request?.deferredLaunch && !request.deferredLaunch.continueFrom
-                ? "defer_start"
-                : request?.queueAfterActive
-                  ? "queue_after_active"
-                  : "start_immediately");
+            (restarted
+              ? "restart_active"
+              : steering
+                ? "steer_active"
+                : request?.deferredLaunch && !request.deferredLaunch.continueFrom
+                  ? "defer_start"
+                  : request?.queueAfterActive
+                    ? "queue_after_active"
+                    : "start_immediately");
           const requested = command.dispatchMode;
           if (
             messageId !== command.messageId ||
+            (requested.type === "restart_active" &&
+              ("targetRunId" in requested
+                ? requested.targetRunId !== restarted?.restart?.targetRunId
+                : requested.targetTurnId !== restarted?.restart?.turnId)) ||
             (requested.type === "steer_active" &&
               ("targetRunId" in requested
                 ? requested.targetRunId !== steering?.steerTargetRunId
@@ -420,7 +433,8 @@ const makeOrchestrationEngine = Effect.gen(function* () {
           canonicalCommand.type === "thread.settle" ||
           canonicalCommand.type === "thread.snooze" ||
           (canonicalCommand.type === "message.dispatch" &&
-            (canonicalCommand.dispatchMode.type === "steer_active" ||
+            (canonicalCommand.dispatchMode.type === "restart_active" ||
+              canonicalCommand.dispatchMode.type === "steer_active" ||
               (canonicalCommand.dispatchMode.type === "start_immediately" &&
                 commandReadModel.threads.some(
                   (thread) =>

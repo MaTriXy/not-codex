@@ -1,3 +1,4 @@
+import { makeSupersededTurnLookup } from "../../orchestration-v2/ActiveRestart.ts";
 import { isRetiredProviderEvent } from "../../orchestration-v2/ProviderSessionTransitionPolicy.ts";
 import {
   ApprovalRequestId,
@@ -891,6 +892,7 @@ const make = Effect.gen(function* () {
   const projectionSnapshotQuery = yield* ProjectionSnapshotQuery;
   const providerService = yield* ProviderService;
   const projectionTurnRepository = yield* ProjectionTurnRepository;
+  const isSuperseded = yield* makeSupersededTurnLookup;
   const serverSettingsService = yield* ServerSettingsService;
   const providerCommandId = (event: ProviderRuntimeEvent, tag: string) =>
     crypto.randomUUIDv4.pipe(
@@ -1500,6 +1502,17 @@ const make = Effect.gen(function* () {
       const now = event.createdAt;
       const eventTurnId = toTurnId(event.turnId);
       const activeTurnId = thread.session?.activeTurnId ?? null;
+      // During the gap between attempts the replacement has no native turn
+      // ID yet. Do not allow a replay from the superseded attempt to bind
+      // its pending message or to terminate the replacement session.
+      if (
+        eventTurnId &&
+        (event.type === "turn.started" ||
+          event.type === "turn.completed" ||
+          event.type === "runtime.error") &&
+        (yield* isSuperseded(thread.id, eventTurnId))
+      )
+        return;
       const pendingTurnStart = yield* projectionTurnRepository.getPendingTurnStartByThreadId({
         threadId: thread.id,
       });
@@ -1633,6 +1646,9 @@ const make = Effect.gen(function* () {
           yield* orchestrationEngine.dispatch({
             type: "thread.session.set",
             commandId: yield* providerCommandId(event, "thread-session-set"),
+            ...(event.type === "turn.completed" && eventTurnId
+              ? { completedTurnId: eventTurnId }
+              : {}),
             ...(event.type === "turn.completed" &&
             event.provider === "codex" &&
             eventTurnId &&

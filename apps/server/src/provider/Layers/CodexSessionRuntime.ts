@@ -1677,11 +1677,17 @@ export const makeCodexSessionRuntime = (
                   payload.turn.error.additionalDetails,
                 )
               : undefined;
-          return updateSession(sessionRef, {
-            status: payload.turn.status === "failed" ? "error" : "ready",
-            activeTurnId: undefined,
-            ...(lastError ? { lastError } : {}),
-          });
+          // Notifications may be replayed after a restart. The old terminal
+          // must not clear the replacement turn used by Stop and steering.
+          return updateSession(sessionRef, (session) =>
+            session.activeTurnId && session.activeTurnId !== payload.turn.id
+              ? {}
+              : {
+                  status: payload.turn.status === "failed" ? "error" : "ready",
+                  activeTurnId: undefined,
+                  ...(lastError ? { lastError } : {}),
+                },
+          );
         }),
       ),
     );
@@ -1698,10 +1704,14 @@ export const makeCodexSessionRuntime = (
             payload.error.additionalDetails,
           );
           const willRetry = payload.willRetry;
-          return updateSession(sessionRef, {
-            status: willRetry ? "running" : "error",
-            ...(errorMessage ? { lastError: errorMessage } : {}),
-          });
+          return updateSession(sessionRef, (session) =>
+            session.activeTurnId && payload.turnId && session.activeTurnId !== payload.turnId
+              ? {}
+              : {
+                  status: willRetry ? "running" : "error",
+                  ...(errorMessage ? { lastError: errorMessage } : {}),
+                },
+          );
         }),
       ),
     );

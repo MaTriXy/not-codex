@@ -126,6 +126,25 @@ export const makeEventSink = Effect.gen(function* () {
                 "Workspace preparation is still in progress. Queue the message or wait for setup.",
             });
           }
+          if (
+            (command.type === "thread.turn.start" ||
+              (command.type === "message.dispatch" &&
+                command.dispatchMode.type !== "queue_after_active")) &&
+            (yield* outbox.restart.pending(command.threadId)).length
+          ) {
+            return yield* new OrchestrationCommandInvariantError({
+              commandType: command.type,
+              detail: "A restart is already pending. Queue this message or wait for the new turn.",
+            });
+          }
+          const restart =
+            command.type === "message.dispatch" && command.dispatchMode.type === "restart_active"
+              ? yield* outbox.restart.validate(
+                  command,
+                  commandReadModel.threads.find((t) => t.id === command.threadId)?.session
+                    ?.activeTurnId ?? null,
+                )
+              : undefined;
           const steering = yield* Effect.gen(function* () {
             if (command.type !== "message.dispatch" || command.dispatchMode.type !== "steer_active")
               return;
@@ -168,14 +187,21 @@ export const makeEventSink = Effect.gen(function* () {
             };
           });
           const events = [...eventBases];
-          if (command.type === "thread.session.set" && command.unreadSteers) {
+          if (command.type === "thread.session.set") {
             const thread = commandReadModel.threads.find((t) => t.id === command.threadId);
             const base = eventBases.find((e) => e.type === "thread.session-set");
-            if (thread && base)
-              events.push(...(yield* outbox.steering.recoverUnread(command, thread, base)));
+            if (thread && base) {
+              if (command.unreadSteers)
+                events.push(...(yield* outbox.steering.recoverUnread(command, thread, base)));
+              const continuation = yield* outbox.restart.terminal(command, thread, base);
+              if (continuation) events.push(continuation);
+            }
           }
           for (const nextEvent of events) {
             let event = nextEvent;
+            if (restart && nextEvent.type === "thread.message-sent") {
+              event = { ...nextEvent, payload: { ...nextEvent.payload, restart } };
+            }
             if (
               (command.type === "thread.meta.update" ||
                 command.type === "thread.model-selection.set") &&

@@ -1011,8 +1011,30 @@ the bounded history on a provider switch.
 Keep slash commands and skill mentions on the ordinary send path, preserving
 `67f3aacf66`. The mobile outbox stores the turn in version 6 and waits
 during a server downgrade. Other adapters retain their existing behavior.
-Explicit restart steering remains open.
 The audit baseline stays in place.
+
+## Explicit restart of an active run
+
+Continue the V2 port in `de34391427` with `message.dispatch` mode
+`restart_active`. A caller can name the run directly. Web and mobile bind
+the action to the turn on screen so a delayed command cannot move to a
+new attempt. Mobile outbox version 7 retains the target and action across
+reconnects and waits when the server lacks `restartActiveRun`.
+
+Validate the provider instance, active run, open requests and checkout
+before interrupting. Keep the original attempt active until a matching
+terminal event is committed. In that transaction mark it superseded and
+schedule the replacement on the same run. Each attempt has a distinct
+root, message and ordinal. The checkpoint history retains earlier captures.
+The current run links only to its own root checkpoint.
+
+Stop cancels a pending restart. The interrupt response alone cannot release
+the next send. Recovery can issue an unclaimed interrupt against the same
+live attempt or deliver a committed replacement once. Warn on a lost reply
+and hold dependent work on a lost session. If a provider reuses a superseded
+turn ID, hold the queue to avoid confusing the two attempts. Changing
+provider instances within a restart still needs the upstream session
+transfer path. Use the existing provider switch after a turn ends.
 
 ## Steering while a provider starts
 
@@ -1174,6 +1196,12 @@ sharing codes qualify. This does not change authentication or retry policy.
 The Claude idle compaction fix needs cache-expiry scheduling and a way to
 query pending background results. The peer transfer fix needs a record of
 where a limited-link thread originated. Both remain deferred.
+
+## Public head at `550ef763ca`
+
+The newer group dialog retries partial changes after re-reading the affected
+threads. Apply that behavior with V2 thread grouping. Preserve the local
+Android header and logo.
 
 ## Continuing the review
 

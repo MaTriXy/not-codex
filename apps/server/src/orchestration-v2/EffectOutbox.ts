@@ -1,3 +1,4 @@
+import { makeActiveRestart } from "./ActiveRestart.ts";
 import { makeActiveSteering } from "./ActiveSteering.ts";
 import { makeContextHandoffs } from "./ContextHandoff.ts";
 import { makePreparedRuns } from "./PreparedRun.ts";
@@ -47,6 +48,7 @@ export const makeEffectOutbox = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const runs = yield* makeRunProjection;
   const steering = yield* makeActiveSteering(runs);
+  const restart = yield* makeActiveRestart(runs);
   const preparations = yield* makePreparedRuns;
   const handoffs = yield* makeContextHandoffs;
   const { nextWaiting, reorderWaiting, setQueueHeld } = yield* makeQueuedRunOrder;
@@ -151,10 +153,20 @@ export const makeEffectOutbox = Effect.gen(function* () {
     yield* preparations.invalidate(event);
     switch (event.type) {
       case "thread.message-sent":
+        if (event.payload.restart) yield* restart.record(event);
         if (event.payload.steerTargetRunId) yield* steering.record(event, command);
         return;
       case "thread.turn-start-requested":
         if (event.payload.preparationRetry) return;
+        if (event.payload.restartAttemptOrdinal !== undefined && event.payload.releasedRunId) {
+          // Rotate the start pointer. A delayed acknowledgement for any older
+          // attempt still carries its original sequence and cannot claim this one.
+          yield* sql`UPDATE orchestration_v2_effect_outbox SET event_sequence=${event.sequence},
+            status='pending',completed_at=NULL,updated_at=${event.occurredAt},last_error=NULL,
+            payload_json=json_set(payload_json,'$.eventSequence',${event.sequence})
+            WHERE effect_id=${event.payload.releasedRunId} AND status='succeeded' AND effect_type='provider-turn.start'`;
+          return;
+        }
         if (event.payload.releasedRunId !== undefined) {
           // Keep the admitted workspace, creation time and original command ID.
           yield* sql`UPDATE orchestration_v2_effect_outbox SET effect_type='provider-turn.start',
@@ -192,7 +204,9 @@ export const makeEffectOutbox = Effect.gen(function* () {
         )
           return;
         yield* sql`UPDATE orchestration_v2_effect_outbox SET status='cancelled',updated_at=${event.occurredAt},completed_at=${event.occurredAt}
-          WHERE thread_id=${event.payload.threadId} AND status='pending' AND effect_type='provider-turn.steer'
+          WHERE thread_id=${event.payload.threadId}
+          AND ((status='pending' AND effect_type='provider-turn.steer')
+            OR (status IN ('pending','running') AND effect_type='provider-turn.restart'))
             AND ${event.type !== "thread.turn-interrupt-requested" || !event.payload.turnId ? sql`1` : sql`json_extract(payload_json,'$.turnId')=${event.payload.turnId}`}`;
         // An interrupt targeting a concrete running turn must not cancel a later message.
         if (event.type === "thread.turn-interrupt-requested" && event.payload.turnId !== undefined)
@@ -214,7 +228,8 @@ export const makeEffectOutbox = Effect.gen(function* () {
     effect_id: string;
   }>`
     SELECT event_sequence,effect_id FROM orchestration_v2_effect_outbox
-    WHERE status='pending' AND effect_type IN ('provider-turn.start','provider-turn.wait','provider-turn.steer') AND event_sequence>${after} AND event_sequence<=${through}
+    WHERE status='pending' AND effect_type IN ('provider-turn.start','provider-turn.wait','provider-turn.steer','provider-turn.restart')
+      AND event_sequence>${after} AND event_sequence<=${through}
     ORDER BY event_sequence LIMIT 128
   `;
   const isPending = (event: TurnStart) =>
@@ -295,6 +310,7 @@ export const makeEffectOutbox = Effect.gen(function* () {
     );
   return {
     steering,
+    restart,
     preparations,
     prepareWorktree,
     advancePreparation,

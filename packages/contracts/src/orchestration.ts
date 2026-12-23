@@ -894,6 +894,12 @@ export const OrchestrationV2MessageDispatch = Schema.Struct({
   sourcePlanRef: Schema.optional(SourceProposedPlanReference),
   dispatchMode: Schema.Union([
     Schema.Struct({ type: Schema.Literals(["start_immediately", "queue_after_active"]) }),
+    Schema.Struct({ type: Schema.Literal("restart_active"), targetTurnId: TurnId }).annotate({
+      parseOptions: { onExcessProperty: "error" },
+    }),
+    Schema.Struct({ type: Schema.Literal("restart_active"), targetRunId: RunId }).annotate({
+      parseOptions: { onExcessProperty: "error" },
+    }),
     Schema.Struct({ type: Schema.Literal("steer_active"), targetRunId: RunId }).annotate({
       parseOptions: { onExcessProperty: "error" },
     }),
@@ -1209,6 +1215,7 @@ export const ThreadTurnStartRequestedPayload = Schema.Struct({
   preparationRetry: Schema.optionalKey(Schema.Literal(true)),
   queueAfterActive: Schema.optionalKey(Schema.Literal(true)),
   releasedRunId: Schema.optionalKey(RunId),
+  restartAttemptOrdinal: Schema.optionalKey(PositiveInt),
   creationSource: Schema.optionalKey(MessageCreationSource),
   threadId: ThreadId,
   messageId: MessageId,
@@ -1233,6 +1240,7 @@ const ReleaseQueuedTurnCommand = Schema.Struct({
 });
 
 const ThreadSessionSetCommand = Schema.Struct({
+  completedTurnId: Schema.optionalKey(TurnId),
   unreadSteers: Schema.optionalKey(
     Schema.Struct({
       turnId: TurnId,
@@ -1327,6 +1335,14 @@ const PreparedRunFailCommand = Schema.Struct({
 });
 
 export const ThreadMessageSentPayload = Schema.Struct({
+  restart: Schema.optionalKey(
+    Schema.Struct({
+      targetRunId: RunId,
+      turnId: TurnId,
+      creationSource: MessageCreationSource,
+      modelSelection: Schema.optional(ModelSelection),
+    }),
+  ),
   steerTargetRunId: Schema.optionalKey(RunId),
   editedQueuedRunId: Schema.optionalKey(RunId),
   editedQueuedAttachmentsHash: Schema.optionalKey(Schema.String),

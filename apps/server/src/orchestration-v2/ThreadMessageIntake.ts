@@ -45,6 +45,21 @@ export const dispatchMessage = Effect.fn("ThreadMessageIntake.dispatch")(functio
       ? command.dispatchMode
       : undefined;
   const active = targetThread.session;
+  const restart =
+    command.type === "message.dispatch" && command.dispatchMode.type === "restart_active";
+  if (
+    restart &&
+    (!active?.activeTurnId ||
+      active.status !== "running" ||
+      hasMaintenanceTurn ||
+      input.sourcePlanRef ||
+      (!input.text.trim() && !input.attachments.length))
+  ) {
+    return yield* new OrchestrationCommandInvariantError({
+      commandType: command.type,
+      detail: "Restart requires an active run and a new user message.",
+    });
+  }
   if (
     steer &&
     ((!parkSteer &&
@@ -187,6 +202,6 @@ export const dispatchMessage = Effect.fn("ThreadMessageIntake.dispatch")(functio
   return [
     ...lifecycleResetEvents,
     userMessageEvent,
-    ...(steer && !waitForTurn ? [] : [turnStartRequestedEvent]),
+    ...(restart || (steer && !waitForTurn) ? [] : [turnStartRequestedEvent]),
   ];
 });

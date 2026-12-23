@@ -2,6 +2,7 @@ import {
   type ContextHandoffId,
   type ProviderInstanceId,
   type ModelSelection,
+  type MessageId,
   type OrchestrationEvent,
   OrchestrationV2Run,
   OrchestrationV2RunAttempt,
@@ -133,6 +134,32 @@ export const makeRunProjection = Effect.gen(function* () {
     return run;
   });
 
+  // Called in the same transaction as the terminal session update and
+  // replacement start. A late terminal for the old turn cannot settle it.
+  const supersede = Effect.fn("RunProjection.supersede")(function* (
+    run: OrchestrationV2Run,
+    messageId: MessageId,
+    modelSelection: ModelSelection,
+    at: string,
+  ) {
+    const { sourcePlanRef: _, ...previous } = run;
+    const payload = yield* encodeRun({
+      ...previous,
+      status: "queued",
+      userMessageId: messageId,
+      modelSelection,
+      activeAttemptId: null,
+      rootNodeId: null,
+      checkpointId: null,
+      completedAt: null,
+    }).pipe(Effect.mapError(invalidRun));
+    yield* sql`UPDATE orchestration_v2_projection_run_attempts SET status='superseded',
+      payload_json=json_set(payload_json,'$.status','superseded','$.completedAt',${at})
+      WHERE run_id=${run.id} AND attempt_id=${run.activeAttemptId} AND status='running'`;
+    yield* sql`UPDATE orchestration_v2_projection_runs SET status='queued',payload_json=${payload}
+      WHERE run_id=${run.id} AND status='running'`;
+  });
+
   const start = Effect.fn("RunProjection.start")(function* (
     event: TurnStart,
     selection: ModelSelection,
@@ -150,16 +177,18 @@ export const makeRunProjection = Effect.gen(function* () {
     const providerThreadId = ProviderThreadId.make(
       `session:${providerInstanceId.length}:${providerInstanceId}:${threadId}`,
     );
+    const ordinal = event.payload.restartAttemptOrdinal ?? 1;
     const attempt: OrchestrationV2RunAttempt = {
-      id: RunAttemptId.make(`${run.id}:1`),
+      id: RunAttemptId.make(`${run.id}:${ordinal}`),
       runId: run.id,
-      attemptOrdinal: 1,
-      rootNodeId: NodeId.make(`${run.id}:root`),
+      attemptOrdinal: ordinal,
+      userMessageId: run.userMessageId,
+      rootNodeId: NodeId.make(ordinal === 1 ? `${run.id}:root` : `${run.id}:root:${ordinal}`),
       providerInstanceId,
       providerThreadId,
       providerTurnId: null,
       ...(nativeThreadId === undefined ? {} : { nativeThreadId }),
-      reason: "initial",
+      reason: ordinal === 1 ? "initial" : "steering_restart",
       status: "pending",
       startedAt: now,
       completedAt: null,
@@ -169,16 +198,16 @@ export const makeRunProjection = Effect.gen(function* () {
     const { steerWhenReadyRunId: _, ...starting } = run;
     const encodedRun = yield* encodeRun({
       ...starting,
-      contextHandoffId: handoffId ?? null,
+      contextHandoffId: handoffId ?? run.contextHandoffId,
       providerThreadId,
       rootNodeId: attempt.rootNodeId,
       activeAttemptId: attempt.id,
       status: "starting",
-      startedAt: now,
+      startedAt: run.startedAt ?? now,
     }).pipe(Effect.mapError(invalidRun));
     yield* sql`INSERT INTO orchestration_v2_projection_run_attempts
       (attempt_id,thread_id,run_id,attempt_ordinal,root_node_id,provider,provider_instance_id,provider_thread_id,status,payload_json)
-      VALUES (${attempt.id},${threadId},${run.id},1,${attempt.rootNodeId},${providerInstanceId},${providerInstanceId},${providerThreadId},'pending',${encodedAttempt})`;
+      VALUES (${attempt.id},${threadId},${run.id},${ordinal},${attempt.rootNodeId},${providerInstanceId},${providerInstanceId},${providerThreadId},'pending',${encodedAttempt})`;
     yield* sql`UPDATE orchestration_v2_projection_runs SET status='starting',provider_thread_id=${providerThreadId},payload_json=${encodedRun}
       WHERE run_id=${run.id}`;
   });
@@ -286,7 +315,7 @@ export const makeRunProjection = Effect.gen(function* () {
         WHERE e.effect_id=r.run_id AND e.effect_type='provider-turn.wait')
       AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_run_attempts a
         JOIN projection_turns t ON t.thread_id=a.thread_id AND t.turn_id=a.provider_turn_id
-        WHERE a.run_id=r.run_id)
+        WHERE a.run_id=r.run_id AND a.attempt_id=json_extract(r.payload_json,'$.activeAttemptId'))
       ORDER BY r.ordinal DESC LIMIT 1`;
     if (!row) return undefined;
     const run = yield* decodeRun(row.payload_json).pipe(Effect.mapError(invalidRun));
@@ -330,11 +359,14 @@ export const makeRunProjection = Effect.gen(function* () {
     const checkpointIds = new Map(
       checkpoints
         .filter((checkpoint) => checkpoint.scopeId === `thread:${threadId}`)
-        .map((checkpoint) => [checkpoint.runId, checkpoint.id]),
+        .map((checkpoint) => [checkpoint.nodeId, checkpoint.id]),
     );
     return {
       nextAfterOrdinal: page.length > 100 ? (rows.at(-1)?.ordinal ?? null) : null,
-      runs: runs.map((run) => ({ ...run, checkpointId: checkpointIds.get(run.id) ?? null })),
+      runs: runs.map((run) => ({
+        ...run,
+        checkpointId: run.rootNodeId ? (checkpointIds.get(run.rootNodeId) ?? null) : null,
+      })),
       checkpoints,
       checkpointScopes,
       attempts: yield* Effect.forEach(attempts, (row) => decodeAttempt(row.payload_json)).pipe(
@@ -384,6 +416,7 @@ export const makeRunProjection = Effect.gen(function* () {
     getById,
     editWaitingModel,
     enqueue,
+    supersede,
     start,
     settle,
     acknowledge,

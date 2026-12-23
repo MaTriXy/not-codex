@@ -4708,6 +4708,12 @@ function ChatViewContent(props: ChatViewProps) {
     !showPlanFollowUpPrompt &&
     serverThread.runtimeMode === runtimeMode &&
     serverThread.interactionMode === interactionMode;
+  const restartTurnId =
+    canQueueMessage &&
+    attachmentEnvironmentConfig?.environment.capabilities.restartActiveRun === true &&
+    serverThread.session?.status === "running"
+      ? serverThread.session.activeTurnId
+      : null;
   const updateWaitingRun = async (
     action:
       | ({ type: "edit" } & WaitingRunEdit)
@@ -4743,9 +4749,11 @@ function ChatViewContent(props: ChatViewProps) {
     return result._tag !== "Failure";
   };
 
-  const onSend = async (e?: { preventDefault: () => void }, queueAfterActive = false) => {
+  const onSend = async (e?: { preventDefault: () => void }, mode?: "queue" | "restart") => {
+    const queueAfterActive = mode === "queue";
+    const restart = mode === "restart";
     e?.preventDefault();
-    if (queueAfterActive && !canQueueMessage) return;
+    if ((queueAfterActive && !canQueueMessage) || (restart && !restartTurnId)) return;
     if (!activeThread || isSendBusy || isConnecting || sendInFlightRef.current) {
       return;
     }
@@ -4823,7 +4831,7 @@ function ChatViewContent(props: ChatViewProps) {
         ? parseStandaloneComposerSlashCommand(trimmed)
         : null;
     if (standaloneSlashCommand) {
-      if (queueAfterActive) {
+      if (queueAfterActive || restart) {
         setThreadError(activeThread.id, "Use Send to change the interaction mode.");
         return;
       }
@@ -4955,22 +4963,25 @@ function ChatViewContent(props: ChatViewProps) {
     }
     // Recheck the selected environment after uploads. A queue click must
     // never become a live steering message after a server downgrade.
-    const queuedAttachments = queueAfterActive
-      ? getUploadedAttachments({ environmentId, images: composerAttachmentsSnapshot })
-      : null;
-    if (queueAfterActive) {
+    const queuedAttachments =
+      queueAfterActive || restart
+        ? getUploadedAttachments({ environmentId, images: composerAttachmentsSnapshot })
+        : null;
+    if (queueAfterActive || restart) {
       const live = appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)
         ?.environment.capabilities;
       if (
         !queuedAttachments ||
         !live?.messageDispatch ||
-        !live.queueAfterActive ||
+        !(restart ? live.restartActiveRun : live.queueAfterActive) ||
         (queuedAttachments.length > 0 && !live.attachmentUploads)
       ) {
         sendInFlightRef.current = false;
         setThreadError(
           threadIdForSend,
-          "This environment cannot queue the message. Your draft has been kept.",
+          restart
+            ? "This environment cannot restart the run. Your draft has been kept."
+            : "This environment cannot queue the message. Your draft has been kept.",
         );
         return;
       }
@@ -4999,11 +5010,12 @@ function ChatViewContent(props: ChatViewProps) {
       effort: ctxSelectedPromptEffort,
       text: messageTextForSend || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
     });
-    const steerTurnId =
-      !queueAfterActive &&
-      canQueueMessage &&
-      serverThread &&
-      attachmentEnvironmentConfig?.environment.capabilities.codexActiveSteering
+    const steerTurnId = restart
+      ? restartTurnId
+      : !queueAfterActive &&
+          canQueueMessage &&
+          serverThread &&
+          attachmentEnvironmentConfig?.environment.capabilities.codexActiveSteering
         ? codexSteerTarget(serverThread, {
             hasAttachments: composerAttachmentsSnapshot.length > 0,
             text: outgoingMessageText,
@@ -5217,6 +5229,7 @@ function ChatViewContent(props: ChatViewProps) {
             input: {
               threadId: threadIdForSend,
               targetTurnId: steerTurnId,
+              ...(restart ? { restart: true } : {}),
               messageId: messageIdForSend,
               text: outgoingMessageText,
               attachments: turnAttachmentsResult.value,
@@ -6459,6 +6472,7 @@ function ChatViewContent(props: ChatViewProps) {
                         composerElementContextsRef={composerElementContextsRef}
                         onSend={onSend}
                         canQueueMessage={canQueueMessage}
+                        canRestartRun={!!restartTurnId}
                         canEditWaitingAttachments={
                           attachmentEnvironmentConfig?.environment.capabilities
                             .queuedRunAttachmentEdit === true

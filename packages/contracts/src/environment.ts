@@ -55,6 +55,7 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   messageDispatch: Schema.optionalKey(Schema.Boolean),
   /** Can bind follow-ups to a live Codex attempt without starting a run. */
   codexActiveSteering: Schema.optionalKey(Schema.Boolean),
+  restartActiveRun: Schema.optionalKey(Schema.Boolean),
   runInterrupt: Schema.optionalKey(Schema.Boolean),
   /** Explicit provider handoffs and changes to the current instance's model. */
   providerSwitch: Schema.optionalKey(Schema.Boolean),

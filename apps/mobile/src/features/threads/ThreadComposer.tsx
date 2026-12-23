@@ -12,6 +12,7 @@ import type { ReactNode } from "react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import {
   ActivityIndicator,
+  Alert,
   Image,
   Platform,
   Pressable,
@@ -95,7 +96,10 @@ export interface ThreadComposerProps {
   readonly onRemoveDraftImage: (imageId: string) => void;
   readonly onStopThread: () => void;
   readonly canQueueMessage: boolean;
-  readonly onSendMessage: (mode?: "queue_after_active") => Promise<MessageId | null>;
+  readonly canRestartRun: boolean;
+  readonly onSendMessage: (
+    mode?: "queue_after_active" | "restart_active",
+  ) => Promise<MessageId | null>;
   readonly onUpdateModelSelection: (modelSelection: ModelSelection) => void;
   readonly onUpdateRuntimeMode: (runtimeMode: RuntimeMode) => void;
   readonly onUpdateInteractionMode: (interactionMode: ProviderInteractionMode) => void;
@@ -344,7 +348,7 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
   const { onSendMessage } = props;
 
   const submitMessage = useCallback(
-    async (mode?: "queue_after_active") => {
+    async (mode?: "queue_after_active" | "restart_active") => {
       const threadKey = scopedThreadKey(props.environmentId, props.selectedThread.id);
       if (inFlightThreadIdsRef.current.has(threadKey)) return;
       inFlightThreadIdsRef.current.add(threadKey);
@@ -685,6 +689,27 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
                     accessibilityLabel="Queue after current run"
                     label="Queue"
                     onPress={() => void submitMessage("queue_after_active")}
+                    showChevron={false}
+                  />
+                ) : null}
+                {showStopAction && props.canRestartRun ? (
+                  <ComposerInlineControl
+                    accessibilityLabel="Stop and restart with this message"
+                    label="Restart"
+                    onPress={() =>
+                      Alert.alert(
+                        "Restart this run?",
+                        "Stop the current turn and start a new attempt with this message.",
+                        [
+                          { text: "Cancel", style: "cancel" },
+                          {
+                            text: "Restart",
+                            style: "destructive",
+                            onPress: () => void submitMessage("restart_active"),
+                          },
+                        ],
+                      )
+                    }
                     showChevron={false}
                   />
                 ) : null}
