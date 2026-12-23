@@ -768,9 +768,21 @@ The temporary settling policy in `0bbecfabf1` was superseded by `38154388d7`.
 Keep the existing three-day default. Review merge-based settling separately.
 The integration checkpoint stays in place.
 
+## Work log and mobile composer through `ac3b2adf96`
+
+Revisit the earlier `fa219001dc` and `4a9edff4c1` entries. Both the row
+identity checks and the interleaved tool examples failed before this change.
+Derive each immutable activity once, release cached rows when the activity
+is collected and recognize both top-level and nested tool IDs. Keep turns
+separate and preserve Not Codex subagent group anchors. The `b654911f8a`
+test checks all 20,000 row identities and the appended command.
+
+The mobile new-task change at `e898008959` is covered above. Defer the
+shortcut label at `ac3b2adf96` until the composer supports stashing drafts.
+
 ## Continuing the review
 
-Resume the [bounded audit](./t3code-sync.md#local-audit) at `b654911f8a`. The
+Resume the [bounded audit](./t3code-sync.md#local-audit) at `22c311ddec`. The
 orchestration replacement in `de34391427` touches 1,907 files and changes provider
 ownership. Test migration and reconnects using isolated copies of older databases.
 Review hosted services, analytics and product identity separately.
