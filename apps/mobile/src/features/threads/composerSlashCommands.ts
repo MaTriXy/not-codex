@@ -12,6 +12,7 @@ export function buildSlashCommandItems(
   hasThread: boolean,
   canChangeMode: boolean,
   rangeStart = 0,
+  sideChatsAvailable = false,
 ): ComposerCommandItem[] {
   const q = query.toLowerCase();
   const allBuiltIn = [
@@ -41,9 +42,23 @@ export function buildSlashCommandItems(
     (item) => item.command.includes(q) && (item.command === "model" || canChangeMode),
   );
 
+  const offerSideChats = hasThread && sideChatsAvailable && rangeStart === 0;
+  if (offerSideChats) {
+    for (const command of ["side", "btw"]) {
+      if (command.includes(q))
+        builtIn.push({
+          id: "cmd:" + command,
+          type: "slash-command",
+          command,
+          label: "/" + command,
+          description: "Ask a question in a side chat",
+        });
+    }
+  }
   const providerCommands: ComposerCommandItem[] = [];
   for (const command of selectedProviderStatus?.slashCommands ?? []) {
     if (!command.name.toLowerCase().includes(q)) continue;
+    if (offerSideChats && /^(side|btw)$/i.test(command.name)) continue;
     // Codex feedback uploads an existing thread's session and logs.
     if (!hasThread && selectedProviderStatus?.driver === "codex" && command.name === "feedback") {
       continue;

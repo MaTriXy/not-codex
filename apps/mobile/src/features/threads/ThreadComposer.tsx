@@ -1,3 +1,4 @@
+import { parseSideChatCommand } from "@notcodex/shared/sideChat";
 import {
   workspaceRecoveryTitle,
   workspaceRecoveryInput,
@@ -312,7 +313,13 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
   const workspaceMissing = folderStatus !== null && folderStatus !== "directory";
   const scopedThread = { ...props.selectedThread, environmentId: props.environmentId };
   const openMove = useWorkspaceMove(scopedThread);
-  const canSend = hasContent && !workspaceMissing;
+  const sideChatsAvailable =
+    !!capabilities?.sideChats &&
+    !props.selectedThread.sideChatOf &&
+    !props.selectedThread.archivedAt;
+  const sendingSideChat = sideChatsAvailable && parseSideChatCommand(props.draftMessage) !== null;
+  const canSend =
+    hasContent && !workspaceMissing && (!sendingSideChat || props.connectionState === "connected");
 
   // Notify the parent from the derived value, not focus events: the parent
   // sizes the feed inset from this, and blur-during-sheet would otherwise
@@ -357,8 +364,11 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
       onPick={props.onPickDraftAttachments}
     />
   );
-  const sendLabel =
-    props.connectionState !== "connected" || props.queueCount > 0 ? "Queue" : "Send";
+  const sendLabel = sendingSideChat
+    ? "Ask in side chat"
+    : props.connectionState !== "connected" || props.queueCount > 0
+      ? "Queue"
+      : "Send";
   const currentModelSelection = props.selectedThread.modelSelection;
   const currentRuntimeMode = props.selectedThread.runtimeMode;
   const connectionStatus = composerConnectionStatus({
@@ -385,6 +395,7 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
     projectCwd: props.projectCwd,
     selectedProviderStatus,
     hasThread: true,
+    sideChatsAvailable,
     onChangeDraftMessage: props.onChangeDraftMessage,
     onUpdateInteractionMode: planModeEnabled ? props.onUpdateInteractionMode : undefined,
   });
@@ -639,6 +650,7 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
           </View>
         )}
         <WaitingThreadMessages
+          sideChatsAvailable={!!capabilities?.sideChats}
           workspaceMissing={workspaceMissing}
           environmentId={props.environmentId}
           threadId={props.selectedThread.id}
@@ -810,7 +822,7 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
                   maxWidth={152}
                   onPress={openSettings}
                 />
-                {showStopAction && props.canQueueMessage ? (
+                {!sendingSideChat && showStopAction && props.canQueueMessage ? (
                   <ComposerInlineControl
                     accessibilityLabel="Queue after current run"
                     label="Queue"
@@ -818,7 +830,7 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
                     showChevron={false}
                   />
                 ) : null}
-                {showStopAction && props.canRestartRun ? (
+                {!sendingSideChat && showStopAction && props.canRestartRun ? (
                   destinations.length ? (
                     <ControlPillMenu
                       actions={[
@@ -865,7 +877,7 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
                 accessibilityLabel={stopInsteadOfSend ? "Stop" : sendLabel}
                 icon={stopInsteadOfSend ? "stop.fill" : "arrow.up"}
                 variant={stopInsteadOfSend ? "danger" : "primary"}
-                disabled={!showStopAction && !canSend}
+                disabled={!stopInsteadOfSend && !canSend}
                 onPress={stopInsteadOfSend ? props.onStopThread : handleSend}
                 showChevron={false}
               />

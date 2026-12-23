@@ -1716,7 +1716,7 @@ The parent keeps its own composer and workspace shortcuts.
 The shared client can retry side chat creation on two replacement connections.
 It preserves the IDs and timestamp so the server can return the original receipt.
 
-The web client marks the first send before dispatch. A connection loss can
+Web and mobile mark the first send before dispatch. A connection loss can
 interrupt an RPC or produce a socket error. Both paths wait for a new connection
 and read the first page of V2 runs. A matching thread and user message confirm
 the original question. A retry after a reload uses the same read-only check.
@@ -1725,7 +1725,13 @@ have changed the permission mode. A missing match leaves the draft intact.
 The user can discard the pending record before making a new send.
 **Ask in side chat** and **Add to chat** insert quotes without sending them.
 
-Mobile still uses the full thread view. Side chats remain in the thread list
+Mobile opens the full thread view. The composer routes `/side` and `/btw`
+before choosing a parent queue, restart or steering action. It stores a random
+child ID and the send stage in SQLite under a digest of the parent, question
+and draft attachment IDs. Confirmation after a restart skips file uploads
+and permission changes. An accepted question clears only its original draft.
+
+Side chats remain in the thread list
 so their actions stay available. Keep `50c1c5dc53` open for dedicated navigation,
 unused chat cleanup and linked references through `@`.
 

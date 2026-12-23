@@ -8,6 +8,7 @@ describe("side chat commands", () => {
     );
     expect(parseSideChatCommand("/btw\ncheck")).toBe("check");
     expect(parseSideChatCommand("/side")).toBe("");
+    expect(parseSideChatCommand("/btw help", [{ name: "btw" }])).toBeNull();
     for (const text of ["test /side", "/sides", "/btwfile", "//side"])
       expect(parseSideChatCommand(text)).toBeNull();
   });

@@ -95,22 +95,25 @@ Files and open terminals stay in the original folder.
 
 ## Ask a question in a side chat
 
+In an active parent thread, send `/side <question>` or `/btw <question>`.
+This starts a separate conversation, even while the parent is busy.
+On mobile, you can include attachments or tap **+ New side chat** to open an empty conversation.
+
 On web or desktop, open the thread actions menu and select **New side chat**.
 You can also select **Side chat** in the right panel or its **+** menu.
 
-- Send `/side <question>` or `/btw <question>` to ask in a separate conversation.
 - Select part of a reply and click **Ask in side chat** to draft a question with that quote.
 - Click **Add to chat** on a side chat reply to append a quote to the parent draft.
   Review the draft before you send it.
 
 If the connection drops, Not Codex checks whether the side chat received the question.
-If delivery remains uncertain, retry the same draft in the same tab.
+If delivery remains uncertain, retry the same draft in the same tab or on the same mobile device.
+Mobile keeps the pending record through an app restart.
 This checks the original message without sending it again.
 Select **Cancel** to keep the pending record.
 Forget the record only after you check the side chat for a duplicate.
 
 Closing a panel tab keeps the conversation. Select the side chat in its parent thread to reopen it.
-On mobile, tap **+ New side chat** above the composer.
 In the full thread view, use **Context from** to return to the parent.
 
 The side chat starts with the parent's model, permissions and working folder.

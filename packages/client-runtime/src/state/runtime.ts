@@ -292,6 +292,24 @@ export function isAtomCommandInterrupted(result: AtomCommandResult<unknown, unkn
   return result._tag === "Failure" && Cause.hasInterruptsOnly(result.cause);
 }
 
+export async function waitForThreadState<A>(
+  appAtomRegistry: AtomRegistry.AtomRegistry,
+  threadAtom: Atom.Atom<A>,
+  ready: (thread: A) => boolean,
+  timeoutMs: number,
+): Promise<boolean> {
+  if (ready(appAtomRegistry.get(threadAtom))) return true;
+  return Effect.runPromise(
+    AtomRegistry.toStream(appAtomRegistry, threadAtom).pipe(
+      Stream.filter(ready),
+      Stream.runHead,
+      Effect.map(Option.isSome),
+      Effect.timeoutOption(timeoutMs),
+      Effect.map(Option.getOrElse(() => false)),
+    ),
+  );
+}
+
 export function isAtomCommandOutcomeUnknown(result: AtomCommandResult<unknown, unknown>): boolean {
   return (
     result._tag === "Failure" &&
