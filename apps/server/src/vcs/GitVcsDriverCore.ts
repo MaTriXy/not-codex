@@ -2567,17 +2567,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     if (result.exitCode === 0) {
       return;
     }
-    // Threads can share a worktree path, and worktrees get removed or pruned
-    // outside the app, so a worktree that is already gone is a no-op rather
-    // than an error. Prune so no stale registration lingers to block a later
-    // `worktree add` at the same path.
-    const alreadyGone =
+    // A thread may share a worktree that another thread already removed.
+    if (
       isMissingWorktreeStderr(result.stderr) &&
-      !(yield* fileSystem.exists(input.path).pipe(Effect.orElseSucceed(() => false)));
-    if (alreadyGone) {
-      yield* pruneWorktrees({ cwd: input.cwd });
+      !(yield* fileSystem
+        .exists(path.resolve(input.cwd, input.path))
+        .pipe(Effect.orElseSucceed(() => true)))
+    )
       return;
-    }
     // Raw stderr stays out of both the wire error and the log (it can carry
     // secrets); log bounded diagnostics so a genuine failure is visible
     // server-side.
@@ -2593,13 +2590,100 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     });
   });
 
+  // The worktree a branch is checked out in, "" for none, null before Git 2.23. Unlike
+  // `worktree list`, this reads no worktree's drive, so one that hangs cannot block it.
+  const readBranchWorktree = Effect.fnUntraced(function* (cwd: string, branch: string) {
+    const ref = `refs/heads/${branch}`;
+    const { exitCode, stdout } = yield* executeGit(
+      "GitVcsDriver.readBranchWorktree",
+      cwd,
+      ["for-each-ref", "--format=%(refname) %(worktreepath)", ref],
+      { allowNonZeroExit: true },
+    );
+    if (exitCode !== 0) return null;
+    const line = stdout.split("\n").find((entry) => entry.startsWith(`${ref} `));
+    return line?.slice(ref.length + 1) ?? "";
+  });
+
+  // An agent can hold an empty folder open on Windows. Preserve its inode.
+  // Git locks the exact registration until a retry finishes the cleanup.
+  const cleanupLock = yield* Semaphore.make(1);
+  const forgetEmptied = Effect.fnUntraced(
+    function* (cwd: string, target: string, reason: string) {
+      if (Option.isSome(yield* fileSystem.readLink(target).pipe(Effect.option))) return;
+      const parent = yield* fileSystem.stat(path.dirname(target));
+      const info = yield* fileSystem.stat(target);
+      if (info.type !== "Directory" || info.dev !== parent.dev) return;
+      if ((yield* fileSystem.readDirectory(target)).length > 0) return;
+      const args = ["worktree", "lock", "--reason", reason, "--", target];
+      const lock = yield* executeGitWithStableDiagnostics(
+        "GitVcsDriver.pruneWorktrees",
+        cwd,
+        args,
+        { timeoutMs: 15_000, allowNonZeroExit: true },
+      );
+      if (lock.exitCode !== 0 && !lock.stderr.includes(reason)) return;
+      const registrations = path.join(yield* resolveGitCommonDir(cwd), "worktrees");
+      for (const entry of yield* fileSystem.readDirectory(registrations)) {
+        const admin = path.join(registrations, entry);
+        if (Option.isSome(yield* fileSystem.readLink(admin).pipe(Effect.option))) continue;
+        const locked = yield* fileSystem
+          .readFileString(path.join(admin, "locked"))
+          .pipe(Effect.orElseSucceed(() => ""));
+        if (locked.replace(/\r?\n$/, "") !== reason) continue;
+        const gitdir = yield* fileSystem.readFileString(path.join(admin, "gitdir"));
+        if (path.resolve(admin, gitdir.replace(/\r?\n$/, "")) !== path.join(target, ".git"))
+          continue;
+        const current = yield* fileSystem.stat(target);
+        if (
+          current.dev !== info.dev ||
+          Option.getOrUndefined(current.ino) !== Option.getOrUndefined(info.ino) ||
+          (yield* fileSystem.readDirectory(target)).length > 0
+        ) {
+          yield* executeGit(
+            "GitVcsDriver.pruneWorktrees",
+            cwd,
+            ["worktree", "unlock", "--", target],
+            { timeoutMs: 15_000 },
+          );
+          return;
+        }
+        yield* fileSystem.remove(admin, { recursive: true });
+        return;
+      }
+    },
+    Effect.uninterruptible,
+    Effect.ignore({ log: true }),
+  );
+
   const pruneWorktrees: GitVcsDriver.GitVcsDriver["Service"]["pruneWorktrees"] = Effect.fn(
     "pruneWorktrees",
   )(function* (input) {
-    yield* executeGit("GitVcsDriver.pruneWorktrees", input.cwd, ["worktree", "prune"], {
-      timeoutMs: 15_000,
-      fallbackErrorDetail: "git worktree prune failed",
+    // A global prune would also forget checkouts on disconnected drives.
+    // Do not ask Git to remove an existing directory. If one reappears
+    // after the check, the invalid status setting also stops Git's clean check.
+    const forgetMissing = Effect.fnUntraced(function* (target: string, allowEmpty: boolean) {
+      if (Option.isSome(yield* fileSystem.readLink(target).pipe(Effect.option))) return;
+      const exists = yield* fileSystem.exists(target).pipe(Effect.orElseSucceed(() => true));
+      if (exists) {
+        if (allowEmpty)
+          yield* cleanupLock.withPermit(
+            forgetEmptied(input.cwd, target, `notcodex-forget ${target}`),
+          );
+        return;
+      }
+      yield* executeGitWithStableDiagnostics(
+        "GitVcsDriver.pruneWorktrees",
+        input.cwd,
+        ["-c", "status.showUntrackedFiles=refuse", "worktree", "remove", "--", target],
+        { timeoutMs: 15_000, allowNonZeroExit: true },
+      );
     });
+    const target = path.resolve(input.cwd, input.path);
+    yield* forgetMissing(target, true);
+    const held =
+      input.branch === undefined ? null : yield* readBranchWorktree(input.cwd, input.branch);
+    if (held && path.isAbsolute(held) && held !== target) yield* forgetMissing(held, false);
   });
 
   const renameBranch: GitVcsDriver.GitVcsDriver["Service"]["renameBranch"] = Effect.fn(

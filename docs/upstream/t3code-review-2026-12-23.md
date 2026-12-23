@@ -1570,6 +1570,14 @@ Web, desktop and mobile keep drafts available. They block delivery until the
 folder returns or the user chooses another workspace. Users can still edit
 or cancel waiting messages.
 
+### Recovery on disconnected drives
+
+Both launch and session recovery pass the requested path and branch to Git.
+Recovery leaves unrelated worktree registrations in place when a drive
+is disconnected. It checks the folder again after it locks an empty
+registration. A retry recognizes the lock it created. A user lock or a
+folder that contains files stops cleanup. These checks cover `45ec281e72`.
+
 ### No project
 
 The server advertises `scratchProjects` and provides `projects.ensureScratch`.

@@ -4100,7 +4100,11 @@ describe("ProviderCommandReactor", () => {
     );
 
     await waitFor(() => harness.startSession.mock.calls.length === 1);
-    expect(harness.pruneWorktrees).toHaveBeenCalledWith({ cwd: harness.projectRoot });
+    expect(harness.pruneWorktrees).toHaveBeenCalledWith({
+      cwd: harness.projectRoot,
+      path: worktreePath,
+      branch: "feature/restore",
+    });
     expect(harness.createWorktree).toHaveBeenCalledWith({
       cwd: harness.projectRoot,
       refName: "feature/restore",

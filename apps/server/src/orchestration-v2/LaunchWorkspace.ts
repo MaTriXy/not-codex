@@ -31,7 +31,7 @@ export const restoreWorktree = Effect.fn("LaunchWorkspace.restoreWorktree")(func
   branch: string,
   path: string,
 ) {
-  yield* git.pruneWorktrees({ cwd });
+  yield* git.pruneWorktrees({ cwd, path, branch });
   return yield* git.createWorktree({ cwd, refName: branch, path });
 });
 
