@@ -24,6 +24,7 @@ export function WaitingThreadMessages(props: {
   threadId: ThreadId;
   canRetryPreparation: boolean;
   canHold: boolean;
+  canPromote: boolean;
   canCancel: boolean;
   canMove: boolean;
   canEdit: boolean;
@@ -42,7 +43,11 @@ export function WaitingThreadMessages(props: {
   const control = useAtomCommand(threadEnvironment.controlQueue, "update message queue");
   const { waitingControls: controls, retryPreparation } = threadDeliveryControls(
     thread,
-    { queueHold: props.canHold, preparedRunRetry: props.canRetryPreparation },
+    {
+      queueHold: props.canHold,
+      promoteQueuedMessage: props.canPromote,
+      preparedRunRetry: props.canRetryPreparation,
+    },
     (input) => void control({ environmentId: props.environmentId, input }),
   );
   const move = useAtomCommand(threadEnvironment.reorderQueuedRun, "reorder queued message");
@@ -241,6 +246,20 @@ export function WaitingThreadMessages(props: {
               <Text className="flex-1 text-sm text-foreground" numberOfLines={1}>
                 {content.get(messageId)?.label ?? "Message"}
               </Text>
+              {controls?.kind === "hold" &&
+              controls.steer &&
+              !queueHeld &&
+              content.get(messageId)?.steerable ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Steer with queued message ${index + 1}`}
+                  disabled={offline || editing}
+                  className="min-h-11 justify-center px-1 disabled:opacity-50"
+                  onPress={() => controls.steer?.(runId)}
+                >
+                  <Text className="text-xs text-foreground">Steer</Text>
+                </Pressable>
+              ) : null}
               {controls?.kind === "resume" ? (
                 <Pressable
                   accessibilityRole="button"

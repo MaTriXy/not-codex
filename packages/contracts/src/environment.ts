@@ -72,6 +72,7 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   deferredWorktreeLaunch: Schema.optionalKey(Schema.Boolean),
   preparedRunRetry: Schema.optionalKey(Schema.Boolean),
   queueHold: Schema.optionalKey(Schema.Boolean),
+  promoteQueuedMessage: Schema.optionalKey(Schema.Boolean),
   queuedRunReorder: Schema.optionalKey(Schema.Boolean),
   queuedRunCancel: Schema.optionalKey(Schema.Boolean),
   /** Server understands thread.snooze / thread.unsnooze commands. Same

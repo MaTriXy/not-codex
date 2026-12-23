@@ -352,7 +352,7 @@ export const makeEventSink = Effect.gen(function* () {
                 !current ||
                 nextEvent.type !== "thread.message-sent" ||
                 (yield* outbox.cancelQueued(
-                  { ...command, type: "queued-run.cancel" },
+                  { ...command, type: "queued-run.cancel", runId: command.queuedRunId },
                   nextEvent.occurredAt,
                 )) !== current.messageId
               )
@@ -564,6 +564,12 @@ export const makeEventSink = Effect.gen(function* () {
   });
   return {
     writeWithEffects,
+    promotion: (
+      command: Extract<OrchestrationCommand, { type: "queued-message.promote-to-steer" }>,
+    ) =>
+      outbox.steering
+        .promotion(command)
+        .pipe(Effect.mapError(toPersistenceSqlError("EventSink.promotion"))),
     shouldPark: (threadId: ThreadId, runId: RunId) =>
       outbox.steering
         .starting(threadId, runId)

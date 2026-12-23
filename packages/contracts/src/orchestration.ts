@@ -1047,6 +1047,23 @@ export const OrchestrationV2QueueResume = Schema.Struct({
   ...queueCommandFields,
 }).annotate({ parseOptions: { onExcessProperty: "error" } });
 
+const promoteQueuedFields = {
+  type: Schema.Literal("queued-message.promote-to-steer"),
+  commandId: CommandId,
+  threadId: ThreadId,
+  queuedRunId: RunId,
+  unattended: Schema.optionalKey(Schema.Boolean),
+};
+export const OrchestrationV2PromoteQueuedMessage = Schema.Union([
+  Schema.Struct({ ...promoteQueuedFields, targetRunId: RunId }).annotate({
+    parseOptions: { onExcessProperty: "error" },
+  }),
+  Schema.Struct({ ...promoteQueuedFields, targetTurnId: TurnId }).annotate({
+    parseOptions: { onExcessProperty: "error" },
+  }),
+]);
+export type OrchestrationV2PromoteQueuedMessage = typeof OrchestrationV2PromoteQueuedMessage.Type;
+
 export const OrchestrationV2QueuedRunCancel = Schema.Struct({
   type: Schema.Literal("queued-run.cancel"),
   commandId: CommandId,
@@ -1141,6 +1158,7 @@ const DispatchableClientOrchestrationCommand = Schema.Union([
   OrchestrationV2QueueResume,
   OrchestrationV2QueuedRunStart,
   OrchestrationV2QueuedRunCancel,
+  OrchestrationV2PromoteQueuedMessage,
   OrchestrationV2RunInterrupt,
   ThreadTurnInterruptCommand,
   ThreadApprovalRespondCommand,
@@ -1179,6 +1197,7 @@ export const ClientOrchestrationCommand = Schema.Union([
   OrchestrationV2QueueResume,
   OrchestrationV2QueuedRunStart,
   OrchestrationV2QueuedRunCancel,
+  OrchestrationV2PromoteQueuedMessage,
   OrchestrationV2RunInterrupt,
   ThreadTurnInterruptCommand,
   ThreadApprovalRespondCommand,
@@ -1344,6 +1363,8 @@ export const ThreadMessageSentPayload = Schema.Struct({
     }),
   ),
   steerTargetRunId: Schema.optionalKey(RunId),
+  promotedRunId: Schema.optionalKey(RunId),
+  unattendedPromotion: Schema.optionalKey(Schema.Boolean),
   editedQueuedRunId: Schema.optionalKey(RunId),
   editedQueuedAttachmentsHash: Schema.optionalKey(Schema.String),
   editedQueuedModelSelection: Schema.optionalKey(ModelSelection),
@@ -1362,14 +1383,6 @@ export const ThreadMessageSentPayload = Schema.Struct({
 const InternalOrchestrationCommand = Schema.Union([
   PreparedRunFailCommand,
   ReleaseQueuedTurnCommand,
-  Schema.Struct({
-    type: Schema.Literal("queued-message.promote-to-steer"),
-    commandId: CommandId,
-    threadId: ThreadId,
-    runId: RunId,
-    targetRunId: RunId,
-    message: ThreadMessageSentPayload,
-  }),
   ThreadSessionSetCommand,
   ThreadMessageAssistantDeltaCommand,
   ThreadMessageAssistantCompleteCommand,

@@ -233,6 +233,7 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
   readModel,
   control,
   waitingMessage,
+  promotion,
   parkSteer,
   preparationRequest,
   launchPath,
@@ -241,6 +242,9 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
   readonly launchPath?: string | undefined;
   readonly preparationRequest?:
     | Extract<OrchestrationEvent, { type: "thread.turn-start-requested" }>["payload"]
+    | undefined;
+  readonly promotion?:
+    | Extract<OrchestrationEvent, { type: "thread.message-sent" }>["payload"]
     | undefined;
   readonly waitingMessage?: { messageId: MessageId; createdAt: string } | undefined;
   readonly control?: ThreadControlState | undefined;
@@ -1063,6 +1067,11 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
     }
     case "queued-message.promote-to-steer": {
       yield* requireThreadNotArchived({ readModel, command, threadId: command.threadId });
+      if (!promotion)
+        return yield* new OrchestrationCommandInvariantError({
+          commandType: command.type,
+          detail: "This message cannot steer the selected turn. Check the queue and current model.",
+        });
       const updatedAt = yield* nowIso;
       return {
         ...(yield* withEventBase({
@@ -1072,7 +1081,7 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
           commandId: command.commandId,
         })),
         type: "thread.message-sent",
-        payload: { ...command.message, updatedAt },
+        payload: { ...promotion, updatedAt },
       };
     }
     case "queued-run.edit": {

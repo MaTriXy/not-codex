@@ -1277,6 +1277,24 @@ it("exposes queue controls only on capable servers and never releases into a run
   expect(waitingQueueControls(thread, false, send)).toBeUndefined();
   const live = waitingQueueControls(thread, true, send);
   if (live?.kind !== "hold") throw new Error("Expected hold");
+  expect(live.steer).toBeUndefined();
+  const eligible = { queueHold: true, promoteQueuedMessage: true };
+  const current = threadDeliveryControls(thread, eligible, send).waitingControls;
+  if (current?.kind !== "hold" || !current.steer) throw new Error("Expected manual promotion");
+  current.steer(runId);
+  expect(commands.pop()).toEqual({
+    type: "queued-message.promote-to-steer",
+    threadId: thread.id,
+    queuedRunId: runId,
+    targetTurnId: turnId,
+  });
+  const other = threadDeliveryControls(
+    { ...thread, session: { ...thread.session, providerName: "claudeAgent" } },
+    eligible,
+    send,
+  ).waitingControls;
+  if (other?.kind !== "hold") throw new Error("Expected hold");
+  expect(other.steer).toBeUndefined();
   live.hold();
   const held = { ...thread, waitingRuns: waitingRuns.map((r) => ({ ...r, queueHeld: true })) };
   expect(waitingQueueControls(held, true, send)).toBeUndefined();

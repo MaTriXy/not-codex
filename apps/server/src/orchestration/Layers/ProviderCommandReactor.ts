@@ -328,16 +328,16 @@ const make = Effect.gen(function* () {
     for (const queued of yield* outbox.steering.ready(threadId)) {
       // Skip commands, changed models and blocked turns without recording
       // a rejected receipt on every session update.
-      const message = yield* outbox.steering.promotion({ threadId, ...queued });
-      if (!message) continue;
+      const command = {
+        type: "queued-message.promote-to-steer",
+        commandId: yield* serverCommandId("promote-steer"),
+        threadId,
+        unattended: true,
+        ...queued,
+      } as const;
+      if (!(yield* outbox.steering.promotion(command))) continue;
       yield* orchestrationEngine
-        .dispatch({
-          type: "queued-message.promote-to-steer",
-          commandId: yield* serverCommandId("promote-steer"),
-          threadId,
-          message,
-          ...queued,
-        })
+        .dispatch(command)
         .pipe(Effect.catchTag("OrchestrationCommandInvariantError", () => Effect.void));
     }
     const next = yield* outbox.nextWaiting(threadId);

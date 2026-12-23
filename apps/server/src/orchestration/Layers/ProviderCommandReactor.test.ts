@@ -6241,6 +6241,88 @@ describe("ProviderCommandReactor", () => {
     return { h, threadId, runId, bind, restart, complete };
   }
 
+  it.each(["run", "turn"] as const)(
+    "steers only the selected edited waiting message by %s once",
+    async (by) => {
+      const { h, threadId, runId } = await restartFixture();
+      for (const id of ["first", "selected", "last"])
+        await h.runEffect(h.engine.dispatch(queueAfterActive(id)));
+      const [, first, selected] = (await h.history()).runs;
+      const queuedRunId = selected!.id;
+      await h.runEffect(
+        h.engine.dispatch({
+          type: "queued-run.edit",
+          commandId: CommandId.make("edit"),
+          threadId,
+          runId: queuedRunId,
+          text: "edited while queued",
+        }),
+      );
+      const promote = {
+        type: "queued-message.promote-to-steer",
+        commandId: CommandId.make("manual-steer"),
+        threadId,
+        queuedRunId,
+        ...(by === "turn" ? { targetTurnId: asTurnId("turn-1") } : { targetRunId: runId }),
+      } as const;
+      const receipt = await h.runEffect(h.engine.dispatch(promote));
+      await waitFor(() => h.sendTurn.mock.calls.length === 2);
+      expect(h.sendTurn.mock.calls[1]?.[0]).toMatchObject({
+        input: "edited while queued",
+        steer: { expectedTurnId: "turn-1", clientUserMessageId: "queued-selected" },
+      });
+      expect((await h.detail())?.waitingRuns).toMatchObject([
+        { messageId: "queued-first" },
+        { messageId: "queued-last" },
+      ]);
+      expect((await h.history()).attempts).toHaveLength(1);
+      expect(await h.runEffect(h.engine.dispatch(promote))).toMatchObject({
+        sequence: receipt.sequence,
+        replayed: true,
+      });
+      await expect(
+        h.runEffect(h.engine.dispatch({ ...promote, queuedRunId: first!.id })),
+      ).rejects.toThrow(/already used/);
+      await expect(
+        h.runEffect(h.engine.dispatch({ ...promote, commandId: CommandId.make("again") })),
+      ).rejects.toThrow(/stays queued|cannot steer/);
+      await h.drain();
+      expect(h.sendTurn).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it("keeps the queue intact on stale, unattended and slash-command promotion", async () => {
+    const { h, threadId, runId } = await restartFixture();
+    await h.runEffect(h.engine.dispatch(queueAfterActive("later")));
+    const queuedRunId = (await h.history()).runs[1]!.id;
+    const base = { type: "queued-message.promote-to-steer", threadId, queuedRunId } as const;
+    for (const [i, target] of [
+      { targetTurnId: asTurnId("stale") },
+      { targetRunId: queuedRunId },
+      { targetRunId: runId, unattended: true },
+      { targetRunId: runId },
+    ].entries()) {
+      if (i === 3)
+        await h.runEffect(
+          h.engine.dispatch({
+            type: "queued-run.edit",
+            commandId: CommandId.make("edit"),
+            threadId,
+            runId: queuedRunId,
+            text: "/compact",
+          }),
+        );
+      await expect(
+        h.runEffect(
+          h.engine.dispatch({ ...base, ...target, commandId: CommandId.make("try-" + i) }),
+        ),
+      ).rejects.toThrow(/stays queued|cannot steer/);
+    }
+    await h.drain();
+    expect(h.sendTurn).toHaveBeenCalledTimes(1);
+    expect((await h.detail())?.waitingRuns).toMatchObject([{ runId: queuedRunId }]);
+  });
+
   it("restarts the same active run twice after terminal confirmation and preserves queue and checkpoints", async () => {
     const { h, threadId, runId, bind, restart, complete } = await restartFixture();
     await h.runEffect(h.engine.dispatch(queueAfterActive("neighbor")));

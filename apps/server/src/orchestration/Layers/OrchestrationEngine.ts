@@ -254,6 +254,31 @@ const makeOrchestrationEngine = Effect.gen(function* () {
             });
           }
         }
+        if (command.type === "queued-message.promote-to-steer") {
+          const original = yield* originalEvent();
+          const previous =
+            Option.isSome(original) &&
+            original.value.type === "thread.message-sent" &&
+            original.value.commandId === command.commandId
+              ? original.value.payload
+              : undefined;
+          if (
+            previous?.promotedRunId !== command.queuedRunId ||
+            !!previous.unattendedPromotion !== !!command.unattended ||
+            ("targetRunId" in command
+              ? command.targetRunId !== previous.steerTargetRunId
+              : command.targetTurnId !== previous.turnId)
+          )
+            return yield* new OrchestrationCommandIdConflictError({
+              commandId: command.commandId,
+              receiptCommandType: existingReceipt.value.commandType,
+              commandType: command.type,
+              receiptAggregateKind: "run",
+              receiptAggregateId: previous?.promotedRunId ?? "unknown",
+              commandAggregateKind: "run",
+              commandAggregateId: command.queuedRunId,
+            });
+        }
         if (command.type === "queued-run.edit") {
           const original = yield* originalEvent();
           const edit =
@@ -473,6 +498,10 @@ const makeOrchestrationEngine = Effect.gen(function* () {
               canonicalCommand.threadId,
               canonicalCommand.dispatchMode.targetRunId,
             )),
+          promotion:
+            canonicalCommand.type === "queued-message.promote-to-steer"
+              ? yield* sink.promotion(canonicalCommand)
+              : undefined,
           waitingMessage:
             canonicalCommand.type === "queued-run.edit"
               ? yield* sink.waitingMessage(canonicalCommand)
