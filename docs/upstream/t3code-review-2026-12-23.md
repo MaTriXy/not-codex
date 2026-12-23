@@ -1483,9 +1483,26 @@ text, paging cursors and model options outside the table. Verify that the
 decoded snapshots match legacy HTTP output for both Codex and Claude.
 Live events and stored history retain their existing representation.
 
+## Handoff routes, assets and client compatibility
+
+Review through `929f7e6479`. Serve long escaped handoff IDs over the
+authenticated snapshot route. Limit usage cache pruning to the directories
+actually scanned. Keep shell and inherited Windows PATH entries ahead of
+fallback CLI directories. Adapt `057c693a9c` for bare Windows shell names.
+
+Adapt the chat layout to fit long project and workspace names. Keep the
+project first in the Not Codex header and retain the mobile context selector.
+Apply `aaccfe0e4b` to the model picker so a fresh search starts with an
+empty query. Revisit `e44e647819` with the spreadsheet viewer.
+
+Support single byte ranges for video assets. Preserve download headers,
+use full files for unsupported ranges and reject out-of-bounds reads.
+The native video player, local attachment cache and image and PDF
+presentation from `31c1c5996f` and `f8e4accf27` remain deferred.
+
 ## Continuing the review
 
-Resume the [bounded audit](./t3code-sync.md#local-audit) at `31c1c5996f`. The
+Resume the [bounded audit](./t3code-sync.md#local-audit) at `c50b0b4ef8`. The
 orchestration replacement in `de34391427` touches 1,907 files and changes provider
 ownership. Test migration and reconnects using isolated copies of older databases.
 Review hosted services, analytics and product identity separately.
