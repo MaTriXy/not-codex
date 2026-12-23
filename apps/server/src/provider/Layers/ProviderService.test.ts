@@ -866,6 +866,53 @@ it.effect(
 );
 
 routing.layer("ProviderServiceLive routing", (it) => {
+  it.effect("restricts native Codex continuation to a live Codex session and no new prompt", () =>
+    Effect.gen(function* () {
+      const provider = yield* ProviderService.ProviderService;
+      const threadId = asThreadId("native-continuation");
+      const resume = {
+        threadId,
+        nativeResume: { nativeThreadId: "native" },
+        modelSelection: { instanceId: codexInstanceId, model: "gpt-5" },
+      };
+      yield* provider.startSession(threadId, {
+        provider: CODEX_DRIVER,
+        providerInstanceId: codexInstanceId,
+        threadId,
+        cwd: "/tmp/project",
+        runtimeMode: "approval-required",
+      });
+      routing.codex.sendTurn.mockClear();
+      for (const request of [
+        { threadId },
+        { ...resume, input: "replay" },
+        { ...resume, history: [{ prompt: "previous", answer: null }] },
+        {
+          ...resume,
+          attachments: [
+            {
+              type: "image" as const,
+              id: "original",
+              name: "original.png",
+              mimeType: "image/png",
+              sizeBytes: 8,
+            },
+          ],
+        },
+      ]) {
+        assert.instanceOf(yield* Effect.flip(provider.sendTurn(request)), ProviderValidationError);
+      }
+      assert.equal(routing.codex.sendTurn.mock.calls.length, 0);
+      yield* provider.sendTurn(resume);
+      const input = routing.codex.sendTurn.mock.calls[0]?.[0] as ProviderSendTurnInput;
+      assert.deepEqual(input.nativeResume, resume.nativeResume);
+      assert.isUndefined(input.input);
+      yield* provider.stopSession({ threadId });
+      yield* Effect.flip(provider.sendTurn(resume));
+      assert.equal(routing.codex.sendTurn.mock.calls.length, 1);
+    }),
+  );
+
   it.effect("appends validated attachment paths to provider turn text", () =>
     Effect.gen(function* () {
       const provider = yield* ProviderService.ProviderService;

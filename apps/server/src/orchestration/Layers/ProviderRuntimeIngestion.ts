@@ -1626,6 +1626,13 @@ const make = Effect.gen(function* () {
             case "session.exited":
               return "stopped";
             case "turn.completed":
+              if (
+                event.provider === "codex" &&
+                event.payload.state === "interrupted" &&
+                activeTurnId &&
+                activeTurnId === eventTurnId
+              )
+                return "interrupted";
               return normalizeRuntimeTurnState(event.payload.state) === "failed"
                 ? "error"
                 : "ready";

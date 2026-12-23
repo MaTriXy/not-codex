@@ -79,6 +79,7 @@ export const ProviderHistoryExchange = Schema.Struct({ prompt: HistoryText, answ
 export type ProviderHistoryExchange = typeof ProviderHistoryExchange.Type;
 
 export const ProviderSendTurnInput = Schema.Struct({
+  nativeResume: Schema.optionalKey(Schema.Struct({ nativeThreadId: TrimmedNonEmptyString })),
   steer: Schema.optionalKey(
     Schema.Struct({
       expectedTurnId: TurnId,

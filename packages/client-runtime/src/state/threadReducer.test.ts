@@ -112,6 +112,58 @@ describe("applyThreadDetailEvent", () => {
     }
   });
 
+  it("keeps native Codex continuation separate from sending an undelivered message", () => {
+    const runId = RunId.make("native");
+    const common = {
+      ...baseEventFields,
+      sequence: 1,
+      occurredAt: baseThread.createdAt,
+      aggregateKind: "thread",
+      aggregateId: baseThread.id,
+    } as const;
+    const result = applyThreadDetailEvent(baseThread, {
+      ...common,
+      type: "thread.session-set",
+      payload: {
+        threadId: baseThread.id,
+        nativeResumeRunId: runId,
+        session: {
+          threadId: baseThread.id,
+          status: "interrupted",
+          providerName: "codex",
+          activeTurnId: null,
+          runtimeMode: "full-access",
+          lastError: null,
+          updatedAt: baseThread.createdAt,
+        },
+      },
+    });
+    if (result.kind !== "updated") throw Error("expected interruption");
+    const sent: unknown[] = [];
+    const send = (cmd: unknown) => {
+      sent.push(cmd);
+    };
+    const caps = { resumeInterruptedCodex: true, resumeUnsentRun: true };
+    expect(
+      threadDeliveryControls(result.thread, { resumeUnsentRun: true }, send).resumeInterruptedCodex,
+    ).toBeUndefined();
+    expect(
+      threadDeliveryControls(result.thread, caps, send, true).resumeInterruptedCodex,
+    ).toBeUndefined();
+    const controls = threadDeliveryControls(result.thread, caps, send);
+    expect(controls.resumeUnsentRun).toBeUndefined();
+    controls.resumeInterruptedCodex?.();
+    expect(sent).toEqual([{ type: "run.resume", native: true, threadId: baseThread.id, runId }]);
+    const moved = applyThreadDetailEvent(result.thread, {
+      ...common,
+      sequence: 2,
+      type: "thread.meta-updated",
+      payload: { threadId: baseThread.id, worktreePath: "/new", updatedAt: baseThread.createdAt },
+    });
+    if (moved.kind !== "updated") throw Error("missing workspace update");
+    expect(moved.thread.nativeResumeRunId).toBeUndefined();
+  });
+
   it("offers resume for an unsent workspace request only after repair on supported servers", () => {
     const runId = RunId.make("unsent");
     const common = {

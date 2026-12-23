@@ -1827,6 +1827,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         .sendTurn({
           ...(onPromptOffer ? { onPromptOffer } : {}),
           ...(input.input !== undefined ? { input: input.input } : {}),
+          ...(input.nativeResume ? { nativeResume: input.nativeResume } : {}),
           ...(input.steer ? { steer: input.steer } : {}),
           ...(input.history ? { history: input.history } : {}),
           ...(input.modelSelection?.instanceId === boundInstanceId

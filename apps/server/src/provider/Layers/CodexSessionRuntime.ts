@@ -125,6 +125,7 @@ export interface CodexSessionRuntimeOptions {
 
 export interface CodexSessionRuntimeSendTurnInput {
   readonly onPromptOffer?: Effect.Effect<void>;
+  readonly nativeResume?: ProviderSendTurnInput["nativeResume"];
   readonly steer?: ProviderSendTurnInput["steer"];
   readonly history?: ReadonlyArray<ProviderHistoryExchange>;
   readonly input?: string;
@@ -2097,6 +2098,21 @@ export const makeCodexSessionRuntime = (
       sendTurn: (input) =>
         Effect.gen(function* () {
           const providerThreadId = yield* readProviderThreadId;
+          if (input.nativeResume) {
+            const session = yield* Ref.get(sessionRef);
+            if (
+              providerThreadId !== input.nativeResume.nativeThreadId ||
+              session.activeTurnId ||
+              session.status !== "ready" ||
+              input.input ||
+              input.attachments?.length ||
+              input.history?.length ||
+              input.steer
+            )
+              return yield* new CodexSessionRuntimeSteerError({
+                message: "The interrupted Codex session is no longer available to resume.",
+              });
+          }
           if (input.steer) {
             const session = yield* Ref.get(sessionRef);
             const expected = input.steer.expectedTurnId;

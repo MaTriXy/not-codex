@@ -6891,6 +6891,146 @@ describe("ProviderCommandReactor", () => {
       },
     );
 
+  const interruptedCodex = async () => {
+    const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-native-"));
+    const options = {
+      baseDir,
+      fileBacked: true,
+      startSessionEffect: (session: ProviderSession) =>
+        Effect.succeed({ ...session, resumeCursor: { threadId: "native-1" } }),
+    };
+    const h = await createHarness(options);
+    const turn = turnFor("thread-1");
+    const instanceId = ProviderInstanceId.make("codex");
+    const turnId = asTurnId("turn-1");
+    const image = {
+      type: "image",
+      id: "thread-1-screenshot",
+      name: "screenshot.png",
+      mimeType: "image/png",
+      sizeBytes: 6,
+    } as const;
+    await h.runEffect(
+      h.engine.dispatch({ ...turn, message: { ...turn.message, attachments: [image] } }),
+    );
+    await waitFor(async () => (await h.history()).runs[0]?.status === "running");
+    const source = (await h.history()).runs[0]!;
+    await makeActiveSessionSetter(h, turn, instanceId)(turnId);
+    await h.runEffect(
+      h.engine.dispatch({
+        type: "thread.turn.interrupt",
+        threadId: turn.threadId,
+        turnId,
+        createdAt: turn.createdAt,
+        commandId: CommandId.make("stop"),
+      }),
+    );
+    await h.drain();
+    expect((await h.detail())?.nativeResumeRunId).toBeUndefined();
+    const finish = {
+      type: "thread.session.set",
+      threadId: turn.threadId,
+      commandId: CommandId.make("confirmed"),
+      createdAt: turn.createdAt,
+      completedTurnId: turnId,
+      session: {
+        threadId: turn.threadId,
+        status: "interrupted",
+        providerName: "codex",
+        providerInstanceId: instanceId,
+        runtimeMode: turn.runtimeMode,
+        activeTurnId: null,
+        lastError: null,
+        updatedAt: turn.createdAt,
+      },
+    } as const;
+    const resume = {
+      type: "run.resume",
+      native: true,
+      threadId: turn.threadId,
+      commandId: CommandId.make("continue"),
+      runId: source.id,
+    } as const;
+    return { h, options, turn, source, finish, resume };
+  };
+
+  it.each([false, true])(
+    "starts a native Codex continuation without replaying text or files (restart %s)",
+    async (restart) => {
+      const { h, options, turn, source, finish, resume } = await interruptedCodex();
+      await h.runEffect(h.engine.dispatch(finish));
+      await h.runEffect(
+        h.engine.dispatch({
+          type: "thread.turn.diff.complete",
+          commandId: CommandId.make("checkpoint-after-stop"),
+          threadId: turn.threadId,
+          turnId: finish.completedTurnId,
+          checkpointTurnCount: 1,
+          checkpointRef: CheckpointRef.make("refs/checkpoints/1"),
+          status: "ready",
+          files: [],
+          completedAt: turn.createdAt,
+          createdAt: turn.createdAt,
+        }),
+      );
+      expect((await h.detail())?.latestTurn?.state).toBe("interrupted");
+      expect((await h.detail())?.nativeResumeRunId).toBe(source.id);
+      if (restart) await closeHarness();
+      const next = restart ? await createHarness(options) : h;
+      expect((await next.detail())?.nativeResumeRunId).toBe(source.id);
+      const { native: _, ...wrongMode } = resume;
+      await expect(
+        next.runEffect(next.engine.dispatch({ ...wrongMode, commandId: CommandId.make("unsent") })),
+      ).rejects.toThrow(/resume/i);
+      next.sendTurn.mockImplementationOnce(() =>
+        Effect.succeed({ threadId: turn.threadId, turnId: asTurnId("turn-2") }),
+      );
+      const result = await next.runEffect(next.engine.dispatch(resume));
+      expect(await next.runEffect(next.engine.dispatch(resume))).toEqual({
+        ...result,
+        replayed: true,
+      });
+      await expect(next.runEffect(next.engine.dispatch(wrongMode))).rejects.toThrow(/already used/);
+      await waitFor(async () => (await next.history()).runs[1]?.status === "running");
+      const request = next.sendTurn.mock.calls.at(-1)?.[0];
+      expect(request).toMatchObject({ nativeResume: { nativeThreadId: "native-1" } });
+      for (const key of ["input", "history", "attachments", "steer"])
+        expect(request).not.toHaveProperty(key);
+      expect(next.sendTurn).toHaveBeenCalledTimes(restart ? 1 : 2);
+      expect((await next.history()).runs[1]).toMatchObject({
+        manualContinuationOfRunId: source.id,
+      });
+      expect((await next.detail())?.messages.filter((m) => m.role === "user")).toHaveLength(1);
+      expect((await next.detail())?.nativeResumeRunId).toBeUndefined();
+      await expect(
+        next.runEffect(next.engine.dispatch({ ...resume, commandId: CommandId.make("stale") })),
+      ).rejects.toThrow(/resume/i);
+    },
+  );
+
+  it("rejects a native Codex continuation when the reopened session has a different identity", async () => {
+    const { h, options, finish, resume } = await interruptedCodex();
+    await h.runEffect(h.engine.dispatch(finish));
+    await closeHarness();
+    const next = await createHarness({
+      ...options,
+      startSessionEffect: (session) =>
+        Effect.succeed({ ...session, resumeCursor: { threadId: "replacement" } }),
+    });
+    await next.runEffect(next.engine.dispatch(resume));
+    await waitFor(async () => (await next.history()).runs[1]?.status === "failed");
+    expect(next.sendTurn).not.toHaveBeenCalled();
+    expect((await next.detail())?.resumableRunId).toBeUndefined();
+  });
+
+  it("rejects a native Codex continuation after a normal completion races with Stop", async () => {
+    const { h, turn, resume } = await interruptedCodex();
+    await makeActiveSessionSetter(h, turn, ProviderInstanceId.make("codex"))(null);
+    expect((await h.detail())?.nativeResumeRunId).toBeUndefined();
+    await expect(h.runEffect(h.engine.dispatch(resume))).rejects.toThrow(/resume/i);
+    expect(h.sendTurn).toHaveBeenCalledTimes(1);
+  });
+
   it("resumes an unsent workspace request once after repair and restart", async () => {
     const { h, options, repair, workspaceRoot } = await repairFixture();
     const turn = turnFor("thread-1");

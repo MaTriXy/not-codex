@@ -124,7 +124,9 @@ export const makeEventSink = Effect.gen(function* () {
               !control ||
               control.hasActiveRun ||
               control.hasOpenRequest ||
-              (yield* outbox.preparations.unsentSequence(command)) === undefined
+              (command.native &&
+                !(yield* outbox.handoffs.interrupted(command.threadId, command.runId))) ||
+              (yield* outbox.preparations.resumeSequence(command)) === undefined
             )
               return yield* new OrchestrationCommandInvariantError({
                 commandType: command.type,
@@ -789,6 +791,30 @@ export const makeEventSink = Effect.gen(function* () {
                 event = { ...nextEvent, payload: { ...nextEvent.payload, runId: activeRunId } };
               }
             }
+            if (
+              nextEvent.type === "thread.session-set" &&
+              "session" in nextEvent.payload &&
+              command.type === "thread.session.set" &&
+              command.session.status === "interrupted" &&
+              command.session.providerName === "codex" &&
+              command.session.providerInstanceId &&
+              command.completedTurnId &&
+              nextCommandReadModel.threads.find((t) => t.id === command.threadId)?.session
+                ?.activeTurnId === command.completedTurnId
+            ) {
+              const nativeResumeRunId = yield* outbox.preparations.markInterrupted(
+                command.threadId,
+                command.session.providerInstanceId,
+                command.completedTurnId,
+              );
+              if (nativeResumeRunId) {
+                yield* outbox.setQueueHeld(command.threadId, true);
+                event = {
+                  ...nextEvent,
+                  payload: { ...nextEvent.payload, nativeResumeRunId, holdQueue: true },
+                };
+              }
+            }
             // The provider can report an error before acknowledging sendTurn.
             // Persist the decision before projecting the end of the turn, and
             // include it in the event so clients need no error-text heuristics.
@@ -972,7 +998,7 @@ export const makeEventSink = Effect.gen(function* () {
     ) {
       const sequence = yield* (
         command.type === "run.resume"
-          ? outbox.preparations.unsentSequence(command)
+          ? outbox.preparations.resumeSequence(command)
           : outbox.preparations.originalSequence(command)
       ).pipe(Effect.mapError(toPersistenceSqlError("EventSink.preparationRequest")));
       if (sequence === undefined) return;

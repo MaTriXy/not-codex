@@ -616,6 +616,7 @@ const make = Effect.gen(function* () {
       readonly contextHandoff?: boolean;
       readonly freshWorkspace?: boolean | undefined;
       readonly restartSource?: { instanceId: string; nativeThreadId: string | null } | undefined;
+      readonly nativeContinuation?: boolean;
       readonly returnTo?: ProviderReturn | undefined;
       readonly nativeFork?: NativeForkSource | undefined;
     },
@@ -792,6 +793,22 @@ const make = Effect.gen(function* () {
       desiredRuntimeMode,
       desiredModelSelection,
     );
+    // Native continuation cannot fall back to a fresh conversation.
+    if (
+      options?.nativeContinuation &&
+      (preferredProvider !== "codex" ||
+        currentInstanceId !== desiredInstanceId ||
+        !identity ||
+        identity !== options.returnTo?.identity ||
+        (activeSession &&
+          (activeSession.provider !== "codex" ||
+            nativeThreadIdForSession(activeSession) !== options.returnTo.nativeThreadId)))
+    )
+      return yield* new ProviderAdapterRequestError({
+        provider: preferredProvider,
+        method: "thread.turn.start",
+        detail: "The original Codex session is no longer available to resume.",
+      });
     const targetSession = {
       workspace: effectiveCwd,
       runtimeMode: desiredRuntimeMode,
@@ -994,6 +1011,7 @@ const make = Effect.gen(function* () {
     readonly contextHandoff: boolean;
     readonly freshWorkspace: boolean | undefined;
     readonly restartSource: { instanceId: string; nativeThreadId: string | null } | undefined;
+    readonly nativeContinuation: boolean;
     readonly returnTo: ProviderReturn | undefined;
     readonly nativeFork: NativeForkSource | undefined;
     readonly history: ReadonlyArray<ProviderHistoryExchange> | undefined;
@@ -1014,6 +1032,7 @@ const make = Effect.gen(function* () {
       contextHandoff: input.contextHandoff,
       freshWorkspace: input.freshWorkspace,
       restartSource: input.restartSource,
+      nativeContinuation: input.nativeContinuation,
       returnTo: input.returnTo,
       nativeFork: input.nativeFork,
     });
@@ -1036,6 +1055,12 @@ const make = Effect.gen(function* () {
       activeSession?.providerInstanceId === input.modelSelection?.instanceId
         ? input.returnTo
         : undefined;
+    if (input.nativeContinuation && (!resumed || activeSession?.provider !== "codex"))
+      return yield* new ProviderAdapterRequestError({
+        provider: "codex",
+        method: "thread.turn.start",
+        detail: "Codex reopened a different session. The interrupted request was not sent.",
+      });
     const nativeFork =
       session.nativeForkId !== undefined &&
       session.nativeForkId === nativeThreadId &&
@@ -1078,6 +1103,9 @@ const make = Effect.gen(function* () {
       previousRunId: resumed?.runId,
       request: {
         threadId: input.threadId,
+        ...(input.nativeContinuation && resumed
+          ? { nativeResume: { nativeThreadId: resumed.nativeThreadId } }
+          : {}),
         ...(normalizedInput ? { input: normalizedInput } : {}),
         ...(nativeHistory ? { history: nativeHistory } : {}),
         ...(normalizedAttachments.length > 0 ? { attachments: normalizedAttachments } : {}),
@@ -1396,7 +1424,9 @@ const make = Effect.gen(function* () {
             : failure.message
           : formatFailureDetail(cause);
       return setThreadSessionErrorOnTurnStartFailure({
-        ...(!worktreeFailed && findProviderAdapterRequestError(cause)?.workspaceMissing
+        ...(!event.payload.nativeContinuation &&
+        !worktreeFailed &&
+        findProviderAdapterRequestError(cause)?.workspaceMissing
           ? { unsentWorkspace: event }
           : {}),
         ...(worktreeFailed && thread.branch && thread.worktreePath
@@ -1453,6 +1483,7 @@ const make = Effect.gen(function* () {
     const run = yield* outbox.runs.get(event);
     let renameAfterClaim: Effect.Effect<void> | undefined;
     const isFirstUserMessageTurn =
+      !event.payload.nativeContinuation &&
       thread.messages.filter((entry) => entry.role === "user").length === 1;
     if (isFirstUserMessageTurn) {
       const project = yield* resolveProject(thread.projectId);
@@ -1498,18 +1529,36 @@ const make = Effect.gen(function* () {
       yield* prepare(Effect.fail(new ContextHandoffChanged({})));
       return;
     }
-    const messageText = transfer?.message ?? message.text;
-    const handoff = event.payload.freshContext
-      ? undefined
-      : yield* prepare(
-          outbox.handoffs.prepare(
-            thread.id,
-            messageText,
-            event.payload.restartAttemptOrdinal && event.payload.releasedRunId
-              ? { runId: event.payload.releasedRunId, ordinal: event.payload.restartAttemptOrdinal }
-              : undefined,
-          ),
-        );
+    const source =
+      event.payload.nativeContinuation && event.payload.manualContinuationOfRunId
+        ? yield* prepare(
+            outbox.handoffs.interrupted(thread.id, event.payload.manualContinuationOfRunId),
+          )
+        : undefined;
+    if (source === false) return;
+    if (
+      event.payload.nativeContinuation &&
+      (!source || transfer || source.instanceId !== (selected ?? thread.modelSelection).instanceId)
+    ) {
+      yield* prepare(Effect.fail(new ContextHandoffChanged({})));
+      return;
+    }
+    const messageText = source ? "" : (transfer?.message ?? message.text);
+    const handoff =
+      event.payload.freshContext || source
+        ? undefined
+        : yield* prepare(
+            outbox.handoffs.prepare(
+              thread.id,
+              messageText,
+              event.payload.restartAttemptOrdinal && event.payload.releasedRunId
+                ? {
+                    runId: event.payload.releasedRunId,
+                    ordinal: event.payload.restartAttemptOrdinal,
+                  }
+                : undefined,
+            ),
+          );
     if (handoff === false) return;
     const selection = selected ?? thread.modelSelection;
     if (handoff && handoff.target !== selection.instanceId) {
@@ -1522,12 +1571,15 @@ const make = Effect.gen(function* () {
         messageText,
         history: handoff?.history,
         restartSource: handoff?.source,
-        returnTo: handoff?.returnTo,
+        nativeContinuation: !!source,
+        returnTo: source ? { ...source, history: undefined } : handoff?.returnTo,
         nativeFork: handoff?.nativeFork,
         contextHandoff: handoff !== undefined,
         freshWorkspace: event.payload.freshContext || handoff?.freshWorkspace,
-        ...(message.attachments !== undefined ? { attachments: message.attachments } : {}),
-        ...(handoff || selected ? { modelSelection: selection } : {}),
+        ...(!source && message.attachments !== undefined
+          ? { attachments: message.attachments }
+          : {}),
+        ...(source || handoff || selected ? { modelSelection: selection } : {}),
         interactionMode: event.payload.interactionMode,
         createdAt: event.payload.createdAt,
       }),

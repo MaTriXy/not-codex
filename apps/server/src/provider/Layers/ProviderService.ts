@@ -688,7 +688,19 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
       });
 
       const attachments = parsed.attachments ?? [];
-      if (!parsed.input && attachments.length === 0) {
+      if (
+        parsed.nativeResume &&
+        (parsed.input ||
+          parsed.steer ||
+          attachments.length ||
+          parsed.history?.length ||
+          !parsed.modelSelection)
+      )
+        return yield* toValidationError(
+          "ProviderService.sendTurn",
+          "A native resume needs a provider selection and no new message.",
+        );
+      if (!parsed.nativeResume && !parsed.input && attachments.length === 0) {
         return yield* toValidationError(
           "ProviderService.sendTurn",
           "Either input text or at least one attachment is required",
@@ -734,8 +746,13 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
         const routed = yield* resolveRoutableSession({
           threadId: input.threadId,
           operation: "ProviderService.sendTurn",
-          allowRecovery: !input.steer,
+          allowRecovery: !input.steer && !input.nativeResume,
         });
+        if (input.nativeResume && (!routed.isActive || routed.adapter.provider !== "codex"))
+          return yield* toValidationError(
+            "ProviderService.sendTurn",
+            "Native resume requires a Codex session.",
+          );
         if (
           input.steer &&
           (!isSteeringProvider(routed.adapter.provider) ||

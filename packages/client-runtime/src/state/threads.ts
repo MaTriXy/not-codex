@@ -610,6 +610,7 @@ export function threadDeliveryControls(
         | "id"
         | "session"
         | "waitingRuns"
+        | "nativeResumeRunId"
         | "resumableRunId"
         | "failedPreparationRunId"
         | "archivedAt"
@@ -621,6 +622,7 @@ export function threadDeliveryControls(
         readonly queueHold?: boolean;
         readonly promoteQueuedMessage?: boolean;
         readonly claudeActiveSteering?: boolean;
+        readonly resumeInterruptedCodex?: boolean;
         readonly resumeUnsentRun?: boolean;
         readonly preparedRunRetry?: boolean;
       }
@@ -629,6 +631,7 @@ export function threadDeliveryControls(
   workspaceMissing = false,
 ) {
   const runId = thread?.failedPreparationRunId;
+  const nativeResumeRunId = thread?.nativeResumeRunId;
   const resumableRunId = thread?.resumableRunId;
   const session = thread?.session;
   const idle =
@@ -646,6 +649,20 @@ export function threadDeliveryControls(
         !thread?.archivedAt &&
         (session?.providerName !== "claudeAgent" || capabilities.claudeActiveSteering === true),
     ),
+    resumeInterruptedCodex:
+      capabilities?.resumeInterruptedCodex &&
+      idle &&
+      !workspaceMissing &&
+      nativeResumeRunId &&
+      session?.providerName === "codex"
+        ? () =>
+            dispatch({
+              type: "run.resume",
+              native: true,
+              threadId: thread.id,
+              runId: nativeResumeRunId,
+            })
+        : undefined,
     resumeUnsentRun:
       capabilities?.resumeUnsentRun && idle && resumableRunId && !workspaceMissing
         ? () => dispatch({ type: "run.resume", threadId: thread.id, runId: resumableRunId })
