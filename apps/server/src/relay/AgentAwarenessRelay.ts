@@ -10,7 +10,7 @@ import {
   type RelayAgentActivityPublishProofPayload,
   type RelayAgentActivityState,
 } from "@notcodex/contracts/relay";
-import { projectThreadAwareness } from "@notcodex/shared/agentAwareness";
+import { projectThreadAwareness, type AgentAwarenessRun } from "@notcodex/shared/agentAwareness";
 import { makeDrainableWorker } from "@notcodex/shared/DrainableWorker";
 import { withRelayClientTracing } from "@notcodex/shared/relayTracing";
 import {
@@ -76,12 +76,19 @@ export function shouldPublishAgentAwarenessEvent(event: OrchestrationEvent): boo
       // before the real running state arrives. Provider lifecycle events publish
       // the authoritative starting/running state instead.
       return false;
+    // Changing list visibility must not re-announce an old result.
+    case "thread.unsettled":
+    case "thread.snoozed":
+    case "thread.unsnoozed":
     case "thread.proposed-plan-upserted":
     case "thread.runtime-mode-set":
     case "thread.interaction-mode-set":
       return false;
     case "thread.activity-appended":
       return (
+        event.payload.activity.kind === "task.started" ||
+        event.payload.activity.kind === "task.updated" ||
+        event.payload.activity.kind === "task.completed" ||
         event.payload.activity.kind === "approval.requested" ||
         event.payload.activity.kind === "approval.resolved" ||
         event.payload.activity.kind === "provider.approval.respond.failed" ||
@@ -232,6 +239,7 @@ export function describeThreadShellForAwareness(
 }
 
 export function resolveAgentAwarenessRelayPublishSnapshot(input: {
+  readonly run?: AgentAwarenessRun | null;
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly thread: Option.Option<OrchestrationThreadShell>;
@@ -261,6 +269,7 @@ export function resolveAgentAwarenessRelayPublishSnapshot(input: {
       projectThreadAwareness({
         environmentId: input.environmentId,
         project: input.project.value,
+        run: input.run ?? null,
         thread: input.thread.value,
       }),
     ),
@@ -405,11 +414,14 @@ export const make = Effect.gen(function* () {
         });
       });
 
-    const thread = yield* snapshotQuery.getThreadShellById(threadId);
+    const { thread, run } = snapshotQuery.getAwarenessThreadById
+      ? yield* snapshotQuery.getAwarenessThreadById(threadId)
+      : { thread: yield* snapshotQuery.getThreadShellById(threadId), run: null };
     const project = Option.isSome(thread)
       ? yield* snapshotQuery.getProjectShellById(thread.value.projectId)
       : Option.none<OrchestrationProjectShell>();
     const snapshot = resolveAgentAwarenessRelayPublishSnapshot({
+      run,
       environmentId,
       threadId,
       thread,
@@ -634,10 +646,7 @@ export const make = Effect.gen(function* () {
     },
   );
 
-  return AgentAwarenessRelay.of({
-    publishThread,
-    start,
-  });
+  return { ...AgentAwarenessRelay.of({ publishThread, start }), drain: worker.drain };
 });
 
 export const layer = Layer.effect(AgentAwarenessRelay, make);

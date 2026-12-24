@@ -5367,7 +5367,7 @@
     {
       "sha": "3033cb57e195102937b10ce6160ce59404cfbfe3",
       "disposition": "defer",
-      "notes": "Review completion routing alongside side chats and relay notifications. Preserve local child-thread and background task notification policy."
+      "notes": "Side chats report their own outcomes. Routing their waits to the parent remains open."
     },
     {
       "sha": "c8f9d13bc74f1afaababda9aa7c213cd9e3e21b4",
@@ -6517,7 +6517,7 @@
     {
       "sha": "29426f3f6a003d84adc4535ff454b03b7d3dc406",
       "disposition": "defer",
-      "notes": "Show input for Claude waits on web, desktop and mobile. Keep blocked work visible through snooze and settlement. Relay reporting and durable provider projections remain open."
+      "notes": "Show input for Claude waits on web, desktop, mobile and the relay. Keep blocked work visible through snooze and settlement. Durable provider projections remain open."
     },
     {
       "sha": "c4419dadd91249d9eeff4a26c1098517e71736f0",
@@ -7373,6 +7373,26 @@
       "sha": "9b35627bae75abcdf913b1b2ada21a4168889f93",
       "disposition": "port",
       "notes": "Parent links observe only the title and availability. Linked tasks use their launch titles. Only changes in live activity update the parent when a remote thread reopens."
+    },
+    {
+      "sha": "49c42d9467e2164e7e6bef3bef5993d9254d482f",
+      "disposition": "port",
+      "notes": "Suppress completion and failure alerts for attached delegated runs. Keep approvals and independent work on reopened threads visible."
+    },
+    {
+      "sha": "404c6e712e3f6a548e301abd2c9817364c656299",
+      "disposition": "port",
+      "notes": "Clear the live activity when the user settles a finished thread. Preserve active work and unanswered requests."
+    },
+    {
+      "sha": "4741dc563f5df538babe02421dca513f2458e577",
+      "disposition": "port",
+      "notes": "Match Stop to the active run. Suppress completion after Stop and ignore cancellation of a queued message."
+    },
+    {
+      "sha": "20723d6d9bd23adddc4c1a92eea496c0af32c3dc",
+      "disposition": "defer",
+      "notes": "Keep live Claude monitors running through background updates. Review the separate pull request watch behavior and desktop badge policy."
     }
   ]
 }

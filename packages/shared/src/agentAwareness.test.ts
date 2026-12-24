@@ -7,7 +7,7 @@ import type {
   ThreadId,
   TurnId,
 } from "@notcodex/contracts";
-import { ProviderInstanceId } from "@notcodex/contracts";
+import { EventId, ProviderInstanceId } from "@notcodex/contracts";
 
 import { projectThreadAwareness } from "./agentAwareness.ts";
 
@@ -44,6 +44,77 @@ function thread(
 }
 
 describe("projectThreadAwareness", () => {
+  const run = {
+    status: "completed",
+    delegated: false,
+    monitoring: false,
+    stopRequested: false,
+  } as const;
+  const projectRun = (
+    overrides: Partial<import("./agentAwareness.ts").AgentAwarenessRun>,
+    shell: Partial<OrchestrationThreadShell> = {},
+  ) =>
+    projectThreadAwareness({
+      environmentId: "env" as EnvironmentId,
+      project,
+      thread: { ...thread(), ...shell },
+      run: { ...run, ...overrides },
+    });
+  it.each(["completed", "failed"] as const)(
+    "routes a delegated %s result through the parent",
+    (status) => {
+      expect(projectRun({ status, delegated: true })).toBeNull();
+      expect(projectRun({ status, delegated: true }, { hasPendingApprovals: true })?.phase).toBe(
+        "waiting_for_approval",
+      );
+      expect(projectRun({ status, delegated: true }, { hasPendingUserInput: true })?.phase).toBe(
+        "waiting_for_input",
+      );
+      expect(projectRun({ status }, { settledOverride: "settled" })).toBeNull();
+      expect(projectRun({ status })?.phase).toBe(status);
+    },
+  );
+  it("keeps live work visible and clears stopped results", () => {
+    expect(projectRun({ stopRequested: true })).toBeNull();
+    expect(projectRun({ status: "cancelled" })).toBeNull();
+    expect(
+      projectRun(
+        { status: "interrupted" },
+        {
+          session: {
+            threadId: "thread-1" as ThreadId,
+            status: "ready",
+            providerName: "Codex",
+            runtimeMode: "full-access",
+            activeTurnId: null,
+            lastError: null,
+            updatedAt: NOW,
+          },
+        },
+      ),
+    ).toBeNull();
+    expect(
+      projectRun({ status: "running", delegated: true }, { settledOverride: "settled" })?.phase,
+    ).toBe("running");
+    expect(projectRun({ monitoring: true })?.phase).toBe("running");
+    expect(projectRun({ monitoring: true }, { settledOverride: "settled" })).toBeNull();
+    expect(projectRun({}, { archivedAt: NOW })).toBeNull();
+  });
+  it("keeps the live activity until marked work ends and prioritizes user input", () => {
+    const task = {
+      taskId: "job",
+      activityId: EventId.make("job"),
+      startedAt: NOW,
+      taskType: "local_bash",
+    } as const;
+    expect(projectRun({}, { backgroundTasks: [task] })?.phase).toBe("completed");
+    expect(projectRun({}, { backgroundTasks: [{ ...task, wait: "working" }] })?.phase).toBe(
+      "running",
+    );
+    expect(
+      projectRun({ delegated: true }, { backgroundTasks: [{ ...task, wait: "input" }] })?.phase,
+    ).toBe("waiting_for_input");
+  });
   it("returns null for idle threads without an active awareness state", () => {
     expect(
       projectThreadAwareness({

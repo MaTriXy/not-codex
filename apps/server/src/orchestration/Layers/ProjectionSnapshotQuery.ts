@@ -3,6 +3,7 @@ import { StoredForkSource } from "../../orchestration-v2/ContextHandoff.ts";
 import { threadDetailPredicate } from "../../persistence/ThreadDetailPredicate.ts";
 import { failedDeliveries } from "../../orchestration-v2/PreparedRun.ts";
 import { makeLinkedTaskFeed } from "../../peer/LinkedTaskFeed.ts";
+import { readAwarenessRun } from "../../orchestration-v2/RunAwareness.ts";
 import { readTaskRelationships } from "../../orchestration-v2/TaskRelationships.ts";
 import { readDelegatedTasks } from "../../orchestration-v2/DelegatedTaskFeed.ts";
 import { makeRunProjection } from "../../orchestration-v2/RunProjection.ts";
@@ -2837,6 +2838,28 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
   const getBackgroundWait = (id: ThreadId) =>
     backgroundWait(threadBackgroundLiveness.getBackgroundTasks(id));
   return {
+    getAwarenessThreadById: (threadId) =>
+      sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const thread = yield* getThreadShellById(threadId);
+            const run = Option.isSome(thread)
+              ? yield* readAwarenessRun(
+                  sql,
+                  threadId,
+                  threadBackgroundLiveness.hasMonitor(threadId),
+                )
+              : null;
+            return { thread, run };
+          }),
+        )
+        .pipe(
+          Effect.mapError((error) =>
+            isPersistenceError(error)
+              ? error
+              : toPersistenceSqlError("ProjectionSnapshotQuery.getAwarenessThreadById")(error),
+          ),
+        ),
     getBackgroundWait,
     hasBackgroundWork: (id: ThreadId) =>
       threadBackgroundLiveness.getThreadBackgroundLiveness(id) !== null,

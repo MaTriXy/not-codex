@@ -3,6 +3,24 @@ import { describe, expect, it } from "vite-plus/test";
 import * as ThreadBackgroundLiveness from "./ThreadBackgroundLiveness.ts";
 
 describe("ThreadBackgroundLiveness", () => {
+  it("distinguishes monitor wakes from unmarked background shells", () => {
+    const service = ThreadBackgroundLiveness.make();
+    const input = { threadId: "t", taskId: "one", taskType: "local_bash", status: undefined };
+    service.recordTaskLiveness({ ...input, kind: "started" });
+    expect(service.hasMonitor("t")).toBe(false);
+    service.recordTaskLiveness({
+      ...input,
+      taskType: "monitor_mcp",
+      kind: "updated",
+      status: "running",
+    });
+    expect(service.hasMonitor("t")).toBe(true);
+    service.recordTaskLiveness({ ...input, kind: "updated", status: "running" });
+    expect(service.hasMonitor("t")).toBe(false);
+    service.recordTaskLiveness({ ...input, taskType: "monitor", kind: "started" });
+    service.clearThreadLiveness("t");
+    expect(service.hasMonitor("t")).toBe(false);
+  });
   it("keeps background command details through progress and removes them on idle", () => {
     const service = ThreadBackgroundLiveness.make();
     const shell = { threadId: "t", taskId: "s", taskType: "local_bash", status: undefined };
