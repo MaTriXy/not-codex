@@ -285,11 +285,16 @@ export function planPinnedMove(input: {
   readonly keysById: ReadonlyMap<string, string | null | undefined>;
   readonly movedId: string;
   readonly direction: "up" | "down";
+  /** Keep hidden pins in the key space but move past them to a visible neighbor. */
+  readonly hiddenIds?: ReadonlySet<string>;
 }): ReadonlyArray<{ readonly id: string; readonly orderKey: string }> | null {
   const { orderedIds, keysById, movedId, direction } = input;
   const from = orderedIds.indexOf(movedId);
   if (from === -1) return null;
-  const to = direction === "up" ? from - 1 : from + 1;
+  const step = direction === "up" ? -1 : 1;
+  if (input.hiddenIds?.has(movedId)) return null;
+  let to = from + step;
+  while (to >= 0 && to < orderedIds.length && input.hiddenIds?.has(orderedIds[to]!)) to += step;
   if (to < 0 || to >= orderedIds.length) return null;
   const newOrder = [...orderedIds];
   newOrder.splice(from, 1);

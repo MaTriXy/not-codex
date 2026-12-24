@@ -23,6 +23,7 @@ import * as Order from "effect/Order";
 
 import { scopedProjectKey } from "../../lib/scopedEntities";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
+import { threadShelf, type ThreadShelf } from "./threadLifecycle";
 
 export type HomeProjectSortOrder = Exclude<SidebarProjectSortOrder, "manual">;
 
@@ -35,6 +36,7 @@ const RECENT_THREAD_WINDOW_MS = 5 * 24 * 60 * 60 * 1000;
 const RECENT_THREAD_FALLBACK_COUNT = 3;
 
 export interface HomeThreadGroup {
+  readonly shelf?: ThreadShelf;
   readonly key: string;
   readonly title: string;
   readonly representative: EnvironmentProject;
@@ -167,61 +169,59 @@ export function buildHomeThreadGroups(input: {
     groups.get(groupKey)?.pendingTasks.push(pendingTask);
   }
 
-  const pinnedThreads: EnvironmentThreadShell[] = [];
-  for (const thread of input.threads) {
-    if (thread.archivedAt !== null) {
-      continue;
-    }
-    if (input.environmentId !== null && thread.environmentId !== input.environmentId) {
-      continue;
-    }
-
-    if (thread.pinnedAt != null) {
-      pinnedThreads.push(thread);
-      continue;
-    }
-
-    const physicalKey = scopedProjectKey(thread.environmentId, thread.projectId);
-    const groupKey = groupKeyByProjectKey.get(physicalKey);
-    if (!groupKey) {
-      continue;
-    }
-    groups.get(groupKey)?.threads.push(thread);
-  }
-
+  const nowIso = new Date(now).toISOString();
   const query = input.searchQuery.trim().toLocaleLowerCase();
   const result: HomeThreadGroup[] = [];
-
-  // Pinned work is a single cross-project shelf, matching the web sidebar.
-  // Removing these rows from their project groups avoids duplicate actions
-  // and makes the persisted cross-environment order visible on mobile too.
-  const matchingPinnedThreads = pinnedThreads.filter((thread) => {
-    if (query.length === 0 || "pinned".includes(query)) return true;
-    const project = projectByKey.get(scopedProjectKey(thread.environmentId, thread.projectId));
-    return (
+  const shelves: Record<ThreadShelf, EnvironmentThreadShell[]> = {
+    pinned: [],
+    snoozed: [],
+    settled: [],
+  };
+  for (const thread of input.threads) {
+    if (thread.archivedAt !== null) continue;
+    const physicalKey = scopedProjectKey(thread.environmentId, thread.projectId);
+    const groupKey = groupKeyByProjectKey.get(physicalKey);
+    if (!groupKey) continue;
+    // An offline pending-task group has only its snapshot, so keep any
+    // matching rows there until the environment publishes the project.
+    const shelf = projectByKey.has(physicalKey) ? threadShelf(thread, nowIso) : null;
+    if (!shelf) {
+      groups.get(groupKey)?.threads.push(thread);
+      continue;
+    }
+    if (
+      !query ||
+      shelf.includes(query) ||
       thread.title.toLocaleLowerCase().includes(query) ||
-      project?.title.toLocaleLowerCase().includes(query) === true
-    );
-  });
-  const sortedPinnedThreads = sortPinnedThreadsByOrderKey(matchingPinnedThreads);
-  const firstPinnedThread = sortedPinnedThreads[0];
-  const pinnedRepresentative = firstPinnedThread
-    ? projectByKey.get(
-        scopedProjectKey(firstPinnedThread.environmentId, firstPinnedThread.projectId),
-      )
-    : undefined;
-  const pinnedGroup: HomeThreadGroup | null = pinnedRepresentative
-    ? {
-        key: "pinned-threads",
-        title: "Pinned",
-        representative: pinnedRepresentative,
+      projectByKey.get(physicalKey)?.title.toLocaleLowerCase().includes(query)
+    ) {
+      shelves[shelf].push(thread);
+    }
+  }
+
+  function makeShelf(
+    shelf: ThreadShelf,
+    title: string,
+    threads: readonly EnvironmentThreadShell[],
+  ): HomeThreadGroup[] {
+    const first = threads[0];
+    if (!first) return [];
+    const representative = projectByKey.get(scopedProjectKey(first.environmentId, first.projectId));
+    if (!representative) return [];
+    return [
+      {
+        key: `${shelf}-threads`,
+        shelf,
+        title,
+        representative,
         projects: [],
         pendingTasks: [],
-        threads: sortedPinnedThreads,
-        recentThreads: sortedPinnedThreads,
+        threads,
+        recentThreads: threads,
         newThreadTarget: null,
-      }
-    : null;
+      },
+    ];
+  }
 
   for (const group of groups.values()) {
     const representative = group.projects[0];
@@ -305,5 +305,27 @@ export function buildHomeThreadGroups(input: {
       }),
     ),
   );
-  return pinnedGroup === null ? sortedProjectGroups : [pinnedGroup, ...sortedProjectGroups];
+
+  return [
+    ...makeShelf("pinned", "Pinned", sortPinnedThreadsByOrderKey(shelves.pinned)),
+    ...sortedProjectGroups,
+    ...makeShelf(
+      "snoozed",
+      "Snoozed",
+      Arr.sortWith(
+        shelves.snoozed,
+        (thread) => Date.parse(thread.snoozedUntil ?? ""),
+        Order.Number,
+      ),
+    ),
+    ...makeShelf(
+      "settled",
+      "Settled",
+      Arr.sortWith(
+        shelves.settled,
+        (thread) => Date.parse(thread.settledAt ?? thread.updatedAt),
+        Order.flip(Order.Number),
+      ),
+    ),
+  ];
 }

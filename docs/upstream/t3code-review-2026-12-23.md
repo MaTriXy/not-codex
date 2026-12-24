@@ -2199,13 +2199,25 @@ The three-day default and the one-hour wait remain in effect. Users can disable 
 - `30f7600ec8` already follows from the user event on pin. The database test verifies both timestamps.
 - `2c3d3b4501` protects queued starts. Not Codex also preserves held messages after a provider error.
 
-Project settlement scripts, a dedicated mobile list for settled threads and PR review watches remain open.
+Project settlement scripts and PR review watches remain open.
 
 ### Draft thread subscriptions
 
 For `e77f42c111`, the web and desktop clients wait for a draft to enter the server thread list.
 The chat, terminal and Git controls use the same rule. Direct links to saved threads continue to work
 while the list loads. The first send keeps the existing Not Codex draft ID and provider selection.
+
+### Mobile thread lists
+
+Home and the navigation sidebar share settlement, snooze and pin order.
+Both keep the Not Codex project grouping options and pending tasks.
+The server advertises each supported command. The client checks again before dispatch.
+
+- `916cff733c` and `33a8b07dd3` add collapsible groups with direction indicators.
+- `a56ecdafa7` and `37474b44a7` refresh shared snooze choices as local time changes.
+- `3e76d0a36f` announces a single remaining thread correctly.
+- `03be432a5d` supplies the timing behavior. The upstream arrangement sheet remains separate.
+- `bce7294f7b` still requires review of additional groups and row layout settings.
 
 ## Continuing the review
 

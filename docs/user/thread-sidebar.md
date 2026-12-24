@@ -81,6 +81,23 @@ To generate a fresh title from the conversation on web or mobile, open a thread'
 choose **Regenerate title**. While Not Codex is generating it, the action reads **Regenerating…** and
 cannot be selected again. The option is hidden when the connected environment needs a server update.
 
+## Settle or snooze a thread on mobile
+
+Open the thread menu on Home or in the navigation sidebar.
+The menu shows the actions that the connected server supports.
+
+- Select **Settle** to move finished work to **Settled**. This also removes its pin or snooze.
+- Select **Unsettle** to return the thread to its project.
+- Select **Snooze** and choose a time. The agent can continue to work.
+- Select **Wake now** to end a snooze early.
+
+The **Snoozed** group shows the next thread to wake first.
+An approval request or a request for input brings the thread back early.
+A snoozed pin returns to its saved position when the thread wakes.
+
+Tap a group heading to collapse or expand the group.
+Search includes threads in collapsed groups.
+
 ## Move a thread to another project or folder
 
 1. Finish active work and answer pending requests.
