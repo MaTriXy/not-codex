@@ -1124,6 +1124,30 @@ describe("deriveWorkLogEntries", () => {
     expect(entries.map((entry) => entry.id)).toEqual(["warning-signal"]);
   });
 
+  it("keeps draft and public summary details separate from the final plan card", () => {
+    const entry = { tone: "info" as const, createdAt: "2026-02-23T00:00:01.000Z" };
+    const draft = makeActivity({
+      ...entry,
+      id: "draft",
+      kind: "plan.draft",
+      summary: "Draft plan",
+      payload: { detail: "# Next" },
+    });
+    const summary = makeActivity({
+      ...entry,
+      id: "public",
+      kind: "reasoning.summary",
+      summary: "Reasoning summary",
+      payload: { detail: "Review" },
+    });
+    expect(deriveWorkLogEntries([draft])).toMatchObject([
+      { label: "Draft plan", detail: "# Next" },
+    ]);
+    expect(deriveWorkLogEntries([{ ...draft, kind: "plan.published" }, summary])).toMatchObject([
+      { label: "Reasoning summary", detail: "Review" },
+    ]);
+  });
+
   it("omits task.started but shows task.progress and task.completed", () => {
     const activities: OrchestrationThreadActivity[] = [
       makeActivity({

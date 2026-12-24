@@ -789,6 +789,8 @@ const MessageOffset = Schema.Struct({
 });
 export const OrchestrationSubscribeThreadInput = Schema.Struct({
   acceptTextDeltas: Schema.optionalKey(Schema.Boolean),
+  // Older text-delta readers only understand task.progress activities.
+  acceptProviderProgressDeltas: Schema.optionalKey(Schema.Boolean),
   messageOffsets: Schema.optionalKey(
     Schema.Array(MessageOffset).check(Schema.isMaxLength(MAX_STREAMING_MESSAGES)),
   ),

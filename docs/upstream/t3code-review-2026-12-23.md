@@ -2622,6 +2622,26 @@ Check that the client resumes with the existing message length.
 Complete the reply and compare the displayed text to the stored message.
 Check that only one message exists and that it has stopped streaming.
 
+### Provider plan drafts and public summaries
+
+The Not Codex provider worker groups public summary parts by thread, turn and item.
+It orders the parts by index. It reads only the public summary fields.
+The timer sends a request to the same worker that handles completion and session exit.
+A late timer cannot overwrite a completed item.
+
+Batch summaries for 50 ms and drafts for 400 ms.
+Limit each preview to 32,768 UTF-16 code units across at most 64 parts.
+Keep at most 512 active previews. The full plan buffer remains independent.
+The assistant reply still follows the user's token streaming preference.
+
+A draft appears in the work log. It has no implementation action.
+Use the provider's final proposal when available. Only a successful turn can promote buffered text on its own.
+Replace a published draft with a hidden marker so the plan card appears once.
+Keep interrupted text as a draft. A reconnect can recover the last saved preview.
+
+Use `acceptProviderProgressDeltas` with `acceptTextDeltas` to receive suffixes.
+Send full activity updates to earlier clients and when the provider corrects text.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `c50b0b4ef8`. The

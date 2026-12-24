@@ -21,6 +21,8 @@ export function workLogTurnId(activity: Pick<OrchestrationThreadActivity, "kind"
 export function workLogActivity(
   activity: OrchestrationThreadActivity,
 ): OrchestrationThreadActivity | undefined {
+  // The proposed plan has its own card after publication.
+  if (activity.kind === "plan.published") return undefined;
   // Worktree preparation has a single live label. Keep failures in history.
   if (
     activity.tone !== "error" &&

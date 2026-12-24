@@ -495,6 +495,7 @@ function mapItemLifecycle(
     type: lifecycle,
     payload: {
       itemType,
+      ...(item.type === "reasoning" && item.summary?.length ? { publicSummary: item.summary } : {}),
       ...(status ? { status } : {}),
       ...(itemTitle(itemType, item) ? { title: itemTitle(itemType, item) } : {}),
       ...(detail ? { detail } : {}),

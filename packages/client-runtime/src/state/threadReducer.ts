@@ -169,7 +169,10 @@ export function applyThreadTextDelta(
             ...row,
             createdAt: delta.createdAt ?? occurredAt,
             sequence: delta.activitySequence,
-            payload: { ...body.payload, detail: text, summary: text },
+            payload:
+              row.kind === "task.progress"
+                ? { ...body.payload, detail: text, summary: text }
+                : { detail: text },
           },
         },
       });
