@@ -139,8 +139,8 @@ export const makeTaskNoticeStore = Effect.gen(function* () {
       AND NOT EXISTS (SELECT 1 FROM orchestration_v2_pending_context_handoffs WHERE thread_id=p.thread_id)
       AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs q
         WHERE q.thread_id=p.thread_id AND q.status IN ('queued','preparing','starting','waiting'))`;
-  // SQLite otherwise starts with all non-deleted threads, even when there
-  // are no pending notices. Keep the small pending table first in the join.
+  // Start each branch with pending work. Otherwise SQLite can check every
+  // visible thread and its runs even when there are no results to deliver.
   const ready = (now: number) => sql<{
     taskId: string;
     parentId: ThreadId;
@@ -172,17 +172,17 @@ export const makeTaskNoticeStore = Effect.gen(function* () {
     SELECT n.task_id,n.parent_thread_id,n.parent_run_id,n.provider_instance_id,
      coalesce(json_extract(n.result_json,'$.childThreadId'),n.task_id),
      json_extract(n.result_json,'$.status'),parent.status,json_extract(n.result_json,'$.summary'),0,n.rowid
-    FROM peer_outgoing_tasks n
-    JOIN orchestration_v2_projection_runs parent ON parent.run_id=n.parent_run_id AND parent.thread_id=n.parent_thread_id
-    JOIN projection_threads p ON p.thread_id=n.parent_thread_id
+    FROM peer_outgoing_tasks n INDEXED BY peer_notices
+    CROSS JOIN orchestration_v2_projection_runs parent ON parent.run_id=n.parent_run_id AND parent.thread_id=n.parent_thread_id
+    CROSS JOIN projection_threads p ON p.thread_id=n.parent_thread_id
     WHERE n.finished=1 AND n.deliver_after BETWEEN 0 AND ${now}
       AND ${parentReady}
     UNION ALL
     SELECT n.task_id,n.parent_thread_id,n.parent_run_id,n.provider_instance_id,
       n.child_thread_id,'running',parent.status,NULL,0,0
     FROM peer_live_outgoing_questions n
-    JOIN orchestration_v2_projection_runs parent ON parent.run_id=n.parent_run_id
-    JOIN projection_threads p ON p.thread_id=n.parent_thread_id
+    CROSS JOIN orchestration_v2_projection_runs parent ON parent.run_id=n.parent_run_id
+    CROSS JOIN projection_threads p ON p.thread_id=n.parent_thread_id
     WHERE n.can_notify AND n.deliver_after<=${now} AND ${parentReady}
     GROUP BY n.task_id
     ORDER BY parentId,parentRunId,ordinal`;

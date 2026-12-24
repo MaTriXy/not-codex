@@ -42,6 +42,20 @@ const decodeAttempt = Schema.decodeUnknownEffect(attemptJson);
 const invalidRun = toPersistenceDecodeError("RunProjection");
 type Row = { payload_json: string };
 
+// Cancelling the last queued message should only probe open runs.
+export const latestPendingStartQuery = (
+  sql: SqlClient.SqlClient,
+  threadId: ThreadId,
+) => sql<Row>`SELECT r.payload_json FROM orchestration_v2_projection_runs r
+      INDEXED BY orchestration_v2_projection_runs_thread_status_idx
+      WHERE r.thread_id=${threadId} AND r.status IN ('queued','preparing','starting','running')
+      AND NOT EXISTS (SELECT 1 FROM orchestration_v2_effect_outbox e
+        WHERE e.effect_id=r.run_id AND e.effect_type='provider-turn.wait')
+      AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_run_attempts a
+        JOIN projection_turns t ON t.thread_id=a.thread_id AND t.turn_id=a.provider_turn_id
+        WHERE a.run_id=r.run_id AND a.attempt_id=json_extract(r.payload_json,'$.activeAttemptId'))
+      ORDER BY r.ordinal DESC LIMIT 1`;
+
 // Resolve the provider turn and its owning run in one read. A superseded
 // attempt must not supply the parent of a task after reconnect.
 export const readActiveRun = (sql: SqlClient.SqlClient, threadId: ThreadId) =>
@@ -441,14 +455,7 @@ export const makeRunProjection = Effect.gen(function* () {
   const latestPendingStart = Effect.fn("RunProjection.latestPendingStart")(function* (
     threadId: ThreadId,
   ) {
-    const [row] = yield* sql<Row>`SELECT r.payload_json FROM orchestration_v2_projection_runs r
-      WHERE r.thread_id=${threadId} AND r.status IN ('queued','preparing','starting','running')
-      AND NOT EXISTS (SELECT 1 FROM orchestration_v2_effect_outbox e
-        WHERE e.effect_id=r.run_id AND e.effect_type='provider-turn.wait')
-      AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_run_attempts a
-        JOIN projection_turns t ON t.thread_id=a.thread_id AND t.turn_id=a.provider_turn_id
-        WHERE a.run_id=r.run_id AND a.attempt_id=json_extract(r.payload_json,'$.activeAttemptId'))
-      ORDER BY r.ordinal DESC LIMIT 1`;
+    const [row] = yield* latestPendingStartQuery(sql, threadId);
     if (!row) return undefined;
     const run = yield* decodeRun(row.payload_json).pipe(Effect.mapError(invalidRun));
     return {

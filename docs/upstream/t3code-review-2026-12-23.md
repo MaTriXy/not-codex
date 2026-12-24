@@ -3165,6 +3165,18 @@ Completed tasks keep their original results. Linked tasks keep their separate re
 Older notifications without a saved launch remain outside automatic cancellation.
 This change does not create a new follow-up task after completion.
 
+## Run selection and task delivery
+
+Adapt `5196d6d63f` and `dfdd898df9` to the local V2 projections.
+Handoffs select the latest run by ordinal. Thread organization can use the running turn
+after a queued message reaches that turn. Both check only stop events.
+Start linked delivery with due results and live questions. Match each parent by run ID.
+Keep the local checks for attempts, replies, queued work and archived threads.
+
+The thread shell receives the restored pending start in the cancellation event.
+Select from open statuses before sorting by ordinal.
+Check the SQLite plans, a thread with 4,096 runs and 4,096 previously delivered results.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `ce71c04f0a`. The
