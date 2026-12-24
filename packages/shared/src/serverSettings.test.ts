@@ -13,6 +13,22 @@ import {
 } from "./serverSettings.ts";
 
 describe("serverSettings helpers", () => {
+  it("migrates settlement once and preserves a newer policy from another client", () => {
+    const initial = { afterDays: null, onMerge: false, keepPullRequests: true };
+    const migrated = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      initializeThreadSettlement: initial,
+    });
+    expect(migrated.threadSettlement).toEqual(initial);
+    expect(migrated).not.toHaveProperty("initializeThreadSettlement");
+    const changed = applyServerSettingsPatch(migrated, {
+      threadSettlement: { ...initial, afterDays: 7 },
+    });
+    expect(
+      applyServerSettingsPatch(changed, { initializeThreadSettlement: initial }).threadSettlement
+        ?.afterDays,
+    ).toBe(7);
+  });
+
   it("normalizes optional persisted strings", () => {
     expect(normalizePersistedServerSettingString(undefined)).toBeUndefined();
     expect(normalizePersistedServerSettingString("   ")).toBeUndefined();

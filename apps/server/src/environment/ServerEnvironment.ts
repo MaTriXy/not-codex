@@ -153,6 +153,7 @@ export const make = Effect.gen(function* () {
       attachmentUploads: true,
       fileAttachments: { maxUploadBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES },
       threadSettlement: true,
+      threadAutoSettlement: true,
       messageDispatch: true,
       codexActiveSteering: true,
       claudeActiveSteering: true,

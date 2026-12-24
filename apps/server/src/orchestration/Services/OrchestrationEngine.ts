@@ -14,6 +14,7 @@ import type { ProviderCaller, WorktreeHandoff } from "../../orchestration-v2/Wor
 import type { SubscriptionReplay } from "../../persistence/Services/OrchestrationEventStore.ts";
 import type {
   OrchestrationClientOrigin,
+  ThreadSettlementSettings,
   OrchestrationCommand,
   OrchestrationEvent,
 } from "@notcodex/contracts";
@@ -71,6 +72,8 @@ export interface OrchestrationEngineShape extends SubscriptionReplay {
     command: OrchestrationCommand,
     options?: {
       readonly origin?: OrchestrationClientOrigin;
+      /** Server-only. Read the current policy inside the serialized decision. */
+      readonly automaticSettlement?: Effect.Effect<ThreadSettlementSettings | undefined>;
       readonly worktreeHandoff?: WorktreeHandoff;
       readonly pullRequestCaller?: ProviderCaller;
     },

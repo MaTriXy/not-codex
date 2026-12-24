@@ -54,8 +54,16 @@ Other threads on the branch do not inherit a linked pull request's settlement.
 
 On web and desktop, **Settings → Beta → Auto-settle threads after merge** is on by default.
 Turn it off to keep a merge from settling a thread. Closed pull requests still settle idle
-threads. Recent activity keeps a thread active for an hour. The separate inactivity setting
-defaults to three days and applies even when settling after a merge is off.
+threads. The separate inactivity setting defaults to three days. It also applies when you disable settlement after a merge.
+
+When you use the new sidebar, the primary server saves your existing settings the first time you connect.
+Those settings apply across devices. The server continues to check inactive threads when you close the app.
+Older servers keep the settings on each device.
+
+By default, the server waits one hour after the last activity before a completed PR settles a thread.
+Turn off **Keep recent threads active for one hour** to skip this wait.
+Pinned threads, queued messages, pending requests and active work still prevent automatic settlement.
+A snooze postpones settlement for inactivity. A new merge or close can still settle a snoozed thread.
 
 To exempt threads with a PR from inactivity, open **Settings → Beta**.
 Enable **Auto-settle inactive threads** and **Keep threads with a PR**.

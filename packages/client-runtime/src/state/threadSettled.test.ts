@@ -263,6 +263,19 @@ function makeShell(input: {
   };
 }
 
+it("uses server decisions when configured and preserves local rules for older environments", () => {
+  const shell = makeShell({ activityAt: STALE });
+  const options = { now: NOW, autoSettleAfterDays: 1, changeRequestState: "merged" as const };
+  expect(effectiveSettled(shell, options)).toBe(true);
+  expect(effectiveSettled(shell, { ...options, serverManaged: true })).toBe(false);
+  expect(
+    effectiveSettled(
+      { ...shell, settledOverride: "settled", settledAt: STALE },
+      { ...options, serverManaged: true },
+    ),
+  ).toBe(true);
+});
+
 it("keeps awaited work visible and raises a snoozed thread only when the user must act", () => {
   const shell = {
     taskId: "shell",

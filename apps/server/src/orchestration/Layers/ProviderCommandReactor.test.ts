@@ -74,6 +74,7 @@ import { ProjectionSnapshotQuery } from "../Services/ProjectionSnapshotQuery.ts"
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Clock from "effect/Clock";
 import { ServerSettingsService } from "../../serverSettings.ts";
+import { makeThreadSettlementService } from "../../orchestration-v2/ThreadSettlementService.ts";
 import { ServerActivation } from "../../serverActivation.ts";
 import { VcsStatusBroadcaster } from "../../vcs/VcsStatusBroadcaster.ts";
 import * as GitWorkflowService from "../../git/GitWorkflowService.ts";
@@ -504,7 +505,7 @@ describe("ProviderCommandReactor", () => {
           prepareBaseline: input?.prepareBaseline ?? (() => Effect.void),
         }),
       ),
-      Layer.provide(database),
+      Layer.provideMerge(database),
       Layer.provideMerge(reactorOrchestrationLayer),
       Layer.provideMerge(projectionSnapshotLayer),
       Layer.provideMerge(Layer.succeed(ProviderService, service)),
@@ -642,6 +643,17 @@ describe("ProviderCommandReactor", () => {
 
     return {
       engine,
+      sweep: (afterDays: number | null) =>
+        testRuntime.runPromise(
+          Effect.gen(function* () {
+            const settings = yield* ServerSettingsService;
+            yield* settings.updateSettings({
+              threadSettlement: { afterDays, onMerge: true, keepPullRequests: false },
+            });
+            const service = yield* makeThreadSettlementService;
+            yield* service.sweep;
+          }),
+        ),
       watchDetails: () => vi.spyOn(snapshotQuery, "getThreadDetailById"),
       shell: () => runEffect(snapshotQuery.getShellSnapshot()),
       archived: () => runEffect(snapshotQuery.getArchivedShellSnapshot()),
@@ -1242,6 +1254,94 @@ describe("ProviderCommandReactor", () => {
     });
   });
 
+  it("runs automatic settlement from SQLite without loading histories and preserves pins on restart", async () => {
+    const options = {
+      secondThread: true,
+      fileBacked: true,
+      baseDir: NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-settle-")),
+    };
+    const h = await createHarness(options);
+    const details = h.watchDetails();
+    await h.runEffect(
+      h.engine.dispatch({
+        type: "thread.pin",
+        threadId: ThreadId.make("thread-2"),
+        commandId: CommandId.make("save-pin"),
+      }),
+    );
+    await h.sweep(null);
+    expect((await h.shell()).threads.every((thread) => !thread.settledAt)).toBe(true);
+    await h.sweep(3);
+    await h.sweep(3);
+    expect(details).not.toHaveBeenCalled();
+    const check = (shell: Awaited<ReturnType<typeof h.shell>>) => {
+      expect(shell.threads.find((t) => t.id === "thread-1")?.settledOverride).toBe("settled");
+      expect(shell.threads.find((t) => t.id === "thread-2")?.pinnedAt).toBeTruthy();
+    };
+    check(await h.shell());
+    await closeHarness();
+    const restarted = await createHarness(options);
+    check(await restarted.shell());
+  });
+
+  it("checks automatic settlement again when a pin or settings change wins the queue", async () => {
+    const h = await createHarness();
+    const threadId = ThreadId.make("thread-1");
+    const settle = (id: string, afterDays: number | null) =>
+      h.runEffect(
+        h.engine.dispatch(
+          {
+            type: "thread.settle",
+            commandId: CommandId.make(id),
+            threadId,
+          },
+          {
+            automaticSettlement: Effect.succeed({
+              afterDays,
+              onMerge: true,
+              keepPullRequests: false,
+            }),
+          },
+        ),
+      );
+    await expect(settle("disabled", null)).rejects.toThrow(/automatic settlement/);
+    await h.runEffect(
+      h.engine.dispatch({
+        type: "thread.pin",
+        commandId: CommandId.make("pin-before-sweep"),
+        threadId,
+      }),
+    );
+    await expect(settle("pinned", 1)).rejects.toThrow(/automatic settlement/);
+    await h.runEffect(
+      h.engine.dispatch({
+        type: "thread.unpin",
+        commandId: CommandId.make("unpin-before-sweep"),
+        threadId,
+      }),
+    );
+    await settle("inactive", 1);
+    expect((await h.detail())?.settledAt).toBe("2026-01-01T00:00:00.000Z");
+    await h.runEffect(
+      h.engine.dispatch({
+        type: "thread.pin",
+        commandId: CommandId.make("restore-settled"),
+        threadId,
+      }),
+    );
+    const restored = (await h.shell()).threads.find((thread) => thread.id === threadId);
+    expect(restored?.settledOverride).toBe("active");
+    expect(restored?.unsettledAt).toBe(restored?.pinnedAt);
+    await h.runEffect(
+      h.engine.dispatch({
+        type: "thread.unpin",
+        commandId: CommandId.make("unpin-restored"),
+        threadId,
+      }),
+    );
+    await expect(settle("restored", 1)).rejects.toThrow(/automatic settlement/);
+  });
+
   it("interrupts a lost provider wake after restart without replaying a user prompt", async () => {
     const options = {
       threadModelSelection: wakeSelection,
@@ -1280,6 +1380,8 @@ describe("ProviderCommandReactor", () => {
       commandId: CommandId.make("settle-wait"),
     } as const;
     record({ ...task, kind: "updated", wait: "working" });
+    await h.sweep(1);
+    expect((await h.detail())?.settledAt).toBeNull();
     await expect(h.runEffect(h.engine.dispatch(settle))).rejects.toThrow(/background work/);
     record({ ...task, kind: "updated", wait: "input" });
     await expect(
@@ -1330,6 +1432,8 @@ describe("ProviderCommandReactor", () => {
       threadId,
       commandId: CommandId.make("settle-while-waiting"),
     } as const;
+    await second.sweep(1);
+    expect((await second.detail())?.settledAt).toBeNull();
     await expect(second.runEffect(second.engine.dispatch(settle))).rejects.toThrow(/queued/);
     await expect(
       second.runEffect(
@@ -6949,6 +7053,91 @@ describe("ProviderCommandReactor", () => {
         expect((await target.history()).runs).toHaveLength(2);
       },
     );
+
+  it("reserves automatic settlement for linked owners even across shared branch snapshots", async () => {
+    const h = await createHarness({ secondThread: true });
+    const projectId = asProjectId("project-1");
+    const target = {
+      projectId,
+      repository: "owner/project",
+      number: 42,
+      url: "https://github.com/owner/project/pull/42",
+    };
+    const threadId = ThreadId.make("thread-1");
+    const linked = ThreadId.make("thread-2");
+    const command = (name: string) => CommandId.make("settlement-" + name);
+    await h.runEffect(
+      h.engine.dispatch({
+        type: "thread.meta.update",
+        threadId,
+        commandId: command("branch"),
+        branch: "feature",
+      }),
+    );
+    await h.runEffect(
+      h.engine.dispatch({
+        type: "thread.pull-request.sync",
+        threadId,
+        commandId: command("sync"),
+        projectId,
+        workspaceRoot: h.projectRoot,
+        worktreePath: null,
+        branch: "feature",
+        expectedUrl: null,
+        branchPullRequest: target,
+      }),
+    );
+    const terminalAt = "2026-09-09T12:00:00.000Z";
+    await h.runEffect(
+      h.engine.dispatch({
+        type: "thread.pull-request.snapshot",
+        threadId,
+        commandId: command("snapshot"),
+        updates: [
+          {
+            projectId,
+            expectedUrl: target.url,
+            expectedLinkedAt: null,
+            expectedSyncedAt: null,
+            branch: true,
+            snapshot: {
+              provider: "github",
+              state: "merged",
+              title: "My PR",
+              headRef: "feature",
+              baseRef: "main",
+              updatedAt: terminalAt,
+              terminalAt,
+              syncedAt: terminalAt,
+              url: target.url,
+              number: 42,
+              isDraft: false,
+              mergeability: "mergeable",
+              additions: 1,
+              deletions: 0,
+              changedFiles: 1,
+            },
+          },
+        ],
+      }),
+    );
+    const ownership = (action: "link" | "unlink") =>
+      h.runEffect(
+        h.engine.dispatch({
+          type: "thread.meta.update",
+          threadId: linked,
+          commandId: command(action),
+          pullRequestLinks: { action, targets: [target] },
+        }),
+      );
+    await ownership("link");
+    await h.sweep(null);
+    expect((await h.detail())?.settledAt).toBeNull();
+    await ownership("unlink");
+    await h.sweep(null);
+    expect((await h.detail())?.settledOverride).toBe("settled");
+    expect((await h.detail(linked))?.settledAt).toBeNull();
+  });
 
   it("persists branch discovery without changing activity and rejects stale V2 results", async () => {
     const h = await createHarness();

@@ -31,7 +31,7 @@ import {
 } from "../components/ui/toast";
 import { resolveAndPersistPreferredEditor } from "../editorPreferences";
 import { applyAppearanceFontVariables } from "../appearanceFonts";
-import { useClientSettings } from "../hooks/useSettings";
+import { useClientSettings, useInitializeThreadSettlement } from "../hooks/useSettings";
 import {
   deriveLogicalProjectKeyFromSettings,
   derivePhysicalProjectKeyFromPath,
@@ -365,6 +365,7 @@ function AuthenticatedTracingBootstrap() {
 }
 
 function EventRouter() {
+  useInitializeThreadSettlement();
   const navigate = useNavigate();
   const pathname = useLocation({ select: (loc) => loc.pathname });
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);

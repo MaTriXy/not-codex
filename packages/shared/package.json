@@ -39,6 +39,10 @@
       "types": "./src/git.ts",
       "import": "./src/git.ts"
     },
+    "./threadSettlement": {
+      "types": "./src/threadSettlement.ts",
+      "import": "./src/threadSettlement.ts"
+    },
     "./threadPullRequests": {
       "types": "./src/threadPullRequests.ts",
       "import": "./src/threadPullRequests.ts"

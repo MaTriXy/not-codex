@@ -6863,6 +6863,36 @@
       "sha": "8430537c8ef413828312d9ce8351cbafa5b40816",
       "disposition": "defer",
       "notes": "The three upstream provider and scheduled task settings forms have no matching discard dialog here. Apply Android Back dismissal when porting those forms."
+    },
+    {
+      "sha": "f32f9a2f41342bf8a1a109d6ebe9b70044c5311b",
+      "disposition": "port",
+      "notes": "Schedule settlement on the server from persisted activity and PR snapshots. Migrate primary sidebar settings once. Older environments retain local rules. The separate mobile thread list and project cleanup scripts remain open."
+    },
+    {
+      "sha": "d5fdfdcf05330680c2947bbb458772f63dba964f",
+      "disposition": "port",
+      "notes": "Use creation time for an empty thread. Use the last activity time for ordering when the server settles a thread."
+    },
+    {
+      "sha": "3eb836664eb1a5d0102055fe1e4a7fc5c1d8a9c7",
+      "disposition": "port",
+      "notes": "An open PR blocks settlement from the PR. Inactivity remains independent unless the user exempts threads with PRs."
+    },
+    {
+      "sha": "d535be8762e0b248a7cf9e9e192847b5714971db",
+      "disposition": "port",
+      "notes": "Allow a new merge or close to settle a reopened thread during a snooze. Reject a terminal result from before the snooze."
+    },
+    {
+      "sha": "30f7600ec82ba0d85b71ee220e779c9a0dc9d62c",
+      "disposition": "already-present",
+      "notes": "Pinning a settled thread emits thread.unsettled with the user reason. The SQLite integration test confirms that unsettledAt matches pinnedAt and survives removal of the pin."
+    },
+    {
+      "sha": "2c3d3b4501349f28c3d71b52af8c62baa0969847",
+      "disposition": "port",
+      "notes": "Check queued and waiting runs again inside the command worker. Keep explicit waits across restart and session errors. The local engine never cancels a queued wake for an automatic settle."
     }
   ]
 }

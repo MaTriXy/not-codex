@@ -9,12 +9,13 @@
  * access is intentionally named as such so environment-sensitive consumers
  * cannot silently read the wrong server's settings.
  */
-import { useCallback, useMemo, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import { useAtomValue } from "@effect/atom-react";
 import {
   DEFAULT_SERVER_SETTINGS,
   type EnvironmentId,
   ServerSettings,
+  type ThreadSettlementSettings,
   type ServerSettingsPatch,
 } from "@notcodex/contracts";
 import {
@@ -26,7 +27,11 @@ import {
 import { safeErrorLogAttributes } from "@notcodex/client-runtime/errors";
 import { ensureLocalApi } from "~/localApi";
 import * as Struct from "effect/Struct";
-import { primaryServerSettingsAtom, serverEnvironment } from "~/state/server";
+import {
+  primaryServerConfigAtom,
+  primaryServerSettingsAtom,
+  serverEnvironment,
+} from "~/state/server";
 import { usePrimaryEnvironment } from "~/state/environments";
 import { useAtomCommand } from "~/state/use-atom-command";
 
@@ -36,6 +41,7 @@ const clientSettingsListeners = new Set<() => void>();
 const clientSettingsHydrationListeners = new Set<() => void>();
 let clientSettingsSnapshot = DEFAULT_CLIENT_SETTINGS;
 let clientSettingsHydrated = false;
+let clientSettingsReadSucceeded = false;
 let clientSettingsHydrationPromise: Promise<void> | null = null;
 let clientSettingsHydrationGeneration = 0;
 
@@ -103,6 +109,7 @@ export async function ensureClientSettingsHydrated(): Promise<void> {
       if (hydrationGeneration !== clientSettingsHydrationGeneration) {
         return;
       }
+      clientSettingsReadSucceeded = true;
       if (persistedSettings) {
         replaceClientSettingsSnapshot({ ...DEFAULT_CLIENT_SETTINGS, ...persistedSettings });
       }
@@ -172,6 +179,36 @@ function splitPatch(patch: Partial<UnifiedSettings>): {
  */
 export function getClientSettings(): ClientSettings {
   return getClientSettingsSnapshot();
+}
+
+export function legacySettlementSettings(client: ClientSettings): ThreadSettlementSettings {
+  return {
+    afterDays: client.sidebarAutoSettleAfterDays,
+    onMerge: client.sidebarAutoSettleOnMerge,
+    keepPullRequests: client.sidebarAutoSettleKeepPullRequests,
+  };
+}
+
+// Only migrate the primary environment. A failed client read must never publish defaults.
+export function useInitializeThreadSettlement() {
+  const hydrated = useClientSettingsHydrated();
+  const enabled = useClientSettings(
+    (client) => !client.sidebarV2ConfiguredByUser || client.sidebarV2Enabled,
+  );
+  const config = useAtomValue(primaryServerConfigAtom);
+  const environmentId =
+    config?.environment.capabilities.threadAutoSettlement && !config.settings.threadSettlement
+      ? config.environment.environmentId
+      : null;
+  const save = useAtomCommand(serverEnvironment.updateSettings, "initialize thread settlement");
+  useEffect(() => {
+    if (!enabled || !hydrated || !environmentId || !clientSettingsReadSucceeded) return;
+    const client = getClientSettings();
+    void save({
+      environmentId,
+      input: { patch: { initializeThreadSettlement: legacySettlementSettings(client) } },
+    });
+  }, [enabled, hydrated, environmentId, save]);
 }
 
 export function useClientSettingsHydrated(): boolean {
@@ -291,6 +328,7 @@ export function useUpdateClientSettings() {
 export function __resetClientSettingsPersistenceForTests(): void {
   clientSettingsHydrationGeneration += 1;
   clientSettingsSnapshot = DEFAULT_CLIENT_SETTINGS;
+  clientSettingsReadSucceeded = false;
   clientSettingsHydrated = false;
   clientSettingsHydrationPromise = null;
   clientSettingsListeners.clear();
@@ -299,6 +337,7 @@ export function __resetClientSettingsPersistenceForTests(): void {
 
 export function __setClientSettingsForTests(settings: ClientSettings): void {
   clientSettingsHydrationGeneration += 1;
+  clientSettingsReadSucceeded = true;
   clientSettingsSnapshot = settings;
   clientSettingsHydrated = true;
   clientSettingsHydrationPromise = null;
