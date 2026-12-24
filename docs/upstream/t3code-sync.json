@@ -8383,6 +8383,26 @@
       "sha": "462eeac63bb3573d9efca2311d8b9d9b740c2fd3",
       "disposition": "port",
       "notes": "Show a separate Compact and send action beside the normal Send control. Preserve full history by default. Suppress the offer during handoff, a fresh session, a queue or pending input."
+    },
+    {
+      "sha": "9812f59d3c47ca870b36e4d5cd6d158cb7fa5cfc",
+      "disposition": "port",
+      "notes": "Count Gherkin and Robot Framework files as tests. Keep mock and generated paths ahead of test names."
+    },
+    {
+      "sha": "3f1b55240888cd2cb1e328e2bd43b04af27cd92e",
+      "disposition": "port",
+      "notes": "Recognize Wire, Connect, validation, easyjson and FlatBuffers output without changing the existing file type precedence."
+    },
+    {
+      "sha": "780205d0c7c3d7c59b5f2fc95ec6f991f9686778",
+      "disposition": "defer",
+      "notes": "Not Codex uses a browser tab in the right panel. The upstream mini player needs the server browser surface and separate viewport sizing."
+    },
+    {
+      "sha": "e37e111bf5bc0019fe82c9b7a42a38128f6fda55",
+      "disposition": "defer",
+      "notes": "The local usage view shows measured activity. The upstream pace marker requires per-account quota windows and a reset time."
     }
   ]
 }
