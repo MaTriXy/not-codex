@@ -152,3 +152,6 @@ export function replaceTextRange(
 export function isClearComposerCommand(text: string): boolean {
   return text.trim().toLowerCase() === "/clear";
 }
+
+export const ATTACHMENT_ONLY_BOOTSTRAP_PROMPT =
+  "[User attached one or more files without additional text. Respond using the conversation context and the attached files.]";

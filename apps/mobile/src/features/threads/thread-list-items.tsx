@@ -444,6 +444,7 @@ export const PendingTaskListRow = memo(function PendingTaskListRow(props: {
 /* ─── Thread row ─────────────────────────────────────────────────────── */
 
 export const ThreadListRow = memo(function ThreadListRow(props: {
+  readonly searchSnippet?: string | undefined;
   readonly variant: ThreadListVariant;
   readonly thread: EnvironmentThreadShell;
   readonly environmentLabel: string | null;
@@ -504,8 +505,8 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   ]
     .filter(Boolean)
     .join(", ");
-  const subtitleParts = [props.environmentLabel, thread.branch].filter((part): part is string =>
-    Boolean(part),
+  const subtitleParts = [props.environmentLabel, props.searchSnippet ?? thread.branch].filter(
+    (part): part is string => Boolean(part),
   );
 
   const backgroundColor = compact ? screenColor : drawerColor;

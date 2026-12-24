@@ -22,6 +22,8 @@ import type {
   DelegatedTaskSnapshot,
   DelegatedTaskSummary,
   StopSubagentInput,
+  OrchestrationSearchThreadsInput,
+  OrchestrationSearchThreadsResult,
   OrchestrationV2RunHistory,
   OrchestrationV2RunHistoryInput,
   ProjectId,
@@ -200,6 +202,9 @@ export interface ProjectionSnapshotQueryShape {
   readonly getDelegatedTasks?: (
     threadId: ThreadId,
   ) => Effect.Effect<DelegatedTaskSnapshot, ProjectionRepositoryError>;
+  readonly searchThreads: (
+    input: OrchestrationSearchThreadsInput,
+  ) => Effect.Effect<OrchestrationSearchThreadsResult, ProjectionRepositoryError>;
   readonly getRunHistory: (
     input: OrchestrationV2RunHistoryInput,
   ) => Effect.Effect<OrchestrationV2RunHistory, ProjectionRepositoryError>;

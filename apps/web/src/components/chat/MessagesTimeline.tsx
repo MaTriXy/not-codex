@@ -249,6 +249,7 @@ interface MessagesTimelineProps {
   timestampFormat: TimestampFormat;
   workspaceRoot: string | undefined;
   skills?: ReadonlyArray<Pick<ServerProviderSkill, "name" | "displayName">>;
+  searchMessageTarget?: string | null | undefined;
   anchorMessageId: MessageId | null;
   onAnchorReady: (messageId: MessageId, anchorIndex: number) => void;
   contentInsetEndAdjustment: number;
@@ -262,7 +263,11 @@ interface MessagesTimelineProps {
   onIsAtEndChange: (isAtEnd: boolean) => void;
   onManualNavigation: () => void;
   hideEmptyPlaceholder?: boolean;
-  readonly loadEarlier?: { readonly loading: boolean; readonly onLoadEarlier: () => void } | null;
+  readonly loadEarlier?: {
+    readonly cursor: string | null;
+    readonly loading: boolean;
+    readonly onLoadEarlier: () => void;
+  } | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -299,6 +304,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
   timestampFormat,
   workspaceRoot,
   skills = EMPTY_TIMELINE_SKILLS,
+  searchMessageTarget,
   anchorMessageId,
   onAnchorReady,
   contentInsetEndAdjustment,
@@ -417,6 +423,42 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     ],
   );
   const rows = useStableRows(rawRows);
+  // Wait for the selected thread's rows. Subsequent stream updates must not move the reader.
+  const [listReady, setListReady] = useState(false);
+  const searchPages = useRef<{ target: string; cursors: Set<string> } | null>(null);
+  const positionedSearch = useRef<string | null>(null);
+  useEffect(() => {
+    if (!searchMessageTarget) {
+      searchPages.current = null;
+      positionedSearch.current = null;
+      return;
+    }
+    if (!listReady || positionedSearch.current === searchMessageTarget) return;
+    const index = rows.findIndex(
+      (row) => row.kind === "message" && encodeURIComponent(row.message.id) === searchMessageTarget,
+    );
+    if (searchPages.current?.target !== searchMessageTarget) {
+      searchPages.current = { target: searchMessageTarget, cursors: new Set() };
+      positionedSearch.current = null;
+    }
+    if (index < 0) {
+      // Bound automatic history requests and never retry a stalled or failed cursor.
+      if (!loadEarlier?.cursor || loadEarlier.loading) return;
+      const { cursors } = searchPages.current;
+      if (cursors.size >= 5 || cursors.has(loadEarlier.cursor)) return;
+      cursors.add(loadEarlier.cursor);
+      loadEarlier.onLoadEarlier();
+      return;
+    }
+    const frame = window.requestAnimationFrame(() => {
+      const list = listRef.current;
+      if (!list) return;
+      positionedSearch.current = searchMessageTarget;
+      onManualNavigation();
+      void list.scrollToIndex({ index, animated: false, viewPosition: 0.25 });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [listReady, listRef, rows, onManualNavigation, searchMessageTarget, loadEarlier]);
   const minimapItems = useMemo(() => deriveTimelineMinimapItems(rows), [rows]);
   const [timelineViewportElement, setTimelineViewportElement] = useState<HTMLDivElement | null>(
     null,
@@ -591,6 +633,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
             getItemType={getItemType}
             renderItem={renderItem}
             estimatedItemSize={90}
+            onLoad={() => setListReady(true)}
             initialScrollAtEnd
             {...(anchoredEndSpace ? { anchoredEndSpace } : {})}
             contentInsetEndAdjustment={contentInsetEndAdjustment}

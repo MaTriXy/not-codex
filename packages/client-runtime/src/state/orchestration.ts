@@ -1,6 +1,9 @@
+import { scopeThreadRef, scopedThreadKey } from "../environment/scoped.ts";
 import type { EnvironmentPresentation } from "../connection/presentation.ts";
 import {
   ORCHESTRATION_WS_METHODS,
+  THREAD_SEARCH_QUERY_MAX_LENGTH,
+  type OrchestrationThreadSearchMatch,
   type EnvironmentId,
   type TaskRelationship,
 } from "@notcodex/contracts";
@@ -16,6 +19,12 @@ import type { EnvironmentRegistry } from "../connection/registry.ts";
 export function createOrchestrationEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
 ) {
+  const searchThreads = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:orchestration:thread-search",
+    tag: ORCHESTRATION_WS_METHODS.searchThreads,
+    staleTimeMs: 0,
+    idleTtlMs: 0,
+  });
   const relationships = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
     label: "environment-data:orchestration:task-relationships",
     tag: ORCHESTRATION_WS_METHODS.subscribeTaskRelationships,
@@ -46,6 +55,29 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
       tag: ORCHESTRATION_WS_METHODS.subscribeDelegatedTasks,
       idleTtlMs: 0,
     }),
+    searchMessages: (
+      presentations: Atom.Atom<ReadonlyMap<EnvironmentId, EnvironmentPresentation>>,
+      text: string,
+      scope?: EnvironmentId | null,
+    ) =>
+      Atom.make((get) => {
+        const query = text.trim().slice(0, THREAD_SEARCH_QUERY_MAX_LENGTH).trim();
+        const hits = new Map<string, OrchestrationThreadSearchMatch>();
+        if (query.length < 2) return hits;
+        for (const [environmentId, env] of get(presentations)) {
+          if (
+            (scope && scope !== environmentId) ||
+            env.connection.phase !== "connected" ||
+            !env.serverConfig?.environment.capabilities.threadSearch
+          )
+            continue;
+          const result = get(searchThreads({ environmentId, input: { query } }));
+          if (result._tag !== "Success") continue;
+          for (const match of result.value.matches)
+            hits.set(scopedThreadKey(scopeThreadRef(environmentId, match.threadId)), match);
+        }
+        return hits;
+      }),
     runHistory: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:orchestration:run-history",
       tag: ORCHESTRATION_WS_METHODS.getRunHistory,

@@ -24,7 +24,8 @@ import { useThemeColor } from "../../lib/useThemeColor";
 import { EmptyState } from "../../components/EmptyState";
 import type { WorkspaceState } from "../../state/workspaceModel";
 import type { SavedRemoteConnection } from "../../lib/connection";
-import { scopedProjectKey } from "../../lib/scopedEntities";
+import { useThreadMessageSearch } from "../../state/queries";
+import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
 import { mobilePreferencesAtom, updateMobilePreferencesAtom } from "../../state/preferences";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
 import {
@@ -229,6 +230,7 @@ export function HomeScreen(props: HomeScreenProps) {
     onScrollBeginDrag: handleScrollBeginDrag,
   });
 
+  const messageHits = useThreadMessageSearch(props.searchQuery, props.selectedEnvironmentId);
   const projectGroups = useMemo(
     () =>
       buildHomeThreadGroups({
@@ -238,6 +240,7 @@ export function HomeScreen(props: HomeScreenProps) {
         pendingTasks: props.pendingTasks,
         environmentId: props.selectedEnvironmentId,
         searchQuery: props.searchQuery,
+        messageHits,
         projectSortOrder: props.projectSortOrder,
         threadSortOrder: props.threadSortOrder,
         projectGroupingMode: props.projectGroupingMode,
@@ -248,6 +251,7 @@ export function HomeScreen(props: HomeScreenProps) {
       props.projectGroupingMode,
       props.projects,
       props.projectSortOrder,
+      messageHits,
       props.searchQuery,
       props.selectedEnvironmentId,
       props.threadSortOrder,
@@ -275,8 +279,13 @@ export function HomeScreen(props: HomeScreenProps) {
   }, [props.projects]);
 
   const extraData = useMemo(
-    () => ({ controls, savedConnectionsById: props.savedConnectionsById, projectCwdByKey }),
-    [controls, props.savedConnectionsById, projectCwdByKey],
+    () => ({
+      controls,
+      messageHits,
+      savedConnectionsById: props.savedConnectionsById,
+      projectCwdByKey,
+    }),
+    [controls, messageHits, props.savedConnectionsById, projectCwdByKey],
   );
 
   const renderItem = useCallback(
@@ -322,6 +331,9 @@ export function HomeScreen(props: HomeScreenProps) {
             <ThreadListRow
               variant="compact"
               thread={thread}
+              searchSnippet={
+                messageHits.get(scopedThreadKey(thread.environmentId, thread.id))?.snippet
+              }
               environmentLabel={
                 props.savedConnectionsById[thread.environmentId]?.environmentLabel ?? null
               }
@@ -367,6 +379,7 @@ export function HomeScreen(props: HomeScreenProps) {
       handleSwipeableClose,
       handleSwipeableWillOpen,
       controls,
+      messageHits,
       projectCwdByKey,
       props.onArchiveThread,
       props.onDeletePendingTask,

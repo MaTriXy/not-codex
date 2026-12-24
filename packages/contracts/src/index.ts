@@ -1,4 +1,5 @@
 export * from "./baseSchemas.ts";
+export * from "./threadSearch.ts";
 export * from "./auth.ts";
 export * from "./peerLink.ts";
 export * from "./environment.ts";

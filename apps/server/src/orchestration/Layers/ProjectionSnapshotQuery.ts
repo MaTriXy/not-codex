@@ -1,3 +1,4 @@
+import { searchThreadMessages } from "../../orchestration-v2/ThreadSearch.ts";
 import { ThreadToolOverrides } from "@notcodex/contracts";
 import { backgroundWait } from "@notcodex/shared/backgroundTasks";
 import { StoredForkSource } from "../../orchestration-v2/ContextHandoff.ts";
@@ -3023,6 +3024,10 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
     getDelegatedTasks: (threadId) =>
       readDelegatedTasks(sql, threadId, getBackgroundWait).pipe(
         Effect.mapError(toPersistenceSqlError("ProjectionSnapshotQuery.getDelegatedTasks")),
+      ),
+    searchThreads: (input) =>
+      searchThreadMessages(sql, input).pipe(
+        Effect.mapError(toPersistenceSqlError("ProjectionSnapshotQuery.searchThreads")),
       ),
     getRunHistory: ({ threadId, afterOrdinal }) =>
       runs

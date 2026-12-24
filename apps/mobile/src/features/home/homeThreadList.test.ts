@@ -542,3 +542,22 @@ describe("mobile thread lifecycle", () => {
     expect(lifecycleActions(thread, { threadSnooze: true }, now)).toEqual(["snooze"]);
   });
 });
+
+it("shows a message match only in its source environment", () => {
+  const local = EnvironmentId.make("local");
+  const remote = EnvironmentId.make("remote");
+  const projectId = ProjectId.make("p");
+  const projects = [local, remote].map((environmentId) =>
+    makeProject({ environmentId, id: projectId, title: "Example" }),
+  );
+  const threads = [local, remote].map((environmentId) =>
+    makeThread({ environmentId, projectId, id: ThreadId.make("one"), title: "Test" }),
+  );
+  const groups = buildGroups(projects, threads, {
+    searchQuery: "needle",
+    messageHits: new Map([["remote:one", { snippet: "needle" }]]),
+  });
+  expect(groups.flatMap((group) => group.threads).map((thread) => thread.environmentId)).toEqual([
+    remote,
+  ]);
+});

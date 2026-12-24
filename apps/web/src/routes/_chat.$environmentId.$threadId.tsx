@@ -1,4 +1,4 @@
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, useNavigate, useLocation } from "@tanstack/react-router";
 import { useEffect } from "react";
 
 import { resolveThreadSyncPhase } from "../threadSync";
@@ -18,6 +18,10 @@ import { environmentShell } from "../state/shell";
 
 function ChatThreadRouteView() {
   const navigate = useNavigate();
+  const target = useLocation({
+    select: (location) =>
+      location.hash.startsWith("message-") ? location.hash.slice("message-".length) : null,
+  });
   const threadRef = Route.useParams({
     select: (params) => resolveThreadRouteRef(params),
   });
@@ -88,6 +92,7 @@ function ChatThreadRouteView() {
         environmentId={threadRef.environmentId}
         threadId={threadRef.threadId}
         routeKind="server"
+        searchMessageTarget={target}
         threadSyncPhase={draftThreadExists && !serverThreadDetail ? null : threadSyncPhase}
       />
     </SidebarInset>

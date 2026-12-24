@@ -2863,6 +2863,20 @@ Only the active task or the first eligible queued task can receive the stop.
 The server keeps completed results, background work and other queued tasks intact.
 Migration 85 indexes open linked tasks and thread creation and deletion events.
 
+## Thread message search
+
+Migration 86 indexes finished conversation messages.
+It uses stable integer keys for SQLite full-text search.
+The server also supports a limited scan on SQLite builds without the required index features.
+The same matcher handles both paths.
+The index keeps adjacent Chinese, Japanese and Korean character pairs for two-character searches.
+The web command palette and mobile lists use scoped thread identifiers for connected devices.
+
+The local projection keeps message text in columns.
+It does not use upstream’s JSON message payload or its separate reader worker.
+The first version retains local title ordering and does not reproduce upstream’s usage history ranking.
+Review the separate reader, large history limits, assistant quote links and older settled pages separately.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `c50b0b4ef8`. The

@@ -7693,6 +7693,81 @@
       "sha": "8e7e882638f34d4daa02bd4b64aef903eb761265",
       "disposition": "port",
       "notes": "Skip hidden scheduled task defaults, prefer the same instance for fallback and preserve visible custom models and saved choices."
+    },
+    {
+      "sha": "28b7f7323ef1b67b1f7492e417288f3ce936d149",
+      "disposition": "port",
+      "notes": "Clean inline HTML from excerpts. Preserve code and render script digits."
+    },
+    {
+      "sha": "76e478689fcddc6ab9d2342f11aec947826b6fdf",
+      "disposition": "port",
+      "notes": "Decode escaped prose and rebuild existing messages during migration. Preserve literal paths and code."
+    },
+    {
+      "sha": "447ef92d59af5e5e6160deb9386219c9642d3236",
+      "disposition": "port",
+      "notes": "Find adjacent CJK pairs by scanning character codes once per run."
+    },
+    {
+      "sha": "20f854eb7a0a4b27a647ec7b0efe137d9bd5640a",
+      "disposition": "port",
+      "notes": "Find two-character CJK terms beyond the recent window by padding pairs in the trigram index."
+    },
+    {
+      "sha": "624318f0ce0f6ce688820810e7e9e26f0dca80cd",
+      "disposition": "port",
+      "notes": "Skip Markdown parsing when text lacks escapes and a destination opener."
+    },
+    {
+      "sha": "4dc9050a32cbc5c67b8919e01593ed6aeee0be7b",
+      "disposition": "port",
+      "notes": "Scan nested URL parentheses and escaped titles without indexing link destinations."
+    },
+    {
+      "sha": "cee2f94c238987e334a718c41cd1c4ddba112ee6",
+      "disposition": "port",
+      "notes": "Index escaped file labels as readable text when backfilling and updating messages."
+    },
+    {
+      "sha": "a57d9eeb39dcb55223e2ab9b43e5cda8beb8d73d",
+      "disposition": "port",
+      "notes": "Exclude Markdown link titles in parentheses from message search."
+    },
+    {
+      "sha": "3257af75e36700b86aaf65ed96c9f60622af6bdb",
+      "disposition": "port",
+      "notes": "Exclude angle-bracket link destinations containing spaces."
+    },
+    {
+      "sha": "82dc9edcf95e6f51b1f8d21b23f8c21af1972c63",
+      "disposition": "port",
+      "notes": "Parse escaped label brackets without exposing link addresses in search."
+    },
+    {
+      "sha": "413249fa4ef5fab111d4dd577ca4896fa44fcde3",
+      "disposition": "port",
+      "notes": "Preserve stars in globs and code when simplifying bold spans in snippets."
+    },
+    {
+      "sha": "91c162cf0e0243cc55567a5b55db85267641d21f",
+      "disposition": "port",
+      "notes": "Keep emoji intact when clipping excerpts with long whitespace runs."
+    },
+    {
+      "sha": "699b871d75d5d7b9527d7c76530393603ef11f63",
+      "disposition": "port",
+      "notes": "Keep flag pairs and joined emoji together at the end of an excerpt."
+    },
+    {
+      "sha": "21625d3c50358ba8e134e46cfdb4e7fb0174f169",
+      "disposition": "port",
+      "notes": "Align the start of a snippet with a whole emoji."
+    },
+    {
+      "sha": "f26393ec85edbe7f5c03f8fab20397d2b2023f16",
+      "disposition": "port",
+      "notes": "Keep accents and skin tone modifiers with the preceding character in search results."
     }
   ]
 }

@@ -1,4 +1,9 @@
 import {
+  OrchestrationSearchThreadsInput,
+  OrchestrationSearchThreadsResult,
+  OrchestrationSearchThreadsError,
+} from "./threadSearch.ts";
+import {
   TaskRelationship,
   DelegatedTaskSnapshot,
   ThreadWorkspaceStatus,
@@ -850,6 +855,11 @@ export const WsOrchestrationGetWorkspaceStatusRpc = Rpc.make(
   },
 );
 
+export const WsOrchestrationSearchThreadsRpc = Rpc.make(ORCHESTRATION_WS_METHODS.searchThreads, {
+  payload: OrchestrationSearchThreadsInput,
+  success: OrchestrationSearchThreadsResult,
+  error: Schema.Union([OrchestrationSearchThreadsError, EnvironmentAuthorizationError]),
+});
 export const WsOrchestrationGetRunHistoryRpc = Rpc.make(ORCHESTRATION_WS_METHODS.getRunHistory, {
   payload: OrchestrationV2RunHistoryInput,
   success: OrchestrationV2RunHistory,
@@ -1311,6 +1321,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsSubscribeAuthAccessRpc,
   WsOrchestrationDispatchCommandRpc,
   WsOrchestrationGetWorkspaceStatusRpc,
+  WsOrchestrationSearchThreadsRpc,
   WsOrchestrationGetRunHistoryRpc,
   WsOrchestrationSubscribeTaskRelationshipsRpc,
   WsOrchestrationSubscribeDelegatedTasksRpc,
