@@ -85,13 +85,10 @@ export function extractXAiAskUserQuestions(
     header: "Question",
     question: question.question,
     multiSelect: question.multiSelect === true,
-    options:
-      question.options.length > 0
-        ? question.options.map((option) => ({
-            label: option.label,
-            description: option.description ?? option.label,
-          }))
-        : [{ label: "OK", description: "Continue" }],
+    options: question.options.map((option) => ({
+      label: option.label,
+      description: option.description ?? option.label,
+    })),
   }));
 }
 

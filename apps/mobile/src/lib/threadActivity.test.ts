@@ -12,6 +12,7 @@ import {
 } from "@notcodex/contracts";
 
 import {
+  derivePendingUserInputs,
   buildPendingUserInputAnswers,
   buildThreadFeed,
   deriveThreadFeedPresentation,
@@ -124,6 +125,24 @@ function makeActivity(
     ...input,
   };
 }
+
+it("requires a typed answer for a question without choices", () => {
+  const questions = [{ ...singleSelectQuestion, options: [] }];
+  const [request] = derivePendingUserInputs([
+    makeActivity({
+      id: EventId.make("text-input"),
+      createdAt: "2026-04-01T00:00:00Z",
+      kind: "user-input.requested",
+      summary: "Input",
+      payload: { requestId: "input-1", questions },
+    }),
+  ]);
+  expect(request?.questions).toEqual(questions);
+  expect(buildPendingUserInputAnswers(request!.questions, {})).toBeNull();
+  expect(
+    buildPendingUserInputAnswers(request!.questions, { runtime: { customAnswer: "  Bun  " } }),
+  ).toEqual({ runtime: "Bun" });
+});
 
 function makeThread(
   input: Partial<OrchestrationThread> & Pick<OrchestrationThread, "id" | "projectId" | "title">,

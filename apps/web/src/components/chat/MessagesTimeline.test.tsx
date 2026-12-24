@@ -808,6 +808,52 @@ describe("MessagesTimeline", () => {
     expect(markup).toContain("live-activity-focus");
   });
 
+  it("uses the running command icon after an MCP tool finishes", () => {
+    const turnId = TurnId.make("mixed-live");
+    const common = { createdAt: MESSAGE_CREATED_AT, turnId, tone: "tool" as const };
+    const markup = renderToStaticMarkup(
+      <MessagesTimeline
+        {...buildProps()}
+        isWorking
+        activeTurnStartedAt={MESSAGE_CREATED_AT}
+        runningTurnId={turnId}
+        latestTurn={{ turnId, state: "running", startedAt: MESSAGE_CREATED_AT, completedAt: null }}
+        timelineEntries={[
+          {
+            id: "mcp",
+            kind: "work",
+            createdAt: MESSAGE_CREATED_AT,
+            entry: {
+              ...common,
+              id: "prev",
+              toolCallId: "prev",
+              label: "Read weather",
+              itemType: "mcp_tool_call",
+              toolLifecycleStatus: "completed",
+            },
+          },
+          {
+            id: "cmd",
+            kind: "work",
+            createdAt: MESSAGE_CREATED_AT,
+            entry: {
+              ...common,
+              id: "current",
+              toolCallId: "current",
+              label: "Run tests",
+              itemType: "command_execution",
+              command: "pnpm test",
+              toolLifecycleStatus: "inProgress",
+            },
+          },
+        ]}
+      />,
+    );
+    expect(markup).toContain("Running pnpm");
+    expect(markup).toContain("lucide-terminal");
+    expect(markup).not.toContain("lucide-wrench");
+  });
+
   it("keeps raw MCP arguments out of the live tool label", () => {
     const turnId = TurnId.make("turn-live");
     const markup = renderToStaticMarkup(

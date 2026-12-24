@@ -2076,6 +2076,19 @@ Branch matching stays within a host and repository. Conflicting positions and cy
 The agent can list the active thread's PRs in its own project.
 The 25-link limit fits one page. Arbitrary thread queries and repository discovery remain separate work.
 
+### Free-text questions and live tool icons
+
+For `4e0c6b6833` and `dbfbe3993f`, web and mobile preserve questions with no choices.
+The Codex adapter accepts missing, null and empty option lists for ordinary text questions.
+Cursor and xAI keep empty lists. The clients share one parser and a prompt for typed answers.
+A malformed list of choices does not become a free-text prompt.
+
+For `d71bac49c8`, Not Codex already resolves the live icon from the active entry.
+A render test covers a command after a completed MCP call.
+
+The published-theme change in `95079654a3` depends on the environment theme service in `c1c2d5401d`.
+It does not change local theme files. Not Codex keeps its existing defaults for those files.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `c50b0b4ef8`. The

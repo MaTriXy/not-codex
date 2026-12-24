@@ -6645,6 +6645,26 @@
       "notes": "Multiple links, targeted removal, stack relationships and aggregate settlement are available. Automatic discovery and persistent provider snapshots remain open."
     },
     {
+      "sha": "4e0c6b6833f0b7659bb8149b30b1cad8e57ca8f9",
+      "disposition": "port",
+      "notes": "Show Type your answer for free-text questions in the Not Codex mobile card. Preserve empty choices from the provider through the shared client parser. Not Codex uses the Expo mobile app."
+    },
+    {
+      "sha": "dbfbe3993fca5235af11c243cb1f53c9cc718077",
+      "disposition": "port",
+      "notes": "Use the same free-text prompt in both web composer layouts. Keep the existing hint for a selected option."
+    },
+    {
+      "sha": "d71bac49c8e54218415a04a5156cc2ad30c7b364",
+      "disposition": "already-present",
+      "notes": "LiveWorkEntryTimelineRow reads the icon directly from the active entry. Add a regression for a running command after a completed MCP tool."
+    },
+    {
+      "sha": "95079654a3e1227040115a4e439bc6df57c77f5c",
+      "disposition": "defer",
+      "notes": "Apply the standard painted palette to sparse environment-published themes with c1c2d5401d. Local Not Codex file imports intentionally use the flagship colors for omitted roles."
+    },
+    {
       "sha": "1ea4d11ca036d2ebbd9f4183dd486504459b7e06",
       "disposition": "port",
       "notes": "Exclude PRs that finished before the parent link existed when deriving branch stacks."

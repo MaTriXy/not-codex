@@ -39,6 +39,14 @@ describe("CursorAcpExtension", () => {
     ]);
   });
 
+  it("leaves free text questions without a synthetic choice", () => {
+    const [question] = extractAskQuestions({
+      toolCallId: "ask-text",
+      questions: [{ id: "details", prompt: "What else?", options: [] }],
+    });
+    expect(question?.options).toEqual([]);
+  });
+
   it("defaults ask-question multi-select to false when Cursor omits allowMultiple", () => {
     const questions = extractAskQuestions({
       toolCallId: "ask-2",

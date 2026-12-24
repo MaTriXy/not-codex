@@ -1294,6 +1294,16 @@ lifecycleLayer("CodexAdapterLive lifecycle", (it) => {
                   },
                 ],
               },
+              { id: "details", header: "", question: "What else?", options: null },
+              { id: "notes", header: "Notes", question: "Which files?" },
+              { id: "empty", header: "Other", question: "Any change?", options: [] },
+              {
+                id: "secret",
+                header: "Secret",
+                question: "Sensitive value",
+                options: [],
+                isSecret: true,
+              },
             ],
           },
         } satisfies ProviderEvent);
@@ -1320,6 +1330,14 @@ lifecycleLayer("CodexAdapterLive lifecycle", (it) => {
           NodeAssert.equal(events[0].requestId, "req-user-input-1");
           NodeAssert.equal(events[0].payload.questions[0]?.id, "sandbox_mode");
           NodeAssert.equal(events[0].payload.questions[0]?.multiSelect, false);
+          NodeAssert.deepEqual(
+            events[0].payload.questions.slice(1).map((q) => [q.id, q.header, q.options]),
+            [
+              ["details", "Question", []],
+              ["notes", "Notes", []],
+              ["empty", "Other", []],
+            ],
+          );
         }
 
         NodeAssert.equal(events[1]?.type, "user-input.resolved");

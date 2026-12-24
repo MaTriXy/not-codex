@@ -1,3 +1,4 @@
+import { userInputPlaceholder } from "@notcodex/client-runtime/state/thread-activity";
 import type { ApprovalRequestId, UserInputQuestion } from "@notcodex/contracts";
 import { useCallback, useRef } from "react";
 import { Platform, Pressable, ScrollView, View, type LayoutChangeEvent } from "react-native";
@@ -298,7 +299,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
                 }
                 onFocus={() => props.onInputFocusChange?.(true)}
                 onBlur={() => props.onInputFocusChange?.(false)}
-                placeholder="Or type a custom answer"
+                placeholder={userInputPlaceholder(question.options, "mobile")}
                 className="min-h-[54px] rounded-2xl border border-neutral-200 bg-white px-3.5 py-3 font-sans text-base text-neutral-950 dark:border-white/8 dark:bg-neutral-950/70 dark:text-neutral-50"
               />
             </View>
