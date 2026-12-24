@@ -22,11 +22,18 @@ import { ChildProcessSpawner } from "effect/unstable/process";
 import { HostProcessEnvironment, HostProcessPlatform } from "@notcodex/shared/hostProcess";
 import { SpawnExecutableResolution } from "@notcodex/shared/shell";
 
+import * as SqlClient from "effect/unstable/sql/SqlClient";
+import * as NodeSqliteClient from "../persistence/NodeSqliteClient.ts";
+import { runMigrations } from "../persistence/Migrations.ts";
+import { ServerSettingsService } from "../serverSettings.ts";
+import { sweep } from "./ProviderAutoUpdate.ts";
 import { makeProviderInstallationGate } from "./ProviderInstallationGate.ts";
 import { ProviderRegistry, type ProviderRegistryShape } from "./Services/ProviderRegistry.ts";
 import * as ProviderMaintenanceRunner from "./providerMaintenanceRunner.ts";
 import {
   makeProviderMaintenanceCapabilities,
+  automaticUpdateArgs,
+  createProviderVersionAdvisory,
   ProviderVersionCache,
   type ProviderMaintenanceCapabilities,
 } from "./providerMaintenance.ts";
@@ -220,6 +227,7 @@ const makeTestRunner = (
         ProviderMaintenanceRunner.make(gate, {
           command: () => Effect.void,
           replacing: () => Effect.void,
+          hasWork: () => Effect.succeed(false),
         }),
       ).pipe(
         Layer.provide(
@@ -231,6 +239,144 @@ const makeTestRunner = (
       ),
     ),
   );
+
+const automaticCapabilities = {
+  ...lifecycleFor(CODEX_DRIVER),
+  installPath: "/usr/local/lib/node_modules/@openai/codex/bin/codex.js",
+};
+
+it("requires a compatible stable release and an installer that accepts a version", () => {
+  assert.isUndefined(automaticUpdateArgs(automaticCapabilities, "0.149.1"));
+  assert.isUndefined(automaticUpdateArgs(automaticCapabilities, "0.160.0-alpha.2"));
+  assert.isUndefined(automaticUpdateArgs({ ...automaticCapabilities, update: null }, "0.160.0"));
+  assert.isUndefined(
+    automaticUpdateArgs(
+      { ...automaticCapabilities, installPath: "/repo/node_modules/.bin/codex" },
+      "0.160.0",
+    ),
+  );
+  assert.isUndefined(
+    automaticUpdateArgs({ ...automaticCapabilities, provider: OPENCODE_DRIVER }, "2.0.18"),
+  );
+  assert.deepEqual(automaticUpdateArgs(automaticCapabilities, "0.160.0"), [
+    "install",
+    "-g",
+    "@openai/codex@0.160.0",
+  ]);
+});
+
+it.effect(
+  "persists opt-in release age, observes V2 activity, rechecks latest and retries only once",
+  () => {
+    const calls: string[][] = [];
+    return Effect.gen(function* () {
+      yield* runMigrations();
+      const sql = yield* SqlClient.SqlClient;
+      const settings = yield* ServerSettingsService;
+      assert.isFalse((yield* settings.getSettings).autoUpdateProviders);
+      let latest = "0.159.0";
+      let busy = false;
+      let refreshCount = 0;
+      const snapshots = Effect.sync(() =>
+        [CODEX_INSTANCE_ID, ProviderInstanceId.make("alias")].map((instanceId) => ({
+          ...baseProvider,
+          instanceId,
+          version: "0.158.0",
+          versionAdvisory: createProviderVersionAdvisory({
+            driver: CODEX_DRIVER,
+            currentVersion: "0.158.0",
+            latestVersion: latest,
+            maintenanceCapabilities: automaticCapabilities,
+          }),
+        })),
+      );
+      const { registry, updateStatesRef } = yield* makeRegistry(yield* snapshots);
+      const providers: ProviderRegistryShape = {
+        ...registry,
+        getProviders: snapshots,
+        refresh: () =>
+          snapshots.pipe(
+            Effect.tap(() =>
+              Effect.sync(() => {
+                refreshCount++;
+              }),
+            ),
+          ),
+        refreshInstance: () => snapshots,
+        getProviderMaintenanceCapabilitiesForInstance: () => Effect.succeed(automaticCapabilities),
+      };
+      // Recreate the runner on each sweep, retaining only SQLite and the environment settings.
+      const check = Effect.gen(function* () {
+        const runner = yield* makeTestRunner(providers);
+        yield* sweep(Effect.sync(() => busy)).pipe(
+          Effect.provideService(ProviderRegistry, providers),
+          Effect.provideService(ProviderMaintenanceRunner.ProviderMaintenanceRunner, runner),
+        );
+      });
+      const attempts = sql<{
+        attempts: number;
+      }>`SELECT attempts FROM provider_auto_update_releases`;
+      yield* check;
+      assert.equal(refreshCount, 0);
+      yield* settings.updateSettings({
+        autoUpdateProviders: true,
+        enableProviderUpdateChecks: false,
+      });
+      yield* check;
+      assert.equal(refreshCount, 0);
+      yield* settings.updateSettings({ enableProviderUpdateChecks: true });
+      yield* check;
+      assert.deepEqual(yield* attempts, [{ attempts: 0 }]);
+      yield* TestClock.adjust("23 hours");
+      yield* check;
+      assert.equal(calls.length, 0);
+      latest = "0.160.0";
+      yield* check;
+      yield* TestClock.adjust("2 hours");
+      yield* check;
+      assert.equal(calls.length, 0);
+      yield* TestClock.adjust("22 hours");
+      busy = true;
+      yield* check;
+      busy = false;
+      yield* sql`INSERT INTO orchestration_v2_projection_runs(run_id,thread_id,ordinal,provider,provider_instance_id,status,requested_at,payload_json)
+      VALUES('run','thread',1,'codex','codex','queued','today','{}')`;
+      yield* check;
+      yield* sql`DELETE FROM orchestration_v2_projection_runs WHERE run_id='run'`;
+      assert.equal(calls.length, 0);
+      yield* check.pipe(Effect.provide(latestVersionHttpClient("0.161.0")));
+      assert.equal(calls.length, 0);
+      assert.deepEqual(yield* attempts, [{ attempts: 0 }]);
+      assert.deepEqual(yield* Ref.get(updateStatesRef), []);
+      yield* check;
+      yield* check;
+      assert.deepEqual(calls, [["install", "-g", "@openai/codex@0.160.0"]]);
+      assert.deepEqual(yield* attempts, [{ attempts: 1 }]);
+      yield* TestClock.adjust("1 day");
+      yield* check;
+      yield* TestClock.adjust("2 days");
+      yield* check;
+      assert.equal(calls.length, 2);
+      assert.deepEqual(yield* attempts, [{ attempts: 2 }]);
+      latest = "0.149.0";
+      yield* check;
+      assert.deepEqual(yield* attempts, []);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          NodeSqliteClient.layerMemory(),
+          ServerSettingsService.layerTest(),
+          NonWindowsPlatform,
+          latestVersionHttpClient("0.160.0"),
+          mockSpawnerLayer((_command, args) => {
+            calls.push([...args]);
+            return { code: 1, stderr: "offline" };
+          }),
+        ),
+      ),
+    );
+  },
+);
 
 describe("providerMaintenanceRunner", () => {
   it.effect("a busy sibling using the same binary prevents installation until a retry", () => {

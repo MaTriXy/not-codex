@@ -868,31 +868,9 @@ export function GeneralSettingsPanel() {
           }
         />
 
-        <SettingsRow
-          title="Provider update checks"
-          description="Check installed provider CLIs for newer available versions."
-          resetAction={
-            settings.enableProviderUpdateChecks !==
-            DEFAULT_UNIFIED_SETTINGS.enableProviderUpdateChecks ? (
-              <SettingResetButton
-                label="provider update checks"
-                onClick={() =>
-                  updateSettings({
-                    enableProviderUpdateChecks: DEFAULT_UNIFIED_SETTINGS.enableProviderUpdateChecks,
-                  })
-                }
-              />
-            ) : null
-          }
-          control={
-            <Switch
-              checked={settings.enableProviderUpdateChecks}
-              onCheckedChange={(checked) =>
-                updateSettings({ enableProviderUpdateChecks: Boolean(checked) })
-              }
-              aria-label="Check provider versions"
-            />
-          }
+        <ProviderUpdateChecksRow
+          enabled={settings.enableProviderUpdateChecks}
+          updateSettings={updateSettings}
         />
 
         <SettingsRow
@@ -1279,6 +1257,45 @@ function EnvironmentUnavailableRow({
     <SettingsSection title="Providers">
       <SettingsRow title={title} description={description} />
     </SettingsSection>
+  );
+}
+
+function ProviderUpdateChecksRow({
+  enabled,
+  updateSettings,
+  readOnly = false,
+}: {
+  readonly enabled: boolean;
+  readonly updateSettings: ReturnType<typeof useUpdateEnvironmentSettings>;
+  readonly readOnly?: boolean;
+}) {
+  return (
+    <SettingsRow
+      title="Provider update checks"
+      description="Check installed provider CLIs for newer available versions."
+      resetAction={
+        !readOnly && enabled !== DEFAULT_UNIFIED_SETTINGS.enableProviderUpdateChecks ? (
+          <SettingResetButton
+            label="provider update checks"
+            onClick={() =>
+              updateSettings({
+                enableProviderUpdateChecks: DEFAULT_UNIFIED_SETTINGS.enableProviderUpdateChecks,
+              })
+            }
+          />
+        ) : null
+      }
+      control={
+        <Switch
+          disabled={readOnly}
+          checked={enabled}
+          onCheckedChange={(checked) =>
+            updateSettings({ enableProviderUpdateChecks: Boolean(checked) })
+          }
+          aria-label="Check provider versions"
+        />
+      }
+    />
   );
 }
 
@@ -1890,6 +1907,34 @@ export function EnvironmentProviderSettings({
             );
           })}
         </div>
+      </SettingsSection>
+
+      <SettingsSection title="Updates">
+        <ProviderUpdateChecksRow
+          enabled={settings.enableProviderUpdateChecks}
+          updateSettings={updateSettings}
+          readOnly={readOnly}
+        />
+        <SettingsRow
+          title="Automatically update provider CLIs"
+          description={
+            settings.enableProviderUpdateChecks
+              ? "Install compatible packages when agents are idle and the release has been current for 24 hours. Manual installations stay unchanged."
+              : "Turn on provider update checks for this environment to allow automatic updates."
+          }
+          control={
+            <Switch
+              checked={settings.autoUpdateProviders}
+              disabled={
+                readOnly || (!settings.enableProviderUpdateChecks && !settings.autoUpdateProviders)
+              }
+              onCheckedChange={(checked) =>
+                updateSettings({ autoUpdateProviders: Boolean(checked) })
+              }
+              aria-label="Automatically update provider CLIs"
+            />
+          }
+        />
       </SettingsSection>
 
       {isAddInstanceDialogOpen ? (

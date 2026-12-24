@@ -82,6 +82,7 @@ import Migration0078 from "./Migrations/078_RunAwareness.ts";
 import Migration0079 from "./Migrations/079_StoppableRuns.ts";
 import Migration0080 from "./Migrations/080_EventLog.ts";
 import Migration0081 from "./Migrations/081_RecoveredQuestions.ts";
+import Migration0082 from "./Migrations/082_ProviderAutoUpdateReleases.ts";
 import Migration0069 from "./Migrations/069_PendingTaskNotices.ts";
 import Migration0068 from "./Migrations/068_DelegatedTasks.ts";
 import Migration0067 from "./Migrations/067_ThreadTaskTitles.ts";
@@ -187,6 +188,7 @@ export const migrationEntries = [
   [79, "StoppableRuns", Migration0079],
   [80, "EventLog", Migration0080],
   [81, "RecoveredQuestions", Migration0081],
+  [82, "ProviderAutoUpdateReleases", Migration0082],
 ] as const;
 
 export const makeMigrationLoader = (throughId?: number) =>

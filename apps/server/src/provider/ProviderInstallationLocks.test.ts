@@ -38,6 +38,64 @@ const setup = Effect.gen(function* () {
 });
 
 it.layer(NodeServices.layer, { excludeTestServices: true })("shared installation locks", (it) => {
+  it.effect("holds a shared lease past dispatch while a remote agent still works", () =>
+    Effect.gen(function* () {
+      const { first, second, directory, fs } = yield* setup;
+      const track = first.makeTracker(yield* Effect.scope);
+      let active = true;
+      const dispatch = track(
+        "agent",
+        cli,
+        Effect.sync(() => active),
+      ).pipe(Effect.scoped);
+      yield* dispatch;
+      yield* dispatch;
+      yield* Effect.sleep("400 millis");
+      assert.isTrue(yield* second.hasWork(upgraded));
+      assert.isTrue(yield* second.hasWork(missing));
+      assert.isFalse(yield* second.hasWork(other));
+      assert.equal((yield* fs.readDirectory(directory)).length, 1);
+      active = false;
+      yield* Effect.gen(function* () {
+        while (yield* second.hasWork()) yield* Effect.sleep("25 millis");
+      }).pipe(Effect.timeout("2 seconds"));
+    }),
+  );
+
+  it.effect("keeps a launch out of the active work list until an install finishes", () =>
+    Effect.gen(function* () {
+      const { first, second } = yield* setup;
+      const track = second.makeTracker(yield* Effect.scope);
+      const started = yield* Deferred.make<void>();
+      const install = yield* first
+        .replacing(cli)
+        .pipe(
+          Effect.andThen(Deferred.succeed(started, undefined)),
+          Effect.andThen(Effect.never),
+          Effect.scoped,
+          Effect.forkScoped,
+        );
+      yield* Deferred.await(started);
+      const entered = yield* Deferred.make<void>();
+      const turn = yield* track("work", upgraded, Effect.succeed(false)).pipe(
+        Effect.andThen(Deferred.succeed(entered, undefined)),
+        Effect.andThen(Effect.never),
+        Effect.scoped,
+        Effect.forkScoped,
+      );
+      yield* Effect.sleep("100 millis");
+      assert.isFalse(yield* first.hasWork());
+      assert.isFalse(yield* Deferred.isDone(entered));
+      yield* Fiber.interrupt(install);
+      yield* Deferred.await(entered);
+      assert.isTrue(yield* first.hasWork(cli));
+      yield* Fiber.interrupt(turn);
+      yield* Effect.gen(function* () {
+        while (yield* first.hasWork()) yield* Effect.sleep("25 millis");
+      }).pipe(Effect.timeout("2 seconds"));
+    }),
+  );
+
   it.effect("holds matching and temporarily missing launches until the owning scope closes", () =>
     Effect.gen(function* () {
       const { first, second, directory, fs } = yield* setup;

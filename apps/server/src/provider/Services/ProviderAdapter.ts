@@ -115,6 +115,8 @@ export interface ProviderAdapterShape<TError> {
    * List currently active provider sessions for this adapter.
    */
   readonly listSessions: () => Effect.Effect<ReadonlyArray<ProviderSession>>;
+  /** Includes background work that outlives a native turn. Never closes a session. */
+  readonly hasProviderWork?: Effect.Effect<boolean>;
   /** Return false while the installation still has active sessions. */
   readonly releaseIdleSessionsForUpdate?: Effect.Effect<boolean>;
   /** Revalidate a resumable idle process immediately before the next normal send. */

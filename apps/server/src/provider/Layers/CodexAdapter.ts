@@ -2080,6 +2080,22 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
     respondToUserInput,
     stopSession,
     listSessions,
+    hasProviderWork: Effect.gen(function* () {
+      for (const owner of sessions.values()) {
+        if (owner.stopped) continue;
+        const session = yield* owner.runtime.getSession;
+        if (
+          session.activeTurnId ||
+          session.status === "running" ||
+          session.status === "connecting" ||
+          (session.status === "ready" &&
+            owner.runtime.canReleaseForUpdate &&
+            !(yield* owner.runtime.canReleaseForUpdate))
+        )
+          return true;
+      }
+      return false;
+    }),
     releaseIdleSessionsForUpdate: Effect.gen(function* () {
       for (const owner of Array.from(sessions.values())) {
         const current = yield* owner.runtime.getSession;

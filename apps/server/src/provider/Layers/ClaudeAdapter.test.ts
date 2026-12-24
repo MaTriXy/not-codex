@@ -5669,7 +5669,7 @@ describe("ClaudeAdapterLive", () => {
         provider: ProviderDriverKind.make("claudeAgent"),
         runtimeMode: "approval-required",
       });
-      const idle = adapter.releaseIdleSessionsForUpdate;
+      const idle = adapter.hasProviderWork?.pipe(Effect.map((busy) => !busy));
       assert.isDefined(idle);
       assert.equal(yield* idle, true);
       const turn = yield* adapter.sendTurn({
