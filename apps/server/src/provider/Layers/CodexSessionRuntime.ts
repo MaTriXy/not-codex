@@ -1,3 +1,4 @@
+import type { WatchCodexProgram } from "./CodexProgram.ts";
 import { codexSharingErrorMessage } from "../CodexSharingError.ts";
 import { supportsCodexVersion } from "./CodexVersion.ts";
 import { makeCodexSteerReceipts } from "./CodexSteerReceipts.ts";
@@ -108,6 +109,8 @@ type CodexThreadItem =
   | EffectCodexSchema.V2ThreadRollbackResponse["thread"]["turns"][number]["items"][number];
 
 export interface CodexSessionRuntimeOptions {
+  readonly requireResume?: boolean;
+  readonly watchProgram?: WatchCodexProgram;
   readonly fork?: NativeForkPoint;
   readonly reasoningEffort?: string | undefined;
   readonly threadId: ThreadId;
@@ -150,6 +153,7 @@ export interface CodexThreadSnapshot {
 }
 
 export interface CodexSessionRuntimeShape {
+  readonly shouldRefresh?: (session: ProviderSession) => Effect.Effect<boolean>;
   readonly start: () => Effect.Effect<
     ProviderSession & { readonly nativeForkId?: string },
     CodexSessionRuntimeError
@@ -502,6 +506,7 @@ interface CodexThreadOpenClient {
 }
 
 export const openCodexThread = (input: {
+  readonly requireResume?: boolean;
   readonly client: CodexThreadOpenClient;
   readonly threadId: ThreadId;
   readonly runtimeMode: RuntimeMode;
@@ -530,14 +535,16 @@ export const openCodexThread = (input: {
       ...codexEffortConfig(input.reasoningEffort),
     })
     .pipe(
-      Effect.catchIf(isRecoverableThreadResumeError, (error) =>
-        Effect.logWarning("codex app-server thread resume fell back to fresh start", {
-          threadId: input.threadId,
-          requestedRuntimeMode: input.runtimeMode,
-          resumeThreadId,
-          recoverable: true,
-          cause: error,
-        }).pipe(Effect.andThen(input.client.request("thread/start", startParams))),
+      Effect.catchIf(
+        (error) => !input.requireResume && isRecoverableThreadResumeError(error),
+        (error) =>
+          Effect.logWarning("codex app-server thread resume fell back to fresh start", {
+            threadId: input.threadId,
+            requestedRuntimeMode: input.runtimeMode,
+            resumeThreadId,
+            recoverable: true,
+            cause: error,
+          }).pipe(Effect.andThen(input.client.request("thread/start", startParams))),
       ),
     );
 };
@@ -985,6 +992,7 @@ export const makeCodexSessionRuntime = (
     /** Child provider-thread id → its currently running provider turn id. */
     const collabChildLiveTurnsRef = yield* Ref.make(new Map<string, string>());
     const suppressMemoryConsolidationNotification = makeMemoryConsolidationNotificationFilter();
+    let programReplaced = Effect.succeed(false);
     const closedRef = yield* Ref.make(false);
 
     // `~` is not shell-expanded when env vars are set via
@@ -1680,6 +1688,26 @@ export const makeCodexSessionRuntime = (
             : {}),
           ...(payload !== undefined ? { payload } : {}),
         });
+        if (
+          notification.method === "turn/completed" &&
+          notification.params.threadId === suppressRootId &&
+          notification.params.turn.status !== "interrupted"
+        ) {
+          const completedTurn = notification.params.turn.id;
+          yield* programReplaced.pipe(
+            Effect.flatMap((changed) =>
+              changed
+                ? emitEvent({
+                    kind: "notification",
+                    threadId: options.threadId,
+                    method: "process/replaced",
+                    turnId: TurnId.make(completedTurn),
+                  })
+                : Effect.void,
+            ),
+            Effect.forkIn(runtimeScope),
+          );
+        }
       });
 
     const currentSessionProviderThreadId = Effect.map(Ref.get(sessionRef), currentProviderThreadId);
@@ -2045,9 +2073,16 @@ export const makeCodexSessionRuntime = (
           serviceTier: options.serviceTier,
           reasoningEffort: options.reasoningEffort,
           resumeThreadId: readResumeCursorThreadId(options.resumeCursor),
+          requireResume: options.requireResume === true,
         }));
 
       const providerThreadId = opened.thread.id;
+      if (
+        options.requireResume &&
+        providerThreadId !== readResumeCursorThreadId(options.resumeCursor)
+      ) {
+        return yield* new CodexSessionRuntimeThreadIdMissingError({ threadId: options.threadId });
+      }
       const session = {
         ...(yield* Ref.get(sessionRef)),
         status: "ready",
@@ -2058,6 +2093,18 @@ export const makeCodexSessionRuntime = (
       } satisfies ProviderSession;
       yield* Ref.set(sessionRef, session);
       yield* emitSessionEvent("session/ready", "Codex App Server session ready.");
+      if (options.watchProgram) {
+        yield* options.watchProgram(child.pid).pipe(
+          Effect.timeout("5 seconds"),
+          Effect.tap((check) =>
+            Effect.sync(() => {
+              programReplaced = check;
+            }),
+          ),
+          Effect.ignoreCause,
+          Effect.forkIn(runtimeScope),
+        );
+      }
       return forked ? { ...session, nativeForkId: providerThreadId } : session;
     });
 
@@ -2095,6 +2142,25 @@ export const makeCodexSessionRuntime = (
     return {
       start,
       getSession: Ref.get(sessionRef),
+      shouldRefresh: (expected) =>
+        Effect.gen(function* () {
+          if (!(yield* programReplaced)) return false;
+          const current = yield* Ref.get(sessionRef);
+          if (
+            current.status !== "ready" ||
+            current.activeTurnId ||
+            current.updatedAt !== expected.updatedAt ||
+            !currentProviderThreadId(current) ||
+            currentProviderThreadId(current) !== currentProviderThreadId(expected)
+          )
+            return false;
+          return (
+            !(yield* Ref.get(closedRef)) &&
+            (yield* Ref.get(collabChildLiveTurnsRef)).size === 0 &&
+            (yield* Ref.get(pendingApprovalsRef)).size === 0 &&
+            (yield* Ref.get(pendingUserInputsRef)).size === 0
+          );
+        }),
       sendTurn: (input) =>
         Effect.gen(function* () {
           const providerThreadId = yield* readProviderThreadId;

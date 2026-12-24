@@ -504,6 +504,59 @@ function startLifecycleRuntime() {
 }
 
 lifecycleLayer("CodexAdapterLive lifecycle", (it) => {
+  it.effect("leaves the live process and tools intact if the refresh becomes stale", () =>
+    Effect.gen(function* () {
+      const { adapter, runtime } = yield* startLifecycleRuntime();
+      let prepared = false;
+      const session = yield* runtime.getSession;
+      const start = {
+        provider: session.provider,
+        threadId: session.threadId,
+        runtimeMode: session.runtimeMode,
+        resumeCursor: { threadId: "saved" },
+        refreshIdleProgramAt: session.updatedAt,
+        prepareAfterRefresh: Effect.sync(() => {
+          prepared = true;
+        }),
+      };
+      let idle = false;
+      Object.assign(runtime, { shouldRefresh: () => Effect.succeed(idle) });
+      const rejected = yield* Effect.exit(adapter.startSession(start));
+      NodeAssert.equal(rejected._tag, "Failure");
+      NodeAssert.equal(prepared, false);
+      NodeAssert.equal(runtime.closeImpl.mock.calls.length, 0);
+      idle = true;
+      yield* adapter.startSession(start);
+      NodeAssert.equal(prepared, true);
+      NodeAssert.equal(runtime.closeImpl.mock.calls.length, 1);
+      NodeAssert.equal(lifecycleRuntimeFactory.lastRuntime?.options.requireResume, true);
+      NodeAssert.deepEqual(
+        lifecycleRuntimeFactory.lastRuntime?.options.resumeCursor,
+        start.resumeCursor,
+      );
+    }),
+  );
+
+  it.effect("reports an external Codex update on the affected turn", () =>
+    Effect.gen(function* () {
+      const { adapter, runtime } = yield* startLifecycleRuntime();
+      const events = yield* Stream.runHead(adapter.streamEvents).pipe(Effect.forkChild);
+      yield* runtime.emit({
+        id: asEventId("replaced"),
+        kind: "notification",
+        provider: ProviderDriverKind.make("codex"),
+        threadId: asThreadId("thread-1"),
+        createdAt: "2026-01-01T00:00:00.000Z",
+        method: "process/replaced",
+        turnId: asTurnId("turn-1"),
+      });
+      const result = yield* Fiber.join(events);
+      NodeAssert.ok(Option.isSome(result));
+      NodeAssert.equal(result.value.type, "runtime.warning");
+      NodeAssert.equal(result.value.turnId, "turn-1");
+    }),
+  );
+
   it.effect("carries child model metadata through every task event", () =>
     Effect.gen(function* () {
       const { adapter, runtime } = yield* startLifecycleRuntime();

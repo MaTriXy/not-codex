@@ -2228,6 +2228,18 @@ The server advertises each supported command. The client checks again before dis
   The local adapter test answers a child approval and a nested question across a failed turn.
   Explicit Stop still cancels descendants. The upstream OpenCode 2 call model remains open.
 
+### External Codex updates
+
+For `1fcf4c3115`, identify the running program at startup without blocking the first message.
+Check the file after a turn and before reuse. Linux uses the executable link for the process
+or a launcher child. macOS uses the process IDs and executable paths from the local system.
+A missing initial path or an inconclusive check leaves the session alone.
+
+The next ordinary send can restart an idle process. Confirm the original native conversation,
+the last session update and the absence of pending approvals, user input or live child turns.
+Recheck before disconnecting the process or replacing its MCP credential.
+A failed refresh cannot silently start a fresh conversation.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `c50b0b4ef8`. The

@@ -104,6 +104,8 @@ export interface ProviderServiceShape {
    * Aggregates runtime session lists from all registered adapters.
    */
   readonly listSessions: () => Effect.Effect<ReadonlyArray<ProviderSession>>;
+  /** Revalidate a resumable idle process immediately before the next normal send. */
+  readonly shouldRefreshSession?: (session: ProviderSession) => Effect.Effect<boolean>;
 
   /**
    * Read capabilities for the adapter bound to a configured provider instance.

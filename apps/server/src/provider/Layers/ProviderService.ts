@@ -606,11 +606,23 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
                 ...(fork.sessionFile ? { sessionFile: fork.sessionFile } : {}),
               }
             : undefined;
-        yield* prepareMcpSession(threadId, resolvedInstanceId);
+        // Rotating the credential before the idle check would disconnect a
+        // still-running agent if the session became busy during the file check.
+        const refreshing = resolvedProvider === "codex" && input.refreshIdleProgramAt !== undefined;
+        let prepared = false;
+        const prepare = prepareMcpSession(threadId, resolvedInstanceId).pipe(
+          Effect.tap(() =>
+            Effect.sync(() => {
+              prepared = true;
+            }),
+          ),
+        );
+        if (!refreshing) yield* prepare;
         const session = yield* adapter
           .startSession(
             {
               ...input,
+              ...(refreshing ? { prepareAfterRefresh: prepare } : {}),
               providerInstanceId: resolvedInstanceId,
               ...(input.freshWorkspace &&
               resolvedProvider === "claudeAgent" &&
@@ -626,7 +638,7 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
             },
             verifiedFork,
           )
-          .pipe(Effect.onError(() => clearMcpSession(threadId)));
+          .pipe(Effect.onError(() => (prepared ? clearMcpSession(threadId) : Effect.void)));
 
         if (session.provider !== adapter.provider) {
           yield* clearMcpSession(threadId);
@@ -1214,6 +1226,15 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
     stopSession,
     listSessions,
     getCapabilities,
+    shouldRefreshSession: (session) =>
+      session.providerInstanceId === undefined
+        ? Effect.succeed(false)
+        : registry.getByInstance(session.providerInstanceId).pipe(
+            Effect.flatMap(
+              (adapter) => adapter.shouldRefreshSession?.(session) ?? Effect.succeed(false),
+            ),
+            Effect.orElseSucceed(() => false),
+          ),
     getInstanceInfo,
     rollbackConversation,
     // Each access creates a fresh PubSub subscription so that multiple

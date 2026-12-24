@@ -216,6 +216,13 @@ The next message opens a new session in an empty folder.
 Your conversation stays in the thread.
 Files and open terminals stay in the original folder.
 
+## Continue after a Codex update
+
+On Linux and macOS, Not Codex can detect when an external update replaces the running Codex executable.
+If a tool failed during the update, send another message after the thread becomes idle.
+Not Codex tries to reopen the same Codex conversation with the updated executable.
+If Codex cannot resume that conversation, the send fails.
+
 ## Start a fresh session
 
 Send `/clear` by itself in an existing conversation. Send the next message
