@@ -40,6 +40,22 @@ const decodeAttempt = Schema.decodeUnknownEffect(attemptJson);
 const invalidRun = toPersistenceDecodeError("RunProjection");
 type Row = { payload_json: string };
 
+// Resolve the provider turn and its owning run in one read. A superseded
+// attempt must not supply the parent of a task after reconnect.
+export const readActiveRun = (sql: SqlClient.SqlClient, threadId: ThreadId) =>
+  sql<{
+    runId: RunId;
+    turnId: TurnId;
+  }>`SELECT r.run_id AS runId,a.provider_turn_id AS turnId FROM orchestration_v2_projection_runs r
+      JOIN orchestration_v2_projection_run_attempts a ON a.run_id=r.run_id
+        AND a.attempt_id=json_extract(r.payload_json,'$.activeAttemptId')
+      JOIN projection_thread_sessions s ON s.thread_id=r.thread_id
+      WHERE r.thread_id=${threadId} AND r.status='running'
+        AND a.status='running'
+        AND s.active_turn_id=a.provider_turn_id AND s.status='running'
+        AND (s.provider_instance_id IS NULL OR s.provider_instance_id=a.provider_instance_id)
+      ORDER BY r.ordinal DESC LIMIT 1`.pipe(Effect.map((rows) => rows[0]));
+
 // All writes share the event or effect transaction. The committed start event
 // identifies the run even when a client retries with the same command id.
 export const makeRunProjection = Effect.gen(function* () {
@@ -383,18 +399,8 @@ export const makeRunProjection = Effect.gen(function* () {
     turnId: TurnId | undefined,
   ) {
     if (turnId === undefined) return undefined;
-    const [row] = yield* sql<{
-      run_id: string;
-    }>`SELECT r.run_id FROM orchestration_v2_projection_runs r
-      JOIN orchestration_v2_projection_run_attempts a ON a.run_id=r.run_id
-        AND a.attempt_id=json_extract(r.payload_json,'$.activeAttemptId')
-      JOIN projection_thread_sessions s ON s.thread_id=r.thread_id
-      WHERE r.thread_id=${threadId} AND r.status='running'
-        AND a.status='running' AND a.provider_turn_id=${turnId}
-        AND s.active_turn_id=a.provider_turn_id AND s.status='running'
-        AND (s.provider_instance_id IS NULL OR s.provider_instance_id=a.provider_instance_id)
-      ORDER BY r.ordinal DESC LIMIT 1`;
-    return row ? RunId.make(row.run_id) : undefined;
+    const row = yield* readActiveRun(sql, threadId);
+    return row?.turnId === turnId ? row.runId : undefined;
   });
 
   // Web and mobile Stop can arrive before the provider assigns a turn ID.

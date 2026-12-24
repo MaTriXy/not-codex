@@ -17,6 +17,7 @@ import {
   RuntimeTaskId,
   RunId,
   ThreadId,
+  TurnId,
 } from "./baseSchemas.ts";
 import {
   ModelSelection,
@@ -196,6 +197,8 @@ export type TaskRelationship = typeof TaskRelationship.Type;
 
 export const DelegatedTaskSnapshot = Schema.Struct({
   threadId: ThreadId,
+  /** Only the current provider attempt may associate a live task with the visible turn. */
+  activeParent: Schema.optionalKey(Schema.Struct({ runId: RunId, turnId: TurnId })),
   tasks: Schema.Array(DelegatedTaskSummary),
   linkedTasks: Schema.optionalKey(Schema.Array(LinkedTaskSummary)),
 });

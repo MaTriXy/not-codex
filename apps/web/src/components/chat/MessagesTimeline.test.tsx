@@ -182,11 +182,11 @@ function buildProps() {
     listRef: createRef<LegendListRef | null>(),
     latestTurn: null,
     runningTurnId: null,
-    turnDiffSummaryByAssistantMessageId: new Map(),
+    turnDiffSummaries: [],
     routeThreadKey: "environment-local:thread-1",
     onOpenTurnDiff: () => {},
-    revertTurnCountByUserMessageId: new Map(),
-    onRevertUserMessage: () => {},
+    supportsConversationRollback: true,
+    onRevertToTurnCount: () => {},
     isRevertingCheckpoint: false,
     onImageExpand: () => {},
     activeThreadEnvironmentId: ACTIVE_THREAD_ENVIRONMENT_ID,
@@ -950,7 +950,46 @@ describe("MessagesTimeline", () => {
     expect(markup).not.toContain("tool call failed");
   });
 
-  it("keeps terminal command copy live while the parent turn is active", () => {
+  it("renders a single wait label and exposes failed tools through a disclosure", () => {
+    const turnId = TurnId.make("turn-live");
+    const props = {
+      ...buildProps(),
+      isWorking: true,
+      runningTurnId: turnId,
+      activeTurnStartedAt: MESSAGE_CREATED_AT,
+    };
+    const waiting = renderToStaticMarkup(
+      <MessagesTimeline {...props} timelineEntries={[]} waitingLabel="Waiting on 2 subagents" />,
+    );
+    expect(waiting).toContain("Waiting on 2 subagents");
+    expect(waiting).not.toContain("Thinking");
+    const failed = renderToStaticMarkup(
+      <MessagesTimeline
+        {...props}
+        timelineEntries={[
+          {
+            kind: "work",
+            id: "one",
+            createdAt: MESSAGE_CREATED_AT,
+            entry: {
+              turnId,
+              id: "tool",
+              command: "pnpm lint",
+              tone: "tool",
+              label: "Lint",
+              toolLifecycleStatus: "failed",
+              createdAt: MESSAGE_CREATED_AT,
+            },
+          },
+        ]}
+      />,
+    );
+    expect(failed).toContain('aria-label="Thinking, show tool calls"');
+    expect(failed).toContain('aria-expanded="false"');
+    expect(failed).not.toContain("Running pnpm");
+  });
+
+  it("keeps declined command copy visible while thinking continues", () => {
     const turnId = TurnId.make("turn-live");
     const markup = renderToStaticMarkup(
       <MessagesTimeline
@@ -966,26 +1005,27 @@ describe("MessagesTimeline", () => {
         runningTurnId={turnId}
         timelineEntries={[
           {
-            id: "entry-failed",
+            id: "entry-declined",
             kind: "work",
             createdAt: MESSAGE_CREATED_AT,
             entry: {
-              id: "work-failed",
+              id: "work-declined",
               createdAt: MESSAGE_CREATED_AT,
               turnId,
-              toolCallId: "call-failed",
+              toolCallId: "call-declined",
               label: "Run lint",
               tone: "tool",
               itemType: "command_execution",
               command: "pnpm lint",
-              toolLifecycleStatus: "failed",
+              toolLifecycleStatus: "declined",
             },
           },
         ]}
       />,
     );
 
-    expect(markup).toContain("Running pnpm");
+    expect(markup).toContain("Declined pnpm");
+    expect(markup).toContain("Thinking");
     expect(markup).toContain("tool call failed");
   });
 

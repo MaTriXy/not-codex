@@ -97,7 +97,7 @@ describe("threadRoutes", () => {
   it("keeps shell-only server threads in the loading state", () => {
     expect(
       resolveThreadRouteRenderState({
-        bootstrapComplete: true,
+        shellStatus: "live",
         serverThreadShellExists: true,
         serverThreadDetailExists: false,
         serverThreadDetailDeleted: false,
@@ -109,7 +109,7 @@ describe("threadRoutes", () => {
   it("renders server details and local drafts when they are ready", () => {
     expect(
       resolveThreadRouteRenderState({
-        bootstrapComplete: true,
+        shellStatus: "live",
         serverThreadShellExists: true,
         serverThreadDetailExists: true,
         serverThreadDetailDeleted: false,
@@ -118,7 +118,7 @@ describe("threadRoutes", () => {
     ).toBe("ready");
     expect(
       resolveThreadRouteRenderState({
-        bootstrapComplete: true,
+        shellStatus: "live",
         serverThreadShellExists: false,
         serverThreadDetailExists: false,
         serverThreadDetailDeleted: false,
@@ -130,7 +130,7 @@ describe("threadRoutes", () => {
   it("distinguishes bootstrap loading from a missing thread", () => {
     expect(
       resolveThreadRouteRenderState({
-        bootstrapComplete: false,
+        shellStatus: "empty" as const,
         serverThreadShellExists: false,
         serverThreadDetailExists: false,
         serverThreadDetailDeleted: false,
@@ -139,7 +139,7 @@ describe("threadRoutes", () => {
     ).toBe("loading");
     expect(
       resolveThreadRouteRenderState({
-        bootstrapComplete: true,
+        shellStatus: "live",
         serverThreadShellExists: false,
         serverThreadDetailExists: false,
         serverThreadDetailDeleted: false,
@@ -151,7 +151,7 @@ describe("threadRoutes", () => {
   it("redirects deleted shell-only threads", () => {
     expect(
       resolveThreadRouteRenderState({
-        bootstrapComplete: true,
+        shellStatus: "live",
         serverThreadShellExists: true,
         serverThreadDetailExists: false,
         serverThreadDetailDeleted: true,
@@ -163,7 +163,7 @@ describe("threadRoutes", () => {
 
 it("opens saved active conversations before the list loads and leaves archived and deleted entries hidden", () => {
   const input = {
-    bootstrapComplete: false,
+    shellStatus: "empty" as const,
     serverThreadShellExists: false,
     serverThreadDetailExists: true,
     serverThreadDetailDeleted: false,
@@ -181,7 +181,33 @@ it("opens saved active conversations before the list loads and leaves archived a
     resolveThreadRouteRenderState({
       ...input,
       serverThreadDetailDeleted: true,
-      bootstrapComplete: true,
+      shellStatus: "live",
     }),
   ).toBe("missing");
 });
+
+it.each(["cached", "synchronizing"] as const)(
+  "waits for live thread membership during %s startup",
+  (shellStatus) => {
+    const state = {
+      shellStatus,
+      serverThreadShellExists: false,
+      serverThreadDetailExists: false,
+      serverThreadDetailDeleted: false,
+      draftThreadExists: false,
+    };
+    expect(resolveThreadRouteRenderState(state)).toBe("loading");
+    expect(resolveThreadRouteRenderState({ ...state, serverThreadDetailExists: true })).toBe(
+      "ready",
+    );
+    expect(resolveThreadRouteRenderState({ ...state, draftThreadExists: true })).toBe("ready");
+    expect(
+      resolveThreadRouteRenderState({
+        ...state,
+        shellStatus: "live",
+        serverThreadShellExists: true,
+      }),
+    ).toBe("loading");
+    expect(resolveThreadRouteRenderState({ ...state, shellStatus: "live" })).toBe("missing");
+  },
+);

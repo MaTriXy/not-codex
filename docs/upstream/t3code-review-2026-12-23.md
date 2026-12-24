@@ -2900,9 +2900,22 @@ The draft and outbox retain their local copies for retries. Account changes arch
 relay drafts and queued messages before the app removes the connections.
 The audit also records the fixes for thread identifiers, queueing and failed draft writes.
 
+## Live activity and V2 ownership
+
+Reviewed through `9ecfc07a8b`. The timeline keeps the response timer separate from
+the latest activity. A provider restart can continue the same response. The active
+provider turn owns the live tools. The delegated task feed includes the parent run
+and turn when both match the current session and active attempt. Older servers can
+omit this field. The client also reads native task launches before filtering them.
+
+The follow-up changes preserve history during streaming. A text update can reuse
+ordered messages, plans, tool rows, attachment previews and checkpoint results.
+The first visible token removes the thinking row. New checkpoint data or a change
+to rollback availability requires a fresh calculation. Side chats keep rollback disabled.
+
 ## Continuing the review
 
-Resume the [bounded audit](./t3code-sync.md#local-audit) at `9ecfc07a8b`. The
+Resume the [bounded audit](./t3code-sync.md#local-audit) at `c78ae50a5a`. The
 orchestration replacement in `de34391427` touches 1,907 files and changes provider
 ownership. Test migration and reconnects using isolated copies of older databases.
 Review hosted services, analytics and product identity separately.

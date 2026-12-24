@@ -1,3 +1,4 @@
+import type { EnvironmentShellStatus } from "@notcodex/client-runtime/state/shell";
 import { scopeThreadRef } from "@notcodex/client-runtime/environment";
 import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@notcodex/contracts";
 import type { DraftId } from "./composerDraftStore";
@@ -21,7 +22,7 @@ type DraftThreadRouteState = {
 export type ThreadRouteRenderState = "loading" | "ready" | "missing";
 
 export function resolveThreadRouteRenderState(input: {
-  bootstrapComplete: boolean;
+  shellStatus: EnvironmentShellStatus;
   serverThreadShellExists: boolean;
   serverThreadDetailExists: boolean;
   serverThreadDetailDeleted: boolean;
@@ -29,9 +30,12 @@ export function resolveThreadRouteRenderState(input: {
   draftThreadExists: boolean;
 }): ThreadRouteRenderState {
   const available = input.serverThreadDetailExists && !input.serverThreadDetailDeleted;
-  if (!input.bootstrapComplete) {
-    // A saved conversation can be read while its environment is unreachable.
-    return available && !input.serverThreadDetailArchived ? "ready" : "loading";
+  if (input.shellStatus !== "live") {
+    // A cached list may predate the first send in the selected thread.
+    // Open saved content offline, but only a live list can prove absence.
+    return input.draftThreadExists || (available && !input.serverThreadDetailArchived)
+      ? "ready"
+      : "loading";
   }
   if (available || input.draftThreadExists) {
     return "ready";

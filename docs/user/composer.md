@@ -48,6 +48,11 @@ On web and desktop, the timer shows elapsed time for the current turn. Select a 
 command or a summary to see individual updates. Subagent actions remain visible when
 a group is closed. Select **Tasks** above the composer to expand the current plan.
 
+During a reply, **Thinking** gives way to the active tool or streaming text.
+After a tool fails, select **Thinking** to inspect its calls.
+A restart without another prompt keeps the original timer.
+On mobile, web and desktop, the activity label shows when the agent is waiting on subagents.
+
 When several notices are waiting, hover over the edge above the attached notice, tap it,
 or press Tab to focus **Show other notices** and press Enter or Space. Escape closes
 the list and returns focus. Loading and syncing messages appear in the same area.

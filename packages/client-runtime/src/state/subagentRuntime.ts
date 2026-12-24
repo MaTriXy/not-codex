@@ -27,6 +27,8 @@ import {
   type StopSubagentInput,
   CLAUDE_MCP_TASK_TYPE,
   type OrchestrationThreadActivity,
+  type OrchestrationMessage,
+  type TurnId,
   type StopSubagentResult,
 } from "@notcodex/contracts";
 
@@ -109,6 +111,91 @@ const TERMINAL_STATUSES: ReadonlySet<RuntimeSubagentStatus> = new Set([
   "cancelled",
   "interrupted",
 ]);
+
+/** Read the unfiltered history. Mobile hides launches and the web batches them.
+ * A parent's finished comment can precede a wait. New parent work ends it.
+ * Only a launch can establish ownership. A late heartbeat cannot reclaim a turn.
+ */
+export function waitingOnSubagentsLabel(input: {
+  readonly turnId: TurnId | null;
+  readonly delegated?: DelegatedTaskSnapshot | null | undefined;
+  readonly activities: ReadonlyArray<OrchestrationThreadActivity>;
+  readonly agents: ReadonlyArray<RuntimeSubagent>;
+  readonly latestMessage:
+    | Pick<OrchestrationMessage, "role" | "turnId" | "createdAt" | "streaming">
+    | undefined;
+}): string | undefined {
+  const { turnId, activities, agents, latestMessage } = input;
+  if (!turnId || latestMessage?.streaming) return;
+  const delegated = input.delegated;
+  const parent = delegated?.activeParent;
+  const current = parent?.turnId === turnId ? parent.runId : undefined;
+  if (!agents.length && !current) return;
+
+  // Work from another response, a new user prompt or later parent work
+  // closes the wait. Child progress cannot establish another launch.
+  let cutoff =
+    latestMessage && (latestMessage.role !== "assistant" || latestMessage.turnId !== turnId)
+      ? latestMessage.createdAt
+      : "";
+  const launches = new Set<string>();
+  for (let index = activities.length - 1; index >= 0; index--) {
+    const activity = activities[index]!;
+    if (activity.kind === "task.started") {
+      if (
+        activity.turnId === turnId &&
+        activity.createdAt >= cutoff &&
+        typeof activity.payload === "object" &&
+        activity.payload !== null
+      ) {
+        const payload = activity.payload as Record<string, unknown>;
+        if (!isBackgroundTaskActivity(payload)) {
+          const id = asString(payload.taskId);
+          if (id) launches.add(id);
+          continue;
+        }
+      }
+    } else if (
+      isAgentAttributedToolActivity(activity) ||
+      !/^(tool|plan|reasoning|turn|user-input|approval)\./.test(activity.kind)
+    )
+      continue;
+    if (activity.createdAt > cutoff) cutoff = activity.createdAt;
+    break;
+  }
+  let count = 0;
+  if (launches.size)
+    for (const agent of agents) {
+      if (
+        agent.kind !== "workflow_agent" &&
+        isActiveSubagentStatus(agent.status) &&
+        launches.delete(agent.id)
+      )
+        count++;
+    }
+  if (current && delegated) {
+    const children = new Set<string>();
+    for (const task of [...delegated.tasks, ...(delegated.linkedTasks ?? [])]) {
+      if (
+        task.parentRunId !== current ||
+        task.background ||
+        task.archived ||
+        !isLiveDelegatedTask(task) ||
+        task.requestedAt < cutoff
+      )
+        continue;
+      // Follow-ups on the same remote thread are still one child.
+      const key =
+        "environmentId" in task && task.childThreadId
+          ? threadKey({ environmentId: task.environmentId, threadId: task.childThreadId })
+          : (task.childThreadId ?? task.taskId);
+      children.add(key);
+    }
+    count += children.size;
+  }
+  if (!count) return;
+  return count === 1 ? "Waiting on a subagent" : `Waiting on ${count} subagents`;
+}
 
 export function isTerminalSubagentStatus(status: RuntimeSubagentStatus): boolean {
   return TERMINAL_STATUSES.has(status);
