@@ -7553,6 +7553,16 @@
       "sha": "c267843e39ee657ac6c9c327cdf9c38d8852f7a0",
       "disposition": "port",
       "notes": "Wait for the same installation on another local server before starting work. Match resolved executables across version changes. Keep separate npm prefixes independent. If the executable is missing, wait for any active replacement of that driver."
+    },
+    {
+      "sha": "994926253ad52c5f6bf600bf4241a70eacac20d8",
+      "disposition": "port",
+      "notes": "Add an opt-in setting to each environment, delay eligible releases and check active V2 work. Track leased provider work through native turns and child activity across servers. Install only verified stable package versions. Keep unsupported and unversioned installers manual."
+    },
+    {
+      "sha": "39bff0816bc46d55cc957d49cfb7530c5088e094",
+      "disposition": "port",
+      "notes": "Persist the release, earliest install time and two-attempt limit per installation in SQLite. Recheck release, settings and provider activity before claiming the attempt. Reopening daily preserves the waiting period."
     }
   ]
 }

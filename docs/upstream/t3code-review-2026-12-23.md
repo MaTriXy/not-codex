@@ -2724,8 +2724,24 @@ Wait for Claude background work and approvals before updating.
 After a crash, ignore locks that have gone 60 seconds without renewal.
 If the lock directory is unavailable, fail the update and leave launches available.
 
-The lock delays new work on other servers during replacement.
-Existing sessions on other servers and background shell ports still need review.
+### Provider work and automatic updates
+
+Publish a renewable work lease per active provider instance.
+Keep it while the native turn or a background agent is active.
+Wait for existing work on other servers before replacing the same executable.
+Allow an installer to finish before new prompts start.
+Background shell port detection still needs review.
+
+Each environment can opt into automatic updates. Keep the default off.
+Check the active V2 runs and shared work leases.
+Use migration 82 to save the latest version, waiting period and retry count.
+Wait one day after a version change. Allow one retry after another day.
+Verify the current version and the registry release again under the installer lock.
+Pin the version in the package manager command.
+
+Keep native and Homebrew installers without an exact version argument manual.
+Keep OpenCode below 2.0 until interactive sessions support the new protocol.
+See [automatic CLI updates](../architecture/providers.md#automatic-cli-updates).
 
 ## Continuing the review
 

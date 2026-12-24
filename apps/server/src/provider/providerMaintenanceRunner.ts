@@ -7,6 +7,7 @@ import {
   type ServerProviderUpdatedPayload,
   type ServerProviderUpdateState,
 } from "@notcodex/contracts";
+import { compareSemverVersions } from "@notcodex/shared/semver";
 import { resolveSpawnCommand } from "@notcodex/shared/shell";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -17,16 +18,25 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { HttpClient } from "effect/unstable/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/unstable/process";
 
-import { providerInstallationLocks, sharesInstallation } from "./ProviderInstallationLocks.ts";
+import {
+  installationTargetKey,
+  providerInstallationLocks,
+  sharesInstallation,
+} from "./ProviderInstallationLocks.ts";
 import type { ProviderInstallationGate } from "./ProviderInstallationGate.ts";
 import { ProviderService } from "./Services/ProviderService.ts";
 import { ProviderRegistry } from "./Services/ProviderRegistry.ts";
 import { makeProviderMaintenanceCommandCoordinator } from "./providerMaintenanceCommandCoordinator.ts";
-import { enrichProviderSnapshotWithVersionAdvisory } from "./providerMaintenance.ts";
+import {
+  automaticUpdateArgs,
+  fetchNpmLatestVersion,
+  enrichProviderSnapshotWithVersionAdvisory,
+} from "./providerMaintenance.ts";
 import type { ProviderMaintenanceCapabilities } from "./providerMaintenance.ts";
 import { collectUint8StreamText } from "../stream/collectUint8StreamText.ts";
 const isServerProviderUpdateError = Schema.is(ServerProviderUpdateError);
@@ -51,6 +61,12 @@ export interface ProviderMaintenanceRunnerShape {
           readonly provider: ProviderDriverKind;
           readonly instanceId?: ProviderInstanceId | undefined;
         },
+    /** Server-owned scheduling controls. Never decoded from the RPC payload. */
+    automatic?: {
+      readonly installation: string;
+      readonly version: string;
+      readonly claim: Effect.Effect<boolean>;
+    },
   ) => Effect.Effect<ServerProviderUpdatedPayload, ServerProviderUpdateError>;
 }
 
@@ -202,7 +218,7 @@ function makeUpdateState(input: {
 
 export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* (
   gate: ProviderInstallationGate | undefined,
-  locks: Pick<typeof providerInstallationLocks, "command" | "replacing">,
+  locks: Pick<typeof providerInstallationLocks, "command" | "replacing" | "hasWork">,
 ) {
   const providerRegistry = yield* ProviderRegistry;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -276,7 +292,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* (
 
   const updateProvider: ProviderMaintenanceRunnerShape["updateProvider"] = Effect.fn(
     "ProviderMaintenanceRunner.updateProvider",
-  )(function* (target) {
+  )(function* (target, automatic) {
     const provider = typeof target === "string" ? target : target.provider;
     const instanceId =
       typeof target === "string"
@@ -333,7 +349,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* (
           function* () {
             const startedAt = yield* nowIso;
             yield* Ref.set(startedAtRef, startedAt);
-            yield* setUpdateState(
+            const markRunning = setUpdateState(
               makeUpdateState({
                 status: "running",
                 startedAt,
@@ -342,9 +358,44 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* (
               }),
             );
 
+            const unchanged = providerRegistry.getProviders.pipe(
+              Effect.map((providers) => ({ providers })),
+            );
+            if (automatic) {
+              if (
+                installationTargetKey(capabilities) !== automatic.installation ||
+                (yield* locks.hasWork())
+              )
+                return yield* unchanged;
+              const fresh = (yield* providerRegistry.refreshInstance(instanceId)).find(
+                (p) => p.instanceId === instanceId,
+              );
+              if (
+                !fresh?.enabled ||
+                !fresh.installed ||
+                fresh.driver !== provider ||
+                !fresh.version ||
+                compareSemverVersions(fresh.version.replace(/^v/, ""), automatic.version) >= 0 ||
+                fresh.versionAdvisory?.latestVersion?.replace(/^v/, "") !== automatic.version ||
+                !isOutdatedProvider(fresh)
+              )
+                return yield* unchanged;
+            } else yield* markRunning;
             const affected = yield* affectedInstances;
             const install = Effect.gen(function* () {
               yield* locks.replacing(capabilities);
+              const idle = yield* locks
+                .hasWork(capabilities)
+                .pipe(
+                  Effect.repeat({ while: Boolean, schedule: Schedule.spaced("200 millis") }),
+                  Effect.timeoutOption("5 seconds"),
+                );
+              if (automatic && Option.isNone(idle)) return null;
+              if (Option.isNone(idle))
+                return yield* new ProviderMaintenanceCommandError({
+                  message: "Another server is using this provider. Retry when its work is idle.",
+                });
+
               // Recheck settings after the wait. A new sibling could now own this binary.
               const current = yield* providerRegistry.getProviderMaintenanceCapabilitiesForInstance(
                 instanceId,
@@ -365,12 +416,26 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* (
                   message: "Provider settings changed. Retry the update.",
                 });
               }
+              if (automatic) {
+                const args = automaticUpdateArgs(current, automatic.version);
+                if (!args || !current.packageName) return null;
+                const latest = yield* fetchNpmLatestVersion(current.packageName).pipe(
+                  Effect.provideService(HttpClient.HttpClient, httpClient),
+                  Effect.timeout("5 seconds"),
+                  Effect.orElseSucceed(() => null),
+                );
+                if (latest?.replace(/^v/, "") !== automatic.version || !(yield* automatic.claim))
+                  return null;
+                yield* markRunning;
+                return yield* runMaintenanceCommand(update.executable, args);
+              }
               return yield* runMaintenanceCommand(update.executable, update.args);
             });
             const installed = gate
               ? yield* gate.update(affected, Effect.scoped(install))
               : Option.none<ProviderMaintenanceCommandResult>();
             if (Option.isNone(installed)) {
+              if (automatic) return yield* unchanged;
               return yield* new ProviderMaintenanceCommandError({
                 message:
                   (provider === "codex" ? "Codex" : "Provider") +
@@ -378,6 +443,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* (
               });
             }
             const result = installed.value;
+            if (!result) return yield* unchanged;
             const finishedAt = yield* nowIso;
             if (result.timedOut || result.exitCode !== 0) {
               return yield* finish(
@@ -447,7 +513,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* (
       .withCommandLock({
         targetKey,
         lockKey: update.lockKey,
-        onQueued: setQueuedState,
+        onQueued: automatic ? Effect.void : setQueuedState,
         run: runProviderUpdate(),
       })
       .pipe(

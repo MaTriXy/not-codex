@@ -34,6 +34,25 @@ probes, respect the `enableProviderUpdateChecks` setting, and never fail a provi
 Codex and Claude drivers apply the classification to every snapshot with `applyModelManifest`;
 driver kinds absent from the manifest have no legacy concept.
 
+## Automatic CLI updates
+
+Select **Settings → Providers** for the environment that owns the installation.
+Turn on **Automatically update provider CLIs**. Each environment starts with this option off.
+The server also requires provider update checks.
+
+The first check runs five minutes after startup. The server checks again every 30 minutes.
+A stable release must remain the latest for 24 hours. The server saves the release and retry time in SQLite.
+A failed installation gets one retry after another 24 hours.
+
+The server checks for queued and active V2 runs before installation.
+Servers under the same user and temporary directory publish active provider work.
+The installation waits for active work, including background agents.
+The server checks the latest version again and requests that exact package version.
+
+Automatic updates support compatible global npm, pnpm, Bun and Vite+ packages for Codex, Claude and OpenCode.
+OpenCode interactive sessions still require version 1.x.
+Manual installations and installers without a version argument need a manual update.
+
 ## Client transport
 
 `wsTransport.ts` manages connection state: `connecting` → `open` → `reconnecting` → `closed` → `disposed`. Outbound requests are queued while disconnected and flushed on reconnect. Inbound pushes are decoded and validated at the boundary, then cached per channel. Subscribers can opt into `replayLatest` to receive the last push on subscribe.

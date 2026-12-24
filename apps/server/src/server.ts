@@ -69,6 +69,8 @@ import { ThreadDeletionReactorLive } from "./orchestration/Layers/ThreadDeletion
 import { AgentHarnessRunnerLive } from "./orchestration/Layers/AgentHarnessRunner.ts";
 import * as AgentAwarenessRelay from "./relay/AgentAwarenessRelay.ts";
 import { hasCloudPublicConfig } from "./cloud/publicConfig.ts";
+import * as ProviderAutoUpdate from "./provider/ProviderAutoUpdate.ts";
+import * as ProviderMaintenanceRunner from "./provider/providerMaintenanceRunner.ts";
 import { ProviderRegistryLive } from "./provider/Layers/ProviderRegistry.ts";
 import * as ServerSettings from "./serverSettings.ts";
 import * as ProjectFaviconResolver from "./project/ProjectFaviconResolver.ts";
@@ -480,6 +482,7 @@ const RuntimeCoreWithAutomationExecutorLive = AutomationExecutorLive.pipe(
 );
 
 const RuntimeCoreDependenciesLive = Layer.mergeAll(
+  ProviderAutoUpdate.layer.pipe(Layer.provide(ProviderMaintenanceRunner.layer)),
   AutomationSchedulerRuntimeLive,
   AutomationExecutorRuntimeLive,
   LoopAnyConnectorRuntimeLive,

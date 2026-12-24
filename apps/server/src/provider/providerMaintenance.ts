@@ -3,7 +3,7 @@ import {
   type ServerProvider,
   type ServerProviderVersionAdvisory,
 } from "@notcodex/contracts";
-import { compareSemverVersions } from "@notcodex/shared/semver";
+import { compareSemverVersions, satisfiesSemverRange } from "@notcodex/shared/semver";
 import { resolveCommandPath } from "@notcodex/shared/shell";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
@@ -343,6 +343,36 @@ export function resolvePackageManagedProviderMaintenance(
   });
 }
 
+// Keep unattended installs within the interactive adapters' supported
+// ranges. OpenCode 2 currently supports model discovery alone in Not Codex.
+export function automaticUpdateArgs(
+  capabilities: ProviderMaintenanceCapabilities,
+  version: string,
+) {
+  const { update, packageName, provider, installPath } = capabilities;
+  if (!update || !packageName || !installPath || !/^\d+\.\d+\.\d+$/.test(version)) return undefined;
+  const supported =
+    provider === "codex"
+      ? ">=0.156.0"
+      : provider === "claudeAgent"
+        ? ">=2.1.111"
+        : provider === "opencode"
+          ? ">=1.14.19 <2.0.0"
+          : undefined;
+  if (!supported || !satisfiesSemverRange(version, supported)) return undefined;
+  if (!["npm-global", "bun-global", "pnpm-global", "vite-plus-global"].includes(update.lockKey))
+    return undefined;
+  if (
+    update.lockKey === "npm-global" &&
+    !/\/(lib|npm)\/node_modules\//.test(normalizeCommandPath(installPath))
+  )
+    return undefined;
+  // Pin the verified release, even if a newer version arrives during installation.
+  const last = update.args.at(-1);
+  if (last !== packageName && last !== packageName + "@latest") return undefined;
+  return [...update.args.slice(0, -1), packageName + "@" + version];
+}
+
 export function makePackageManagedProviderMaintenanceResolver(
   definition: PackageManagedProviderMaintenanceDefinition,
 ): ProviderMaintenanceCapabilitiesResolver {
@@ -450,7 +480,9 @@ export function createProviderVersionAdvisory(input: {
   };
 }
 
-const fetchNpmLatestVersion = Effect.fn("fetchNpmLatestVersion")(function* (packageName: string) {
+export const fetchNpmLatestVersion = Effect.fn("fetchNpmLatestVersion")(function* (
+  packageName: string,
+) {
   const client = yield* HttpClient.HttpClient;
   const request = HttpClientRequest.get(
     `https://registry.npmjs.org/${encodeURIComponent(packageName)}/latest`,
