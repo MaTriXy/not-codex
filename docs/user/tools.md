@@ -18,6 +18,25 @@ Keep credentials out of the command, arguments and URL. These fields remain visi
 A blank field labeled **Saved secret** keeps the stored value.
 Enter credentials again when you change the destination or command arguments.
 
+## Import from an agent
+
+1. Choose **Device defaults** or select a project. Leave **Thread** at **Project defaults**.
+2. Select **Import from agents**. The selected device reads the agent files.
+3. Check the source file and project. Select **Review** for the server you want.
+4. Check the command, arguments or URL. Review the settings that Not Codex will omit.
+5. Enter the missing credentials. Leave **Secret** on for each credential.
+6. Select **Save server**.
+
+Not Codex reads Codex, Claude, Cursor, Kiro, Antigravity and fx settings.
+It keeps supported variable references and empty values.
+It leaves other environment values and headers blank.
+Commands, arguments and URLs can appear on the screen. Keep credentials out of them.
+Use **Add server** for entries marked **Add manually**.
+
+The import leaves agent files unchanged. It suggests a free name when a name already exists.
+A server stays off if all sources have it off. Use the switch to turn it on.
+The selected project controls where you save the server, even if the source lists a different project.
+
 ## Use device variables
 
 Enter `${NAME}` or `${env:NAME}` to read a variable from the server process.

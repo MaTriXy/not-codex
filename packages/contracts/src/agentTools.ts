@@ -4,8 +4,9 @@ import { TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { ProviderInstanceEnvironmentVariable } from "./providerInstance.ts";
 
 // Providers use these names in dotted config keys and as tool prefixes.
+export const McpServerNameMaxLength = 48;
 export const McpServerName = TrimmedNonEmptyString.check(
-  Schema.isMaxLength(48),
+  Schema.isMaxLength(McpServerNameMaxLength),
   Schema.isPattern(/^[a-z][a-z0-9_-]*$/),
   Schema.makeFilter((name: string) =>
     ["notcodex", "notcodex-direct", "constructor", "prototype"].includes(name)
@@ -79,3 +80,37 @@ export const ThreadToolOverrides = Schema.Struct({
   mcpServers: Schema.optionalKey(Schema.Record(McpServerName, Schema.Boolean)),
 });
 export type ThreadToolOverrides = typeof ThreadToolOverrides.Type;
+
+export const AgentMcpServerSource = Schema.Struct({
+  /** The agent, as the user knows it: "Claude", "Codex", "Cursor". */
+  agent: Schema.String,
+  /** The config file, with the home folder written as `~`. */
+  file: Schema.String,
+  /** The folder of the one project the agent loads it in. */
+  project: Schema.optionalKey(Schema.String),
+  /** Switched off in that agent's config. */
+  disabled: Schema.optionalKey(Schema.Boolean),
+});
+export type AgentMcpServerSource = typeof AgentMcpServerSource.Type;
+
+/**
+ * A server an agent loads from its own config, as Not Codex would save it. Written environment and
+ * header values stay behind: they are left empty and sensitive for the user to enter, while
+ * `${NAME}` references come along as they are.
+ */
+export const AgentMcpServer = Schema.Struct({
+  /** The agent's name for it, which Not Codex may not accept as is. */
+  name: Schema.String,
+  /** Absent when Not Codex can't run it: `sse` servers predate the HTTP transport Not Codex speaks. */
+  transport: Schema.optionalKey(McpServerTransport),
+  unsupported: Schema.optionalKey(Schema.Literals(["sse", "manual"])),
+  /** Variables and headers whose written values the user enters again. */
+  valuesToEnter: Schema.Array(Schema.String),
+  /** Settings Not Codex keeps no place for, such as a working folder or timeouts. */
+  dropped: Schema.Array(Schema.String),
+  sources: Schema.Array(AgentMcpServerSource),
+});
+export type AgentMcpServer = typeof AgentMcpServer.Type;
+
+export const AgentMcpServers = Schema.Struct({ servers: Schema.Array(AgentMcpServer) });
+export type AgentMcpServers = typeof AgentMcpServers.Type;
