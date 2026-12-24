@@ -8303,6 +8303,16 @@
       "sha": "c97991e978595125d6743b9b67ca171e30fdb185",
       "disposition": "port",
       "notes": "Keep the partial index of open runs for parent Stop and recovery. Include active local background turns after a delegated task finishes. Resolve their launch when each turn starts. Preserve separate linked task receipts and the local limit on nested delegation."
+    },
+    {
+      "sha": "5196d6d63fb93f41789f8f24f15946cb05f2b556",
+      "disposition": "port",
+      "notes": "Adapt narrow run and completion reads to the V2 projections. Resolve the latest caller by ordinal and check only stop events. Start linked delivery with due results or live questions. Keep direct lookups for local results, attempts and replies."
+    },
+    {
+      "sha": "dfdd898df9598db4b6c36df849372f3d81cbe939",
+      "disposition": "port",
+      "notes": "Avoid the run history walk after queue removal. The Not Codex shell receives the restored pending start at cancellation. Read only open run statuses for that thread and keep the existing wait and assigned turn exclusions."
     }
   ]
 }
