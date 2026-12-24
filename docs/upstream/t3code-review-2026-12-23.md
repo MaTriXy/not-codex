@@ -2280,8 +2280,8 @@ the message transaction. Stop, rollback and competing reads can cancel the
 claim. Tests cover restart before delivery, competing workers, timeouts and
 an unread update that the engine must queue.
 
-Remote task results still need integration. A provider
-failure with uncertain delivery needs separate recovery to avoid duplicate sends.
+See [delegation across linked servers](#delegation-across-linked-servers) for remote results.
+A provider failure with uncertain delivery needs separate recovery to avoid duplicate sends.
 
 ### Route questions from local tasks
 
@@ -2315,7 +2315,7 @@ explicit ID. Reuse options on the same model. Apply explicit changes by option I
 Empty options clear inherited choices. A retry uses the stored task even if the
 provider disappeared. Preserve the original fingerprint for old requests.
 
-Remote targets, project-specific provider enablement and minimum CLI version
+Project-specific provider enablement and minimum CLI version
 diagnostics still need work. Batch and scheduling flags remain off.
 
 ### Show local tasks in the Agents panel
@@ -2348,7 +2348,7 @@ represents the child in both clients. Older task IDs still return their reports.
 
 The tests cover duplicate and competing requests, later user messages,
 permission changes, parent Stop, pending background work and restart.
-Remote follow-ups need further work.
+See [linked follow-ups](#linked-follow-ups) for remote delivery.
 Keep human follow-ups independent of agent notifications.
 
 ### Queue follow-ups in a busy local child
@@ -2414,9 +2414,24 @@ the same delivery record. Stop suppresses further notices and requests
 cancellation. The receiving worker also checks for expired and revoked clients.
 
 The remote task starts with the task text and no parent history.
-Use the receiving server for approvals, questions and follow-up messages.
+Use the receiving server for approvals and questions.
 Remote thread views and mobile link controls remain open.
 Keep the audit baseline unchanged.
+
+### Linked follow-ups
+
+Migration 074 preserves existing task IDs and adds one receipt per send.
+Check the parent, original link, project, permissions and latest child run.
+A new user turn prevents the link from resuming the conversation.
+A manual change to an active instruction keeps the answer on the receiving server.
+
+A queued instruction has its own run. Cancel only that run.
+A live instruction shares the active answer and notification.
+If the provider returns the instruction unread, transfer its receipt to the new run.
+Check the grant again before recovery. Keep a revoked instruction out of the queue.
+
+The receiver reports the answer from the selected provider turn.
+Tracking the source of each background notification still needs review.
 
 ## Continuing the review
 

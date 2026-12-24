@@ -28,10 +28,41 @@ export const makeTaskNoticeStore = Effect.gen(function* () {
   const record = Effect.fn("TaskNoticeStore.record")(function* (event: OrchestrationEvent) {
     if (event.type === "thread.message-sent" && event.payload.editedQueuedRunId) {
       const id = event.payload.editedQueuedRunId;
+      // Later queued turns can inherit the user's edited text.
+      yield* sql`UPDATE peer_received_tasks SET detached=1 WHERE thread_id=${event.payload.threadId}
+      AND run_id IN (SELECT run_id FROM orchestration_v2_projection_runs WHERE thread_id=${event.payload.threadId} AND status='queued')`;
       yield* sql`INSERT OR IGNORE INTO orchestration_v2_detached_task_runs(run_id)
        SELECT event_id FROM orchestration_events WHERE event_id=${id} AND stream_id=${event.payload.threadId}
        AND event_type='thread.turn-start-requested' AND json_extract(metadata_json,'$.delegatedTask') IS NOT NULL`;
       yield* sql`DELETE FROM orchestration_v2_pending_task_notices WHERE run_id=${id}`;
+    }
+    if (
+      event.type === "thread.message-sent" &&
+      event.payload.promotedRunId &&
+      event.payload.steerTargetRunId
+    ) {
+      const { threadId, promotedRunId, steerTargetRunId, messageId } = event.payload;
+      // Send now can only share the result of another run on this same link.
+      yield* sql`UPDATE peer_received_tasks AS queued SET
+        live_owner_task=active.task_id,run_id=active.run_id,delivery='steered',receipt_event_id=${event.eventId}
+        FROM peer_received_tasks AS active
+        WHERE queued.thread_id=${threadId} AND queued.run_id=${promotedRunId} AND queued.message_id=${messageId}
+        AND queued.detached=0 AND active.thread_id=queued.thread_id AND active.client_id=queued.client_id
+        AND active.run_id=${steerTargetRunId} AND active.live_owner_task IS NULL AND active.detached=0`;
+      yield* sql`UPDATE peer_received_tasks SET detached=1 WHERE thread_id=${threadId} AND run_id=${promotedRunId}`;
+    }
+    if (
+      event.type === "thread.message-sent" &&
+      (event.payload.steerTargetRunId || event.payload.restart)
+    ) {
+      const { threadId, messageId } = event.payload;
+      const target = event.payload.steerTargetRunId ?? event.payload.restart!.targetRunId;
+      // An instruction from outside the link changes the active answer and
+      // the context inherited by pending turns. Leave those turns local.
+      yield* sql`UPDATE peer_received_tasks SET detached=1 WHERE thread_id=${threadId}
+      AND (run_id=${target} OR run_id IN (SELECT run_id FROM orchestration_v2_projection_runs WHERE thread_id=${threadId} AND status='queued'))
+      AND NOT EXISTS (SELECT 1 FROM peer_received_tasks own WHERE own.thread_id=${threadId} AND own.message_id=${messageId}
+       AND own.run_id=${target} AND own.detached=0)`;
     }
     yield* questions.record(event);
     if (

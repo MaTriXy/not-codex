@@ -1,3 +1,5 @@
+import * as Clock from "effect/Clock";
+import { eligibleGrant } from "../peer/TaskGrant.ts";
 import { parentStopped } from "./DelegatedFollowUp.ts";
 import { hasOpenQuestion } from "./DelegatedQuestions.ts";
 import {
@@ -274,7 +276,10 @@ export const makeActiveSteering = Effect.fn("ActiveSteering.make")(function* (
         delivery.command_id AS commandId,
         json_extract(delivery.metadata_json,'$.delegatedTask') AS delegation,
         CASE WHEN json_extract(delivery.metadata_json,'$.delegatedTask') IS NOT NULL THEN
-          EXISTS(SELECT 1 FROM orchestration_events e WHERE e.event_id=delivery.event_id AND ${parentStopped(sql)}) ELSE 0 END AS stopped,
+          EXISTS(SELECT 1 FROM orchestration_events e WHERE e.event_id=delivery.event_id AND ${parentStopped(sql)}) WHEN peer.task_id IS NOT NULL THEN peer.detached=1 OR
+          EXISTS(SELECT 1 FROM peer_task_stops s WHERE s.client_id=peer.client_id AND s.task_id IN (peer.task_id,peer.live_owner_task)) OR
+          NOT EXISTS(SELECT 1 ${eligibleGrant(sql, yield* Clock.currentTimeMillis)} AND c.id=peer.client_id)
+          ELSE 0 END AS stopped,
         json_extract(delivery.payload_json,'$.steerModelSelection') AS selection,
         json_extract(delivery.metadata_json,'$.delegatedCompletion.questionIds') AS "questionIds",
         COALESCE(json_extract(e.payload_json,'$.creationSource'),json_extract(original.payload_json,'$.creationSource')) AS "creationSource",
@@ -282,6 +287,7 @@ export const makeActiveSteering = Effect.fn("ActiveSteering.make")(function* (
       FROM orchestration_v2_effect_outbox e
       LEFT JOIN orchestration_events delivery ON delivery.sequence=e.event_sequence
       JOIN projection_thread_messages m ON m.thread_id=e.thread_id AND m.message_id=json_extract(e.payload_json,'$.messageId')
+      LEFT JOIN peer_received_tasks peer ON peer.thread_id=m.thread_id AND peer.message_id=m.message_id
       LEFT JOIN orchestration_v2_effect_outbox q ON q.effect_id=json_extract(e.payload_json,'$.promotedRunId') AND q.thread_id=e.thread_id
       LEFT JOIN orchestration_events original ON original.sequence=q.event_sequence
       WHERE e.thread_id=${threadId} AND e.effect_type='provider-turn.steer' AND e.status IN ('pending','running','succeeded')
@@ -344,6 +350,9 @@ export const makeActiveSteering = Effect.fn("ActiveSteering.make")(function* (
         Effect.mapError(toPersistenceDecodeError("ActiveSteering.recoverUnread")),
       );
       const request = event("request");
+      yield* sql`UPDATE peer_received_tasks SET run_id=${request.eventId},delivery='queued',
+        live_owner_task=NULL,receipt_event_id=${request.eventId}
+        WHERE thread_id=${threadId} AND message_id=${row.messageId} AND detached=0`;
       // Reuse the send receipt when the provider returns the instruction
       // unread. The new run now owns its own result, Stop and notification.
       const delegatedTask = row.delegation

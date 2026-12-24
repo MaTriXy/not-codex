@@ -15,7 +15,6 @@ import { McpSchema, McpServer, Tool, Toolkit } from "effect/unstable/ai";
 import {
   DelegateInput,
   ThreadSendInput,
-  ThreadSendResult,
   DelegatedTaskError,
   makeDelegatedTasks,
   taskAccess,
@@ -84,7 +83,7 @@ export const DelegatedTaskToolkit = Toolkit.make(
   Tool.make("delegate_task", {
     ...common,
     description:
-      "Start a child with only the task and no parent messages. For remote work, select target.environmentId and target.projectId from orchestrator_capabilities only when remoteDelegation is true. Remote approval and follow-up happen on the receiving server. Use only when the user requests delegation. Avoid secrets. Shared uses the current checkout. Worktree starts from the committed HEAD. Pass a unique clientRequestId for retries. Supervised modes can pause for approval. Wait mode returns on completion, input or timeout (45 seconds maximum). On timeout the child continues. Async or timed-out tasks notify this thread when done. Reading a completed result with task_status acknowledges it. Use orchestrator_capabilities for provider and model choices. Select target.providerInstanceId or target.driverKind. Pass target.options as a map of option IDs to values. Omitted options inherit on the same model. An empty map clears options. Keep the taskId for task_status or task_cancel. Use notcodex_thread_send with childThreadId for a follow-up.",
+      "Start a child with only the task and no parent messages. For remote work, select target.environmentId and target.projectId from orchestrator_capabilities only when remoteDelegation is true. Review approvals on the receiving server. For follow-ups pass environmentId and childThreadId to notcodex_thread_send. Use only when the user requests delegation. Avoid secrets. Shared uses the current checkout. Worktree starts from the committed HEAD. Pass a unique clientRequestId for retries. Supervised modes can pause for approval. Wait mode returns on completion, input or timeout (45 seconds maximum). On timeout the child continues. Async or timed-out tasks notify this thread when done. Reading a completed result with task_status acknowledges it. Use orchestrator_capabilities for provider and model choices. Select target.providerInstanceId or target.driverKind. Pass target.options as a map of option IDs to values. Omitted options inherit on the same model. An empty map clears options. Keep the taskId for task_status or task_cancel. Use notcodex_thread_send with childThreadId for a follow-up.",
     parameters: DelegateInput,
   })
     .annotate(Tool.Title, "Delegate a task")
@@ -94,9 +93,8 @@ export const DelegatedTaskToolkit = Toolkit.make(
   Tool.make("notcodex_thread_send", {
     ...common,
     description:
-      "Send new instructions to your own child. Set threadId to childThreadId. Auto steers an active child or starts a new turn after you read the last result. Use queue for a separate turn, steer to require an active turn or restart to interrupt and replace its attempt. Steered and restarted sends keep the current taskId. Set freshContext to start a separate session without prior context. It always uses a new turn. For steers, read is true only after provider confirmation. Retry with the same ID to check. Check task_status for results. Reuse clientRequestId only to retry the same message. Keep secrets out.",
+      "Send new instructions to your own child. Pass childThreadId as threadId. Include environmentId for a linked child. Auto steers an active child or starts a new turn after you read the last result. Use queue for a separate turn, steer to require an active turn or restart to interrupt and replace its attempt. Steered and restarted sends keep the current taskId. Set freshContext to start a separate session without prior context. It always uses a new turn. For steers, read is true only after provider confirmation. Retry with the same ID to check. Check task_status for results. Reuse clientRequestId only to retry the same message. Keep secrets out.",
     parameters: ThreadSendInput,
-    success: ThreadSendResult,
   })
     .annotate(Tool.Title, "Follow up on a delegated task")
     .annotate(Tool.Destructive, true)
@@ -190,7 +188,16 @@ const handlers = Effect.gen(function* () {
         }),
       ).pipe(Effect.mapError(failure)),
     notcodex_thread_send: (input) =>
-      McpInvocationContext.use((scope) => tasks.send(scope, input)).pipe(Effect.mapError(failure)),
+      McpInvocationContext.use((scope) =>
+        Effect.gen(function* () {
+          if (
+            (input.environmentId && input.environmentId !== scope.environmentId) ||
+            input.threadId.startsWith("peer-task-")
+          )
+            return yield* remote.send(tasks, scope, input);
+          return yield* tasks.send(scope, input);
+        }),
+      ).pipe(Effect.mapError(failure)),
     notcodex_pending_request: (input) =>
       McpInvocationContext.use((scope) => tasks.pendingRequest(scope, input)).pipe(
         Effect.mapError(failure),

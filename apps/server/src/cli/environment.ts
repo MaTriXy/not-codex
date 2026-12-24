@@ -11,6 +11,7 @@ import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as References from "effect/References";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Stdio from "effect/Stdio";
@@ -39,6 +40,9 @@ const run = <A, E>(
       Layer.provide(ServerEnvironment.layer),
       Layer.provideMerge(storageLayer),
       Layer.provide(ServerConfig.layer(settings)),
+      Layer.provide(
+        Layer.succeed(References.MinimumLogLevel, config.json ? "Error" : settings.logLevel),
+      ),
     );
     const result = yield* action.pipe(Effect.provide(services));
     yield* Console.log(config.json ? yield* encodeJson(result) : format(result));

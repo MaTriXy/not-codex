@@ -1,4 +1,5 @@
 import {
+  MessageId,
   EnvironmentId,
   EventId,
   ProjectId,
@@ -26,7 +27,20 @@ export const PeerTaskRequest = Schema.Struct({
   target: ProviderTarget,
 }).annotate(strict);
 export type PeerTaskRequest = typeof PeerTaskRequest.Type;
+export const PeerSend = Schema.Struct({
+  ...PeerTaskRef.fields,
+  threadId: ThreadId,
+  sourceTaskId: PeerTaskId,
+  message: TrimmedNonEmptyString.check(Schema.isMaxLength(32000)),
+  mode: Schema.Literals(["auto", "queue", "steer", "restart"]),
+  freshContext: Schema.Boolean,
+  senderMode: RuntimeMode,
+}).annotate(strict);
+export type PeerSend = typeof PeerSend.Type;
+export const PeerSubmission = Schema.Union([PeerTaskRequest, PeerSend]);
+export type PeerSubmission = typeof PeerSubmission.Type;
 export const PeerTaskOperation = Schema.Union([
+  Schema.Struct({ name: Schema.Literal("notcodex_thread_send"), arguments: PeerSend }),
   Schema.Struct({ name: Schema.Literal("delegate_task"), arguments: PeerTaskRequest }),
   Schema.Struct({ name: Schema.Literal("task_status"), arguments: PeerTaskRef }),
   Schema.Struct({ name: Schema.Literal("task_cancel"), arguments: PeerTaskRef }),
@@ -35,6 +49,10 @@ export type PeerTaskOperation = typeof PeerTaskOperation.Type;
 export const TaskResult = Schema.Struct({
   taskId: TrimmedNonEmptyString,
   childThreadId: ThreadId,
+  messageId: Schema.optionalKey(MessageId),
+  delivery: Schema.optionalKey(Schema.Literals(["started", "queued", "steered", "restarted"])),
+  read: Schema.optionalKey(Schema.Boolean),
+  liveOwnerTaskId: Schema.optionalKey(PeerTaskId),
   runId: RunId,
   status: OrchestrationV2RunStatus,
   workState: Schema.Literals(["working", "needs_input", "result_available"]),
