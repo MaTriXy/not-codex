@@ -138,6 +138,62 @@ it.effect("uses stable diagnostics for every parsed non-repository command", () 
 });
 
 it.layer(TestLayer)("GitVcsDriver core integration", (it) => {
+  it.effect(
+    "preserves commit, push and error results when trace cleanup races with Git maintenance",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTmpDir();
+        const remote = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        yield* git(remote, ["init", "--bare"]);
+        const scratch = yield* makeTmpDir();
+        const cleanup = new Map<string, number>();
+        // Keep any leftover trace inside the test scope. A detached writer
+        // recreates the file on the first removal, or on every removal.
+        let persistent = false;
+        const racing: FileSystem.FileSystem = {
+          ...fs,
+          makeTempDirectory: (options) => fs.makeTempDirectory({ ...options, directory: scratch }),
+          remove: (target, options) =>
+            Effect.gen(function* () {
+              assert.strictEqual(path.dirname(target), scratch);
+              const attempt = (cleanup.get(target) ?? 0) + 1;
+              cleanup.set(target, attempt);
+              if (persistent || attempt === 1) {
+                yield* fs.writeFileString(path.join(target, "late.json"), "late maintenance");
+                return yield* fs.remove(target, { recursive: false });
+              }
+              return yield* fs.remove(target, options);
+            }),
+        };
+        const driver = yield* GitVcsDriver.make.pipe(
+          Effect.provideService(FileSystem.FileSystem, racing),
+          Effect.provide(ServerConfigLayer),
+        );
+        const run = (args: string[]) =>
+          driver.execute({
+            operation: "GitVcsDriver.test.trace",
+            cwd,
+            args,
+            progress: { onHookFinished: () => Effect.void },
+          });
+        yield* run(["commit", "--allow-empty", "-m", "trace test"]);
+        assert.strictEqual(yield* git(cwd, ["log", "-1", "--format=%s"]), "trace test");
+        assert.deepStrictEqual(yield* fs.readDirectory(scratch), []);
+        persistent = true;
+        yield* run(["push", remote, "HEAD:refs/heads/test"]);
+        assert.strictEqual(
+          yield* git(remote, ["rev-parse", "test"]),
+          yield* git(cwd, ["rev-parse", "HEAD"]),
+        );
+        const error = yield* Effect.flip(run(["rev-parse", "--verify", "refs/heads/missing"]));
+        assert.strictEqual(error._tag, "GitCommandError");
+        assert.deepStrictEqual([...cleanup.values()], [2, 2, 2]);
+      }),
+  );
+
   describe("process environment", () => {
     it.effect("preserves the caller locale for general Git subprocesses", () =>
       Effect.gen(function* () {

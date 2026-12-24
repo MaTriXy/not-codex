@@ -2033,6 +2033,13 @@ Server scheduling, settlement scripts and mobile list parity remain open.
 An isolated browser test used four threads on one checkout and a simulated GitHub CLI.
 The two owners settled. The late link and the unlinked thread stayed active.
 
+### Git maintenance after a commit or push
+
+For `ca6bfa9b2c`, Not Codex creates a private directory for the Git hook trace.
+A detached Git process can write to the directory after the command exits.
+The server retries cleanup once. A second cleanup failure can leave a temporary trace.
+The caller still receives the actual command result.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `c50b0b4ef8`. The
