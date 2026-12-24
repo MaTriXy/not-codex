@@ -7203,6 +7203,46 @@
       "sha": "8cbaf750558fbffc2f26d33aca60e01bd2da14f3",
       "disposition": "defer",
       "notes": "Preserve the original send receipt, task controls and report after unread recovery. Compare historical turn item positions and provider handoff after a requeue separately."
+    },
+    {
+      "sha": "4005759adf35c0355892ea1083ecd9426526a12c",
+      "disposition": "port",
+      "notes": "Link Not Codex servers by one-time code. Use the scoped environment HTTP API, CLI, secret store and separate machine credentials."
+    },
+    {
+      "sha": "7c12233d028d99705aec6178b1be01bfce4935dd",
+      "disposition": "port",
+      "notes": "Race verified addresses. Bound the reachability check for each link to three seconds."
+    },
+    {
+      "sha": "ddaf9996a180ad1b452262dcaf7407ca32fded8a",
+      "disposition": "port",
+      "notes": "Refresh the label on authenticated contact. Write only if the stored credential still identifies that link."
+    },
+    {
+      "sha": "cb988502aaf5e085b3fdaba94b1356aed545852c",
+      "disposition": "defer",
+      "notes": "Agents can list links and inspect the remote catalog. Other tools still run locally."
+    },
+    {
+      "sha": "6918c35a367a63739baa74d056f06ba40e5ede25",
+      "disposition": "defer",
+      "notes": "Link credentials expose discovery only. Bind work and later operations to each link before enabling dispatch."
+    },
+    {
+      "sha": "594f1ce2eb3f1a2f41e71476a83b1522c5b65dd9",
+      "disposition": "defer",
+      "notes": "Remote task dispatch needs durable link ownership, status, cancellation and parent notifications."
+    },
+    {
+      "sha": "a6676f9a13a6363787cfba80edd7f696e6e9ae7e",
+      "disposition": "defer",
+      "notes": "Web and desktop Connections manage read-only links and incoming clients. Mobile controls and task access selection remain open."
+    },
+    {
+      "sha": "12102c74a323c67bcbec189ae23dc50c62740895",
+      "disposition": "defer",
+      "notes": "Refresh links loads CLI changes on demand. Automatic cross-client updates and mobile remain open."
     }
   ]
 }

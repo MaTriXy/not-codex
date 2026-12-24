@@ -52,6 +52,7 @@ import {
   SettingsSection,
   useRelativeTimeTick,
 } from "./settingsLayout";
+import { LinkedEnvironments } from "./LinkedEnvironments";
 import { Input } from "../ui/input";
 import { Checkbox } from "../ui/checkbox";
 import {
@@ -3059,6 +3060,11 @@ export function ConnectionsSettings() {
               </>
             )}
           </SettingsSection>
+
+          {primaryServerConfig?.environment.capabilities.linkedEnvironments &&
+          primaryEnvironmentId ? (
+            <LinkedEnvironments key={primaryEnvironmentId} />
+          ) : null}
 
           {isLocalBackendRemotelyReachable ? (
             <SettingsSection

@@ -34,6 +34,15 @@ afterEach(() => {
 });
 
 describe("guardHttpResponseWriteErrors", () => {
+  it("answers early link probes until the router attaches", async () => {
+    const server = guardHttpResponseWriteErrors(NodeHttp.createServer());
+    const port = await listen(server);
+    const path = "/.well-known/notcodex/environment";
+    await expect(fetchStatus(port, path)).resolves.toBe(503);
+    server.on("request", (_request, response) => response.end("ready"));
+    await expect(fetchStatus(port, path)).resolves.toBe(200);
+  });
+
   it("contains an upgrade socket write failure instead of crashing the process", async () => {
     const writeErrors: unknown[] = [];
     const failureObserved = Promise.withResolvers<void>();

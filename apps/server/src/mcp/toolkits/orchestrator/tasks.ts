@@ -1,4 +1,11 @@
-import { TrimmedNonEmptyString } from "@notcodex/contracts";
+import { PeerLinks } from "../../../peer/PeerLinks.ts";
+import * as DateTime from "effect/DateTime";
+import {
+  EnvironmentId,
+  PeerLinkSummary,
+  PeerLinkError,
+  TrimmedNonEmptyString,
+} from "@notcodex/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -18,7 +25,12 @@ import {
 } from "../../../orchestration-v2/DelegatedQuestions.ts";
 import { McpInvocationContext } from "../../McpInvocationContext.ts";
 
-import { CapabilityInput, CapabilityResult } from "../../../orchestration-v2/DelegationCatalog.ts";
+import {
+  CapabilityInput,
+  CapabilityResult,
+  PeerCapabilities,
+  allowedModes,
+} from "../../../orchestration-v2/DelegationCatalog.ts";
 
 const common = {
   dependencies: [McpInvocationContext],
@@ -29,12 +41,39 @@ const taskRef = Schema.Struct({ taskId: TrimmedNonEmptyString }).annotate({
   parseOptions: { onExcessProperty: "error" },
 });
 export const DelegatedTaskToolkit = Toolkit.make(
+  Tool.make("notcodex_environment_links", {
+    ...common,
+    description:
+      "List linked Not Codex environments and their current status. Use environmentId with orchestrator_capabilities to inspect one.",
+    parameters: Schema.Struct({}).annotate({ parseOptions: { onExcessProperty: "error" } }),
+    success: Schema.Struct({
+      environmentId: EnvironmentId,
+      links: Schema.Array(
+        Schema.Struct({
+          environmentId: EnvironmentId,
+          label: Schema.String,
+          status: PeerLinkSummary.fields.status,
+          access: PeerLinkSummary.fields.access,
+          expiresAt: Schema.String,
+          lastError: Schema.NullOr(Schema.String),
+        }),
+      ),
+      notListed: Schema.String,
+    }),
+  })
+    .annotate(Tool.Title, "List linked environments")
+    .annotate(Tool.Readonly, true)
+    .annotate(Tool.Destructive, false)
+    .annotate(McpSchema.EnabledWhen, taskAccess.enabled),
   Tool.make("orchestrator_capabilities", {
     ...common,
     description:
-      "List local provider instances, model IDs, options and permitted runtime modes for delegate_task. Use search to find more models. Set refresh to recheck provider health and models.",
-    parameters: CapabilityInput,
-    success: CapabilityResult,
+      "List local provider instances, model IDs, options and permitted runtime modes for delegate_task. Pass an environmentId from notcodex_environment_links to inspect that environment and its projects. Use search to find more models. Set refresh to recheck provider health and models.",
+    parameters: Schema.Struct({
+      ...CapabilityInput.fields,
+      environmentId: Schema.optionalKey(EnvironmentId),
+    }).annotate({ parseOptions: { onExcessProperty: "error" } }),
+    success: Schema.Union([CapabilityResult, PeerCapabilities]),
   })
     .annotate(Tool.Title, "List delegation capabilities")
     .annotate(Tool.Readonly, true)
@@ -94,15 +133,53 @@ export const DelegatedTaskToolkit = Toolkit.make(
     .annotate(McpSchema.EnabledWhen, taskAccess.enabled),
 );
 const isTaskError = Schema.is(DelegatedTaskError);
+const isLinkError = Schema.is(PeerLinkError);
 const handlers = Effect.gen(function* () {
+  const links = yield* PeerLinks;
   const tasks = yield* makeDelegatedTasks;
   const failure = (cause: unknown) =>
-    isTaskError(cause) ? cause.message : "The delegated task could not be updated.";
+    isTaskError(cause) || isLinkError(cause)
+      ? cause.message
+      : "The delegated task could not be updated.";
   return DelegatedTaskToolkit.of({
-    orchestrator_capabilities: (input) =>
-      McpInvocationContext.use((scope) => tasks.capabilities(scope, input)).pipe(
-        Effect.mapError(failure),
-      ),
+    notcodex_environment_links: () =>
+      McpInvocationContext.use((scope) =>
+        Effect.gen(function* () {
+          yield* tasks.discoveryParent(scope);
+          const rows = yield* links.list;
+          yield* tasks.discoveryParent(scope);
+          return {
+            environmentId: scope.environmentId,
+            links: rows.map(({ environmentId, label, status, access, expiresAt, lastError }) => ({
+              environmentId,
+              label,
+              status,
+              access,
+              expiresAt: DateTime.formatIso(expiresAt),
+              lastError,
+            })),
+            notListed: "Ask the user to link the machine with notcodex environment link.",
+          };
+        }),
+      ).pipe(Effect.mapError(failure)),
+    orchestrator_capabilities: ({ environmentId, ...input }) =>
+      McpInvocationContext.use((scope) =>
+        Effect.gen(function* () {
+          if (!environmentId || environmentId === scope.environmentId)
+            return yield* tasks.capabilities(scope, input);
+          yield* tasks.discoveryParent(scope);
+          const remote = yield* links.inspect(environmentId, input);
+          const parent = yield* tasks.discoveryParent(scope);
+          const modes = allowedModes(parent.runtimeMode, parent.session!.runtimeMode);
+          return {
+            ...remote,
+            providers: remote.providers.map((p) => ({
+              ...p,
+              runtimeModes: p.runtimeModes.filter((mode) => modes.includes(mode)),
+            })),
+          };
+        }),
+      ).pipe(Effect.mapError(failure)),
     delegate_task: (input) =>
       McpInvocationContext.use((scope) => tasks.delegate(scope, input)).pipe(
         Effect.mapError(failure),

@@ -311,13 +311,19 @@ export const makeDelegatedTasks = Effect.gen(function* () {
         AND event_type='thread.created' AND json_extract(metadata_json,'$.delegatedTask') IS NOT NULL LIMIT 1`.pipe(
       Effect.map((rows) => rows.length > 0),
     );
+  const discoveryParent = Effect.fn("DelegatedTasks.discoveryParent")(function* (
+    scope: McpInvocationScope,
+  ) {
+    const parent = yield* owner(scope);
+    if (yield* isChild(scope.threadId))
+      return yield* fail("A delegated child cannot start another task.");
+    return parent;
+  });
   const capabilities = Effect.fn("DelegatedTasks.capabilities")(function* (
     scope: McpInvocationScope,
     input: typeof CapabilityInput.Type,
   ) {
-    yield* owner(scope);
-    if (yield* isChild(scope.threadId))
-      return yield* fail("A delegated child cannot start another task.");
+    yield* discoveryParent(scope);
     const entries = yield* catalog(input.refresh === true);
     const preferences = yield* delegationModelPreferences();
     const parent = yield* owner(scope);
@@ -664,5 +670,5 @@ export const makeDelegatedTasks = Effect.gen(function* () {
       ),
     );
   });
-  return { delegate, send, cancel, status, pendingRequest, capabilities };
+  return { delegate, send, cancel, status, pendingRequest, capabilities, discoveryParent };
 });

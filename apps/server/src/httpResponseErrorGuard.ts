@@ -29,11 +29,22 @@ export function guardHttpResponseWriteErrors<T extends NodeHttp.Server>(
     response.on("error", (error) => {
       onError?.(error);
     });
+    // The platform opens the port before it registers the router. A probe
+    // received in that interval otherwise waits forever on this listener.
+    if (server.listenerCount("request") === 1) {
+      response.writeHead(503, {
+        "retry-after": "1",
+        "cache-control": "no-store",
+        connection: "close",
+      });
+      response.end();
+    }
   });
   server.on("upgrade", (_request, socket) => {
     socket.on("error", (error) => {
       onError?.(error);
     });
+    if (server.listenerCount("upgrade") === 1) socket.destroy();
   });
   return server;
 }

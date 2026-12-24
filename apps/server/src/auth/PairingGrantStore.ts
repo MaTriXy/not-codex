@@ -212,6 +212,7 @@ export class PairingGrantStore extends Context.Service<
     readonly consume: (
       credential: string,
       input?: {
+        readonly oneTimeOnly?: boolean;
         readonly proofKeyThumbprint?: string;
       },
     ) => Effect.Effect<BootstrapGrant, BootstrapCredentialError>;
@@ -424,7 +425,7 @@ export const make = Effect.gen(function* () {
         seededGrantsRef,
         (current): readonly [ConsumeResult, Map<string, StoredBootstrapGrant>] => {
           const grant = current.get(credential);
-          if (!grant) {
+          if (!grant || (input?.oneTimeOnly && grant.method !== "one-time-token")) {
             return [
               {
                 _tag: "error",
