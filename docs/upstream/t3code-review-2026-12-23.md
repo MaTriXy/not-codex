@@ -3153,6 +3153,18 @@ Deduplicate rows across reads. Count merges across loaded states.
 Keep the default priority groups. For other sort orders, place unknown dates or sizes last.
 A measured zero counts as a known size.
 
+## Parent Stop and background turns
+
+Adapt `c97991e978` to the open run index from `a9b0202307`.
+A provider can start a new turn for a background job after the task returns a result.
+Resolve each job from the thread, provider instance and original turn at notification time.
+Store the latest local launch only if all jobs belong to the same parent.
+Later job ID reuse cannot change this link.
+Stop checks the launch for detachment and interrupts the new run once.
+Completed tasks keep their original results. Linked tasks keep their separate receipts.
+Older notifications without a saved launch remain outside automatic cancellation.
+This change does not create a new follow-up task after completion.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `ce71c04f0a`. The

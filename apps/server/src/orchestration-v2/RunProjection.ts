@@ -20,6 +20,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 import { toPersistenceDecodeError } from "../persistence/Errors.ts";
+import { delegatedWakeSource } from "./WakeOrigins.ts";
 import { makeCheckpointProjection } from "./CheckpointProjection.ts";
 import { runIdForTurn, type TurnStart } from "./QueuedRunOrder.ts";
 
@@ -354,6 +355,14 @@ export const makeRunProjection = Effect.gen(function* () {
     if (!wake || !session.activeTurnId) return;
     const instanceId = session.providerInstanceId ?? fallback.instanceId;
     const now = session.updatedAt;
+    const delegatedFromRunId = yield* delegatedWakeSource(
+      sql,
+      threadId,
+      event.eventId,
+      instanceId,
+      now,
+      wake.taskIds.length,
+    );
     const run = yield* insertRun({
       id: RunId.make(event.eventId),
       threadId,
@@ -363,7 +372,11 @@ export const makeRunProjection = Effect.gen(function* () {
         ? { instanceId, model: wake.model, ...(wake.options ? { options: wake.options } : {}) }
         : { ...fallback, instanceId },
       status: "queued",
-      backgroundWake: { eventSequence: event.sequence, taskIds: wake.taskIds },
+      backgroundWake: {
+        eventSequence: event.sequence,
+        taskIds: wake.taskIds,
+        ...(delegatedFromRunId ? { delegatedFromRunId } : {}),
+      },
     });
     yield* startAttempt(run, 1, interactionMode, session.runtimeMode, now, wake.nativeThreadId);
     yield* acknowledge(threadId, run.id, session.activeTurnId, now);

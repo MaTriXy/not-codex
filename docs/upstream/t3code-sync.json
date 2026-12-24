@@ -8298,6 +8298,11 @@
       "sha": "cd42e1a4973723a2601008d1e7dbeb2fa9a99fb9",
       "disposition": "port",
       "notes": "Use the singular form when the author has one loaded merge."
+    },
+    {
+      "sha": "c97991e978595125d6743b9b67ca171e30fdb185",
+      "disposition": "port",
+      "notes": "Keep the partial index of open runs for parent Stop and recovery. Include active local background turns after a delegated task finishes. Resolve their launch when each turn starts. Preserve separate linked task receipts and the local limit on nested delegation."
     }
   ]
 }

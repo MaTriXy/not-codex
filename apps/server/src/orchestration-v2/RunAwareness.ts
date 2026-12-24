@@ -2,6 +2,7 @@ import type { ThreadId, OrchestrationV2RunStatus } from "@notcodex/contracts";
 import type { AgentAwarenessRun } from "@notcodex/shared/agentAwareness";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/unstable/sql/SqlClient";
+import { wakeOrigins } from "./WakeOrigins.ts";
 import { stillDelegated } from "./DelegatedFollowUp.ts";
 
 // A thread can outlive its assignment. Select the executing run first.
@@ -19,27 +20,18 @@ export const awarenessRunQuery = (sql: SqlClient.SqlClient, threadId: ThreadId) 
   }>`
     WITH chosen AS (
       SELECT run_id,thread_id,status,provider_instance_id,requested_at,completed_at,
-        json_extract(payload_json,'$.backgroundWake.taskIds') AS tasks
+        json_extract(payload_json,'$.backgroundWake.taskIds') AS tasks,
+        json_extract(payload_json,'$.backgroundWake.delegatedFromRunId') AS source_run
       FROM orchestration_v2_projection_runs r
       WHERE thread_id=${threadId} AND status NOT IN ('queued','preparing','rolled_back')
         AND (status!='cancelled' OR EXISTS(SELECT 1 FROM orchestration_v2_projection_run_attempts a WHERE a.run_id=r.run_id))
       ORDER BY status IN ('starting','running','waiting') DESC,coalesce(completed_at,requested_at) DESC,ordinal DESC LIMIT 1
     ), origins AS (
-      SELECT run_id FROM chosen WHERE tasks IS NULL
+      SELECT coalesce(source_run,run_id) AS run_id FROM chosen WHERE tasks IS NULL OR source_run IS NOT NULL
       UNION ALL
       -- A notification can cover several jobs. Every job must resolve to
       -- a delegated turn on the same provider before we suppress an alert.
-      -- Match the partial task index, then accept only launches. A time range
-      -- alone sorts unrelated activity for every job in the notification.
-      SELECT (SELECT a.run_id FROM orchestration_v2_projection_run_attempts a
-        WHERE a.thread_id=r.thread_id AND a.provider_instance_id=r.provider_instance_id
-          AND a.provider_turn_id=(SELECT t.turn_id FROM projection_thread_activities t INDEXED BY idx_thread_task_titles
-            WHERE t.thread_id=r.thread_id AND t.kind IN ('task.started','task.progress') AND t.kind='task.started'
-            AND CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json,'$.taskId') END=job.value
-            AND t.created_at<=r.requested_at
-            ORDER BY t.sequence DESC,t.created_at DESC,t.activity_id DESC LIMIT 1)
-        ORDER BY a.rowid DESC LIMIT 1)
-      FROM chosen r,json_each(r.tasks) job
+      ${wakeOrigins(sql)} WHERE r.source_run IS NULL
     ), ownership AS (
       SELECT CASE WHEN i.run_id IS NOT NULL THEN 1 ELSE local END AS delegated,
         CASE WHEN local AND i.run_id IS NULL THEN owner.thread_id END AS parent

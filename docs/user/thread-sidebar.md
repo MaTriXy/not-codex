@@ -440,4 +440,6 @@ You can also answer in the child thread. Only you can approve permission request
 
 Cancellation leaves later user messages in the child thread alone.
 Use **Stop** in the parent thread to stop its active delegated runs.
+This includes a new background turn when all its jobs belong to that parent.
+The original task keeps its result.
 Removing a queued message does not stop a delegated run.

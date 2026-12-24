@@ -1,9 +1,10 @@
 import { assert, it } from "@effect/vitest";
-import { ThreadId } from "@notcodex/contracts";
+import { EventId, ProviderInstanceId, ThreadId } from "@notcodex/contracts";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 import { runMigrations } from "../persistence/Migrations.ts";
 import * as NodeSqliteClient from "../persistence/NodeSqliteClient.ts";
+import { delegatedWakeLaunches } from "./WakeOrigins.ts";
 import { awarenessRunQuery, readAwarenessRun } from "./RunAwareness.ts";
 
 it.layer(NodeSqliteClient.layerMemory())("RunAwareness", (it) => {
@@ -15,6 +16,21 @@ it.layer(NodeSqliteClient.layerMemory())("RunAwareness", (it) => {
       const plan = yield* sql<{
         detail: string;
       }>`EXPLAIN QUERY PLAN ${awarenessRunQuery(sql, thread)}`;
+      const launches = delegatedWakeLaunches(
+        sql,
+        thread,
+        EventId.make("wake"),
+        ProviderInstanceId.make("team"),
+        "2026-01-02",
+      );
+      const lookup = yield* sql<{ detail: string }>`EXPLAIN QUERY PLAN ${launches}`;
+      const indexes = lookup.map((row) => row.detail).join("\n");
+      assert.include(indexes, "idx_awareness_job_turn");
+      assert.include(indexes, "idx_thread_task_titles (thread_id=? AND <expr>=?)");
+      assert.match(indexes, /SEARCH r .*\(run_id=\?\)/, indexes);
+      assert.match(indexes, /SEARCH e .*\(event_id=\?\)/);
+      assert.match(indexes, /SEARCH owner .*\(run_id=\?\)/);
+      assert.notMatch(indexes, /TEMP B-TREE|SCAN (?:orchestration_events|owner|e|a|t|r)\b/);
       const steps = plan.map((row) => row.detail).join("\n");
       assert.include(steps, "idx_awareness_current");
       assert.include(steps, "idx_awareness_job_turn");
