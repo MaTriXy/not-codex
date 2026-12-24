@@ -209,6 +209,34 @@ If Not Codex Connect reports a time issue, check that both devices set the date 
 time automatically, then reconnect. If the error persists, copy the trace ID to
 help identify the failed request. Keep pairing links and tokens private.
 
+## Link two Not Codex servers
+
+A link lets agents on one server see the projects and providers on another server.
+The link does not let agents start remote tasks or sign in to the web app.
+
+1. Run `notcodex auth pairing create` on the server that will share its catalog.
+2. On the other server, open **Settings** → **Connections** as an administrator.
+3. Select **Link environment**.
+4. Verify the server address before you enter the one-time code.
+5. Enter the base URL and the code. Select **Link server**.
+
+Use HTTPS between machines. The server also accepts HTTP for loopback, Tailscale DNS names and Tailscale IPv6 addresses.
+Connections creates read-only links. Linking the same server again replaces its previous link.
+
+For the CLI, run `notcodex environment link https://server.example --pairing-code - --access read-only`.
+Enter the code on standard input. End input with Ctrl+D on Linux or macOS.
+Use `--environment-id` to specify the expected server ID.
+Use `--url` for each additional address.
+
+Run `notcodex environment list` to check the links.
+Run `notcodex environment inspect <environment-id>` to see the catalog.
+Agents can use `notcodex_environment_links` and pass an `environmentId` to `orchestrator_capabilities`.
+
+Select **Refresh links** to see changes from the CLI.
+Select **Unlink** to remove a link. If the other server is offline, revoke the incoming client there when it returns.
+Use **Revoke** in Connections or run `notcodex environment clients` and then `notcodex environment revoke <client-id>`.
+The server expires the link after 30 days.
+
 ## Managing Access Later
 
 Use `notcodex auth` to manage access after the initial pairing flow.

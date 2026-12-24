@@ -1,3 +1,11 @@
+import {
+  PeerLink,
+  PeerLinkCreateInput,
+  PeerConnections,
+  PeerLinkError,
+  PeerLinkRemoveInput,
+  PeerLinkRemoveResult,
+} from "./peerLink.ts";
 import * as Context from "effect/Context";
 import type * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
@@ -451,6 +459,37 @@ export class EnvironmentAuthHttpApi extends HttpApiGroup.make("auth")
       payload: AuthCreatePairingCredentialInput,
       success: AuthPairingCredentialResult,
       error: EnvironmentPairingCredentialErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.get("peerConnections", "/api/auth/peer-links", {
+      headers: OptionalBearerHeaders,
+      success: PeerConnections,
+      error: [...EnvironmentScopedOperationErrors, PeerLinkError],
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.post("linkPeer", "/api/auth/peer-links", {
+      headers: OptionalBearerHeaders,
+      payload: PeerLinkCreateInput,
+      success: PeerLink,
+      error: [...EnvironmentScopedOperationErrors, PeerLinkError],
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.post("unlinkPeer", "/api/auth/peer-links/remove", {
+      headers: OptionalBearerHeaders,
+      payload: PeerLinkRemoveInput,
+      success: PeerLinkRemoveResult,
+      error: [...EnvironmentScopedOperationErrors, PeerLinkError],
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.post("revokePeer", "/api/auth/peer-clients/revoke", {
+      headers: OptionalBearerHeaders,
+      payload: Schema.Struct({ id: Schema.String }),
+      success: Schema.Boolean,
+      error: EnvironmentScopedOperationErrors,
     }).middleware(EnvironmentAuthenticatedAuth),
   )
   .add(

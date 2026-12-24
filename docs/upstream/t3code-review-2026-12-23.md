@@ -2386,6 +2386,23 @@ When a provider reports an instruction unread, move its receipt to the
 recovered queued task. Preserve the parent and notification. A committed
 parent Stop prevents recovery from starting another turn.
 
+## Linked environments and provider discovery
+
+The Not Codex CLI and Connections use the same saved links.
+A one-time code approves a separate client on the other server.
+Check the environment ID before sending the credential.
+Store the outgoing credential in the server secret store.
+Keep only its digest on the receiving server.
+
+Only administrators can change links. Agents with delegation access
+can list links and inspect project names and provider choices.
+Check the client grant on each request, including requests in an
+existing MCP session. Do not accept the credential as a browser login.
+
+Remote dispatch remains disabled. Bind tasks to their originating link
+before adding remote status, cancellation and follow-up messages.
+Keep the audit baseline unchanged.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `c50b0b4ef8`. The

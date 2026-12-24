@@ -1,4 +1,7 @@
 import {
+  EnvironmentId,
+  PeerAccess,
+  ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderInteractionMode,
@@ -140,7 +143,7 @@ const fullCatalog = new Set(["codex", "claudeAgent", "muse"]);
 const limit = 8;
 function shortlist(
   provider: ServerProvider,
-  inherited: ModelSelection,
+  inherited: ModelSelection | undefined,
   search: readonly string[],
   favorites: ReadonlySet<string>,
 ) {
@@ -170,7 +173,7 @@ function shortlist(
       m.isDefault ||
       m.isCustom ||
       favorites.has(m.slug) ||
-      (inherited.instanceId === provider.instanceId && m.slug === inherited.model),
+      (inherited?.instanceId === provider.instanceId && m.slug === inherited.model),
   );
   return { listed, omitted: provider.models.length - listed.length };
 }
@@ -219,9 +222,6 @@ export function describeProviders(
   search?: string,
   preferences?: Preferences,
 ) {
-  const terms = foldSearchText(search ?? "")
-    .split(/\s+/)
-    .filter(Boolean);
   const model = entries
     .find((e) => e.provider.instanceId === inherited.instanceId)
     ?.provider.models.find((m) => m.slug === inherited.model);
@@ -229,22 +229,34 @@ export function describeProviders(
     inheritedProviderInstanceId: inherited.instanceId,
     inheritedModel: inherited.model,
     inheritedOptions: knownOptions(inherited, model) ?? [],
-    providers: entries.map(({ provider, issue }) => {
-      const { models, favorites } = preferredModels(provider, preferences);
-      const { listed, omitted } = shortlist({ ...provider, models }, inherited, terms, favorites);
-      return {
-        providerInstanceId: provider.instanceId,
-        driverKind: provider.driver,
-        displayName: provider.displayName ?? null,
-        models: listed.map((m) => modelInfo(m, favorites.has(m.slug))),
-        ...(omitted ? { omittedModels: omitted } : {}),
-        runtimeModes,
-        canRunChildTask: !issue,
-        canRunCrossProviderChildTask: !issue,
-        constraints: issue ? [issue] : [],
-      };
-    }),
+    providers: describeProviderList(entries, runtimeModes, search, preferences, inherited),
   };
+}
+export function describeProviderList(
+  entries: readonly Entry[],
+  runtimeModes: readonly RuntimeMode[],
+  search?: string,
+  preferences?: Preferences,
+  inherited?: ModelSelection,
+) {
+  const terms = foldSearchText(search ?? "")
+    .split(/\s+/)
+    .filter(Boolean);
+  return entries.map(({ provider, issue }) => {
+    const { models, favorites } = preferredModels(provider, preferences);
+    const { listed, omitted } = shortlist({ ...provider, models }, inherited, terms, favorites);
+    return {
+      providerInstanceId: provider.instanceId,
+      driverKind: provider.driver,
+      displayName: provider.displayName ?? null,
+      models: listed.map((m) => modelInfo(m, favorites.has(m.slug))),
+      ...(omitted ? { omittedModels: omitted } : {}),
+      runtimeModes,
+      canRunChildTask: !issue,
+      canRunCrossProviderChildTask: !issue,
+      constraints: issue ? [issue] : [],
+    };
+  });
 }
 
 export function resolveChildSelection(
@@ -382,4 +394,13 @@ export const makeDelegationCatalog = Effect.gen(function* () {
     const current = stale.length ? yield* registry.getProviders : cached;
     return yield* Effect.forEach(current.filter(filter), inspect, { concurrency: 4 });
   });
+});
+
+export const PeerCapabilities = Schema.Struct({
+  environmentId: EnvironmentId,
+  label: Schema.String,
+  access: PeerAccess,
+  providers: CapabilityResult.fields.providers,
+  projects: Schema.Array(Schema.Struct({ projectId: ProjectId, title: Schema.String })),
+  remoteDelegation: Schema.Boolean,
 });

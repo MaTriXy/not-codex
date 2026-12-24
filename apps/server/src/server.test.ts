@@ -61,6 +61,9 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
+import * as Redacted from "effect/Redacted";
+import { makePeerClient } from "./peer/PeerMcpClient.ts";
+import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -3590,6 +3593,110 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
       assert.equal(body.reason, "missing_credential");
       assert.equal(typeof body.traceId, "string");
     }).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect(
+    "links only the expected environment and retires a replaced peer credential",
+    () =>
+      Effect.gen(function* () {
+        const destination = {
+          ...testEnvironmentDescriptor,
+          capabilities: { ...testEnvironmentDescriptor.capabilities, linkedEnvironments: true },
+        };
+        yield* buildAppUnderTest({
+          layers: { serverEnvironment: { getDescriptor: Effect.succeed(destination) } },
+        });
+        const url = yield* getHttpServerUrl();
+        const cookie = yield* getAuthenticatedSessionCookieHeader();
+        const issue = Effect.gen(function* () {
+          const response = yield* HttpClient.post("/api/auth/pairing-token", {
+            headers: { cookie },
+            body: yield* HttpBody.json({}),
+          });
+          assert.equal(response.status, 200);
+          return ((yield* response.json) as { credential: string }).credential;
+        });
+        const basic = yield* getAuthenticatedSessionCookieHeader(yield* issue);
+        assert.equal(
+          (yield* HttpClient.get("/api/auth/peer-links", { headers: { cookie: basic } })).status,
+          403,
+        );
+        const local = EnvironmentId.make("local");
+        const remote = destination.environmentId;
+        const services = PeerLinks.layer.pipe(
+          Layer.provide(
+            Layer.mock(ServerEnvironment.ServerEnvironment)({
+              getDescriptor: Effect.succeed({ ...destination, environmentId: local }),
+            }),
+          ),
+          Layer.provide(SqlitePersistenceMemory),
+          Layer.provide(ServerSecretStore.layer),
+          Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "notcodex-peer-link-" })),
+        );
+        yield* Effect.gen(function* () {
+          const links = yield* PeerLinks.PeerLinks;
+          const pairingCode = yield* issue;
+          const request = { url, pairingCode, access: "read-only" as const };
+          assert.equal(
+            (yield* Effect.flip(links.link({ ...request, expectedEnvironmentId: local }))).reason,
+            "self",
+          );
+          assert.equal(
+            (yield* Effect.flip(
+              links.link({ ...request, expectedEnvironmentId: EnvironmentId.make("different") }),
+            )).reason,
+            "incompatible",
+          );
+          const created = yield* links.link(request);
+          assert.equal(created.environmentId, remote);
+          assert.deepEqual(yield* links.names, [
+            { environmentId: remote, label: destination.label },
+          ]);
+          assert.equal((yield* Effect.flip(links.link(request))).reason, "pairing_rejected");
+          assert.equal((yield* links.list)[0]?.status, "reachable");
+          const capabilities = yield* links.inspect(remote);
+          assert.equal(capabilities.access, "read-only");
+          assert.deepEqual(capabilities.projects, []);
+          yield* links.link({ ...request, pairingCode: yield* issue, access: "approval-required" });
+          assert.equal((yield* links.inspect(remote)).access, "approval-required");
+          assert.deepEqual(yield* links.unlink(remote), { removed: true, endedThere: true });
+          assert.deepEqual(yield* links.list, []);
+          assert.deepEqual(yield* links.unlink(remote), { removed: false, endedThere: false });
+        }).pipe(Effect.provide(Layer.fresh(services)));
+
+        const client = yield* makePeerClient;
+        const token = (yield* client.pair(
+          url,
+          { url, pairingCode: yield* issue, access: "read-only" },
+          "test peer",
+        )).access_token;
+        const post = yield* client.open(url, token);
+        const response = yield* post({
+          id: 2,
+          method: "tools/call",
+          params: { name: "delegate_task", arguments: { task: "No" } },
+        });
+        assert.include(response.text, "Unknown tool");
+        const browser = yield* HttpClient.get("/api/auth/session", {
+          headers: { authorization: "Bearer " + Redacted.value(token) },
+        });
+        assert.isFalse(((yield* browser.json) as { authenticated: boolean }).authenticated);
+        const admin = yield* HttpClient.get("/api/auth/peer-links", { headers: { cookie } });
+        assert.equal(admin.status, 200);
+        const { clients } = (yield* admin.json) as { clients: Array<{ id: string; name: string }> };
+        assert.deepEqual(
+          clients.map((client) => client.name),
+          ["test peer"],
+        );
+        const revoke = yield* HttpClient.post("/api/auth/peer-clients/revoke", {
+          headers: { cookie },
+          body: yield* HttpBody.json({ id: clients[0]!.id }),
+        });
+        assert.equal(revoke.status, 200);
+        assert.isTrue(yield* revoke.json);
+        assert.equal((yield* Effect.flip(post({ id: 3, method: "tools/list" }))).reason, "expired");
+      }).pipe(Effect.provide(NodeHttpServer.layerTest)),
+    15000,
   );
 
   it.effect("issues authenticated one-time pairing credentials for additional clients", () =>

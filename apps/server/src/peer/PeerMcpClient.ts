@@ -1,0 +1,205 @@
+import {
+  ExecutionEnvironmentDescriptor,
+  PeerLinkError,
+  PeerAccess,
+  type PeerLinkCreateInput,
+  TrimmedNonEmptyString,
+} from "@notcodex/contracts";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import * as Redacted from "effect/Redacted";
+import * as Stream from "effect/Stream";
+import {
+  FetchHttpClient,
+  HttpBody,
+  HttpClient,
+  HttpClientRequest,
+  UrlParams,
+} from "effect/unstable/http";
+import { linkRedirect, linkSoftware, peerCrypto } from "./PeerAuth.ts";
+import { PeerCapabilities, type CapabilityInput } from "../orchestration-v2/DelegationCatalog.ts";
+
+export const failure = (reason: PeerLinkError["reason"], message: string) =>
+  new PeerLinkError({ reason, message });
+const isLinkError = Schema.is(PeerLinkError);
+const incompatible = failure(
+  "incompatible",
+  "The address did not return a compatible Not Codex environment.",
+);
+const unreachable = failure("unreachable", "Could not reach the linked environment.");
+const refused = failure(
+  "pairing_rejected",
+  "The environment refused the link. Check the code and access level.",
+);
+const expired = failure("expired", "The link expired or was revoked. Pair the environment again.");
+const local = (host: string) =>
+  host === "localhost" || host === "[::1]" || /^127\.\d+\.\d+\.\d+$/.test(host);
+export function peerOrigin(raw: string) {
+  const url = URL.parse(raw);
+  if (!url || url.username || url.password || url.pathname !== "/" || url.search || url.hash)
+    return;
+  const host = url.hostname;
+  if (
+    url.protocol === "https:" ||
+    (url.protocol === "http:" &&
+      (local(host) || host.endsWith(".ts.net") || host.startsWith("[fd7a:115c:a1e0:")))
+  )
+    return url.origin;
+}
+
+const registered = Schema.Struct({ client_id: TrimmedNonEmptyString });
+const decision = Schema.Struct({ redirectTo: TrimmedNonEmptyString });
+const issued = Schema.Struct({
+  access_token: Schema.RedactedFromValue(TrimmedNonEmptyString),
+  token_type: Schema.Literal("Bearer"),
+  expires_in: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 31536000 })),
+  scope: PeerAccess,
+});
+const capabilities = Schema.Struct({
+  result: Schema.Struct({ structuredContent: PeerCapabilities }),
+});
+const form = (values: Record<string, string>) => HttpBody.urlParams(UrlParams.fromInput(values));
+const decode = <A, I>(schema: Schema.Codec<A, I>) => {
+  const parse = Schema.decodeUnknownEffect(Schema.fromJsonString(schema));
+  return ({ text }: { text: string }) => parse(text).pipe(Effect.mapError(() => incompatible));
+};
+const decodeExecutionEnvironmentDescriptor = decode(ExecutionEnvironmentDescriptor);
+const decodeRegistered = decode(registered);
+const decodeDecision = decode(decision);
+const decodeIssued = decode(issued);
+const decodeCapabilities = decode(capabilities);
+
+export const makePeerClient = Effect.gen(function* () {
+  const { random, digest } = yield* peerCrypto;
+  const http = yield* HttpClient.HttpClient;
+  const send = (
+    origin: string,
+    path: string,
+    body?: HttpBody.HttpBody,
+    headers?: Record<string, string>,
+  ) =>
+    Effect.gen(function* () {
+      const req = body
+        ? HttpClientRequest.post(origin + path, { body, ...(headers ? { headers } : {}) })
+        : HttpClientRequest.get(origin + path);
+      const response = yield* http.execute(req);
+      if (response.status === 401 || response.status === 403) return yield* expired;
+      if (response.status >= 400 && response.status < 500)
+        return yield* path.startsWith("/oauth/") ? refused : incompatible;
+      if (response.status < 200 || response.status > 299) return yield* unreachable;
+      // Bound the reply even if the peer sends a chunked response.
+      let size = 0;
+      const text = yield* response.stream.pipe(
+        Stream.mapEffect((chunk) => {
+          size += chunk.length;
+          return size > 2097152 ? Effect.fail(incompatible) : Effect.succeed(chunk);
+        }),
+        Stream.decodeText(),
+        Stream.mkString,
+      );
+      return { text, sessionId: response.headers["mcp-session-id"] };
+    }).pipe(
+      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+      Effect.timeout(local(new URL(origin).hostname) ? "3 seconds" : "10 seconds"),
+      Effect.mapError((e) => (isLinkError(e) ? e : unreachable)),
+    );
+  const probe = (origin: string) =>
+    send(origin, "/.well-known/notcodex/environment").pipe(
+      Effect.flatMap(decodeExecutionEnvironmentDescriptor),
+      Effect.filterOrFail(
+        (d) => d.capabilities.linkedEnvironments === true,
+        () => incompatible,
+      ),
+    );
+  const pair = Effect.fn("PeerClient.pair")(function* (
+    origin: string,
+    input: PeerLinkCreateInput,
+    name: string,
+  ) {
+    const registration = yield* send(
+      origin,
+      "/oauth/mcp/register",
+      HttpBody.jsonUnsafe({
+        client_name: name,
+        software_id: linkSoftware,
+        redirect_uris: [linkRedirect],
+      }),
+    ).pipe(Effect.flatMap(decodeRegistered));
+    const verifier = yield* random;
+    const state = yield* random;
+    const client = {
+      client_id: registration.client_id,
+      redirect_uri: linkRedirect,
+      resource: origin + "/mcp",
+    };
+    const approval = yield* send(
+      origin,
+      "/oauth/mcp/decision",
+      HttpBody.jsonUnsafe({
+        authorization: {
+          ...client,
+          response_type: "code",
+          code_challenge_method: "S256",
+          code_challenge: yield* digest(verifier),
+          state,
+        },
+        decision: { _tag: "pairing-code", access: input.access, code: input.pairingCode },
+      }),
+    ).pipe(Effect.flatMap(decodeDecision));
+    const url = URL.parse(approval.redirectTo);
+    const code = url?.searchParams.get("code");
+    if (
+      !url ||
+      url.origin + url.pathname !== linkRedirect ||
+      url.searchParams.get("state") !== state ||
+      !code
+    )
+      return yield* refused;
+    const result = yield* send(
+      origin,
+      "/oauth/mcp/token",
+      form({ ...client, grant_type: "authorization_code", code, code_verifier: verifier }),
+    ).pipe(Effect.flatMap(decodeIssued));
+    if (result.scope !== input.access) return yield* refused;
+    return result;
+  });
+  const revoke = (origin: string, token: Redacted.Redacted<string>) =>
+    send(origin, "/oauth/mcp/revoke", form({ token: Redacted.value(token) })).pipe(Effect.asVoid);
+  const open = Effect.fn("PeerClient.open")(function* (
+    origin: string,
+    token: Redacted.Redacted<string>,
+  ) {
+    const post = (payload: object, sessionId?: string) =>
+      send(origin, "/mcp", HttpBody.jsonUnsafe({ jsonrpc: "2.0", ...payload }), {
+        authorization: "Bearer " + Redacted.value(token),
+        accept: "application/json, text/event-stream",
+        ...(sessionId ? { "mcp-session-id": sessionId, "mcp-protocol-version": "2025-06-18" } : {}),
+      });
+    const { sessionId } = yield* post({
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-06-18",
+        capabilities: {},
+        clientInfo: { name: "Not Codex", version: "1" },
+      },
+    });
+    if (!sessionId) return yield* incompatible;
+    yield* post({ method: "notifications/initialized" }, sessionId);
+    return (payload: object) => post(payload, sessionId);
+  });
+  const inspect = Effect.fn("PeerClient.inspect")(function* (
+    origin: string,
+    token: Redacted.Redacted<string>,
+    input: typeof CapabilityInput.Type,
+  ) {
+    const post = yield* open(origin, token);
+    const response = yield* post({
+      id: 2,
+      method: "tools/call",
+      params: { name: "orchestrator_capabilities", arguments: input },
+    }).pipe(Effect.flatMap(decodeCapabilities));
+    return response.result.structuredContent;
+  });
+  return { probe, pair, revoke, inspect, open };
+}).pipe(Effect.provide(FetchHttpClient.layer));

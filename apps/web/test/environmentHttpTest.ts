@@ -111,6 +111,10 @@ export async function installEnvironmentHttpTest(scenario: EnvironmentHttpTestSc
                 );
               }),
             )
+            .handle("peerConnections", () => unexpectedEndpoint("auth.peerConnections"))
+            .handle("linkPeer", () => unexpectedEndpoint("auth.linkPeer"))
+            .handle("unlinkPeer", () => unexpectedEndpoint("auth.unlinkPeer"))
+            .handle("revokePeer", () => unexpectedEndpoint("auth.revokePeer"))
             .handle("pairingLinks", () => unexpectedEndpoint("auth.pairingLinks"))
             .handle("revokePairingLink", () => unexpectedEndpoint("auth.revokePairingLink"))
             .handle("clients", () => unexpectedEndpoint("auth.clients"))

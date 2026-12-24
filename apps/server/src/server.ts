@@ -45,6 +45,9 @@ import * as GitLabCli from "./sourceControl/GitLabCli.ts";
 import * as TextGeneration from "./textGeneration/TextGeneration.ts";
 import { ProviderInstanceRegistryHydrationLive } from "./provider/Layers/ProviderInstanceRegistryHydration.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
+import * as PeerLinks from "./peer/PeerLinks.ts";
+import * as PeerAuth from "./peer/PeerAuth.ts";
+import * as PeerHttp from "./peer/http.ts";
 import * as McpHttpServer from "./mcp/McpHttpServer.ts";
 import * as McpSessionRegistry from "./mcp/McpSessionRegistry.ts";
 import * as PreviewAutomationBroker from "./mcp/PreviewAutomationBroker.ts";
@@ -503,7 +506,7 @@ export const HTTP_ROUTER_CONFIG = {
 export const makeRoutesLayer = Layer.mergeAll(
   Layer.mergeAll(
     HttpApiBuilder.layer(EnvironmentHttpApi).pipe(
-      Layer.provide(authHttpApiLayer),
+      Layer.provide(authHttpApiLayer.pipe(Layer.provide(PeerLinks.layer))),
       Layer.provide(connectHttpApiLayer),
       Layer.provide(orchestrationHttpApiLayer),
       Layer.provide(pullRequestHttpApiLayer),
@@ -516,7 +519,13 @@ export const makeRoutesLayer = Layer.mergeAll(
     staticAndDevRouteLayer,
     websocketRpcRouteLayer,
   ),
-  McpHttpServer.layer.pipe(Layer.provide(McpSessionRegistry.layer)),
+  Layer.merge(
+    PeerHttp.layer,
+    McpHttpServer.layer.pipe(
+      Layer.provide(McpSessionRegistry.layer),
+      Layer.provide(PeerLinks.layer),
+    ),
+  ).pipe(Layer.provide(PeerAuth.layer)),
 ).pipe(
   Layer.provide(PullRequestServiceLayerLive),
   Layer.provide(PreviewAutomationBroker.layer),

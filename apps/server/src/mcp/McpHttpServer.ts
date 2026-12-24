@@ -1,3 +1,5 @@
+import { isPeerToken } from "../peer/PeerAuth.ts";
+import { makePeerHandler } from "../peer/http.ts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -69,9 +71,12 @@ export const normalizeMcpHttpResponse = (
     : response;
 };
 
-const makeMcpAuthMiddleware = McpSessionRegistry.McpSessionRegistry.pipe(
+const makeMcpAuthMiddleware = Effect.all([
+  McpSessionRegistry.McpSessionRegistry,
+  makePeerHandler,
+]).pipe(
   Effect.map(
-    (registry): McpAuthMiddleware =>
+    ([registry, peer]): McpAuthMiddleware =>
       Effect.fn("McpHttpServer.authenticateRequest")(function* (httpEffect) {
         const request = yield* HttpServerRequest.HttpServerRequest;
         const authorization = request.headers.authorization;
@@ -79,6 +84,7 @@ const makeMcpAuthMiddleware = McpSessionRegistry.McpSessionRegistry.pipe(
           authorization?.startsWith("Bearer ") === true
             ? authorization.slice("Bearer ".length).trim()
             : "";
+        if (isPeerToken(token)) return yield* peer(token);
         const invocation = yield* registry.resolve(token);
         if (!invocation) {
           yield* Effect.logWarning("rejected MCP request with an unusable credential", {

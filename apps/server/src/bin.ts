@@ -7,6 +7,7 @@ import * as CliError from "effect/unstable/cli/CliError";
 
 import * as NetService from "@notcodex/shared/Net";
 import packageJson from "../package.json" with { type: "json" };
+import { environmentCommand } from "./cli/environment.ts";
 import { authCommand } from "./cli/auth.ts";
 import { connectCommand } from "./cli/connect.ts";
 import { pairCommand } from "./cli/pair.ts";
@@ -53,6 +54,7 @@ export const makeCli = ({ cloudEnabled = hasCloudPublicConfig } = {}) =>
       serveCommand,
       pairCommand,
       authCommand,
+      environmentCommand,
       projectCommand,
       serviceCommand,
       servicePreflightCommand,

@@ -1,3 +1,5 @@
+import { PeerLinks } from "../peer/PeerLinks.ts";
+import { clientAdmin } from "../peer/PeerAuth.ts";
 import {
   AuthAccessReadScope,
   AuthAccessWriteScope,
@@ -217,6 +219,8 @@ export const authHttpApiLayer = HttpApiBuilder.group(
     const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
     const sessions = yield* SessionStore.SessionStore;
 
+    const peers = yield* PeerLinks;
+    const clients = yield* clientAdmin;
     return handlers
       .handle(
         "session",
@@ -379,6 +383,43 @@ export const authHttpApiLayer = HttpApiBuilder.group(
             failEnvironmentInternal("pairing_credential_issuance_failed", error),
           ),
         ),
+      )
+      .handle(
+        "peerConnections",
+        Effect.fn("environment.auth.peerConnections")(function* () {
+          yield* requireEnvironmentScope(AuthAccessWriteScope);
+          yield* appendCredentialResponseHeaders;
+          return {
+            links: yield* peers.list,
+            clients: yield* clients.list.pipe(
+              Effect.catch(() => failEnvironmentInternal("client_sessions_load_failed")),
+            ),
+          };
+        }),
+      )
+      .handle(
+        "linkPeer",
+        Effect.fn("environment.auth.linkPeer")(function* (args) {
+          yield* requireEnvironmentScope(AuthAccessWriteScope);
+          yield* appendCredentialResponseHeaders;
+          return yield* peers.link(args.payload);
+        }),
+      )
+      .handle(
+        "unlinkPeer",
+        Effect.fn("environment.auth.unlinkPeer")(function* (args) {
+          yield* requireEnvironmentScope(AuthAccessWriteScope);
+          return yield* peers.unlink(args.payload.environmentId);
+        }),
+      )
+      .handle(
+        "revokePeer",
+        Effect.fn("environment.auth.revokePeer")(function* (args) {
+          yield* requireEnvironmentScope(AuthAccessWriteScope);
+          return yield* clients
+            .revoke(args.payload.id)
+            .pipe(Effect.catch(() => failEnvironmentInternal("client_session_revoke_failed")));
+        }),
       )
       .handle(
         "pairingLinks",

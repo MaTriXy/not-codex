@@ -1,7 +1,15 @@
 import { expect, it } from "@effect/vitest";
 import { NodeHttpServer } from "@effect/platform-node";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { EnvironmentId, PreviewTabId, ProviderInstanceId, ThreadId } from "@notcodex/contracts";
+import * as DateTime from "effect/DateTime";
+import { PeerLinks } from "../peer/PeerLinks.ts";
+import {
+  EnvironmentId,
+  ProviderDriverKind,
+  PreviewTabId,
+  ProviderInstanceId,
+  ThreadId,
+} from "@notcodex/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
@@ -255,8 +263,7 @@ it.effect(
         ).toBe(true);
       expect((yield* delegate({}, scope, "orchestrator_capabilities")).isError).toBe(true);
       expect(
-        (yield* delegate({ environmentId: "remote" }, enabledScope, "orchestrator_capabilities"))
-          .isError,
+        (yield* delegate({ environmentId: "remote" }, scope, "orchestrator_capabilities")).isError,
       ).toBe(true);
       expect(
         (yield* delegate({ task: "Check", target: { options: { fast: 42 } } }, enabledScope))
@@ -362,7 +369,23 @@ it.effect(
         providers: [],
       });
       expect(reads.splice(0)).toEqual([threadId, threadId]);
+      const links = yield* delegate({}, enabledScope, "notcodex_environment_links");
+      expect(links.structuredContent).toMatchObject({
+        links: [{ environmentId: "remote", status: "reachable", access: "full-access" }],
+      });
+      expect(links.structuredContent).not.toHaveProperty("links.0.urls");
+      const peer = yield* delegate(
+        { environmentId: "remote" },
+        enabledScope,
+        "orchestrator_capabilities",
+      );
+      expect(peer.structuredContent).toMatchObject({
+        environmentId: "remote",
+        providers: [{ runtimeModes: ["approval-required"] }],
+      });
+      expect(reads.splice(0)).toEqual([threadId, threadId, threadId, threadId]);
       McpProviderSession.setMcpProviderSession({ ...config, providerSessionId: "next" });
+      expect((yield* delegate({}, enabledScope, "notcodex_environment_links")).isError).toBe(true);
       expect((yield* call("list", {})).isError).toBe(true);
       expect((yield* link({ url })).isError).toBe(true);
       expect(reads).toEqual([]);
@@ -372,7 +395,45 @@ it.effect(
         Layer.mergeAll(
           WorktreeRegistrationLive,
           PullRequestRegistrationLive,
-          DelegatedTaskRegistrationLive,
+          DelegatedTaskRegistrationLive.pipe(
+            Layer.provide(
+              Layer.mock(PeerLinks)({
+                list: Effect.succeed([
+                  {
+                    environmentId: EnvironmentId.make("remote"),
+                    label: "Other machine",
+                    status: "reachable",
+                    access: "full-access",
+                    urls: ["https://private.example"],
+                    linkedAt: DateTime.makeUnsafe(0),
+                    expiresAt: DateTime.makeUnsafe(2000),
+                    lastReachedAt: null,
+                    lastError: null,
+                  },
+                ]),
+                inspect: (id) =>
+                  Effect.succeed({
+                    environmentId: id,
+                    label: "Other machine",
+                    access: "full-access",
+                    projects: [],
+                    remoteDelegation: false,
+                    providers: [
+                      {
+                        providerInstanceId: ProviderInstanceId.make("codex"),
+                        driverKind: ProviderDriverKind.make("codex"),
+                        displayName: null,
+                        models: [],
+                        runtimeModes: ["approval-required", "full-access"],
+                        canRunChildTask: false,
+                        canRunCrossProviderChildTask: false,
+                        constraints: [],
+                      },
+                    ],
+                  }),
+              }),
+            ),
+          ),
         ).pipe(
           Layer.provideMerge(McpServer.McpServer.layer),
           Layer.provide(services),
