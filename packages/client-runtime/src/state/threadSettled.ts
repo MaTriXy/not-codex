@@ -1,4 +1,8 @@
-import { threadPullRequests, visibleBranchStatus } from "@notcodex/shared/sourceControl";
+import {
+  threadPullRequests,
+  visibleThreadPullRequest,
+  visibleBranchStatus,
+} from "@notcodex/shared/sourceControl";
 import {
   matchesThreadPullRequest as samePullRequest,
   resolveThreadPullRequestChains,
@@ -54,10 +58,11 @@ export function settlementPullRequestState(
   const statuses: SettlementPr[] = [];
   const owners = new Set<ThreadLinkedPullRequest>();
   for (const link of links) {
-    const resolved =
+    const live =
       link === thread.linkedPullRequest
         ? detail
         : additional.find((pr) => samePullRequest(link, pr));
+    const resolved = live ?? link.snapshot;
     if (!resolved || !samePullRequest(link, resolved)) return null;
     if (resolved.state === "open") return "open";
     const shared = branch && samePullRequest(link, branch) ? branch : null;
@@ -71,7 +76,13 @@ export function settlementPullRequestState(
       if (shared) return null;
       continue;
     }
-    if (link.source !== "agent" || shared) owners.add(link);
+    const remembered = thread.pullRequestDiscovery?.branchPullRequest;
+    if (
+      link.source !== "agent" ||
+      shared ||
+      (!branch && remembered && samePullRequest(remembered, resolved))
+    )
+      owners.add(link);
     eligible.push(link);
     statuses.push(
       result === resolved
@@ -373,6 +384,7 @@ export function effectiveSettled(
     readonly now: string;
     readonly autoSettleAfterDays: number | null;
     readonly autoSettleOnMerge?: boolean;
+    readonly autoSettleKeepPullRequests?: boolean;
     readonly changeRequestState?: ChangeRequestStateLike | null;
   },
 ): boolean {
@@ -420,6 +432,11 @@ export function effectiveSettled(
     }
   }
   if (options.autoSettleAfterDays === null) return false;
+  if (
+    options.autoSettleKeepPullRequests &&
+    (options.changeRequestState != null || visibleThreadPullRequest(shell))
+  )
+    return false;
 
   const lastActivityAt = threadLastActivityAt(shell);
   if (lastActivityAt === null) return false;

@@ -7010,6 +7010,101 @@ describe("ProviderCommandReactor", () => {
     expect((await h.detail())?.linkedPullRequest?.url).toBe(target.url);
   });
 
+  it("restores PR snapshots and rejects stale results without affecting activity", async () => {
+    const config = {
+      baseDir: NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-snapshots-")),
+      fileBacked: true,
+    };
+    const h = await createHarness(config);
+    const threadId = ThreadId.make("thread-1");
+    const projectId = asProjectId("project-1");
+    const target = {
+      projectId,
+      repository: "owner/project",
+      number: 42,
+      url: "https://github.com/owner/project/pull/42/files",
+    };
+    const link = (action: "link" | "unlink", id: string) =>
+      h.runEffect(
+        h.engine.dispatch({
+          type: "thread.meta.update",
+          threadId,
+          commandId: CommandId.make(id),
+          pullRequestLinks: { action, targets: [target] },
+        }),
+      );
+    await link("link", "first");
+    const before = await h.detail();
+    const linkedAt = before!.linkedPullRequest!.linkedAt!;
+    const snapshot = {
+      provider: "github" as const,
+      state: "merged" as const,
+      title: "My PR",
+      headRef: "feature",
+      baseRef: "main",
+      updatedAt: "2026-09-09T12:00:00.000Z",
+      terminalAt: "2026-09-09T12:00:00.000Z",
+      syncedAt: "2026-09-09T12:05:00.000Z",
+      url: target.url.replace("/files", ""),
+      number: 42,
+      isDraft: false,
+      mergeability: "mergeable" as const,
+      additions: 1,
+      deletions: 0,
+      changedFiles: 1,
+    };
+    const update = {
+      expectedUrl: target.url,
+      expectedLinkedAt: linkedAt,
+      projectId,
+      expectedSyncedAt: null,
+      branch: false,
+      snapshot,
+    };
+    const sync = (id: string, change: Partial<typeof update> = {}) =>
+      h.runEffect(
+        h.engine.dispatch({
+          type: "thread.pull-request.snapshot",
+          threadId,
+          commandId: CommandId.make(id),
+          updates: [{ ...update, ...change }],
+        }),
+      );
+    await expect(
+      sync("foreign", { snapshot: { ...snapshot, url: snapshot.url.replace("owner", "other") } }),
+    ).rejects.toThrow(/links changed/);
+    await sync("saved");
+    const saved = await h.detail();
+    expect(saved?.updatedAt).toBe(before!.updatedAt);
+    expect(saved?.linkedPullRequest).toMatchObject({ snapshot, linkedAt, url: snapshot.url });
+    expect(
+      (await h.shell()).threads.find((row) => row.id === threadId)?.linkedPullRequest?.snapshot,
+    ).toEqual(snapshot);
+    await expect(sync("late", { expectedUrl: snapshot.url })).rejects.toThrow(/links changed/);
+    await closeHarness();
+    const restarted = await createHarness(config);
+    expect((await restarted.detail())?.linkedPullRequest?.snapshot).toEqual(snapshot);
+    await restarted.runEffect(
+      restarted.engine.dispatch({
+        type: "thread.meta.update",
+        threadId,
+        commandId: CommandId.make("removed"),
+        pullRequestLinks: { action: "unlink", targets: [target] },
+      }),
+    );
+    await expect(
+      restarted.runEffect(
+        restarted.engine.dispatch({
+          type: "thread.pull-request.snapshot",
+          threadId,
+          commandId: CommandId.make("after-remove"),
+          updates: [{ ...update, expectedUrl: snapshot.url, expectedSyncedAt: snapshot.syncedAt }],
+        }),
+      ),
+    ).rejects.toThrow(/links changed/);
+    expect((await restarted.detail())?.linkedPullRequest).toBeUndefined();
+  });
+
   it("binds PR links to the active V2 caller and preserves manual links", async () => {
     const h = await createHarness();
     const turn = turnFor("thread-1");

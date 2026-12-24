@@ -1,3 +1,5 @@
+import { VcsStatusChangeRequest } from "./git.ts";
+import { PullRequestDetail } from "./pullRequest.ts";
 import { BackgroundTaskWait, NativeForkPoint, ProviderBackgroundWake } from "./providerRuntime.ts";
 import { withThreadWire } from "./orchestrationThreadWire.ts";
 import { withShellWire } from "./orchestrationShellWire.ts";
@@ -434,15 +436,31 @@ const ThreadPullRequestTarget = Schema.Struct({
   number: PositiveInt,
   url: TrimmedNonEmptyString,
 });
+// Persist only sidebar and settlement data. Bodies, viewer rights and comments
+// belong to the authenticated detail query.
+export const ThreadPullRequestSnapshot = Schema.Struct({
+  ...VcsStatusChangeRequest.fields,
+  provider: PullRequestDetail.fields.provider,
+  updatedAt: IsoDateTime,
+  syncedAt: IsoDateTime,
+  isDraft: Schema.Boolean,
+  mergeability: PullRequestDetail.fields.mergeability,
+  additions: PullRequestDetail.fields.additions,
+  deletions: PullRequestDetail.fields.deletions,
+  changedFiles: PullRequestDetail.fields.changedFiles,
+});
+export type ThreadPullRequestSnapshot = typeof ThreadPullRequestSnapshot.Type;
+
 export const ThreadLinkedPullRequest = Schema.Struct({
   ...ThreadPullRequestTarget.fields,
+  snapshot: Schema.optionalKey(ThreadPullRequestSnapshot),
   linkedAt: Schema.optionalKey(IsoDateTime),
   source: Schema.optionalKey(Schema.Literal("agent")),
 });
 export type ThreadLinkedPullRequest = typeof ThreadLinkedPullRequest.Type;
 
 export const ThreadPullRequestDiscovery = Schema.Struct({
-  branchPullRequest: Schema.NullOr(ThreadPullRequestTarget),
+  branchPullRequest: Schema.NullOr(ThreadLinkedPullRequest),
   dismissed: Schema.Array(TrimmedNonEmptyString),
 });
 export type ThreadPullRequestDiscovery = typeof ThreadPullRequestDiscovery.Type;
@@ -1614,6 +1632,21 @@ export const ThreadMessageSentPayload = Schema.Struct({
 });
 
 const InternalOrchestrationCommand = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("thread.pull-request.snapshot"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    updates: Schema.Array(
+      Schema.Struct({
+        projectId: ProjectId,
+        expectedUrl: TrimmedNonEmptyString,
+        expectedLinkedAt: Schema.NullOr(IsoDateTime),
+        expectedSyncedAt: Schema.NullOr(IsoDateTime),
+        branch: Schema.Boolean,
+        snapshot: ThreadPullRequestSnapshot,
+      }),
+    ),
+  }),
   Schema.Struct({
     type: Schema.Literal("thread.pull-request.sync"),
     commandId: CommandId,

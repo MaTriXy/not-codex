@@ -646,7 +646,11 @@ const SidebarV2Row = memo(function SidebarV2Row(props: {
   onUnsnooze: (threadRef: ScopedThreadRef) => void;
   onUnpin: (threadRef: ScopedThreadRef) => void;
   onAcknowledgeWoke: (threadRef: ScopedThreadRef, visitedAt: string) => void;
-  onChangeRequestState: (threadKey: string, state: "open" | "closed" | "merged" | null) => void;
+  onChangeRequestState: (
+    threadKey: string,
+    thread: SidebarThreadSummary,
+    state: "open" | "closed" | "merged" | null,
+  ) => void;
 }) {
   const {
     isRenaming,
@@ -790,8 +794,8 @@ const SidebarV2Row = memo(function SidebarV2Row(props: {
   // Report the PR state up: the parent partitions rows with effectiveSettled,
   // and a merged/closed PR auto-settles a thread — data only rows have.
   useEffect(() => {
-    onChangeRequestState(threadKey, prState);
-  }, [onChangeRequestState, prState, threadKey]);
+    onChangeRequestState(threadKey, thread, prState);
+  }, [onChangeRequestState, thread, prState, threadKey]);
 
   const modelInstanceId = thread.session?.providerInstanceId ?? thread.modelSelection.instanceId;
   const providerEntry = props.providerEntryByInstanceId.get(modelInstanceId) ?? null;
@@ -1377,6 +1381,7 @@ export default function SidebarV2() {
   const router = useRouter();
   const { isMobile, setOpenMobile } = useSidebar();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const autoSettleKeepPullRequests = useClientSettings((s) => s.sidebarAutoSettleKeepPullRequests);
   const autoSettleOnMerge = useClientSettings((s) => s.sidebarAutoSettleOnMerge);
   const autoSettleAfterDays = useClientSettings((s) => s.sidebarAutoSettleAfterDays);
   const confirmThreadDelete = useClientSettings((s) => s.confirmThreadDelete);
@@ -1523,17 +1528,23 @@ export default function SidebarV2() {
   // PR states stream in per-row (rows own the VCS subscriptions); a merged or
   // closed PR auto-settles its thread on the next partition.
   const [changeRequestStateByKey, setChangeRequestStateByKey] = useState<
-    ReadonlyMap<string, "open" | "closed" | "merged">
+    ReadonlyMap<string, { thread: SidebarThreadSummary; state: "open" | "closed" | "merged" }>
   >(() => new Map());
   const handleChangeRequestState = useCallback(
-    (threadKey: string, state: "open" | "closed" | "merged" | null) => {
+    (
+      threadKey: string,
+      thread: SidebarThreadSummary,
+      state: "open" | "closed" | "merged" | null,
+    ) => {
       setChangeRequestStateByKey((current) => {
-        if ((current.get(threadKey) ?? null) === state) return current;
+        const cached = current.get(threadKey);
+        if ((!cached && state === null) || (cached?.thread === thread && cached.state === state))
+          return current;
         const next = new Map(current);
         if (state === null) {
           next.delete(threadKey);
         } else {
-          next.set(threadKey, state);
+          next.set(threadKey, { thread, state });
         }
         return next;
       });
@@ -1673,7 +1684,13 @@ export default function SidebarV2() {
       const supportsSnooze =
         serverConfigs.get(thread.environmentId)?.environment.capabilities.threadSnooze === true;
       const threadKey = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
-      const changeRequestState = changeRequestStateByKey.get(threadKey) ?? null;
+      const cached = changeRequestStateByKey.get(threadKey);
+      const changeRequestState =
+        cached?.thread === thread
+          ? cached.state
+          : thread.linkedPullRequest
+            ? settlementPullRequestState(thread, null, null)
+            : null;
       // Snooze outranks everything, including a pin: "hide until Tuesday"
       // temporarily suspends "keep on top". The pin survives underneath —
       // and so does its pinOrderKey, so on wake the thread reappears at
@@ -1694,6 +1711,7 @@ export default function SidebarV2() {
           now,
           autoSettleAfterDays,
           autoSettleOnMerge,
+          autoSettleKeepPullRequests,
           changeRequestState,
         })
       ) {
@@ -1731,6 +1749,7 @@ export default function SidebarV2() {
   }, [
     autoSettleAfterDays,
     autoSettleOnMerge,
+    autoSettleKeepPullRequests,
     changeRequestStateByKey,
     nowMinute,
     scopedProjectKeys,

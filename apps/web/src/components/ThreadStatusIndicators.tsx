@@ -3,11 +3,15 @@ import {
   scopedThreadKey,
   scopeThreadRef,
 } from "@notcodex/client-runtime/environment";
-import { pullRequestDetailToVcsStatus } from "@notcodex/client-runtime/state/pull-requests";
+
 import type { EnvironmentId, ThreadLinkedPullRequest, VcsStatusResult } from "@notcodex/contracts";
 import { CloudIcon, FolderGit2Icon, GitPullRequestIcon, TerminalIcon } from "lucide-react";
 import { useMemo } from "react";
-import { resolveThreadPullRequestChains } from "@notcodex/shared/threadPullRequests";
+import {
+  resolveThreadPullRequestChains,
+  threadPullRequestStatus,
+  matchesThreadPullRequest,
+} from "@notcodex/shared/threadPullRequests";
 import {
   visibleThreadPullRequests,
   visibleThreadPullRequest,
@@ -146,8 +150,18 @@ export function useAdditionalPullRequests(
         })),
   );
   return useMemo(
-    () => (error ? [] : values.map(([, detail]) => pullRequestDetailToVcsStatus(detail))),
-    [values, error],
+    () =>
+      (links ?? []).flatMap((link) => {
+        const current = error
+          ? null
+          : values.find(
+              ([, detail]) =>
+                detail.projectId === link.projectId && matchesThreadPullRequest(link, detail),
+            )?.[1];
+        const status = threadPullRequestStatus(link, current ?? null);
+        return status ? [status] : [];
+      }),
+    [links, values, error],
   );
 }
 
@@ -168,20 +182,12 @@ export function useLinkedThreadPullRequest(
         }),
   ).data;
 
-  return useMemo(
-    () =>
-      detail === null
-        ? null
-        : {
-            pr: pullRequestDetailToVcsStatus(detail),
-            sourceControlProvider: {
-              kind: detail.provider,
-              name: detail.provider,
-              baseUrl: "",
-            },
-          },
-    [detail],
-  );
+  return useMemo(() => {
+    const pr = linkedPullRequest ? threadPullRequestStatus(linkedPullRequest, detail) : null;
+    return pr
+      ? { pr, sourceControlProvider: { kind: pr.provider, name: pr.provider, baseUrl: "" } }
+      : null;
+  }, [linkedPullRequest, detail]);
 }
 
 export function prStatusIndicator(

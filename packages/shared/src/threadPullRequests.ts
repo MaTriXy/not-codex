@@ -5,8 +5,22 @@ import type {
 } from "@notcodex/contracts";
 import { matchesLinkedPullRequestUrl, parseChangeRequestUrl } from "./sourceControl.ts";
 
+export type PullRequestStatusDetail = Pick<
+  PullRequestDetail,
+  | "number"
+  | "title"
+  | "url"
+  | "baseBranch"
+  | "headBranch"
+  | "state"
+  | "mergedAt"
+  | "closedAt"
+  | "stack"
+  | "isCrossRepository"
+>;
+
 export function pullRequestDetailToVcsStatus(
-  detail: PullRequestDetail,
+  detail: PullRequestStatusDetail,
 ): NonNullable<VcsStatusResult["pr"]> {
   const terminalAt =
     detail.state === "merged"
@@ -51,6 +65,24 @@ export function matchesThreadPullRequest(
   status: ThreadPullRequestStatus,
 ) {
   return link.number === status.number && matchesLinkedPullRequestUrl(link, status.url);
+}
+
+/** During reconnects the live query can be missing or older than the saved result. */
+export function threadPullRequestStatus(
+  link: ThreadLinkedPullRequest,
+  detail: PullRequestDetail | null,
+) {
+  const saved =
+    link.snapshot && matchesThreadPullRequest(link, link.snapshot) ? link.snapshot : null;
+  if (!detail || detail.projectId !== link.projectId || !matchesThreadPullRequest(link, detail))
+    return saved;
+  if (
+    saved &&
+    (Date.parse(saved.updatedAt) > Date.parse(detail.updatedAt) ||
+      (saved.state === "merged" && detail.state !== "merged"))
+  )
+    return saved;
+  return { ...pullRequestDetailToVcsStatus(detail), provider: detail.provider };
 }
 
 // Always pair by identity. A slow or failed query can leave a hole in the answers.

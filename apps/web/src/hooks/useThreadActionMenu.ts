@@ -68,6 +68,7 @@ export function useThreadActionMenu(input: {
     useThreadActions();
   const handleNewThread = useNewThreadHandler();
   const markThreadUnread = useUiStateStore((s) => s.markThreadUnread);
+  const autoSettleKeepPullRequests = useClientSettings((s) => s.sidebarAutoSettleKeepPullRequests);
   const autoSettleOnMerge = useClientSettings((s) => s.sidebarAutoSettleOnMerge);
   const autoSettleAfterDays = useClientSettings((s) => s.sidebarAutoSettleAfterDays);
   const confirmThreadDelete = useClientSettings((s) => s.confirmThreadDelete);
@@ -129,6 +130,7 @@ export function useThreadActionMenu(input: {
               now: `${now.toISOString().slice(0, 16)}:00.000Z`,
               autoSettleAfterDays,
               autoSettleOnMerge,
+              autoSettleKeepPullRequests,
               changeRequestState,
             }),
           isSnoozed: supports.snooze && effectiveSnoozed(thread, { now: now.toISOString() }),
@@ -276,6 +278,7 @@ export function useThreadActionMenu(input: {
     [
       autoSettleAfterDays,
       autoSettleOnMerge,
+      autoSettleKeepPullRequests,
       changeRequestState,
       confirmThreadDelete,
       copyBranchToClipboard,

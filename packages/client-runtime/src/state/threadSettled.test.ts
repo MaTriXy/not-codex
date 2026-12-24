@@ -48,6 +48,42 @@ describe("settlementPullRequestState", () => {
     ).toBe("merged");
   });
 
+  it("settles from saved results while keeping unsynced or unrelated agent links active", () => {
+    const snapshot = {
+      ...merged,
+      provider: "github" as const,
+      updatedAt: FRESH,
+      syncedAt: FRESH,
+      title: "PR",
+      headRef: "feature",
+      baseRef: "main",
+      isDraft: false,
+      additions: 1,
+      deletions: 0,
+      changedFiles: 1,
+      mergeability: "unknown" as const,
+    };
+    const saved = { ...thread, linkedPullRequest: { ...link, snapshot } };
+    expect(settlementPullRequestState(saved, null, null)).toBe("merged");
+    const agent = { ...saved, linkedPullRequest: { ...link, snapshot, source: "agent" as const } };
+    expect(settlementPullRequestState(agent, null, null)).toBeNull();
+    expect(
+      settlementPullRequestState(
+        { ...agent, pullRequestDiscovery: { branchPullRequest: link, dismissed: [] } },
+        null,
+        null,
+      ),
+    ).toBe("merged");
+    const other = { ...link, number: 43, url: url.replace("42", "43") };
+    expect(
+      settlementPullRequestState({ ...saved, additionalPullRequests: [other] }, null, null),
+    ).toBeNull();
+    expect(
+      settlementPullRequestState({ ...saved, latestUserMessageAt: NOW }, null, null),
+    ).toBeNull();
+    expect(settlementPullRequestState(saved, null, { ...closed, state: "open" })).toBe("open");
+  });
+
   it("keeps unfinished batches active and uses the latest owned outcome", () => {
     const other = { ...link, number: 43, url: url.replace("42", "43") };
     const multiple = { ...thread, additionalPullRequests: [other] };
@@ -278,6 +314,36 @@ describe("threadLastActivityAt", () => {
 });
 
 describe("effectiveSettled", () => {
+  it("can exempt threads with a PR from inactivity without changing merge or close behavior", () => {
+    const thread = makeShell({ activityAt: STALE });
+    const link = {
+      projectId: thread.projectId,
+      repository: "owner/project",
+      number: 42,
+      url: "https://github.com/owner/project/pull/42",
+    };
+    const options = { now: NOW, autoSettleAfterDays: 3, autoSettleKeepPullRequests: true };
+    const linked = { ...thread, linkedPullRequest: link };
+    expect(effectiveSettled(thread, options)).toBe(true);
+    expect(effectiveSettled(linked, options)).toBe(false);
+    expect(effectiveSettled(linked, { ...options, autoSettleKeepPullRequests: false })).toBe(true);
+    expect(effectiveSettled(linked, { ...options, changeRequestState: "merged" })).toBe(true);
+    expect(effectiveSettled(linked, { ...options, changeRequestState: "closed" })).toBe(true);
+    expect(effectiveSettled(thread, { ...options, changeRequestState: "open" })).toBe(false);
+    expect(
+      effectiveSettled(
+        { ...thread, pullRequestDiscovery: { branchPullRequest: link, dismissed: [] } },
+        options,
+      ),
+    ).toBe(false);
+    expect(
+      effectiveSettled(
+        { ...thread, pullRequestDiscovery: { branchPullRequest: link, dismissed: [link.url] } },
+        options,
+      ),
+    ).toBe(true);
+  });
+
   const overrideCases = [null, "settled", "active"] as const;
   const changeRequestStates = [undefined, "open", "merged"] as const;
   const inactivityCases = [

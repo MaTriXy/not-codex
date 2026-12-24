@@ -40,6 +40,10 @@ The result includes the full stack for each match.
 To remove agent links by status, pass `states` instead of `urls` to `notcodex_unlink_pull_requests`.
 This keeps user links and links with unknown status.
 
+Not Codex saves the last known status for each linked PR.
+If the provider is offline, the sidebar can show that saved status until the next successful check.
+A status check does not change the thread’s activity time.
+
 An open PR or a missing status blocks automatic settlement from a PR.
 When all PRs have finished, the latest eligible result controls settlement.
 
@@ -52,6 +56,10 @@ On web and desktop, **Settings → Beta → Auto-settle threads after merge** is
 Turn it off to keep a merge from settling a thread. Closed pull requests still settle idle
 threads. Recent activity keeps a thread active for an hour. The separate inactivity setting
 defaults to three days and applies even when settling after a merge is off.
+
+To exempt threads with a PR from inactivity, open **Settings → Beta**.
+Enable **Auto-settle inactive threads** and **Keep threads with a PR**.
+The second switch is off by default. Merge and close rules still apply.
 
 On web and desktop, drag a pinned thread to change its position. On mobile, open the thread's menu
 and choose **Move up** or **Move down**. The order is stored by the server and appears on your

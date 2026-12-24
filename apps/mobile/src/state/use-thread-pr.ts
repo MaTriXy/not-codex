@@ -1,9 +1,7 @@
+import { threadPullRequestStatus } from "@notcodex/shared/threadPullRequests";
 import { visibleThreadPullRequest, visibleBranchStatus } from "@notcodex/shared/sourceControl";
 import type { EnvironmentThreadShell } from "@notcodex/client-runtime/state/shell";
-import {
-  createLinkedPullRequestDetailAtomFamily,
-  pullRequestDetailToVcsStatus,
-} from "@notcodex/client-runtime/state/pull-requests";
+import { createLinkedPullRequestDetailAtomFamily } from "@notcodex/client-runtime/state/pull-requests";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { useEnvironmentQuery } from "./query";
@@ -52,10 +50,10 @@ export function useThreadPr(
   );
 
   if (prTarget != null) {
-    const detail = linkedPullRequest.data;
+    const detail = threadPullRequestStatus(prTarget, linkedPullRequest.data);
     return detail === null
       ? null
-      : presentThreadPr(pullRequestDetailToVcsStatus(detail), {
+      : presentThreadPr(detail, {
           kind: detail.provider,
           name: detail.provider,
           baseUrl: "",
