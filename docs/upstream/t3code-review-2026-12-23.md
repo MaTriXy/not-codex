@@ -2693,6 +2693,26 @@ Send a full withdrawal event to clients. Match the thread, turn and assistant me
 Clear buffered chunks and remove the projected draft. Replay uses the same event.
 The original events stay in the log.
 
+### Codex installation updates
+
+A Codex update can affect multiple configured instances.
+Check for a shared package manager lock or a matching executable path.
+Include manual instances when they use the same executable.
+Refresh the affected instances after installation.
+
+Wait up to five seconds for startup, prompts, rollback and text generation.
+Allow active sessions to receive answers and interrupts.
+Keep sessions with pending approvals, unanswered questions or active child turns.
+Close only idle sessions with a saved native thread.
+Require the same native thread when the next send resumes that session.
+
+Check the Linux executable link again after reading its file information.
+This detects a replacement between those two reads.
+Limit the file descriptor count for the macOS executable check.
+
+The update lock covers one server process. Separate servers, other provider updates
+and background shell port detection still need review.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `c50b0b4ef8`. The

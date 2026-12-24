@@ -22,6 +22,7 @@ import {
 import { createModelSelection } from "@notcodex/shared/model";
 import { it, assert, vi } from "@effect/vitest";
 
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -1814,6 +1815,58 @@ migration.layer("Claude task lists", (it) => {
       assert.equal(request?.resumeCursor, undefined);
       assert.deepInclude(request as object, { previousClaudeTaskCursor: cursor });
     }),
+  );
+});
+
+const maintenance = makeProviderServiceLayer();
+maintenance.layer("ProviderServiceLive installation updates", (it) => {
+  it.effect(
+    "holds an offered prompt until dispatch and recovers the same cursor after idle release",
+    () =>
+      Effect.gen(function* () {
+        const provider = yield* ProviderService.ProviderService;
+        const gate = provider.installationGate;
+        assert.isDefined(gate);
+        const threadId = asThreadId("thread-maintenance");
+        const cursor = { threadId: "native-session" };
+        yield* provider.startSession(threadId, {
+          threadId,
+          provider: CODEX_DRIVER,
+          providerInstanceId: codexInstanceId,
+          runtimeMode: "full-access",
+          resumeCursor: cursor,
+        });
+        const offered = yield* Deferred.make<void>();
+        const allowSend = yield* Deferred.make<void>();
+        let releases = 0;
+        Object.assign(maintenance.codex.adapter, {
+          releaseIdleSessionsForUpdate: Effect.sync(() => {
+            releases++;
+          }).pipe(Effect.andThen(maintenance.codex.stopSession(threadId)), Effect.as(true)),
+        });
+        const sending = yield* provider
+          .sendTurn(
+            { threadId, input: "first", attachments: [] },
+            Deferred.succeed(offered, undefined).pipe(Effect.andThen(Deferred.await(allowSend))),
+          )
+          .pipe(Effect.forkScoped);
+        yield* Deferred.await(offered);
+        const update = yield* gate
+          .update([codexInstanceId], Effect.succeed("done"))
+          .pipe(Effect.forkScoped);
+        yield* advanceTestClock(100);
+        assert.equal(releases, 0);
+        yield* Deferred.succeed(allowSend, undefined);
+        yield* Fiber.join(sending);
+        assert.deepEqual(yield* Fiber.join(update), Option.some("done"));
+        assert.equal(releases, 1);
+        yield* provider.sendTurn({ threadId, input: "second", attachments: [] });
+        assert.equal(maintenance.codex.startSession.mock.calls.length, 2);
+        assert.deepEqual(
+          maintenance.codex.startSession.mock.calls.at(-1)?.[0].resumeCursor,
+          cursor,
+        );
+      }),
   );
 });
 

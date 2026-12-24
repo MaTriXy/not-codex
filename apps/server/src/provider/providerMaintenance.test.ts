@@ -242,6 +242,7 @@ it.layer(NodeServices.layer)("providerMaintenance", (it) => {
         ).pipe(Effect.provideService(HostProcessPlatform, "darwin"));
 
         expect(capabilities).toEqual({
+          installPath: NodeFS.realpathSync(packageToolPath),
           provider: driver("packageTool"),
           packageName: "@example/package-tool",
           update: {
@@ -278,6 +279,7 @@ it.layer(NodeServices.layer)("providerMaintenance", (it) => {
         ).pipe(Effect.provideService(HostProcessPlatform, "win32"));
 
         expect(capabilities).toEqual({
+          installPath: NodeFS.realpathSync(NodePath.join(bunBinDir, "native-package-tool.exe")),
           provider: driver("nativePackageTool"),
           packageName: "@example/native-package-tool",
           update: {
@@ -315,6 +317,7 @@ it.layer(NodeServices.layer)("providerMaintenance", (it) => {
         ).pipe(Effect.provideService(HostProcessPlatform, "darwin"));
 
         expect(capabilities).toEqual({
+          installPath: NodeFS.realpathSync(scopedPackageToolPath),
           provider: driver("scopedPackageTool"),
           packageName: "@example/scoped-package-tool",
           update: {
@@ -375,6 +378,7 @@ it.layer(NodeServices.layer)("providerMaintenance", (it) => {
         ).pipe(Effect.provideService(HostProcessPlatform, "darwin"));
 
         expect(capabilities).toEqual({
+          installPath: NodeFS.realpathSync(nativePackageToolPath),
           provider: driver("nativePackageTool"),
           packageName: "@example/native-package-tool",
           update: {
@@ -412,6 +416,7 @@ it.layer(NodeServices.layer)("providerMaintenance", (it) => {
         ).pipe(Effect.provideService(HostProcessPlatform, "darwin"));
 
         expect(capabilities).toEqual({
+          installPath: NodeFS.realpathSync(scopedPackageToolPath),
           provider: driver("scopedPackageTool"),
           packageName: "@example/scoped-package-tool",
           update: {
@@ -501,6 +506,7 @@ it.layer(NodeServices.layer)("providerMaintenance", (it) => {
       });
 
       expect(capabilities).toEqual({
+        installPath: NodeFS.realpathSync(packageBinPath),
         provider: driver("packageTool"),
         packageName: "@example/package-tool",
         update: {
@@ -554,6 +560,7 @@ it.layer(NodeServices.layer)("providerMaintenance", (it) => {
       });
 
       expect(capabilities).toEqual({
+        installPath: NodeFS.realpathSync(packageBinPath),
         provider: driver("packageTool"),
         packageName: "@example/package-tool",
         update: {

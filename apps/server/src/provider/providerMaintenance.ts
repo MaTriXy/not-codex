@@ -38,6 +38,7 @@ const CommandLookupEnvConfig = Config.all({
 const readCommandLookupEnv = CommandLookupEnvConfig.pipe(Effect.orElseSucceed(() => ({})));
 
 export interface ProviderMaintenanceCapabilities {
+  readonly installPath?: string;
   readonly provider: ProviderDriverKind;
   readonly packageName: string | null;
   readonly update: ProviderMaintenanceCommandAction | null;
@@ -391,12 +392,10 @@ export const resolveProviderMaintenanceCapabilitiesEffect = Effect.fn(
   const realCommandPath = yield* fileSystem
     .realPath(resolvedCommandPath)
     .pipe(Effect.orElseSucceed(() => resolvedCommandPath));
-  return resolver.resolve({
-    ...options,
-    env,
-    resolvedCommandPath,
-    realCommandPath,
-  });
+  return {
+    ...resolver.resolve({ ...options, env, resolvedCommandPath, realCommandPath }),
+    installPath: realCommandPath,
+  };
 });
 
 function deriveVersionAdvisory(input: {

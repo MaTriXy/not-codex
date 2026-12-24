@@ -153,6 +153,7 @@ export interface CodexThreadSnapshot {
 }
 
 export interface CodexSessionRuntimeShape {
+  readonly canReleaseForUpdate?: Effect.Effect<boolean>;
   readonly shouldRefresh?: (session: ProviderSession) => Effect.Effect<boolean>;
   readonly start: () => Effect.Effect<
     ProviderSession & { readonly nativeForkId?: string },
@@ -2139,28 +2140,34 @@ export const makeCodexSessionRuntime = (
       yield* Queue.shutdown(events);
     });
 
+    const canRelease = (expected?: ProviderSession) =>
+      Effect.gen(function* () {
+        const current = yield* Ref.get(sessionRef);
+        if (
+          current.status !== "ready" ||
+          current.activeTurnId ||
+          !currentProviderThreadId(current) ||
+          (expected &&
+            (current.updatedAt !== expected.updatedAt ||
+              currentProviderThreadId(current) !== currentProviderThreadId(expected)))
+        )
+          return false;
+        return (
+          !(yield* Ref.get(closedRef)) &&
+          (yield* Ref.get(collabChildLiveTurnsRef)).size === 0 &&
+          (yield* Ref.get(pendingApprovalsRef)).size === 0 &&
+          (yield* Ref.get(pendingUserInputsRef)).size === 0
+        );
+      });
+
     return {
       start,
       getSession: Ref.get(sessionRef),
+      canReleaseForUpdate: canRelease(),
       shouldRefresh: (expected) =>
-        Effect.gen(function* () {
-          if (!(yield* programReplaced)) return false;
-          const current = yield* Ref.get(sessionRef);
-          if (
-            current.status !== "ready" ||
-            current.activeTurnId ||
-            current.updatedAt !== expected.updatedAt ||
-            !currentProviderThreadId(current) ||
-            currentProviderThreadId(current) !== currentProviderThreadId(expected)
-          )
-            return false;
-          return (
-            !(yield* Ref.get(closedRef)) &&
-            (yield* Ref.get(collabChildLiveTurnsRef)).size === 0 &&
-            (yield* Ref.get(pendingApprovalsRef)).size === 0 &&
-            (yield* Ref.get(pendingUserInputsRef)).size === 0
-          );
-        }),
+        Effect.flatMap(programReplaced, (changed) =>
+          changed ? canRelease(expected) : Effect.succeed(false),
+        ),
       sendTurn: (input) =>
         Effect.gen(function* () {
           const providerThreadId = yield* readProviderThreadId;

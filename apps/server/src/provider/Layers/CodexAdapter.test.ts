@@ -504,6 +504,34 @@ function startLifecycleRuntime() {
 }
 
 lifecycleLayer("CodexAdapterLive lifecycle", (it) => {
+  it.effect("only releases idle resumable sessions and requires the next launch to resume", () =>
+    Effect.gen(function* () {
+      const { adapter, runtime } = yield* startLifecycleRuntime();
+      const release = adapter.releaseIdleSessionsForUpdate;
+      NodeAssert.ok(release);
+      const original = yield* runtime.getSession;
+      const cursor = { threadId: "saved" };
+      let idle = true;
+      Object.assign(runtime, { canReleaseForUpdate: Effect.sync(() => idle) });
+      NodeAssert.equal(yield* release, false);
+      Object.assign(runtime, { getSession: Effect.succeed({ ...original, resumeCursor: cursor }) });
+      idle = false;
+      NodeAssert.equal(yield* release, false);
+      NodeAssert.equal(runtime.closeImpl.mock.calls.length, 0);
+      idle = true;
+      NodeAssert.equal(yield* release, true);
+      NodeAssert.equal(runtime.closeImpl.mock.calls.length, 1);
+      NodeAssert.deepEqual(yield* adapter.listSessions(), []);
+      yield* adapter.startSession({
+        provider: original.provider,
+        threadId: original.threadId,
+        runtimeMode: original.runtimeMode,
+        resumeCursor: cursor,
+      });
+      NodeAssert.equal(lifecycleRuntimeFactory.lastRuntime?.options.requireResume, true);
+    }),
+  );
+
   it.effect("leaves the live process and tools intact if the refresh becomes stale", () =>
     Effect.gen(function* () {
       const { adapter, runtime } = yield* startLifecycleRuntime();

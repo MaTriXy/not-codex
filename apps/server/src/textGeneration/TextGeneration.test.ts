@@ -1,4 +1,7 @@
 import { it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
+import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
 import * as Effect from "effect/Effect";
 import * as PubSub from "effect/PubSub";
 import * as Result from "effect/Result";
@@ -8,6 +11,7 @@ import { describe, expect } from "vite-plus/test";
 import { ProviderInstanceId } from "@notcodex/contracts";
 import { createModelSelection } from "@notcodex/shared/model";
 
+import { makeProviderInstallationGate } from "../provider/ProviderInstallationGate.ts";
 import type { ProviderInstance } from "../provider/ProviderDriver.ts";
 import * as ProviderInstanceRegistry from "../provider/Services/ProviderInstanceRegistry.ts";
 import * as TextGeneration from "./TextGeneration.ts";
@@ -92,6 +96,49 @@ describe("makeTextGenerationFromRegistry", () => {
 
       expect(result.branch).toBe("personal-branch");
       expect(personalCalls).toEqual(["Refactor the routing layer"]);
+    }),
+  );
+
+  it.effect("keeps an installer out until the active generation finishes", () =>
+    Effect.gen(function* () {
+      const gate = makeProviderInstallationGate(() => Effect.succeed(true));
+      const id = ProviderInstanceId.make("codex");
+      const started = yield* Deferred.make<void>();
+      const done = yield* Deferred.make<void>();
+      const instance = makeStubInstance(
+        id,
+        makeStubTextGeneration({
+          generateBranchName: () =>
+            Deferred.succeed(started, undefined).pipe(
+              Effect.andThen(Deferred.await(done)),
+              Effect.as({ branch: "protected" }),
+            ),
+        }),
+      );
+      const tg = TextGeneration.makeTextGenerationFromRegistry(makeStubRegistry([instance]), gate);
+      const task = yield* tg
+        .generateBranchName({
+          cwd: process.cwd(),
+          message: "Test updates",
+          modelSelection: createModelSelection(id, "gpt-5"),
+        })
+        .pipe(Effect.forkScoped);
+      yield* Deferred.await(started);
+      let installed = false;
+      const update = yield* gate
+        .update(
+          [id],
+          Effect.sync(() => {
+            installed = true;
+          }),
+        )
+        .pipe(Effect.forkScoped);
+      yield* TestClock.adjust("1 second");
+      expect(installed).toBe(false);
+      yield* Deferred.succeed(done, undefined);
+      expect((yield* Fiber.join(task)).branch).toBe("protected");
+      yield* Fiber.join(update);
+      expect(installed).toBe(true);
     }),
   );
 

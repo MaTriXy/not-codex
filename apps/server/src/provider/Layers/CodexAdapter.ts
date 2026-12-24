@@ -1689,6 +1689,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
     options?.nativeEventLogger === undefined ? nativeEventLogger : undefined;
   const runtimeEventQueue = yield* Queue.unbounded<ProviderRuntimeEvent>();
   const sessions = new Map<ThreadId, CodexAdapterSessionContext>();
+  const releasedForUpdate = new Map<ThreadId, string>();
 
   const startSession: CodexAdapterShape["startSession"] = (input, fork) =>
     Effect.scoped(
@@ -1740,7 +1741,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             : undefined;
         const mcpSession = McpProviderSession.readMcpProviderSession(input.threadId);
         const runtimeInput: CodexSessionRuntimeOptions = {
-          ...(input.refreshIdleProgramAt !== undefined ? { requireResume: true } : {}),
+          ...(input.refreshIdleProgramAt !== undefined ||
+          (isCodexResumeCursorSchema(input.resumeCursor) &&
+            releasedForUpdate.get(input.threadId) === input.resumeCursor.threadId)
+            ? { requireResume: true }
+            : {}),
           ...(options?.watchProgram ? { watchProgram: options.watchProgram } : {}),
           ...(fork ? { fork } : {}),
           ...(reasoningEffort ? { reasoningEffort } : {}),
@@ -1847,6 +1852,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           ),
         );
 
+        releasedForUpdate.delete(input.threadId);
         sessions.set(input.threadId, {
           threadId: input.threadId,
           scope: sessionScope,
@@ -2074,6 +2080,22 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
     respondToUserInput,
     stopSession,
     listSessions,
+    releaseIdleSessionsForUpdate: Effect.gen(function* () {
+      for (const owner of Array.from(sessions.values())) {
+        const current = yield* owner.runtime.getSession;
+        if (
+          !isCodexResumeCursorSchema(current.resumeCursor) ||
+          !owner.runtime.canReleaseForUpdate ||
+          !(yield* owner.runtime.canReleaseForUpdate)
+        )
+          continue;
+        if (owner.stopped || sessions.get(owner.threadId) !== owner) continue;
+        releasedForUpdate.set(owner.threadId, current.resumeCursor.threadId);
+        // A drain timeout must never leave a detached, half-closed process.
+        yield* Effect.uninterruptible(stopSessionInternal(owner));
+      }
+      return sessions.size === 0;
+    }),
     shouldRefreshSession: (session) =>
       Effect.gen(function* () {
         const owner = sessions.get(session.threadId);
