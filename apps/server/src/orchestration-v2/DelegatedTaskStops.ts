@@ -1,3 +1,4 @@
+import { launchRunId } from "./WakeOrigins.ts";
 import { stillDelegated, parentStopped } from "./DelegatedFollowUp.ts";
 import { CommandId, type OrchestrationEvent, type RunId, type ThreadId } from "@notcodex/contracts";
 import * as Effect from "effect/Effect";
@@ -17,9 +18,11 @@ export const delegatedStopCandidates = (sql: SqlClient.SqlClient, scope: StopSco
     status: string;
   }>`SELECT
         json_extract(e.metadata_json,'$.delegatedTask.parentThreadId') AS parent,
-        e.stream_id AS threadId, e.event_id AS runId, e.command_id AS taskId, r.status
+        r.thread_id AS threadId, r.run_id AS runId, r.status,
+        CASE WHEN r.run_id=e.event_id THEN e.command_id ELSE 'wake:'||r.run_id END AS taskId
       FROM orchestration_v2_projection_runs r INDEXED BY idx_stoppable_runs
-      CROSS JOIN orchestration_events e ON r.run_id=e.event_id AND r.thread_id=e.stream_id
+      CROSS JOIN orchestration_events e ON r.thread_id=e.stream_id
+        AND e.event_id=${launchRunId(sql)}
       LEFT JOIN projection_thread_sessions s ON s.thread_id=e.stream_id
       WHERE r.status IN ('preparing','queued','running')
         AND e.event_type='thread.turn-start-requested' AND json_valid(e.metadata_json)

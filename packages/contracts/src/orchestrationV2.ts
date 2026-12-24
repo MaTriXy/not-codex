@@ -57,6 +57,8 @@ export const OrchestrationV2Run = Schema.Struct({
     Schema.Struct({
       eventSequence: PositiveInt,
       taskIds: Schema.Array(RuntimeTaskId),
+      /** Local launch resolved by the server when all jobs share a parent. */
+      delegatedFromRunId: Schema.optionalKey(RunId),
     }),
   ),
   manualContinuationOfRunId: Schema.optionalKey(RunId),

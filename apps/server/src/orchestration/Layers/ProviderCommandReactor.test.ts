@@ -11309,6 +11309,131 @@ describe("ProviderCommandReactor", () => {
     expect(remote).not.toMatch(/SCAN (n|peer_outgoing_tasks)\b/);
   });
 
+  it.each(["before", "after", "mixed", "detached", "reused", "chained", "manual"] as const)(
+    "checks ownership when a parent stops a delegated wake (%s)",
+    async (mode) => {
+      const instanceId = ProviderInstanceId.make("claudeAgent");
+      const h = await createHarness({
+        threadModelSelection: { instanceId, model: "claude-sonnet-4-6" },
+      });
+      const turn = turnFor("thread-1");
+      const { scope, input } = delegationFixture(turn, instanceId);
+      try {
+        const tasks = await h.delegated();
+        await h.runEffect(h.engine.dispatch(turn));
+        await waitFor(async () => (await h.history()).runs[0]?.status === "running");
+        await makeActiveSessionSetter(h, turn, instanceId, "claudeAgent")("turn-1");
+        const turnId = asTurnId("child-running");
+        h.sendTurn.mockImplementationOnce((request) =>
+          Effect.succeed({ threadId: (request as { threadId: ThreadId }).threadId, turnId }),
+        );
+        const { childThreadId: threadId } = await h.runEffect(tasks.delegate(scope, input));
+        const child = async () => (await h.history(0, threadId)).runs;
+        await waitFor(async () => (await child())[0]?.status === "running");
+        const set = makeActiveSessionSetter(h, { ...turn, threadId }, instanceId, "claudeAgent");
+        await set(turnId);
+        const makeWake = (id: string) => {
+          const wake = backgroundWake(id);
+          return {
+            ...wake,
+            threadId,
+            session: { ...wake.session, threadId, providerInstanceId: instanceId },
+          };
+        };
+        const next = makeWake("child-wake");
+        const createdAt = next.createdAt;
+        const startJob = (id: TurnId, sequence: number) =>
+          h.runEffect(
+            h.engine.dispatch({
+              type: "thread.activity.append",
+              threadId,
+              commandId: CommandId.make("build-" + id),
+              createdAt,
+              activity: {
+                id: EventId.make("build-" + id),
+                createdAt,
+                turnId: id,
+                sequence,
+                kind: "task.started",
+                tone: "info",
+                summary: "build",
+                payload: { taskId: "build", taskType: "local_bash" },
+              },
+            }),
+          );
+        await startJob(turnId, 1);
+        await set(null);
+        await waitFor(async () => (await child())[0]?.status === "completed");
+        if (mode === "chained") {
+          const prior = makeWake("first-wake");
+          await h.runEffect(h.engine.dispatch(prior));
+          await startJob(prior.session.activeTurnId, 2);
+          await h.runEffect(h.engine.dispatch(finishWake(prior)));
+        }
+        if (mode === "manual") {
+          const manual = asTurnId("manual");
+          h.sendTurn.mockImplementationOnce(() => Effect.succeed({ threadId, turnId: manual }));
+          await h.runEffect(h.engine.dispatch(turnFor(threadId)));
+          await waitFor(async () => (await child())[1]?.status === "running");
+          await set(manual);
+          await startJob(manual, 2);
+          await h.runEffect(
+            h.engine.dispatch(
+              finishWake({ ...next, session: { ...next.session, activeTurnId: manual } }),
+            ),
+          );
+        }
+        const stop = () =>
+          h.runEffect(
+            h.engine.dispatch({
+              type: "thread.turn.interrupt",
+              commandId: CommandId.make("stop-owner"),
+              threadId: scope.threadId,
+              turnId: asTurnId("turn-1"),
+              createdAt,
+            }),
+          );
+        if (mode === "before") {
+          await stop();
+          await h.drain();
+        }
+        await h.runEffect(
+          h.engine.dispatch({
+            ...next,
+            backgroundWake: {
+              ...next.backgroundWake,
+              taskIds:
+                mode === "mixed"
+                  ? [...next.backgroundWake.taskIds, RuntimeTaskId.make("unknown")]
+                  : next.backgroundWake.taskIds,
+            },
+          }),
+        );
+        expect((await child()).at(-1)?.status).toBe("running");
+        if (mode === "reused") await startJob(next.session.activeTurnId, 2);
+        if (mode === "detached") {
+          const sql = await h.peerSql();
+          await h.runEffect(
+            sql`INSERT INTO orchestration_v2_detached_task_runs(run_id) VALUES(${(await child())[0]!.id})`,
+          );
+        }
+        await stop();
+        await stop();
+        await h.drain();
+        const owned = mode !== "mixed" && mode !== "detached" && mode !== "manual";
+        expect((await h.awareness(threadId)).run?.delegated).toBe(owned);
+        expect(
+          h.interruptTurn.mock.calls
+            .map(([i]) => i)
+            .filter((i) => (i as { threadId: ThreadId }).threadId === threadId),
+        ).toEqual(owned ? [expect.objectContaining({ turnId: next.session.activeTurnId })] : []);
+        expect((await child())[0]?.status).toBe("completed");
+      } finally {
+        McpProviderSession.clearMcpProviderSession(scope.threadId);
+      }
+    },
+  );
+
   it("checks only open runs before looking up delegated stop events", async () => {
     const h = await createHarness();
     const sql = await h.peerSql();
@@ -11318,6 +11443,7 @@ describe("ProviderCommandReactor", () => {
         sql<{ detail: string }>`EXPLAIN QUERY PLAN ${delegatedStopCandidates(sql, scope)}`,
       );
       expect(plan[0]?.detail).toContain("idx_stoppable_runs");
+      expect(plan.map((r) => r.detail).join("\n")).toMatch(/SEARCH e .*\bevent_id=\?/);
       expect(plan.some(({ detail }) => detail.startsWith("SCAN e "))).toBe(false);
     }
   });
