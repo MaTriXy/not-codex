@@ -1,3 +1,4 @@
+import { openThreadRoute, useSidebarNavigationKey } from "../lib/sideChatNavigation";
 import { visibleThreadPullRequest, visibleBranchStatus } from "@notcodex/shared/sourceControl";
 import { threadWorkspaceMenuItems } from "./threadActionMenu.logic";
 import { openWorkspaceMove } from "~/state/threadWorkspace";
@@ -116,7 +117,7 @@ import { vcsEnvironment } from "../state/vcs";
 import { threadEnvironment } from "../state/threads";
 import { useEnvironmentQuery } from "../state/query";
 import { useAtomCommand } from "../state/use-atom-command";
-import { buildThreadRouteParams, resolveThreadRouteTarget } from "../threadRoutes";
+import { resolveThreadRouteTarget } from "../threadRoutes";
 import { formatRelativeTimeLabel, parseTimestampDate } from "../timestampFormat";
 import type { SidebarThreadSummary } from "../types";
 import { ThreadWorktreeIndicator } from "./ThreadStatusIndicators";
@@ -1871,6 +1872,7 @@ export default function SidebarV2() {
   // memoization. The ref keeps shift-range-select working against the list as
   // rendered at click time.
   const orderedThreadKeysRef = useRef(orderedThreadKeys);
+  const navigationKey = useSidebarNavigationKey(routeThreadRef, orderedThreadKeys);
   orderedThreadKeysRef.current = orderedThreadKeys;
   const threadByKey = useMemo(
     () =>
@@ -1940,7 +1942,7 @@ export default function SidebarV2() {
       }
       void router.navigate({
         to: "/$environmentId/$threadId",
-        params: buildThreadRouteParams(threadRef),
+        params: openThreadRoute(threadRef),
       });
     },
     [clearSelection, isMobile, router, setOpenMobile, setSelectionAnchor],
@@ -2838,7 +2840,7 @@ export default function SidebarV2() {
         navigateToThreadKey(
           resolveAdjacentThreadId({
             threadIds: orderedThreadKeys,
-            currentThreadId: routeThreadKey,
+            currentThreadId: navigationKey,
             direction: traversalDirection,
           }),
         );
@@ -2855,7 +2857,7 @@ export default function SidebarV2() {
     navigateToThread,
     orderedThreadKeys,
     routeTerminalOpen,
-    routeThreadKey,
+    navigationKey,
     threadByKey,
   ]);
 
@@ -3174,7 +3176,7 @@ export default function SidebarV2() {
                       // the wake signal must survive the trip. Still-snoozed
                       // rows resolve to null on their own.
                       wokeAt={threadWokeAt(thread, { now: snoozeNow })}
-                      isActive={routeThreadKey === threadKey}
+                      isActive={navigationKey === threadKey}
                       jumpLabel={showJumpHints ? (jumpLabelByKey.get(threadKey) ?? null) : null}
                       currentEnvironmentId={primaryEnvironmentId}
                       environmentLabel={environmentLabelById.get(thread.environmentId) ?? null}

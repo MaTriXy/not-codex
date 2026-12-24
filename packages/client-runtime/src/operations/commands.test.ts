@@ -33,6 +33,7 @@ import {
   archiveThread,
   createProject,
   createSideChat,
+  discardUnusedSideChat,
   controlQueue,
   cancelQueuedRun,
   queueThreadMessage,
@@ -98,6 +99,22 @@ describe("side chat delivery", () => {
     interactionMode: "default",
     messageDispatchSource: "web",
   } as const;
+
+  it.effect("sends only a guarded side chat cleanup command", () =>
+    Effect.gen(function* () {
+      const calls: ClientOrchestrationCommand[] = [];
+      const supervisor = yield* makeSupervisor(calls);
+      const input = {
+        threadId,
+        parentThreadId: ThreadId.make("parent"),
+        commandId: CommandId.make("close"),
+      };
+      yield* discardUnusedSideChat(input).pipe(
+        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+      );
+      expect(calls).toEqual([{ ...input, type: "thread.side-chat.discard-unused" }]);
+    }).pipe(Effect.provide(TEST_CRYPTO_LAYER)),
+  );
 
   it.effect("reuses the exact fork command on two new sessions and stops after a third loss", () =>
     Effect.gen(function* () {

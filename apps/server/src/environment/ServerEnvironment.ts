@@ -228,6 +228,7 @@ export const make = Effect.gen(function* () {
       threadMergeBack: true,
       threadFork: true,
       sideChats: true,
+      discardUnusedSideChats: true,
       threadWorkspaceMove: true,
       threadModelSelection: true,
       queueAfterActive: true,

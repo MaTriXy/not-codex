@@ -6320,6 +6320,82 @@ describe("ProviderCommandReactor", () => {
     );
     expect((await h.awareness(threadId)).ancestors).toEqual([]);
   });
+  const discardUnusedSideChat = {
+    type: "thread.side-chat.discard-unused",
+    commandId: CommandId.make("discard-side-chat"),
+    parentThreadId: sideChat.sourceThreadId,
+    threadId: sideChat.threadId,
+  } as const;
+
+  it("discards only a matching unused side chat and replays its receipt", async () => {
+    const h = await createHarness();
+    await h.runEffect(h.engine.dispatch(sideChat));
+    for (const [commandId, overrides] of [
+      ["wrong-parent", { parentThreadId: ThreadId.make("other") }],
+      ["parent", { threadId: sideChat.sourceThreadId }],
+    ] as const) {
+      await expect(
+        h.runEffect(
+          h.engine.dispatch({
+            ...discardUnusedSideChat,
+            ...overrides,
+            commandId: CommandId.make(commandId),
+          }),
+        ),
+      ).rejects.toThrow(/open side chat/);
+    }
+    expect(await h.detail(sideChat.threadId)).not.toBeNull();
+    const ack = await h.runEffect(h.engine.dispatch(discardUnusedSideChat));
+    expect(await h.detail(sideChat.threadId)).toBeNull();
+    expect(await h.detail(sideChat.sourceThreadId)).not.toBeNull();
+    expect(await h.runEffect(h.engine.dispatch(discardUnusedSideChat))).toEqual({
+      ...ack,
+      replayed: true,
+    });
+  });
+
+  it("keeps a side chat when another client sent a question before tab closure", async () => {
+    const h = await createHarness({ serverActivation: Effect.never });
+    await h.runEffect(h.engine.dispatch(sideChat));
+    const sent = await h.runEffect(h.engine.dispatch(turnFor(sideChat.threadId)));
+    const ack = await h.runEffect(h.engine.dispatch(discardUnusedSideChat));
+    expect(ack.sequence).toBe(sent.sequence);
+    expect((await h.detail(sideChat.threadId))?.messages[0]?.text).toBe("message for side-thread");
+    expect(await h.runEffect(h.engine.dispatch(discardUnusedSideChat))).toEqual({
+      ...ack,
+      replayed: true,
+    });
+  });
+
+  it("protects a message without a provider run, turn or session across restart", async () => {
+    const options = {
+      baseDir: NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-unused-side-")),
+      fileBacked: true,
+    };
+    const h = await createHarness(options);
+    await h.runEffect(h.engine.dispatch(sideChat));
+    const appended = await h.runEffect(
+      h.engine.dispatch({
+        type: "thread.message.assistant.delta",
+        commandId: CommandId.make("legacy-side-message"),
+        threadId: sideChat.threadId,
+        messageId: asMessageId("legacy-side-message"),
+        createdAt: fork.createdAt,
+        delta: "Keep this message",
+      }),
+    );
+    expect(await h.detail(sideChat.threadId)).toMatchObject({ session: null, latestTurn: null });
+    const ack = await h.runEffect(h.engine.dispatch(discardUnusedSideChat));
+    expect(ack.sequence).toBe(appended.sequence);
+    await closeHarness();
+    const r = await createHarness(options);
+    expect(await r.runEffect(r.engine.dispatch(discardUnusedSideChat))).toEqual({
+      ...ack,
+      replayed: true,
+    });
+    expect((await r.detail(sideChat.threadId))?.messages[0]?.text).toBe("Keep this message");
+  });
+
   it("opens a side chat before a stable turn and protects the shared folder", async () => {
     const h = await createHarness();
     const ack = await h.runEffect(h.engine.dispatch(sideChat));
@@ -6378,6 +6454,9 @@ describe("ProviderCommandReactor", () => {
     expect(
       (await h.archived()).threads.find((t) => t.id === sideChat.threadId)?.sideChatOf,
     ).toEqual(sideChatOf);
+    await expect(h.runEffect(h.engine.dispatch(discardUnusedSideChat))).rejects.toThrow(
+      /open side chat/,
+    );
     await h.runEffect(
       h.engine.dispatch({
         type: "thread.unarchive",

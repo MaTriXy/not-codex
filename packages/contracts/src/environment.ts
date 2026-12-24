@@ -75,6 +75,7 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   threadMergeBack: Schema.optionalKey(Schema.Boolean),
   threadFork: Schema.optionalKey(Schema.Boolean),
   sideChats: Schema.optionalKey(Schema.Boolean),
+  discardUnusedSideChats: Schema.optionalKey(Schema.Boolean),
   threadWorkspaceMove: Schema.optionalKey(Schema.Boolean),
   threadModelSelection: Schema.optionalKey(Schema.Boolean),
   /** Server can delay message.dispatch until the active turn finishes. */

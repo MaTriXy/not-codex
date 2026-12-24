@@ -927,6 +927,14 @@ const ThreadCreateCommand = Schema.Struct({
   createdAt: IsoDateTime,
 });
 
+// A separate tag prevents older servers from decoding this as an unconditional delete.
+const ThreadSideChatDiscardUnusedCommand = Schema.Struct({
+  type: Schema.Literal("thread.side-chat.discard-unused"),
+  commandId: CommandId,
+  threadId: ThreadId,
+  parentThreadId: ThreadId,
+});
+
 const ThreadDeleteCommand = Schema.Struct({
   type: Schema.Literal("thread.delete"),
   commandId: CommandId,
@@ -1416,6 +1424,7 @@ const DispatchableClientOrchestrationCommand = Schema.Union([
   ThreadForkCommand,
   ThreadMergeBackCommand,
   ThreadSideChatCreateCommand,
+  ThreadSideChatDiscardUnusedCommand,
   ThreadDeleteCommand,
   ThreadArchiveCommand,
   ThreadUnarchiveCommand,
@@ -1461,6 +1470,7 @@ export const ClientOrchestrationCommand = Schema.Union([
   ThreadForkCommand,
   ThreadMergeBackCommand,
   ThreadSideChatCreateCommand,
+  ThreadSideChatDiscardUnusedCommand,
   ThreadDeleteCommand,
   ThreadArchiveCommand,
   ThreadUnarchiveCommand,

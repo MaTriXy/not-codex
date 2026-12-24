@@ -139,6 +139,41 @@ export const makeEventSink = Effect.gen(function* () {
           const committedEvents: OrchestrationEvent[] = [];
           const attachmentCleanups: Effect.Effect<void>[] = [];
           let nextCommandReadModel = commandReadModel;
+          const accept = (acceptedAt: string, resultSequence: number) =>
+            commandReceiptRepository.insert({
+              commandType: command.type,
+              commandId: command.commandId,
+              aggregateKind: aggregate.aggregateKind,
+              aggregateId: aggregate.aggregateId,
+              acceptedAt,
+              resultSequence,
+              status: "accepted",
+              error: null,
+            });
+          if (command.type === "thread.side-chat.discard-unused") {
+            // Check in the same transaction as deletion. A send from another
+            // client may already have committed since the tab was closed.
+            const thread = commandReadModel.threads.find((t) => t.id === command.threadId);
+            const deletion = eventBases[0];
+            if (!thread || deletion?.type !== "thread.deleted" || eventBases.length !== 1)
+              return yield* new OrchestrationCommandInvariantError({
+                commandType: command.type,
+                detail: "Expected a single side chat deletion.",
+              });
+            if (
+              thread.session ||
+              thread.latestTurn ||
+              (yield* sql`SELECT 1 WHERE
+                EXISTS (SELECT 1 FROM orchestration_v2_projection_runs WHERE thread_id=${command.threadId})
+                OR EXISTS (SELECT 1 FROM projection_thread_messages WHERE thread_id=${command.threadId})`)
+                .length
+            ) {
+              // Record the no-op so a retry cannot delete the chat later.
+              const lastSequence = commandReadModel.snapshotSequence;
+              yield* accept(deletion.occurredAt, lastSequence);
+              return { committedEvents, attachmentCleanups, lastSequence, nextCommandReadModel };
+            }
+          }
           if (command.type === "run.resume") {
             const control = yield* outbox.runs.threadControl(command.threadId);
             if (
@@ -1054,16 +1089,7 @@ export const makeEventSink = Effect.gen(function* () {
             });
           }
 
-          yield* commandReceiptRepository.insert({
-            commandType: command.type,
-            commandId: command.commandId,
-            aggregateKind: aggregate.aggregateKind,
-            aggregateId: aggregate.aggregateId,
-            acceptedAt: lastSavedEvent.occurredAt,
-            resultSequence: lastSavedEvent.sequence,
-            status: "accepted",
-            error: null,
-          });
+          yield* accept(lastSavedEvent.occurredAt, lastSavedEvent.sequence);
 
           return {
             committedEvents,

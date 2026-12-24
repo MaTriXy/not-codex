@@ -1,5 +1,7 @@
 "use client";
 
+import { openThreadRoute } from "../lib/sideChatNavigation";
+
 import {
   scopeProjectRef,
   scopeThreadRef,
@@ -576,9 +578,7 @@ function OpenCommandPaletteDialog(props: {
       if (latestThread) {
         await navigate({
           to: "/$environmentId/$threadId",
-          params: buildThreadRouteParams(
-            scopeThreadRef(latestThread.environmentId, latestThread.id),
-          ),
+          params: openThreadRoute(scopeThreadRef(latestThread.environmentId, latestThread.id)),
         });
         return;
       }
@@ -657,7 +657,7 @@ function OpenCommandPaletteDialog(props: {
         runThread: async (thread) => {
           await navigate({
             to: "/$environmentId/$threadId",
-            params: buildThreadRouteParams(scopeThreadRef(thread.environmentId, thread.id)),
+            params: openThreadRoute(scopeThreadRef(thread.environmentId, thread.id)),
           });
         },
       }),
@@ -1247,9 +1247,7 @@ function OpenCommandPaletteDialog(props: {
         if (latestThread) {
           await navigate({
             to: "/$environmentId/$threadId",
-            params: buildThreadRouteParams(
-              scopeThreadRef(latestThread.environmentId, latestThread.id),
-            ),
+            params: openThreadRoute(scopeThreadRef(latestThread.environmentId, latestThread.id)),
           });
         } else {
           const navigationResult = await settlePromise(() =>

@@ -8,6 +8,7 @@ import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   isClearComposerCommand,
 } from "@notcodex/shared/composerTrigger";
+import { canDiscardSideChat, openThreadRoute, trackSideChatSend } from "../lib/sideChatNavigation";
 import { useStartSideChat } from "../hooks/useStartSideChat";
 import { parseSideChatCommand, quoteSideChatReply } from "../lib/sideChat";
 import { MergeBackButton } from "./chat/MergeBackButton";
@@ -1231,6 +1232,12 @@ function SideChatPane({ parent, threadId }: { parent: ScopedThreadRef; threadId:
 
 function SideChatLinks({ parent }: { parent: ScopedThreadRef }) {
   const chats = useAtomValue(environmentThreadShells.sideChatsAtom(parent));
+  const navigate = useNavigate();
+  const openChat = (threadId: ThreadId, alternate: boolean) => {
+    const params = openThreadRoute(scopeThreadRef(parent.environmentId, threadId), alternate);
+    if (params.threadId !== parent.threadId)
+      void navigate({ to: "/$environmentId/$threadId", params });
+  };
   if (!chats.length) return null;
   return (
     <nav
@@ -1244,7 +1251,10 @@ function SideChatLinks({ parent }: { parent: ScopedThreadRef }) {
           type="button"
           dir="auto"
           className="max-w-56 shrink-0 truncate rounded-md bg-muted px-2 py-1 hover:bg-accent hover:text-accent-foreground"
-          onClick={() => useRightPanelStore.getState().openSideChat(parent, chat.id)}
+          onClick={(event) => openChat(chat.id, event.metaKey || event.ctrlKey)}
+          onAuxClick={(event) => {
+            if (event.button === 1) openChat(chat.id, true);
+          }}
         >
           {chat.title}
         </button>
@@ -1284,6 +1294,9 @@ function ChatViewContent(props: ChatViewProps) {
   const closeTerminalMutation = useAtomCommand(terminalEnvironment.close, "terminal close");
   const startSideChat = useStartSideChat();
   const createThread = useAtomCommand(threadEnvironment.create, { reportFailure: false });
+  const discardUnusedSideChat = useAtomCommand(threadEnvironment.discardUnusedSideChat, {
+    reportFailure: false,
+  });
   const deleteThread = useAtomCommand(threadEnvironment.delete, { reportFailure: false });
   const updateThreadMetadata = useAtomCommand(threadEnvironment.updateMetadata, {
     reportFailure: false,
@@ -1796,6 +1809,28 @@ function ChatViewContent(props: ChatViewProps) {
     activeThread ? environmentShell.stateAtom(activeThread.environmentId) : null,
   );
   const activeEnvironmentBootstrapComplete = activeEnvironmentShell.data?.snapshot._tag === "Some";
+  useEffect(() => {
+    // A different client can archive or delete a child. A cached shell
+    // cannot establish absence. Removing a stale tab never sends a delete.
+    if (
+      !activeThreadRef ||
+      activeEnvironmentShell.data?.status !== "live" ||
+      !activeEnvironmentBootstrapComplete ||
+      !isServerThread
+    )
+      return;
+    for (const surface of rightPanelState.surfaces) {
+      if (surface.kind === "side-chat" && !sideChatTitles.has(surface.threadId))
+        useRightPanelStore.getState().closeSurface(activeThreadRef, surface.id);
+    }
+  }, [
+    activeEnvironmentBootstrapComplete,
+    activeEnvironmentShell.data?.status,
+    activeThreadRef,
+    isServerThread,
+    rightPanelState.surfaces,
+    sideChatTitles,
+  ]);
   const activeProjectKey = activeProject
     ? `${activeProject.environmentId}:${activeProject.workspaceRoot}`
     : null;
@@ -3967,6 +4002,15 @@ function ChatViewContent(props: ChatViewProps) {
       if (!activeThreadRef) return;
 
       for (const surface of surfaces) {
+        if (surface.kind === "side-chat" && workspaceCapabilities?.discardUnusedSideChats) {
+          const child = scopeThreadRef(activeThreadRef.environmentId, surface.threadId);
+          if (canDiscardSideChat(activeThreadRef, child)) {
+            void discardUnusedSideChat({
+              environmentId: child.environmentId,
+              input: { threadId: child.threadId, parentThreadId: activeThreadRef.threadId },
+            });
+          }
+        }
         if (surface.kind === "preview" && surface.resourceId) {
           void closePreviewSession({
             closePreview,
@@ -3989,6 +4033,8 @@ function ChatViewContent(props: ChatViewProps) {
     [
       activeThreadRef,
       activePreviewState.sessions,
+      workspaceCapabilities?.discardUnusedSideChats,
+      discardUnusedSideChat,
       closePreview,
       closeTerminalMutation,
       storeCloseTerminal,
@@ -7138,7 +7184,11 @@ function ChatViewContent(props: ChatViewProps) {
                         composerElementContextsRef={composerElementContextsRef}
                         freshContextAvailable={freshContextAvailable}
                         sideChatsAvailable={canStartSideChat}
-                        onSend={onSend}
+                        onSend={
+                          threadDetail?.sideChatOf
+                            ? (...args) => trackSideChatSend(routeThreadRef, () => onSend(...args))
+                            : onSend
+                        }
                         canQueueMessage={canQueueMessage}
                         canRestartRun={!freshArm && !!restartTurnId}
                         restartProviders={

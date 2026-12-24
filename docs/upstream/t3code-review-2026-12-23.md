@@ -1730,9 +1730,22 @@ child ID and the send stage in SQLite under a digest of the parent, question
 and draft attachment IDs. Confirmation after a restart skips file uploads
 and permission changes. An accepted question clears only its original draft.
 
-Side chats remain in the thread list
-so their actions stay available. Keep `50c1c5dc53` open for dedicated navigation,
-unused chat cleanup and linked references through `@`.
+Side chats remain in the thread list so their actions stay available.
+Both web sidebars and the command palette open a side chat beside its parent
+by default. The main view is available through the `sideThreadOpenTarget`
+setting and alternate clicks. Message search keeps the full route and anchor.
+Keyboard navigation follows the visible child row when its tab is active.
+
+An explicit tab close checks for draft content and sends in progress.
+A server with `discardUnusedSideChats` accepts `thread.side-chat.discard-unused`.
+A separate command prevents older servers from ignoring a guard on `thread.delete`.
+The server checks the parent and archive state before it checks for runs and
+messages in the write transaction. It records a receipt even when it keeps
+the conversation. The client removes stale tabs only after a live snapshot.
+Hiding the panel does not discard a chat.
+
+Keep `50c1c5dc53` open for linked references through `@`. Track subagents,
+linked environments and mobile navigation under `7c6e889ddb`.
 
 ## Provider recovery after thread deletion
 

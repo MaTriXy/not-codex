@@ -9,6 +9,7 @@ import {
   type CreateSideChatInput,
   type CreateThreadInput,
   type DeleteThreadInput,
+  type DiscardUnusedSideChatInput,
   type QueueThreadMessageInput,
   type SteerThreadMessageInput,
   type SetThreadModelSelectionInput,
@@ -43,6 +44,7 @@ import {
   createSideChat,
   createThread,
   deleteThread,
+  discardUnusedSideChat,
   queueThreadMessage,
   steerThreadMessage,
   setThreadModelSelection,
@@ -141,6 +143,12 @@ export function createThreadEnvironmentAtoms<R, E>(
     createSideChat: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:side-chat:create",
       execute: (input: CreateSideChatInput) => createSideChat(input),
+      scheduler,
+      concurrency,
+    }),
+    discardUnusedSideChat: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:side-chat:discard-unused",
+      execute: (input: DiscardUnusedSideChatInput) => discardUnusedSideChat(input),
       scheduler,
       concurrency,
     }),
