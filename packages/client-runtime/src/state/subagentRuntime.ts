@@ -17,6 +17,7 @@
  * folding (completion can create an agent; a late start only fills
  * metadata).
  */
+import { threadKey } from "./entities.ts";
 import { canStopDelegatedTask, isLiveDelegatedTask } from "@notcodex/shared/backgroundTasks";
 import {
   EventId,
@@ -345,6 +346,7 @@ function getOrCreate(
 export function delegatedTaskAgents(
   parent: ThreadId | undefined,
   snapshot: DelegatedTaskSnapshot | null | undefined,
+  activeLinkedChildren?: ReadonlySet<string>,
 ): readonly RuntimeSubagent[] {
   if (!snapshot || snapshot.threadId !== parent) return [];
   const agents = new Map<string, MutableAgent>();
@@ -368,6 +370,14 @@ export function delegatedTaskAgents(
               : task.status;
       const stoppable = canStopDelegatedTask(task);
       const remote = "environmentId" in task ? task : null;
+      const reopened = !!(
+        remote?.childThreadId &&
+        remote.completedAt &&
+        !isLiveDelegatedTask(remote) &&
+        activeLinkedChildren?.has(
+          threadKey({ environmentId: remote.environmentId, threadId: remote.childThreadId }),
+        )
+      );
       return {
         ...base,
         kind: "subagent" as const,
@@ -381,26 +391,28 @@ export function delegatedTaskAgents(
         archived: task.archived,
         ...(stoppable ? { stopLaunchId: task.launchId } : {}),
         activationCount: 1,
-        status,
-        startedAt: task.startedAt,
-        completedAt: task.background ? null : task.completedAt,
+        status: reopened ? ("running" as const) : status,
+        startedAt: reopened ? null : task.startedAt,
+        completedAt: reopened || task.background ? null : task.completedAt,
         updatedAt: task.completedAt ?? task.startedAt ?? task.requestedAt,
-        progress: remote?.stopping
-          ? "Stopping"
-          : remote?.offline
-            ? "Reconnecting"
-            : task.needsInput
-              ? task.status === "queued"
-                ? "Queue paused"
-                : "Needs input"
-              : task.background
-                ? "Working in background"
-                : task.status === "queued"
-                  ? "Queued"
-                  : status === "pending"
-                    ? "Starting"
-                    : null,
-        result: task.background ? null : task.summary,
+        progress: reopened
+          ? "Active on linked server"
+          : remote?.stopping
+            ? "Stopping"
+            : remote?.offline
+              ? "Reconnecting"
+              : task.needsInput
+                ? task.status === "queued"
+                  ? "Queue paused"
+                  : "Needs input"
+                : task.background
+                  ? "Working in background"
+                  : task.status === "queued"
+                    ? "Queued"
+                    : status === "pending"
+                      ? "Starting"
+                      : null,
+        result: reopened || task.background ? null : task.summary,
       };
     });
 }

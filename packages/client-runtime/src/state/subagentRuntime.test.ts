@@ -996,6 +996,24 @@ describe("delegated task panel", () => {
       launchId: linked.launchId,
       delegated: true,
     });
+    const [reopened] = delegatedTaskAgents(
+      threadId,
+      {
+        threadId,
+        tasks: [],
+        linkedTasks: [
+          { ...linked, status: "completed", completedAt: task.requestedAt, summary: "Old report" },
+        ],
+      },
+      new Set(["remote\u0000" + task.childThreadId]),
+    );
+    expect(reopened).toMatchObject({
+      status: "running",
+      startedAt: null,
+      completedAt: null,
+      result: null,
+    });
+    expect(canStopSubagent(reopened!)).toBe(false);
     const [offline] = delegatedTaskAgents(threadId, {
       threadId,
       tasks: [],

@@ -3,6 +3,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   ThreadId,
+  type TaskRelationship,
   type OrchestrationShellSnapshot,
   type OrchestrationThread,
 } from "@notcodex/contracts";
@@ -178,7 +179,13 @@ function makeHarness() {
     catalogValueAtom,
     snapshotAtom,
   });
+  const phase = Atom.make<{ connection: { phase: "connected" | "offline" } }>({
+    connection: { phase: "offline" },
+  });
+  const edges = Atom.make<readonly TaskRelationship[]>([]);
   const threadShells = createEnvironmentThreadShellAtoms({
+    presentationAtom: () => phase,
+    relationshipsAtom: () => edges,
     catalogValueAtom,
     snapshotAtom,
   });
@@ -187,6 +194,9 @@ function makeHarness() {
   );
 
   return {
+    phase,
+    shellStateAtoms,
+    edges,
     registry: AtomRegistry.make(),
     shellStateAtom: shellStateAtoms(ENVIRONMENT_ID),
     threadStateAtom: (threadId: ThreadId) => threadStateAtoms(`${ENVIRONMENT_ID}\u0000${threadId}`),
@@ -197,6 +207,95 @@ function makeHarness() {
 }
 
 describe("environment entity projections", () => {
+  it("observes reopened children only while connected and ignores unrelated parent edits", () => {
+    const { registry, threadShells, edges, shellStateAtoms, phase } = makeHarness();
+    const other = EnvironmentId.make("linked");
+    const parent = threadShells.threadShellAtom({
+      environmentId: ENVIRONMENT_ID,
+      threadId: THREAD_ID,
+    });
+    const child = threadShells.threadShellAtom({ environmentId: other, threadId: OTHER_THREAD_ID });
+    registry.set(edges, [
+      {
+        parentThreadId: THREAD_ID,
+        childEnvironmentId: other,
+        childThreadId: OTHER_THREAD_ID,
+        status: "idle",
+      },
+    ]);
+    registry.set(
+      shellStateAtoms(other),
+      AsyncResult.success(
+        shellState({
+          ...SNAPSHOT,
+          threads: [{ ...THREAD_SHELL, id: OTHER_THREAD_ID, backgroundLiveness: "working" }],
+        }),
+      ),
+    );
+    expect(registry.get(parent)?.delegatedActivity).toBeUndefined();
+    registry.set(phase, { connection: { phase: "connected" } });
+    expect(registry.get(parent)?.delegatedActivity).toBe("working");
+    expect(registry.get(parent)?.activeLinkedChildren?.size).toBe(1);
+    const before = registry.get(child);
+    const change = (title: string) =>
+      registry.set(
+        shellStateAtoms(ENVIRONMENT_ID),
+        AsyncResult.success(
+          shellState({ ...SNAPSHOT, threads: [{ ...THREAD_SHELL, title, branch: "feature" }] }),
+        ),
+      );
+    change(THREAD_SHELL.title);
+    expect(registry.get(child)).toBe(before);
+    change("Renamed");
+    expect(registry.get(child)?.taskParent?.title).toBe("Renamed");
+    registry.set(phase, { connection: { phase: "offline" } });
+    expect(registry.get(parent)?.activeLinkedChildren).toBeUndefined();
+    expect(registry.get(parent)?.delegatedActivity).toBeUndefined();
+    registry.dispose();
+  });
+
+  it("scopes child links by environment and updates only affected shells", () => {
+    const { registry, threadShells, edges } = makeHarness();
+    const parent = threadShells.threadShellAtom({
+      environmentId: ENVIRONMENT_ID,
+      threadId: THREAD_ID,
+    });
+    const child = threadShells.threadShellAtom({
+      environmentId: ENVIRONMENT_ID,
+      threadId: OTHER_THREAD_ID,
+    });
+    const unrelated = registry.get(child);
+    const remote = {
+      parentThreadId: THREAD_ID,
+      childEnvironmentId: EnvironmentId.make("other"),
+      childThreadId: OTHER_THREAD_ID,
+      status: "working",
+    } as const;
+    registry.set(edges, [remote]);
+    expect(registry.get(parent)?.delegatedActivity).toBe("working");
+    expect(registry.get(child)).toBe(unrelated);
+    expect(registry.get(child)?.taskParent).toBeUndefined();
+    const local = { ...remote, childEnvironmentId: null, status: "input" } as const;
+    registry.set(edges, [local, remote]);
+    expect(registry.get(parent)?.delegatedActivity).toBe("input");
+    expect(registry.get(child)?.taskParent).toEqual({
+      title: "Thread",
+      environmentId: ENVIRONMENT_ID,
+      threadId: THREAD_ID,
+    });
+    const before = registry.get(child);
+    registry.set(edges, [
+      { ...local, status: "idle" },
+      { ...remote, status: "working", childThreadId: null },
+    ]);
+    expect(registry.get(parent)?.delegatedActivity).toBe("working");
+    expect(registry.get(child)).toBe(before);
+    registry.set(edges, []);
+    expect(registry.get(parent)?.delegatedActivity).toBeUndefined();
+    expect(registry.get(child)?.taskParent).toBeUndefined();
+    registry.dispose();
+  });
+
   it("composes detail collections with authoritative shell workspace metadata", () => {
     const messages: OrchestrationThread["messages"] = [];
     const detail = {

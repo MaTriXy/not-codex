@@ -1,3 +1,4 @@
+import type { EnvironmentThreadShell } from "@notcodex/client-runtime/state/shell";
 import { useAtomValue } from "@effect/atom-react";
 import { environmentThreadShells } from "../../state/threads";
 import type { ComposerAttachmentSource } from "../../lib/composerImages";
@@ -104,6 +105,7 @@ export interface ThreadDetailScreenProps {
   readonly environmentLabel: string | null;
   readonly onForkTurn?: ((turnId: TurnId) => void) | undefined;
   readonly mergeSourceTitle?: string | undefined;
+  readonly taskParent?: Pick<EnvironmentThreadShell, "id" | "title" | "environmentId"> | undefined;
   readonly forkSourceTitle?: string | undefined;
   readonly onNewSideChat?: (() => void) | undefined;
   readonly onOpenSideChat?: (threadId: ThreadId, environmentId?: EnvironmentId) => void;
@@ -712,6 +714,19 @@ export const ThreadDetailScreen = memo(function ThreadDetailScreen(props: Thread
           {props.mergeSourceTitle && (
             <Text className="px-4 py-2 text-xs text-foreground-secondary">
               Your next message will include recent context from {props.mergeSourceTitle}.
+            </Text>
+          )}
+          {props.taskParent && (
+            <Text
+              numberOfLines={2}
+              accessibilityRole="link"
+              onPress={() =>
+                props.taskParent &&
+                props.onOpenSideChat?.(props.taskParent.id, props.taskParent.environmentId)
+              }
+              className="px-4 py-2 text-xs text-foreground-secondary"
+            >
+              Delegated by {props.taskParent.title}
             </Text>
           )}
           {props.forkSourceTitle && (

@@ -89,6 +89,10 @@ it("shows background waits on phone and tablet thread rows", () => {
     projectId: ProjectId.make("p"),
     title: "Build",
   });
+  expect(resolveThreadStatus({ ...thread, delegatedActivity: "working" })?.kind).toBe("working");
+  expect(resolveThreadStatus({ ...thread, delegatedActivity: "input" })?.kind).toBe(
+    "awaiting-input",
+  );
   expect(resolveThreadStatus({ ...thread, backgroundTasks: [shell] })).toBeNull();
   const waiting = { ...thread, backgroundTasks: [{ ...shell, wait: "working" }] } as const;
   expect(resolveThreadStatus(waiting)?.kind).toBe("working");

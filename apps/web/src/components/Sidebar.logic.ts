@@ -103,6 +103,7 @@ type ThreadStatusInput = Pick<
   | "interactionMode"
   | "latestTurn"
   | "session"
+  | "delegatedActivity"
   | "backgroundTasks"
   | "backgroundLiveness"
 > & {
@@ -456,6 +457,7 @@ type SidebarV2StatusInput = Pick<
   | "hasPendingUserInput"
   | "session"
   | "backgroundLiveness"
+  | "delegatedActivity"
   | "backgroundTasks"
 >;
 
@@ -476,7 +478,7 @@ export function resolveSidebarV2Status(thread: SidebarV2StatusInput): SidebarV2S
   }
   // Background work outlives the turn: fleets read as working; monitoring
   // only when watch loops are the sole live work.
-  if (thread.backgroundLiveness === "working") {
+  if (thread.backgroundLiveness === "working" || thread.delegatedActivity === "working") {
     return "working";
   }
   if (thread.backgroundLiveness === "monitoring") {
@@ -622,8 +624,15 @@ export function sortSettledThreadsForSidebarV2<
     last transition when the turn projection lags behind. Malformed
     timestamps fall through to the next candidate, not just missing ones. */
 export function resolveWorkingStartedAt(
-  thread: Pick<SidebarThreadSummary, "latestTurn" | "session">,
+  thread: Pick<SidebarThreadSummary, "latestTurn" | "session" | "delegatedActivity">,
 ): string | null {
+  // An idle parent's last transition does not date the child's work.
+  if (
+    thread.delegatedActivity &&
+    thread.session?.status !== "running" &&
+    thread.session?.status !== "starting"
+  )
+    return null;
   const turn = thread.latestTurn;
   if (turn && turn.completedAt === null) {
     return firstValidTimestamp(turn.startedAt, turn.requestedAt, thread.session?.updatedAt);
@@ -700,7 +709,10 @@ export function resolveThreadStatusPill(input: {
   // workflow fleets read as plain Working; Monitoring is reserved for watch
   // loops (a parent agent babysitting a PR, tailing checks) with no other
   // live work. Same recede treatment as Working per inbox-zero.
-  if (thread.backgroundLiveness === "working") {
+  if (
+    thread.backgroundLiveness === "working" ||
+    (thread.delegatedActivity === "working" && thread.session?.status !== "error")
+  ) {
     return {
       label: "Working",
       colorClass: "text-sky-600 dark:text-sky-300/80",

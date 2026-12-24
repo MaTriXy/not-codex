@@ -4,6 +4,7 @@ import type {
   OrchestrationProjectShell,
   OrchestrationShellSnapshot,
   OrchestrationThread,
+  ScopedThreadRef,
   OrchestrationThreadShell,
   ThreadId,
 } from "@notcodex/contracts";
@@ -13,6 +14,9 @@ export interface EnvironmentProject extends OrchestrationProjectShell {
 }
 
 export interface EnvironmentThreadShell extends OrchestrationThreadShell {
+  readonly activeLinkedChildren?: ReadonlySet<string>;
+  readonly taskParent?: ScopedThreadRef & { readonly title: string };
+  readonly delegatedActivity?: "working" | "input";
   readonly environmentId: EnvironmentId;
 }
 

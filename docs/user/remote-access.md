@@ -276,6 +276,11 @@ Select the title to open the task after the receiving server creates its thread.
 Your device needs its own connection to that server to open the thread.
 A link between servers does not give your device access.
 
+The parent thread shows **Working** or **Awaiting Input** while its tasks run.
+If you can open both threads, select **Delegated by** in the child to return to the parent.
+A new turn in a completed child can show **Active on linked server**.
+Open that thread to manage the new turn.
+
 Select **Stop** to cancel the displayed task from the parent thread.
 The parent keeps running. If the receiving server is offline, the parent retries the request.
 

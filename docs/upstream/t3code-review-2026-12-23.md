@@ -2465,7 +2465,24 @@ Keep task status available on the parent while the receiving server reconnects.
 
 Open the child with the device's own connection to the receiving server.
 Send stop requests through the original parent and link.
-Review sidebar relationships, timeline tooltips and notification ownership separately.
+Review sidebar grouping, timeline tooltips and notification ownership separately.
+
+### Parent and child navigation
+
+Both web sidebar layouts and the mobile thread list use one relationship stream per connected parent server.
+The server advertises `taskRelationships` to compatible clients.
+Match the parent and child by environment and thread. A receipt never grants access to a thread.
+Local runs must still belong to the original project. Linked receipts must match the original server link.
+Migration 077 excludes messages that joined a running turn from the navigation index.
+
+A parent can show a task in progress when the device has no connection to the child server.
+The parent keeps its own approval, input and error state.
+A connected device can also see activity after someone reopens a completed child.
+Keep the new turn separate from the old result and its stop controls.
+
+Show a parent link only when the device can resolve one unambiguous parent.
+Recheck the parent title when it changes. Avoid refreshing the child on unrelated parent edits.
+Review notification ownership and automatic settlement before grouping children under parents by default.
 
 ## Continuing the review
 

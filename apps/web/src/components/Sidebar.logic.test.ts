@@ -17,6 +17,7 @@ import {
   resolveSidebarNewThreadSeedContext,
   resolveSidebarNewThreadEnvMode,
   resolveThreadRowClassName,
+  resolveWorkingStartedAt,
   resolveSidebarV2Status,
   resolveThreadStatusPill,
   shouldClearThreadSelectionOnMouseDown,
@@ -608,6 +609,33 @@ describe("resolveSidebarV2Status", () => {
 
   const idle = { hasPendingApprovals: false, hasPendingUserInput: false };
 
+  it("keeps parent actions ahead of child work in both sidebar layouts", () => {
+    const thread = {
+      ...idle,
+      latestTurn: null,
+      session: null,
+      interactionMode: "default",
+      hasActionableProposedPlan: false,
+      delegatedActivity: "working",
+    } as const;
+    expect(resolveSidebarV2Status(thread)).toBe("working");
+    expect(
+      resolveWorkingStartedAt({
+        ...thread,
+        session: { ...session, status: "ready", activeTurnId: null },
+      }),
+    ).toBeNull();
+    expect(resolveWorkingStartedAt({ ...thread, session })).toBe(session.updatedAt);
+    expect(resolveThreadStatusPill({ thread })?.label).toBe("Working");
+    const waiting = { ...thread, delegatedActivity: "input" } as const;
+    expect(resolveSidebarV2Status(waiting)).toBe("input");
+    expect(resolveThreadStatusPill({ thread: waiting })?.label).toBe("Awaiting Input");
+    expect(resolveSidebarV2Status({ ...waiting, session })).toBe("working");
+    expect(resolveSidebarV2Status({ ...waiting, hasPendingApprovals: true })).toBe("approval");
+    expect(resolveSidebarV2Status({ ...thread, session: { ...session, status: "error" } })).toBe(
+      "failed",
+    );
+  });
   it("shows background input between turns without overriding a live turn or approval", () => {
     const pending = {
       ...idle,

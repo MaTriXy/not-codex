@@ -43,6 +43,7 @@ export type EnvironmentSubscriptionRpcTag =
   | typeof AUTOMATION_WS_METHODS.subscribe
   | typeof ORCHESTRATION_WS_METHODS.subscribeShell
   | typeof ORCHESTRATION_WS_METHODS.subscribeThread
+  | typeof ORCHESTRATION_WS_METHODS.subscribeTaskRelationships
   | typeof ORCHESTRATION_WS_METHODS.subscribeDelegatedTasks
   | typeof WS_METHODS.subscribeAuthAccess
   | typeof WS_METHODS.subscribeServerConfig

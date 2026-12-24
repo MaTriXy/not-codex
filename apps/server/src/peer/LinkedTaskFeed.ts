@@ -60,8 +60,8 @@ export const readLinkedTasks = Effect.fn("LinkedTaskFeed.read")(function* (
 // A peer receipt has no local thread event. Wake only observers of this
 // parent, using their existing coalescing queue and subscription lifetime.
 export function makeLinkedTaskFeed(sql: SqlClient.SqlClient) {
-  const observers = new Map<ThreadId, Set<Queue.Queue<void>>>();
-  const watch = (id: ThreadId, queue: Queue.Queue<void>) =>
+  const observers = new Map<ThreadId | null, Set<Queue.Queue<void>>>();
+  const watch = (id: ThreadId | null, queue: Queue.Queue<void>) =>
     Effect.acquireRelease(
       Effect.sync(() => {
         const set = observers.get(id) ?? new Set<Queue.Queue<void>>();
@@ -78,6 +78,7 @@ export function makeLinkedTaskFeed(sql: SqlClient.SqlClient) {
   const changed = (id: ThreadId) =>
     Effect.sync(() => {
       for (const queue of observers.get(id) ?? []) Queue.offerUnsafe(queue, undefined);
+      for (const queue of observers.get(null) ?? []) Queue.offerUnsafe(queue, undefined);
     });
   const stop = Effect.fn("LinkedTaskFeed.stop")(function* (input: StopSubagentInput) {
     const [row] = yield* sql`UPDATE peer_outgoing_tasks SET cancel_requested=1,next_check=0
