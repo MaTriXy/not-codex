@@ -3863,6 +3863,19 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
           });
         });
         assert.equal((yield* grant(basic)).status, 403);
+        const history = (cookie: string) =>
+          HttpClient.post("/api/auth/peer-clients/history", {
+            headers: { cookie },
+            body: HttpBody.jsonUnsafe({
+              id: clients[0]!.id,
+              projectId: "not-found",
+              enabled: true,
+            }),
+          });
+        assert.equal((yield* history(basic)).status, 403);
+        const noTaskGrant = yield* history(cookie);
+        assert.equal(noTaskGrant.status, 200);
+        assert.isFalse(yield* noTaskGrant.json);
         const denied = yield* grant(cookie);
         assert.equal(denied.status, 200);
         assert.isFalse(yield* denied.json);

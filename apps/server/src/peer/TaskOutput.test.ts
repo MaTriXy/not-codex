@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
-import { EnvironmentId, RunId, ThreadId } from "@notcodex/contracts";
+import { makeTaskGrant } from "./TaskGrant.ts";
+import { EnvironmentId, RunId, ThreadId, ProjectId } from "@notcodex/contracts";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
@@ -65,14 +66,15 @@ it.layer(NodeSqliteClient.layerMemory())("Linked task result", (it) => {
     () =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
-        yield* runMigrations();
+        yield* runMigrations({ toMigrationInclusive: 86 });
         yield* sql`INSERT INTO projection_projects(project_id,title,workspace_root,scripts_json,created_at,updated_at)
  VALUES ('project','Project','/repo','[]','begin','now')`;
         yield* sql`INSERT INTO projection_threads(thread_id,project_id,title,model_selection_json,created_at,updated_at)
  VALUES ('child','project','Child','{}','begin','now'),('parent','project','Parent','{}','begin','now')`;
         yield* sql`INSERT INTO peer_clients(id,token_hash,name,access,issued_at,expires_at)
  VALUES ('client','fixture','Client','approval-required',0,9999999999999)`;
-        yield* sql`INSERT INTO peer_task_grants VALUES ('client','project','/repo','begin','approval-required')`;
+        yield* sql`INSERT INTO peer_task_grants(client_id,project_id,workspace_root,project_created_at,runtime_mode) VALUES ('client','project','/repo','begin','approval-required')`;
+        yield* runMigrations();
         yield* sql`INSERT INTO orchestration_v2_projection_runs
  (run_id,thread_id,ordinal,provider,provider_instance_id,status,requested_at,payload_json)
  VALUES ('run','child',1,'codex','codex','running','now','{}'),('root','parent',1,'codex','codex','completed','now','{}')`;
@@ -89,6 +91,25 @@ it.layer(NodeSqliteClient.layerMemory())("Linked task result", (it) => {
  ('other','parent','correct','assistant','unshared',0,'4','4'),
  ('retry','child','earlier','assistant','unshared',0,'5','5')`;
         const read = readTaskOutput(sql, "client", input);
+        assert.deepStrictEqual(yield* read, snapshot);
+        const history = readTaskOutput(sql, "client", { ...input, history: {} });
+        const grants = yield* makeTaskGrant;
+        const share = grants.setHistory("client", ProjectId.make("project"), true);
+        const hide = grants.setHistory("client", ProjectId.make("project"), false);
+        assert.isUndefined(yield* history);
+        assert.isFalse(yield* grants.setHistory("client", ProjectId.make("other"), true));
+        assert.isTrue(yield* share);
+        assert.isTrue((yield* history)?.historyEnabled);
+        assert.deepStrictEqual(outputChange(snapshot, yield* read), {
+          kind: "append",
+          offset: 8,
+          text: "",
+          truncated: false,
+          status: "running",
+          historyEnabled: true,
+        });
+        assert.isTrue(yield* hide);
+        assert.isUndefined(yield* history);
         assert.deepStrictEqual(yield* read, snapshot);
         assert.isUndefined(yield* readTaskOutput(sql, "unknown", input));
         assert.isUndefined(
@@ -109,10 +130,17 @@ it.layer(NodeSqliteClient.layerMemory())("Linked task result", (it) => {
         yield* sql`UPDATE peer_received_tasks SET detached=0`;
         yield* sql`UPDATE projection_projects SET workspace_root='/moved'`;
         assert.isUndefined(yield* read);
+        assert.isFalse(yield* share);
         yield* sql`UPDATE projection_projects SET workspace_root='/repo'`;
+        assert.isTrue(yield* share);
         yield* sql`UPDATE peer_clients SET access='read-only'`;
         assert.isUndefined(yield* read);
+        assert.isUndefined(yield* history);
+        assert.isFalse(yield* share);
         yield* sql`UPDATE peer_clients SET access='approval-required',expires_at=0`;
+        assert.isUndefined(yield* history);
+        assert.isFalse(yield* share);
+        assert.isTrue(yield* hide);
         assert.isUndefined(yield* read);
         yield* sql`INSERT INTO peer_links(environment_id,label,urls_json,access,secret_name,linked_at,expires_at)
  VALUES('env','Remote','[]','approval-required','credential',0,9999999999999)`;

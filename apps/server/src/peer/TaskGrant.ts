@@ -38,6 +38,20 @@ export const makeTaskGrant = Effect.gen(function* () {
  ON CONFLICT(client_id) DO NOTHING RETURNING client_id`;
     return !!row;
   });
+  const setHistory = Effect.fn("PeerTask.setHistory")(function* (
+    id: string,
+    projectId: ProjectId,
+    enabled: boolean,
+  ) {
+    const now = yield* Clock.currentTimeMillis;
+    // An administrator can turn sharing off even after a project moves.
+    const [row] = yield* sql`UPDATE peer_task_grants SET share_history=${enabled ? 1 : 0}
+      WHERE client_id=${id} AND project_id=${projectId}
+      AND (${enabled ? 1 : 0}=0 OR EXISTS(SELECT 1 ${eligibleGrant(sql, now)}
+        AND c.id=${id} AND c.access!='read-only' AND g.project_id=${projectId}))
+      RETURNING client_id`;
+    return !!row;
+  });
   const read = Effect.fn("PeerTask.readGrant")(function* (id: string) {
     const [row] = yield* sql<{
       projectId: ProjectId;
@@ -73,5 +87,5 @@ export const makeTaskGrant = Effect.gen(function* () {
     projectId: ProjectId;
     title: string;
   }>`SELECT project_id AS projectId,title FROM projection_projects WHERE deleted_at IS NULL ORDER BY title,project_id`;
-  return { allow, read, claim, projects };
+  return { allow, setHistory, read, claim, projects };
 });

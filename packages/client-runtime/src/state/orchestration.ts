@@ -2,10 +2,14 @@ import { scopeThreadRef, scopedThreadKey } from "../environment/scoped.ts";
 import type { EnvironmentPresentation } from "../connection/presentation.ts";
 import {
   ORCHESTRATION_WS_METHODS,
+  LINKED_HISTORY_TEXT_LIMIT,
   THREAD_SEARCH_QUERY_MAX_LENGTH,
   type OrchestrationThreadSearchMatch,
   type EnvironmentId,
   type ThreadId,
+  type LinkedHistoryPage,
+  type LinkedHistoryCursor,
+  type LinkedHistoryItem,
   type LinkedTaskOutput,
   type LinkedTaskOutputEvent,
   type LinkedTaskOutputInput,
@@ -30,6 +34,9 @@ export function applyLinkedTaskOutput(
       return event;
     case "reconnecting":
       return undefined;
+    case "history":
+    case "history-current":
+    case "history-append":
     case "unavailable":
       return null;
     case "append":
@@ -40,12 +47,87 @@ export function applyLinkedTaskOutput(
       )
         return null;
       return {
-        ...previous,
+        kind: "snapshot",
+        ...(event.historyEnabled ? { historyEnabled: true } : {}),
         status: event.status,
         truncated: event.truncated,
         text: previous.text + event.text,
       };
   }
+}
+
+type LinkedView = LinkedHistoryPage | LinkedTaskOutput | null | undefined;
+
+export function applyLinkedView(previous: LinkedView, event: LinkedTaskOutputEvent): LinkedView {
+  if (event.kind === "history") {
+    if (event.items.reduce((n, item) => n + item.text.length, 0) > LINKED_HISTORY_TEXT_LIMIT)
+      return null;
+    return event;
+  }
+  const page = previous?.kind === "history" ? previous : null;
+  if (event.kind === "history-current") return page?.hash === event.hash ? page : null;
+  if (event.kind === "history-append") {
+    if (!page || page.hash !== event.previous) return null;
+    const index = page.items.findIndex((item) => item.id === event.id);
+    if (
+      index < 0 ||
+      page.items.reduce((n, item) => n + item.text.length, event.text.length) >
+        LINKED_HISTORY_TEXT_LIMIT
+    )
+      return null;
+    const items = [...page.items];
+    const item = items[index]!;
+    items[index] = { ...item, text: item.text + event.text, streaming: event.streaming };
+    return { ...page, hash: event.hash, items };
+  }
+  return applyLinkedTaskOutput(previous?.kind === "history" ? null : previous, event);
+}
+
+export function linkedViewStep(previous: LinkedView, event: LinkedTaskOutputEvent) {
+  const next = applyLinkedView(previous, event);
+  // Keep one page only inside this subscription during transport recovery.
+  // Never display it until the owner rechecks access and verifies its hash.
+  return [
+    event.kind === "reconnecting" && previous?.kind === "history" ? previous : next,
+    [next],
+  ] as const;
+}
+
+export function linkedHistoryLabel(item: LinkedHistoryItem) {
+  const role = { user: "User", assistant: "Assistant", activity: "Activity", plan: "Plan" }[
+    item.role
+  ];
+  return role + (item.continued ? " · Continued" : "") + (item.streaming ? " · Writing" : "");
+}
+
+export function linkedViewModel(output: LinkedView, cursors: readonly LinkedHistoryCursor[]) {
+  const actions: { label: string; cursors: readonly LinkedHistoryCursor[] }[] = [];
+  const page = output?.kind === "history" ? output : null;
+  const reply = output?.kind === "history" ? null : output;
+  if (cursors.length) {
+    actions.push({ label: "Task reply", cursors: [] });
+    if (page?.older) actions.push({ label: "Older", cursors: [...cursors, page.older] });
+    if (cursors.length > 1) actions.push({ label: "Newer", cursors: cursors.slice(0, -1) });
+  } else if (reply?.historyEnabled) {
+    actions.push({ label: "Thread history", cursors: [{}] });
+  }
+  return {
+    actions,
+    items: page?.items ?? [],
+    status: cursors.length ? "History" : reply?.status,
+    truncated: !cursors.length && reply?.truncated,
+    text: !cursors.length
+      ? linkedOutputText(reply)
+      : !output
+        ? output === null
+          ? "History is unavailable. Check the link and sharing settings."
+          : "Loading history…"
+        : !page
+          ? "History is unavailable."
+          : page.items.length
+            ? null
+            : "No messages on this page.",
+  };
 }
 
 export function linkedOutputTarget(
@@ -114,16 +196,7 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
       label: "environment-data:orchestration:linked-task-output",
       tag: ORCHESTRATION_WS_METHODS.subscribeLinkedTaskOutput,
       idleTtlMs: 0,
-      transform: (stream) =>
-        stream.pipe(
-          Stream.mapAccum(
-            () => null as LinkedTaskOutput | null | undefined,
-            (previous, event) => {
-              const next = applyLinkedTaskOutput(previous, event);
-              return [next, [next]] as const;
-            },
-          ),
-        ),
+      transform: (stream) => stream.pipe(Stream.mapAccum(() => null as LinkedView, linkedViewStep)),
     }),
     delegatedTasks: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:orchestration:delegated-tasks",

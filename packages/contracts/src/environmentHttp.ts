@@ -1,5 +1,6 @@
 import {
   PeerGrantInput,
+  PeerHistoryGrantInput,
   PeerLink,
   PeerLinkCreateInput,
   PeerConnections,
@@ -490,6 +491,14 @@ export class EnvironmentAuthHttpApi extends HttpApiGroup.make("auth")
     HttpApiEndpoint.post("grantPeer", "/api/auth/peer-clients/allow", {
       headers: OptionalBearerHeaders,
       payload: PeerGrantInput,
+      success: Schema.Boolean,
+      error: EnvironmentScopedOperationErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.post("setPeerHistory", "/api/auth/peer-clients/history", {
+      headers: OptionalBearerHeaders,
+      payload: PeerHistoryGrantInput,
       success: Schema.Boolean,
       error: EnvironmentScopedOperationErrors,
     }).middleware(EnvironmentAuthenticatedAuth),

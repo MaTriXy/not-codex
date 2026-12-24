@@ -8031,13 +8031,18 @@
     },
     {
       "sha": "dd264fcbebb628b05f13627452f1bd3f06c09c3e",
-      "disposition": "defer",
-      "notes": "Stream text changes for the authorized task reply. Keep full linked history on direct connections pending a separate permission for thread reads."
+      "disposition": "port",
+      "notes": "Send text changes for linked task replies and authorized history pages. Check the prior page hash before applying each change."
     },
     {
       "sha": "44579fcd04bddeab226d85801a0de976063e2efd",
+      "disposition": "port",
+      "notes": "Check access after reconnect. Restore an unchanged history page by hash. Replace the page if its content or cursor changed."
+    },
+    {
+      "sha": "1cb3a8c753047efc4fa00600105f5388de8fd7eb",
       "disposition": "defer",
-      "notes": "Skip unchanged task replies while connected. Recheck access and replace the reply after reconnect. Review snapshot reuse separately for full linked threads."
+      "notes": "Read delegated thread history with a separate project grant on web and mobile. General linked thread browsing and raw item reads still require a direct connection."
     }
   ]
 }

@@ -155,9 +155,14 @@ const clients = Command.make("clients", flags).pipe(
       (rows) =>
         rows
           .map((r) =>
-            [r.id, r.access, r.name, r.taskProjectId ?? "-", r.taskAccess ?? "discovery only"].join(
-              "\t",
-            ),
+            [
+              r.id,
+              r.access,
+              r.name,
+              r.taskProjectId ?? "-",
+              r.taskAccess ?? "discovery only",
+              r.historyEnabled ? "thread history shared" : "history off",
+            ].join("\t"),
           )
           .join("\n") || "No linked clients.",
     ),
@@ -191,6 +196,33 @@ const allow = Command.make("allow", {
     ),
   ),
 );
+const history = Command.make("history", {
+  ...flags,
+  id: Argument.string("client-id"),
+  project: Argument.string("project-id").pipe(Argument.withSchema(ProjectId)),
+  sharing: Flag.choice("sharing", ["on", "off"]),
+}).pipe(
+  Command.withDescription(
+    "Share or hide all past and future messages, plans and activity summaries in threads delegated by this client.",
+  ),
+  Command.withHandler((input) =>
+    run(
+      input,
+      makeTaskGrant.pipe(
+        Effect.flatMap((g) => g.setHistory(input.id, input.project, input.sharing === "on")),
+        Effect.filterOrFail(
+          Boolean,
+          () =>
+            new PeerLinkError({
+              reason: "disabled",
+              message: "Check the client and project grant.",
+            }),
+        ),
+      ),
+      () => (input.sharing === "on" ? "Thread history shared." : "Thread history hidden."),
+    ),
+  ),
+);
 const revoke = Command.make("revoke", { ...flags, id: Argument.string("client-id") }).pipe(
   Command.withDescription("End an incoming link."),
   Command.withHandler((input) =>
@@ -201,5 +233,5 @@ const revoke = Command.make("revoke", { ...flags, id: Argument.string("client-id
 );
 export const environmentCommand = Command.make("environment").pipe(
   Command.withDescription("Manage linked Not Codex environments."),
-  Command.withSubcommands([link, list, inspect, unlink, clients, allow, revoke]),
+  Command.withSubcommands([link, list, inspect, unlink, clients, allow, history, revoke]),
 );

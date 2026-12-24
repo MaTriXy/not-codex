@@ -4,10 +4,20 @@ import {
   subagentStopInput,
   canStopSubagent,
 } from "@notcodex/client-runtime/state/subagentRuntime";
-import type { EnvironmentId, EventId, ThreadId, LinkedTaskOutputInput } from "@notcodex/contracts";
+import type {
+  EnvironmentId,
+  EventId,
+  ThreadId,
+  LinkedHistoryCursor,
+  LinkedTaskOutputInput,
+} from "@notcodex/contracts";
 import { useState } from "react";
 import { useAtomValue } from "@effect/atom-react";
-import { linkedOutputTarget, linkedOutputText } from "@notcodex/client-runtime/state/orchestration";
+import {
+  linkedOutputTarget,
+  linkedHistoryLabel,
+  linkedViewModel,
+} from "@notcodex/client-runtime/state/orchestration";
 import { Alert, Modal, Pressable, ScrollView, View } from "react-native";
 import { AppText as Text } from "../../components/AppText";
 import { orchestrationEnvironment } from "../../state/orchestration";
@@ -84,9 +94,18 @@ function LinkedOutputSheet({
   agent: RuntimeSubagent;
   onClose: () => void;
 }) {
-  const result = useAtomValue(orchestrationEnvironment.linkedTaskOutput({ environmentId, input }));
-  const output =
-    result._tag === "Success" ? result.value : result._tag === "Initial" ? undefined : null;
+  const [cursors, setCursors] = useState<readonly LinkedHistoryCursor[]>([]);
+  const history = cursors.at(-1);
+  const result = useAtomValue(
+    orchestrationEnvironment.linkedTaskOutput({
+      environmentId,
+      input: history ? { ...input, history } : input,
+    }),
+  );
+  const output = linkedViewModel(
+    result._tag === "Success" ? result.value : result._tag === "Initial" ? undefined : null,
+    cursors,
+  );
   return (
     <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
       <View className="flex-1 bg-background pt-safe">
@@ -96,7 +115,8 @@ function LinkedOutputSheet({
               {agent.title}
             </Text>
             <Text numberOfLines={1} className="text-xs text-muted-foreground">
-              {agent.delegatedEnvironmentLabel} · Read only{output ? " · " + output.status : ""}
+              {agent.delegatedEnvironmentLabel} · Read only
+              {output.status ? " · " + output.status : ""}
             </Text>
           </View>
           <Pressable
@@ -107,11 +127,41 @@ function LinkedOutputSheet({
             <Text className="font-medium text-foreground">Done</Text>
           </Pressable>
         </View>
-        <ScrollView className="flex-1 p-4">
-          <Text selectable className="pb-8 text-base text-foreground">
-            {linkedOutputText(output)}
-          </Text>
-          {output?.truncated && (
+        {output.actions.length > 0 && (
+          <View className="flex-row flex-wrap border-b border-border px-2">
+            {output.actions.map((action) => (
+              <Pressable
+                key={action.label}
+                accessibilityRole="button"
+                onPress={() => setCursors(action.cursors)}
+                className="min-h-11 justify-center px-3"
+              >
+                <Text className="font-medium text-foreground">{action.label}</Text>
+              </Pressable>
+            ))}
+          </View>
+        )}
+        <ScrollView
+          key={cursors.length}
+          className="flex-1 px-4"
+          contentContainerClassName="pb-safe"
+        >
+          {output.text && (
+            <Text selectable className="pt-4 pb-8 text-base text-foreground">
+              {output.text}
+            </Text>
+          )}
+          {output.items.map((item) => (
+            <View key={item.id} className="gap-1 border-b border-border py-3">
+              <Text className="text-xs font-medium text-muted-foreground">
+                {linkedHistoryLabel(item)}
+              </Text>
+              <Text selectable className="text-base text-foreground">
+                {item.text}
+              </Text>
+            </View>
+          ))}
+          {output.truncated && (
             <Text className="pb-8 text-sm text-muted-foreground">
               Showing the first 16,000 characters.
             </Text>

@@ -472,6 +472,17 @@ export const authHttpApiLayer = HttpApiBuilder.group(
         }),
       )
       .handle(
+        "setPeerHistory",
+        Effect.fn("environment.auth.setPeerHistory")(function* ({ payload }) {
+          yield* requireEnvironmentScope(AuthAccessWriteScope);
+          yield* requireEnvironmentScope(AuthOrchestrationOperateScope);
+          yield* requireEnvironmentScope(AuthOrchestrationReadScope);
+          return yield* grants
+            .setHistory(payload.id, payload.projectId, payload.enabled)
+            .pipe(Effect.catch(() => failEnvironmentInternal("client_sessions_load_failed")));
+        }),
+      )
+      .handle(
         "revokePeer",
         Effect.fn("environment.auth.revokePeer")(function* (args) {
           yield* requireEnvironmentScope(AuthAccessWriteScope);
