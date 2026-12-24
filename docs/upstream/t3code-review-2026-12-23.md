@@ -2173,6 +2173,16 @@ Reloading the client does not repeat the request.
 The native path in `e9a4ca6e82` uses the live task map. The app-owned delegated task path remains open.
 An orphaned follow-up and a child that can still deliver its result need different handling.
 
+### Android composer
+
+The Android thread composer supports hardware keyboards from `c73b38b379`.
+The device stores the Enter setting. The alternate shortcut uses the existing queue action.
+The editor keeps image paste, inline tokens and the Not Codex module name.
+
+For `13226b1c21` and `9be1d2dcd2`, keep focus and keyboard visibility with the active editor.
+For `9c5b6f3d77` and `45f65827df`, preserve the cursor during scrolling and prevent accidental word selection.
+Review `8430537c8e` with the provider and scheduled task forms.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `c50b0b4ef8`. The

@@ -1,3 +1,6 @@
+import { useAtomValue } from "@effect/atom-react";
+import { AsyncResult } from "effect/unstable/reactivity";
+import { mobilePreferencesAtom } from "../state/preferences";
 import { collectComposerInlineTokens } from "@notcodex/shared/composerInlineTokens";
 import { requireNativeView } from "expo";
 import {
@@ -67,6 +70,9 @@ interface NativeComposerEditorProps extends ViewProps {
   readonly autoFocus: boolean;
   readonly autoCorrect: boolean;
   readonly spellCheck: boolean;
+  readonly submitEnabled: boolean;
+  readonly returnSends: boolean;
+  readonly onComposerSubmit: (event: NativeSyntheticEvent<{ alternate: boolean }>) => void;
   readonly onComposerChange: (event: NativeEditorEvent) => void;
   readonly onComposerSelectionChange?: (event: NativeSelectionEvent) => void;
   readonly onComposerPasteImages?: (event: NativePasteImagesEvent) => void;
@@ -94,11 +100,14 @@ export function ComposerEditor({
   onChangeText,
   onSelectionChange,
   onPasteImages,
+  onSubmit,
+  onAlternateSubmit,
   onFocus,
   onBlur,
   contentInsetVertical = 0,
   ...props
 }: ComposerEditorProps) {
+  const preferences = useAtomValue(mobilePreferencesAtom);
   const nativeRef = useRef<NativeComposerEditorRef>(null);
   const mostRecentEventCountRef = useRef(0);
   const [mostRecentEventCount, setMostRecentEventCount] = useState(0);
@@ -257,6 +266,14 @@ export function ComposerEditor({
       autoFocus={props.autoFocus ?? false}
       autoCorrect={props.autoCorrect ?? true}
       spellCheck={props.spellCheck ?? true}
+      submitEnabled={onSubmit !== undefined && AsyncResult.isSuccess(preferences)}
+      returnSends={
+        AsyncResult.isSuccess(preferences) && preferences.value.hardwareReturnSends !== false
+      }
+      onComposerSubmit={({ nativeEvent }) => {
+        if (nativeEvent.alternate && onAlternateSubmit) onAlternateSubmit();
+        else onSubmit?.();
+      }}
       style={style as StyleProp<ViewStyle>}
       onComposerChange={(event) => {
         const acknowledgedEventCount = acceptNativeEvent(

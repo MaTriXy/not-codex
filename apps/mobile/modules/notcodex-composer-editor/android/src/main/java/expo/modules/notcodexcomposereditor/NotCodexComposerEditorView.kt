@@ -1,7 +1,6 @@
 package expo.modules.notcodexcomposereditor
 
 import android.content.Context
-import android.content.ClipboardManager
 import android.graphics.Color
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -15,7 +14,6 @@ import android.text.style.ReplacementSpan
 import android.view.Gravity
 import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
-import android.widget.EditText
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.viewevent.EventDispatcher
 import expo.modules.kotlin.views.ExpoView
@@ -30,6 +28,7 @@ class NotCodexComposerEditorView(context: Context, appContext: AppContext) : Exp
   private val onComposerChange by EventDispatcher()
   private val onComposerSelectionChange by EventDispatcher()
   private val onComposerFocus by EventDispatcher()
+  private val onComposerSubmit by EventDispatcher()
   private val onComposerBlur by EventDispatcher()
   private val onComposerPasteImages by EventDispatcher()
   private val onComposerContentSizeChange by EventDispatcher()
@@ -48,12 +47,6 @@ class NotCodexComposerEditorView(context: Context, appContext: AppContext) : Exp
     editor.setBackgroundColor(Color.TRANSPARENT)
     editor.gravity = Gravity.TOP or Gravity.START
     editor.includeFontPadding = false
-    editor.isSingleLine = false
-    editor.minLines = 1
-    editor.inputType =
-      InputType.TYPE_CLASS_TEXT or
-      InputType.TYPE_TEXT_FLAG_MULTI_LINE or
-      InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
     editor.setTextColor(Color.BLACK)
     editor.setHintTextColor(Color.GRAY)
     editor.setPadding(0, 0, 0, 0)
@@ -61,6 +54,9 @@ class NotCodexComposerEditorView(context: Context, appContext: AppContext) : Exp
       if (!applyingNativeValue) {
         emitSelectionChange(start, end)
       }
+    }
+    editor.submitListener = { alternate ->
+      onComposerSubmit(mapOf("alternate" to alternate))
     }
     editor.pasteImagesListener = { uris ->
       onComposerPasteImages(mapOf("uris" to uris))
@@ -205,6 +201,14 @@ class NotCodexComposerEditorView(context: Context, appContext: AppContext) : Exp
     emitContentSizeIfNeeded()
   }
 
+  fun setSubmitEnabled(enabled: Boolean) {
+    editor.submitEnabled = enabled
+  }
+
+  fun setReturnSends(enabled: Boolean) {
+    editor.returnSends = enabled
+  }
+
   fun setEditable(editable: Boolean) {
     editor.isEnabled = editable
     editor.isFocusable = editable
@@ -238,11 +242,7 @@ class NotCodexComposerEditorView(context: Context, appContext: AppContext) : Exp
     imm?.showSoftInput(editor, InputMethodManager.SHOW_IMPLICIT)
   }
 
-  fun blurEditor() {
-    editor.clearFocus()
-    val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-    imm?.hideSoftInputFromWindow(editor.windowToken, 0)
-  }
+  fun blurEditor() = editor.blurEditor()
 
   fun setSelection(start: Int, end: Int) {
     applySelection(start, end)
@@ -452,36 +452,4 @@ private fun parseTokens(value: String): List<ComposerToken> = try {
   }
 } catch (_: Exception) {
   emptyList()
-}
-
-private class SelectionAwareEditText(context: Context) : EditText(context) {
-  var selectionListener: ((Int, Int) -> Unit)? = null
-  var pasteImagesListener: ((List<String>) -> Unit)? = null
-
-  override fun onSelectionChanged(selStart: Int, selEnd: Int) {
-    super.onSelectionChanged(selStart, selEnd)
-    selectionListener?.invoke(selStart, selEnd)
-  }
-
-  override fun onTextContextMenuItem(id: Int): Boolean {
-    if (id == android.R.id.paste || id == android.R.id.pasteAsPlainText) {
-      val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-      val clip = clipboard?.primaryClip
-      val imageUris = buildList {
-        if (clip != null) {
-          for (index in 0 until clip.itemCount) {
-            clip.getItemAt(index).uri?.let { uri ->
-              val mimeType = context.contentResolver.getType(uri)
-              if (mimeType?.startsWith("image/") == true) add(uri.toString())
-            }
-          }
-        }
-      }
-      if (imageUris.isNotEmpty()) {
-        pasteImagesListener?.invoke(imageUris)
-        return true
-      }
-    }
-    return super.onTextContextMenuItem(id)
-  }
 }
