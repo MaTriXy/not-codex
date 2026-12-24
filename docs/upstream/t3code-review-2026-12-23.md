@@ -3215,6 +3215,15 @@ Commit both requests with one receipt. Keep the prompt in the queue if the provi
 Preserve the existing checks for pending work, attachments, workspace recovery and fresh sessions.
 These changes do not enable automatic background compaction.
 
+## Additional file types in reviews
+
+Apply `9812f59d3c` and `3f1b552408` to the shared file classifier.
+Recognize Gherkin and Robot Framework tests and additional generated Go and FlatBuffers files.
+Keep the local test naming rules. Count each file in only one category.
+
+The browser mini player in `780205d0c7` and usage pace marker in `e37e111bf5` remain open.
+The current browser tab and historical usage charts serve different purposes.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `ce71c04f0a`. The

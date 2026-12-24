@@ -4,6 +4,23 @@ import { classifyChangedFile } from "./changedFileKind.ts";
 
 describe("classifyChangedFile", () => {
   it.each([
+    ["checkout.feature", "tests"],
+    ["billing/Refund.ROBOT", "tests"],
+    ["fixtures/old.feature", "mocks"],
+    ["docs/checkout.feature.md", "docs"],
+    ["src/robot.ts", "code"],
+    ["cmd/wire_gen.go", "generated"],
+    ["cmd/wire_gen.go.bak", "code"],
+    ["cmd/not_wire_gen.go", "code"],
+    ["api/pet.connect.go", "generated"],
+    ["api/pet.pb.validate.go", "generated"],
+    ["test/models_easyjson.go", "generated"],
+    ["lib/animal_generated.rs", "generated"],
+    ["lib/Animal_generated.swift", "generated"],
+    ["lib/animal_generated.dart", "generated"],
+    ["lib/animal_generated.h", "generated"],
+    ["lib/animal_generated.go", "generated"],
+    ["lib/animal_generated.ts", "code"],
     ["App.xcworkspace/xcshareddata/swiftpm/Package.resolved", "generated"],
     ["go.work.sum", "generated"],
     ["MODULE.bazel.lock", "generated"],
