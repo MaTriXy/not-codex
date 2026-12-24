@@ -37,6 +37,7 @@ export const ORCHESTRATION_WS_METHODS = {
   searchThreads: "orchestration.searchThreads",
   getRunHistory: "orchestration.getRunHistory",
   subscribeTaskRelationships: "orchestration.subscribeTaskRelationships",
+  subscribeLinkedTaskOutput: "orchestration.subscribeLinkedTaskOutput",
   subscribeDelegatedTasks: "orchestration.subscribeDelegatedTasks",
   stopSubagent: "orchestration.stopSubagent",
   getWorkflowScript: "orchestration.getWorkflowScript",

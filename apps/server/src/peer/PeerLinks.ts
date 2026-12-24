@@ -1,5 +1,9 @@
+import { outputOwner, unavailable } from "./TaskOutput.ts";
+import * as Stream from "effect/Stream";
 import type { PeerQuestion, PeerTaskOperation } from "./TaskProtocol.ts";
 import {
+  type LinkedTaskOutputInput,
+  type LinkedTaskOutputEvent,
   PeerAccess,
   PeerLink,
   PeerLinkError,
@@ -277,7 +281,53 @@ const make = Effect.gen(function* () {
     const row = yield* writable(id, secret);
     return (yield* contact(row, (origin, token) => client.question(origin, token, input))).result;
   });
-  return { link, list, inspect, names, unlink, task, question };
+  const openOutput = (input: LinkedTaskOutputInput) =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const owner = yield* outputOwner(sql, input);
+        if (!owner) return yield* unknown();
+        const link = yield* writable(input.environmentId, owner.secret);
+        const { origin } = yield* resolve(link);
+        const token = yield* tokenFor(link);
+        return client
+          .output(origin, token, {
+            taskId: input.taskId,
+            childThreadId: input.childThreadId,
+            runId: owner.runId,
+          })
+          .pipe(
+            Stream.mapEffect((event) =>
+              outputOwner(sql, input).pipe(
+                Effect.map((current) =>
+                  current?.secret === owner.secret && current.runId === owner.runId
+                    ? event
+                    : unavailable,
+                ),
+              ),
+            ),
+          );
+      }),
+    ).pipe(
+      Stream.filter((event) => event !== null),
+      Stream.takeUntil((event) => event.kind === "unavailable"),
+    );
+  // Clear displayed text as soon as the remote connection ends. Reopen
+  // with a fresh receipt, grant and snapshot only for transport failures.
+  const output = (
+    input: LinkedTaskOutputInput,
+    attempt = 0,
+  ): Stream.Stream<LinkedTaskOutputEvent> =>
+    openOutput(input).pipe(
+      Stream.catch((error) => {
+        if (!isLinkError(error) || error.reason !== "unreachable" || attempt >= 3)
+          return Stream.make(unavailable);
+        return Stream.make({ kind: "reconnecting" } as const).pipe(
+          Stream.concat(Stream.fromEffect(Effect.sleep(1000 * 2 ** attempt)).pipe(Stream.drain)),
+          Stream.concat(Stream.suspend(() => output(input, attempt + 1))),
+        );
+      }),
+    );
+  return { link, list, inspect, names, unlink, task, question, output };
 });
 export class PeerLinks extends Context.Service<PeerLinks, Effect.Success<typeof make>>()(
   "notcodex/peer/PeerLinks",

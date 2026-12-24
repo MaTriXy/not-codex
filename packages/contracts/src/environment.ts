@@ -52,6 +52,7 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
       never send the commands under version skew. */
   threadSettlement: Schema.optionalKey(Schema.Boolean),
   threadAutoSettlement: Schema.optionalKey(Schema.Boolean),
+  linkedTaskOutput: Schema.optionalKey(Schema.Boolean),
   linkedEnvironments: Schema.optionalKey(Schema.Boolean),
   threadSearch: Schema.optionalKey(Schema.Boolean),
   taskRelationships: Schema.optionalKey(Schema.Boolean),

@@ -195,6 +195,35 @@ export const TaskRelationship = Schema.Struct({
 });
 export type TaskRelationship = typeof TaskRelationship.Type;
 
+// A linked task grants access to its own result only. The caller cannot
+// supply a remote address, credential or provider turn.
+export const LinkedTaskOutputInput = Schema.Struct({
+  threadId: ThreadId,
+  environmentId: EnvironmentId,
+  childThreadId: ThreadId,
+  taskId: Schema.String.check(Schema.isPattern(/^remote-[0-9a-f]{64}$/)),
+});
+export type LinkedTaskOutputInput = typeof LinkedTaskOutputInput.Type;
+const LinkedTaskText = Schema.String.check(Schema.isMaxLength(32000));
+export const LinkedTaskOutput = Schema.Struct({
+  kind: Schema.Literal("snapshot"),
+  status: OrchestrationV2RunStatus,
+  text: LinkedTaskText,
+  truncated: Schema.Boolean,
+});
+export type LinkedTaskOutput = typeof LinkedTaskOutput.Type;
+export const LinkedTaskOutputEvent = Schema.Union([
+  LinkedTaskOutput,
+  Schema.Struct({
+    ...LinkedTaskOutput.fields,
+    kind: Schema.Literal("append"),
+    offset: NonNegativeInt,
+  }),
+  Schema.Struct({ kind: Schema.Literal("reconnecting") }),
+  Schema.Struct({ kind: Schema.Literal("unavailable") }),
+]);
+export type LinkedTaskOutputEvent = typeof LinkedTaskOutputEvent.Type;
+
 export const DelegatedTaskSnapshot = Schema.Struct({
   threadId: ThreadId,
   /** Only the current provider attempt may associate a live task with the visible turn. */

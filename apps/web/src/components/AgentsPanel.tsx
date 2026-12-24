@@ -11,6 +11,7 @@
  *   it settles; older collapsed runs can still be opened at run granularity.
  * - Static status dots, DOM-write elapsed timers, plain token counters.
  */
+import { linkedOutputTarget, linkedOutputText } from "@notcodex/client-runtime/state/orchestration";
 import { useAtomValue } from "@effect/atom-react";
 import type {
   AgentPanelModel,
@@ -24,7 +25,7 @@ import {
   formatSubagentModelLabel,
   formatSubagentTokenCount,
 } from "@notcodex/client-runtime/state/subagentRuntime";
-import type { EnvironmentId, ThreadId } from "@notcodex/contracts";
+import type { EnvironmentId, ThreadId, LinkedTaskOutputInput } from "@notcodex/contracts";
 import { Bot, Braces, Check, ChevronDown, ChevronRight, Square, X } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
@@ -602,17 +603,82 @@ function WorkflowSection({
   );
 }
 
+function LinkedTaskOutputView({
+  environmentId,
+  input,
+  agent,
+  onClose,
+}: {
+  environmentId: EnvironmentId;
+  input: LinkedTaskOutputInput;
+  agent: RuntimeSubagent;
+  onClose: () => void;
+}) {
+  const result = useAtomValue(orchestrationEnvironment.linkedTaskOutput({ environmentId, input }));
+  const output =
+    result._tag === "Success" ? result.value : result._tag === "Initial" ? undefined : null;
+  return (
+    <section className="flex h-full min-h-0 flex-col" aria-label="Linked task output">
+      <header className="flex items-center gap-2 border-b border-border/60 p-3">
+        <button
+          type="button"
+          aria-label="Back to agents"
+          className="shrink-0 rounded-md p-1.5 hover:bg-muted"
+          onClick={onClose}
+        >
+          <ChevronRight className="size-4 rotate-180" />
+        </button>
+        <div className="min-w-0">
+          <h3 className="truncate text-sm font-medium">{agent.title}</h3>
+          <p className="truncate text-xs text-muted-foreground">
+            {agent.delegatedEnvironmentLabel} · Read only
+          </p>
+        </div>
+        {output && (
+          <span className="ml-auto text-xs capitalize text-muted-foreground">{output.status}</span>
+        )}
+      </header>
+      <ScrollArea className="min-h-0 flex-1">
+        <div className="p-4 text-sm leading-relaxed whitespace-pre-wrap wrap-anywhere select-text">
+          {linkedOutputText(output)}
+        </div>
+        {output?.truncated && (
+          <p className="px-4 pb-3 text-xs text-muted-foreground">
+            Showing the first 16,000 characters.
+          </p>
+        )}
+      </ScrollArea>
+    </section>
+  );
+}
+
 export function AgentsPanel({
+  previewLinkedTask,
   onOpenTask,
   model,
   environmentId = null,
   threadId = null,
 }: {
   model: AgentPanelModel;
+  previewLinkedTask?: (id: EnvironmentId) => boolean;
   onOpenTask?: (threadId: ThreadId, environmentId?: EnvironmentId) => void;
   environmentId?: EnvironmentId | null;
   threadId?: ThreadId | null;
 }) {
+  const [preview, setPreview] = useState<string | null>(null);
+  const selected = preview ? model.directAgents.find((agent) => agent.id === preview) : undefined;
+  if (selected && environmentId && threadId) {
+    const input = linkedOutputTarget(threadId, selected);
+    if (input && previewLinkedTask?.(input.environmentId))
+      return (
+        <LinkedTaskOutputView
+          environmentId={environmentId}
+          agent={selected}
+          input={input}
+          onClose={() => setPreview(null)}
+        />
+      );
+  }
   if (!model.hasAgents) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center">
@@ -645,7 +711,12 @@ export function AgentsPanel({
               </div>
               {model.directAgents.map((agent) => (
                 <AgentRow
-                  onOpenTask={onOpenTask}
+                  onOpenTask={
+                    agent.delegatedEnvironmentId &&
+                    previewLinkedTask?.(agent.delegatedEnvironmentId)
+                      ? () => setPreview(agent.id)
+                      : onOpenTask
+                  }
                   key={agent.id}
                   agent={agent}
                   stopControl={

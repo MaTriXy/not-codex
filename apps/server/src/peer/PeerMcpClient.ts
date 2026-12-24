@@ -1,4 +1,7 @@
 import {
+  decodeOutputLine,
+  peerOutputRoute,
+  type PeerOutputRequest,
   peerQuestionsHeader,
   PeerQuestionResult,
   type PeerQuestion,
@@ -87,6 +90,28 @@ const decodeTask = decode(
   ]),
 );
 const decodeCapabilities = decode(capabilities);
+
+// Bound a line before splitting it. A peer may omit the newline or split a
+// UTF-8 character across chunks. A heartbeat is encoded as JSON null.
+export function decodeTaskOutput<E>(body: Stream.Stream<Uint8Array, E>) {
+  return Stream.suspend(() => {
+    let size = 0;
+    return body.pipe(
+      Stream.mapEffect((chunk) => {
+        for (const byte of chunk) {
+          if (byte === 10) size = 0;
+          else if (++size > 196608) return Effect.fail(incompatible);
+        }
+        return Effect.succeed(chunk);
+      }),
+      Stream.decodeText(),
+      Stream.splitLines,
+      Stream.mapEffect((line) => decodeOutputLine(line).pipe(Effect.mapError(() => incompatible))),
+      Stream.timeoutOrElse({ duration: "15 seconds", orElse: () => Stream.fail(unreachable) }),
+      Stream.mapError((cause) => (isLinkError(cause) ? cause : unreachable)),
+    );
+  });
+}
 
 export const makePeerClient = Effect.gen(function* () {
   const { random, digest } = yield* peerCrypto;
@@ -277,5 +302,30 @@ export const makePeerClient = Effect.gen(function* () {
       return yield* incompatible;
     return answer;
   });
-  return { probe, pair, revoke, inspect, open, task, question };
+  const output = (origin: string, token: Redacted.Redacted<string>, input: PeerOutputRequest) =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const response = yield* http
+          .execute(
+            HttpClientRequest.post(origin + peerOutputRoute, {
+              body: HttpBody.jsonUnsafe(input),
+              headers: {
+                authorization: "Bearer " + Redacted.value(token),
+                accept: "application/x-ndjson",
+              },
+            }),
+          )
+          .pipe(
+            Effect.timeout("10 seconds"),
+            Effect.mapError(() => unreachable),
+          );
+        if (
+          response.status !== 200 ||
+          response.headers["content-type"]?.split(";")[0] !== "application/x-ndjson"
+        )
+          return yield* incompatible;
+        return decodeTaskOutput(response.stream).pipe(Stream.concat(Stream.fail(unreachable)));
+      }),
+    ).pipe(Stream.provideService(FetchHttpClient.RequestInit, { redirect: "error" }));
+  return { probe, pair, revoke, inspect, open, task, question, output };
 }).pipe(Effect.provide(FetchHttpClient.layer));

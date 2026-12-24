@@ -4,6 +4,8 @@ import {
   OrchestrationSearchThreadsError,
 } from "./threadSearch.ts";
 import {
+  LinkedTaskOutputInput,
+  LinkedTaskOutputEvent,
   TaskRelationship,
   DelegatedTaskSnapshot,
   ThreadWorkspaceStatus,
@@ -876,6 +878,16 @@ export const WsOrchestrationSubscribeTaskRelationshipsRpc = Rpc.make(
   },
 );
 
+export const WsOrchestrationSubscribeLinkedTaskOutputRpc = Rpc.make(
+  ORCHESTRATION_WS_METHODS.subscribeLinkedTaskOutput,
+  {
+    payload: LinkedTaskOutputInput,
+    success: LinkedTaskOutputEvent,
+    error: Schema.Union([OrchestrationGetSnapshotError, EnvironmentAuthorizationError]),
+    stream: true,
+  },
+);
+
 export const WsOrchestrationSubscribeDelegatedTasksRpc = Rpc.make(
   ORCHESTRATION_WS_METHODS.subscribeDelegatedTasks,
   {
@@ -1328,6 +1340,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationSearchThreadsRpc,
   WsOrchestrationGetRunHistoryRpc,
   WsOrchestrationSubscribeTaskRelationshipsRpc,
+  WsOrchestrationSubscribeLinkedTaskOutputRpc,
   WsOrchestrationSubscribeDelegatedTasksRpc,
   WsOrchestrationStopSubagentRpc,
   WsOrchestrationGetWorkflowScriptRpc,

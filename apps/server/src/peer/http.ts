@@ -1,3 +1,4 @@
+import { taskOutputRoute } from "./TaskOutput.ts";
 import { makeIncomingTasks } from "./IncomingTasks.ts";
 import {
   peerQuestionsHeader,
@@ -10,6 +11,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/unstable/sql/SqlClient";
 import * as Schema from "effect/Schema";
 import {
   HttpIncomingMessage,
@@ -62,8 +64,9 @@ const checkResource = Effect.fn("Peer.checkResource")(function* (resource: strin
 });
 
 export const layer = Layer.unwrap(
-  Effect.map(PeerAuth, (auth) =>
+  Effect.map(Effect.all([PeerAuth, SqlClient.SqlClient]), ([auth, sql]) =>
     Layer.mergeAll(
+      taskOutputRoute(auth, sql),
       HttpRouter.add(
         "POST",
         "/oauth/mcp/register",
