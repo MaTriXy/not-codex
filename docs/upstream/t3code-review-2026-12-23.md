@@ -2252,7 +2252,7 @@ keep retries, status and cancellation tied to the first run across restarts. A l
 message in the same thread belongs to a separate run. A parent with an active task cannot
 move, settle or archive. Tests cover competing retries, approval waits, restart and a later send.
 
-Continue with question handoff, remote targets and provider capability discovery.
+Continue with remote targets and provider capability discovery.
 Keep the continuous audit checkpoint unchanged.
 
 ### Stop delegated work
@@ -2280,8 +2280,26 @@ the message transaction. Stop, rollback and competing reads can cancel the
 claim. Tests cover restart before delivery, competing workers, timeouts and
 an unread update that the engine must queue.
 
-Question forwarding and remote task results still need integration. A provider
+Remote task results still need integration. A provider
 failure with uncertain delivery needs separate recovery to avoid duplicate sends.
+
+### Route questions from local tasks
+
+Migration 70 links each open question to the original task and its active provider turn.
+Use the event ID to identify a request even when the provider reuses a request ID.
+Each answer must match the current parent session and child task.
+The engine reserves the request before it forwards an answer.
+An ordinary provider failure releases the reservation for another attempt.
+
+A wait returns open question IDs. A separate notification contains only the task,
+thread and request IDs with instructions to read the question.
+The parent uses `notcodex_pending_request` to read or answer it.
+A question leaves the final result notification intact.
+Tests cover simultaneous answers, Stop, closed requests, restart and permission checks.
+
+Open records survive a database restart. A disconnected provider can lose its callback.
+Check for open requests before an idle or active provider accepts delivery.
+Review held answers after a provider disconnect separately.
 
 ## Continuing the review
 

@@ -5632,7 +5632,7 @@
     {
       "sha": "ddde40f37c373eea53bc14d02b1d87c18c97e1f1",
       "disposition": "defer",
-      "notes": "Preserve unanswered questions and held answers during delegated task recovery when bringing over the V2 thread management service and delegated task records. The current MCP toolkits lack this task lifecycle."
+      "notes": "Pending requests and delivery state survive a database reopen. Recovering a live provider callback or a held answer after process exit still needs the upstream recovery service."
     },
     {
       "sha": "d6eac1088128a795a080d7b1e989ee274631e4d0",
@@ -6956,8 +6956,8 @@
     },
     {
       "sha": "924fb0c4d4941f9d186e46030ab358ebbdb064f8",
-      "disposition": "defer",
-      "notes": "The local wait returns needs_input for pending approvals and questions. Port the answer handoff and provider notification path with parent wake delivery."
+      "disposition": "port",
+      "notes": "Return pending question IDs when the local wait ends for input. Suppress duplicate notices during that parent run. Offer unanswered requests when the run ends."
     },
     {
       "sha": "e2f1a2126293cb0348def61ad5582d5f1d60e251",
@@ -7008,6 +7008,26 @@
       "sha": "7391f5ddcd67a31eec62b7c5589dd065db58940c",
       "disposition": "defer",
       "notes": "Unclaimed pending notifications survive restart. A delivery accepted by the local outbox can still fail before the prompt reaches a provider. Review the continuation service before retrying uncertain deliveries."
+    },
+    {
+      "sha": "fdacb3a3804bb535e8f5c7b733c4445e8567ea62",
+      "disposition": "port",
+      "notes": "Notify the original parent of a pending question. Use notcodex_pending_request to list, read and answer active child requests. Keep permission decisions in the human approval flow."
+    },
+    {
+      "sha": "bec462ef11fc573c3892f785fc9d77cc129120a4",
+      "disposition": "port",
+      "notes": "Read the original task by child ID and join its active attempt to the question. Do not load the parent task history."
+    },
+    {
+      "sha": "337ed197c31852d4e3605490d621af6d77b992be",
+      "disposition": "port",
+      "notes": "Accept a JSON-quoted answer key only if it matches a question. Prefer literal IDs and reject collisions."
+    },
+    {
+      "sha": "c814e51af2ba962c9291c9459ee64b4f57e0b5ce",
+      "disposition": "port",
+      "notes": "Drop cancelled requests. Recheck active and idle notifications when the provider accepts the prompt. Recover only unanswered questions from unread steering."
     }
   ]
 }

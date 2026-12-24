@@ -7384,6 +7384,217 @@ describe("ProviderCommandReactor", () => {
     );
   }
 
+  it.each(["async", "wait", "restart", "stop", "closed", "wait-ended", "idle-closed"] as const)(
+    "handles a delegated question without consuming completion for %s",
+    async (mode) => {
+      const options =
+        mode === "restart"
+          ? {
+              baseDir: NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-question-")),
+              fileBacked: true,
+            }
+          : {};
+      const release = Deferred.makeUnsafe<void>();
+      let hold = false;
+      let preparing = false;
+      const h = await createHarness({
+        ...options,
+        preparePrompt: () => {
+          if (!hold) return Effect.void;
+          preparing = true;
+          return Deferred.await(release);
+        },
+      });
+      const tasks = await h.delegated();
+      const turn = turnFor("thread-1");
+      const instanceId = ProviderInstanceId.make("codex");
+      const { scope, input } = delegationFixture(turn, instanceId);
+      try {
+        await h.runEffect(h.engine.dispatch(turn));
+        await waitFor(async () => (await h.history()).runs[0]?.status === "running");
+        await makeActiveSessionSetter(h, turn, instanceId)("turn-1");
+        const turnId = asTurnId("question-turn");
+        h.sendTurn.mockImplementationOnce((request) =>
+          Effect.succeed({ threadId: (request as { threadId: ThreadId }).threadId, turnId }),
+        );
+        const waiting = h.runEffect(
+          tasks.delegate(scope, {
+            ...input,
+            ...(mode.startsWith("wait") ? { mode: "wait" as const, timeoutMs: 10000 } : {}),
+          }),
+        );
+        await waitFor(() => h.sendTurn.mock.calls.length === 2, 2000);
+        const threadId = (h.sendTurn.mock.calls[1]![0] as { threadId: ThreadId }).threadId;
+        await waitFor(
+          async () => (await h.history(0, threadId)).runs[0]?.status === "running",
+          3000,
+        );
+        await makeActiveSessionSetter(h, { ...turn, threadId }, instanceId)(turnId);
+        const question = {
+          id: "color",
+          header: "Color",
+          question: "Which color?",
+          options: [{ label: "Blue", description: "Dark blue" }],
+          multiSelect: false,
+        };
+        const activity = (index: number, kind = "user-input.requested") => {
+          const createdAt = "2026-12-23T23:59:0" + index + ".000Z";
+          const id = "question-" + index;
+          return h.runEffect(
+            h.engine.dispatch({
+              type: "thread.activity.append",
+              threadId,
+              commandId: CommandId.make(id),
+              createdAt,
+              activity: {
+                id: EventId.make(id),
+                turnId,
+                tone: "info",
+                summary: "Question",
+                kind,
+                createdAt,
+                payload: {
+                  requestId: "native-id",
+                  ...(kind === "user-input.requested"
+                    ? { questions: [question] }
+                    : { answers: { color: "Blue" } }),
+                },
+              },
+            }),
+          );
+        };
+        if (mode === "idle-closed") {
+          await finishTaskTurn(h, scope.threadId, asTurnId("turn-1"), "Waiting.");
+          hold = true;
+        }
+        await activity(1);
+        const task = await waiting;
+        const list = { action: "list", threadId } as const;
+        const ids = async () => {
+          const result = await h.runEffect(tasks.pendingRequest(scope, list));
+          if (!("requestIds" in result)) throw new Error("Expected question IDs");
+          return result.requestIds;
+        };
+        const [requestId] = await ids();
+        expect(requestId).toBeTruthy();
+        expect(requestId).not.toEqual("native-id");
+        await Promise.all([h.sweepNotices(), h.sweepNotices()]);
+        if (mode === "idle-closed") {
+          await waitFor(() => preparing, 2500);
+          await activity(2, "user-input.resolved");
+          await h.runEffect(Deferred.succeed(release, undefined));
+          await waitFor(async () => (await h.history()).runs[1]?.status === "cancelled", 2500);
+          expect(h.sendTurn.mock.calls).toHaveLength(2);
+          return;
+        }
+        if (mode.startsWith("wait")) {
+          expect(task).toMatchObject({
+            workState: "needs_input",
+            pendingQuestionRequestIds: [requestId],
+          });
+          expect(h.sendTurn.mock.calls).toHaveLength(2);
+        } else {
+          await waitFor(() => h.sendTurn.mock.calls.length >= 3, 2500);
+          expect(h.sendTurn.mock.calls).toHaveLength(3);
+          const text = (h.sendTurn.mock.calls[2]![0] as { input: string }).input;
+          expect(text).toContain("notcodex_pending_request");
+          expect(text).toContain(threadId);
+          expect(text).toContain(requestId);
+          expect(text).not.toContain(question.question);
+        }
+        if (mode === "restart") {
+          await closeHarness();
+          const parked = await createHarness({ ...options, serverActivation: Effect.never });
+          const resumed = await parked.delegated();
+          delegationFixture(turn, instanceId);
+          expect(await parked.runEffect(resumed.pendingRequest(scope, list))).toEqual({
+            requestIds: [requestId],
+          });
+          await parked.sweepNotices();
+          expect(
+            (await parked.detail())?.messages.filter((m) => m.text.includes(task.taskId)),
+          ).toHaveLength(1);
+          return;
+        }
+        if (mode === "wait-ended") {
+          await finishTaskTurn(h, scope.threadId, asTurnId("turn-1"), "Waiting.");
+          await h.sweepNotices();
+          await waitFor(() => h.sendTurn.mock.calls.length >= 3, 2500);
+          expect(h.sendTurn.mock.calls[2]![0]).toMatchObject({
+            threadId: scope.threadId,
+            input: expect.stringContaining(requestId!),
+          });
+          return;
+        }
+        if (mode === "closed") {
+          const { steer } = h.sendTurn.mock.calls[2]![0] as {
+            steer: { clientUserMessageId: string };
+          };
+          await activity(2, "user-input.resolved");
+          await makeActiveSessionSetter(h, turn, instanceId)(null, [steer.clientUserMessageId]);
+          await h.sweepNotices();
+          await h.drain();
+          expect((await h.history()).runs).toHaveLength(1);
+          expect(h.sendTurn.mock.calls).toHaveLength(3);
+          return;
+        }
+        const read = { action: "read", threadId, requestId } as const;
+        const respond = { ...read, action: "respond", answers: { '"color"': "Blue" } } as const;
+        if (mode === "stop") {
+          await h.runEffect(
+            h.engine.dispatch({
+              type: "thread.turn.interrupt",
+              threadId: scope.threadId,
+              turnId: asTurnId("turn-1"),
+              commandId: CommandId.make("stop-parent"),
+              createdAt: turn.createdAt,
+            }),
+          );
+          await expect(h.runEffect(tasks.pendingRequest(scope, respond))).rejects.toThrow();
+          expect(h.respondToUserInput).not.toHaveBeenCalled();
+          return;
+        }
+        await expect(
+          h.runEffect(tasks.pendingRequest({ ...scope, providerSessionId: "expired" }, read)),
+        ).rejects.toThrow();
+        await expect(
+          h.runEffect(tasks.pendingRequest(scope, { ...read, threadId: scope.threadId })),
+        ).rejects.toThrow();
+        expect(await h.runEffect(tasks.pendingRequest(scope, read))).toEqual({
+          requestId,
+          questions: [question],
+        });
+        await expect(
+          h.runEffect(tasks.pendingRequest(scope, { ...respond, answers: { other: "yes" } })),
+        ).rejects.toThrow();
+        const answer = () => h.runEffect(tasks.pendingRequest(scope, respond));
+        const results = await Promise.allSettled([answer(), answer()]);
+        expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+        await waitFor(() => h.respondToUserInput.mock.calls.length > 0);
+        expect(h.respondToUserInput.mock.calls).toEqual([
+          [{ threadId, requestId: "native-id", answers: { color: "Blue" } }],
+        ]);
+        expect(await ids()).toEqual([]);
+        await activity(2, "user-input.resolved");
+        await activity(3);
+        expect(await ids()).toHaveLength(1);
+        await expect(answer()).rejects.toThrow();
+        await activity(4, "user-input.resolved");
+        await finishTaskTurn(h, threadId, turnId, "Child finished.");
+        await waitFor(
+          () =>
+            h.sendTurn.mock.calls.some(([args]) =>
+              (args as { input: string }).input.includes("Child finished."),
+            ),
+          3000,
+        );
+        expect(h.respondToUserInput).toHaveBeenCalledTimes(1);
+      } finally {
+        McpProviderSession.clearMcpProviderSession(scope.threadId);
+      }
+    },
+  );
+
   it.each(["active", "idle", "wait", "timeout", "stop", "unread", "disconnect"] as const)(
     "delivers a task notice once or suppresses it for %s",
     async (mode) => {
@@ -7750,6 +7961,22 @@ describe("ProviderCommandReactor", () => {
         runId: a.runId,
         workState: "needs_input",
       });
+      expect(
+        await h.runEffect(
+          tasks.pendingRequest(scope, { action: "list", threadId: a.childThreadId }),
+        ),
+      ).toEqual({ requestIds: [] });
+      await expect(
+        h.runEffect(
+          tasks.pendingRequest(scope, {
+            action: "respond",
+            threadId: a.childThreadId,
+            requestId: EventId.make("child-request"),
+            answers: { command: "allow" },
+          }),
+        ),
+      ).rejects.toThrow();
+      expect(h.respondToUserInput).not.toHaveBeenCalled();
       await h.runEffect(tasks.cancel(scope, a.taskId));
       await waitFor(() => h.interruptTurn.mock.calls.length === 1, 3000);
       expect(h.interruptTurn.mock.calls[0]?.[0]).toMatchObject({ threadId: a.childThreadId });
