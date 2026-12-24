@@ -121,6 +121,7 @@ const makeHarness = Effect.fn("ThreadPaginationTest.makeHarness")(function* (opt
   } as unknown as WsRpcProtocolClient;
   const session: RpcSession.RpcSession = {
     client,
+    configEvents: Stream.never,
     initialConfig: Effect.succeed({
       threadSnapshotPagination: options?.paginationCapability !== false,
     } as never),

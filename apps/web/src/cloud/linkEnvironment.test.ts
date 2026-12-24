@@ -90,6 +90,7 @@ function registryLayer(options?: {
       } as unknown as RpcSession["client"];
       const session: RpcSession = {
         client,
+        configEvents: Stream.never,
         initialConfig: Effect.never,
         ready: Effect.void,
         probe: Effect.void,

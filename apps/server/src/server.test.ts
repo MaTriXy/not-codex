@@ -1,3 +1,7 @@
+import {
+  expandSnapshotUnchangedConfig,
+  serverConfigSnapshotDigest,
+} from "@notcodex/shared/serverConfig";
 import { snapshotOnlyReplay } from "../test/snapshotOnlyReplay.ts";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
@@ -4832,6 +4836,86 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
       assertTrue(
         failureMessage.includes("Unauthorized") ||
           failureMessage.includes("An error occurred during Open"),
+      );
+    }).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect("resumes matching settings with current check times and replaces stale snapshots", () =>
+    Effect.gen(function* () {
+      const provider = {
+        instanceId: ProviderInstanceId.make("codex"),
+        driver: ProviderDriverKind.make("codex"),
+        enabled: true,
+        installed: true,
+        version: "1.0.0",
+        status: "ready",
+        auth: { status: "authenticated" },
+        checkedAt: "2026-04-11T00:00:00.000Z",
+        models: [],
+        slashCommands: [],
+        skills: [],
+        versionAdvisory: {
+          status: "current",
+          currentVersion: "1.0.0",
+          latestVersion: "1.0.0",
+          updateCommand: null,
+          canUpdate: false,
+          checkedAt: null,
+          message: null,
+        },
+      } as const;
+      yield* buildAppUnderTest({
+        layers: {
+          keybindings: {
+            loadConfigState: Effect.succeed({ keybindings: [], issues: [] }),
+            streamChanges: Stream.succeed({ keybindings: [], issues: [] }),
+          },
+          providerRegistry: { getProviders: Effect.succeed([provider]) },
+        },
+      });
+      const url = yield* getWsServerUrl("/ws");
+      yield* Effect.scoped(
+        withWsRpcClient(url, (client) =>
+          Effect.gen(function* () {
+            const subscribe = client[WS_METHODS.subscribeServerConfig];
+            const initial = yield* client[WS_METHODS.serverGetConfig]({});
+            const earlier = "2026-04-01T00:00:00.000Z";
+            const cached = {
+              ...initial,
+              providers: [
+                {
+                  ...provider,
+                  checkedAt: earlier,
+                  versionAdvisory: { ...provider.versionAdvisory, checkedAt: earlier },
+                },
+              ],
+            };
+            const digest = serverConfigSnapshotDigest(cached);
+            const [first, second] = yield* subscribe({ knownConfigDigest: digest }).pipe(
+              Stream.take(2),
+              Stream.runCollect,
+            );
+            assert.equal(first?.type, "snapshotUnchanged");
+            if (first?.type !== "snapshotUnchanged") return;
+            assert.deepEqual(expandSnapshotUnchangedConfig(cached, first), initial);
+            assert.equal(second?.type, "keybindingsUpdated");
+            for (const stale of [
+              { ...cached, providers: [{ ...cached.providers[0]!, enabled: false }] },
+              { ...cached, providers: [{ ...cached.providers[0]!, version: "2.0.0" }] },
+              { ...cached, environment: { ...cached.environment, serverVersion: "earlier" } },
+              { ...cached, cwd: "/another/workspace" },
+            ]) {
+              const next = yield* subscribe({
+                knownConfigDigest: serverConfigSnapshotDigest(stale),
+              }).pipe(Stream.runHead);
+              assert.deepEqual(Option.getOrThrow(next), {
+                version: 1,
+                type: "snapshot",
+                config: initial,
+              });
+            }
+          }),
+        ),
       );
     }).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );

@@ -115,6 +115,10 @@
       "types": "./src/Struct.ts",
       "import": "./src/Struct.ts"
     },
+    "./serverConfig": {
+      "types": "./src/serverConfig.ts",
+      "import": "./src/serverConfig.ts"
+    },
     "./serverSettings": {
       "types": "./src/serverSettings.ts",
       "import": "./src/serverSettings.ts"

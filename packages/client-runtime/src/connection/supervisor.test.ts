@@ -162,6 +162,7 @@ const makeHarness = Effect.fn("TestConnectionHarness.make")(function* (options?:
     const session = yield* Effect.acquireRelease(
       Effect.succeed({
         client: TEST_RPC_CLIENT,
+        configEvents: Stream.never,
         initialConfig: Effect.die(new Error("Initial config is not used by supervisor tests.")),
         ready: options?.ready?.(attempt) ?? Effect.void,
         probe: options?.probe?.(attempt) ?? Effect.void,

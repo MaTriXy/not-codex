@@ -86,9 +86,11 @@ export type EnvironmentRpcFailure<TTag extends EnvironmentUnaryRpcTag> =
     : never;
 
 export type EnvironmentRpcStreamValue<TTag extends EnvironmentStreamRpcTag> =
-  RpcMethod<TTag> extends (input: any, options?: any) => Stream.Stream<infer A, any, any>
-    ? A
-    : never;
+  TTag extends typeof WS_METHODS.subscribeServerConfig
+    ? Stream.Success<RpcSession["configEvents"]>
+    : RpcMethod<TTag> extends (input: any, options?: any) => Stream.Stream<infer A, any, any>
+      ? A
+      : never;
 
 export type EnvironmentRpcStreamFailure<TTag extends EnvironmentStreamRpcTag> =
   RpcMethod<TTag> extends (input: any, options?: any) => Stream.Stream<any, infer E, any>
@@ -197,7 +199,11 @@ export function subscribeDynamic<TTag extends EnvironmentSubscriptionRpcTag>(
             Option.match({
               onNone: () => Stream.empty,
               onSome: (session) => {
-                const method = session.client[tag] as (
+                const method = (
+                  tag === WS_METHODS.subscribeServerConfig
+                    ? () => session.configEvents
+                    : session.client[tag]
+                ) as (
                   input: EnvironmentRpcInput<TTag>,
                 ) => Stream.Stream<
                   EnvironmentRpcStreamValue<TTag>,

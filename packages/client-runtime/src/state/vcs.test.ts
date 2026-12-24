@@ -66,6 +66,7 @@ const LIVE_REFS: VcsListRefsResult = {
 function session(client: WsRpcProtocolClient): RpcSession {
   return {
     client,
+    configEvents: Stream.never,
     initialConfig: Effect.never,
     ready: Effect.void,
     probe: Effect.void,

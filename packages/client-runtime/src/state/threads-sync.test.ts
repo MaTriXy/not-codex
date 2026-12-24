@@ -117,6 +117,7 @@ type TestThreadInput = OrchestrationThreadStreamItem | Error;
 function testSession(client: WsRpcProtocolClient, eventLogCursors = false): RpcSession.RpcSession {
   return {
     client,
+    configEvents: Stream.never,
     initialConfig: Effect.succeed({
       threadSnapshotPagination: false,
       threadTextDeltas: eventLogCursors,

@@ -525,6 +525,48 @@ export const ServerConfigStreamEvent = Schema.Union([
 ]);
 export type ServerConfigStreamEvent = typeof ServerConfigStreamEvent.Type;
 
+/** A provider without the lists that equal the ones its reader already holds. */
+export const ServerProviderDelta = ServerProvider.mapFields((fields) => ({
+  ...fields,
+  models: Schema.optionalKey(fields.models),
+  // Declared again without the decoding default, which would read as a change to an empty list.
+  slashCommands: Schema.optionalKey(Schema.Array(ServerProviderSlashCommand)),
+  skills: Schema.optionalKey(Schema.Array(ServerProviderSkill)),
+}));
+export type ServerProviderDelta = typeof ServerProviderDelta.Type;
+
+export const ServerProviderCheckStamp = Schema.Struct({
+  instanceId: ProviderInstanceId,
+  checkedAt: IsoDateTime,
+  versionAdvisoryCheckedAt: Schema.optionalKey(Schema.NullOr(IsoDateTime)),
+});
+export type ServerProviderCheckStamp = typeof ServerProviderCheckStamp.Type;
+
+// Only subscribers that requested compact events can receive these replies.
+// The session expands them before exposing the regular config stream.
+export const ServerConfigStreamSnapshotUnchangedEvent = Schema.Struct({
+  version: Schema.Literal(1),
+  type: Schema.Literal("snapshotUnchanged"),
+  providerCheckStamps: Schema.optionalKey(Schema.Array(ServerProviderCheckStamp)),
+});
+export type ServerConfigStreamSnapshotUnchangedEvent =
+  typeof ServerConfigStreamSnapshotUnchangedEvent.Type;
+export const ServerConfigWireEvent = Schema.Union([
+  ServerConfigStreamEvent,
+  ServerConfigStreamSnapshotUnchangedEvent,
+  Schema.Struct({
+    version: Schema.Literal(1),
+    type: Schema.Literal("providerStatusDeltas"),
+    payload: Schema.Struct({ providers: Schema.Array(ServerProviderDelta) }),
+  }),
+  Schema.Struct({
+    version: Schema.Literal(1),
+    type: Schema.Literal("checkStampsUpdated"),
+    payload: Schema.Struct({ providers: Schema.Array(ServerProviderCheckStamp) }),
+  }),
+]);
+export type ServerConfigWireEvent = typeof ServerConfigWireEvent.Type;
+
 export const ServerSelfUpdateOutcome = Schema.Struct({
   id: TrimmedNonEmptyString,
   fromVersion: TrimmedNonEmptyString,

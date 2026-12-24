@@ -1,5 +1,10 @@
 import { makeManagedProjectFolders } from "./project/ManagedProjectFolders.ts";
 import * as FileSystem from "effect/FileSystem";
+import {
+  providerStatusUpdate,
+  serverConfigSnapshotDigest,
+  serverConfigSnapshotUnchangedEvent,
+} from "@notcodex/shared/serverConfig";
 import { workspaceDirectoryStatus } from "./orchestration-v2/WorkspaceActivity.ts";
 import { canReplay, logIdentity, synchronizedStream } from "./orchestration-v2/EventLog.ts";
 import { withLiveTextDeltas } from "./orchestration-v2/ThreadStream.ts";
@@ -2469,7 +2474,7 @@ const makeWsRpcLayer = (
             ),
             { "rpc.aggregate": "preview" },
           ),
-        [WS_METHODS.subscribeServerConfig]: (_input) =>
+        [WS_METHODS.subscribeServerConfig]: (input) =>
           observeRpcStreamEffect(
             WS_METHODS.subscribeServerConfig,
             Effect.gen(function* () {
@@ -2482,14 +2487,6 @@ const makeWsRpcLayer = (
                     issues: event.issues,
                   },
                 })),
-              );
-              const providerStatuses = providerRegistry.streamChanges.pipe(
-                Stream.map((providers) => ({
-                  version: 1 as const,
-                  type: "providerStatuses" as const,
-                  payload: { providers },
-                })),
-                Stream.debounce(Duration.millis(PROVIDER_STATUS_DEBOUNCE_MS)),
               );
               const settingsUpdates = serverSettings.streamChanges.pipe(
                 Stream.map((settings) => ServerSettings.redactServerSettingsForClient(settings)),
@@ -2504,19 +2501,28 @@ const makeWsRpcLayer = (
                 .refresh()
                 .pipe(Effect.ignoreCause({ log: true }), Effect.forkScoped);
 
+              const config = yield* loadServerConfig;
+              const providerStatuses = providerRegistry.streamChanges.pipe(
+                Stream.debounce(Duration.millis(PROVIDER_STATUS_DEBOUNCE_MS)),
+                Stream.mapAccum(
+                  () => config.providers,
+                  (previous, providers) => {
+                    const update = providerStatusUpdate(previous, providers, input);
+                    return [providers, update ? [update] : []] as const;
+                  },
+                ),
+              );
               const liveUpdates = Stream.merge(
                 keybindingsUpdates,
                 Stream.merge(providerStatuses, settingsUpdates),
               );
 
-              return Stream.concat(
-                Stream.make({
-                  version: 1 as const,
-                  type: "snapshot" as const,
-                  config: yield* loadServerConfig,
-                }),
-                liveUpdates,
-              );
+              const snapshot =
+                input.knownConfigDigest !== undefined &&
+                input.knownConfigDigest === serverConfigSnapshotDigest(config)
+                  ? serverConfigSnapshotUnchangedEvent(config)
+                  : { version: 1 as const, type: "snapshot" as const, config };
+              return Stream.concat(Stream.make(snapshot), liveUpdates);
             }),
             { "rpc.aggregate": "server" },
           ),

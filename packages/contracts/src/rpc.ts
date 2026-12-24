@@ -170,7 +170,7 @@ import {
   PreviewAutomationStreamEvent,
 } from "./previewAutomation.ts";
 import {
-  ServerConfigStreamEvent,
+  ServerConfigWireEvent,
   ServerConfig,
   ServerProviderUpdateError,
   ServerProviderUpdateInput,
@@ -1213,8 +1213,12 @@ export const WsSubscribeTerminalMetadataRpc = Rpc.make(WS_METHODS.subscribeTermi
 });
 
 export const WsSubscribeServerConfigRpc = Rpc.make(WS_METHODS.subscribeServerConfig, {
-  payload: Schema.Struct({}),
-  success: ServerConfigStreamEvent,
+  payload: Schema.Struct({
+    knownConfigDigest: Schema.optionalKey(Schema.String),
+    providerStatusDeltas: Schema.optionalKey(Schema.Boolean),
+    checkStampDeltas: Schema.optionalKey(Schema.Boolean),
+  }),
+  success: ServerConfigWireEvent,
   error: Schema.Union([KeybindingsConfigError, ServerSettingsError, EnvironmentAuthorizationError]),
   stream: true,
 });
