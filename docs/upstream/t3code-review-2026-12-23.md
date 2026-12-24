@@ -2765,6 +2765,14 @@ Keep native and Homebrew installers without an exact version argument manual.
 Keep OpenCode below 2.0 until interactive sessions support the new protocol.
 See [automatic CLI updates](../architecture/providers.md#automatic-cli-updates).
 
+## Idle provider connections
+
+Port `28f2c2db5c` to the per-thread Codex and Claude adapters.
+Use the existing idle restart checks and preserve the native conversation.
+Check for listening descendants after a route change.
+Keep the process if a scan fails or the session owns pending work.
+See [network recovery](../architecture/providers.md#provider-recovery-after-network-changes).
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `c50b0b4ef8`. The

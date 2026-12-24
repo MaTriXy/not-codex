@@ -24,6 +24,8 @@ import {
   TurnId,
   ProviderInstanceId,
 } from "@notcodex/contracts";
+import { HostProcessPlatform } from "@notcodex/shared/hostProcess";
+import { ProviderNetwork } from "../ProviderNetwork.ts";
 import { createModelSelection } from "@notcodex/shared/model";
 import { assert, describe, it } from "@effect/vitest";
 import * as Context from "effect/Context";
@@ -304,6 +306,64 @@ const THREAD_ID = ThreadId.make("thread-claude-1");
 const RESUME_THREAD_ID = ThreadId.make("thread-claude-resume");
 
 describe("ClaudeAdapterLive", () => {
+  it.effect.each(["busy", "changed", "listener", "idle"] as const)(
+    "rechecks the native session before a network refresh (%s)",
+    (state) => {
+      const harness = makeHarness();
+      let address = "192.0.2.3";
+      let listening = false;
+      return Effect.gen(function* () {
+        const adapter = yield* ClaudeAdapter;
+        const input = {
+          threadId: THREAD_ID,
+          provider: ProviderDriverKind.make("claudeAgent"),
+          runtimeMode: "approval-required" as const,
+        };
+        const session = yield* adapter.startSession(input);
+        const check = adapter.shouldRefreshSession;
+        assert.isDefined(check);
+        assert.equal(yield* check(session), false);
+        address = "192.0.2.4";
+        assert.equal(yield* check(session), true);
+        if (state === "busy")
+          yield* adapter.sendTurn({ threadId: THREAD_ID, input: "started", attachments: [] });
+        listening = state === "listener";
+        let prepared = false;
+        const result = yield* adapter
+          .startSession({
+            ...input,
+            resumeCursor: session.resumeCursor,
+            refreshIdleProgramAt:
+              state === "changed" ? "2025-01-01T00:00:00.000Z" : session.updatedAt,
+            prepareAfterRefresh: Effect.sync(() => {
+              assert.equal(harness.query.closeCalls, 1);
+              prepared = true;
+            }),
+          })
+          .pipe(Effect.result);
+        assert.equal(result._tag, state === "idle" ? "Success" : "Failure");
+        assert.equal(prepared, state === "idle");
+        assert.equal(harness.query.closeCalls, state === "idle" ? 1 : 0);
+        if (result._tag === "Success") {
+          assert.deepEqual(result.success.resumeCursor, session.resumeCursor);
+          assert.equal(
+            harness.getLastCreateQueryInput()?.options.resume,
+            (session.resumeCursor as { resume: string }).resume,
+          );
+        }
+      }).pipe(
+        Effect.provideService(Random.Random, makeDeterministicRandomService()),
+        Effect.provide(harness.layer),
+        Effect.provideService(HostProcessPlatform, "linux"),
+        Effect.provideService(ProviderNetwork, {
+          address: Effect.sync(() => address),
+          interfaces: () => ({}),
+          hasListener: async () => listening,
+        }),
+      );
+    },
+  );
+
   it.effect("returns validation error for non-claude provider on startSession", () => {
     const harness = makeHarness();
     return Effect.gen(function* () {

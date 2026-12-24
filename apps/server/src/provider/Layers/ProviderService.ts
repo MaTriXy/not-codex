@@ -649,8 +649,10 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
               }
             : undefined;
         // Rotating the credential before the idle check would disconnect a
-        // still-running agent if the session became busy during the file check.
-        const refreshing = resolvedProvider === "codex" && input.refreshIdleProgramAt !== undefined;
+        // still-running agent if the session became busy during the program or network check.
+        const refreshing =
+          (resolvedProvider === "codex" || resolvedProvider === "claudeAgent") &&
+          input.refreshIdleProgramAt !== undefined;
         let prepared = false;
         const prepare = prepareMcpSession(threadId, resolvedInstanceId).pipe(
           Effect.tap(() =>

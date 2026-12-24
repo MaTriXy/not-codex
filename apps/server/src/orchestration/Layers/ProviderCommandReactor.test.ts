@@ -5244,14 +5244,26 @@ describe("ProviderCommandReactor", () => {
     expect((await harness.history()).runs[1]?.providerInstanceId).toBe("claudeAgent");
   });
 
-  it.each([false, true])(
-    "preserves the native session when Codex replacement is %s",
-    async (replaced) => {
+  it.each([
+    ["codex", false],
+    ["codex", true],
+    ["claudeAgent", false],
+    ["claudeAgent", true],
+  ] as const)(
+    "preserves the native %s session when idle refresh is %s",
+    async (provider, replaced) => {
+      const resumeCursor =
+        provider === "codex"
+          ? { threadId: "codex-upgrade" }
+          : { resume: "claude-native", resumeSessionAt: "last-message" };
       const check = vi.fn(() => Effect.succeed(replaced));
       const harness = await createHarness({
         shouldRefreshSession: check,
-        startSessionEffect: (session) =>
-          Effect.succeed({ ...session, resumeCursor: { threadId: "codex-upgrade" } }),
+        threadModelSelection: {
+          instanceId: ProviderInstanceId.make(provider),
+          model: provider === "codex" ? "gpt-5-codex" : "claude-sonnet-4-6",
+        },
+        startSessionEffect: (session) => Effect.succeed({ ...session, resumeCursor }),
       });
       const now = "2026-01-01T00:00:00.000Z";
 
@@ -5297,7 +5309,8 @@ describe("ProviderCommandReactor", () => {
       expect(harness.startSession).toHaveBeenCalledTimes(replaced ? 2 : 1);
       if (replaced)
         expect(harness.startSession.mock.calls[1]?.[1]).toMatchObject({
-          resumeCursor: { threadId: "codex-upgrade" },
+          resumeCursor,
+          refreshIdleProgramAt: expect.any(String),
         });
       expect(harness.stopSession.mock.calls.length).toBe(0);
     },

@@ -1,4 +1,5 @@
 import type { WatchCodexProgram } from "./CodexProgram.ts";
+import { watchProviderNetwork } from "../ProviderNetwork.ts";
 import { codexSharingErrorMessage } from "../CodexSharingError.ts";
 import { supportsCodexVersion } from "./CodexVersion.ts";
 import { makeCodexSteerReceipts } from "./CodexSteerReceipts.ts";
@@ -1031,6 +1032,7 @@ export const makeCodexSessionRuntime = (
         ),
       );
 
+    const networkChanged = yield* watchProviderNetwork(() => child.pid);
     const clientContext = yield* CodexClient.layerChildProcess(child).pipe(
       Layer.build,
       Effect.provideService(Scope.Scope, runtimeScope),
@@ -2165,9 +2167,10 @@ export const makeCodexSessionRuntime = (
       getSession: Ref.get(sessionRef),
       canReleaseForUpdate: canRelease(),
       shouldRefresh: (expected) =>
-        Effect.flatMap(programReplaced, (changed) =>
-          changed ? canRelease(expected) : Effect.succeed(false),
-        ),
+        Effect.gen(function* () {
+          if (!(yield* programReplaced) && !(yield* networkChanged)) return false;
+          return yield* canRelease(expected);
+        }),
       sendTurn: (input) =>
         Effect.gen(function* () {
           const providerThreadId = yield* readProviderThreadId;

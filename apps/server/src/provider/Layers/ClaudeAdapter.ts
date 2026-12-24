@@ -22,6 +22,8 @@ import {
 import { startsWithClaudePath } from "@notcodex/shared/waitingRuns";
 import { forkClaudeSession, readClaudeResumeOptions } from "./ClaudeSessionFork.ts";
 import { makeClaudeSteerMoves } from "./ClaudeSteerMoves.ts";
+import { isHostWindows } from "@notcodex/shared/hostProcess";
+import { watchProviderNetwork, trackClaudeProcess } from "../ProviderNetwork.ts";
 import { makeClaudeFastModeNotices } from "./ClaudeFastMode.ts";
 import { makeClaudeSteerReceipts } from "./ClaudeSteerReceipts.ts";
 import { readClaudeLaunchArgs } from "../Drivers/ClaudeLaunchArgs.ts";
@@ -365,6 +367,7 @@ function watchClaudeResume(sessionId: string) {
 }
 
 interface ClaudeSessionContext {
+  readonly networkChanged: Effect.Effect<boolean>;
   readonly resumeCheck: ReturnType<typeof watchClaudeResume> | undefined;
   missingConversation?: true;
   session: ProviderSession;
@@ -4297,6 +4300,38 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     return Effect.succeed(context);
   };
 
+  const hasClaudeWork = (context: ClaudeSessionContext) =>
+    !!context.turnState ||
+    !!context.session.activeTurnId ||
+    context.background.hasWork() ||
+    context.liveTaskIds.size > 0 ||
+    context.pendingWakeTasks.size > 0 ||
+    context.pendingApprovals.size > 0 ||
+    context.pendingUserInputs.size > 0 ||
+    context.inFlightTools.size > 0;
+
+  const shouldRefreshSession = Effect.fn("ClaudeAdapter.shouldRefreshSession")(function* (
+    expected: ProviderSession,
+  ) {
+    const context = sessions.get(expected.threadId);
+    if (!context || hasClaudeWork(context) || !(yield* context.networkChanged)) return false;
+    const cursor = readClaudeResumeState(expected.resumeCursor);
+    return (
+      sessions.get(expected.threadId) === context &&
+      !context.stopped &&
+      !context.nativeResumePending &&
+      !context.selectionUncertain &&
+      !context.pendingSelection &&
+      !context.handingOffWorktree?.() &&
+      context.session.status === "ready" &&
+      context.session.updatedAt === expected.updatedAt &&
+      !!cursor?.resume &&
+      cursor.resume === context.resumeSessionId &&
+      cursor.resumeSessionAt === context.lastAssistantUuid &&
+      !hasClaudeWork(context)
+    );
+  });
+
   const startSession: ClaudeAdapterShape["startSession"] = Effect.fn("startSession")(
     function* (input, fork) {
       if (input.provider !== undefined && input.provider !== PROVIDER) {
@@ -4355,16 +4390,38 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           method: "startSession",
           detail: "The Claude session changed before it could resume.",
         });
-      if (existingContext) {
+      if (input.refreshIdleProgramAt !== undefined) {
+        if (
+          !existingContext ||
+          fork ||
+          input.nativeResume ||
+          input.freshWorkspace ||
+          !(yield* shouldRefreshSession({
+            ...existingContext.session,
+            updatedAt: input.refreshIdleProgramAt,
+            resumeCursor: input.resumeCursor,
+          }))
+        ) {
+          return yield* new ProviderAdapterValidationError({
+            provider: PROVIDER,
+            operation: "startSession",
+            issue:
+              "The Claude session changed during the network check. Retry when the thread is idle.",
+          });
+        }
+      } else if (existingContext) {
         yield* Effect.logWarning("claude.session.replacing", {
           threadId: input.threadId,
           existingSessionStatus: existingContext.session.status,
           reason: "startSession called with existing active session",
         });
+      }
+      if (existingContext) {
         yield* stopSessionInternal(existingContext, {
           emitExitEvent: false,
         });
       }
+      if (input.prepareAfterRefresh) yield* input.prepareAfterRefresh;
 
       const threadId = input.threadId;
       const nativeForkId =
@@ -4873,7 +4930,16 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       };
       delete queryEnvironment.CLAUDE_CODE_RESUME_INTERRUPTED_TURN;
       delete queryEnvironment.CLAUDE_CODE_RESUME_REASON;
+      let processId: number | undefined;
+      const networkChanged = yield* watchProviderNetwork(() => processId);
       const queryOptions: ClaudeQueryOptions = {
+        ...((yield* isHostWindows) || queryEnvironment.DEBUG_CLAUDE_AGENT_SDK
+          ? {}
+          : {
+              spawnClaudeCodeProcess: trackClaudeProcess((pid) => {
+                processId = pid;
+              }, resumeCheck?.stderr),
+            }),
         ...(input.cwd ? { cwd: input.cwd } : {}),
         ...(apiModelId ? { model: apiModelId } : {}),
         pathToClaudeCodeExecutable: claudeBinaryPath,
@@ -4988,6 +5054,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       };
 
       const context: ClaudeSessionContext = {
+        networkChanged,
         resumeCheck,
         session,
         promptQueue,
@@ -5610,21 +5677,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     respondToUserInput,
     stopSession,
     // A background task can still need the SDK after the foreground turn ended.
-    hasProviderWork: Effect.map(
-      Effect.sync(() =>
-        Array.from(sessions.values()).every(
-          (context) =>
-            !context.turnState &&
-            !context.session.activeTurnId &&
-            !context.background.hasWork() &&
-            context.liveTaskIds.size === 0 &&
-            context.pendingWakeTasks.size === 0 &&
-            context.pendingApprovals.size === 0 &&
-            context.pendingUserInputs.size === 0,
-        ),
-      ),
-      (idle) => !idle,
-    ),
+    hasProviderWork: Effect.sync(() => Array.from(sessions.values()).some(hasClaudeWork)),
+    shouldRefreshSession,
     listSessions,
     hasSession,
     stopAll,

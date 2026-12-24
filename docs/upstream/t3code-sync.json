@@ -7578,6 +7578,11 @@
       "sha": "eec74f635497787c844a1adeb693ae7bfd49ebc4",
       "disposition": "port",
       "notes": "Query worktree columns directly without a shell snapshot. Resolve each distinct path once per observation with bounded concurrency. Include aliases and archived threads."
+    },
+    {
+      "sha": "28f2c2db5c8643969a3e4d81e9426f96ad079212",
+      "disposition": "port",
+      "notes": "Check the local route before the next normal turn. Resume the native Codex or Claude conversation only after rechecking idle ownership, background work and listening descendants. Keep the process when inspection fails."
     }
   ]
 }

@@ -53,7 +53,7 @@ export type ProviderSession = typeof ProviderSession.Type;
 const NativeResume = Schema.Struct({ nativeThreadId: TrimmedNonEmptyString });
 
 export const ProviderSessionStartInput = Schema.Struct({
-  // Only refresh the idle executable if the same session still owns this cursor.
+  // Only refresh an idle provider process if the same session still owns this cursor.
   refreshIdleProgramAt: Schema.optional(IsoDateTime),
   nativeResume: Schema.optionalKey(NativeResume),
   /** A workspace handoff must never inherit the previous native conversation. */
