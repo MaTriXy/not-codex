@@ -33,6 +33,7 @@ import { getModelSelectionStringOptionValue } from "@notcodex/shared/model";
 
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import { ServerConfig } from "../../config.ts";
+import { openCodeMcpServers } from "../../mcp/ManagedMcpServers.ts";
 import * as McpProviderSession from "../../mcp/McpProviderSession.ts";
 import { type EventNdjsonLogger, makeEventNdjsonLogger } from "./EventNdjsonLogger.ts";
 import {
@@ -2083,19 +2084,9 @@ export function makeOpenCodeAdapter(
               });
               const mcpSession = McpProviderSession.readMcpProviderSession(input.threadId);
               if (mcpSession && !server.external) {
-                yield* runOpenCodeSdk("mcp.add", () =>
-                  client.mcp.add({
-                    name: "notcodex",
-                    config: {
-                      type: "remote",
-                      url: mcpSession.endpoint,
-                      headers: {
-                        Authorization: mcpSession.authorizationHeader,
-                      },
-                      oauth: false,
-                    },
-                  }),
-                );
+                for (const entry of openCodeMcpServers(mcpSession)) {
+                  yield* runOpenCodeSdk("mcp.add", () => client.mcp.add(entry));
+                }
               }
               const resolved = yield* Effect.gen(function* () {
                 const adopted = resumeSessionId

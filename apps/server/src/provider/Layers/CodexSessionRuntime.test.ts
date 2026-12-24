@@ -507,11 +507,16 @@ describe("openCodexThread", () => {
         requestedModel: "gpt-5.3-codex",
         serviceTier: undefined,
         resumeThreadId: "stale-thread",
+        mcpConfig: { "mcp_servers.test": { command: "demo" } },
         reasoningEffort: "high",
       });
 
       NodeAssert.equal(opened.thread.id, "fresh-thread");
+      NodeAssert.deepEqual((calls[1]?.payload as { config: unknown } | undefined)?.config, {
+        "mcp_servers.test": { command: "demo" },
+      });
       NodeAssert.deepEqual((calls[0]?.payload as { config: unknown } | undefined)?.config, {
+        "mcp_servers.test": { command: "demo" },
         model_reasoning_effort: "high",
       });
       NodeAssert.deepStrictEqual(

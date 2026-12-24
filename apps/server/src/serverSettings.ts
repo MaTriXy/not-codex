@@ -10,6 +10,7 @@
  *
  * @module ServerSettings
  */
+import * as NodeCrypto from "node:crypto";
 import {
   DEFAULT_GIT_TEXT_GENERATION_MODEL,
   DEFAULT_GIT_TEXT_GENERATION_MODEL_BY_PROVIDER,
@@ -49,7 +50,7 @@ import { writeFileStringAtomically } from "./atomicWrite.ts";
 import * as ServerConfig from "./config.ts";
 import { type DeepPartial, deepMerge } from "@notcodex/shared/Struct";
 import { fromJsonStringPretty, fromLenientJson } from "@notcodex/shared/schemaJson";
-import { applyServerSettingsPatch } from "@notcodex/shared/serverSettings";
+import { applyServerSettingsPatch, canKeepMcpSecrets } from "@notcodex/shared/serverSettings";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 
 const encodeServerSettings = Schema.encodeEffect(ServerSettings);
@@ -144,19 +145,64 @@ function redactProviderEnvironmentVariable(
   };
 }
 
-export function redactServerSettingsForClient(settings: ServerSettings): ServerSettings {
-  const providerInstances = Object.fromEntries(
-    Object.entries(settings.providerInstances).map(([instanceId, instance]) => [
+// Use one secret lifecycle for provider environments and managed MCP variables.
+// The prefixes separate servers from instances with the same name.
+function settingsVariables(settings: ServerSettings) {
+  type Variable = ProviderInstanceEnvironmentVariable;
+  const providerInstances: Record<string, ProviderInstanceConfig> = {
+    ...settings.providerInstances,
+  };
+  const mcpServers = { ...settings.mcpServers };
+  const groups: Array<{
+    instanceId: string;
+    variables: readonly Variable[];
+    secretKey: (name: string) => string;
+    replace: (variables: Variable[]) => void;
+  }> = [];
+  for (const [instanceId, instance] of Object.entries(settings.providerInstances)) {
+    if (!instance.environment) continue;
+    groups.push({
       instanceId,
-      instance.environment
-        ? {
-            ...instance,
-            environment: instance.environment.map(redactProviderEnvironmentVariable),
-          }
-        : instance,
-    ]),
-  );
-  return { ...settings, providerInstances };
+      variables: instance.environment,
+      secretKey: (name) => providerEnvironmentSecretName({ instanceId, name }),
+      replace: (environment) => {
+        providerInstances[instanceId] = { ...instance, environment };
+      },
+    });
+  }
+  for (const [instanceId, server] of Object.entries(settings.mcpServers)) {
+    const { transport } = server;
+    groups.push({
+      instanceId,
+      variables: transport.type === "http" ? transport.headers : transport.env,
+      secretKey: (name) =>
+        `mcp-${transport.type}-${instanceId}-${NodeCrypto.createHash("sha256").update(name, "utf8").digest("hex")}`,
+      replace: (variables) => {
+        mcpServers[instanceId] = {
+          ...server,
+          transport:
+            transport.type === "http"
+              ? { ...transport, headers: variables }
+              : { ...transport, env: variables },
+        };
+      },
+    });
+  }
+  return {
+    groups,
+    settings: {
+      ...settings,
+      providerInstances: providerInstances as ServerSettings["providerInstances"],
+      mcpServers,
+    },
+  };
+}
+
+export function redactServerSettingsForClient(settings: ServerSettings): ServerSettings {
+  const copy = settingsVariables(settings);
+  for (const group of copy.groups)
+    group.replace(group.variables.map(redactProviderEnvironmentVariable));
+  return copy.settings;
 }
 
 export class ServerSettingsService extends Context.Service<
@@ -505,66 +551,51 @@ const make = Effect.gen(function* () {
 
   const getSettingsFromCache = Cache.get(settingsCache, cacheKey);
 
-  const materializeProviderEnvironmentSecrets = (
+  const materializeSettingsSecrets = (
     settings: ServerSettings,
   ): Effect.Effect<ServerSettings, ServerSettingsError> =>
     Effect.gen(function* () {
-      const providerInstances: Record<string, ProviderInstanceConfig> = {
-        ...settings.providerInstances,
-      };
-      for (const [instanceId, instance] of Object.entries(settings.providerInstances)) {
-        if (!instance.environment) continue;
+      const copy = settingsVariables(settings);
+      for (const { instanceId, variables, secretKey, replace } of copy.groups) {
         const environment: ProviderInstanceEnvironmentVariable[] = [];
-        for (const variable of instance.environment) {
+        for (const variable of variables) {
           if (!variable.sensitive || !variable.valueRedacted) {
             environment.push(variable);
             continue;
           }
-          const secret = yield* secretStore
-            .get(providerEnvironmentSecretName({ instanceId, name: variable.name }))
-            .pipe(
-              Effect.mapError(
-                (cause) =>
-                  new ServerSettingsError({
-                    settingsPath,
-                    operation: "read-secret",
-                    providerInstanceId: instanceId,
-                    environmentVariable: variable.name,
-                    cause,
-                  }),
-              ),
-            );
+          const secret = yield* secretStore.get(secretKey(variable.name)).pipe(
+            Effect.mapError(
+              (cause) =>
+                new ServerSettingsError({
+                  settingsPath,
+                  operation: "read-secret",
+                  providerInstanceId: instanceId,
+                  environmentVariable: variable.name,
+                  cause,
+                }),
+            ),
+          );
           environment.push({
             ...variable,
             value: Option.isSome(secret) ? textDecoder.decode(secret.value) : "",
           });
         }
-        providerInstances[instanceId] = {
-          ...instance,
-          environment,
-        } satisfies ProviderInstanceConfig;
+        replace(environment);
       }
-      return {
-        ...settings,
-        providerInstances: providerInstances as ServerSettings["providerInstances"],
-      };
+      return copy.settings;
     });
 
-  const persistProviderEnvironmentSecrets = (
+  const persistSettingsSecrets = (
     current: ServerSettings,
     next: ServerSettings,
   ): Effect.Effect<ServerSettings, ServerSettingsError> =>
     Effect.gen(function* () {
-      const providerInstances: Record<string, ProviderInstanceConfig> = {
-        ...next.providerInstances,
-      };
-
+      const copy = settingsVariables(next);
       const nextSecretKeys = new Set<string>();
-      for (const [instanceId, instance] of Object.entries(next.providerInstances)) {
-        if (!instance.environment) continue;
+      for (const { instanceId, variables, secretKey, replace } of copy.groups) {
         const environment: ProviderInstanceEnvironmentVariable[] = [];
-        for (const variable of instance.environment) {
-          const secretName = providerEnvironmentSecretName({ instanceId, name: variable.name });
+        for (const variable of variables) {
+          const secretName = secretKey(variable.name);
           if (!variable.sensitive) {
             yield* secretStore.remove(secretName).pipe(
               Effect.mapError(
@@ -619,16 +650,13 @@ const make = Effect.gen(function* () {
 
           environment.push(redactProviderEnvironmentVariable(variable));
         }
-        providerInstances[instanceId] = {
-          ...instance,
-          environment,
-        } satisfies ProviderInstanceConfig;
+        replace(environment);
       }
 
-      for (const [instanceId, instance] of Object.entries(current.providerInstances)) {
-        for (const variable of instance.environment ?? []) {
+      for (const { instanceId, variables, secretKey } of settingsVariables(current).groups) {
+        for (const variable of variables) {
           if (!variable.sensitive) continue;
-          const secretName = providerEnvironmentSecretName({ instanceId, name: variable.name });
+          const secretName = secretKey(variable.name);
           if (nextSecretKeys.has(secretName)) continue;
           yield* secretStore.remove(secretName).pipe(
             Effect.mapError(
@@ -645,10 +673,7 @@ const make = Effect.gen(function* () {
         }
       }
 
-      return {
-        ...next,
-        providerInstances: providerInstances as ServerSettings["providerInstances"],
-      };
+      return copy.settings;
     });
 
   const writeSettingsAtomically = Effect.fnUntraced(
@@ -747,14 +772,22 @@ const make = Effect.gen(function* () {
     start,
     ready: Deferred.await(startedDeferred),
     getSettings: getSettingsFromCache.pipe(
-      Effect.flatMap(materializeProviderEnvironmentSecrets),
+      Effect.flatMap(materializeSettingsSecrets),
       Effect.map(resolveTextGenerationProvider),
     ),
     updateSettings: (patch) =>
       writeSemaphore.withPermits(1)(
         Effect.gen(function* () {
           const current = yield* getSettingsFromCache;
-          const nextPersisted = yield* persistProviderEnvironmentSecrets(
+          for (const [name, server] of Object.entries(patch.mcpServers ?? {})) {
+            if (server && !canKeepMcpSecrets(current.mcpServers[name]?.transport, server.transport))
+              return yield* new ServerSettingsError({
+                settingsPath,
+                operation: "normalize",
+                cause: new Error("Enter the MCP credentials again for this destination."),
+              });
+          }
+          const nextPersisted = yield* persistSettingsSecrets(
             current,
             applyServerSettingsPatch(current, patch),
           );
@@ -762,14 +795,14 @@ const make = Effect.gen(function* () {
           yield* writeSettingsAtomically(next);
           yield* Cache.set(settingsCache, cacheKey, next);
           yield* emitChange(next);
-          const materialized = yield* materializeProviderEnvironmentSecrets(next);
+          const materialized = yield* materializeSettingsSecrets(next);
           return resolveTextGenerationProvider(materialized);
         }),
       ),
     get streamChanges() {
       return Stream.fromPubSub(changesPubSub).pipe(
         Stream.mapEffect((settings) =>
-          materializeProviderEnvironmentSecrets(settings).pipe(
+          materializeSettingsSecrets(settings).pipe(
             Effect.catch((error: ServerSettingsError) =>
               Effect.logWarning("failed to materialize provider environment secrets", {
                 operation: error.operation,

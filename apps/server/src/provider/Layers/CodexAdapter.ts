@@ -1774,12 +1774,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     "",
                   ),
                 },
-                appServerArgs: [
-                  "-c",
-                  `mcp_servers.notcodex.url=${mcpSession.endpoint}`,
-                  "-c",
-                  'mcp_servers.notcodex.bearer_token_env_var="NOT_CODEX_MCP_BEARER_TOKEN"',
-                ],
+                mcpSession: {
+                  endpoint: mcpSession.endpoint,
+                  ...(mcpSession.servers ? { servers: mcpSession.servers } : {}),
+                },
               }
             : {}),
         };

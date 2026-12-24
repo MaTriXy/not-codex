@@ -156,6 +156,7 @@ ${NOT_CODEX_BROWSER_TOOL_INSTRUCTIONS}
 </collaboration_mode>`;
 
 export interface CodexRuntimeInfo {
+  readonly mcpServerName?: string | undefined;
   readonly model: string;
   readonly reasoningEffort: string;
 }
@@ -173,7 +174,10 @@ export function buildCodexDeveloperInstructions(
     interactionMode === "plan"
       ? CODEX_PLAN_MODE_DEVELOPER_INSTRUCTIONS
       : CODEX_DEFAULT_MODE_DEVELOPER_INSTRUCTIONS;
-  return `${base}
+  const instructions = runtime.mcpServerName
+    ? base.replace("`notcodex`", "`" + runtime.mcpServerName + "`")
+    : base;
+  return `${instructions}
 
 <runtime_info>In case you're asked: you are running in Not Codex through the Codex harness, as ${toSingleLine(runtime.model)} with ${toSingleLine(runtime.reasoningEffort)} reasoning effort. No need to mention this otherwise.</runtime_info>`;
 }

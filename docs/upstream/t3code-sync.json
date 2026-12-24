@@ -7583,6 +7583,26 @@
       "sha": "28f2c2db5c8643969a3e4d81e9426f96ad079212",
       "disposition": "port",
       "notes": "Check the local route before the next normal turn. Resume the native Codex or Claude conversation only after rechecking idle ownership, background work and listening descendants. Keep the process when inspection fails."
+    },
+    {
+      "sha": "5f6bbfe579ba52d90e189a71be03928c951f2633",
+      "disposition": "defer",
+      "notes": "Device MCP settings, secrets and provider session configuration are in place. Project and thread overrides, skill switches and changes to running sessions remain open."
+    },
+    {
+      "sha": "87e1ca752b6f9efbc8773ddb2652c6d1ee1e63aa",
+      "disposition": "defer",
+      "notes": "Expand device environment references at session creation. The agent tools for editing environment settings and reporting missing values remain open."
+    },
+    {
+      "sha": "be12c40832a271b32f7a47eb77cf4db6e6ae74d3",
+      "disposition": "defer",
+      "notes": "Settings > Tools supports device selection, commands, HTTP, secrets, edits, toggles and removal. Imports from native agent configurations remain open."
+    },
+    {
+      "sha": "283517ffbe88f7964d4072c8bc0aace2c5a407a1",
+      "disposition": "port",
+      "notes": "Read the effective Codex workspace config. Keep native transports on conflicts. Pass managed entries directly to start, resume and fork. Choose a free name for the Not Codex endpoint. No command relay transforms these entries."
     }
   ]
 }

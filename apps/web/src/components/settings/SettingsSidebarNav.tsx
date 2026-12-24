@@ -3,6 +3,7 @@ import {
   ArchiveIcon,
   ArrowLeftIcon,
   BotIcon,
+  WrenchIcon,
   BlocksIcon,
   FlaskConicalIcon,
   GitBranchIcon,
@@ -33,6 +34,7 @@ export type SettingsSectionPath =
   | "/settings/appearance"
   | "/settings/keybindings"
   | "/settings/providers"
+  | "/settings/tools"
   | "/settings/source-control"
   | "/settings/connections"
   | "/settings/integrations"
@@ -48,6 +50,7 @@ export const SETTINGS_NAV_ITEMS: ReadonlyArray<{
   { label: "Appearance", to: "/settings/appearance", icon: PaletteIcon },
   { label: "Keybindings", to: "/settings/keybindings", icon: KeyboardIcon },
   { label: "Providers", to: "/settings/providers", icon: BotIcon },
+  { label: "Tools", to: "/settings/tools", icon: WrenchIcon },
   { label: "Source Control", to: "/settings/source-control", icon: GitBranchIcon },
   { label: "Connections", to: "/settings/connections", icon: Link2Icon },
   { label: "Integrations", to: "/settings/integrations", icon: BlocksIcon },

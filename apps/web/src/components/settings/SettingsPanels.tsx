@@ -1300,6 +1300,12 @@ function ProviderUpdateChecksRow({
 }
 
 export function ProviderSettingsPanel() {
+  return <DeviceSettingsPanel Panel={EnvironmentProviderSettings} />;
+}
+
+type DevicePanelProps = { readonly Panel: typeof EnvironmentProviderSettings };
+
+export function DeviceSettingsPanel({ Panel }: DevicePanelProps) {
   const { environments, isReady } = useEnvironments();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const options = useMemo(
@@ -1328,7 +1334,7 @@ export function ProviderSettingsPanel() {
               title={isReady ? "No connected devices" : "Loading devices"}
               description={
                 isReady
-                  ? "Connect an execution environment before configuring providers."
+                  ? "Connect an execution environment before changing settings."
                   : "Reading connected execution environments."
               }
             />
@@ -1378,8 +1384,9 @@ export function ProviderSettingsPanel() {
       ) : null}
 
       {selectedEnvironment ? (
-        <SelectedEnvironmentProviderSettings
+        <SelectedDeviceSettings
           key={selectedEnvironment.environmentId}
+          Panel={Panel}
           environment={selectedEnvironment}
         />
       ) : null}
@@ -1387,24 +1394,26 @@ export function ProviderSettingsPanel() {
   );
 }
 
-function SelectedEnvironmentProviderSettings({
+function SelectedDeviceSettings({
+  Panel,
   environment,
-}: {
+}: DevicePanelProps & {
   readonly environment: EnvironmentPresentation;
 }) {
   if (environment.entry.target._tag === "PrimaryConnectionTarget") {
     return isElectron ? (
-      <AccessGatedProviderSettings environment={environment} operateAccess="granted" />
+      <AccessGatedDeviceSettings Panel={Panel} environment={environment} operateAccess="granted" />
     ) : (
-      <PrimarySessionGatedProviderSettings environment={environment} />
+      <PrimarySessionGatedDeviceSettings Panel={Panel} environment={environment} />
     );
   }
-  return <RemoteSessionGatedProviderSettings environment={environment} />;
+  return <RemoteSessionGatedDeviceSettings Panel={Panel} environment={environment} />;
 }
 
-function PrimarySessionGatedProviderSettings({
+function PrimarySessionGatedDeviceSettings({
+  Panel,
   environment,
-}: {
+}: DevicePanelProps & {
   readonly environment: EnvironmentPresentation;
 }) {
   const session = usePrimarySessionState();
@@ -1414,12 +1423,19 @@ function PrimarySessionGatedProviderSettings({
     isPending: session.isPending,
     hasError: session.error !== null,
   });
-  return <AccessGatedProviderSettings environment={environment} operateAccess={operateAccess} />;
+  return (
+    <AccessGatedDeviceSettings
+      Panel={Panel}
+      environment={environment}
+      operateAccess={operateAccess}
+    />
+  );
 }
 
-function RemoteSessionGatedProviderSettings({
+function RemoteSessionGatedDeviceSettings({
+  Panel,
   environment,
-}: {
+}: DevicePanelProps & {
   readonly environment: EnvironmentPresentation;
 }) {
   const session = useEnvironmentSessionState(environment.environmentId);
@@ -1428,13 +1444,20 @@ function RemoteSessionGatedProviderSettings({
     isPending: session.isPending,
     hasError: session.hasError,
   });
-  return <AccessGatedProviderSettings environment={environment} operateAccess={operateAccess} />;
+  return (
+    <AccessGatedDeviceSettings
+      Panel={Panel}
+      environment={environment}
+      operateAccess={operateAccess}
+    />
+  );
 }
 
-function AccessGatedProviderSettings({
+function AccessGatedDeviceSettings({
+  Panel,
   environment,
   operateAccess,
-}: {
+}: DevicePanelProps & {
   readonly environment: EnvironmentPresentation;
   readonly operateAccess: ProviderOperateAccess;
 }) {
@@ -1447,7 +1470,7 @@ function AccessGatedProviderSettings({
     return <EnvironmentUnavailableRow environment={environment} access={access} />;
   }
   return (
-    <EnvironmentProviderSettings
+    <Panel
       environmentId={environment.environmentId}
       environmentLabel={environment.label}
       readOnly={access.kind === "read-only"}

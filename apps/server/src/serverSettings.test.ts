@@ -890,6 +890,86 @@ it.layer(NodeServices.layer)("server settings", (it) => {
     }).pipe(Effect.provide(makeServerSettingsLayer())),
   );
 
+  it.effect("keeps MCP credentials out of settings and replaces each transport atomically", () =>
+    Effect.gen(function* () {
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const name = "X-" + "a".repeat(128);
+      const next = yield* service.updateSettings({
+        mcpServers: {
+          remote: {
+            enabled: true,
+            transport: {
+              type: "http",
+              url: "https://example.org/mcp",
+              headers: [{ name, value: "Bearer remote-token", sensitive: true }],
+            },
+          },
+          local: {
+            enabled: true,
+            transport: {
+              type: "stdio",
+              command: "node",
+              args: [],
+              env: [{ name: "TOKEN", value: "local-token", sensitive: true }],
+            },
+          },
+        },
+      });
+      const remote = next.mcpServers.remote!;
+      assert.isTrue(
+        remote.transport.type === "http" &&
+          remote.transport.headers[0]?.value === "Bearer remote-token",
+      );
+      const raw = yield* fs.readFileString(config.settingsPath);
+      const view = ServerSettingsModule.redactServerSettingsForClient(next);
+      const http = view.mcpServers.remote!.transport;
+      const local = view.mcpServers.local!.transport;
+      assert.isTrue(
+        http.type === "http" && http.headers[0]?.value === "" && http.headers[0]?.valueRedacted,
+      );
+      assert.isTrue(
+        local.type === "stdio" && local.env[0]?.value === "" && local.env[0]?.valueRedacted,
+      );
+      for (const secret of ["remote-token", "local-token"]) {
+        assert.notInclude(raw, secret);
+      }
+      if (http.type !== "http" || local.type !== "stdio") return assert.fail("Missing server");
+      for (const transport of [
+        { ...http, url: "https://other.example.org/mcp" },
+        { ...local, args: ["other.js"] },
+      ]) {
+        const result = yield* service
+          .updateSettings({
+            mcpServers: {
+              [transport.type === "http" ? "remote" : "local"]: { enabled: true, transport },
+            },
+          })
+          .pipe(Effect.result);
+        assert.equal(result._tag, "Failure");
+      }
+      const toggled = yield* service.updateSettings({
+        mcpServers: { remote: { ...view.mcpServers.remote!, enabled: false } },
+      });
+      const saved = toggled.mcpServers.remote!.transport;
+      assert.isTrue(saved.type === "http" && saved.headers[0]?.value === "Bearer remote-token");
+      assert.containsAllKeys(toggled.mcpServers, ["local", "remote"]);
+      const updated = yield* service.updateSettings({
+        mcpServers: {
+          remote: {
+            enabled: true,
+            transport: { type: "stdio", command: "node", args: [], env: [] },
+          },
+          local: null,
+        },
+      });
+      assert.deepEqual(updated.mcpServers, {
+        remote: { enabled: true, transport: { type: "stdio", command: "node", args: [], env: [] } },
+      });
+    }).pipe(Effect.provide(makeServerSettingsLayer())),
+  );
+
   it.effect("stores sensitive provider instance environment values outside settings.json", () =>
     Effect.gen(function* () {
       const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
