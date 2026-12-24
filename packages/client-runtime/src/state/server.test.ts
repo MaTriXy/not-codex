@@ -3,7 +3,6 @@ import {
   type ServerConfig,
   type ServerConfigStreamEvent,
   type ServerLifecycleWelcomePayload,
-  WS_METHODS,
 } from "@notcodex/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
@@ -48,6 +47,7 @@ import {
 } from "./server.ts";
 
 const CONFIG = {
+  environment: { environmentId: EnvironmentId.make("environment-1") },
   availableEditors: [],
   issues: [],
   keybindings: {},
@@ -70,9 +70,13 @@ const TARGET = new PrimaryConnectionTarget({
   wsBaseUrl: "wss://environment.example.test",
 });
 
-function session(client: WsRpcProtocolClient): RpcSession {
+function session(
+  client: WsRpcProtocolClient,
+  configEvents: Stream.Stream<ServerConfigStreamEvent> = Stream.empty,
+): RpcSession {
   return {
     client,
+    configEvents,
     initialConfig: Effect.succeed(CONFIG),
     ready: Effect.void,
     probe: Effect.void,
@@ -419,13 +423,13 @@ describe("server state projection", () => {
   it.effect("starts from cached configuration and persists the live projection", () =>
     Effect.gen(function* () {
       const events = yield* Queue.unbounded<ServerConfigStreamEvent>();
-      const client = {
-        [WS_METHODS.subscribeServerConfig]: () => Stream.fromQueue(events),
-      } as unknown as WsRpcProtocolClient;
+      const client = {} as WsRpcProtocolClient;
       const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
         target: TARGET,
         state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
-        session: yield* SubscriptionRef.make(Option.some(session(client))),
+        session: yield* SubscriptionRef.make(
+          Option.some(session(client, Stream.fromQueue(events))),
+        ),
         prepared: yield* SubscriptionRef.make(Option.none<PreparedConnection>()),
         connect: Effect.void,
         disconnect: Effect.void,
@@ -478,9 +482,7 @@ describe("server state projection", () => {
 
   it.effect("does not rewrite cached configuration when no live update arrives", () =>
     Effect.gen(function* () {
-      const client = {
-        [WS_METHODS.subscribeServerConfig]: () => Stream.empty,
-      } as unknown as WsRpcProtocolClient;
+      const client = {} as WsRpcProtocolClient;
       const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
         target: TARGET,
         state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),

@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import type { CachedShellSnapshot, ShellCacheOrigin } from "./orchestrationCache.ts";
 import type { ConnectionRegistration } from "../connection/catalog.ts";
 import type { ConnectionTarget } from "../connection/model.ts";
@@ -109,6 +110,27 @@ export class EnvironmentCacheStore extends Context.Service<
     ) => Effect.Effect<void, ConnectionPersistenceError>;
   }
 >()("@notcodex/client-runtime/platform/persistence/EnvironmentCacheStore") {}
+
+// A missing or unresponsive cache must not block a live connection. Check the
+// embedded identity even when a platform store matched the outer record key.
+export function loadCachedServerConfig(
+  store: EnvironmentCacheStore["Service"],
+  environmentId: EnvironmentId,
+) {
+  return store.loadServerConfig(environmentId).pipe(
+    Effect.map(Option.filter((config) => config.environment.environmentId === environmentId)),
+    Effect.catch((error) =>
+      Effect.logWarning("Could not load cached server configuration.").pipe(
+        Effect.annotateLogs({ environmentId, ...safeErrorLogAttributes(error) }),
+        Effect.as(Option.none<ServerConfig>()),
+      ),
+    ),
+    Effect.timeoutOrElse({
+      duration: "500 millis",
+      orElse: () => Effect.succeed(Option.none<ServerConfig>()),
+    }),
+  );
+}
 
 export class EnvironmentOwnedDataCleanup extends Context.Reference<{
   readonly clear: (environmentId: EnvironmentId) => Effect.Effect<void>;

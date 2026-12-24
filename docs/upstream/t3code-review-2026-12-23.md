@@ -2967,6 +2967,22 @@ synchronizing state until the server confirms the replay.
 
 Loading threads while the socket connects remains open.
 
+## Server settings and provider updates
+
+The changes from `b883fc066e` and `7aca1b83ef` share one settings subscription
+between connection setup and live updates. Check the environment ID before
+using saved data. The server compares the digest with the configuration it
+can send to that client. A matching digest lets the client reuse its settings
+with current provider check times.
+
+Part of `4fcbd5596a` reduces provider updates. A client that requests smaller
+updates can reuse unchanged models, skills and slash commands by provider
+instance ID. An empty list clears previous entries. Older clients still receive
+full lists. A client that cannot rebuild a list retries once with full updates.
+
+Local Not Codex themes remain in client storage. Remote theme distribution
+and usage source updates still need integration.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `d35c71d1b9`. The

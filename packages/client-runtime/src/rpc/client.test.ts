@@ -46,6 +46,7 @@ const INSTALL_DOWNLOADING: RelayClientInstallProgressEvent = {
 function session(client: WsRpcProtocolClient): RpcSession.RpcSession {
   return {
     client,
+    configEvents: Stream.never,
     initialConfig: Effect.never,
     ready: Effect.void,
     probe: Effect.void,

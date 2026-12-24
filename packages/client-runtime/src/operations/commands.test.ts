@@ -1,3 +1,4 @@
+import * as Stream from "effect/Stream";
 import {
   CommandId,
   MessageId,
@@ -73,6 +74,7 @@ const makeSupervisor = Effect.fn("TestEnvironmentCommands.makeSupervisor")(funct
   } as unknown as WsRpcProtocolClient;
   const session: RpcSession.RpcSession = {
     client,
+    configEvents: Stream.never,
     initialConfig: Effect.never,
     ready: Effect.void,
     probe: Effect.void,
