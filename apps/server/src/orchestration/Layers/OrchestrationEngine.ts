@@ -1,3 +1,5 @@
+import { followUpSource } from "../../orchestration-v2/DelegatedFollowUp.ts";
+import { allowedModes } from "../../orchestration-v2/DelegationCatalog.ts";
 import { makeManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
 import {
   makeWorkspaceActivity,
@@ -870,8 +872,10 @@ const makeOrchestrationEngine = Effect.gen(function* () {
               canonicalCommand.type !== "message.dispatch" ||
               canonicalCommand.createdBy !== "agent" ||
               canonicalCommand.creationSource !== "delegation" ||
-              canonicalCommand.dispatchMode.type !== "defer_start" ||
-              canonicalCommand.dispatchMode.runSetupScript ||
+              (delegation.followUpTo
+                ? canonicalCommand.dispatchMode.type !== "start_immediately"
+                : canonicalCommand.dispatchMode.type !== "defer_start" ||
+                  canonicalCommand.dispatchMode.runSetupScript) ||
               delegation.origin.parentRunId !== agent.runId ||
               delegation.origin.providerInstanceId !== agent.instanceId
             )
@@ -924,6 +928,42 @@ const makeOrchestrationEngine = Effect.gen(function* () {
             !agent.isCurrent(thread)
           )
             return yield* changed;
+          if (delegation?.followUpTo) {
+            // The child may have been claimed by a user, moved or changed
+            // permissions while this send waited in the command queue.
+            const id = canonicalCommand.threadId;
+            const child = commandReadModel.threads.find((t) => t.id === id);
+            const previous = yield* followUpSource(sql, id, owner, agent.instanceId).pipe(
+              Effect.mapError(() => changed),
+            );
+            const state = yield* sink.threadControl(id);
+            const modes = allowedModes(thread.runtimeMode, thread.session.runtimeMode);
+            if (
+              !child ||
+              child.deletedAt ||
+              child.archivedAt ||
+              child.projectId !== thread.projectId ||
+              !previous ||
+              previous.unread ||
+              previous.runId !== delegation.followUpTo ||
+              previous.role !== delegation.origin.role ||
+              previous.childInstance !== child.modelSelection.instanceId ||
+              !modes.includes(child.runtimeMode) ||
+              (child.session &&
+                (!modes.includes(child.session.runtimeMode) ||
+                  child.session.providerInstanceId !== previous.childInstance ||
+                  child.session.activeTurnId ||
+                  child.session.status === "running" ||
+                  child.session.status === "starting")) ||
+              !state ||
+              state.hasActiveRun ||
+              state.hasQueuedRun ||
+              state.hasWaitingRun ||
+              state.hasOpenRequest ||
+              projectionSnapshotQuery.getBackgroundWait?.(id)
+            )
+              return yield* changed;
+          }
         }
         const handoff = envelope.worktreeHandoff;
         let worktreeContinuation: boolean | undefined;

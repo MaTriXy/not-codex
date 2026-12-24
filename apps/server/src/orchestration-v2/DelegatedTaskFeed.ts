@@ -33,11 +33,10 @@ export const readDelegatedTasks = (
   wait: (child: ThreadId) => BackgroundTaskWait | null,
 ) =>
   Effect.gen(function* () {
-    const rows = yield* sql<Row>`WITH launches AS (
+    const rows = yield* sql<Row>`WITH history AS (
     SELECT e.event_id, e.command_id, e.stream_id, e.sequence, e.metadata_json,
       r.status IN ('preparing','queued','starting','running','waiting') AS live,
-      row_number() OVER (PARTITION BY r.status IN ('preparing','queued','starting','running','waiting')
-        ORDER BY e.sequence DESC) AS recent
+      row_number() OVER (PARTITION BY e.stream_id ORDER BY e.sequence DESC) AS childRank
     FROM orchestration_events e
     JOIN orchestration_v2_projection_runs r ON r.run_id=e.event_id AND r.thread_id=e.stream_id
     JOIN projection_threads child ON child.thread_id=e.stream_id AND child.deleted_at IS NULL
@@ -49,6 +48,9 @@ export const readDelegatedTasks = (
       AND NOT EXISTS (SELECT 1 FROM orchestration_events newer
         WHERE newer.aggregate_kind='thread' AND newer.stream_id IN (${threadId},e.stream_id)
           AND newer.sequence>e.sequence AND newer.event_type IN ('thread.deleted','thread.created'))
+  ), launches AS (
+    SELECT *,row_number() OVER (PARTITION BY live ORDER BY sequence DESC) AS recent
+    FROM history WHERE childRank=1
   )
   SELECT e.command_id AS taskId, e.event_id AS launchId, e.stream_id AS childThreadId,
     json_extract(e.metadata_json,'$.delegatedTask.parentRunId') AS parentRunId,

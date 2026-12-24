@@ -43,10 +43,18 @@ import {
   type PendingRequestResult,
 } from "./DelegatedQuestions.ts";
 import { taskReport } from "./TaskNoticeStore.ts";
-import { makeProviderCaller } from "./WorktreeHandoff.ts";
+import { followUpSource } from "./DelegatedFollowUp.ts";
+import { makeProviderCaller, type ProviderCaller } from "./WorktreeHandoff.ts";
 
 export const taskAccess = currentSessionAccess("delegation");
 const strict = { parseOptions: { onExcessProperty: "error" as const } };
+export const ThreadSendInput = Schema.Struct({
+  threadId: ThreadId,
+  message: TrimmedNonEmptyString.check(Schema.isMaxLength(32000)),
+  clientRequestId: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(128))),
+  mode: Schema.optional(Schema.Literals(["auto", "queue"])),
+}).annotate(strict);
+
 export const DelegateInput = Schema.Struct({
   task: TrimmedNonEmptyString.check(Schema.isMaxLength(32000)),
   title: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(200))),
@@ -313,6 +321,7 @@ export const makeDelegatedTasks = Effect.gen(function* () {
       ...describeProviders(entries, parent.modelSelection, modes, input.search, preferences),
       features: {
         appOwnedSubagents: true,
+        delegatedFollowUps: true,
         asyncPolling: true,
         cancellation: true,
         batchThreadCreation: false,
@@ -323,6 +332,92 @@ export const makeDelegatedTasks = Effect.gen(function* () {
       },
     } satisfies typeof CapabilityResult.Type;
   });
+  const delegationCaller = (
+    scope: McpInvocationScope,
+    { parent, source }: Effect.Success<ReturnType<typeof active>>,
+    root: string,
+  ): ProviderCaller => ({
+    ...source,
+    projectRoot: root,
+    isCurrent: (current) =>
+      taskAccess.canAccess(scope) &&
+      current.projectId === parent.projectId &&
+      current.worktreePath === parent.worktreePath &&
+      current.branch === parent.branch &&
+      current.runtimeMode === parent.runtimeMode &&
+      current.session?.runtimeMode === parent.session?.runtimeMode &&
+      modelSelectionsEqual(current.modelSelection, parent.modelSelection),
+  });
+
+  const send = Effect.fn("DelegatedTasks.send")(function* (
+    scope: McpInvocationScope,
+    input: typeof ThreadSendInput.Type,
+  ) {
+    const current = yield* active(scope);
+    const { parent, source } = current;
+    const request = input.clientRequestId ?? (yield* crypto.randomUUIDv4);
+    const key = yield* digest([
+      scope.environmentId,
+      scope.threadId,
+      scope.providerInstanceId,
+      "thread-send",
+      request,
+    ]);
+    const taskId = "delegate-" + key;
+    const fingerprint = yield* digest([input.threadId, input.message, input.mode ?? "auto"]);
+    // Check the receipt after reading the child. A simultaneous retry
+    // may already have changed its latest run to the one we requested.
+    const origin = yield* followUpSource(sql, input.threadId, parent.id, scope.providerInstanceId);
+    const previous = yield* lookup(scope, taskId);
+    if (!previous) {
+      if (!origin || (yield* isChild(parent.id)))
+        return yield* fail("Send only to a finished child whose last task belongs to this thread.");
+      if (origin.unread)
+        return yield* fail("Read the previous result with task_status before sending a follow-up.");
+      const project = yield* query.getProjectShellById(parent.projectId);
+      if (Option.isNone(project)) return yield* fail("The parent project is unavailable.");
+      yield* engine
+        .dispatch(
+          {
+            type: "message.dispatch",
+            threadId: input.threadId,
+            commandId: CommandId.make(taskId),
+            messageId: MessageId.make("instruction-" + key),
+            text: input.message,
+            createdBy: "agent",
+            creationSource: "delegation",
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+          },
+          {
+            delegation: {
+              followUpTo: origin.runId,
+              origin: {
+                parentThreadId: parent.id,
+                parentRunId: source.runId,
+                providerInstanceId: scope.providerInstanceId,
+                role: origin.role,
+                notifyAfter: 0,
+                fingerprint,
+              },
+              caller: delegationCaller(scope, current, project.value.workspaceRoot),
+            },
+          },
+        )
+        .pipe(
+          Effect.catchTag("OrchestrationCommandInvariantError", () =>
+            fail("The child is busy, unavailable or outside the parent’s permissions."),
+          ),
+        );
+    }
+    const accepted = previous ?? (yield* lookup(scope, taskId));
+    if (!accepted || !taskAccess.canAccess(scope))
+      return yield* fail("The follow-up is unavailable.");
+    if (accepted.fingerprint !== fingerprint)
+      return yield* fail("This request ID already belongs to a different message.");
+    return accepted.result;
+  });
+
   const delegate = Effect.fn("DelegatedTasks.delegate")(function* (
     scope: McpInvocationScope,
     input: typeof DelegateInput.Type,
@@ -450,18 +545,7 @@ export const makeDelegatedTasks = Effect.gen(function* () {
               fingerprint,
               role: input.role ?? "general",
             },
-            caller: {
-              ...source,
-              projectRoot: root,
-              isCurrent: (current) =>
-                taskAccess.canAccess(scope) &&
-                current.projectId === parent.projectId &&
-                current.worktreePath === parent.worktreePath &&
-                current.branch === parent.branch &&
-                current.runtimeMode === parent.runtimeMode &&
-                current.session?.runtimeMode === parent.session?.runtimeMode &&
-                modelSelectionsEqual(current.modelSelection, parent.modelSelection),
-            },
+            caller: delegationCaller(scope, { parent, source }, root),
           },
         },
       );
@@ -500,5 +584,5 @@ export const makeDelegatedTasks = Effect.gen(function* () {
       ),
     );
   });
-  return { delegate, cancel, status, pendingRequest, capabilities };
+  return { delegate, send, cancel, status, pendingRequest, capabilities };
 });
