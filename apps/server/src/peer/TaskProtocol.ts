@@ -1,5 +1,7 @@
 import { PendingRequestInput, QuestionReply } from "../orchestration-v2/DelegatedQuestions.ts";
 import {
+  LinkedTaskOutputEvent,
+  LinkedTaskOutputInput,
   MessageId,
   EnvironmentId,
   EventId,
@@ -15,7 +17,17 @@ import * as Schema from "effect/Schema";
 import { ProviderTarget } from "../orchestration-v2/DelegationCatalog.ts";
 
 const strict = { parseOptions: { onExcessProperty: "error" as const } };
-export const PeerTaskId = Schema.String.check(Schema.isPattern(/^remote-[0-9a-f]{64}$/));
+export const PeerTaskId = LinkedTaskOutputInput.fields.taskId;
+export const PeerOutputRequest = Schema.Struct({
+  taskId: PeerTaskId,
+  childThreadId: ThreadId,
+  runId: RunId,
+}).annotate(strict);
+export type PeerOutputRequest = typeof PeerOutputRequest.Type;
+const PeerOutputLine = Schema.fromJsonString(Schema.NullOr(LinkedTaskOutputEvent));
+export const encodeOutputLine = Schema.encodeSync(PeerOutputLine);
+export const decodeOutputLine = Schema.decodeUnknownEffect(PeerOutputLine);
+export const peerOutputRoute = "/api/peer/task-output";
 export const PeerTaskRef = Schema.Struct({ taskId: PeerTaskId }).annotate(strict);
 export const PeerTaskRequest = Schema.Struct({
   ...PeerTaskRef.fields,

@@ -67,6 +67,7 @@ import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Redacted from "effect/Redacted";
+import { peerOutputRoute } from "./peer/TaskProtocol.ts";
 import { makePeerClient } from "./peer/PeerMcpClient.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as Schema from "effect/Schema";
@@ -3818,6 +3819,21 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
           { url, pairingCode: yield* issue, access: "read-only" },
           "test peer",
         )).access_token;
+        const output = (headers: Record<string, string>) =>
+          HttpClient.post(peerOutputRoute, {
+            headers,
+            body: HttpBody.jsonUnsafe({
+              taskId: "remote-" + "0".repeat(64),
+              childThreadId: "child",
+              runId: "run",
+            }),
+          });
+        assert.equal((yield* output({ cookie })).status, 401);
+        assert.equal(
+          (yield* output({ authorization: "Bearer " + Redacted.value(token) })).status,
+          403,
+        );
+        assert.equal((yield* output({ origin: "https://example.test" })).status, 403);
         const post = yield* client.open(url, token);
         const response = yield* post({
           id: 2,

@@ -6704,6 +6704,10 @@ function ChatViewContent(props: ChatViewProps) {
         />
       ) : activeRightPanelSurface?.kind === "agents" ? (
         <AgentsPanel
+          previewLinkedTask={(id) =>
+            serverConfig?.environment.capabilities.linkedTaskOutput === true &&
+            !environmentById.has(id)
+          }
           onOpenTask={(threadId, destination) => {
             if (destination && !environmentById.has(destination)) {
               toastManager.add({

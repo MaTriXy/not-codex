@@ -252,8 +252,9 @@ export function LinkedEnvironments() {
               <DialogHeader>
                 <DialogTitle>Allow linked tasks</DialogTitle>
                 <DialogDescription>
-                  Allow {approval.name} to start tasks in one project and read their results. Verify
-                  the client ID before granting access. Revoke the link to remove access.
+                  Allow {approval.name} to start tasks in one project and read their live replies
+                  and results. Verify the client ID before granting access. Revoke the link to
+                  remove access.
                 </DialogDescription>
               </DialogHeader>
               <DialogPanel className="space-y-4">

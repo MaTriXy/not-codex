@@ -942,6 +942,10 @@ function ThreadRouteContent(
               ? () => void composer.onNewSideChat()
               : undefined
           }
+          previewLinkedTask={(id) =>
+            serverConfig?.environment.capabilities.linkedTaskOutput === true &&
+            !connectedEnvironments.some((e) => e.environmentId === id)
+          }
           onOpenSideChat={(threadId, destination) => {
             if (
               destination &&

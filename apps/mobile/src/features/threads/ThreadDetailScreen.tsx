@@ -108,6 +108,7 @@ export interface ThreadDetailScreenProps {
   readonly taskParent?: Pick<EnvironmentThreadShell, "id" | "title" | "environmentId"> | undefined;
   readonly forkSourceTitle?: string | undefined;
   readonly onNewSideChat?: (() => void) | undefined;
+  readonly previewLinkedTask?: (id: EnvironmentId) => boolean;
   readonly onOpenSideChat?: (threadId: ThreadId, environmentId?: EnvironmentId) => void;
   readonly onMergeBack?: (() => void) | undefined;
   readonly onOpenForkSource?: (() => void) | undefined;
@@ -868,6 +869,7 @@ export const ThreadDetailScreen = memo(function ThreadDetailScreen(props: Thread
                     environmentId={props.environmentId}
                     threadId={props.selectedThread.id}
                     agents={props.panelAgents}
+                    previewLinkedTask={props.previewLinkedTask}
                     onOpenTask={props.onOpenSideChat}
                   />
                 )}

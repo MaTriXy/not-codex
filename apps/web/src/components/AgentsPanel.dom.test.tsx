@@ -4,6 +4,7 @@ import {
   foldSubagentActivities,
   deriveAgentPanelModel,
 } from "@notcodex/client-runtime/state/subagentRuntime";
+import { Atom } from "effect/unstable/reactivity";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
@@ -13,7 +14,10 @@ const { stop, notify } = vi.hoisted(() => ({ stop: vi.fn(), notify: vi.fn() }));
 vi.mock("~/components/ui/scroll-area", () => ({
   ScrollArea: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
 }));
-vi.mock("~/state/orchestration", () => ({ orchestrationEnvironment: { stopSubagent: {} } }));
+const linkedTaskOutput = vi.hoisted(() => vi.fn());
+vi.mock("~/state/orchestration", () => ({
+  orchestrationEnvironment: { stopSubagent: {}, linkedTaskOutput },
+}));
 vi.mock("~/state/use-atom-command", () => ({ useAtomCommand: () => stop }));
 vi.mock("./ui/toast", () => ({ toastManager: { add: notify } }));
 
@@ -87,6 +91,72 @@ it("stops only a supported launch and waits for provider activity before removin
     await act(async () => render(true));
     expect(button("child")).toBeNull();
     expect(button("peer")).toBeTruthy();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("previews a linked reply through the parent and opens the full task with a direct connection", async () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const threadId = ThreadId.make("parent");
+  const childThreadId = ThreadId.make("child");
+  const environmentId = EnvironmentId.make("local");
+  const remote = EnvironmentId.make("remote");
+  const taskId = "remote-" + "b".repeat(64);
+  const open = vi.fn();
+  const agents = foldSubagentActivities([
+    {
+      id: EventId.make("start"),
+      kind: "task.started",
+      tone: "info",
+      summary: "Started",
+      turnId: null,
+      createdAt: new Date().toISOString(),
+      payload: { taskId, title: "Build", agentKind: "agent", taskType: "local_agent" },
+    },
+  ]).map((agent) => ({
+    ...agent,
+    delegatedEnvironmentId: remote,
+    delegatedEnvironmentLabel: "Receiver",
+    delegatedThreadId: childThreadId,
+  }));
+  const render = (connected: boolean) =>
+    root.render(
+      <AgentsPanel
+        model={deriveAgentPanelModel({ agents })}
+        threadId={threadId}
+        environmentId={environmentId}
+        previewLinkedTask={(id) => !connected && id === remote}
+        onOpenTask={open}
+      />,
+    );
+  linkedTaskOutput.mockReturnValue(
+    Atom.make({
+      _tag: "Success",
+      value: { status: "running", text: "Build output", truncated: true },
+    }),
+  );
+  const click = (label: string) =>
+    act(async () => host.querySelector<HTMLButtonElement>('[aria-label="' + label + '"]')!.click());
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  try {
+    await act(async () => render(false));
+    await click("Open task Build on Receiver");
+    expect(open).not.toHaveBeenCalled();
+    expect(linkedTaskOutput).toHaveBeenCalledWith({
+      environmentId,
+      input: { threadId, taskId, environmentId: remote, childThreadId },
+    });
+    expect(host.textContent).toContain("Build output");
+    expect(host.textContent).toContain("16,000");
+    await click("Back to agents");
+    expect(host.textContent).not.toContain("Build output");
+    await act(async () => render(true));
+    await click("Open task Build on Receiver");
+    expect(open).toHaveBeenCalledExactlyOnceWith(childThreadId, remote);
   } finally {
     await act(async () => root.unmount());
     host.remove();

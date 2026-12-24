@@ -2501,6 +2501,23 @@ Open the child with the device's own connection to the receiving server.
 Send stop requests through the original parent and link.
 Review sidebar grouping and timeline tooltips separately.
 
+### Linked task replies
+
+Open the full thread when the device has a direct connection to the receiving server.
+Otherwise, use `linkedTaskOutput` on the parent server to preview the reply in Agents.
+The web and mobile clients use `orchestration.subscribeLinkedTaskOutput`.
+Older parent servers still require a direct connection.
+
+Check the parent receipt and link before opening the stream.
+The receiver checks the original task, client, project grant and workspace for each update.
+Repeat these checks every five seconds during idle periods.
+Limit the preview to the first 16,000 characters of the latest assistant reply from the current run attempt.
+Keep user messages, tools, attachments and other turns on the receiving server.
+
+Send new text and status changes. Replace the reply when the previous text changes.
+Clear the preview when the link fails or access ends.
+Retry transport failures up to three times. Check access again before restoring the reply.
+
 ### Parent and child navigation
 
 Both web sidebar layouts and the mobile thread list use one relationship stream per connected parent server.

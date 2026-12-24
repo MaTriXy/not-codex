@@ -1,3 +1,4 @@
+import { PeerLinks } from "./peer/PeerLinks.ts";
 import { makeManagedProjectFolders } from "./project/ManagedProjectFolders.ts";
 import * as FileSystem from "effect/FileSystem";
 import {
@@ -404,6 +405,7 @@ const RPC_REQUIRED_SCOPE = new Map<string, AuthEnvironmentScope>([
   [ORCHESTRATION_WS_METHODS.searchThreads, AuthOrchestrationReadScope],
   [ORCHESTRATION_WS_METHODS.getRunHistory, AuthOrchestrationReadScope],
   [ORCHESTRATION_WS_METHODS.subscribeTaskRelationships, AuthOrchestrationReadScope],
+  [ORCHESTRATION_WS_METHODS.subscribeLinkedTaskOutput, AuthOrchestrationReadScope],
   [ORCHESTRATION_WS_METHODS.subscribeDelegatedTasks, AuthOrchestrationReadScope],
   [ORCHESTRATION_WS_METHODS.stopSubagent, AuthOrchestrationOperateScope],
   [ORCHESTRATION_WS_METHODS.getWorkflowScript, AuthOrchestrationReadScope],
@@ -554,6 +556,7 @@ const makeWsRpcLayer = (
 ) =>
   WsRpcGroup.toLayer(
     Effect.gen(function* () {
+      const peers = yield* PeerLinks;
       const currentSessionId = currentSession.sessionId;
       const crypto = yield* Crypto.Crypto;
       const projectionSnapshotQuery = yield* ProjectionSnapshotQuery.ProjectionSnapshotQuery;
@@ -1505,6 +1508,12 @@ const makeWsRpcLayer = (
           observeRpcStreamEffect(
             ORCHESTRATION_WS_METHODS.subscribeTaskRelationships,
             subscribeTaskRelationships(orchestrationEngine, projectionSnapshotQuery),
+            { "rpc.aggregate": "orchestration" },
+          ),
+        [ORCHESTRATION_WS_METHODS.subscribeLinkedTaskOutput]: (input) =>
+          observeRpcStream(
+            ORCHESTRATION_WS_METHODS.subscribeLinkedTaskOutput,
+            peers.output(input),
             { "rpc.aggregate": "orchestration" },
           ),
         [ORCHESTRATION_WS_METHODS.subscribeDelegatedTasks]: ({ threadId }) =>
@@ -2582,6 +2591,7 @@ const makeWsRpcLayer = (
 
 export const websocketRpcRouteLayer = Layer.unwrap(
   Effect.gen(function* () {
+    const peers = yield* PeerLinks;
     const previewAutomationBroker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
     const serverSelfUpdate = yield* ServerSelfUpdate.ServerSelfUpdate;
     const pullRequests = yield* PullRequestService.PullRequestService;
@@ -2616,6 +2626,7 @@ export const websocketRpcRouteLayer = Layer.unwrap(
         }).pipe(
           Effect.provide(
             makeWsRpcLayer(commandOptions, session, previewAutomationBroker).pipe(
+              Layer.provide(Layer.succeed(PeerLinks, peers)),
               Layer.provideMerge(RpcSerialization.layerJson),
               Layer.provide(ProviderMaintenanceRunner.layer),
               Layer.provide(Layer.succeed(ServerSelfUpdate.ServerSelfUpdate, serverSelfUpdate)),
