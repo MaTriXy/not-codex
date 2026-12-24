@@ -1033,6 +1033,9 @@ function renderFeedEntry(
 
   if (entry.type === "message") {
     const { message } = entry;
+    if (message.role === "system") {
+      return <Text className="mb-5 text-center text-xs text-foreground-muted">{message.text}</Text>;
+    }
     const isUser = message.role === "user";
     const renderedText = message.text;
     const styles = isUser ? markdownStyles.user : markdownStyles.assistant;

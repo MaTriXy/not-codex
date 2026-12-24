@@ -7563,6 +7563,11 @@
       "sha": "39bff0816bc46d55cc957d49cfb7530c5088e094",
       "disposition": "port",
       "notes": "Persist the release, earliest install time and two-attempt limit per installation in SQLite. Recheck release, settings and provider activity before claiming the attempt. Reopening daily preserves the waiting period."
+    },
+    {
+      "sha": "2ca367bff85e59f778f6c581af2f5358d63bc9f1",
+      "disposition": "port",
+      "notes": "Reject agent continuation prompts. Complete the active caller and keep its model. Resume with a fixed instruction and show a system notice in both clients. A stopped or completed caller cannot restart. Retain the Not Codex separate session and bounded text history for a new checkout."
     }
   ]
 }

@@ -19,10 +19,13 @@ export interface ProviderCaller {
 export interface WorktreeHandoff extends ProviderCaller {
   readonly branch: string;
   readonly messageId: MessageId;
-  readonly prompt?: string | undefined;
 }
-export const worktreeContinuationText = (handoff: WorktreeHandoff) =>
-  handoff.prompt ?? "Continue the current task in the new worktree.";
+
+// Store the notice in the transcript. Only the provider receives the fixed
+// instruction. A tool argument or a saved legacy prompt cannot replace it.
+export const worktreeResumeNotice = "Resumed thread in the new worktree.";
+export const worktreeResumeInstruction =
+  "Handoff succeeded. You're in the new worktree. If work remains, continue here. Otherwise, confirm the move and stop.";
 
 // Capture the actual caller before Git starts. The latest attempt can change
 // without the run ID changing. A Stop can commit before the provider replies.
@@ -48,7 +51,9 @@ export const makeProviderCaller = Effect.gen(function* () {
       FROM orchestration_v2_projection_runs r
       JOIN orchestration_v2_projection_run_attempts a ON a.run_id=r.run_id
       JOIN orchestration_v2_effect_outbox start ON start.effect_id=r.run_id
-        AND start.effect_type='provider-turn.start' AND start.status='succeeded'
+        AND (start.effect_type='provider-turn.start' OR
+          (start.effect_type='provider-turn.interrupted' AND r.status='interrupted'))
+        AND start.status='succeeded'
       WHERE r.thread_id=${threadId} AND a.provider_turn_id IS NOT NULL
         AND r.ordinal=(SELECT MAX(ordinal) FROM orchestration_v2_projection_runs WHERE thread_id=r.thread_id)
       ORDER BY a.attempt_ordinal DESC LIMIT 1`;

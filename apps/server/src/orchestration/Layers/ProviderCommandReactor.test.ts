@@ -10808,6 +10808,7 @@ describe("ProviderCommandReactor", () => {
 
   it.each([
     "auto",
+    "pinned",
     "prompt",
     "stop",
     "stop-prompt",
@@ -10821,7 +10822,13 @@ describe("ProviderCommandReactor", () => {
     const turn = turnFor("thread-1");
     const instanceId = ProviderInstanceId.make("codex");
     const { threadId } = turn;
-    await h.runEffect(h.engine.dispatch(turn));
+    await h.runEffect(
+      h.engine.dispatch(
+        scenario === "pinned"
+          ? { ...turn, modelSelection: { instanceId, model: "gpt-5-mini" } }
+          : turn,
+      ),
+    );
     await waitFor(async () => (await h.history()).runs[0]?.status === "running");
     const run = (await h.history()).runs[0]!;
     const setActive = makeActiveSessionSetter(h, turn, instanceId);
@@ -10862,30 +10869,40 @@ describe("ProviderCommandReactor", () => {
       return;
     }
     const result = await h.runEffect(move);
-    const resume = ["auto", "prompt", "completed-prompt"].includes(scenario);
+    const resume = ["auto", "pinned", "prompt"].includes(scenario);
     expect(result.worktreeContinuation).toBe(resume);
     expect(await h.runEffect(move)).toEqual({ ...result, replayed: true });
     if (resume)
       await expect(
         h.runEffect(
           h.engine.dispatch(command, {
-            worktreeHandoff: { ...worktreeHandoff, prompt: "Another prompt." },
+            worktreeHandoff: { ...worktreeHandoff, messageId: asMessageId("another") },
           }),
         ),
       ).rejects.toThrow();
     await h.drain();
-    expect(await h.detail()).toMatchObject({ worktreePath: destination, branch: "feature-test" });
+    const detail = await h.detail();
+    expect(detail).toMatchObject({ worktreePath: destination, branch: "feature-test" });
+    expect(detail?.messages.filter((m) => m.role === "user").map((m) => m.text)).toEqual([
+      "message for thread-1",
+    ]);
+    expect(detail?.messages.filter((m) => m.role === "system").map((m) => m.text)).toEqual(
+      resume ? ["Resumed thread in the new worktree."] : [],
+    );
     expect(h.stopSession).toHaveBeenCalledTimes(1);
     expect(h.sendTurn).toHaveBeenCalledTimes(resume ? 2 : 1);
     const { runs } = await h.history();
     expect(runs).toHaveLength(resume ? 2 : 1);
-    expect(runs[0]?.status).toBe(scenario.startsWith("completed") ? "completed" : "interrupted");
+    expect(runs[0]?.status).toBe(scenario.startsWith("stop") ? "interrupted" : "completed");
     if (resume) {
+      expect(runs[1]?.modelSelection).toEqual(run.modelSelection);
+      if (scenario === "pinned") expect(runs[1]?.modelSelection.model).toBe("gpt-5-mini");
       expect(h.startSession.mock.calls[1]?.[1]).toMatchObject({ cwd: destination });
       expect(h.startSession.mock.calls[1]?.[1]).not.toHaveProperty("resumeCursor");
       expect(h.sendTurn.mock.calls[1]?.[0]).toMatchObject({
         history: [{ prompt: "message for thread-1", answer: null }],
-        input: worktreeHandoff.prompt ?? "Continue the current task in the new worktree.",
+        input:
+          "Handoff succeeded. You're in the new worktree. If work remains, continue here. Otherwise, confirm the move and stop.",
       });
     }
   });
@@ -10968,6 +10985,40 @@ describe("ProviderCommandReactor", () => {
     } as const;
     return { h, options, turn, source, finish, resume };
   };
+
+  it("finishes a worktree move after a confirmed native Stop without resuming the caller", async () => {
+    const { h, finish, source, resume } = await interruptedRun();
+    await h.runEffect(h.engine.dispatch(finish));
+    expect((await h.detail())?.nativeResumeRunId).toBe(source.id);
+    const destination = NodePath.join(h.stateDir, "stopped-worktree");
+    NodeFS.mkdirSync(destination, { recursive: true });
+    const move = h.engine.dispatch(
+      {
+        ...moveWorkspace,
+        projectId: moveWorkspace.expectedProjectId,
+        worktreePath: destination,
+      },
+      {
+        worktreeHandoff: {
+          runId: source.id,
+          turnId: asTurnId("turn-1"),
+          instanceId: ProviderInstanceId.make("codex"),
+          projectRoot: h.projectRoot,
+          branch: "stopped-test",
+          messageId: asMessageId("stopped-handoff"),
+          isCurrent: () => true,
+        },
+      },
+    );
+    expect((await h.runEffect(move)).worktreeContinuation).toBe(false);
+    await h.drain();
+    const thread = await h.detail();
+    expect(thread?.worktreePath).toBe(destination);
+    expect(thread?.nativeResumeRunId).toBeUndefined();
+    await expect(h.runEffect(h.engine.dispatch(resume))).rejects.toThrow();
+    expect(h.sendTurn).toHaveBeenCalledTimes(1);
+    expect((await h.history()).runs.map((r) => r.status)).toEqual(["interrupted"]);
+  });
 
   it("starts a native OpenCode continuation after restart without replaying files or text", async () => {
     const { h, options, finish, turn, resume, source } = await interruptedRun("opencode");

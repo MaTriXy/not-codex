@@ -11,6 +11,7 @@ import { makeShellChangeLog } from "../../orchestration-v2/ShellChangeLog.ts";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 import { checkAutoSettlement } from "../../orchestration-v2/ThreadSettlementPolicy.ts";
 import type {
+  ModelSelection,
   OrchestrationClientOrigin,
   ThreadSettlementSettings,
   OrchestrationEvent,
@@ -60,7 +61,6 @@ import { decideOrchestrationCommand } from "../decider.ts";
 import { createEmptyReadModel, projectEvent } from "../projector.ts";
 import {
   makeProviderCaller,
-  worktreeContinuationText,
   type ProviderCaller,
   type WorktreeHandoff,
 } from "../../orchestration-v2/WorktreeHandoff.ts";
@@ -384,7 +384,7 @@ const makeOrchestrationEngine = Effect.gen(function* () {
               metadata.payload.messageId === handoff.messageId
             ) {
               // Between the move and the start are at most the two lifecycle
-              // resets and the user message. Keep replay bounded to this commit.
+              // resets and the resume notice. Keep replay bounded to this commit.
               const batch = yield* Stream.runCollect(
                 eventStore.readFromSequence(Math.max(0, metadata.sequence - 5), 5),
               );
@@ -396,7 +396,7 @@ const makeOrchestrationEngine = Effect.gen(function* () {
               );
               worktreeContinuation =
                 message?.type === "thread.message-sent" &&
-                message.payload.text === worktreeContinuationText(handoff);
+                message.payload.messageId === handoff.messageId;
               if (!worktreeContinuation) metadata = undefined;
             }
           }
@@ -1092,7 +1092,7 @@ const makeOrchestrationEngine = Effect.gen(function* () {
           }
         }
         const handoff = envelope.worktreeHandoff;
-        let worktreeContinuation: boolean | undefined;
+        let worktreeSelection: ModelSelection | undefined;
         if (handoff) {
           const changed = new OrchestrationCommandInvariantError({
             commandType: canonicalCommand.type,
@@ -1120,14 +1120,16 @@ const makeOrchestrationEngine = Effect.gen(function* () {
             !["running", "completed", "interrupted"].includes(caller.status)
           )
             return yield* changed;
-          worktreeContinuation =
-            !caller.stopped &&
-            (caller.status === "running" ||
-              (caller.status === "completed" && handoff.prompt !== undefined));
+          if (!caller.stopped && caller.status === "running") {
+            const run = yield* sink.getRunById(caller.runId).pipe(Effect.mapError(() => changed));
+            if (!run || run.modelSelection.instanceId !== caller.instanceId) return yield* changed;
+            worktreeSelection = run.modelSelection;
+          }
         }
+        const worktreeContinuation = handoff ? !!worktreeSelection : undefined;
         const eventBase = yield* decideOrchestrationCommand({
           autoSettlementAt,
-          handoff: handoff ? { ...handoff, resume: !!worktreeContinuation } : undefined,
+          handoff: handoff ? { ...handoff, resume: worktreeSelection } : undefined,
           sideChatTurnId: source?.turnId,
           agentPullRequest: !!envelope.pullRequestCaller,
           sideChatControls,

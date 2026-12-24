@@ -127,9 +127,11 @@ It calls `notcodex_worktree_handoff` as the last action of the turn.
 The server creates a new checkout from the local branch by default.
 Your uncommitted files and open terminals stay in the original checkout.
 
-The next turn uses a new provider session in the worktree.
-It receives recent text from the conversation and any follow-up prompt.
-Select **Stop generation** during the move to prevent that follow-up.
+If the calling turn is still active, the server resumes the original task in a new provider session.
+It keeps the selected model and sends recent conversation text.
+The agent cannot replace your request during the move.
+The timeline shows **Resumed thread in the new worktree.**
+Select **Stop generation** during the move to prevent the next turn.
 Check the branch before retrying. Git can finish creating it after you select Stop.
 
 Supervised moves use local refs and skip repository hooks, filters, submodules and setup.
