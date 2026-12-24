@@ -3,6 +3,7 @@ import {
   invalidatesPreparedRun,
   releaseWaitingRuns,
   moveWaitingRun,
+  withdrawAssistantMessage,
   projectMessageText,
 } from "@notcodex/shared/waitingRuns";
 import { progressText } from "@notcodex/shared/threadText";
@@ -500,6 +501,16 @@ function reduceThreadDetailEvent(
 
     // ── Messages ────────────────────────────────────────────────────
     case "thread.message-sent": {
+      if (event.payload.withdrawn) {
+        return {
+          kind: "updated",
+          thread: {
+            ...thread,
+            ...withdrawAssistantMessage(thread, event.payload),
+            updatedAt: event.occurredAt,
+          },
+        };
+      }
       const message: OrchestrationMessage = {
         id: event.payload.messageId,
         role: event.payload.role,

@@ -168,6 +168,29 @@ export function releaseWaitingRuns<
   return ordered.map((run) => ({ ...run, queueHeld: false }));
 }
 
+/** A provider may retry an incomplete assistant item within the same turn. */
+export function withdrawAssistantMessage(
+  thread: Pick<OrchestrationThread, "messages" | "latestTurn" | "checkpoints">,
+  { turnId, messageId }: Extract<OrchestrationEvent, { type: "thread.message-sent" }>["payload"],
+) {
+  if (!turnId) return {};
+  const latest = thread.latestTurn;
+  return {
+    messages: thread.messages.filter(
+      (m) => m.role !== "assistant" || m.id !== messageId || m.turnId !== turnId,
+    ),
+    latestTurn:
+      latest && latest.turnId === turnId && latest.assistantMessageId === messageId
+        ? { ...latest, assistantMessageId: null }
+        : latest,
+    checkpoints: thread.checkpoints.map((c) =>
+      c.turnId === turnId && c.assistantMessageId === messageId
+        ? { ...c, assistantMessageId: null }
+        : c,
+    ),
+  };
+}
+
 /** Empty stream completions keep accumulated text. A queued file-only edit explicitly clears it. */
 export function projectMessageText(
   previous: string,

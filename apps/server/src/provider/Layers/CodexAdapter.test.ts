@@ -1034,6 +1034,94 @@ lifecycleLayer("CodexAdapterLive lifecycle", (it) => {
       }),
   );
 
+  it.effect.each(["snapshot", "failed", "corrected", "empty", "async"] as const)(
+    "tracks superseded Codex replies (%s)",
+    (mode) =>
+      Effect.gen(function* () {
+        const { adapter, runtime } = yield* startLifecycleRuntime();
+        const events = yield* adapter.streamEvents.pipe(
+          Stream.takeUntil((e) => e.type === "turn.completed"),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        const base = {
+          kind: "notification",
+          provider: ProviderDriverKind.make("codex"),
+          threadId: asThreadId("thread-1"),
+          turnId: asTurnId("turn-1"),
+          createdAt: "2026-01-01T00:00:00.000Z",
+        } as const;
+        const delta = (id: string, text: string) =>
+          runtime.emit({
+            ...base,
+            itemId: asItemId(id),
+            id: asEventId("delta-" + id),
+            method: "item/agentMessage/delta",
+            textDelta: text,
+            payload: { threadId: base.threadId, turnId: base.turnId, itemId: id, delta: text },
+          });
+        const first = {
+          type: "agentMessage",
+          id: "first",
+          text: "First",
+          ...(mode === "async" ? { delivery: "async" } : {}),
+        };
+        if (mode === "async")
+          yield* runtime.emit({
+            ...base,
+            id: asEventId("start"),
+            method: "item/started",
+            itemId: asItemId("first"),
+            payload: {
+              threadId: base.threadId,
+              turnId: base.turnId,
+              item: first,
+              startedAtMs: 123,
+            },
+          });
+        yield* delta("first", "First");
+        yield* delta("second", mode === "empty" ? "  " : "Second");
+        if (mode === "corrected")
+          yield* runtime.emit({
+            ...base,
+            id: asEventId("complete"),
+            method: "item/completed",
+            itemId: asItemId("first"),
+            payload: {
+              threadId: base.threadId,
+              turnId: base.turnId,
+              item: { ...first, text: "Corrected" },
+              completedAtMs: 123,
+            },
+          });
+        yield* runtime.emit({
+          ...base,
+          id: asEventId("end"),
+          method: "turn/completed",
+          payload: {
+            threadId: base.threadId,
+            turn: {
+              id: base.turnId,
+              items: mode === "snapshot" ? [first] : [],
+              status: mode === "failed" ? "failed" : "completed",
+              error: null,
+            },
+          },
+        });
+        const rows = Array.from(yield* Fiber.join(events));
+        const end = rows.at(-1);
+        NodeAssert.ok(end?.type === "turn.completed");
+        NodeAssert.deepEqual(
+          end.payload.supersededAssistantItemIds ?? [],
+          mode === "snapshot" || mode === "async" ? [] : [mode === "failed" ? "first" : "second"],
+        );
+        if (mode === "corrected") {
+          const done = rows.find((e) => e.type === "item.completed");
+          NodeAssert.equal(done?.payload.correctedAssistantText, "Corrected");
+        }
+      }),
+  );
+
   it.effect("records the native thread and completed turn for a Codex fork", () =>
     Effect.gen(function* () {
       const { adapter, runtime } = yield* startLifecycleRuntime();

@@ -1023,6 +1023,14 @@ const makeOrchestrationProjectionPipeline = Effect.fn("makeOrchestrationProjecti
           return;
 
         case "thread.message-sent": {
+          if (event.payload.withdrawn) {
+            yield* sql`DELETE FROM projection_thread_messages
+             WHERE thread_id=${event.payload.threadId} AND message_id=${event.payload.messageId}
+             AND turn_id=${event.payload.turnId} AND role='assistant'`.pipe(
+              Effect.mapError(toPersistenceSqlError("ProjectionPipeline.withdrawReply")),
+            );
+            return;
+          }
           const existingMessage = yield* projectionThreadMessageRepository.getByMessageId({
             messageId: event.payload.messageId,
           });
@@ -1407,6 +1415,18 @@ const makeOrchestrationProjectionPipeline = Effect.fn("makeOrchestrationProjecti
 
         case "thread.message-sent": {
           if (event.payload.turnId === null || event.payload.role !== "assistant") {
+            return;
+          }
+          if (event.payload.withdrawn) {
+            const turn = yield* projectionTurnRepository.getByTurnId({
+              threadId: event.payload.threadId,
+              turnId: event.payload.turnId,
+            });
+            if (Option.isSome(turn) && turn.value.assistantMessageId === event.payload.messageId)
+              yield* projectionTurnRepository.upsertByTurnId({
+                ...turn.value,
+                assistantMessageId: null,
+              });
             return;
           }
           // A completed assistant message only settles the turn once the

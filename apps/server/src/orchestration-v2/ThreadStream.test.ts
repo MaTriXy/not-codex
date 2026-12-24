@@ -126,6 +126,23 @@ describe("V2 thread text deltas", () => {
     },
   );
 
+  it("keeps a retry withdrawal in the full event and drops the previous offset", () => {
+    const project = makeTextEncoder({ threadId });
+    project(message(1, "Partial"));
+    const done = message(2, "", false);
+    if (done.kind !== "event" || done.event.type !== "thread.message-sent")
+      throw new Error("Expected a message event");
+    const withdrawal = {
+      ...done,
+      event: { ...done.event, payload: { ...done.event.payload, withdrawn: true as const } },
+    };
+    expect(roundtrip(project(withdrawal))).toMatchObject({
+      kind: "event",
+      event: { payload: { withdrawn: true } },
+    });
+    expect(project(message(3, "Fresh")).kind).toBe("event");
+  });
+
   it("tracks UTF-16 offsets and empty completion without changing stored events", () => {
     const project = makeTextEncoder({ threadId });
     const first = message(1, "a🦊");

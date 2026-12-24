@@ -1,3 +1,4 @@
+import { makeCodexReplyAttempts } from "./CodexReplyAttempts.ts";
 import type { WatchCodexProgram } from "./CodexProgram.ts";
 /**
  * CodexAdapterLive - Scoped live implementation for the Codex provider adapter.
@@ -468,27 +469,17 @@ function runtimeEventBase(
 function mapItemLifecycle(
   event: ProviderEvent,
   canonicalThreadId: ThreadId,
-  lifecycle: "item.started" | "item.updated" | "item.completed",
+  lifecycle: "item.started" | "item.completed",
+  item: CodexLifecycleItem,
+  correctedAssistantText?: string,
 ): ProviderRuntimeEvent | undefined {
-  const payload =
-    readPayload(EffectCodexSchema.V2ItemStartedNotification, event.payload) ??
-    readPayload(EffectCodexSchema.V2ItemCompletedNotification, event.payload);
-  const item = payload?.item;
-  if (!item) {
-    return undefined;
-  }
   const itemType = toCanonicalItemType(item.type);
-  if (itemType === "unknown" && lifecycle !== "item.updated") {
+  if (itemType === "unknown") {
     return undefined;
   }
 
   const detail = itemDetail(itemType, item);
-  const status =
-    lifecycle === "item.started"
-      ? "inProgress"
-      : lifecycle === "item.completed"
-        ? "completed"
-        : undefined;
+  const status = lifecycle === "item.started" ? "inProgress" : "completed";
 
   return {
     ...runtimeEventBase(event, canonicalThreadId),
@@ -496,7 +487,8 @@ function mapItemLifecycle(
     payload: {
       itemType,
       ...(item.type === "reasoning" && item.summary?.length ? { publicSummary: item.summary } : {}),
-      ...(status ? { status } : {}),
+      status,
+      ...(correctedAssistantText ? { correctedAssistantText } : {}),
       ...(itemTitle(itemType, item) ? { title: itemTitle(itemType, item) } : {}),
       ...(detail ? { detail } : {}),
       ...(event.payload !== undefined ? { data: event.payload } : {}),
@@ -771,6 +763,7 @@ function mapCollabAgentEvent(
 function mapToRuntimeEvents(
   event: ProviderEvent,
   canonicalThreadId: ThreadId,
+  replies: ReturnType<typeof makeCodexReplyAttempts>,
 ): ReadonlyArray<ProviderRuntimeEvent> {
   if (event.kind === "notification" && event.method.startsWith("collabAgent/")) {
     return mapCollabAgentEvent(event, canonicalThreadId);
@@ -1059,6 +1052,12 @@ function mapToRuntimeEvents(
         type: "turn.completed",
         payload: {
           state: toTurnStatus(payload.turn.status),
+          ...replies.finish(
+            payload.turn.id,
+            payload.turn.items
+              .filter((item) => item.type === "agentMessage")
+              .map((item) => item.id),
+          ),
           ...(payload.turn.status === "completed" &&
           payload.turn.id &&
           payload.threadId &&
@@ -1074,6 +1073,7 @@ function mapToRuntimeEvents(
   }
 
   if (event.method === "turn/aborted") {
+    if (event.turnId) replies.finish(event.turnId, []);
     return [
       {
         ...runtimeEventBase(event, canonicalThreadId),
@@ -1123,7 +1123,11 @@ function mapToRuntimeEvents(
   }
 
   if (event.method === "item/started") {
-    const started = mapItemLifecycle(event, canonicalThreadId, "item.started");
+    const startedPayload = readPayload(EffectCodexSchema.V2ItemStartedNotification, event.payload);
+    if (!startedPayload) return [];
+    if (startedPayload.item.type === "agentMessage" && startedPayload.item.delivery === "async")
+      replies.asyncItem(startedPayload.turnId, startedPayload.item.id);
+    const started = mapItemLifecycle(event, canonicalThreadId, "item.started", startedPayload.item);
     return started ? [started] : [];
   }
 
@@ -1149,7 +1153,15 @@ function mapToRuntimeEvents(
         },
       ];
     }
-    const completed = mapItemLifecycle(event, canonicalThreadId, "item.completed");
+    const correction =
+      item.type === "agentMessage" ? replies.completed(payload.turnId, item) : undefined;
+    const completed = mapItemLifecycle(
+      event,
+      canonicalThreadId,
+      "item.completed",
+      item,
+      correction,
+    );
     return completed ? [completed] : [];
   }
 
@@ -1193,6 +1205,7 @@ function mapToRuntimeEvents(
     if (!delta || delta.length === 0) {
       return [];
     }
+    if (event.turnId && event.itemId) replies.delta(event.turnId, event.itemId, delta);
     return [
       {
         ...runtimeEventBase(event, canonicalThreadId),
@@ -1786,6 +1799,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           ),
         );
 
+        const replies = makeCodexReplyAttempts();
         // Fork into the session scope, not the calling fiber. `forkChild` makes
         // this a child of `startSession`, and Effect interrupts a fiber's
         // children when it completes, so the consumer died on return and every
@@ -1793,7 +1807,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         const eventFiber = yield* Stream.runForEach(runtime.events, (event) =>
           Effect.gen(function* () {
             yield* writeNativeEvent(event);
-            const runtimeEvents = mapToRuntimeEvents(event, event.threadId);
+            const runtimeEvents = mapToRuntimeEvents(event, event.threadId, replies);
             if (runtimeEvents.length === 0) {
               yield* Effect.logDebug("ignoring unhandled Codex provider event", {
                 method: event.method,
@@ -1803,6 +1817,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               });
               return;
             }
+            if (
+              event.turnId &&
+              runtimeEvents.some(
+                (e) => e.type === "request.opened" || e.type === "user-input.requested",
+              )
+            )
+              replies.pause(event.turnId);
             yield* Queue.offerAll(runtimeEventQueue, runtimeEvents);
           }),
         ).pipe(Effect.forkIn(sessionScope));

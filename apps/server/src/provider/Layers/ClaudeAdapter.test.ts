@@ -5049,6 +5049,72 @@ describe("ClaudeAdapterLive", () => {
     },
   );
 
+  it.effect.each(["retry", "snapshot", "confirmed", "whitespace", "interrupted"] as const)(
+    "withdraws only superseded Claude drafts (%s)",
+    (mode) => {
+      const harness = makeHarness();
+      return Effect.gen(function* () {
+        const adapter = yield* ClaudeAdapter;
+        yield* adapter.startSession({
+          threadId: THREAD_ID,
+          provider: ProviderDriverKind.make("claudeAgent"),
+          runtimeMode: "full-access",
+        });
+        yield* adapter.sendTurn({ threadId: THREAD_ID, input: "Check", attachments: [] });
+        let n = 0;
+        const emit = (data: Record<string, unknown>) =>
+          harness.query.emit({
+            uuid: "event-" + n++,
+            session_id: "retry",
+            parent_tool_use_id: null,
+            ...data,
+          } as unknown as SDKMessage);
+        const stream = (event: Record<string, unknown>) => emit({ type: "stream_event", event });
+        const snapshot = (id: string, text: string) =>
+          emit({
+            type: "assistant",
+            message: { id, role: "assistant", content: [{ type: "text", text }] },
+          });
+        const write = (id: string, text: string, confirmed: boolean) => {
+          stream({ type: "message_start", message: { id } });
+          stream({
+            type: "content_block_start",
+            index: 0,
+            content_block: { type: "text", text: "" },
+          });
+          stream({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text } });
+          if (confirmed) snapshot(id, text);
+          stream({ type: "content_block_stop", index: 0 });
+          stream({ type: "message_stop" });
+        };
+        write("first", "First", mode === "confirmed");
+        if (mode === "snapshot") {
+          stream({ type: "message_start", message: { id: "empty" } });
+          stream({ type: "message_stop" });
+          snapshot("last", "Replacement");
+        } else if (mode !== "interrupted")
+          write("next", mode === "whitespace" ? " " : "Replacement", true);
+        emit({ type: "result", subtype: "success", is_error: false, errors: [] });
+        const events = Array.from(
+          yield* adapter.streamEvents.pipe(
+            Stream.takeUntil((e) => e.type === "turn.completed"),
+            Stream.runCollect,
+          ),
+        );
+        const chunks = events.filter((e) => e.type === "content.delta");
+        assert.deepEqual(
+          chunks.flatMap((e) => e.payload.supersededAssistantItemIds ?? []),
+          mode === "retry" || mode === "snapshot" ? [chunks[0]?.itemId] : [],
+        );
+        if (mode === "retry" || mode === "snapshot")
+          assert.equal(chunks.at(-1)?.payload.delta, "Replacement");
+      }).pipe(
+        Effect.provideService(Random.Random, makeDeterministicRandomService()),
+        Effect.provide(harness.layer),
+      );
+    },
+  );
+
   it.effect("creates a fresh assistant message when Claude reuses a text block index", () => {
     const harness = makeHarness();
     return Effect.gen(function* () {

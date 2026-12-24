@@ -1062,11 +1062,17 @@ const make = Effect.gen(function* () {
   const clearAssistantSegmentStateForTurn = (threadId: ThreadId, turnId: TurnId) =>
     Cache.invalidate(assistantSegmentStateByTurnKey, providerTurnKey(threadId, turnId));
 
-  const getActiveAssistantMessageIdForTurn = (threadId: ThreadId, turnId: TurnId) =>
+  const getActiveAssistantMessageIdForTurn = (
+    threadId: ThreadId,
+    turnId: TurnId,
+    itemId?: string,
+  ) =>
     getAssistantSegmentStateForTurn(threadId, turnId).pipe(
       Effect.map((state) =>
         Option.flatMap(state, (entry) =>
-          entry.activeMessageId ? Option.some(entry.activeMessageId) : Option.none(),
+          entry.activeMessageId && (!itemId || entry.baseKey === itemId)
+            ? Option.some(entry.activeMessageId)
+            : Option.none(),
         ),
       ),
     );
@@ -1114,6 +1120,7 @@ const make = Effect.gen(function* () {
       const activeMessageId = yield* getActiveAssistantMessageIdForTurn(
         input.threadId,
         input.turnId,
+        input.event.provider === "codex" ? input.event.itemId : undefined,
       );
       if (Option.isSome(activeMessageId)) {
         return activeMessageId.value;
@@ -1254,6 +1261,7 @@ const make = Effect.gen(function* () {
     finalDeltaCommandTag: string;
     fallbackText?: string;
     hasProjectedMessage?: boolean;
+    correctedText?: string;
   }) =>
     Effect.gen(function* () {
       const bufferedText = yield* takeBufferedAssistantText(input.messageId);
@@ -1265,7 +1273,7 @@ const make = Effect.gen(function* () {
             : "";
       const hasRenderableText = hasRenderableAssistantText(text);
 
-      if (hasRenderableText) {
+      if (hasRenderableText && !input.correctedText) {
         yield* orchestrationEngine.dispatch({
           type: "thread.message.assistant.delta",
           commandId: yield* providerCommandId(input.event, input.finalDeltaCommandTag),
@@ -1277,9 +1285,10 @@ const make = Effect.gen(function* () {
         });
       }
 
-      if (input.hasProjectedMessage || hasRenderableText) {
+      if (input.hasProjectedMessage || hasRenderableText || input.correctedText) {
         yield* orchestrationEngine.dispatch({
           type: "thread.message.assistant.complete",
+          ...(input.correctedText ? { correctedText: input.correctedText } : {}),
           commandId: yield* providerCommandId(input.event, input.commandTag),
           threadId: input.threadId,
           messageId: input.messageId,
@@ -1645,6 +1654,33 @@ const make = Effect.gen(function* () {
             return true;
         }
       })();
+      if (
+        eventTurnId &&
+        !conflictsWithActiveTurn &&
+        (event.type === "turn.completed" || event.type === "content.delta") &&
+        event.payload.supersededAssistantItemIds?.length
+      ) {
+        // Remove abandoned text from both delivery modes. Scope the durable
+        // removal to this thread and turn, even when the item ID is reused.
+        for (const id of event.payload.supersededAssistantItemIds) {
+          const messageId = assistantSegmentMessageId(id, 0);
+          yield* clearAssistantMessageState(messageId);
+          yield* forgetAssistantMessageId(thread.id, eventTurnId, messageId);
+          const active = yield* getActiveAssistantMessageIdForTurn(thread.id, eventTurnId);
+          if (Option.isSome(active) && active.value === messageId)
+            yield* clearAssistantSegmentStateForTurn(thread.id, eventTurnId);
+          yield* orchestrationEngine.dispatch({
+            type: "thread.message.assistant.complete",
+            withdrawn: true,
+            commandId: yield* providerCommandId(event, "withdraw-retried-reply"),
+            threadId: thread.id,
+            turnId: eventTurnId,
+            messageId,
+            createdAt: now,
+          });
+        }
+      }
+
       const acceptedTurnStartedSourcePlan =
         event.type === "turn.started" && shouldApplyThreadLifecycle
           ? yield* getSourceProposedPlanReferenceForAcceptedTurnStart(thread.id, eventTurnId)
@@ -1936,6 +1972,7 @@ const make = Effect.gen(function* () {
                 `assistant:${event.itemId ?? event.turnId ?? event.eventId}`,
               ),
               fallbackText: event.payload.detail,
+              correctedText: event.payload.correctedAssistantText,
             }
           : undefined;
       const proposedPlanCompletion =
@@ -1952,7 +1989,11 @@ const make = Effect.gen(function* () {
         const messages = detailedThread?.messages ?? [];
         const turnId = toTurnId(event.turnId);
         const activeAssistantMessageId = turnId
-          ? yield* getActiveAssistantMessageIdForTurn(thread.id, turnId)
+          ? yield* getActiveAssistantMessageIdForTurn(
+              thread.id,
+              turnId,
+              event.provider === "codex" ? event.itemId : undefined,
+            )
           : Option.none<MessageId>();
         const hasAssistantMessagesForTurn =
           turnId !== undefined ? hasAssistantMessageForTurn(messages, turnId) : false;
@@ -1968,6 +2009,7 @@ const make = Effect.gen(function* () {
           Option.isNone(activeAssistantMessageId) &&
           turnId !== undefined &&
           hasAssistantMessagesForTurn &&
+          !assistantCompletion.correctedText &&
           (assistantCompletion.fallbackText?.trim().length ?? 0) === 0;
 
         if (!shouldSkipRedundantCompletion) {
@@ -1984,6 +2026,10 @@ const make = Effect.gen(function* () {
             commandTag: "assistant-complete",
             finalDeltaCommandTag: "assistant-delta-finalize",
             hasProjectedMessage: existingAssistantMessage !== undefined,
+            ...(assistantCompletion.correctedText &&
+            assistantCompletion.messageId === assistantMessageId
+              ? { correctedText: assistantCompletion.correctedText }
+              : {}),
             ...(assistantCompletion.fallbackText !== undefined && shouldApplyFallbackCompletionText
               ? { fallbackText: assistantCompletion.fallbackText }
               : {}),

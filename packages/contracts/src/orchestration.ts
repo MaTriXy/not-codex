@@ -1575,6 +1575,8 @@ const ThreadMessageAssistantDeltaCommand = Schema.Struct({
 });
 
 const ThreadMessageAssistantCompleteCommand = Schema.Struct({
+  withdrawn: Schema.optionalKey(Schema.Literal(true)),
+  correctedText: Schema.optionalKey(Schema.String),
   type: Schema.Literal("thread.message.assistant.complete"),
   commandId: CommandId,
   threadId: ThreadId,
@@ -1644,6 +1646,7 @@ const PreparedRunFailCommand = Schema.Struct({
 });
 
 export const ThreadMessageSentPayload = Schema.Struct({
+  withdrawn: Schema.optionalKey(Schema.Literal(true)),
   restart: Schema.optionalKey(
     Schema.Struct({
       targetRunId: RunId,
