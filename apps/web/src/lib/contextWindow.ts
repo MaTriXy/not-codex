@@ -93,6 +93,9 @@ export function deriveLatestContextWindowSnapshot(
       durationMs: asFiniteNumber(payload?.durationMs),
       compactsAutomatically: asBoolean(payload?.compactsAutomatically) ?? false,
       autoCompactThreshold: asFiniteNumber(payload?.autoCompactThreshold),
+      promptCacheTtlMs: asFiniteNumber(payload?.promptCacheTtlMs),
+      promptCacheExpiresAt:
+        typeof payload?.promptCacheExpiresAt === "string" ? payload.promptCacheExpiresAt : null,
       updatedAt: activity.createdAt,
     };
   }

@@ -7,6 +7,10 @@
       "types": "./src/scheduledTaskModel.ts",
       "default": "./src/scheduledTaskModel.ts"
     },
+    "./clock": {
+      "types": "./src/clock.ts",
+      "default": "./src/clock.ts"
+    },
     "./connection": {
       "types": "./src/connection/index.ts",
       "default": "./src/connection/index.ts"

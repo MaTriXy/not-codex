@@ -97,6 +97,15 @@ import {
   makeClaudeTaskList,
 } from "./ClaudeTaskList.ts";
 import { isClaudeBackgroundTask, makeClaudeBackgroundTasks } from "./ClaudeBackgroundTasks.ts";
+import {
+  makeClaudeUsageTracker,
+  finiteNonNegativeInteger,
+  claudeTotalProcessedTokens,
+  hasActiveClaudeUsage,
+  normalizeClaudeActiveTokenUsage,
+  compactBoundaryTokenUsageSnapshot,
+  normalizeClaudeTaskProgressTokenUsage,
+} from "../Drivers/ClaudeUsage.ts";
 import { makeClaudeMeter, compactionMeter } from "../Drivers/ClaudeContextMeter.ts";
 import { makeClaudeEnvironment } from "../Drivers/ClaudeHome.ts";
 import {
@@ -172,8 +181,7 @@ interface ClaudeTurnState {
   readonly assistantTextBlocks: Map<number, AssistantTextBlockState>;
   readonly assistantTextBlockOrder: Array<AssistantTextBlockState>;
   readonly capturedProposedPlanKeys: Set<string>;
-  latestAssistantUsage: unknown | undefined;
-  compactedSinceLatestAssistantUsage: boolean;
+  readonly usage: ReturnType<typeof makeClaudeUsageTracker>;
   nextSyntheticAssistantBlockIndex: number;
 }
 
@@ -651,193 +659,6 @@ function canApplyClaudeSelectionLive(
     (next.effectiveEffort !== null || current.effectiveEffort === null) &&
     (!context.inPlanMode || current.apiModelId === next.apiModelId)
   );
-}
-
-function finiteNonNegativeInteger(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0
-    ? Math.round(value)
-    : undefined;
-}
-
-function finitePositiveInteger(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) && value > 0
-    ? Math.round(value)
-    : undefined;
-}
-
-function claudeUsageInputTokens(usage: Record<string, unknown>): number {
-  return (
-    (finiteNonNegativeInteger(usage.input_tokens) ?? 0) +
-    (finiteNonNegativeInteger(usage.cache_creation_input_tokens) ?? 0) +
-    (finiteNonNegativeInteger(usage.cache_read_input_tokens) ?? 0)
-  );
-}
-
-function claudeUsageOutputTokens(usage: Record<string, unknown>): number {
-  return finiteNonNegativeInteger(usage.output_tokens) ?? 0;
-}
-
-function lastClaudeUsageIteration(
-  value: Record<string, unknown>,
-): Record<string, unknown> | undefined {
-  const iterations = Array.isArray(value.iterations) ? value.iterations : [];
-  // Advisors have their own context. Legacy SDKs emitted untyped passes.
-  const isPass = (iteration: unknown): iteration is Record<string, unknown> =>
-    iteration !== null && typeof iteration === "object" && !Array.isArray(iteration);
-  return (
-    iterations.findLast(
-      (entry): entry is Record<string, unknown> => isPass(entry) && entry.type === "message",
-    ) ??
-    iterations.findLast(
-      (entry): entry is Record<string, unknown> => isPass(entry) && entry.type === undefined,
-    )
-  );
-}
-
-function claudeTotalProcessedTokens(value: unknown): number | undefined {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    return undefined;
-  }
-
-  const usage = value as Record<string, unknown>;
-  const explicitTotal = finiteNonNegativeInteger(usage.total_tokens);
-  if (explicitTotal !== undefined && explicitTotal > 0) {
-    return explicitTotal;
-  }
-
-  const total = claudeUsageInputTokens(usage) + claudeUsageOutputTokens(usage);
-  return total > 0 ? total : undefined;
-}
-
-function makeClaudeTokenUsageSnapshot(input: {
-  readonly activeTokens: number;
-  readonly inputTokens?: number;
-  readonly outputTokens?: number;
-  readonly contextWindow?: number;
-  readonly totalProcessedTokens?: number;
-  readonly lastUsedTokens?: number;
-  readonly cachedInputTokens?: number | undefined;
-}): ThreadTokenUsageSnapshot | undefined {
-  const activeTokens = finiteNonNegativeInteger(input.activeTokens);
-  if (activeTokens === undefined || activeTokens <= 0) {
-    return undefined;
-  }
-
-  const maxTokens = finitePositiveInteger(input.contextWindow);
-  const usedTokens = maxTokens !== undefined ? Math.min(activeTokens, maxTokens) : activeTokens;
-  const lastUsedTokens =
-    finiteNonNegativeInteger(input.lastUsedTokens) ??
-    (maxTokens !== undefined ? Math.min(activeTokens, maxTokens) : activeTokens);
-  const totalProcessedTokens = finiteNonNegativeInteger(input.totalProcessedTokens);
-  const inputTokens = finiteNonNegativeInteger(input.inputTokens);
-  const outputTokens = finiteNonNegativeInteger(input.outputTokens);
-
-  return {
-    usedTokens,
-    lastUsedTokens,
-    ...(totalProcessedTokens !== undefined && totalProcessedTokens > usedTokens
-      ? { totalProcessedTokens }
-      : {}),
-    ...(inputTokens !== undefined && inputTokens > 0 ? { inputTokens } : {}),
-    ...(outputTokens !== undefined && outputTokens > 0 ? { outputTokens } : {}),
-    ...(maxTokens !== undefined ? { maxTokens } : {}),
-    ...(input.cachedInputTokens !== undefined
-      ? { cachedInputTokens: input.cachedInputTokens }
-      : {}),
-  };
-}
-
-function normalizeClaudeActiveTokenUsage(
-  value: unknown,
-  contextWindow?: number,
-  totalProcessedTokens?: number,
-): ThreadTokenUsageSnapshot | undefined {
-  if (!value || typeof value !== "object") {
-    return undefined;
-  }
-
-  const usage = value as Record<string, unknown>;
-  const activeUsage = lastClaudeUsageIteration(usage) ?? usage;
-  const inputTokens = claudeUsageInputTokens(activeUsage);
-  const outputTokens = claudeUsageOutputTokens(activeUsage);
-  const activeTokens = claudeTotalProcessedTokens(activeUsage) ?? inputTokens + outputTokens;
-  if (activeTokens <= 0) {
-    return undefined;
-  }
-
-  return makeClaudeTokenUsageSnapshot({
-    activeTokens,
-    inputTokens,
-    cachedInputTokens: finiteNonNegativeInteger(activeUsage.cache_read_input_tokens),
-    outputTokens,
-    ...(contextWindow !== undefined ? { contextWindow } : {}),
-    ...(totalProcessedTokens !== undefined ? { totalProcessedTokens } : {}),
-  });
-}
-
-function compactBoundaryTokenUsageSnapshot(
-  message: Record<string, unknown>,
-  contextWindow?: number,
-  totalProcessedTokens?: number,
-): ThreadTokenUsageSnapshot | undefined {
-  const metadata = message.compact_metadata;
-  if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) {
-    return undefined;
-  }
-
-  const compactMetadata = metadata as Record<string, unknown>;
-  const postTokens = finiteNonNegativeInteger(compactMetadata.post_tokens);
-  if (postTokens === undefined || postTokens <= 0) {
-    return undefined;
-  }
-
-  const preTokens = finiteNonNegativeInteger(compactMetadata.pre_tokens);
-  return makeClaudeTokenUsageSnapshot({
-    activeTokens: postTokens,
-    ...(preTokens !== undefined ? { lastUsedTokens: preTokens } : {}),
-    ...(contextWindow !== undefined ? { contextWindow } : {}),
-    ...(totalProcessedTokens !== undefined ? { totalProcessedTokens } : {}),
-  });
-}
-
-function normalizeClaudeTaskProgressTokenUsage(
-  value: unknown,
-  context: ClaudeSessionContext,
-): ThreadTokenUsageSnapshot | undefined {
-  const totalTokens = claudeTotalProcessedTokens(value);
-  if (totalTokens === undefined || totalTokens <= 0) {
-    return undefined;
-  }
-
-  const lastUsedTokens = context.lastKnownTokenUsage?.usedTokens;
-  const activeTokens =
-    lastUsedTokens !== undefined ? Math.max(totalTokens, lastUsedTokens) : totalTokens;
-  if (lastUsedTokens !== undefined && activeTokens === lastUsedTokens) {
-    return undefined;
-  }
-
-  const usage = value as Record<string, unknown>;
-  const snapshot = makeClaudeTokenUsageSnapshot({
-    activeTokens,
-    ...(context.lastKnownContextWindow !== undefined
-      ? { contextWindow: context.lastKnownContextWindow }
-      : {}),
-    totalProcessedTokens: Math.max(
-      totalTokens,
-      context.lastKnownTotalProcessedTokens ?? totalTokens,
-    ),
-  });
-  if (!snapshot) {
-    return undefined;
-  }
-
-  const toolUses = finiteNonNegativeInteger(usage.tool_uses);
-  const durationMs = finiteNonNegativeInteger(usage.duration_ms);
-  return {
-    ...snapshot,
-    ...(toolUses !== undefined ? { toolUses } : {}),
-    ...(durationMs !== undefined ? { durationMs } : {}),
-  };
 }
 
 function asCanonicalTurnId(value: TurnId): TurnId {
@@ -2308,12 +2129,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       result?.usage && typeof result.usage === "object" && !Array.isArray(result.usage)
         ? (result.usage as Record<string, unknown>)
         : undefined;
-    const hasResultUsageIteration =
-      resultUsageRecord !== undefined && lastClaudeUsageIteration(resultUsageRecord) !== undefined;
-    const resultHasActiveUsage =
-      resultUsageRecord !== undefined &&
-      (hasResultUsageIteration ||
-        claudeUsageInputTokens(resultUsageRecord) + claudeUsageOutputTokens(resultUsageRecord) > 0);
+    const resultHasActiveUsage = hasActiveClaudeUsage(resultUsageRecord);
     const resultTotalOnly =
       resultUsageRecord !== undefined &&
       !resultHasActiveUsage &&
@@ -2325,15 +2141,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           accumulatedTotalProcessedTokens ?? context.lastKnownTotalProcessedTokens,
         )
       : undefined;
-    const latestAssistantSnapshot = normalizeClaudeActiveTokenUsage(
-      context.turnState?.latestAssistantUsage,
+    const latestAssistantSnapshot = context.turnState?.usage.final(
       maxTokens,
       accumulatedTotalProcessedTokens ?? context.lastKnownTotalProcessedTokens,
     );
     const lastGoodUsage = context.lastKnownTokenUsage;
     const usageSnapshot: ThreadTokenUsageSnapshot | undefined =
       latestAssistantSnapshot ??
-      (context.turnState?.compactedSinceLatestAssistantUsage
+      (context.turnState?.usage.compacted
         ? undefined
         : resultTotalOnly && lastGoodUsage
           ? {
@@ -2403,7 +2218,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       !turnState.sawSubagent &&
       !turnState.items.length &&
       !turnState.assistantTextBlockOrder.length &&
-      !turnState.compactedSinceLatestAssistantUsage &&
+      !turnState.usage.compacted &&
       !context.inFlightTools.size &&
       !resultHasActiveUsage &&
       accumulatedTotalProcessedTokens === undefined &&
@@ -2581,6 +2396,18 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       const turn = context.turnState;
       if (event.type === "message_start") {
         const id = trimmedString(event.message?.id);
+        const snapshot = turn.usage.start(
+          id,
+          event.message?.usage,
+          yield* DateTime.now,
+          context.lastKnownContextWindow,
+          context.lastKnownTotalProcessedTokens,
+        );
+        if (snapshot)
+          yield* emitThreadTokenUsage(context, snapshot, {
+            rawMethod: "claude/stream_event/message_start",
+            rawPayload: message,
+          });
         if (id) turn.nativeMessageId = id;
         else delete turn.nativeMessageId;
       } else if (event.type === "message_stop" && turn.nativeMessageId) {
@@ -2595,7 +2422,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         return;
       }
 
-      const snapshot = normalizeClaudeActiveTokenUsage(
+      const snapshot = context.turnState?.usage.delta(
         event.usage,
         context.lastKnownContextWindow,
         context.lastKnownTotalProcessedTokens,
@@ -3045,8 +2872,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       assistantTextBlocks: new Map(),
       assistantTextBlockOrder: [],
       capturedProposedPlanKeys: new Set(),
-      latestAssistantUsage: undefined,
-      compactedSinceLatestAssistantUsage: false,
+      usage: makeClaudeUsageTracker(),
       nextSyntheticAssistantBlockIndex: -1,
     };
     context.session = {
@@ -3207,15 +3033,18 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     if (context.turnState) {
       context.turnState.items.push(message.message);
       context.turnState.fastMode?.reply(message.session_id, message.message.usage);
-      if (
-        normalizeClaudeActiveTokenUsage(
+      if (message.message.model !== "<synthetic>") {
+        const snapshot = context.turnState.usage.snapshot(
+          trimmedString(message.message.id),
           message.message.usage,
           context.lastKnownContextWindow,
           context.lastKnownTotalProcessedTokens,
-        )
-      ) {
-        context.turnState.latestAssistantUsage = message.message.usage;
-        context.turnState.compactedSinceLatestAssistantUsage = false;
+        );
+        if (snapshot)
+          yield* emitThreadTokenUsage(context, snapshot, {
+            rawMethod: "claude/assistant",
+            rawPayload: message,
+          });
       }
       if (context.resumeSessionId === message.session_id) {
         const point = { sessionId: message.session_id, messageId: message.uuid };
@@ -3502,8 +3331,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         return;
       case "compact_boundary":
         if (context.turnState) {
-          context.turnState.latestAssistantUsage = undefined;
-          context.turnState.compactedSinceLatestAssistantUsage = true;
+          context.turnState.usage.compact();
         }
         yield* emitThreadTokenUsage(
           context,
@@ -5520,8 +5348,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         assistantTextBlocks: new Map(),
         assistantTextBlockOrder: [],
         capturedProposedPlanKeys: new Set(),
-        latestAssistantUsage: undefined,
-        compactedSinceLatestAssistantUsage: false,
+        usage: makeClaudeUsageTracker(),
         nextSyntheticAssistantBlockIndex: -1,
       };
 
