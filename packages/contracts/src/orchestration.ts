@@ -637,7 +637,19 @@ export const OrchestrationThreadShell = Schema.Struct({
 });
 export type OrchestrationThreadShell = typeof OrchestrationThreadShell.Type;
 
+const EventLogId = Schema.optionalKey(TrimmedNonEmptyString);
+const EventLogResume = {
+  eventLogId: EventLogId,
+  requestCompletionMarker: Schema.optionalKey(Schema.Boolean),
+};
+const OrchestrationSynchronized = Schema.Struct({
+  kind: Schema.Literal("synchronized"),
+  sequence: NonNegativeInt,
+  eventLogId: TrimmedNonEmptyString,
+});
+
 export const OrchestrationShellSnapshot = Schema.Struct({
+  eventLogId: EventLogId,
   snapshotSequence: NonNegativeInt,
   projects: Schema.Array(OrchestrationProjectShell),
   threads: Schema.Array(OrchestrationThreadShell),
@@ -741,6 +753,7 @@ export type OrchestrationShellStreamEvent = typeof OrchestrationShellStreamEvent
 
 export const OrchestrationShellStreamItem = withShellWire(
   Schema.Union([
+    OrchestrationSynchronized,
     Schema.Struct({
       kind: Schema.Literal("snapshot"),
       snapshot: OrchestrationShellSnapshot,
@@ -752,6 +765,7 @@ export const OrchestrationShellStreamItem = withShellWire(
 export type OrchestrationShellStreamItem = typeof OrchestrationShellStreamItem.Type;
 
 export const OrchestrationSubscribeShellInput = Schema.Struct({
+  ...EventLogResume,
   ...ShellWireOptions,
   /** Only send field patches when the subscriber can retain and update a full row. */
   acceptShellDeltas: Schema.optionalKey(Schema.Boolean),
@@ -768,6 +782,7 @@ export const OrchestrationSubscribeShellInput = Schema.Struct({
 export type OrchestrationSubscribeShellInput = typeof OrchestrationSubscribeShellInput.Type;
 
 export const OrchestrationSubscribeThreadInput = Schema.Struct({
+  ...EventLogResume,
   acceptCompactIds: Schema.optionalKey(Schema.Boolean),
   threadId: ThreadId,
   /**
@@ -799,6 +814,7 @@ export const OrchestrationThreadDetailPage = Schema.Struct({
 export type OrchestrationThreadDetailPage = typeof OrchestrationThreadDetailPage.Type;
 
 export const OrchestrationThreadDetailSnapshot = Schema.Struct({
+  eventLogId: EventLogId,
   snapshotSequence: NonNegativeInt,
   thread: OrchestrationThread,
   /** Present only for opt-in windowed reads; absent means the full history is loaded. */
@@ -2176,6 +2192,8 @@ export type OrchestrationEvent = typeof OrchestrationEvent.Type;
 
 export const OrchestrationThreadStreamItem = withThreadWire(
   Schema.Union([
+    OrchestrationSynchronized,
+    Schema.Struct({ kind: Schema.Literal("thread-missing") }),
     Schema.Struct({
       kind: Schema.Literal("snapshot"),
       snapshot: OrchestrationThreadDetailSnapshot,

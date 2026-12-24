@@ -1,6 +1,7 @@
 import { makeManagedProjectFolders } from "./project/ManagedProjectFolders.ts";
 import * as FileSystem from "effect/FileSystem";
 import { workspaceDirectoryStatus } from "./orchestration-v2/WorkspaceActivity.ts";
+import { canReplay, logIdentity, synchronizedStream } from "./orchestration-v2/EventLog.ts";
 import { shellStreamForSubscriber, shellWireMarkers } from "./orchestration-v2/ShellStream.ts";
 import { clientCommandOptions } from "./orchestration/ClientOrigin.ts";
 import * as Cause from "effect/Cause";
@@ -39,6 +40,7 @@ import {
   type GitManagerServiceError,
   OrchestrationDispatchCommandError,
   type OrchestrationEvent,
+  type OrchestrationThreadStreamItem,
   type OrchestrationShellStreamEvent,
   OrchestrationGetFullThreadDiffError,
   OrchestrationGetRunHistoryError,
@@ -1082,6 +1084,7 @@ const makeWsRpcLayer = (
                 shellRevealInFileManager: true,
                 shellRevealInFileManagerKind: fileManagerRevealKind,
               }),
+          eventLogCursors: !!orchestrationEngine.eventLog,
           threadSnapshotPagination: true,
         };
       });
@@ -1555,7 +1558,10 @@ const makeWsRpcLayer = (
                 ),
               );
 
-              if (input.afterSequence !== undefined) {
+              if (
+                input.afterSequence !== undefined &&
+                canReplay(orchestrationEngine.eventLog, input)
+              ) {
                 const head = yield* orchestrationEngine.latestSequence;
                 const changes = yield* orchestrationEngine
                   .replayShell(input.afterSequence, head)
@@ -1571,16 +1577,28 @@ const makeWsRpcLayer = (
                 if (changes !== undefined) {
                   const rows = yield* coalesceShellEvents(changes);
                   return shellStreamForSubscriber(
-                    Stream.concat(Stream.fromIterable(rows), liveAfter(head)),
+                    synchronizedStream(
+                      Stream.fromIterable(rows),
+                      liveAfter(head),
+                      orchestrationEngine.eventLog,
+                      input,
+                      head,
+                    ),
                     input,
                   );
                 }
               }
               const snapshot = yield* loadSnapshot;
               return shellStreamForSubscriber(
-                Stream.concat(
-                  Stream.make({ kind: "snapshot" as const, snapshot }),
+                synchronizedStream(
+                  Stream.make({
+                    kind: "snapshot" as const,
+                    snapshot: { ...snapshot, ...logIdentity(orchestrationEngine.eventLog) },
+                  }),
                   liveAfter(snapshot.snapshotSequence),
+                  orchestrationEngine.eventLog,
+                  input,
+                  snapshot.snapshotSequence,
                 ),
                 input,
               );
@@ -1631,7 +1649,10 @@ const makeWsRpcLayer = (
                   Stream.map(toItem),
                   Stream.mapError(resumeAfterOverflow),
                 );
-              if (input.afterSequence !== undefined) {
+              if (
+                input.afterSequence !== undefined &&
+                canReplay(orchestrationEngine.eventLog, input)
+              ) {
                 const head = yield* orchestrationEngine.latestSequence;
                 const replay = yield* orchestrationEngine
                   .replayThread(input.threadId, input.afterSequence, head)
@@ -1656,7 +1677,13 @@ const makeWsRpcLayer = (
                     items.push(item);
                   }
                   if (items.length === replay.length)
-                    return Stream.concat(Stream.fromIterable(items), liveAfter(head));
+                    return synchronizedStream(
+                      Stream.fromIterable(items),
+                      liveAfter(head),
+                      orchestrationEngine.eventLog,
+                      input,
+                      head,
+                    );
                 }
               }
 
@@ -1676,19 +1703,27 @@ const makeWsRpcLayer = (
                 );
 
               if (Option.isNone(snapshot)) {
+                if (input.requestCompletionMarker && input.afterSequence !== undefined)
+                  return Stream.succeed<OrchestrationThreadStreamItem>({ kind: "thread-missing" });
                 return yield* new OrchestrationGetSnapshotError({
                   message: `Thread ${input.threadId} was not found`,
                   cause: input.threadId,
                 });
               }
 
-              return Stream.concat(
+              return synchronizedStream(
                 Stream.make({
                   kind: "snapshot" as const,
-                  snapshot: projectThreadDetailSnapshot(snapshot.value),
+                  snapshot: {
+                    ...projectThreadDetailSnapshot(snapshot.value),
+                    ...logIdentity(orchestrationEngine.eventLog),
+                  },
                   ...(input.acceptCompactIds ? { idTable: true as const } : {}),
                 }),
                 liveAfter(snapshot.value.snapshotSequence),
+                orchestrationEngine.eventLog,
+                input,
+                snapshot.value.snapshotSequence,
               );
             }),
             { "rpc.aggregate": "orchestration" },

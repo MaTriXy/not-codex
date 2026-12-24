@@ -2555,6 +2555,40 @@ A starting attempt becomes eligible when the provider attaches its turn.
 A completed task never needs a stop.
 The query plan test checks all three entry points.
 
+## Event history after a backup restore
+
+Migration 080 records the last event sequence before the engine accepts commands.
+Keep the most recent 1,000 log IDs.
+Each previous ID covers sequences through the start of the next server run.
+A backup can lose both an ID and events that followed a retained ID.
+A larger sequence in the restored database does not establish that its history matches the cache.
+
+HTTP and socket snapshots carry the current `eventLogId`.
+The shared web and mobile runtime keeps that ID with the snapshot and its sequence.
+Clients can request a `synchronized` marker after a snapshot or replay.
+The marker confirms the cursor even when no events changed.
+Retry if a requested marker has not arrived after 30 seconds without replay progress.
+Retry if the subscription ends before synchronization.
+A quiet live subscription has no replay deadline.
+A stale cursor requires a new snapshot. Discard older pages from a different log.
+Remove a cached thread if the restored database no longer contains it.
+
+Servers advertise `eventLogCursors` to clients that can validate a cached thread.
+Refresh older, untagged thread caches once.
+Keep sequence-only clients on their existing protocol without extra stream items.
+Upgrade those clients to get protection against reused sequence numbers.
+
+### Restore check
+
+Use an isolated server and a temporary browser profile.
+Save a database backup after the first message.
+Restart the server and add a second message.
+Leave the conversation open while restoring the backup on the stopped server.
+Add two different messages to the restored history and restart the server.
+Check that the first message and both replacements appear without reloading the page.
+Check that the discarded message disappears.
+Restart normally and verify that the same three messages remain.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `c50b0b4ef8`. The

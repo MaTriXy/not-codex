@@ -816,6 +816,7 @@ const buildAppUnderTest = (options?: {
             ...options?.layers?.threadDeletionReactor,
           }),
           Layer.mock(OrchestrationEngine.OrchestrationEngineService)({
+            eventLog: { id: "test-log", holds: (id) => id === "test-log" },
             readEvents: () => Stream.empty,
             ...snapshotOnlyReplay,
             replayCommand: () => Effect.succeed(undefined),
@@ -1482,11 +1483,13 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
         { headers: { cookie: yield* getAuthenticatedSessionCookieHeader() } },
       );
       const snapshot = yield* responseJsonEffect<{
+        readonly eventLogId: string;
         readonly thread: { readonly id: ThreadId };
       }>(response);
 
       assert.equal(response.status, 200);
       assert.equal(snapshot.thread.id, threadId);
+      assert.equal(snapshot.eventLogId, "test-log");
     }).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
 
@@ -6891,6 +6894,93 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
     },
   } satisfies Extract<OrchestrationEvent, { type: "thread.message-sent" }>;
 
+  it.effect(
+    "replaces stale V2 cursors on compact shell and thread streams and confirms valid replays",
+    () =>
+      Effect.gen(function* () {
+        const thread = makeDefaultOrchestrationReadModel().threads[0]!;
+        let replays = 0;
+        yield* buildAppUnderTest({
+          layers: {
+            orchestrationEngine: {
+              eventLog: { id: "restored", holds: (id, seq) => id === "original" && seq <= 1 },
+              latestSequence: Effect.succeed(4),
+              replayThread: () =>
+                Effect.sync(() => {
+                  replays++;
+                  return [bufferedMessageEvent];
+                }),
+              replayShell: () =>
+                Effect.sync(() => {
+                  replays++;
+                  return [];
+                }),
+            },
+            projectionSnapshotQuery: {
+              getThreadDetailSnapshot: (id) =>
+                Effect.succeed(
+                  id === defaultThreadId
+                    ? Option.some({ snapshotSequence: 4, thread })
+                    : Option.none(),
+                ),
+              getShellSnapshot: () =>
+                Effect.succeed({
+                  snapshotSequence: 4,
+                  projects: [],
+                  threads: [],
+                  updatedAt: "2026-01-01T00:00:00.000Z",
+                }),
+            },
+          },
+        });
+        const wsUrl = yield* getWsServerUrl("/ws");
+        const stale = { eventLogId: "original", afterSequence: 2, requestCompletionMarker: true };
+        const valid = { ...stale, afterSequence: 1 };
+        const marker = { kind: "synchronized", eventLogId: "restored", sequence: 4 } as const;
+        yield* Effect.scoped(
+          withWsRpcClient(wsUrl, (client) =>
+            Effect.gen(function* () {
+              const threadStream = client[ORCHESTRATION_WS_METHODS.subscribeThread];
+              const shellStream = client[ORCHESTRATION_WS_METHODS.subscribeShell];
+              const threadItems = yield* threadStream({
+                ...stale,
+                threadId: defaultThreadId,
+                acceptCompactIds: true,
+              }).pipe(Stream.take(2), Stream.runCollect);
+              const shellItems = yield* shellStream({
+                ...stale,
+                compactShell: true,
+                compactIds: true,
+              }).pipe(Stream.take(2), Stream.runCollect);
+              for (const items of [threadItems, shellItems]) {
+                assert.equal(items[0]?.kind, "snapshot");
+                if (items[0]?.kind === "snapshot")
+                  assert.equal(items[0].snapshot.eventLogId, "restored");
+                assert.deepEqual(items[1], marker);
+              }
+              const missing = yield* threadStream({
+                ...stale,
+                threadId: ThreadId.make("gone"),
+              }).pipe(Stream.runHead);
+              assert.deepEqual(Option.getOrThrow(missing), { kind: "thread-missing" });
+              assert.equal(replays, 0);
+              const replay = yield* threadStream({ ...valid, threadId: defaultThreadId }).pipe(
+                Stream.take(2),
+                Stream.runCollect,
+              );
+              assert.equal(replay[0]?.kind, "event");
+              assert.deepEqual(replay[1], marker);
+              assert.deepEqual(
+                Option.getOrThrow(yield* shellStream(valid).pipe(Stream.runHead)),
+                marker,
+              );
+              assert.equal(replays, 2);
+            }),
+          ),
+        );
+      }).pipe(Effect.provide(NodeHttpServer.layerTest), TestClock.withLive),
+  );
+
   it.effect("falls back atomically when the thread wire encoding crosses the replay budget", () =>
     Effect.gen(function* () {
       const thread = makeDefaultOrchestrationReadModel().threads[0]!;
@@ -7025,7 +7115,7 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
                       threadId: defaultThreadId,
                       afterSequence: 1,
                     }).pipe(
-                      Stream.map((item) => (item.kind === "snapshot" ? -1 : item.event.sequence)),
+                      Stream.map((item) => (item.kind === "event" ? item.event.sequence : -1)),
                     );
               const failed = yield* subscribe().pipe(Stream.runDrain, Effect.result);
               assertTrue(failed._tag === "Failure");

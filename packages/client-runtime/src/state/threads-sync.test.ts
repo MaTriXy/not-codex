@@ -113,10 +113,10 @@ const READY_THREAD: OrchestrationThread = {
 
 type TestThreadInput = OrchestrationThreadStreamItem | Error;
 
-function testSession(client: WsRpcProtocolClient): RpcSession.RpcSession {
+function testSession(client: WsRpcProtocolClient, eventLogCursors = false): RpcSession.RpcSession {
   return {
     client,
-    initialConfig: Effect.succeed({ threadSnapshotPagination: false } as never),
+    initialConfig: Effect.succeed({ threadSnapshotPagination: false, eventLogCursors } as never),
     ready: Effect.void,
     probe: Effect.void,
     closed: Effect.never,
@@ -136,6 +136,9 @@ function awaitThreadState(
 
 const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (options?: {
   readonly cached?: OrchestrationThread;
+  readonly eventLogId?: string;
+  readonly eventLogCursors?: boolean;
+  readonly endFirst?: boolean;
   readonly httpSnapshot?: Option.Option<OrchestrationThreadDetailSnapshot>;
 }) {
   const inputs = yield* Queue.unbounded<TestThreadInput>();
@@ -145,6 +148,11 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
   const subscriptionCount = yield* Ref.make(0);
   const loaderCalls = yield* Ref.make(0);
   const lastSubscribeAfterSequence = yield* Ref.make<number | undefined>(undefined);
+  const requests = yield* Queue.unbounded<{
+    readonly afterSequence?: number;
+    readonly eventLogId?: string;
+    readonly requestCompletionMarker?: boolean;
+  }>();
   const savedThreads = yield* Ref.make<ReadonlyArray<OrchestrationThreadDetailSnapshot>>([]);
   const removedThreads = yield* Ref.make<ReadonlyArray<ThreadId>>([]);
   const supervisorState = yield* SubscriptionRef.make<SupervisorConnectionState>(
@@ -160,13 +168,16 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
     [ORCHESTRATION_WS_METHODS.subscribeThread]: (input: { readonly afterSequence?: number }) =>
       Stream.unwrap(
         Ref.updateAndGet(subscriptionCount, (count) => count + 1).pipe(
-          Effect.andThen(Ref.set(lastSubscribeAfterSequence, input.afterSequence)),
-          Effect.as(streamFrom(inputs)),
+          Effect.tap(Ref.set(lastSubscribeAfterSequence, input.afterSequence)),
+          Effect.tap(Queue.offer(requests, input)),
+          Effect.map((count) =>
+            options?.endFirst && count === 1 ? Stream.empty : streamFrom(inputs),
+          ),
         ),
       ),
   } as unknown as WsRpcProtocolClient;
   const supervisorSession = yield* SubscriptionRef.make<Option.Option<RpcSession.RpcSession>>(
-    Option.some(testSession(client)),
+    Option.some(testSession(client, options?.eventLogCursors)),
   );
   const prepared = yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(
     Option.some(PREPARED),
@@ -199,6 +210,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
           ? Option.some({
               snapshotSequence: CACHED_SNAPSHOT_SEQUENCE,
               thread: options.cached,
+              ...(options.eventLogId ? { eventLogId: options.eventLogId } : {}),
             })
           : Option.none(),
       ),
@@ -226,6 +238,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
 
   return {
     inputs,
+    requests,
     observed,
     latest,
     retryCount,
@@ -236,7 +249,10 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
     supervisorSession,
     savedThreads,
     removedThreads,
-    replaceSession: SubscriptionRef.set(supervisorSession, Option.some(testSession(client))),
+    replaceSession: SubscriptionRef.set(
+      supervisorSession,
+      Option.some(testSession(client, options?.eventLogCursors)),
+    ),
   };
 });
 
@@ -326,6 +342,122 @@ describe("EnvironmentThreads", () => {
       expect(Option.getOrThrow(state.data)).toEqual(BASE_THREAD);
       expect(Option.isNone(state.error)).toBe(true);
     }),
+  );
+
+  it.effect(
+    "replaces a cached thread after a restore and saves the new log only with its own body",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({
+          cached: { ...BASE_THREAD, title: "Lost turn" },
+          eventLogId: "old",
+          eventLogCursors: true,
+        });
+        expect(yield* Queue.take(h.requests)).toMatchObject({
+          eventLogId: "old",
+          afterSequence: 7,
+          requestCompletionMarker: true,
+        });
+        expect((yield* Ref.get(h.latest)).status).not.toBe("live");
+        yield* Queue.offer(h.inputs, {
+          kind: "snapshot",
+          snapshot: { eventLogId: "restored", snapshotSequence: 3, thread: READY_THREAD },
+        });
+        yield* Queue.offer(h.inputs, { kind: "synchronized", sequence: 3, eventLogId: "restored" });
+        const live = yield* awaitThreadState(h.observed, (s) => s.status === "live");
+        expect(Option.getOrThrow(live.data)).toEqual(READY_THREAD);
+        yield* Queue.offer(h.inputs, titleUpdated("New history", 4));
+        yield* awaitThreadState(
+          h.observed,
+          (s) => Option.getOrUndefined(s.data)?.title === "New history",
+        );
+        yield* TestClock.adjust("550 millis");
+        expect((yield* Ref.get(h.savedThreads)).at(-1)).toMatchObject({
+          snapshotSequence: 4,
+          eventLogId: "restored",
+          thread: { title: "New history" },
+        });
+        yield* h.replaceSession;
+        expect(yield* Queue.take(h.requests)).toMatchObject({
+          eventLogId: "restored",
+          afterSequence: 4,
+        });
+        yield* Queue.offer(h.inputs, {
+          kind: "synchronized",
+          sequence: 9,
+          eventLogId: "restarted",
+        });
+        yield* awaitThreadState(h.observed, (s) => s.status === "synchronizing");
+        yield* awaitThreadState(h.observed, (s) => s.status === "live");
+        yield* h.replaceSession;
+        expect(yield* Queue.take(h.requests)).toMatchObject({
+          eventLogId: "restarted",
+          afterSequence: 9,
+        });
+      }),
+  );
+
+  it.effect("removes an untagged cached thread missing from the restored server", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness({ cached: BASE_THREAD, eventLogCursors: true });
+      const input = yield* Queue.take(h.requests);
+      expect(input.requestCompletionMarker).toBe(true);
+      expect(input.eventLogId).toBeUndefined();
+      yield* Queue.offer(h.inputs, { kind: "thread-missing" });
+      const gone = yield* awaitThreadState(h.observed, (s) => s.status === "deleted");
+      expect(Option.isNone(gone.data)).toBe(true);
+      yield* TestClock.adjust("550 millis");
+      expect(yield* Ref.get(h.removedThreads)).toEqual([THREAD_ID]);
+      expect(yield* Ref.get(h.savedThreads)).toEqual([]);
+    }),
+  );
+
+  it.effect("retries an incomplete replay even when the server closes the stream cleanly", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness({
+        cached: BASE_THREAD,
+        eventLogId: "original",
+        eventLogCursors: true,
+        endFirst: true,
+      });
+      yield* Queue.take(h.requests);
+      yield* TestClock.adjust("300 millis");
+      expect(yield* Ref.get(h.subscriptionCount)).toBe(2);
+      expect(yield* Queue.take(h.requests)).toMatchObject({
+        eventLogId: "original",
+        afterSequence: 7,
+      });
+    }),
+  );
+
+  it.effect(
+    "retries a stalled replay on the same session but leaves a quiet live thread alone",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({
+          cached: BASE_THREAD,
+          eventLogId: "before",
+          eventLogCursors: true,
+        });
+        yield* Queue.take(h.requests);
+        yield* TestClock.adjust("25 seconds");
+        yield* Queue.offer(h.inputs, titleUpdated("Replaying", 8));
+        yield* awaitThreadState(
+          h.observed,
+          (s) => Option.getOrUndefined(s.data)?.title === "Replaying",
+        );
+        yield* TestClock.adjust("10 seconds");
+        expect(yield* Ref.get(h.subscriptionCount)).toBe(1);
+        yield* TestClock.adjust("21 seconds");
+        expect(yield* Queue.take(h.requests)).toMatchObject({
+          eventLogId: "before",
+          afterSequence: 8,
+        });
+        yield* Queue.offer(h.inputs, { kind: "synchronized", sequence: 8, eventLogId: "after" });
+        yield* awaitThreadState(h.observed, (s) => s.status === "live");
+        yield* TestClock.adjust("90 seconds");
+        expect(yield* Ref.get(h.subscriptionCount)).toBe(2);
+      }),
   );
 
   it.effect("resumes a warm cache via afterSequence without an HTTP fetch", () =>

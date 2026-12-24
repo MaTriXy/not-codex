@@ -20,6 +20,7 @@ import { EnvironmentSupervisor } from "../connection/supervisor.ts";
 import * as ConnectionWakeups from "../connection/wakeups.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import { EnvironmentCacheStore } from "../platform/persistence.ts";
+import { requireReplayCompletion } from "./replayCompletion.ts";
 import { subscribeDynamic } from "../rpc/client.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import { ShellSnapshotLoader } from "./shellSnapshotHttp.ts";
@@ -136,6 +137,21 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   ) {
     const current = yield* SubscriptionRef.get(state);
     if (item.kind !== "snapshot" && (yield* Ref.get(needsSnapshot))) return;
+    if (item.kind === "synchronized") {
+      if (Option.isNone(current.snapshot)) return;
+      const snapshot = {
+        ...current.snapshot.value,
+        eventLogId: item.eventLogId,
+        snapshotSequence: item.sequence,
+      };
+      yield* SubscriptionRef.set(state, {
+        snapshot: Option.some(snapshot),
+        status: "live",
+        error: Option.none(),
+      });
+      yield* Queue.offer(persistence, snapshot);
+      return;
+    }
     const nextSnapshot =
       item.kind === "snapshot"
         ? item.snapshot
@@ -225,19 +241,23 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         if (!canResume || Option.isNone(current.snapshot)) {
           return { acceptShellDeltas: true, compactShell: true, compactIds: true };
         }
-        yield* SubscriptionRef.update(state, (value) => ({
-          ...value,
-          status: "live" as const,
-          error: Option.none(),
-        }));
+        const { eventLogId } = current.snapshot.value;
+        if (eventLogId === undefined)
+          yield* SubscriptionRef.update(state, (value) => ({
+            ...value,
+            status: "live" as const,
+            error: Option.none(),
+          }));
         return {
           acceptShellDeltas: true,
           compactShell: true,
           compactIds: true,
           afterSequence: current.snapshot.value.snapshotSequence,
+          ...(eventLogId === undefined ? {} : { eventLogId, requestCompletionMarker: true }),
         };
       }),
       {
+        prepareStream: requireReplayCompletion,
         onExpectedFailure: (cause) => setStreamError(Cause.squash(cause)),
         retryExpectedFailureAfter: "250 millis",
         resubscribe: Stream.merge(foregroundResubscriptions, Stream.fromQueue(refresh)),
