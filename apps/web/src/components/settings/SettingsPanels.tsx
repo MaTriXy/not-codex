@@ -46,7 +46,6 @@ import { APP_VERSION, HOSTED_APP_CHANNEL, HOSTED_APP_CHANNEL_LABEL } from "../..
 import {
   canCheckForUpdate,
   getDesktopUpdateButtonTooltip,
-  getDesktopUpdateInstallConfirmationMessage,
   isDesktopUpdateButtonDisabled,
   resolveDesktopUpdateButtonAction,
 } from "../../components/desktopUpdate.logic";
@@ -74,6 +73,7 @@ import {
   deriveProviderInstanceEntries,
   sortProviderInstanceEntries,
 } from "../../providerInstances";
+import { confirmDesktopUpdate } from "../DesktopUpdateConfirmation";
 import { ensureLocalApi, readLocalApi } from "../../localApi";
 import {
   EMPTY_SERVER_PROVIDERS,
@@ -281,11 +281,7 @@ function AboutVersionSection() {
       setIsUpdateActionPending(true);
       let confirmed = false;
       try {
-        confirmed = await ensureLocalApi().dialogs.confirm(
-          getDesktopUpdateInstallConfirmationMessage(
-            updateState ?? { availableVersion: null, downloadedVersion: null },
-          ),
-        );
+        confirmed = await confirmDesktopUpdate(updateState);
       } catch (error) {
         setIsUpdateActionPending(false);
         toastManager.add(
