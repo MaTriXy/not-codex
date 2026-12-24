@@ -46,6 +46,7 @@ import {
 import { makeDeferredLaunch } from "../../orchestration-v2/DeferredLaunch.ts";
 import { runIdForTurn } from "../../orchestration-v2/QueuedRunOrder.ts";
 import { makeDelegatedTaskNotifications } from "../../orchestration-v2/DelegatedTaskNotifications.ts";
+import { makeDelegatedQuestions } from "../../orchestration-v2/DelegatedQuestions.ts";
 import { makeDelegatedTaskStops } from "../../orchestration-v2/DelegatedTaskStops.ts";
 import { makeProviderRuntimeRecovery } from "../../orchestration-v2/ProviderRuntimeRecoveryService.ts";
 import { makeThreadCommandExecutor } from "../../orchestration-v2/ThreadCommandExecutor.ts";
@@ -336,6 +337,7 @@ const make = Effect.gen(function* () {
   const prepareLaunch = yield* makeDeferredLaunch(outbox);
   const recovery = yield* makeProviderRuntimeRecovery;
   const taskStops = yield* makeDelegatedTaskStops;
+  const taskQuestions = yield* makeDelegatedQuestions;
   const taskNotifications = yield* makeDelegatedTaskNotifications;
   const advanceQueue = Effect.fn("ProviderCommandReactor.advanceQueue")(function* (
     threadId: ThreadId,
@@ -1670,8 +1672,11 @@ const make = Effect.gen(function* () {
               transfer?.id,
             ),
           ))
-        )
+        ) {
+          if (event.metadata.delegatedCompletion?.questionIds)
+            yield* finishStart(event, "cancelled");
           return yield* Effect.interrupt;
+        }
         claimed = true;
         yield* Deferred.succeed(ready, undefined);
       }),
@@ -2033,6 +2038,8 @@ const make = Effect.gen(function* () {
     function* (
       event: Extract<ProviderIntentEvent, { type: "thread.user-input-response-requested" }>,
     ) {
+      if (event.metadata.delegatedAnswer && !(yield* taskQuestions.current(event.eventId))) return;
+
       const thread = yield* resolveThreadShell(event.payload.threadId);
       if (!thread) {
         return;
@@ -2239,7 +2246,9 @@ const make = Effect.gen(function* () {
         event.type === "thread.session-set" ||
         event.type === "thread.turn-diff-completed" ||
         event.type === "thread.turn-interrupt-requested" ||
-        event.type === "thread.unsnoozed"
+        event.type === "thread.unsnoozed" ||
+        (event.type === "thread.activity-appended" &&
+          event.payload.activity.kind === "user-input.requested")
       ) {
         yield* taskNotifications.schedule;
       }

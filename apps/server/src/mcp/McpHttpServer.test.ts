@@ -225,15 +225,26 @@ it.effect(
       const delegate = (
         args: Record<string, unknown>,
         current: McpInvocationContext.McpInvocationScope,
+        name = "delegate_task",
       ) =>
         server
-          .callTool({ name: "delegate_task", arguments: args })
+          .callTool({ name, arguments: args })
           .pipe(
             Effect.provideService(McpInvocationContext.McpInvocationContext, current),
             Effect.provideService(McpSchema.McpServerClient, client),
           );
       expect((yield* delegate({ task: "Check" }, scope)).isError).toBe(true);
       const enabledScope = { ...scope, capabilities: new Set(["delegation"] as const) };
+      expect(
+        (yield* delegate({ action: "list", threadId }, scope, "notcodex_pending_request")).isError,
+      ).toBe(true);
+      expect(
+        (yield* delegate(
+          { action: "respond", threadId, requestId: "approval", decision: "allow" },
+          enabledScope,
+          "notcodex_pending_request",
+        )).isError,
+      ).toBe(true);
       for (const target of [{ unknown: "field" }, '{"extra":true}']) {
         expect((yield* delegate({ task: "Check", target }, enabledScope)).isError).toBe(true);
       }

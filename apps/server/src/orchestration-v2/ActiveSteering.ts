@@ -1,3 +1,4 @@
+import { hasOpenQuestion } from "./DelegatedQuestions.ts";
 import {
   ChatAttachment,
   ModelSelection,
@@ -246,9 +247,11 @@ export const makeActiveSteering = Effect.fn("ActiveSteering.make")(function* (
       selection: string | null;
       creationSource: "web" | "mobile" | "delegated_completion" | null;
       beforeRunId: RunId | null;
+      questionIds: string | null;
     }>`WITH unread AS (
       SELECT e.effect_id AS id, m.message_id AS "messageId",m.created_at AS "createdAt",m.text,m.attachments_json AS attachments,
         json_extract(delivery.payload_json,'$.steerModelSelection') AS selection,
+        json_extract(delivery.metadata_json,'$.delegatedCompletion.questionIds') AS "questionIds",
         COALESCE(json_extract(e.payload_json,'$.creationSource'),json_extract(original.payload_json,'$.creationSource')) AS "creationSource",
         COALESCE(json_extract(q.payload_json,'$.queuePosition'),q.event_sequence,e.event_sequence) AS position
       FROM orchestration_v2_effect_outbox e
@@ -284,6 +287,14 @@ export const makeActiveSteering = Effect.fn("ActiveSteering.make")(function* (
         status=CASE WHEN status='pending' THEN 'cancelled' ELSE status END,
         completed_at=CASE WHEN status='pending' THEN ${command.createdAt} ELSE completed_at END
         WHERE effect_id=${row.id}`;
+      // Rebuild an unread question from live records. Never queue an old
+      // prompt after an answer, cancellation or replacement.
+      if (row.questionIds) {
+        if (active)
+          yield* sql`UPDATE orchestration_v2_task_questions SET delivery='pending'
+          WHERE question_id IN (SELECT value FROM json_each(${row.questionIds})) AND answer_event_id IS NULL`;
+        continue;
+      }
       // Stop wins even if the provider races it with a normal completion. A
       // changed destination or a failed turn also needs a user decision.
       if (!active) {
@@ -371,6 +382,11 @@ export const makeActiveSteering = Effect.fn("ActiveSteering.make")(function* (
       WHERE effect_id=${event.eventId} AND event_sequence=${event.sequence} AND effect_type='provider-turn.steer'
         AND status='pending' AND thread_id=${threadId} RETURNING effect_id`;
         if (!row) return;
+        const ids = event.metadata.delegatedCompletion?.questionIds;
+        if (ids && !(yield* hasOpenQuestion(sql, ids))) {
+          yield* sql`UPDATE orchestration_v2_effect_outbox SET status='cancelled',completed_at=updated_at WHERE effect_id=${event.eventId}`;
+          return;
+        }
         const active = yield* target(threadId, turnId);
         if (!active || active.id !== steerTargetRunId || !turnId) return null;
         const selection = event.payload.steerModelSelection ?? active.modelSelection;

@@ -94,6 +94,7 @@ const isOrchestrationCommandIdConflictError = Schema.is(OrchestrationCommandIdCo
 const isOrchestrationCommandInvariantError = Schema.is(OrchestrationCommandInvariantError);
 
 interface CommandEnvelope {
+  taskAnswer: NonNullable<Parameters<OrchestrationEngineShape["dispatch"]>[1]>["taskAnswer"];
   taskNotice: NonNullable<Parameters<OrchestrationEngineShape["dispatch"]>[1]>["taskNotice"];
   taskCancellation: NonNullable<
     Parameters<OrchestrationEngineShape["dispatch"]>[1]
@@ -853,12 +854,14 @@ const makeOrchestrationEngine = Effect.gen(function* () {
         }
         const delegation = envelope.delegation;
         const cancelTask = envelope.taskCancellation;
-        const agent = delegation?.caller ?? cancelTask ?? envelope.pullRequestCaller;
+        const taskAnswer = envelope.taskAnswer;
+        const agent =
+          delegation?.caller ?? cancelTask ?? taskAnswer?.caller ?? envelope.pullRequestCaller;
         if (agent) {
           const changed = new OrchestrationCommandInvariantError({
             commandType: canonicalCommand.type,
             detail:
-              delegation || cancelTask
+              delegation || cancelTask || taskAnswer
                 ? "The delegated task caller, turn or project changed."
                 : "The pull request caller, turn or project changed.",
           });
@@ -871,6 +874,12 @@ const makeOrchestrationEngine = Effect.gen(function* () {
               canonicalCommand.dispatchMode.runSetupScript ||
               delegation.origin.parentRunId !== agent.runId ||
               delegation.origin.providerInstanceId !== agent.instanceId
+            )
+              return yield* changed;
+          } else if (taskAnswer) {
+            if (
+              canonicalCommand.type !== "thread.user-input.respond" ||
+              taskAnswer.origin.providerInstanceId !== agent.instanceId
             )
               return yield* changed;
           } else if (cancelTask) {
@@ -892,6 +901,7 @@ const makeOrchestrationEngine = Effect.gen(function* () {
           const owner =
             delegation?.origin.parentThreadId ??
             cancelTask?.parentThreadId ??
+            taskAnswer?.origin.parentThreadId ??
             canonicalCommand.threadId;
           const thread = commandReadModel.threads.find((t) => t.id === owner);
           const caller = yield* providerCaller(owner).pipe(Effect.mapError(() => changed));
@@ -1002,21 +1012,30 @@ const makeOrchestrationEngine = Effect.gen(function* () {
           ),
         );
         const events = Array.isArray(eventBase) ? eventBase : [eventBase];
-        const planned = notice
-          ? events.map((event) =>
-              event.type === "thread.message-sent"
-                ? { ...event, metadata: { ...event.metadata, delegatedCompletion: notice } }
-                : event,
-            )
-          : delegation
-            ? events.map((event) =>
-                event.type === "thread.turn-start-requested" || event.type === "thread.created"
-                  ? {
-                      ...event,
-                      metadata: { ...event.metadata, delegatedTask: delegation.origin },
-                    }
-                  : event,
-              )
+        const planned =
+          notice || taskAnswer || delegation
+            ? events.map((event) => {
+                if (
+                  notice &&
+                  (event.type === "thread.message-sent" ||
+                    (notice.questionIds && event.type === "thread.turn-start-requested"))
+                )
+                  return { ...event, metadata: { ...event.metadata, delegatedCompletion: notice } };
+                if (taskAnswer && event.type === "thread.user-input-response-requested")
+                  return {
+                    ...event,
+                    metadata: { ...event.metadata, delegatedAnswer: taskAnswer.origin },
+                  };
+                if (
+                  delegation &&
+                  (event.type === "thread.turn-start-requested" || event.type === "thread.created")
+                )
+                  return {
+                    ...event,
+                    metadata: { ...event.metadata, delegatedTask: delegation.origin },
+                  };
+                return event;
+              })
             : events;
         const write = Effect.gen(function* () {
           // Claim a directory only after replay and invariants have succeeded.
@@ -1205,6 +1224,7 @@ const makeOrchestrationEngine = Effect.gen(function* () {
         automaticSettlement: options?.automaticSettlement,
         worktreeHandoff: options?.worktreeHandoff,
         pullRequestCaller: options?.pullRequestCaller,
+        taskAnswer: options?.taskAnswer,
         taskNotice: options?.taskNotice,
         taskCancellation: options?.taskCancellation,
         delegation: options?.delegation,

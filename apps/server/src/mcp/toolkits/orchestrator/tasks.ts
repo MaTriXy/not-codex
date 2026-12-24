@@ -10,6 +10,10 @@ import {
   makeDelegatedTasks,
   taskAccess,
 } from "../../../orchestration-v2/DelegatedTasks.ts";
+import {
+  PendingRequestInput,
+  PendingRequestResult,
+} from "../../../orchestration-v2/DelegatedQuestions.ts";
 import { McpInvocationContext } from "../../McpInvocationContext.ts";
 
 const common = {
@@ -31,10 +35,20 @@ export const DelegatedTaskToolkit = Toolkit.make(
     .annotate(Tool.Destructive, true)
     .annotate(Tool.OpenWorld, true)
     .annotate(McpSchema.EnabledWhen, taskAccess.enabled),
+  Tool.make("notcodex_pending_request", {
+    ...common,
+    description:
+      "List, read or answer open questions in a child you delegated. Use the child threadId. Read by requestId. For respond, key answers by each question ID. Answer only from the task or explicit user instructions. Ask the user when unsure. Never send secrets. This tool cannot approve permissions.",
+    parameters: PendingRequestInput,
+    success: PendingRequestResult,
+  })
+    .annotate(Tool.Title, "Handle a delegated question")
+    .annotate(Tool.Destructive, true)
+    .annotate(McpSchema.EnabledWhen, taskAccess.enabled),
   Tool.make("task_status", {
     ...common,
     description:
-      "Check one task launched by this thread. Reading a completed result acknowledges it. A child that needs input must be opened by the user.",
+      "Check one task launched by this thread. Reading a completed result acknowledges it. Use notcodex_pending_request with childThreadId and pendingQuestionRequestIds for questions. Approvals require the user.",
     parameters: taskRef,
   })
     .annotate(Tool.Title, "Check a delegated task")
@@ -60,6 +74,10 @@ const handlers = Effect.gen(function* () {
   return DelegatedTaskToolkit.of({
     delegate_task: (input) =>
       McpInvocationContext.use((scope) => tasks.delegate(scope, input)).pipe(
+        Effect.mapError(failure),
+      ),
+    notcodex_pending_request: (input) =>
+      McpInvocationContext.use((scope) => tasks.pendingRequest(scope, input)).pipe(
         Effect.mapError(failure),
       ),
     task_status: ({ taskId }) =>

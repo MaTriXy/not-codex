@@ -1,3 +1,4 @@
+import { hasOpenQuestion } from "./DelegatedQuestions.ts";
 import { makeActiveRestart } from "./ActiveRestart.ts";
 import { makeActiveSteering } from "./ActiveSteering.ts";
 import { makeContextHandoffs } from "./ContextHandoff.ts";
@@ -277,6 +278,8 @@ export const makeEffectOutbox = Effect.gen(function* () {
   ) =>
     sql.withTransaction(
       Effect.gen(function* () {
+        const ids = event.metadata.delegatedCompletion?.questionIds;
+        if (ids && !(yield* hasOpenQuestion(sql, ids))) return false;
         if (!(yield* validateWorkspace(event, openedWorkspace))) return false;
         const [row] = yield* sql<{ updated_at: string }>`
         UPDATE orchestration_v2_effect_outbox

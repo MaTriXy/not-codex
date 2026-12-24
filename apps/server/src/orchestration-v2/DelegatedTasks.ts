@@ -1,4 +1,5 @@
 import {
+  EventId,
   CommandId,
   MessageId,
   ThreadId,
@@ -25,6 +26,12 @@ import type { McpInvocationScope } from "../mcp/McpInvocationContext.ts";
 import { OrchestrationEngineService } from "../orchestration/Services/OrchestrationEngine.ts";
 import { ProjectionSnapshotQuery } from "../orchestration/Services/ProjectionSnapshotQuery.ts";
 import { ProviderService } from "../provider/Services/ProviderService.ts";
+import {
+  makeDelegatedQuestions,
+  matchAnswers,
+  type PendingRequestInput,
+  type PendingRequestResult,
+} from "./DelegatedQuestions.ts";
 import { taskReport } from "./TaskNoticeStore.ts";
 import { makeProviderCaller } from "./WorktreeHandoff.ts";
 
@@ -56,6 +63,7 @@ export const TaskResult = Schema.Struct({
   status: OrchestrationV2RunStatus,
   workState: Schema.Literals(["working", "needs_input", "result_available"]),
   waitTimedOut: Schema.optionalKey(Schema.Boolean),
+  pendingQuestionRequestIds: Schema.optionalKey(Schema.Array(EventId)),
   summary: Schema.optionalKey(Schema.String),
 });
 export class DelegatedTaskError extends Schema.TaggedErrorClass<DelegatedTaskError>()(
@@ -73,6 +81,7 @@ const terminal = new Set<OrchestrationV2RunStatus>([
 ]);
 export const makeDelegatedTasks = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  const questions = yield* makeDelegatedQuestions;
   const engine = yield* OrchestrationEngineService;
   const query = yield* ProjectionSnapshotQuery;
   const caller = yield* makeProviderCaller;
@@ -134,7 +143,12 @@ export const makeDelegatedTasks = Effect.gen(function* () {
       row.status === "completed" && row.latest
         ? query.getBackgroundWait?.(row.childThreadId)
         : null;
+    const pending =
+      row.status === "running" && row.needsInput
+        ? yield* questions.list(scope.threadId, scope.providerInstanceId, row.childThreadId)
+        : [];
     const result: typeof TaskResult.Type = {
+      ...(pending.length ? { pendingQuestionRequestIds: pending } : {}),
       taskId,
       childThreadId: row.childThreadId,
       runId: row.runId,
@@ -157,11 +171,14 @@ export const makeDelegatedTasks = Effect.gen(function* () {
   const status = Effect.fn("DelegatedTasks.status")(function* (
     scope: McpInvocationScope,
     taskId: string,
+    waiting = false,
   ) {
     yield* owner(scope);
     const row = yield* lookup(scope, taskId);
     if (!row || !taskAccess.canAccess(scope)) return yield* fail("Unknown delegated task.");
     if (row.result.workState === "result_available") yield* acknowledge(taskId);
+    if (row.result.pendingQuestionRequestIds)
+      yield* questions.acknowledge(row.result.pendingQuestionRequestIds, waiting);
     return row.result;
   });
 
@@ -178,6 +195,62 @@ export const makeDelegatedTasks = Effect.gen(function* () {
     )
       return yield* fail("Delegation requires an active turn outside Plan mode.");
     return { parent, source };
+  });
+  const pendingRequest = Effect.fn("DelegatedTasks.pendingRequest")(function* (
+    scope: McpInvocationScope,
+    input: typeof PendingRequestInput.Type,
+  ) {
+    const { threadId, requestId, action, answers } = input;
+    yield* owner(scope);
+    if (action === "list") {
+      const ids = yield* questions.list(scope.threadId, scope.providerInstanceId, threadId);
+      if (!taskAccess.canAccess(scope)) return yield* fail("The parent session has changed.");
+      return { requestIds: ids } satisfies typeof PendingRequestResult.Type;
+    }
+    if (!requestId) return yield* fail("Select a pending question.");
+    const item = yield* questions.read(
+      scope.threadId,
+      scope.providerInstanceId,
+      threadId,
+      requestId,
+    );
+    if (!item || !taskAccess.canAccess(scope))
+      return yield* fail("This question is no longer pending.");
+    if (action === "read") {
+      yield* questions.acknowledge([requestId]);
+      return { requestId, questions: item.questions } satisfies typeof PendingRequestResult.Type;
+    }
+    if (!answers) return yield* fail("Provide one answer per question.");
+    const matched = matchAnswers(item.questions, answers);
+    if (!matched) return yield* fail("Answer each question ID exactly once.");
+    const { source, parent } = yield* active(scope);
+    const project = yield* query.getProjectShellById(parent.projectId);
+    if (Option.isNone(project)) return yield* fail("The parent project is unavailable.");
+    const { sequence } = yield* engine.dispatch(
+      {
+        type: "thread.user-input.respond",
+        threadId,
+        requestId: item.requestId,
+        answers: matched,
+        createdAt: DateTime.formatIso(yield* DateTime.now),
+        commandId: CommandId.make("server:task-answer:" + (yield* crypto.randomUUIDv4)),
+      },
+      {
+        taskAnswer: {
+          origin: {
+            parentThreadId: scope.threadId,
+            providerInstanceId: scope.providerInstanceId,
+            questionId: requestId,
+          },
+          caller: {
+            ...source,
+            projectRoot: project.value.workspaceRoot,
+            isCurrent: () => taskAccess.canAccess(scope),
+          },
+        },
+      },
+    );
+    return { sequence } satisfies typeof PendingRequestResult.Type;
   });
   const cancel = Effect.fn("DelegatedTasks.cancel")(function* (
     scope: McpInvocationScope,
@@ -355,11 +428,13 @@ export const makeDelegatedTasks = Effect.gen(function* () {
       else if (previous)
         yield* sql`UPDATE orchestration_v2_pending_task_notices
         SET deliver_after=${deadline + 1000} WHERE task_id=${taskId}`;
+      if (result.pendingQuestionRequestIds)
+        yield* questions.acknowledge(result.pendingQuestionRequestIds, true);
       while (result.workState === "working") {
         const remaining = deadline - (yield* Clock.currentTimeMillis);
         if (remaining <= 0) return { ...result, waitTimedOut: true };
         yield* Effect.sleep(Math.min(500, remaining));
-        result = yield* status(scope, taskId);
+        result = yield* status(scope, taskId, true);
       }
       return result;
     }).pipe(
@@ -372,5 +447,5 @@ export const makeDelegatedTasks = Effect.gen(function* () {
       ),
     );
   });
-  return { delegate, cancel, status };
+  return { delegate, cancel, status, pendingRequest };
 });

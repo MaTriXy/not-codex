@@ -1974,7 +1974,15 @@ export const DelegatedTaskOrigin = Schema.Struct({
 });
 export type DelegatedTaskOrigin = typeof DelegatedTaskOrigin.Type;
 
+export const DelegatedAnswer = Schema.Struct({
+  questionId: EventId,
+  parentThreadId: ThreadId,
+  providerInstanceId: ProviderInstanceId,
+});
+export type DelegatedAnswer = typeof DelegatedAnswer.Type;
+
 export const DelegatedCompletion = Schema.Struct({
+  questionIds: Schema.optionalKey(Schema.NonEmptyArray(EventId)),
   parentRunId: RunId,
   providerInstanceId: ProviderInstanceId,
   taskIds: Schema.NonEmptyArray(TrimmedNonEmptyString),
@@ -1982,6 +1990,7 @@ export const DelegatedCompletion = Schema.Struct({
 export type DelegatedCompletion = typeof DelegatedCompletion.Type;
 
 export const OrchestrationEventMetadata = Schema.Struct({
+  delegatedAnswer: Schema.optionalKey(DelegatedAnswer),
   delegatedCompletion: Schema.optionalKey(DelegatedCompletion),
   delegatedTask: Schema.optionalKey(DelegatedTaskOrigin),
   origin: Schema.optional(OrchestrationClientOrigin),

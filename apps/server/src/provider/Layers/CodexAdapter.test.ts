@@ -1351,6 +1351,13 @@ lifecycleLayer("CodexAdapterLive lifecycle", (it) => {
               { id: "notes", header: "Notes", question: "Which files?" },
               { id: "empty", header: "Other", question: "Any change?", options: [] },
               {
+                id: "secret-choice",
+                header: "Secret",
+                question: "Sensitive value",
+                options: [{ label: "Private", description: "Sensitive choice" }],
+                isSecret: true,
+              },
+              {
                 id: "secret",
                 header: "Secret",
                 question: "Sensitive value",

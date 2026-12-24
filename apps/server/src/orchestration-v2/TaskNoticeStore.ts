@@ -2,6 +2,7 @@ import type { OrchestrationEvent, ThreadId, ProviderInstanceId, RunId } from "@n
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
+import { makeDelegatedQuestions } from "./DelegatedQuestions.ts";
 import { OrchestrationCommandInvariantError } from "../orchestration/Errors.ts";
 
 // Both tool results and parent notifications refer to the original attempt.
@@ -16,7 +17,9 @@ export const taskReport = (
 
 export const makeTaskNoticeStore = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  const questions = yield* makeDelegatedQuestions;
   const record = Effect.fn("TaskNoticeStore.record")(function* (event: OrchestrationEvent) {
+    yield* questions.record(event);
     if (
       event.type === "thread.turn-start-requested" &&
       event.metadata.delegatedTask?.notifyAfter !== undefined
@@ -27,7 +30,11 @@ export const makeTaskNoticeStore = Effect.gen(function* () {
        VALUES (${event.commandId},${origin.parentThreadId},${origin.parentRunId},${origin.providerInstanceId},
        ${event.payload.threadId},${event.eventId},${origin.notifyAfter})`;
     }
-    if (event.type === "thread.message-sent" && event.metadata.delegatedCompletion) {
+    if (
+      event.type === "thread.message-sent" &&
+      event.metadata.delegatedCompletion &&
+      !event.metadata.delegatedCompletion.questionIds
+    ) {
       const notice = event.metadata.delegatedCompletion;
       // Claim the entire batch in the same transaction as the wake. A read,
       // Stop or competing delivery can win while the command is in the queue.
@@ -91,7 +98,10 @@ export const makeTaskNoticeStore = Effect.gen(function* () {
     CROSS JOIN projection_threads c ON c.thread_id=n.child_thread_id AND c.project_id=p.project_id
     LEFT JOIN orchestration_v2_projection_run_attempts a ON a.run_id=r.run_id
        AND a.attempt_ordinal=(SELECT MAX(attempt_ordinal) FROM orchestration_v2_projection_run_attempts WHERE run_id=r.run_id)
-    WHERE n.deliver_after<=${now} AND r.status IN ('completed','failed','interrupted','cancelled')
+    WHERE n.deliver_after<=${now} AND (r.status IN ('completed','failed','interrupted','cancelled')
+      OR (r.status='running' AND c.pending_user_input_count>0 AND EXISTS
+       (SELECT 1 FROM orchestration_v2_task_questions q WHERE q.task_id=n.task_id AND q.answer_event_id IS NULL
+        AND (q.delivery='pending' OR (q.delivery='wait' AND parent.status='completed')))))
       AND parent.status IN ('running','completed')
       AND p.deleted_at IS NULL AND p.archived_at IS NULL AND c.deleted_at IS NULL
       AND p.pending_approval_count=0 AND p.pending_user_input_count=0
@@ -100,5 +110,5 @@ export const makeTaskNoticeStore = Effect.gen(function* () {
       AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs q
         WHERE q.thread_id=p.thread_id AND q.status IN ('queued','preparing','starting','waiting'))
     ORDER BY n.parent_thread_id, n.parent_run_id, n.rowid`;
-  return { record, ready };
+  return { record, ready, questions };
 });

@@ -364,7 +364,8 @@ function toUserInputQuestions(questions: ReadonlyArray<CodexToolUserInputQuestio
       if (
         !id ||
         !prompt ||
-        (options.length === 0 && (question.isSecret || question.options?.length))
+        question.isSecret ||
+        (options.length === 0 && question.options?.length)
       ) {
         return undefined;
       }

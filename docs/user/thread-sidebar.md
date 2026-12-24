@@ -332,6 +332,10 @@ An idle parent can start a new turn. Several results can arrive together.
 A completed wait or a result read with `task_status` clears the pending notice.
 Use the task ID to check a long report or a task that needs input.
 
+A question ends the wait. The parent can read it with `notcodex_pending_request`.
+The parent can answer from your instructions or ask you for more information.
+You can also answer in the child thread. Only you can approve permission requests.
+
 Cancellation leaves later user messages in the child thread alone.
 Use **Stop** in the parent thread to stop its active delegated runs.
 Removing a queued message does not stop a delegated run.
