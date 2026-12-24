@@ -79,6 +79,13 @@ The wait starts at the latest usage report. It lasts five minutes or one hour, d
 If Claude omits the lifetime, Not Codex waits 70 minutes.
 Select **Compact** to accept the suggestion or **Keep full history** to dismiss it.
 
+On mobile, type your next message in the same idle Claude session.
+After the same wait, select **Compact and send** to summarize the context first.
+Use **Send** to keep the full history.
+The server queues your message until compaction finishes.
+If compaction fails, check the waiting message before you resume the queue.
+This action requires a connected server that supports compaction before sending.
+
 You can also select **Compact context** from the context meter,
 or enter `/compact` in the message composer. Claude can additionally show its native compaction
 prompt when you resume an old session.

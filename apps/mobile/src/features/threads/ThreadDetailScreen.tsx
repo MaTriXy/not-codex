@@ -1,8 +1,8 @@
+import type { ThreadSendMode } from "../../state/use-thread-composer-state";
 import type { EnvironmentThreadShell } from "@notcodex/client-runtime/state/shell";
 import { useAtomValue } from "@effect/atom-react";
 import { environmentThreadShells } from "../../state/threads";
 import type { ComposerAttachmentSource } from "../../lib/composerImages";
-import type { RestartProviderOption } from "@notcodex/shared/model";
 import { type EnvironmentConnectionPhase } from "@notcodex/client-runtime/connection";
 import {
   appendCodexArtifactTemplateUsePrompt,
@@ -145,11 +145,10 @@ export interface ThreadDetailScreenProps {
   readonly onStopThread: () => void;
   readonly canQueueMessage: boolean;
   readonly pendingHandoff: string | null;
+  readonly compactBeforeSendTokens?: number | undefined;
   readonly cancelFreshSession?: (() => void) | undefined;
   readonly canRestartRun: boolean;
-  readonly onSendMessage: (
-    mode?: "queue_after_active" | "restart_active" | RestartProviderOption,
-  ) => Promise<MessageId | null>;
+  readonly onSendMessage: (mode?: ThreadSendMode) => Promise<MessageId | null>;
   readonly onReconnectEnvironment: () => void;
   readonly onUpdateThreadModelSelection: (modelSelection: ModelSelection) => void;
   readonly onUpdateThreadRuntimeMode: (runtimeMode: RuntimeMode) => void;
@@ -632,7 +631,7 @@ export const ThreadDetailScreen = memo(function ThreadDetailScreen(props: Thread
   ]);
 
   const handleSendMessage = useCallback(
-    async (mode?: "queue_after_active" | "restart_active" | RestartProviderOption) => {
+    async (mode?: ThreadSendMode) => {
       const targetThreadKey = selectedThreadKey;
       const messageId = await props.onSendMessage(mode);
       if (messageId === null || selectedThreadKeyRef.current !== targetThreadKey) {
@@ -970,6 +969,13 @@ export const ThreadDetailScreen = memo(function ThreadDetailScreen(props: Thread
                 onRemoveDraftImage={props.onRemoveDraftImage}
                 onStopThread={props.onStopThread}
                 onSendMessage={handleSendMessage}
+                compactBeforeSendTokens={
+                  !props.pendingHandoff &&
+                  !props.activePendingApproval &&
+                  !props.activePendingUserInput
+                    ? props.compactBeforeSendTokens
+                    : undefined
+                }
                 canRestartRun={
                   props.canRestartRun &&
                   !props.activePendingApproval &&

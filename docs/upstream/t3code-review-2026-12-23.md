@@ -3204,6 +3204,17 @@ Automatic idle compaction in `5d3875d703` remains open.
 Use the shared clock from `03df289735` and the deadline subscription from `ed405b837c`.
 The separate usage recovery and diff comment changes still need review.
 
+## Mobile compaction before sending
+
+Adapt `754e1d1534` and `462eeac63b` to the Not Codex mobile outbox.
+Share the context meter and the cache deadline with the web client.
+Offer **Compact and send** as a separate action. **Send** keeps the full history.
+
+Record the last completed turn in the mobile outbox. Check that turn and the Claude selection again on the server.
+Commit both requests with one receipt. Keep the prompt in the queue if the provider reports a compaction error.
+Preserve the existing checks for pending work, attachments, workspace recovery and fresh sessions.
+These changes do not enable automatic background compaction.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `ce71c04f0a`. The

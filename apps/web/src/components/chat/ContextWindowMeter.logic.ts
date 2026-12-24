@@ -1,11 +1,8 @@
 import type { ProviderInstanceId } from "@notcodex/contracts";
-import {
-  CLAUDE_RESUME_COMPACTION_NEVER_ANSWER,
-  isClaudeResumeCompactionQuestion,
-} from "@notcodex/shared/claudeCompaction";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 
 export {
+  hasDismissedResumeCompaction,
   resumeCompactionAvailableAtMs,
   shouldOfferResumeCompaction,
 } from "@notcodex/shared/claudeCompaction";
@@ -35,24 +32,6 @@ export function hasAvailableClaudeCompactionProvider(input: {
     return true;
   }
   return compatibleProviders.some((provider) => provider.enabled && provider.isAvailable);
-}
-
-export function hasDismissedResumeCompaction(
-  activities: ReadonlyArray<{ readonly kind: string; readonly payload: unknown }>,
-): boolean {
-  return activities.some((activity) => {
-    if (activity.kind !== "user-input.resolved") return false;
-    const payload = activity.payload;
-    if (!payload || typeof payload !== "object") return false;
-    const answers = (payload as { readonly answers?: unknown }).answers;
-    if (!answers || typeof answers !== "object" || Array.isArray(answers)) return false;
-
-    return Object.entries(answers).some(
-      ([question, answer]) =>
-        isClaudeResumeCompactionQuestion(question) &&
-        answer === CLAUDE_RESUME_COMPACTION_NEVER_ANSWER,
-    );
-  });
 }
 
 export function formatContextWindowCompactionMessage(

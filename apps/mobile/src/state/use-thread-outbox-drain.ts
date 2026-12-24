@@ -201,7 +201,9 @@ export function useThreadOutboxDrain(): void {
       try {
         if (
           AsyncResult.isFailure(deliveryResult) &&
-          (queuedMessage.steerTurnId || queuedMessage.attachments.some((a) => a.type === "file"))
+          (queuedMessage.compactBeforeSend ||
+            queuedMessage.steerTurnId ||
+            queuedMessage.attachments.some((a) => a.type === "file"))
         ) {
           return restoreUndeliverableMessage(
             queuedMessage,
@@ -249,6 +251,9 @@ export function useThreadOutboxDrain(): void {
           messageId: queuedMessage.messageId,
           text: queuedMessage.text,
           attachments,
+          ...(queuedMessage.compactBeforeSend
+            ? { compactBeforeSend: queuedMessage.compactBeforeSend }
+            : {}),
           ...(queuedMessage.freshContext ? { freshContext: true } : {}),
           creationSource: "mobile" as const,
           modelSelection: settings.modelSelection,
@@ -499,6 +504,16 @@ export function useThreadOutboxDrain(): void {
           },
         );
       const deliver = async () => {
+        if (
+          nextQueuedMessage.compactBeforeSend &&
+          (deliveryAction === "remove" || !capabilities?.compactBeforeSend)
+        ) {
+          if (!serverConfig) return false;
+          return restoreUndeliverableMessage(
+            nextQueuedMessage,
+            "Compaction is unavailable. Check the restored draft.",
+          );
+        }
         if (deliveryAction === "remove")
           return removeQueuedMessage(
             "[thread-outbox] failed to remove message for a missing thread",

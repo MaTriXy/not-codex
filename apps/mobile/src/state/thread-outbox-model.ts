@@ -35,6 +35,8 @@ const RESTART_SCHEMA_VERSION = 7;
 const TRANSFER_SCHEMA_VERSION = 8;
 // Older clients must never strip the fresh-session intent and resume a conversation.
 const FRESH_SCHEMA_VERSION = 9;
+// A downgrade must never send the prompt without the requested compaction.
+const COMPACT_SCHEMA_VERSION = 10;
 const THREAD_OUTBOX_MAX_RETRY_DELAY_MS = 16_000;
 
 const QueuedThreadCreationSchema = Schema.Struct({
@@ -60,6 +62,7 @@ export const QueuedThreadMessageSchema = Schema.Struct({
     RESTART_SCHEMA_VERSION,
     TRANSFER_SCHEMA_VERSION,
     FRESH_SCHEMA_VERSION,
+    COMPACT_SCHEMA_VERSION,
   ]),
   environmentId: EnvironmentId,
   threadId: ThreadId,
@@ -70,6 +73,7 @@ export const QueuedThreadMessageSchema = Schema.Struct({
   steerTurnId: Schema.optionalKey(TurnId),
   restartActive: Schema.optionalKey(Schema.Literal(true)),
   sourceProviderInstanceId: Schema.optionalKey(ProviderInstanceId),
+  compactBeforeSend: Schema.optionalKey(TurnId),
   freshContext: Schema.optionalKey(Schema.Literal(true)),
   queueAfterActive: Schema.optionalKey(Schema.Literal(true)),
   text: Schema.String,
@@ -83,6 +87,23 @@ export const QueuedThreadMessageSchema = Schema.Struct({
   createdAt: IsoDateTime,
 }).check(
   Schema.makeFilter((message) => {
+    if (message.compactBeforeSend || message.schemaVersion === COMPACT_SCHEMA_VERSION)
+      return (
+        (message.schemaVersion === COMPACT_SCHEMA_VERSION &&
+          !!message.compactBeforeSend &&
+          message.queueAfterActive &&
+          message.messageDispatchSource === "mobile" &&
+          !!message.modelSelection &&
+          !message.modelSelectionCommand &&
+          !message.freshContext &&
+          !message.creation &&
+          !message.steerTurnId &&
+          !message.restartActive &&
+          !message.sourceProviderInstanceId &&
+          !message.text.trimStart().startsWith("/") &&
+          (message.text.trim().length > 0 || message.attachments.length > 0)) ||
+        "Compaction requires a queued follow-up in the same conversation."
+      );
     if (message.freshContext || message.schemaVersion === FRESH_SCHEMA_VERSION)
       return (
         (message.schemaVersion === FRESH_SCHEMA_VERSION &&
@@ -158,6 +179,7 @@ export interface QueuedThreadMessage {
   readonly commandId: CommandId;
   readonly messageDispatchSource?: "mobile";
   readonly modelSelectionCommand?: true;
+  readonly compactBeforeSend?: TurnId;
   readonly freshContext?: true;
   readonly queueAfterActive?: true;
   readonly steerTurnId?: TurnId;
@@ -206,19 +228,21 @@ export { modelSelectionsEqual } from "@notcodex/shared/model";
 export function encodeQueuedThreadMessage(message: QueuedThreadMessage): unknown {
   return encodeStoredQueuedThreadMessage({
     ...message,
-    schemaVersion: message.freshContext
-      ? FRESH_SCHEMA_VERSION
-      : message.sourceProviderInstanceId
-        ? TRANSFER_SCHEMA_VERSION
-        : message.restartActive
-          ? RESTART_SCHEMA_VERSION
-          : message.steerTurnId
-            ? STEER_SCHEMA_VERSION
-            : message.queueAfterActive
-              ? message.attachments.length > 0
-                ? WAITING_IMAGE_SCHEMA_VERSION
-                : WAITING_MESSAGE_SCHEMA_VERSION
-              : THREAD_OUTBOX_SCHEMA_VERSION,
+    schemaVersion: message.compactBeforeSend
+      ? COMPACT_SCHEMA_VERSION
+      : message.freshContext
+        ? FRESH_SCHEMA_VERSION
+        : message.sourceProviderInstanceId
+          ? TRANSFER_SCHEMA_VERSION
+          : message.restartActive
+            ? RESTART_SCHEMA_VERSION
+            : message.steerTurnId
+              ? STEER_SCHEMA_VERSION
+              : message.queueAfterActive
+                ? message.attachments.length > 0
+                  ? WAITING_IMAGE_SCHEMA_VERSION
+                  : WAITING_MESSAGE_SCHEMA_VERSION
+                : THREAD_OUTBOX_SCHEMA_VERSION,
   });
 }
 

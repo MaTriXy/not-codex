@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 import { EventId, type OrchestrationThreadActivity, TurnId } from "@notcodex/contracts";
 
-import { deriveLatestContextWindowSnapshot, formatContextWindowTokens } from "./contextWindow";
+import {
+  compactBeforeSendOffer,
+  deriveLatestContextWindowSnapshot,
+  formatContextWindowTokens,
+} from "./contextWindow.ts";
 
 function makeActivity(id: string, kind: string, payload: unknown): OrchestrationThreadActivity {
   return {
@@ -116,4 +120,29 @@ describe("contextWindow", () => {
     expect(snapshot?.usedTokens).toBe(81_659);
     expect(snapshot?.totalProcessedTokens).toBe(748_126);
   });
+});
+
+describe("compact before send", () => {
+  const usage = makeActivity("measured", "context-window.updated", {
+    usedTokens: 130000,
+    promptCacheTtlMs: 300000,
+  });
+  it("uses the active turn and its own cache lifetime", () => {
+    expect(compactBeforeSendOffer([usage], "continue", usage.turnId)).toEqual({
+      tokens: 130000,
+      deadline: Date.parse(usage.createdAt) + 300000,
+      turnId: usage.turnId,
+    });
+    expect(compactBeforeSendOffer([usage], "continue", TurnId.make("other"))).toBeNull();
+    expect(compactBeforeSendOffer([usage], " /compact notes", usage.turnId)).toBeNull();
+    expect(compactBeforeSendOffer([usage], undefined, usage.turnId)).toBeNull();
+  });
+  it.each(["context.fresh-session", "context.handoff", "context-compaction"])(
+    "respects %s",
+    (kind) => {
+      expect(
+        compactBeforeSendOffer([usage, makeActivity("reset", kind, {})], "continue", usage.turnId),
+      ).toBeNull();
+    },
+  );
 });

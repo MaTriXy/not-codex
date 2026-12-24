@@ -46,6 +46,30 @@ function queuedMessage(input: {
 }
 
 describe("thread outbox", () => {
+  it("preserves the compact-before-send turn across restarts without degrading to a plain send", () => {
+    const message = {
+      ...queuedMessage({ messageId: "compact", createdAt: "2026-01-01T00:00:00.000Z" }),
+      modelSelection: { instanceId: ProviderInstanceId.make("claudeAgent"), model: "sonnet" },
+      messageDispatchSource: "mobile",
+      queueAfterActive: true,
+      compactBeforeSend: TurnId.make("previous"),
+    } as const;
+    const stored = encodeQueuedThreadMessage(message);
+    expect(stored).toMatchObject({ schemaVersion: 10 });
+    expect(decodeQueuedThreadMessage(stored)).toEqual(message);
+    for (const override of [
+      { schemaVersion: 4 },
+      { freshContext: true },
+      { steerTurnId: "other" },
+      { text: "/compact" },
+      { queueAfterActive: undefined },
+      { compactBeforeSend: undefined },
+    ]) {
+      expect(() =>
+        decodeQueuedThreadMessage({ ...message, schemaVersion: 10, ...override }),
+      ).toThrow();
+    }
+  });
   it.each([true, false])(
     "retains fresh context while offline with a waiting message %s",
     (waiting) => {

@@ -16,6 +16,7 @@ const fixture = vi.hoisted(() => ({
   enqueue: vi.fn(),
   config: vi.fn(),
   parent: vi.fn(),
+  detail: vi.fn(),
   deliver: vi.fn(),
   runtime: vi.fn(),
   interaction: vi.fn(),
@@ -28,6 +29,7 @@ vi.mock("react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("react")>()),
   useCallback: (fn: unknown) => fn,
   useMemo: (fn: () => unknown) => fn(),
+  useSyncExternalStore: (_subscribe: unknown, read: () => unknown) => read(),
   useRef: (current: unknown) => ({ current }),
   useEffect: () => undefined,
 }));
@@ -98,12 +100,12 @@ vi.mock("@effect/atom-react", () => ({
 vi.mock("./use-thread-selection", () => ({
   useThreadSelection: () => ({ selectedThread: fixture.parent() }),
 }));
-vi.mock("./use-thread-detail", () => ({ useSelectedThreadDetail: () => null }));
+vi.mock("./use-thread-detail", () => ({ useSelectedThreadDetail: fixture.detail }));
 vi.mock("./use-remote-environment-registry", () => ({ setPendingConnectionError: vi.fn() }));
 vi.mock("./use-thread-outbox", () => ({ useThreadOutboxMessages: () => ({}) }));
 vi.mock("./entities", () => ({ useEnvironmentServerConfig: fixture.config }));
 vi.mock("../lib/composerImages", () => ({}));
-vi.mock("../lib/threadActivity", () => ({}));
+vi.mock("../lib/threadActivity", () => ({ buildThreadFeed: () => [] }));
 
 const parent = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("parent") };
 const source = {
@@ -124,6 +126,7 @@ async function start() {
 beforeEach(() => {
   vi.resetModules();
   vi.resetAllMocks();
+  fixture.detail.mockReturnValue(null);
   fixture.values.clear();
   fixture.arms.clear();
   fixture.draft = { text: "/side private question", attachments: [] };
@@ -151,6 +154,105 @@ beforeEach(() => {
   fixture.interaction.mockResolvedValue(success);
   fixture.upload.mockResolvedValue({ status: "ready", attachments: [] });
   fixture.release.mockResolvedValue(undefined);
+});
+
+describe("mobile compact before send", () => {
+  it.each([
+    "compact",
+    "plain",
+    "queued",
+    "handoff",
+    "approval",
+    "older server",
+    "warm",
+    "slash",
+    "fresh",
+    "changed draft",
+    "edited during save",
+    "failed write",
+  ] as const)("keeps the user's send choice (%s)", async (variant) => {
+    const { useThreadComposerState } = await import("./use-thread-composer-state");
+    const thread = {
+      ...fixture.parent(),
+      latestTurn: { state: "completed", turnId: "done" },
+      session: { providerName: "claudeAgent", providerInstanceId: "claudeAgent", status: "ready" },
+      messages: [{ role: "user", text: "Earlier message" }],
+      activities: [
+        {
+          kind: "context-window.updated",
+          turnId: "done",
+          payload: { usedTokens: 120000, promptCacheTtlMs: 300000 },
+          createdAt: variant === "warm" ? "2099-01-01T00:00:00.000Z" : "2020-01-01T00:00:00.000Z",
+        },
+      ],
+      ...(variant === "queued" ? { waitingRuns: [{}] } : {}),
+      ...(variant === "handoff" ? { providerSwitchTarget: "codex" } : {}),
+      ...(variant === "approval" ? { hasPendingApprovals: true } : {}),
+    };
+    fixture.parent.mockReturnValue(thread);
+    fixture.detail.mockReturnValue(thread);
+    fixture.config.mockReturnValue({
+      environment: {
+        capabilities: {
+          messageDispatch: true,
+          queueAfterActive: true,
+          compactBeforeSend: variant !== "older server",
+        },
+      },
+      providers: [
+        {
+          driver: "claudeAgent",
+          instanceId: "claudeAgent",
+          enabled: true,
+          installed: true,
+          slashCommands: [{ name: "compact" }],
+        },
+      ],
+    });
+    fixture.draft = { text: variant === "slash" ? "/compact" : "continue", attachments: [] };
+    if (variant === "fresh") fixture.arms.set("env:parent", Symbol());
+    const composer = useThreadComposerState(vi.fn());
+    const offered = [
+      "plain",
+      "compact",
+      "failed write",
+      "changed draft",
+      "edited during save",
+    ].includes(variant);
+    expect(composer.compactBeforeSendTokens).toBe(offered ? 120000 : undefined);
+    if (variant === "changed draft") fixture.draft = { text: "/clear", attachments: [] };
+    if (variant === "edited during save")
+      fixture.enqueue.mockImplementationOnce(() => {
+        fixture.draft = { text: "next message", attachments: [] };
+      });
+    if (variant === "failed write") fixture.enqueue.mockRejectedValueOnce(new Error("disk full"));
+    const id = await composer.onSendMessage(
+      variant === "plain" ? undefined : "compact_before_send",
+    );
+    if (variant === "edited during save") {
+      expect(id).not.toBeNull();
+      expect(fixture.draft?.text).toBe("next message");
+      return;
+    }
+    if (variant === "plain" || variant === "compact") {
+      expect(id).not.toBeNull();
+      expect(fixture.enqueue).toHaveBeenCalledTimes(1);
+      const entry = fixture.enqueue.mock.calls[0]![0];
+      expect(entry.text).toBe("continue");
+      if (variant === "compact")
+        expect(entry).toMatchObject({
+          queueAfterActive: true,
+          compactBeforeSend: "done",
+          messageDispatchSource: "mobile",
+        });
+      else expect(entry).not.toHaveProperty("compactBeforeSend");
+      expect(fixture.draft).toBeUndefined();
+    } else {
+      expect(id).toBeNull();
+      expect(fixture.draft).toBeDefined();
+      if (variant !== "failed write") expect(fixture.enqueue).not.toHaveBeenCalled();
+    }
+  });
 });
 
 describe("mobile side chats", () => {

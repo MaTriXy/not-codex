@@ -1146,6 +1146,8 @@ const DeferredThreadLaunch = Schema.Struct({
   runSetupScript: Schema.Boolean,
 });
 export const OrchestrationV2MessageDispatch = Schema.Struct({
+  // Bind both queued messages to the completed turn the user reviewed.
+  compactBeforeSend: Schema.optionalKey(TurnId),
   freshContext: Schema.optionalKey(Schema.Boolean),
   type: Schema.Literal("message.dispatch"),
   createdBy: Schema.Literals(["user", "agent"]),
@@ -1518,6 +1520,7 @@ export const ClientOrchestrationCommand = Schema.Union([
 export type ClientOrchestrationCommand = typeof ClientOrchestrationCommand.Type;
 
 export const ThreadTurnStartRequestedPayload = Schema.Struct({
+  compactBeforeSend: Schema.optionalKey(TurnId),
   // Only a server-created worktree continuation may include the unfinished caller.
   worktreeHandoffTurnId: Schema.optionalKey(TurnId),
   freshContext: Schema.optionalKey(Schema.Boolean),

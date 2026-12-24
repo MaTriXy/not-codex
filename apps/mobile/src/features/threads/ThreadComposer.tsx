@@ -1,3 +1,4 @@
+import type { ThreadSendMode } from "../../state/use-thread-composer-state";
 import { useComposerUploadDisposition } from "../../state/composer-attachment-uploads";
 import { providerForSkillMenu } from "@notcodex/client-runtime/providerSkills";
 import { parseSideChatCommand } from "@notcodex/shared/sideChat";
@@ -116,11 +117,10 @@ export interface ThreadComposerProps {
   readonly onNativePasteImages: (uris: ReadonlyArray<string>) => Promise<void>;
   readonly onRemoveDraftImage: (imageId: string) => void;
   readonly onStopThread: () => void;
+  readonly compactBeforeSendTokens?: number | undefined;
   readonly canQueueMessage: boolean;
   readonly canRestartRun: boolean;
-  readonly onSendMessage: (
-    mode?: "queue_after_active" | "restart_active" | RestartProviderOption,
-  ) => Promise<MessageId | null>;
+  readonly onSendMessage: (mode?: ThreadSendMode) => Promise<MessageId | null>;
   readonly onUpdateModelSelection: (modelSelection: ModelSelection) => void;
   readonly onUpdateRuntimeMode: (runtimeMode: RuntimeMode) => void;
   readonly onUpdateInteractionMode: (interactionMode: ProviderInteractionMode) => void;
@@ -424,7 +424,7 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
   const { onSendMessage } = props;
 
   const submitMessage = useCallback(
-    async (mode?: "queue_after_active" | "restart_active" | RestartProviderOption) => {
+    async (mode?: ThreadSendMode) => {
       const threadKey = scopedThreadKey(props.environmentId, props.selectedThread.id);
       if (workspaceMissing || inFlightThreadIdsRef.current.has(threadKey)) return;
       inFlightThreadIdsRef.current.add(threadKey);
@@ -627,6 +627,24 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
             onPress={props.onReconnectEnvironment}
           />
         ) : null}
+
+        {canSend &&
+          props.connectionState === "connected" &&
+          props.compactBeforeSendTokens !== undefined && (
+            <View className="flex-row flex-wrap items-center gap-2 rounded-2xl bg-card px-3 py-1">
+              <Text className="min-w-36 flex-1 text-sm text-foreground">
+                Claude has {props.compactBeforeSendTokens.toLocaleString()} tokens of context. Send
+                keeps the full history.
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                className="py-3 px-1"
+                onPress={() => void submitMessage("compact_before_send")}
+              >
+                <Text className="font-notcodex-medium text-foreground">Compact and send</Text>
+              </Pressable>
+            </View>
+          )}
 
         {workspaceMissing && recoveryInput && (
           <View accessibilityRole="alert" className="rounded-2xl bg-card px-3 pt-3">
