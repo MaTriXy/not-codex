@@ -2183,6 +2183,24 @@ For `13226b1c21` and `9be1d2dcd2`, keep focus and keyboard visibility with the a
 For `9c5b6f3d77` and `45f65827df`, preserve the cursor during scrolling and prevent accidental word selection.
 Review `8430537c8e` with the provider and scheduled task forms.
 
+### Server settlement for V2
+
+The server now evaluates inactivity and PR status for all connected clients.
+The primary web or desktop client initializes the server policy once from the current sidebar settings.
+An older server or an environment without a policy retains local decisions.
+The three-day default and the one-hour wait remain in effect. Users can disable the wait.
+
+- `f32f9a2f41` moves decisions to the server. A scan reads candidate IDs in pages of 64.
+  The worker checks the latest shell, run state, ownership and preferences before storing a decision.
+  It requests an idle session stop only while the thread remains settled.
+- `d5fdfdcf05` counts from creation for an empty thread. A timer wake restarts the inactivity period.
+- `3eb836664e` separates inactivity from the PR rule. Linked owners reserve a shared branch result.
+- `d535be8762` compares a completed PR with the snooze time when the user reopened the thread.
+- `30f7600ec8` already follows from the user event on pin. The database test verifies both timestamps.
+- `2c3d3b4501` protects queued starts. Not Codex also preserves held messages after a provider error.
+
+Project settlement scripts, a dedicated mobile list for settled threads and PR review watches remain open.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `c50b0b4ef8`. The

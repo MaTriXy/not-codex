@@ -542,7 +542,17 @@ export type ObservabilitySettings = typeof ObservabilitySettings.Type;
 
 export const DEFAULT_AUTOMATIC_GIT_FETCH_INTERVAL = Duration.seconds(30);
 
+export const ThreadSettlementSettings = Schema.Struct({
+  waitForIdle: Schema.optionalKey(Schema.Boolean),
+  afterDays: Schema.NullOr(SidebarAutoSettleAfterDays),
+  onMerge: Schema.Boolean,
+  keepPullRequests: Schema.Boolean,
+});
+export type ThreadSettlementSettings = typeof ThreadSettlementSettings.Type;
+
 export const ServerSettings = Schema.Struct({
+  // Unconfigured servers keep client classification until the first preference migration.
+  threadSettlement: Schema.optionalKey(ThreadSettlementSettings),
   // Deliberately a fresh key: prior streaming opt-ins reset to the faster buffered default.
   enableLegacyTokenStreaming: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
@@ -741,6 +751,8 @@ const PiSettingsPatch = Schema.Struct({
 });
 
 export const ServerSettingsPatch = Schema.Struct({
+  threadSettlement: Schema.optionalKey(ThreadSettlementSettings),
+  initializeThreadSettlement: Schema.optionalKey(ThreadSettlementSettings),
   // Server settings
   enableLegacyTokenStreaming: Schema.optionalKey(Schema.Boolean),
   enableProviderUpdateChecks: Schema.optionalKey(Schema.Boolean),

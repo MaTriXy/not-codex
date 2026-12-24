@@ -5,8 +5,11 @@ import {
   workspaceIsMissing,
 } from "../../orchestration-v2/WorkspaceActivity.ts";
 import { makeShellChangeLog } from "../../orchestration-v2/ShellChangeLog.ts";
+import * as SqlClient from "effect/unstable/sql/SqlClient";
+import { checkAutoSettlement } from "../../orchestration-v2/ThreadSettlementPolicy.ts";
 import type {
   OrchestrationClientOrigin,
+  ThreadSettlementSettings,
   OrchestrationEvent,
   OrchestrationReadModel,
   ThreadLaunchWorkspaceStrategy,
@@ -91,6 +94,7 @@ const isOrchestrationCommandIdConflictError = Schema.is(OrchestrationCommandIdCo
 const isOrchestrationCommandInvariantError = Schema.is(OrchestrationCommandInvariantError);
 
 interface CommandEnvelope {
+  automaticSettlement: Effect.Effect<ThreadSettlementSettings | undefined> | undefined;
   worktreeHandoff: WorktreeHandoff | undefined;
   pullRequestCaller: ProviderCaller | undefined;
   origin: OrchestrationClientOrigin | undefined;
@@ -122,6 +126,7 @@ function commandToAggregateRef(command: OrchestrationCommand): {
 
 const makeOrchestrationEngine = Effect.gen(function* () {
   const sink = yield* makeEventSink;
+  const sql = yield* SqlClient.SqlClient;
   const workspaceActivity = makeWorkspaceActivity();
   const eventStore = yield* OrchestrationEventStore;
   const commandReceiptRepository = yield* OrchestrationCommandReceiptRepository;
@@ -677,6 +682,34 @@ const makeOrchestrationEngine = Effect.gen(function* () {
                 ))))
             ? yield* sink.threadControl(canonicalCommand.threadId)
             : undefined;
+        let autoSettlementAt: string | undefined;
+        if (canonicalCommand.type === "thread.settle" && envelope.automaticSettlement) {
+          const changed = new OrchestrationCommandInvariantError({
+            commandType: canonicalCommand.type,
+            detail: "The thread or its settings changed before automatic settlement.",
+          });
+          if (
+            !control ||
+            control.hasQueuedRun ||
+            control.hasWaitingRun ||
+            control.hasActiveRun ||
+            control.hasOpenRequest
+          )
+            return yield* changed;
+          const current = yield* projectionSnapshotQuery
+            .getThreadShellById(canonicalCommand.threadId)
+            .pipe(Effect.mapError(() => changed));
+          const settings = yield* envelope.automaticSettlement;
+          if (!settings || Option.isNone(current)) return yield* changed;
+          const at = yield* checkAutoSettlement(
+            sql,
+            current.value,
+            settings,
+            yield* Clock.currentTimeMillis,
+          );
+          if (!at) return yield* changed;
+          autoSettlementAt = at;
+        }
         const workspace =
           canonicalCommand.type === "message.dispatch" &&
           canonicalCommand.dispatchMode.type === "defer_start"
@@ -818,6 +851,7 @@ const makeOrchestrationEngine = Effect.gen(function* () {
               (caller.status === "completed" && handoff.prompt !== undefined));
         }
         const eventBase = yield* decideOrchestrationCommand({
+          autoSettlementAt,
           handoff: handoff ? { ...handoff, resume: !!worktreeContinuation } : undefined,
           sideChatTurnId: source?.turnId,
           agentPullRequest: !!envelope.pullRequestCaller,
@@ -1053,6 +1087,7 @@ const makeOrchestrationEngine = Effect.gen(function* () {
       const result = yield* Deferred.make<CommandDispatchResult, OrchestrationDispatchError>();
       yield* Queue.offer(commandQueue, {
         origin: options?.origin,
+        automaticSettlement: options?.automaticSettlement,
         worktreeHandoff: options?.worktreeHandoff,
         pullRequestCaller: options?.pullRequestCaller,
         command,

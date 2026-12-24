@@ -25,6 +25,7 @@ import {
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import {
   readEnvironmentSupportsSettlement,
+  readServerManagedSettlement,
   readEnvironmentSupportsSnooze,
   readThreadShell,
 } from "../state/entities";
@@ -124,6 +125,7 @@ export function useThreadActionMenu(input: {
           isSettled:
             supports.settlement &&
             effectiveSettled(thread, {
+              serverManaged: readServerManagedSettlement(threadRef.environmentId),
               // Minute-quantized like useNowMinute, so this classification
               // can never disagree with the sidebar partition or ChatView's
               // parked-thread banner within the same minute.

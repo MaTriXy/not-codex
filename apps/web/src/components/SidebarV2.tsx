@@ -1708,6 +1708,7 @@ export default function SidebarV2() {
       } else if (
         supportsSettlement &&
         effectiveSettled(thread, {
+          serverManaged: !!serverConfigs.get(thread.environmentId)?.settings.threadSettlement,
           now,
           autoSettleAfterDays,
           autoSettleOnMerge,

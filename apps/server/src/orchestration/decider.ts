@@ -295,6 +295,7 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
   command,
   readModel,
   control,
+  autoSettlementAt,
   waitingMessage,
   promotion,
   parkSteer,
@@ -307,6 +308,7 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
   inSequence,
   sideChatControls,
 }: {
+  readonly autoSettlementAt?: string | undefined;
   readonly agentPullRequest?: boolean;
   readonly inSequence?: boolean;
   readonly sideChatControls?: ReadonlyMap<ThreadId, ThreadControlState | undefined> | undefined;
@@ -755,11 +757,11 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
         type: "thread.settled" as const,
         payload: {
           threadId: command.threadId,
-          settledAt: alreadySettled ? thread.settledAt : occurredAt,
+          settledAt: alreadySettled ? thread.settledAt : (autoSettlementAt ?? occurredAt),
           // A re-emission is a projected no-op: keep the existing updatedAt
           // so duplicate settles neither rewind nor churn ordering. A fresh
-          // settle stamps the command time.
-          updatedAt: alreadySettled ? thread.updatedAt : occurredAt,
+          // manual settle stamps command time. A sweep preserves activity ordering.
+          updatedAt: alreadySettled || autoSettlementAt ? thread.updatedAt : occurredAt,
         },
       };
       // Settling is "I'm done with this": clear states that would keep the

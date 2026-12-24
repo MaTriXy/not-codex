@@ -1,6 +1,12 @@
 import { useEffect, useState } from "react";
 
-import { useClientSettings, useUpdateClientSettings } from "../../hooks/useSettings";
+import { useAtomValue } from "@effect/atom-react";
+import { primaryServerConfigAtom } from "../../state/server";
+import {
+  legacySettlementSettings,
+  useClientSettings,
+  useUpdatePrimarySettings,
+} from "../../hooks/useSettings";
 import { Input } from "../ui/input";
 import { Switch } from "../ui/switch";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
@@ -54,17 +60,28 @@ export function BetaSettingsPanel() {
   const sidebarV2Enabled = useClientSettings(
     (settings) => !settings.sidebarV2ConfiguredByUser || settings.sidebarV2Enabled,
   );
-  const keepPullRequests = useClientSettings(
-    (settings) => settings.sidebarAutoSettleKeepPullRequests,
-  );
-  const sidebarAutoSettleOnMerge = useClientSettings(
-    (settings) => settings.sidebarAutoSettleOnMerge,
-  );
-  const sidebarAutoSettleAfterDays = useClientSettings(
-    (settings) => settings.sidebarAutoSettleAfterDays,
-  );
-  const updateSettings = useUpdateClientSettings();
-
+  const config = useAtomValue(primaryServerConfigAtom);
+  const legacy = useClientSettings(legacySettlementSettings);
+  const policy = config?.settings.threadSettlement ?? legacy;
+  const {
+    keepPullRequests,
+    onMerge: sidebarAutoSettleOnMerge,
+    afterDays: sidebarAutoSettleAfterDays,
+  } = policy;
+  const updateSettings = useUpdatePrimarySettings();
+  const updateSettlement = (patch: Partial<typeof policy>) => {
+    if (config?.environment.capabilities.threadAutoSettlement) {
+      updateSettings({ threadSettlement: { ...policy, ...patch } });
+    } else {
+      updateSettings({
+        ...(patch.onMerge !== undefined ? { sidebarAutoSettleOnMerge: patch.onMerge } : {}),
+        ...(patch.afterDays !== undefined ? { sidebarAutoSettleAfterDays: patch.afterDays } : {}),
+        ...(patch.keepPullRequests !== undefined
+          ? { sidebarAutoSettleKeepPullRequests: patch.keepPullRequests }
+          : {}),
+      });
+    }
+  };
   return (
     <SettingsPageContainer>
       <SettingsSection title="Beta features">
@@ -92,22 +109,37 @@ export function BetaSettingsPanel() {
               control={
                 <Switch
                   checked={sidebarAutoSettleOnMerge}
-                  onCheckedChange={(checked) =>
-                    updateSettings({ sidebarAutoSettleOnMerge: checked })
-                  }
+                  onCheckedChange={(checked) => updateSettlement({ onMerge: checked })}
                   aria-label="Auto-settle threads after merge"
                 />
               }
             />
+            {config?.environment.capabilities.threadAutoSettlement && (
+              <SettingsRow
+                title="Keep recent threads active for one hour"
+                description="Wait an hour after the last activity before a merged or closed pull request settles its thread."
+                control={
+                  <Switch
+                    checked={policy.waitForIdle !== false}
+                    onCheckedChange={(checked) => updateSettlement({ waitForIdle: checked })}
+                    aria-label="Keep recent threads active for one hour"
+                  />
+                }
+              />
+            )}
             <SettingsRow
               title="Auto-settle inactive threads"
-              description="Settle threads after the selected number of days without activity."
+              description={
+                config?.environment.capabilities.threadAutoSettlement
+                  ? "The primary server settles inactive threads for all connected devices."
+                  : "Settle threads after the selected number of days without activity."
+              }
               control={
                 <Switch
                   checked={sidebarAutoSettleAfterDays !== null}
                   onCheckedChange={(checked) =>
-                    updateSettings({
-                      sidebarAutoSettleAfterDays: checked ? AUTO_SETTLE_DEFAULT_DAYS : null,
+                    updateSettlement({
+                      afterDays: checked ? AUTO_SETTLE_DEFAULT_DAYS : null,
                     })
                   }
                   aria-label="Auto-settle inactive threads"
@@ -122,7 +154,7 @@ export function BetaSettingsPanel() {
                   control={
                     <AutoSettleDaysInput
                       value={sidebarAutoSettleAfterDays}
-                      onCommit={(days) => updateSettings({ sidebarAutoSettleAfterDays: days })}
+                      onCommit={(days) => updateSettlement({ afterDays: days })}
                     />
                   }
                 />
@@ -133,9 +165,7 @@ export function BetaSettingsPanel() {
                     <Switch
                       checked={keepPullRequests}
                       aria-label="Keep threads with a PR"
-                      onCheckedChange={(checked) =>
-                        updateSettings({ sidebarAutoSettleKeepPullRequests: checked })
-                      }
+                      onCheckedChange={(checked) => updateSettlement({ keepPullRequests: checked })}
                     />
                   }
                 />

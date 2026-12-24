@@ -212,6 +212,11 @@ export function readEnvironmentSupportsSettlement(environmentId: EnvironmentId):
   );
 }
 
+export function readServerManagedSettlement(environmentId: EnvironmentId): boolean {
+  return !!appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.settings
+    .threadSettlement;
+}
+
 export function latestForkTurn(ref: ScopedThreadRef) {
   const capability = appAtomRegistry.get(environmentServerConfigsAtom).get(ref.environmentId)
     ?.environment.capabilities.threadFork;
