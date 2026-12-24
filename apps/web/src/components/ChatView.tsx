@@ -2176,17 +2176,27 @@ function ChatViewContent(props: ChatViewProps) {
     () => foldSubagentActivities(threadActivities, { sessionLive: agentSessionLive }),
     [agentSessionLive, threadActivities],
   );
+  const activeThreadShell = useThreadShell(isServerThread ? activeThreadRef : null);
   const agentPanelModel = useMemo(
     () =>
       deriveAgentPanelModel({
         agents: [
           ...nativeAgents,
-          ...delegatedTaskAgents(activeThreadRef?.threadId, delegatedQuery.data),
+          ...delegatedTaskAgents(
+            activeThreadRef?.threadId,
+            delegatedQuery.data,
+            activeThreadShell?.activeLinkedChildren,
+          ),
         ],
       }),
-    [nativeAgents, activeThreadRef?.threadId, delegatedQuery.data],
+    [
+      nativeAgents,
+      activeThreadRef?.threadId,
+      delegatedQuery.data,
+      activeThreadShell?.activeLinkedChildren,
+    ],
   );
-  const activeThreadShell = useThreadShell(isServerThread ? activeThreadRef : null);
+  const taskParent = activeThreadShell?.taskParent;
   const supportsPinning = serverConfig?.environment.capabilities.threadPinning === true;
   const activeThreadPinned = supportsPinning && activeThreadShell?.pinnedAt != null;
   const activeThreadWokeAt =
@@ -6822,6 +6832,29 @@ function ChatViewContent(props: ChatViewProps) {
             Your next message will include recent context from{" "}
             <strong className="break-all">{mergeSource.title}</strong>.
           </p>
+        )}
+        {threadDetail && taskParent && !panelParent && (
+          <div className="border-b px-4 py-2 text-xs text-muted-foreground">
+            <button
+              type="button"
+              className="block max-w-full truncate text-left underline-offset-2 hover:underline"
+              onClick={() =>
+                void navigate({
+                  to: "/$environmentId/$threadId",
+                  params: {
+                    environmentId: taskParent.environmentId,
+                    threadId: taskParent.threadId,
+                  },
+                })
+              }
+            >
+              Delegated by {taskParent.title}
+              {taskParent.environmentId !== environmentId &&
+                " · " +
+                  (environmentById.get(taskParent.environmentId)?.label ??
+                    taskParent.environmentId)}
+            </button>
+          </div>
         )}
         {threadDetail && contextSource && !panelParent && (
           <div className="border-b px-4 py-2 text-xs text-muted-foreground">

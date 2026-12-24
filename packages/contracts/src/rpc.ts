@@ -1,4 +1,5 @@
 import {
+  TaskRelationship,
   DelegatedTaskSnapshot,
   ThreadWorkspaceStatus,
   OrchestrationV2RunHistory,
@@ -847,6 +848,16 @@ export const WsOrchestrationGetRunHistoryRpc = Rpc.make(ORCHESTRATION_WS_METHODS
   error: Schema.Union([OrchestrationGetRunHistoryError, EnvironmentAuthorizationError]),
 });
 
+export const WsOrchestrationSubscribeTaskRelationshipsRpc = Rpc.make(
+  ORCHESTRATION_WS_METHODS.subscribeTaskRelationships,
+  {
+    payload: Schema.Struct({}),
+    success: Schema.Array(TaskRelationship),
+    error: Schema.Union([OrchestrationGetSnapshotError, EnvironmentAuthorizationError]),
+    stream: true,
+  },
+);
+
 export const WsOrchestrationSubscribeDelegatedTasksRpc = Rpc.make(
   ORCHESTRATION_WS_METHODS.subscribeDelegatedTasks,
   {
@@ -1292,6 +1303,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationDispatchCommandRpc,
   WsOrchestrationGetWorkspaceStatusRpc,
   WsOrchestrationGetRunHistoryRpc,
+  WsOrchestrationSubscribeTaskRelationshipsRpc,
   WsOrchestrationSubscribeDelegatedTasksRpc,
   WsOrchestrationStopSubagentRpc,
   WsOrchestrationGetWorkflowScriptRpc,

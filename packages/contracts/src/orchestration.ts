@@ -34,6 +34,7 @@ export const ORCHESTRATION_WS_METHODS = {
   dispatchCommand: "orchestration.dispatchCommand",
   getWorkspaceStatus: "orchestration.getWorkspaceStatus",
   getRunHistory: "orchestration.getRunHistory",
+  subscribeTaskRelationships: "orchestration.subscribeTaskRelationships",
   subscribeDelegatedTasks: "orchestration.subscribeDelegatedTasks",
   stopSubagent: "orchestration.stopSubagent",
   getWorkflowScript: "orchestration.getWorkflowScript",

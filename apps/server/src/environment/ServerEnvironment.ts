@@ -155,6 +155,7 @@ export const make = Effect.gen(function* () {
       threadSettlement: true,
       threadAutoSettlement: true,
       linkedEnvironments: true,
+      taskRelationships: true,
       delegatedTasks: true,
       messageDispatch: true,
       codexActiveSteering: true,

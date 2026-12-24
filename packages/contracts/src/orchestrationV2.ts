@@ -184,6 +184,16 @@ export const LinkedTaskSummary = Schema.Struct({
 });
 export type LinkedTaskSummary = typeof LinkedTaskSummary.Type;
 
+// A relationship grants no access. Only the parent server reports it.
+// A null environment means the child runs on the same server.
+export const TaskRelationship = Schema.Struct({
+  parentThreadId: ThreadId,
+  childEnvironmentId: Schema.NullOr(EnvironmentId),
+  childThreadId: Schema.NullOr(ThreadId),
+  status: Schema.Literals(["working", "input", "idle"]),
+});
+export type TaskRelationship = typeof TaskRelationship.Type;
+
 export const DelegatedTaskSnapshot = Schema.Struct({
   threadId: ThreadId,
   tasks: Schema.Array(DelegatedTaskSummary),

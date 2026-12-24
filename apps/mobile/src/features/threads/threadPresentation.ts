@@ -126,5 +126,8 @@ export function resolveThreadStatus(
     };
   }
 
-  return backgroundWait(thread.backgroundTasks) === "working" ? workingStatus : null;
+  return thread.delegatedActivity === "working" ||
+    backgroundWait(thread.backgroundTasks) === "working"
+    ? workingStatus
+    : null;
 }

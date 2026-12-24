@@ -208,6 +208,7 @@ function ThreadRouteContent(
     () => (agentActivities ? foldSubagentActivities(agentActivities).filter(canStopSubagent) : []),
     [agentActivities],
   );
+  const taskParent = selectedThread?.taskParent;
   const contextSource = selectedThreadDetail?.sideChatOf ?? selectedThreadDetail?.forkedFrom;
   const mergeSource = useThreadShell(
     selectedThread && selectedThreadDetail?.pendingMergeBackFrom
@@ -860,9 +861,19 @@ function ThreadRouteContent(
       ...(selectedThread?.session && selectedThread.session.status !== "stopped"
         ? stoppableAgents
         : []),
-      ...delegatedTaskAgents(selectedThread?.id, delegatedQuery.data).filter((a) => !a.archived),
+      ...delegatedTaskAgents(
+        selectedThread?.id,
+        delegatedQuery.data,
+        selectedThread?.activeLinkedChildren,
+      ).filter((a) => !a.archived),
     ],
-    [selectedThread?.id, selectedThread?.session?.status, stoppableAgents, delegatedQuery.data],
+    [
+      selectedThread?.id,
+      selectedThread?.session?.status,
+      stoppableAgents,
+      delegatedQuery.data,
+      selectedThread?.activeLinkedChildren,
+    ],
   );
 
   if (!environmentId || !threadId) {
@@ -894,6 +905,22 @@ function ThreadRouteContent(
           environmentLabel={selectedEnvironmentConnection?.environmentLabel ?? null}
           onForkTurn={serverConfig?.environment.capabilities.threadFork ? onForkTurn : undefined}
           mergeSourceTitle={mergeSource?.title}
+          taskParent={
+            taskParent
+              ? {
+                  id: taskParent.threadId,
+                  environmentId: taskParent.environmentId,
+                  title:
+                    taskParent.environmentId === selectedThread.environmentId
+                      ? taskParent.title
+                      : taskParent.title +
+                        " · " +
+                        (connectedEnvironments.find(
+                          (e) => e.environmentId === taskParent.environmentId,
+                        )?.environmentLabel ?? taskParent.environmentId),
+                }
+              : undefined
+          }
           forkSourceTitle={forkSource?.title ?? contextSource?.title}
           onNewSideChat={
             serverConfig?.environment.capabilities.sideChats &&

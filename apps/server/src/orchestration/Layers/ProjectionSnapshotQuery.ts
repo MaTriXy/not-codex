@@ -3,6 +3,7 @@ import { StoredForkSource } from "../../orchestration-v2/ContextHandoff.ts";
 import { threadDetailPredicate } from "../../persistence/ThreadDetailPredicate.ts";
 import { failedDeliveries } from "../../orchestration-v2/PreparedRun.ts";
 import { makeLinkedTaskFeed } from "../../peer/LinkedTaskFeed.ts";
+import { readTaskRelationships } from "../../orchestration-v2/TaskRelationships.ts";
 import { readDelegatedTasks } from "../../orchestration-v2/DelegatedTaskFeed.ts";
 import { makeRunProjection } from "../../orchestration-v2/RunProjection.ts";
 import {
@@ -2833,9 +2834,10 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
         ),
       );
 
+  const getBackgroundWait = (id: ThreadId) =>
+    backgroundWait(threadBackgroundLiveness.getBackgroundTasks(id));
   return {
-    getBackgroundWait: (id: ThreadId) =>
-      backgroundWait(threadBackgroundLiveness.getBackgroundTasks(id)),
+    getBackgroundWait,
     hasBackgroundWork: (id: ThreadId) =>
       threadBackgroundLiveness.getThreadBackgroundLiveness(id) !== null,
     getCommandReadModel,
@@ -2852,10 +2854,14 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
     getThreadShellById,
     getThreadDetailById,
     linkedTaskFeed: makeLinkedTaskFeed(sql),
+    getTaskRelationships: () =>
+      readTaskRelationships(sql, getBackgroundWait).pipe(
+        Effect.mapError(toPersistenceSqlError("ProjectionSnapshotQuery.getTaskRelationships")),
+      ),
     getDelegatedTasks: (threadId) =>
-      readDelegatedTasks(sql, threadId, (id) =>
-        backgroundWait(threadBackgroundLiveness.getBackgroundTasks(id)),
-      ).pipe(Effect.mapError(toPersistenceSqlError("ProjectionSnapshotQuery.getDelegatedTasks"))),
+      readDelegatedTasks(sql, threadId, getBackgroundWait).pipe(
+        Effect.mapError(toPersistenceSqlError("ProjectionSnapshotQuery.getDelegatedTasks")),
+      ),
     getRunHistory: ({ threadId, afterOrdinal }) =>
       runs
         .history(threadId, afterOrdinal)

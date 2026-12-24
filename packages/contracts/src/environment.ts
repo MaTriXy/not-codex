@@ -53,6 +53,7 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   threadSettlement: Schema.optionalKey(Schema.Boolean),
   threadAutoSettlement: Schema.optionalKey(Schema.Boolean),
   linkedEnvironments: Schema.optionalKey(Schema.Boolean),
+  taskRelationships: Schema.optionalKey(Schema.Boolean),
   delegatedTasks: Schema.optionalKey(Schema.Boolean),
   /** Accepts user message.dispatch with start_immediately and stored attachments. */
   messageDispatch: Schema.optionalKey(Schema.Boolean),

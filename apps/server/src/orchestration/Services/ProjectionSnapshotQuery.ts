@@ -167,6 +167,10 @@ export interface ProjectionSnapshotQueryShape {
   readonly linkedTaskFeed?: ReturnType<
     typeof import("../../peer/LinkedTaskFeed.ts").makeLinkedTaskFeed
   >;
+  readonly getTaskRelationships?: () => Effect.Effect<
+    readonly import("@notcodex/contracts").TaskRelationship[],
+    ProjectionRepositoryError
+  >;
   readonly getDelegatedTasks?: (
     threadId: ThreadId,
   ) => Effect.Effect<DelegatedTaskSnapshot, ProjectionRepositoryError>;

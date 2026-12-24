@@ -20,14 +20,16 @@ export function backgroundWait(
 
 /** An active turn and a failed session keep their own status. */
 export function needsBackgroundInput(
-  thread: Pick<OrchestrationThreadShell, "session" | "backgroundTasks">,
+  thread: Pick<OrchestrationThreadShell, "session" | "backgroundTasks"> & {
+    readonly delegatedActivity?: BackgroundTaskWait;
+  },
 ): boolean {
   const status = thread.session?.status;
   return (
     status !== "running" &&
     status !== "starting" &&
     status !== "error" &&
-    backgroundWait(thread.backgroundTasks) === "input"
+    (thread.delegatedActivity === "input" || backgroundWait(thread.backgroundTasks) === "input")
   );
 }
 

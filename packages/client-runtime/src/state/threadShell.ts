@@ -5,6 +5,7 @@ import type {
   ProjectId,
   ScopedProjectRef,
   ScopedThreadRef,
+  TaskRelationship,
   ThreadId,
 } from "@notcodex/contracts";
 import { Atom } from "effect/unstable/reactivity";
@@ -31,6 +32,12 @@ const EMPTY_THREAD_REFS_BY_PROJECT: ReadonlyMap<
 
 export function createEnvironmentThreadShellAtoms(input: {
   readonly catalogValueAtom: Atom.Atom<EnvironmentCatalogState>;
+  readonly presentationAtom?: (id: EnvironmentId) => Atom.Atom<{
+    readonly connection: {
+      readonly phase: import("../connection/presentation.ts").EnvironmentConnectionPhase;
+    };
+  } | null>;
+  readonly relationshipsAtom?: (id: EnvironmentId) => Atom.Atom<readonly TaskRelationship[]>;
   readonly snapshotAtom: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<OrchestrationShellSnapshot | null>;
@@ -100,17 +107,108 @@ export function createEnvironmentThreadShellAtoms(input: {
     }).pipe(Atom.withLabel(`environment-thread-refs-by-project:${environmentId}`));
   });
 
+  // A linked task can finish and the receiving user can then reopen its
+  // thread. Only observe active state. A later turn is never ours to stop.
+  const linkedActive = Atom.family((key: string) => {
+    const ref = parseThreadKey(key);
+    return Atom.make((get) => {
+      if (
+        !input.presentationAtom ||
+        get(input.presentationAtom(ref.environmentId))?.connection.phase !== "connected"
+      )
+        return false;
+      const child = get(environmentThreadIndexAtom(ref.environmentId)).get(ref.threadId);
+      return (
+        !!child &&
+        !child.archivedAt &&
+        (child.session?.status === "running" ||
+          child.session?.status === "starting" ||
+          child.backgroundLiveness === "working")
+      );
+    });
+  });
+  // One subscription per parent environment. A server link works even if
+  // this device has no connection to the destination. Never match bare IDs.
+  const relationships = Atom.make((get) => {
+    const activeChildren = new Map<string, Set<string>>();
+    const parents = new Map<string, string | null>();
+    const activity = new Map<string, "working" | "input">();
+    if (input.relationshipsAtom)
+      for (const environmentId of get(input.catalogValueAtom).entries.keys()) {
+        for (const edge of get(input.relationshipsAtom(environmentId))) {
+          const parent = threadKey({ environmentId, threadId: edge.parentThreadId });
+          if (edge.status === "input" || (edge.status === "working" && !activity.has(parent)))
+            activity.set(parent, edge.status);
+          if (!edge.childThreadId) continue;
+          const child = threadKey({
+            environmentId: edge.childEnvironmentId ?? environmentId,
+            threadId: edge.childThreadId,
+          });
+          if (child === parent) continue;
+          if (edge.childEnvironmentId && edge.status === "idle" && get(linkedActive(child))) {
+            if (!activity.has(parent)) activity.set(parent, "working");
+            const set = activeChildren.get(parent) ?? new Set<string>();
+            set.add(child);
+            activeChildren.set(parent, set);
+          }
+          // An ambiguous reverse link must not select an arbitrary parent.
+          const previous = parents.get(child);
+          parents.set(child, previous === undefined || previous === parent ? parent : null);
+        }
+      }
+    return { parents, activity, activeChildren };
+  }).pipe(Atom.withLabel("task-relationships"));
+
+  // Linking summaries through full shells would create a cycle for a
+  // parent that is itself delegated. Only a rename or removal matters here.
+  const parentTitle = Atom.family((key: string) => {
+    const ref = parseThreadKey(key);
+    return Atom.make((get) => {
+      const source = get(environmentThreadIndexAtom(ref.environmentId)).get(ref.threadId);
+      return source && !source.archivedAt ? source.title : undefined;
+    });
+  });
+
   const threadShellAtomFamily = Atom.family((key: string) => {
     const ref = parseThreadKey(key);
+    let previousParent: string | null = null;
     let previousSource: OrchestrationThreadShell | null = null;
     let previousValue: EnvironmentThreadShell | null = null;
     return Atom.make((get) => {
       const source = get(environmentThreadIndexAtom(ref.environmentId)).get(ref.threadId) ?? null;
-      if (source === previousSource) {
+      const index = get(relationships);
+      const parent = source && !source.archivedAt ? (index.parents.get(key) ?? null) : null;
+      const title = parent ? get(parentTitle(parent)) : undefined;
+      const activity = source && !source.archivedAt ? index.activity.get(key) : undefined;
+      const active = source && !source.archivedAt ? index.activeChildren.get(key) : undefined;
+      const previousActive = previousValue?.activeLinkedChildren;
+      const sameActive =
+        active === previousActive ||
+        (active &&
+          previousActive &&
+          active.size === previousActive.size &&
+          [...active].every((k) => previousActive.has(k)));
+      if (
+        sameActive &&
+        source === previousSource &&
+        previousParent === parent &&
+        previousValue?.taskParent?.title === title &&
+        previousValue?.delegatedActivity === activity
+      )
         return previousValue;
-      }
       previousSource = source;
-      previousValue = source === null ? null : scopeThreadShell(ref.environmentId, source);
+      previousParent = parent;
+      previousValue =
+        source === null
+          ? null
+          : {
+              ...scopeThreadShell(ref.environmentId, source),
+              ...(active
+                ? { activeLinkedChildren: sameActive && previousActive ? previousActive : active }
+                : {}),
+              ...(parent && title ? { taskParent: { ...parseThreadKey(parent), title } } : {}),
+              ...(activity ? { delegatedActivity: activity } : {}),
+            };
       return previousValue;
     }).pipe(Atom.withLabel(`environment-thread-shell:${key}`));
   });

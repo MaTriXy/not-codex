@@ -7232,7 +7232,7 @@
     {
       "sha": "594f1ce2eb3f1a2f41e71476a83b1522c5b65dd9",
       "disposition": "defer",
-      "notes": "Ported durable remote dispatch, follow-ups, status, cancellation, recovery, parent notices and linked task controls. Remote sidebar relationships remain open."
+      "notes": "Ported dispatch, follow-ups, questions, cancellation, recovery, task controls and two-way navigation on connected devices. Review remote notifications, sidebar grouping and access to disconnected child threads separately."
     },
     {
       "sha": "a6676f9a13a6363787cfba80edd7f696e6e9ae7e",
@@ -7341,13 +7341,13 @@
     },
     {
       "sha": "1570be59ac84ee1f47ef36abebb600f7125bbeff",
-      "disposition": "defer",
-      "notes": "The Agents panel and mobile controls show live linked task status. Review remote relationships in the sidebar and thread list separately."
+      "disposition": "port",
+      "notes": "Use live parent receipts in both sidebar layouts and mobile. Observe reopened child threads on connected servers without enabling Stop on another user's turn."
     },
     {
       "sha": "6dcaf6cbe727e520f5ff9d854d3be30c89b42bda",
       "disposition": "defer",
-      "notes": "Show local and linked tasks together in Agents. The full relationship list still needs review."
+      "notes": "Local and remote tasks share one Agents list. The child links back to its parent. Review the combined list of forks, side chats and delegated tasks separately."
     },
     {
       "sha": "6b5ace1f8b505a95fd998a350b0f3190c0a99148",
@@ -7363,6 +7363,16 @@
       "sha": "30f8d764c095dfd6fc644a6cc4796cabd9bda17c",
       "disposition": "defer",
       "notes": "Preserve the user's prompt when a task report arrives during a turn. Review this with the Tab suggestion feature for Codex and Pi."
+    },
+    {
+      "sha": "08047a0ec62e82b27fcc73c49000a14ce0b5f22f",
+      "disposition": "port",
+      "notes": "Migration 077 indexes visible linked receipts. Reading completed relationships skips the stored result payload. Open task recovery uses the existing partial peer_open_tasks index."
+    },
+    {
+      "sha": "9b35627bae75abcdf913b1b2ada21a4168889f93",
+      "disposition": "port",
+      "notes": "Parent links observe only the title and availability. Linked tasks use their launch titles. Only changes in live activity update the parent when a remote thread reopens."
     }
   ]
 }

@@ -96,6 +96,7 @@ import {
   observeRpcStreamEffect as instrumentRpcStreamEffect,
 } from "./observability/RpcInstrumentation.ts";
 import { ProviderService } from "./provider/Services/ProviderService.ts";
+import { subscribeTaskRelationships } from "./orchestration-v2/TaskRelationships.ts";
 import {
   subscribeDelegatedTasks,
   stopDelegatedTask,
@@ -379,6 +380,7 @@ const RPC_REQUIRED_SCOPE = new Map<string, AuthEnvironmentScope>([
   [ORCHESTRATION_WS_METHODS.dispatchCommand, AuthOrchestrationOperateScope],
   [ORCHESTRATION_WS_METHODS.getWorkspaceStatus, AuthOrchestrationReadScope],
   [ORCHESTRATION_WS_METHODS.getRunHistory, AuthOrchestrationReadScope],
+  [ORCHESTRATION_WS_METHODS.subscribeTaskRelationships, AuthOrchestrationReadScope],
   [ORCHESTRATION_WS_METHODS.subscribeDelegatedTasks, AuthOrchestrationReadScope],
   [ORCHESTRATION_WS_METHODS.stopSubagent, AuthOrchestrationOperateScope],
   [ORCHESTRATION_WS_METHODS.getWorkflowScript, AuthOrchestrationReadScope],
@@ -1456,6 +1458,12 @@ const makeWsRpcLayer = (
                     new OrchestrationGetRunHistoryError({ message: "Failed to load run history" }),
                 ),
               ),
+            { "rpc.aggregate": "orchestration" },
+          ),
+        [ORCHESTRATION_WS_METHODS.subscribeTaskRelationships]: () =>
+          observeRpcStreamEffect(
+            ORCHESTRATION_WS_METHODS.subscribeTaskRelationships,
+            subscribeTaskRelationships(orchestrationEngine, projectionSnapshotQuery),
             { "rpc.aggregate": "orchestration" },
           ),
         [ORCHESTRATION_WS_METHODS.subscribeDelegatedTasks]: ({ threadId }) =>

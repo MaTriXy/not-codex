@@ -21,6 +21,7 @@ import {
   RunId,
   RuntimeTaskId,
   type ServerProvider,
+  type TaskRelationship,
   type DelegatedTaskSnapshot,
   type StopSubagentInput,
   ProviderDriverKind,
@@ -73,6 +74,7 @@ import {
   ProviderCommandReactorLive,
 } from "./ProviderCommandReactor.ts";
 import { makeDelegatedTaskNotifications } from "../../orchestration-v2/DelegatedTaskNotifications.ts";
+import { subscribeTaskRelationships } from "../../orchestration-v2/TaskRelationships.ts";
 import {
   subscribeDelegatedTasks,
   stopDelegatedTask,
@@ -675,6 +677,20 @@ describe("ProviderCommandReactor", () => {
     return {
       engine,
       taskPanel: (parent: ThreadId) => runEffect(snapshotQuery.getDelegatedTasks!(parent)),
+      relationships: () => runEffect(snapshotQuery.getTaskRelationships!()),
+      watchRelationships: (seen: (readonly TaskRelationship[])[]) =>
+        runEffect(
+          subscribeTaskRelationships(engine, snapshotQuery).pipe(
+            Effect.flatMap((events) =>
+              Stream.runForEach(events, (item) =>
+                Effect.sync(() => {
+                  seen.push(item);
+                }),
+              ).pipe(Effect.forkScoped),
+            ),
+            Scope.provide(scope!),
+          ),
+        ),
       watchTasks: (parent: ThreadId, seen: DelegatedTaskSnapshot[]) =>
         runEffect(
           subscribeDelegatedTasks(parent, engine, snapshotQuery).pipe(
@@ -7877,6 +7893,8 @@ describe("ProviderCommandReactor", () => {
       };
       const remote = await h.remote(mock);
       const seen: DelegatedTaskSnapshot[] = [];
+      const edges: (readonly TaskRelationship[])[] = [];
+      if (mode === "panel-stop") await h.watchRelationships(edges);
       if (mode === "panel-stop") await h.watchTasks(scope.threadId, seen);
       const turnId = asTurnId("remote-turn");
       h.sendTurn.mockImplementationOnce((req) =>
@@ -7918,6 +7936,15 @@ describe("ProviderCommandReactor", () => {
       if (mode === "panel-stop") {
         await waitFor(() => seen.some((s) => s.linkedTasks?.[0]?.needsInput === true), 1800);
         const panel = await h.taskPanel(scope.threadId);
+        await waitFor(() => edges.at(-1)?.[0]?.status === "input", 2500);
+        expect(edges.at(-1)).toEqual([
+          {
+            parentThreadId: scope.threadId,
+            childEnvironmentId: environmentId,
+            childThreadId: threadId,
+            status: "input",
+          },
+        ]);
         expect(panel.tasks).toEqual([]);
         expect(panel.linkedTasks).toMatchObject([
           {
@@ -7945,6 +7972,7 @@ describe("ProviderCommandReactor", () => {
         expect((await h.taskPanel(scope.threadId)).linkedTasks![0]).toMatchObject({
           stopping: true,
         });
+        await waitFor(() => edges.at(-1)?.[0]?.status === "idle", 2500);
         await h.runEffect(remote.sweep);
         await waitFor(() => h.interruptTurn.mock.calls.length === 1);
         expect(h.interruptTurn).toHaveBeenCalledWith({ threadId, turnId });
@@ -8226,6 +8254,14 @@ describe("ProviderCommandReactor", () => {
         ).rejects.toThrow();
         const initial = await h.runEffect(remote.delegate(tasks, scope, request));
         expect(initial.status).toBe("submitting");
+        expect(await h.relationships()).toEqual([
+          {
+            parentThreadId: scope.threadId,
+            childEnvironmentId: environmentId,
+            childThreadId: null,
+            status: "idle",
+          },
+        ]);
         expect((await h.taskPanel(scope.threadId)).linkedTasks).toMatchObject([
           {
             taskId: initial.taskId,
@@ -8268,6 +8304,9 @@ describe("ProviderCommandReactor", () => {
             summary: "Remote finished.",
           });
           expect(calls).toEqual(["delegate_task", "delegate_task"]);
+          expect(await recovered.relationships()).toMatchObject([
+            { childEnvironmentId: environmentId, status: "idle" },
+          ]);
           expect((await recovered.taskPanel(scope.threadId)).linkedTasks).toMatchObject([
             {
               taskId: initial.taskId,
@@ -8277,6 +8316,11 @@ describe("ProviderCommandReactor", () => {
               summary: "Remote finished.",
             },
           ]);
+          const recoveredSql = await recovered.peerSql();
+          await recovered.runEffect(
+            recoveredSql`DELETE FROM peer_links WHERE environment_id=${environmentId}`,
+          );
+          expect(await recovered.relationships()).toEqual([]);
           return;
         }
         const resumed = await h.remote(mock);
@@ -9292,6 +9336,9 @@ describe("ProviderCommandReactor", () => {
             createdAt: turn.createdAt,
           });
           h.liveness.recordTaskLiveness({ ...task, kind: "updated", wait: "working" });
+          expect(await h.relationships()).toMatchObject([
+            { childThreadId: threadId, status: "working" },
+          ]);
           await expect(h.runEffect(tasks.send(scope, follow))).rejects.toThrow(/busy/);
           h.liveness.recordTaskLiveness({ ...task, kind: "completed", status: "completed" });
         }
@@ -9344,6 +9391,9 @@ describe("ProviderCommandReactor", () => {
           });
           h.liveness.recordTaskLiveness({ ...task, kind: "updated", wait: "input" });
           await finishTaskTurn(h, threadId, secondTurn, "Follow-up complete.");
+          expect(await h.relationships()).toMatchObject([
+            { childThreadId: threadId, status: "input" },
+          ]);
           await h.sweepNotices();
           expect(h.sendTurn).toHaveBeenCalledTimes(3);
           expect(await h.runEffect(tasks.status(scope, second.taskId))).toMatchObject({
@@ -9353,6 +9403,9 @@ describe("ProviderCommandReactor", () => {
             { taskId: second.taskId, background: true, needsInput: true },
           ]);
           h.liveness.recordTaskLiveness({ ...task, kind: "completed", status: "completed" });
+          expect(await h.relationships()).toMatchObject([
+            { childThreadId: threadId, status: "idle" },
+          ]);
           await h.sweepNotices();
           await waitFor(() => h.sendTurn.mock.calls.length === 4, 3000);
           expect(h.sendTurn.mock.calls[3]?.[0]).toMatchObject({
@@ -9725,6 +9778,8 @@ describe("ProviderCommandReactor", () => {
       await waitFor(async () => (await h.history()).runs[0]?.status === "running");
       await makeActiveSessionSetter(h, turn, instanceId)("turn-1");
       const seen: DelegatedTaskSnapshot[] = [];
+      const edges: (readonly TaskRelationship[])[] = [];
+      await h.watchRelationships(edges);
       await h.watchTasks(scope.threadId, seen);
       await waitFor(() => seen.length === 1);
       expect(seen[0]).toEqual({ threadId: scope.threadId, tasks: [] });
@@ -9737,6 +9792,15 @@ describe("ProviderCommandReactor", () => {
       await waitFor(async () => (await h.history(0, threadId)).runs[0]?.status === "running", 3000);
       await makeActiveSessionSetter(h, { ...turn, threadId }, instanceId)(turnId);
       await waitFor(() => seen.at(-1)?.tasks[0]?.status === "running", 2500);
+      await waitFor(() => edges.at(-1)?.[0]?.status === "working", 2500);
+      expect(edges.at(-1)).toEqual([
+        {
+          parentThreadId: scope.threadId,
+          childEnvironmentId: null,
+          childThreadId: threadId,
+          status: "working",
+        },
+      ]);
       expect(seen.at(-1)?.tasks).toMatchObject([
         {
           childThreadId: threadId,
@@ -9766,6 +9830,7 @@ describe("ProviderCommandReactor", () => {
         }),
       );
       await waitFor(() => seen.at(-1)?.tasks[0]?.needsInput === true, 2500);
+      await waitFor(() => edges.at(-1)?.[0]?.status === "input", 2500);
       const stop = {
         threadId: scope.threadId,
         taskId: task.taskId,
