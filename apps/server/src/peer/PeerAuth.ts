@@ -1,4 +1,6 @@
 import {
+  type ProjectId,
+  type RuntimeMode,
   AuthOrchestrationReadScope,
   AuthOrchestrationOperateScope,
   PeerAccess,
@@ -70,9 +72,13 @@ export const clientAdmin = Effect.gen(function* () {
         id: string;
         name: string;
         access: PeerAccess;
+        taskProjectId: ProjectId | null;
+        taskAccess: RuntimeMode | null;
         issuedAt: number;
         expiresAt: number;
-      }>`SELECT id,name,access,issued_at AS issuedAt,expires_at AS expiresAt FROM peer_clients WHERE expires_at>${now} ORDER BY name,id`;
+      }>`SELECT c.id,c.name,c.access,c.issued_at AS issuedAt,c.expires_at AS expiresAt,
+      g.project_id AS taskProjectId,g.runtime_mode AS taskAccess FROM peer_clients c
+      LEFT JOIN peer_task_grants g ON g.client_id=c.id WHERE c.expires_at>${now} ORDER BY c.name,c.id`;
     }),
     revoke: (id: string) =>
       sql`DELETE FROM peer_clients WHERE id=${id} RETURNING id`.pipe(

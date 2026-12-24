@@ -15,6 +15,7 @@ import { ProviderRegistry } from "../provider/Services/ProviderRegistry.ts";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "@effect/vitest";
 import {
+  ProviderTarget,
   DelegationTarget,
   makeDelegationModelPreferences,
   makeDelegationCatalog,
@@ -23,6 +24,7 @@ import {
   allowedModes,
 } from "./DelegationCatalog.ts";
 
+const decodeProviderTarget = Schema.decodeUnknownOption(ProviderTarget);
 const decodeTarget = Schema.decodeUnknownOption(DelegationTarget);
 const instanceId = ProviderInstanceId.make("pi-home");
 const model = (n: number): ServerProviderModel => ({
@@ -216,7 +218,14 @@ describe("delegation catalog", () => {
     ])
       expect(select(bad)).toMatch(/Invalid/);
     expect(decodeTarget({ options: { fast: 42 } })._tag).toBe("None");
-    expect(decodeTarget({ environmentId: "other" })._tag).toBe("None");
+    expect(decodeProviderTarget({ environmentId: "other" })._tag).toBe("None");
+  });
+  it("permits a linked target only on the sending side", () => {
+    const selection = { environmentId: "other", projectId: "project", providerInstanceId: "codex" };
+    expect(decodeTarget(selection)).toMatchObject({ _tag: "Some", value: selection });
+    expect(decodeProviderTarget(selection)._tag).toBe("None");
+    expect(decodeTarget({ ...selection, unknown: true })._tag).toBe("None");
+    expect(decodeTarget({ ...selection, projectId: "" })._tag).toBe("None");
   });
   it("uses a visible favorite when the user changes providers without choosing a model", () => {
     const source = { ...inherited, instanceId: ProviderInstanceId.make("other") };

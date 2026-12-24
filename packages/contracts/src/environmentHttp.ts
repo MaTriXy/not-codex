@@ -1,4 +1,5 @@
 import {
+  PeerGrantInput,
   PeerLink,
   PeerLinkCreateInput,
   PeerConnections,
@@ -482,6 +483,14 @@ export class EnvironmentAuthHttpApi extends HttpApiGroup.make("auth")
       payload: PeerLinkRemoveInput,
       success: PeerLinkRemoveResult,
       error: [...EnvironmentScopedOperationErrors, PeerLinkError],
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.post("grantPeer", "/api/auth/peer-clients/allow", {
+      headers: OptionalBearerHeaders,
+      payload: PeerGrantInput,
+      success: Schema.Boolean,
+      error: EnvironmentScopedOperationErrors,
     }).middleware(EnvironmentAuthenticatedAuth),
   )
   .add(

@@ -1,3 +1,5 @@
+import { makeRemoteDelegation } from "../../../peer/RemoteDelegation.ts";
+import { RemoteResult } from "../../../peer/TaskProtocol.ts";
 import { PeerLinks } from "../../../peer/PeerLinks.ts";
 import * as DateTime from "effect/DateTime";
 import {
@@ -15,7 +17,6 @@ import {
   ThreadSendInput,
   ThreadSendResult,
   DelegatedTaskError,
-  TaskResult,
   makeDelegatedTasks,
   taskAccess,
 } from "../../../orchestration-v2/DelegatedTasks.ts";
@@ -34,7 +35,7 @@ import {
 
 const common = {
   dependencies: [McpInvocationContext],
-  success: TaskResult,
+  success: RemoteResult,
   failure: Schema.String,
 };
 const taskRef = Schema.Struct({ taskId: TrimmedNonEmptyString }).annotate({
@@ -83,7 +84,7 @@ export const DelegatedTaskToolkit = Toolkit.make(
   Tool.make("delegate_task", {
     ...common,
     description:
-      "Start one child thread in this project with only the task and no parent messages. Use only when the user requests delegation. Avoid secrets. Shared uses the current checkout. Worktree starts from the committed HEAD. Pass a unique clientRequestId for retries. Supervised modes can pause for approval. Wait mode returns on completion, input or timeout (45 seconds maximum). On timeout the child continues. Async or timed-out tasks notify this thread when done. Reading a completed result with task_status acknowledges it. Use orchestrator_capabilities for provider and model choices. Select target.providerInstanceId or target.driverKind. Pass target.options as a map of option IDs to values. Omitted options inherit on the same model. An empty map clears options. Keep the taskId for task_status or task_cancel. Use notcodex_thread_send with childThreadId for a follow-up.",
+      "Start a child with only the task and no parent messages. For remote work, select target.environmentId and target.projectId from orchestrator_capabilities only when remoteDelegation is true. Remote approval and follow-up happen on the receiving server. Use only when the user requests delegation. Avoid secrets. Shared uses the current checkout. Worktree starts from the committed HEAD. Pass a unique clientRequestId for retries. Supervised modes can pause for approval. Wait mode returns on completion, input or timeout (45 seconds maximum). On timeout the child continues. Async or timed-out tasks notify this thread when done. Reading a completed result with task_status acknowledges it. Use orchestrator_capabilities for provider and model choices. Select target.providerInstanceId or target.driverKind. Pass target.options as a map of option IDs to values. Omitted options inherit on the same model. An empty map clears options. Keep the taskId for task_status or task_cancel. Use notcodex_thread_send with childThreadId for a follow-up.",
     parameters: DelegateInput,
   })
     .annotate(Tool.Title, "Delegate a task")
@@ -137,6 +138,7 @@ const isLinkError = Schema.is(PeerLinkError);
 const handlers = Effect.gen(function* () {
   const links = yield* PeerLinks;
   const tasks = yield* makeDelegatedTasks;
+  const remote = yield* makeRemoteDelegation;
   const failure = (cause: unknown) =>
     isTaskError(cause) || isLinkError(cause)
       ? cause.message
@@ -168,7 +170,7 @@ const handlers = Effect.gen(function* () {
           if (!environmentId || environmentId === scope.environmentId)
             return yield* tasks.capabilities(scope, input);
           yield* tasks.discoveryParent(scope);
-          const remote = yield* links.inspect(environmentId, input);
+          const { clientId: _, ...remote } = yield* links.inspect(environmentId, input);
           const parent = yield* tasks.discoveryParent(scope);
           const modes = allowedModes(parent.runtimeMode, parent.session!.runtimeMode);
           return {
@@ -181,9 +183,12 @@ const handlers = Effect.gen(function* () {
         }),
       ).pipe(Effect.mapError(failure)),
     delegate_task: (input) =>
-      McpInvocationContext.use((scope) => tasks.delegate(scope, input)).pipe(
-        Effect.mapError(failure),
-      ),
+      McpInvocationContext.use((scope) =>
+        Effect.gen(function* () {
+          if (input.target?.environmentId) return yield* remote.delegate(tasks, scope, input);
+          return yield* tasks.delegate(scope, input);
+        }),
+      ).pipe(Effect.mapError(failure)),
     notcodex_thread_send: (input) =>
       McpInvocationContext.use((scope) => tasks.send(scope, input)).pipe(Effect.mapError(failure)),
     notcodex_pending_request: (input) =>
@@ -191,13 +196,20 @@ const handlers = Effect.gen(function* () {
         Effect.mapError(failure),
       ),
     task_status: ({ taskId }) =>
-      McpInvocationContext.use((scope) => tasks.status(scope, taskId)).pipe(
-        Effect.mapError(failure),
-      ),
+      McpInvocationContext.use((scope) =>
+        Effect.gen(function* () {
+          if (taskId.startsWith("remote-")) return yield* remote.control(tasks, scope, taskId);
+          return yield* tasks.status(scope, taskId);
+        }),
+      ).pipe(Effect.mapError(failure)),
     task_cancel: ({ taskId }) =>
-      McpInvocationContext.use((scope) => tasks.cancel(scope, taskId)).pipe(
-        Effect.mapError(failure),
-      ),
+      McpInvocationContext.use((scope) =>
+        Effect.gen(function* () {
+          if (taskId.startsWith("remote-"))
+            return yield* remote.control(tasks, scope, taskId, true);
+          return yield* tasks.cancel(scope, taskId);
+        }),
+      ).pipe(Effect.mapError(failure)),
   });
 });
 export const DelegatedTaskRegistrationLive = McpServer.toolkit(DelegatedTaskToolkit).pipe(

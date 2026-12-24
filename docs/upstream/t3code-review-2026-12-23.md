@@ -2399,8 +2399,23 @@ can list links and inspect project names and provider choices.
 Check the client grant on each request, including requests in an
 existing MCP session. Do not accept the credential as a browser login.
 
-Remote dispatch remains disabled. Bind tasks to their originating link
-before adding remote status, cancellation and follow-up messages.
+### Delegation across linked servers
+
+The receiving administrator must grant a project and maximum runtime mode.
+Keep old links limited to discovery until the administrator approves them.
+Recheck the client, project identity, folder and mode inside the event transaction.
+Record the client and the original run in that same transaction.
+
+The sending server saves the request before contacting the other server.
+If the reply is lost, retry with the same task ID and link credential.
+A replacement link cannot take over the old task.
+Poll only open tasks. A result read and a parent notification compete for
+the same delivery record. Stop suppresses further notices and requests
+cancellation. The receiving worker also checks for expired and revoked clients.
+
+The remote task starts with the task text and no parent history.
+Use the receiving server for approvals, questions and follow-up messages.
+Remote thread views and mobile link controls remain open.
 Keep the audit baseline unchanged.
 
 ## Continuing the review

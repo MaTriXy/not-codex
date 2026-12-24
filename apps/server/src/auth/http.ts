@@ -1,3 +1,4 @@
+import { makeTaskGrant } from "../peer/TaskGrant.ts";
 import { PeerLinks } from "../peer/PeerLinks.ts";
 import { clientAdmin } from "../peer/PeerAuth.ts";
 import {
@@ -220,6 +221,7 @@ export const authHttpApiLayer = HttpApiBuilder.group(
     const sessions = yield* SessionStore.SessionStore;
 
     const peers = yield* PeerLinks;
+    const grants = yield* makeTaskGrant;
     const clients = yield* clientAdmin;
     return handlers
       .handle(
@@ -387,9 +389,17 @@ export const authHttpApiLayer = HttpApiBuilder.group(
       .handle(
         "peerConnections",
         Effect.fn("environment.auth.peerConnections")(function* () {
-          yield* requireEnvironmentScope(AuthAccessWriteScope);
+          const session = yield* requireEnvironmentScope(AuthAccessWriteScope);
           yield* appendCredentialResponseHeaders;
           return {
+            ...(session.scopes.has(AuthOrchestrationReadScope) &&
+            session.scopes.has(AuthOrchestrationOperateScope)
+              ? {
+                  projects: yield* grants.projects.pipe(
+                    Effect.catch(() => failEnvironmentInternal("client_sessions_load_failed")),
+                  ),
+                }
+              : {}),
             links: yield* peers.list,
             clients: yield* clients.list.pipe(
               Effect.catch(() => failEnvironmentInternal("client_sessions_load_failed")),
@@ -410,6 +420,17 @@ export const authHttpApiLayer = HttpApiBuilder.group(
         Effect.fn("environment.auth.unlinkPeer")(function* (args) {
           yield* requireEnvironmentScope(AuthAccessWriteScope);
           return yield* peers.unlink(args.payload.environmentId);
+        }),
+      )
+      .handle(
+        "grantPeer",
+        Effect.fn("environment.auth.grantPeer")(function* ({ payload }) {
+          yield* requireEnvironmentScope(AuthAccessWriteScope);
+          yield* requireEnvironmentScope(AuthOrchestrationOperateScope);
+          yield* requireEnvironmentScope(AuthOrchestrationReadScope);
+          return yield* grants
+            .allow(payload.id, payload.projectId, payload.access)
+            .pipe(Effect.catch(() => failEnvironmentInternal("client_sessions_load_failed")));
         }),
       )
       .handle(

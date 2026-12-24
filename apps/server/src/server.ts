@@ -45,6 +45,7 @@ import * as GitLabCli from "./sourceControl/GitLabCli.ts";
 import * as TextGeneration from "./textGeneration/TextGeneration.ts";
 import { ProviderInstanceRegistryHydrationLive } from "./provider/Layers/ProviderInstanceRegistryHydration.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
+import * as PeerTaskWorker from "./peer/TaskWorker.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as PeerAuth from "./peer/PeerAuth.ts";
 import * as PeerHttp from "./peer/http.ts";
@@ -513,6 +514,7 @@ export const makeRoutesLayer = Layer.mergeAll(
       Layer.provide(serverEnvironmentHttpApiLayer),
       Layer.provide(environmentAuthenticatedAuthLayer),
     ),
+    PeerTaskWorker.layer.pipe(Layer.provide(PeerLinks.layer)),
     otlpTracesProxyRouteLayer,
     assetRouteLayer,
     attachmentUploadRouteLayer,

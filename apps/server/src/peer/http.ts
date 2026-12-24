@@ -1,9 +1,9 @@
-import { type ProjectId } from "@notcodex/contracts";
+import { makeIncomingTasks } from "./IncomingTasks.ts";
+import { PeerTaskOperation, TaskResult } from "./TaskProtocol.ts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import * as SqlClient from "effect/unstable/sql/SqlClient";
 import {
   HttpIncomingMessage,
   HttpRouter,
@@ -21,6 +21,8 @@ import {
 import { Registration, Decision, Exchange, Revoke, PeerAuth, PeerDenied } from "./PeerAuth.ts";
 import packageJson from "../../package.json" with { type: "json" };
 
+const encodeTask = Schema.encodeEffect(Schema.fromJsonString(TaskResult));
+const parseTask = Schema.decodeUnknownOption(PeerTaskOperation);
 const encodeCapabilities = Schema.encodeEffect(Schema.fromJsonString(PeerCapabilities));
 const noStore = { "cache-control": "no-store" };
 const reply = (value: unknown, status = 200) =>
@@ -35,7 +37,7 @@ const invalid = () =>
   );
 const bounded = <E, R>(effect: Effect.Effect<Response.HttpServerResponse, E, R>) =>
   effect.pipe(
-    Effect.provideService(HttpIncomingMessage.MaxBodySize, FileSystem.Size(16384)),
+    Effect.provideService(HttpIncomingMessage.MaxBodySize, FileSystem.Size(262144)),
     Effect.catch(() => Effect.succeed(invalid())),
   );
 const checkResource = Effect.fn("Peer.checkResource")(function* (resource: string) {
@@ -108,6 +110,10 @@ const call = Schema.Struct({
   name: Schema.Literal("orchestrator_capabilities"),
   arguments: Schema.optionalKey(CapabilityInput),
 });
+const taskTools = PeerTaskOperation.members.map((member) => ({
+  name: member.fields.name.literal,
+  inputSchema: Schema.toJsonSchemaDocument(member.fields.arguments).schema,
+}));
 const tools = [
   {
     name: "orchestrator_capabilities",
@@ -126,7 +132,7 @@ export const makePeerHandler = Effect.gen(function* () {
   const auth = yield* PeerAuth;
   const environment = yield* ServerEnvironment;
   const catalog = yield* makeDelegationCatalog;
-  const sql = yield* SqlClient.SqlClient;
+  const incoming = yield* makeIncomingTasks;
   return (token: string) =>
     bounded(
       Effect.gen(function* () {
@@ -156,30 +162,43 @@ export const makePeerHandler = Effect.gen(function* () {
           return reply({ error: "unknown_session" }, 404);
         if (method === "notifications/initialized") return Response.empty({ status: 202 });
         if (method === "ping") return result({});
-        if (method === "tools/list") return result({ tools });
+        const grant = access === "read-only" ? undefined : yield* incoming.grants.read(clientId);
+        if (method === "tools/list")
+          return result({ tools: grant ? [...tools, ...taskTools] : tools });
         if (method !== "tools/call") return error(-32601, "Unknown method.");
+        const operation = parseTask(params);
+        if (grant && operation._tag === "Some") {
+          const response = yield* incoming
+            .handle(clientId, operation.value)
+            .pipe(Effect.match({ onFailure: () => undefined, onSuccess: (value) => value }));
+          if (!response)
+            return error(-32602, "The task is unavailable or outside this link grant.");
+          return result({
+            structuredContent: response,
+            content: [{ type: "text", text: yield* encodeTask(response) }],
+          });
+        }
         const tool = Schema.decodeUnknownOption(call)(params);
         if (tool._tag === "None") return error(-32602, "Unknown tool or invalid input.");
         const descriptor = yield* environment.getDescriptor;
         const input = tool.value.arguments;
         const entries = yield* catalog(input?.refresh === true);
-        const modes = access === "read-only" ? [] : allowedModes(access, access);
+        const modes = grant ? allowedModes(grant.mode, grant.mode) : [];
         const providers = describeProviderList(entries, modes, input?.search).map((provider) => ({
           ...provider,
-          canRunChildTask: false,
-          canRunCrossProviderChildTask: false,
+          canRunChildTask: !!grant && provider.canRunChildTask,
+          canRunCrossProviderChildTask: !!grant && provider.canRunCrossProviderChildTask,
         }));
-        const projects = yield* sql<{
-          projectId: ProjectId;
-          title: string;
-        }>`SELECT project_id AS projectId,title FROM projection_projects WHERE deleted_at IS NULL ORDER BY title,project_id`;
+        const projects = yield* incoming.grants.projects;
         const structuredContent = {
           environmentId: descriptor.environmentId,
           label: descriptor.label,
           access,
           providers,
           projects,
-          remoteDelegation: false,
+          clientId,
+          remoteDelegation: !!grant,
+          ...(grant ? { taskProjectId: grant.projectId } : {}),
         } satisfies typeof PeerCapabilities.Type;
         return result({
           structuredContent,

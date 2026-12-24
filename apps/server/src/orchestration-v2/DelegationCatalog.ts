@@ -34,7 +34,7 @@ import { ProviderRegistry } from "../provider/Services/ProviderRegistry.ts";
 import { ProviderService } from "../provider/Services/ProviderService.ts";
 
 const strict = { parseOptions: { onExcessProperty: "error" as const } };
-export const DelegationTarget = Schema.Struct({
+export const ProviderTarget = Schema.Struct({
   providerInstanceId: Schema.optional(ProviderInstanceId),
   driverKind: Schema.optional(ProviderDriverKind),
   model: Schema.optional(TrimmedNonEmptyString),
@@ -44,6 +44,11 @@ export const DelegationTarget = Schema.Struct({
       Schema.Record(TrimmedNonEmptyString, ProviderOptionSelectionValue),
     ]),
   ),
+}).annotate(strict);
+export const DelegationTarget = Schema.Struct({
+  ...ProviderTarget.fields,
+  environmentId: Schema.optionalKey(EnvironmentId),
+  projectId: Schema.optionalKey(ProjectId),
 }).annotate(strict);
 type Target = typeof DelegationTarget.Type;
 export const CapabilityInput = Schema.Struct({
@@ -261,11 +266,11 @@ export function describeProviderList(
 
 export function resolveChildSelection(
   entries: readonly Entry[],
-  inherited: ModelSelection,
+  inherited: ModelSelection | undefined,
   target?: Target,
   preferences?: Preferences,
 ): ModelSelection | string {
-  const same = entries.find((e) => e.provider.instanceId === inherited.instanceId);
+  const same = entries.find((e) => e.provider.instanceId === inherited?.instanceId);
   const entry = target?.providerInstanceId
     ? entries.find((e) => e.provider.instanceId === target.providerInstanceId)
     : target?.driverKind
@@ -284,7 +289,7 @@ export function resolveChildSelection(
   if (target?.driverKind && provider.driver !== target.driverKind)
     return "The selected instance uses a different driver.";
   const instanceId = provider.instanceId;
-  const inheritProvider = instanceId === inherited.instanceId;
+  const inheritProvider = inherited !== undefined && instanceId === inherited.instanceId;
   const requested = target?.model;
   const model =
     requested === undefined
@@ -402,5 +407,7 @@ export const PeerCapabilities = Schema.Struct({
   access: PeerAccess,
   providers: CapabilityResult.fields.providers,
   projects: Schema.Array(Schema.Struct({ projectId: ProjectId, title: Schema.String })),
+  clientId: Schema.optionalKey(TrimmedNonEmptyString),
   remoteDelegation: Schema.Boolean,
+  taskProjectId: Schema.optionalKey(ProjectId),
 });

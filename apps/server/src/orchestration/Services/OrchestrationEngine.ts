@@ -17,6 +17,7 @@ import type {
   TurnId,
   RunId,
 } from "@notcodex/contracts";
+import type { PeerTaskStart } from "../../peer/TaskGrant.ts";
 import type { ProviderCaller, WorktreeHandoff } from "../../orchestration-v2/WorktreeHandoff.ts";
 import type { SubscriptionReplay } from "../../persistence/Services/OrchestrationEventStore.ts";
 import type {
@@ -84,6 +85,7 @@ export interface OrchestrationEngineShape extends SubscriptionReplay {
       readonly worktreeHandoff?: WorktreeHandoff;
       readonly pullRequestCaller?: ProviderCaller;
       readonly taskAnswer?: { readonly origin: DelegatedAnswer; readonly caller: ProviderCaller };
+      readonly peerStart?: PeerTaskStart;
       readonly taskNotice?: DelegatedCompletion;
       readonly parentTaskStop?: DelegatedTaskOrigin["parentThreadId"];
       readonly taskCancellation?: ProviderCaller & {

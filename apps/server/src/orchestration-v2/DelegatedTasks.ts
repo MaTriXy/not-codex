@@ -1,5 +1,4 @@
 import {
-  EventId,
   CommandId,
   MessageId,
   ThreadId,
@@ -19,7 +18,10 @@ import * as Encoding from "effect/Encoding";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
-import { ChildProcess, ChildProcessSpawner } from "effect/unstable/process";
+import { taskWorktree } from "./TaskWorkspace.ts";
+import { TaskResult, taskFinished } from "../peer/TaskProtocol.ts";
+export { TaskResult } from "../peer/TaskProtocol.ts";
+import { ChildProcessSpawner } from "effect/unstable/process";
 import { currentSessionAccess } from "../mcp/McpProviderSession.ts";
 import type { McpInvocationScope } from "../mcp/McpInvocationContext.ts";
 import { OrchestrationEngineService } from "../orchestration/Services/OrchestrationEngine.ts";
@@ -73,16 +75,6 @@ export const DelegateInput = Schema.Struct({
   ),
 }).annotate(strict);
 
-export const TaskResult = Schema.Struct({
-  taskId: TrimmedNonEmptyString,
-  childThreadId: ThreadId,
-  runId: RunId,
-  status: OrchestrationV2RunStatus,
-  workState: Schema.Literals(["working", "needs_input", "result_available"]),
-  waitTimedOut: Schema.optionalKey(Schema.Boolean),
-  pendingQuestionRequestIds: Schema.optionalKey(Schema.Array(EventId)),
-  summary: Schema.optionalKey(Schema.String),
-});
 export const ThreadSendResult = Schema.Struct({
   ...TaskResult.fields,
   messageId: MessageId,
@@ -94,13 +86,6 @@ export class DelegatedTaskError extends Schema.TaggedErrorClass<DelegatedTaskErr
   { message: Schema.String },
 ) {}
 const fail = (message: string) => Effect.fail(new DelegatedTaskError({ message }));
-const terminal = new Set<OrchestrationV2RunStatus>([
-  "completed",
-  "cancelled",
-  "interrupted",
-  "failed",
-  "rolled_back",
-]);
 export const makeDelegatedTasks = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const questions = yield* makeDelegatedQuestions;
@@ -180,7 +165,7 @@ export const makeDelegatedTasks = Effect.gen(function* () {
         ? background === "input"
           ? "needs_input"
           : "working"
-        : terminal.has(row.status)
+        : taskFinished(row.status)
           ? "result_available"
           : row.needsInput
             ? "needs_input"
@@ -283,7 +268,7 @@ export const makeDelegatedTasks = Effect.gen(function* () {
     const project = yield* query.getProjectShellById(parent.projectId);
     if (Option.isNone(project)) return yield* fail("The parent project is unavailable.");
     const task = yield* status(scope, taskId);
-    if (terminal.has(task.status)) return task;
+    if (taskFinished(task.status)) return task;
     yield* engine.dispatch(
       {
         ...(task.status === "queued"
@@ -308,7 +293,7 @@ export const makeDelegatedTasks = Effect.gen(function* () {
   });
   const isChild = (threadId: ThreadId) =>
     sql`SELECT 1 FROM orchestration_events WHERE aggregate_kind='thread' AND stream_id=${threadId}
-        AND event_type='thread.created' AND json_extract(metadata_json,'$.delegatedTask') IS NOT NULL LIMIT 1`.pipe(
+        AND event_type='thread.created' AND json_extract(metadata_json,'$.delegatedTask') IS NOT NULL UNION ALL SELECT 1 FROM peer_received_tasks WHERE thread_id=${threadId} LIMIT 1`.pipe(
       Effect.map((rows) => rows.length > 0),
     );
   const discoveryParent = Effect.fn("DelegatedTasks.discoveryParent")(function* (
@@ -508,6 +493,8 @@ export const makeDelegatedTasks = Effect.gen(function* () {
     scope: McpInvocationScope,
     input: typeof DelegateInput.Type,
   ) {
+    if (input.target?.environmentId || input.target?.projectId)
+      return yield* fail("Select a linked environment for a remote task.");
     const { parent, source } = yield* active(scope);
     const request = input.clientRequestId ?? (yield* crypto.randomUUIDv4);
     const key = yield* digest([
@@ -572,20 +559,9 @@ export const makeDelegatedTasks = Effect.gen(function* () {
       if (typeof modelSelection === "string") return yield* fail(modelSelection);
       let workspaceStrategy: ThreadLaunchWorkspaceStrategy;
       if (input.isolation === "worktree") {
-        const baseRef = (yield* spawner
-          .string(
-            ChildProcess.make("git", ["rev-parse", "--verify", "HEAD"], {
-              cwd: parent.worktreePath ?? root,
-            }),
-          )
-          .pipe(Effect.timeout("5 seconds"))).trim();
-        if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(baseRef))
-          return yield* fail("No committed Git revision is available.");
-        workspaceStrategy = {
-          type: "worktree",
-          branch: "notcodex/task-" + key.slice(0, 12),
-          baseRef,
-        };
+        const prepared = yield* taskWorktree(spawner, parent.worktreePath ?? root, key);
+        if (!prepared) return yield* fail("No committed Git revision is available.");
+        workspaceStrategy = prepared;
       } else if (parent.worktreePath) {
         if (!parent.branch) return yield* fail("A shared checkout requires a branch.");
         workspaceStrategy = {
@@ -670,5 +646,20 @@ export const makeDelegatedTasks = Effect.gen(function* () {
       ),
     );
   });
-  return { delegate, send, cancel, status, pendingRequest, capabilities, discoveryParent };
+  const remoteParent = Effect.fn("DelegatedTasks.remoteParent")(function* (
+    scope: McpInvocationScope,
+  ) {
+    yield* discoveryParent(scope);
+    return yield* active(scope);
+  });
+  return {
+    delegate,
+    send,
+    cancel,
+    status,
+    pendingRequest,
+    capabilities,
+    discoveryParent,
+    remoteParent,
+  };
 });
