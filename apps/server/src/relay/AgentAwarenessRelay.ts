@@ -10,7 +10,13 @@ import {
   type RelayAgentActivityPublishProofPayload,
   type RelayAgentActivityState,
 } from "@notcodex/contracts/relay";
-import { projectThreadAwareness, type AgentAwarenessRun } from "@notcodex/shared/agentAwareness";
+import {
+  projectThreadAwareness,
+  threadRequestPhase,
+  type AgentAwarenessChildWait,
+  type AgentAwarenessRun,
+} from "@notcodex/shared/agentAwareness";
+import { makeChildWaits } from "./ChildWaits.ts";
 import { makeActivityDelivery, type ActivityLink } from "./AgentActivityDelivery.ts";
 import { withRelayClientTracing } from "@notcodex/shared/relayTracing";
 import {
@@ -234,6 +240,7 @@ export function describeThreadShellForAwareness(
 }
 
 export function resolveAgentAwarenessRelayPublishSnapshot(input: {
+  readonly childWait?: AgentAwarenessChildWait | null;
   readonly run?: AgentAwarenessRun | null;
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
@@ -265,6 +272,7 @@ export function resolveAgentAwarenessRelayPublishSnapshot(input: {
         environmentId: input.environmentId,
         project: input.project.value,
         run: input.run ?? null,
+        childWait: input.childWait ?? null,
         thread: input.thread.value,
       }),
     ),
@@ -310,29 +318,40 @@ export const make = Effect.gen(function* () {
       threads: snapshot.threads,
     });
   });
+  const waits = makeChildWaits((id) =>
+    snapshotQuery.getAwarenessThreadById
+      ? snapshotQuery.getAwarenessThreadById(id)
+      : snapshotQuery.getThreadShellById(id).pipe(Effect.map((thread) => ({ thread, run: null }))),
+  );
   const read = Effect.fn("AgentAwarenessRelay.read")(function* (threadId: ThreadId) {
-    const {
-      thread,
-      run,
-      waitId = null,
-    } = snapshotQuery.getAwarenessThreadById
-      ? yield* snapshotQuery.getAwarenessThreadById(threadId)
-      : { thread: yield* snapshotQuery.getThreadShellById(threadId), run: null, waitId: null };
+    const { row, child, routed, refresh } = yield* waits.read(threadId);
+    const { thread, run, waitId = null } = row;
+    const shell = Option.getOrNull(thread);
+    const own = shell && threadRequestPhase(shell);
+    const childWait = own ? null : child;
+    const sideChat = !!shell?.sideChatOf;
+    // A missing or inaccessible parent leaves an actionable wait on its
+    // own thread. An independent turn in a former child is a normal turn.
+    const hidden =
+      routed || row.coordinatorQuestion === true || (!own && row.localTask === true && !childWait);
     const project = Option.isSome(thread)
       ? yield* snapshotQuery.getProjectShellById(thread.value.projectId)
       : Option.none<OrchestrationProjectShell>();
     const snapshot = resolveAgentAwarenessRelayPublishSnapshot({
       run,
+      childWait,
       environmentId,
       threadId,
       thread,
       project,
     });
-    const shell = Option.getOrNull(thread);
     const completedAt = run?.completedAt ?? shell?.latestTurn?.completedAt ?? null;
-    const state = snapshot.state;
+    const resultOnly = sideChat && !own && !childWait;
+    const resumed =
+      resultOnly && (snapshot.state?.phase === "running" || snapshot.state?.phase === "starting");
+    const state = hidden || resumed ? null : snapshot.state;
     const settled =
-      state === null && shell?.settledOverride === "settled"
+      !hidden && state === null && shell?.settledOverride === "settled"
         ? resolveAgentAwarenessRelayPublishSnapshot({
             run,
             environmentId,
@@ -343,6 +362,7 @@ export const make = Effect.gen(function* () {
         : null;
     const runKey = run?.runId ?? shell?.latestTurn?.turnId;
     const requestId =
+      childWait?.request ??
       waitId ??
       shell?.backgroundTasks?.findLast((task) => task.wait === "input")?.activityId ??
       null;
@@ -356,6 +376,11 @@ export const make = Effect.gen(function* () {
       state,
       completedAt,
       waitId: requestId,
+      refresh,
+      hiddenChild: hidden || resultOnly,
+      resumed,
+      childRequest: !!childWait,
+      resultKey: completedAt ? (runKey ?? completedAt) : null,
       identity: agentAwarenessPublishIdentity(state, key),
       settledResult:
         settled?.phase === "completed"
@@ -391,7 +416,7 @@ export const make = Effect.gen(function* () {
       deliveries: deliveryStats(response.deliveries),
     });
   }, withRelayClientTracing);
-  const delivery = yield* makeActivityDelivery({ secrets, active, read, send });
+  const delivery = yield* makeActivityDelivery({ secrets, active, read, send, reset: waits.clear });
   const publishThread = (id: ThreadId) => delivery.publish(id);
   const start: AgentAwarenessRelay["Service"]["start"] = Effect.fn("AgentAwarenessRelay.start")(
     function* () {

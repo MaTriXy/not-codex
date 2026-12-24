@@ -50,6 +50,7 @@ import {
   RELAY_URL_SECRET,
   PUBLISH_AGENT_ACTIVITY_SECRET,
 } from "../cloud/config.ts";
+import type { AwarenessThread } from "../orchestration/Services/ProjectionSnapshotQuery.ts";
 import * as AgentAwarenessRelay from "./AgentAwarenessRelay.ts";
 
 const state: RelayAgentActivityState = {
@@ -630,6 +631,29 @@ describe.sequential("signRelayAgentActivityPublishProof", () => {
       sent.push(body.state);
       return replies.shift()?.() ?? Response.json({ ok: true, deliveries: [] });
     }) as typeof fetch;
+    const rows = new Map<ThreadId, AwarenessThread>();
+    const parent = "parent" as ThreadId;
+    const project = {
+      id: projectId,
+      title: "Project",
+      workspaceRoot: "/repo",
+      repositoryIdentity: null,
+      defaultModelSelection: null,
+      scripts: [],
+      createdAt: updatedAt,
+      updatedAt,
+    } satisfies OrchestrationProjectShell;
+    const put = (
+      selectedId: ThreadId,
+      shell: Partial<OrchestrationThreadShell>,
+      fields: Partial<AwarenessThread> = {},
+    ) => {
+      rows.set(selectedId, {
+        thread: Option.some({ ...thread, id: selectedId, ...shell }),
+        run: { ...run, delegated: false },
+        ...fields,
+      });
+    };
     const layer = Layer.mergeAll(
       Layer.succeed(ServerSecretStore.ServerSecretStore, secrets.store),
       Layer.mock(ServerEnvironment.ServerEnvironment)({
@@ -640,24 +664,28 @@ describe.sequential("signRelayAgentActivityPublishProof", () => {
         getShellSnapshot: () =>
           Effect.succeed({
             snapshotSequence: 1,
-            projects: [],
-            threads: [],
+            projects: [project],
+            threads: [...rows.values()].flatMap((row) =>
+              Option.isSome(row.thread) ? [row.thread.value] : [],
+            ),
             updatedAt,
           }),
         getAwarenessThreadById: (selectedId) =>
-          Effect.succeed({
-            thread: missing
-              ? Option.none()
-              : Option.some({
-                  ...thread,
-                  id: selectedId,
-                  updatedAt: time,
-                  hasPendingApprovals: approval,
-                  settledOverride: settled ? ("settled" as const) : null,
-                }),
-            waitId: approval ? waitId : null,
-            run,
-          }),
+          Effect.succeed(
+            rows.get(selectedId) ?? {
+              thread: missing
+                ? Option.none()
+                : Option.some({
+                    ...thread,
+                    id: selectedId,
+                    updatedAt: time,
+                    hasPendingApprovals: approval,
+                    settledOverride: settled ? ("settled" as const) : null,
+                  }),
+              waitId: approval ? waitId : null,
+              run,
+            },
+          ),
         getProjectShellById: () =>
           Effect.succeed(
             Option.some({
@@ -685,6 +713,9 @@ describe.sequential("signRelayAgentActivityPublishProof", () => {
       make,
       id,
       alternate,
+      parent,
+      put,
+      rows,
       requests,
       replies,
       sent,
@@ -1025,6 +1056,219 @@ describe.sequential("signRelayAgentActivityPublishProof", () => {
         yield* TestClock.adjust(1000);
         yield* relay.drain;
         expect(h.sent.map((row) => row?.threadId)).toEqual([h.id, h.alternate, h.id]);
+      }),
+    ),
+  );
+
+  it.effect(
+    "opens the requesting child from the parent and restores the older sibling without changing its time",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const h = yield* fixture;
+          const relay = yield* h.make;
+          const older = "2026-05-25T00:01:00.000Z";
+          const newer = "2026-05-25T00:02:00.000Z";
+          h.put(h.parent, { title: "Parent", settledOverride: "settled" });
+          h.put(
+            h.id,
+            { hasPendingApprovals: true },
+            { ancestors: [h.parent], waitId: "same", waitAt: older, localTask: true },
+          );
+          yield* relay.publishThread(h.id);
+          expect(h.sent).toHaveLength(1);
+          expect(h.sent[0]).toMatchObject({
+            threadId: h.parent,
+            threadTitle: "Parent",
+            phase: "waiting_for_approval",
+            deepLink: "/threads/env/child",
+            updatedAt: older,
+          });
+          h.put(
+            h.alternate,
+            { hasPendingUserInput: true },
+            { ancestors: [h.id, h.parent], waitId: "same", waitAt: newer, localTask: true },
+          );
+          yield* relay.publishThread(h.alternate);
+          expect(h.sent.at(-1)).toMatchObject({
+            threadId: h.parent,
+            phase: "waiting_for_input",
+            deepLink: "/threads/env/sibling",
+            updatedAt: newer,
+          });
+          h.put(h.parent, { title: "Parent", hasPendingUserInput: true }, { waitId: "personal" });
+          yield* relay.publishThread(h.parent);
+          expect(h.sent.at(-1)).toMatchObject({
+            threadId: h.parent,
+            phase: "waiting_for_input",
+            deepLink: "/threads/env/parent",
+          });
+          h.put(h.parent, { title: "Parent" });
+          h.put(h.alternate, {}, { localTask: true });
+          yield* relay.publishThread(h.alternate);
+          expect(h.sent.at(-1)).toEqual(h.sent[0]);
+          h.put(h.id, {}, { localTask: true });
+          yield* relay.publishThread(h.id);
+          expect(h.requests).toEqual([
+            "waiting_for_approval",
+            "waiting_for_input",
+            "waiting_for_input",
+            "waiting_for_approval",
+            "running",
+          ]);
+          expect(h.sent.every((row) => row?.threadId === h.parent)).toBe(true);
+        }),
+      ),
+  );
+
+  it.effect(
+    "recovers child waits from the startup snapshot and checks them again on parent refresh",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const h = yield* fixture;
+          h.put(h.parent, { title: "Parent" });
+          h.put(
+            h.id,
+            { hasPendingUserInput: true },
+            { localTask: true, ancestors: [h.parent], waitId: "ask" },
+          );
+          const relay = yield* h.make;
+          yield* relay.catchUp;
+          expect(h.requests).toEqual(["waiting_for_input"]);
+          expect(h.sent[0]?.threadId).toBe(h.parent);
+          h.put(
+            h.id,
+            { hasPendingUserInput: true },
+            { localTask: true, coordinatorQuestion: true },
+          );
+          yield* relay.publishThread(h.parent);
+          expect(h.requests).toEqual(["waiting_for_input", "running"]);
+          yield* relay.publishThread(h.id);
+          yield* TestClock.adjust(6000);
+          yield* relay.drain;
+          expect(h.requests).toEqual(["waiting_for_input", "running"]);
+        }),
+      ),
+  );
+
+  it.effect("returns the request to its child if the parent is no longer accessible", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const h = yield* fixture;
+        const relay = yield* h.make;
+        h.put(h.parent, {});
+        h.put(
+          h.id,
+          { hasPendingApprovals: true },
+          { localTask: true, ancestors: [h.parent], waitId: "ask" },
+        );
+        yield* relay.publishThread(h.id);
+        h.put(h.parent, {}, { thread: Option.none() });
+        h.put(
+          h.id,
+          { hasPendingApprovals: true },
+          { localTask: true, ancestors: [], waitId: "ask" },
+        );
+        yield* relay.publishThread(h.parent);
+        expect(h.sent.map((row) => row?.threadId)).toEqual([h.parent, h.id]);
+        yield* TestClock.adjust(5500);
+        yield* relay.drain;
+        expect(h.requests).toEqual(["waiting_for_approval", "waiting_for_approval", null]);
+      }),
+    ),
+  );
+
+  it.effect("announces each side chat result and clears the old row immediately on resume", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const h = yield* fixture;
+        const relay = yield* h.make;
+        h.put(h.parent, {});
+        const sideChatOf = { threadId: h.parent, title: "Parent", turnId: null };
+        h.put(h.id, { sideChatOf });
+        yield* relay.publishThread(h.id);
+        yield* TestClock.adjust(6000);
+        yield* relay.drain;
+        expect(h.sent).toEqual([]);
+        const finish = (runId: string) =>
+          h.put(
+            h.id,
+            { sideChatOf },
+            {
+              run: {
+                runId,
+                delegated: false,
+                status: "completed",
+                monitoring: false,
+                stopRequested: false,
+                completedAt: "2026-05-25T00:01:00.000Z",
+              },
+            },
+          );
+        finish("held");
+        yield* relay.publishThread(h.id);
+        h.put(h.id, { sideChatOf });
+        yield* relay.publishThread(h.id);
+        yield* TestClock.adjust(5500);
+        yield* relay.drain;
+        expect(h.requests).toEqual([]);
+        finish("first");
+        yield* relay.publishThread(h.id);
+        yield* TestClock.adjust(5000);
+        yield* relay.drain;
+        h.put(h.id, { sideChatOf });
+        yield* relay.publishThread(h.id);
+        expect(h.requests).toEqual(["completed", null]);
+        finish("second");
+        yield* relay.publishThread(h.id);
+        yield* TestClock.adjust(5000);
+        yield* relay.drain;
+        expect(h.requests).toEqual(["completed", null, "completed"]);
+        expect(h.sent[2]?.threadId).toBe(h.id);
+      }),
+    ),
+  );
+
+  it.effect("clears the wait without announcing a parent result that predates the request", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const h = yield* fixture;
+        const relay = yield* h.make;
+        const done = {
+          delegated: false,
+          status: "completed" as const,
+          monitoring: false,
+          stopRequested: false,
+          completedAt: "2026-05-25T00:00:00.000Z",
+        };
+        h.put(h.parent, {}, { run: done });
+        h.put(
+          h.id,
+          { hasPendingApprovals: true },
+          {
+            ancestors: [h.parent],
+            localTask: true,
+            waitAt: "2026-05-25T00:01:00.000Z",
+            waitId: "earlier",
+          },
+        );
+        yield* relay.publishThread(h.id);
+        h.put(h.id, {}, { localTask: true });
+        yield* relay.publishThread(h.id);
+        yield* TestClock.adjust(5000);
+        yield* relay.drain;
+        yield* relay.publishThread(h.parent);
+        expect(h.requests).toEqual(["waiting_for_approval", null]);
+        h.put(
+          h.parent,
+          {},
+          { run: { ...done, runId: "new", completedAt: "2026-05-25T00:02:00.000Z" } },
+        );
+        yield* relay.publishThread(h.parent);
+        yield* TestClock.adjust(5000);
+        yield* relay.drain;
+        expect(h.requests).toEqual(["waiting_for_approval", null, "completed"]);
       }),
     ),
   );

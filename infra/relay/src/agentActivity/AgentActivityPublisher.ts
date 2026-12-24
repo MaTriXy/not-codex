@@ -95,6 +95,7 @@ export const make = Effect.gen(function* () {
             apnsDeliveries.sendForTarget({
               target,
               aggregate: liveActivityAggregate,
+              published: input.state,
               nowMs: input.nowMs,
             }),
             notificationOnlyAggregate === null

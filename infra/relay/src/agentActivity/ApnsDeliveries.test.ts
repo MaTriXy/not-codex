@@ -253,6 +253,113 @@ function makeLayer(input: {
 }
 
 describe("ApnsDeliveries", () => {
+  it.effect("alerts only the published side chat result with or without a previous card", () => {
+    const attempts: Array<DeliveryAttempts.DeliveryAttemptInput> = [];
+    const queuedJobs: Array<SignedApnsDeliveryJob> = [];
+    const baselineJson = JSON.stringify(aggregate);
+    return Effect.gen(function* () {
+      const deliveries = yield* ApnsDeliveries.ApnsDeliveries;
+      const published = {
+        ...state,
+        threadId: "side" as typeof state.threadId,
+        phase: "completed" as const,
+        threadTitle: "Side chat",
+        deepLink: "/threads/env/side",
+      };
+      const result = {
+        ...aggregate.activities[0]!,
+        threadId: published.threadId,
+        threadTitle: published.threadTitle,
+        phase: published.phase,
+        status: "Done",
+        deepLink: published.deepLink,
+      };
+      const sibling = {
+        ...result,
+        threadId: "else" as typeof state.threadId,
+        threadTitle: "Unrelated",
+      };
+      const next = { ...aggregate, activities: [aggregate.activities[0]!, sibling, result] };
+      for (const baseline of [null, baselineJson]) {
+        yield* deliveries.sendForTarget({
+          target: { ...target, last_aggregate_json: baseline },
+          published,
+          aggregate: next,
+          nowMs: 5000,
+        });
+      }
+      expect(queuedJobs).toHaveLength(2);
+      for (const job of queuedJobs)
+        expect(job.payload).toMatchObject({
+          kind: "live_activity_update",
+          alert: { title: "Side chat", body: "Done: Project" },
+        });
+      yield* deliveries.sendForTarget({
+        target: { ...target, activity_push_token: null, push_token: "push" },
+        published,
+        aggregate: next,
+        nowMs: 5000,
+      });
+      expect(queuedJobs.at(-1)?.payload).toMatchObject({
+        kind: "push_notification",
+        notification: { threadId: "side", deepLink: published.deepLink },
+      });
+      for (const previousAggregate of [null, aggregate]) {
+        const input = { previousAggregate, nextAggregate: next, preferences: null, nowMs: 5000 };
+        expect(ApnsDeliveries.alertForNewlyTerminal(input)).toBeNull();
+        expect(
+          ApnsDeliveries.alertForNewlyTerminal({ ...input, published, nowMs: 300000 }),
+        ).toBeNull();
+        expect(
+          ApnsDeliveries.alertForNewlyTerminal({
+            ...input,
+            published: { ...published, environmentId: "other" as typeof state.environmentId },
+          }),
+        ).toBeNull();
+        expect(
+          ApnsDeliveries.alertForNewlyTerminal({ ...input, published, previousAggregate: next }),
+        ).toBeNull();
+      }
+    }).pipe(Effect.provide(makeLayer({ attempts, queuedJobs })));
+  });
+  it.effect(
+    "clears a finished side chat and alerts the next result within the throttle window",
+    () => {
+      const attempts: Array<DeliveryAttempts.DeliveryAttemptInput> = [];
+      const queuedJobs: Array<SignedApnsDeliveryJob> = [];
+      const side = {
+        ...aggregate.activities[0]!,
+        threadId: "side" as typeof state.threadId,
+        phase: "completed" as const,
+        status: "Done",
+        threadTitle: "Side",
+      };
+      const card = { ...aggregate, activities: [...aggregate.activities, side] };
+      const completed = JSON.stringify(card);
+      const running = JSON.stringify(aggregate);
+      return Effect.gen(function* () {
+        const deliveries = yield* ApnsDeliveries.ApnsDeliveries;
+        const last_live_activity_delivery_at = "1970-01-01T00:00:04.000Z";
+        yield* deliveries.sendForTarget({
+          target: { ...target, last_live_activity_delivery_at, last_aggregate_json: completed },
+          published: null,
+          aggregate,
+          nowMs: 5000,
+        });
+        yield* deliveries.sendForTarget({
+          target: { ...target, last_live_activity_delivery_at, last_aggregate_json: running },
+          published: { ...state, threadId: side.threadId, phase: "completed" },
+          aggregate: card,
+          nowMs: 5200,
+        });
+        expect(queuedJobs).toHaveLength(2);
+        expect(queuedJobs[1]?.payload).toMatchObject({
+          kind: "live_activity_update",
+          alert: { title: "Side", body: "Done: Project" },
+        });
+      }).pipe(Effect.provide(makeLayer({ attempts, queuedJobs })));
+    },
+  );
   it.effect("never starts an activity remotely when no update token is registered", () => {
     const attempts: Array<DeliveryAttempts.DeliveryAttemptInput> = [];
     const queuedJobs: Array<SignedApnsDeliveryJob> = [];

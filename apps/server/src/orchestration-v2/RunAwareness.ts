@@ -13,6 +13,7 @@ export const readAwarenessRun = Effect.fn("RunAwareness.read")(function* (
   monitorActive: boolean,
 ) {
   const [row] = yield* sql<{
+    localParent: ThreadId | null;
     runId: string;
     completedAt: string | null;
     status: OrchestrationV2RunStatus;
@@ -41,28 +42,42 @@ export const readAwarenessRun = Effect.fn("RunAwareness.read")(function* (
             ORDER BY t.sequence DESC,t.created_at DESC,t.activity_id DESC LIMIT 1)
         ORDER BY a.rowid DESC LIMIT 1)
       FROM chosen r,json_each(r.tasks) job
+    ), ownership AS (
+      SELECT CASE WHEN i.run_id IS NOT NULL THEN 1 ELSE local END AS delegated,
+        CASE WHEN local AND i.run_id IS NULL THEN owner.thread_id END AS parent
+      FROM (
+        SELECT o.run_id,
+          (e.command_id GLOB 'delegate-*' AND json_valid(e.metadata_json)
+            AND json_type(e.metadata_json,'$.delegatedTask')='object' AND ${stillDelegated(sql)}) IS TRUE AS local,
+          CASE WHEN json_valid(e.metadata_json) THEN json_extract(e.metadata_json,'$.delegatedTask.parentThreadId') END AS parent_id,
+          CASE WHEN json_valid(e.metadata_json) THEN json_extract(e.metadata_json,'$.delegatedTask.parentRunId') END AS parent_run
+        FROM origins o LEFT JOIN orchestration_events e ON e.event_id=o.run_id AND e.stream_id=${threadId}
+      ) origin
+      LEFT JOIN peer_received_tasks i ON i.run_id=origin.run_id AND i.thread_id=${threadId}
+        AND i.live_owner_task IS NULL AND i.detached=0
+      LEFT JOIN orchestration_v2_projection_runs owner ON owner.run_id=origin.parent_run
+        AND owner.thread_id=origin.parent_id AND owner.status!='rolled_back'
+    ), route AS (
+      SELECT min(delegated) AS delegated,
+        CASE WHEN count(parent)=count(*) AND min(parent)=max(parent) THEN min(parent) END AS parent
+      FROM ownership
     )
     SELECT r.run_id AS runId,r.completed_at AS completedAt,r.status,r.tasks IS NOT NULL AS wake,
-      (SELECT min(CASE WHEN i.run_id IS NOT NULL OR
-          (e.command_id GLOB 'delegate-*' AND json_valid(e.metadata_json)
-            AND json_type(e.metadata_json,'$.delegatedTask')='object' AND ${stillDelegated(sql)})
-          THEN 1 ELSE 0 END)
-        FROM origins o LEFT JOIN orchestration_events e ON e.event_id=o.run_id AND e.stream_id=r.thread_id
-        LEFT JOIN peer_received_tasks i ON i.run_id=o.run_id AND i.thread_id=r.thread_id
-          AND i.live_owner_task IS NULL AND i.detached=0) AS delegated,
+      route.delegated,route.parent AS localParent,
       EXISTS(SELECT 1 FROM orchestration_events s INDEXED BY idx_awareness_stops
        WHERE s.aggregate_kind='thread' AND s.stream_id=r.thread_id AND s.sequence>start.sequence
          AND s.event_type IN ('thread.session-stop-requested','thread.turn-interrupt-requested')
          AND json_extract(s.payload_json,'$.queuedMessageId') IS NULL
          AND coalesce(json_extract(s.payload_json,'$.runId'),r.run_id)=r.run_id) AS stopped
-    FROM chosen r LEFT JOIN orchestration_events start ON start.event_id=r.run_id AND start.stream_id=r.thread_id`;
+    FROM chosen r CROSS JOIN route LEFT JOIN orchestration_events start ON start.event_id=r.run_id AND start.stream_id=r.thread_id`;
   if (!row) return null;
   return {
+    localParent: row.localParent,
     runId: row.runId,
     completedAt: row.completedAt,
     status: row.status,
     delegated: !!row.delegated,
     stopRequested: !!row.stopped,
     monitoring: !!row.wake && monitorActive,
-  } satisfies AgentAwarenessRun;
+  } satisfies AgentAwarenessRun & { localParent: ThreadId | null };
 });

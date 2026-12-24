@@ -5367,7 +5367,7 @@
     {
       "sha": "3033cb57e195102937b10ce6160ce59404cfbfe3",
       "disposition": "defer",
-      "notes": "Side chats report their own outcomes. Routing their waits to the parent remains open."
+      "notes": "A side chat now sends waits through its parent and publishes its own results on the relay. Review the separate browser notification path."
     },
     {
       "sha": "c8f9d13bc74f1afaababda9aa7c213cd9e3e21b4",
@@ -7458,6 +7458,26 @@
       "sha": "4954322f02f7b569bd0369caa4e1552393635a1c",
       "disposition": "defer",
       "notes": "Compare the run completion time to the snooze interval before publishing to the relay. Review the separate browser notification path."
+    },
+    {
+      "sha": "60514be91175f648634a7b8dd00fe45a3483feee",
+      "disposition": "port",
+      "notes": "Show local child requests on the top-level card. Preserve direct navigation to the requesting thread and respect permissions."
+    },
+    {
+      "sha": "dadc1bc0333b327db3fd41c2531c03e9aceef462",
+      "disposition": "port",
+      "notes": "Retain the original request time and ID when siblings exchange the parent row."
+    },
+    {
+      "sha": "3f5e70ab75d249b1055ff4cc37bc9afd50d6c40e",
+      "disposition": "port",
+      "notes": "Clear side chat results immediately when work resumes. Permit a fresh unseen result only for the current publish."
+    },
+    {
+      "sha": "2f6755b7e32d74f120de4b19b21ed9e4b43fcf34",
+      "disposition": "port",
+      "notes": "Refresh Live Activities after settlement and changes to row membership or phase inside the throttle window."
     }
   ]
 }

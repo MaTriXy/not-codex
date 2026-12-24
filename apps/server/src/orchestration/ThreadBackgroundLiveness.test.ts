@@ -3,6 +3,44 @@ import { describe, expect, it } from "vite-plus/test";
 import * as ThreadBackgroundLiveness from "./ThreadBackgroundLiveness.ts";
 
 describe("ThreadBackgroundLiveness", () => {
+  it("uses the latest user mark across background jobs and restores the previous request", () => {
+    const service = ThreadBackgroundLiveness.make();
+    const job = {
+      threadId: "t",
+      taskType: "local_bash",
+      status: undefined,
+      createdAt: "2026-01-01T00:00:00Z",
+    };
+    for (const taskId of ["b", "a"]) {
+      service.recordTaskLiveness({
+        ...job,
+        kind: "started",
+        taskId,
+        activityId: EventId.make(taskId),
+      });
+      service.recordTaskLiveness({
+        ...job,
+        kind: "updated",
+        taskId,
+        wait: "input",
+        activityId: EventId.make("mark-" + taskId),
+      });
+    }
+    expect(service.getInputRequest("t")?.id).toBe("mark-b");
+    service.recordTaskLiveness({
+      ...job,
+      kind: "updated",
+      taskId: "a",
+      activityId: EventId.make("new"),
+      markedAt: "2026-01-01T00:01:00Z",
+      wait: "input",
+    });
+    expect(service.getInputRequest("t")?.id).toBe("new");
+    service.recordTaskLiveness({ ...job, kind: "updated", taskId: "a", wait: null });
+    expect(service.getInputRequest("t")?.id).toBe("mark-b");
+    service.recordTaskLiveness({ ...job, kind: "completed", taskId: "b" });
+    expect(service.getInputRequest("t")).toBeNull();
+  });
   it("distinguishes monitor wakes from unmarked background shells", () => {
     const service = ThreadBackgroundLiveness.make();
     const input = { threadId: "t", taskId: "one", taskType: "local_bash", status: undefined };

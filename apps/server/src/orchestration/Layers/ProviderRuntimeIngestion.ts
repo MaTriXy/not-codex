@@ -2044,6 +2044,7 @@ const make = Effect.gen(function* () {
           threadBackgroundLiveness.recordTaskLiveness({
             activityId: event.eventId,
             createdAt: event.payload.backgroundStartedAt ?? event.createdAt,
+            markedAt: event.createdAt,
             wait: event.type === "task.updated" ? event.payload.backgroundWait : undefined,
             threadId: thread.id,
             taskId: payload.taskId,
