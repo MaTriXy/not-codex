@@ -11,6 +11,11 @@ is off by default.
 
 When you return a settled thread to the active list in the web or desktop sidebar, it appears at the top. Other threads keep their positions.
 
+Not Codex checks the project branch for a pull request when an agent finishes a turn.
+It also checks branches in the background. Your explicit links take priority.
+On web and desktop, click an automatically detected PR number in the sidebar and select **Unlink** to hide it.
+The PR stays hidden in that thread after you reload. Link it again to restore it.
+
 Right-click a pull request link in a thread and choose **Link to thread** to show that pull request
 in the sidebar. Right-click the same link and choose **Unlink from thread** to remove it.
 

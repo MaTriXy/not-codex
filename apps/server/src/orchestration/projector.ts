@@ -300,6 +300,9 @@ export function projectEvent(
             worktreePath: payload.worktreePath,
             ...(payload.sideChatOf ? { sideChatOf: payload.sideChatOf } : {}),
             ...(payload.forkedFrom ? { forkedFrom: payload.forkedFrom } : {}),
+            ...(payload.pullRequestDiscovery !== undefined
+              ? { pullRequestDiscovery: payload.pullRequestDiscovery }
+              : {}),
             ...(payload.linkedPullRequest
               ? {
                   linkedPullRequest: payload.linkedPullRequest,
@@ -482,6 +485,9 @@ export function projectEvent(
               ? { projectId: payload.workspaceMove.projectId, session: null }
               : {}),
             ...(payload.worktreePath !== undefined ? { worktreePath: payload.worktreePath } : {}),
+            ...(payload.pullRequestDiscovery !== undefined
+              ? { pullRequestDiscovery: payload.pullRequestDiscovery }
+              : {}),
             ...(payload.linkedPullRequest !== undefined
               ? {
                   linkedPullRequest: payload.linkedPullRequest,

@@ -36,6 +36,18 @@ describe("settlementPullRequestState", () => {
   const closed = { number: 42, url, state: "closed" as const };
   const merged = { ...closed, state: "merged" as const, terminalAt: FRESH };
 
+  it("does not settle a dismissed branch PR on refresh", () => {
+    const remembered = {
+      ...thread,
+      linkedPullRequest: null,
+      pullRequestDiscovery: { branchPullRequest: link, dismissed: [url + "/files"] },
+    };
+    expect(settlementPullRequestState(remembered, merged, merged)).toBeNull();
+    expect(
+      settlementPullRequestState({ ...remembered, pullRequestDiscovery: null }, merged, null),
+    ).toBe("merged");
+  });
+
   it("keeps unfinished batches active and uses the latest owned outcome", () => {
     const other = { ...link, number: 43, url: url.replace("42", "43") };
     const multiple = { ...thread, additionalPullRequests: [other] };

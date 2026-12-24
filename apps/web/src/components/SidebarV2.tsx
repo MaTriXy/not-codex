@@ -1,3 +1,4 @@
+import { visibleThreadPullRequest, visibleBranchStatus } from "@notcodex/shared/sourceControl";
 import { threadWorkspaceMenuItems } from "./threadActionMenu.logic";
 import { openWorkspaceMove } from "~/state/threadWorkspace";
 import { useForkThread } from "../hooks/useForkThread";
@@ -686,13 +687,14 @@ const SidebarV2Row = memo(function SidebarV2Row(props: {
         })
       : null,
   );
-  const linkedPullRequestStatus = useLinkedThreadPullRequest(
-    thread.environmentId,
-    thread.linkedPullRequest,
+  const prTarget = visibleThreadPullRequest(thread);
+  const linkedPullRequestStatus = useLinkedThreadPullRequest(thread.environmentId, prTarget);
+  const branchPr = visibleBranchStatus(
+    thread,
+    resolveThreadPr(thread.branch, gitStatus.data ?? null),
   );
-  const branchPr = resolveThreadPr(thread.branch, gitStatus.data ?? null);
   const linkedPr = linkedPullRequestStatus?.pr ?? null;
-  const pr = thread.linkedPullRequest == null ? branchPr : linkedPr;
+  const pr = thread.linkedPullRequest == null ? (branchPr ?? linkedPr) : linkedPr;
   const additionalPrs = useAdditionalPullRequests(
     thread.environmentId,
     thread.additionalPullRequests,
@@ -1010,25 +1012,26 @@ const SidebarV2Row = memo(function SidebarV2Row(props: {
     </span>
   );
 
-  const prBadge = thread.additionalPullRequests?.length ? (
-    <ThreadPullRequestMenu thread={thread} primary={linkedPr} additional={additionalPrs} />
-  ) : prStatus && pr ? (
-    <button
-      type="button"
-      onClick={handlePrClick}
-      className={cn(
-        "shrink-0 font-mono text-xs hover:underline",
-        variant === "slim" && variantAction === "unsettle"
-          ? props.isActive
-            ? "text-muted-foreground/70"
-            : "text-muted-foreground/35 transition-colors group-hover/v2-row:text-muted-foreground/65"
-          : prStatus.colorClass,
-      )}
-      aria-label={prStatus.tooltip}
-    >
-      #{pr.number}
-    </button>
-  ) : null;
+  const prBadge =
+    thread.additionalPullRequests?.length || (!thread.linkedPullRequest && prTarget) ? (
+      <ThreadPullRequestMenu thread={thread} primary={linkedPr} additional={additionalPrs} />
+    ) : prStatus && pr ? (
+      <button
+        type="button"
+        onClick={handlePrClick}
+        className={cn(
+          "shrink-0 font-mono text-xs hover:underline",
+          variant === "slim" && variantAction === "unsettle"
+            ? props.isActive
+              ? "text-muted-foreground/70"
+              : "text-muted-foreground/35 transition-colors group-hover/v2-row:text-muted-foreground/65"
+            : prStatus.colorClass,
+        )}
+        aria-label={prStatus.tooltip}
+      >
+        #{pr.number}
+      </button>
+    ) : null;
 
   if (variant === "slim") {
     return (

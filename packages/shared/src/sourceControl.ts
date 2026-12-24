@@ -1,4 +1,5 @@
 import type {
+  ThreadPullRequestDiscovery,
   ThreadLinkedPullRequest,
   SourceControlProviderInfo,
   SourceControlProviderKind,
@@ -342,15 +343,47 @@ function claim(host: string, match: RegExpExecArray | null): ChangeRequestLink |
 
 /** The first link stays in the original field for older servers and clients. */
 export function threadPullRequests(
-  thread:
-    | {
-        readonly linkedPullRequest?: ThreadLinkedPullRequest | null | undefined;
-        readonly additionalPullRequests?: readonly ThreadLinkedPullRequest[] | null | undefined;
-      }
-    | null
-    | undefined,
+  thread: DiscoveryThread | null | undefined,
 ): readonly ThreadLinkedPullRequest[] {
   return thread?.linkedPullRequest
     ? [thread.linkedPullRequest, ...(thread.additionalPullRequests ?? [])]
     : [];
+}
+
+type DiscoveryThread = {
+  readonly additionalPullRequests?: readonly ThreadLinkedPullRequest[] | null | undefined;
+  readonly pullRequestDiscovery?: ThreadPullRequestDiscovery | null | undefined;
+  readonly linkedPullRequest?: ThreadLinkedPullRequest | null | undefined;
+};
+
+export function isDismissedPullRequest(thread: DiscoveryThread, url: string) {
+  return (
+    thread.pullRequestDiscovery?.dismissed.some(
+      (hidden) => hidden === url || matchesLinkedPullRequestUrl({ url: hidden }, url),
+    ) ?? false
+  );
+}
+
+/** Explicit links take precedence over a branch result. Never re-show a dismissed PR. */
+export function visibleThreadPullRequest(thread: DiscoveryThread | null | undefined) {
+  if (!thread) return null;
+  if (thread.linkedPullRequest) return thread.linkedPullRequest;
+  const branch = thread.pullRequestDiscovery?.branchPullRequest;
+  return branch && !isDismissedPullRequest(thread, branch.url) ? branch : null;
+}
+
+export function visibleThreadPullRequests(
+  thread: DiscoveryThread | null | undefined,
+): readonly ThreadLinkedPullRequest[] {
+  const links = threadPullRequests(thread);
+  if (links.length) return links;
+  const branch = visibleThreadPullRequest(thread);
+  return branch ? [branch] : [];
+}
+
+export function visibleBranchStatus<T extends { readonly url: string }>(
+  thread: DiscoveryThread,
+  pr: T | null,
+) {
+  return pr && !isDismissedPullRequest(thread, pr.url) ? pr : null;
 }

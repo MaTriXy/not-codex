@@ -1,3 +1,4 @@
+import { visibleBranchStatus } from "@notcodex/shared/sourceControl";
 import { refSearchMatcher } from "@notcodex/shared/git";
 import { scopeProjectRef, scopeThreadRef } from "@notcodex/client-runtime/environment";
 import {
@@ -537,7 +538,10 @@ export function BranchToolbarBranchSelector({
   });
 
   // PR pill shown next to the branch selector when the active branch has one.
-  const branchPr = resolveThreadPr(resolvedActiveBranch, branchStatusQuery.data ?? null);
+  const branchPr = visibleBranchStatus(
+    serverThread ?? {},
+    resolveThreadPr(resolvedActiveBranch, branchStatusQuery.data ?? null),
+  );
   const branchPrStatus = prStatusIndicator(branchPr, branchStatusQuery.data?.sourceControlProvider);
   // Action-oriented tooltip (the pill opens the PR), distinct from the sidebar's
   // state-description tooltip.

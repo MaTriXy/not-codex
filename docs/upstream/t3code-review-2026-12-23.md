@@ -2058,7 +2058,7 @@ It adds an index for extra links, including those on archived threads.
 Both web sidebar layouts support individual removal.
 An unfinished link blocks settlement from a PR.
 A finished agent link needs branch or stack evidence before it can settle the thread.
-Automatic discovery remains open.
+The branch discovery update below adds automatic links for the project repository.
 
 ### PR stacks and V2 ownership
 
@@ -2088,6 +2088,25 @@ A render test covers a command after a completed MCP call.
 
 The published-theme change in `95079654a3` depends on the environment theme service in `c1c2d5401d`.
 It does not change local theme files. Not Codex keeps its existing defaults for those files.
+
+### Branch pull requests in the V2 engine
+
+For `6a555d1133`, the server checks the branch again when the provider finishes a turn.
+A cached empty result cannot hide a PR that the agent just opened.
+The server confirms the repository and the PR before saving the result.
+The engine rejects a delayed update if the checkout, project, branch or previous result changed.
+
+- `6061e69512` reads Git refs without calculating working tree changes.
+- `074a0d35be` groups threads by project, checkout and branch for startup checks.
+- `ad21b76b17` limits startup checks to 64 recent settled threads and skips settled threads on periodic checks.
+- `f9d13c1887` reads only branch metadata from SQLite.
+- `2a468acfed` limits each periodic scan to four idle branches without a PR.
+
+Migration 66 stores the discovered PR and the links that the user removed.
+For `dad1199131`, removal also hides the same PR in live branch status.
+A later explicit link restores it. An automatic match does not claim ownership for settlement.
+For `b720a66cc7`, discovery preserves removals across refreshes.
+Discovery in additional tracked repositories and persistent provider status snapshots remain open.
 
 ## Continuing the review
 

@@ -973,6 +973,37 @@ it.layer(GitManagerTestLayer)("GitManager", (it) => {
     }),
   );
 
+  it.effect("discovers a different branch after a turn even with a cached miss", () =>
+    Effect.gen(function* () {
+      const cwd = yield* makeTempDir("notcodex-git-manager-");
+      yield* initRepo(cwd);
+      const branch = "feature/after-turn";
+      const remote = yield* createBareRemote();
+      yield* runGit(cwd, ["remote", "add", "origin", remote]);
+      yield* runGit(cwd, ["checkout", "-b", branch]);
+      yield* runGit(cwd, ["push", "-u", "origin", branch]);
+      yield* runGit(cwd, ["checkout", "main"]);
+      const pr = {
+        number: 113,
+        title: "Created by provider",
+        url: "https://github.com/collaborator/example-repo/pull/113",
+        baseRefName: "main",
+        headRefName: branch,
+        state: "OPEN",
+      };
+      const { manager, ghCalls } = yield* makeManager({
+        ghScenario: {
+          // @effect-diagnostics-next-line preferSchemaOverJson:off
+          prListSequence: ["[]", JSON.stringify([pr])],
+        },
+      });
+      expect(yield* manager.branchPullRequest({ cwd, branch })).toBeNull();
+      expect(yield* manager.branchPullRequest({ cwd, branch })).toBeNull();
+      expect((yield* manager.branchPullRequest({ cwd, branch, refresh: true }))?.number).toBe(113);
+      expect(ghCalls.filter((call) => call.startsWith("pr list "))).toHaveLength(2);
+    }),
+  );
+
   it.effect("status skips the provider lookup for a branch that was never pushed", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("notcodex-git-manager-");

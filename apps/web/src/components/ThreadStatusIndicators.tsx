@@ -8,7 +8,11 @@ import type { EnvironmentId, ThreadLinkedPullRequest, VcsStatusResult } from "@n
 import { CloudIcon, FolderGit2Icon, GitPullRequestIcon, TerminalIcon } from "lucide-react";
 import { useMemo } from "react";
 import { resolveThreadPullRequestChains } from "@notcodex/shared/threadPullRequests";
-import { threadPullRequests } from "@notcodex/shared/sourceControl";
+import {
+  visibleThreadPullRequests,
+  visibleThreadPullRequest,
+  visibleBranchStatus,
+} from "@notcodex/shared/sourceControl";
 import { useOpenPrLink } from "../lib/openPullRequestLink";
 import { useAtomCommand } from "../state/use-atom-command";
 import { threadEnvironment } from "../state/threads";
@@ -55,7 +59,7 @@ export function ThreadPullRequestMenu({
   primary: ThreadPr;
   additional: readonly NonNullable<ThreadPr>[];
 }) {
-  const links = threadPullRequests(thread);
+  const links = visibleThreadPullRequests(thread);
   const openPrLink = useOpenPrLink();
   const update = useAtomCommand(threadEnvironment.updateMetadata);
   if (!links.length) return null;
@@ -67,7 +71,8 @@ export function ThreadPullRequestMenu({
         className="shrink-0 font-mono text-xs text-muted-foreground hover:text-foreground hover:underline"
         onClick={(event) => event.stopPropagation()}
       >
-        #{links[0]!.number} +{links.length - 1}
+        #{links[0]!.number}
+        {links.length > 1 ? " +" + (links.length - 1) : null}
       </PopoverTrigger>
       <PopoverPopup
         side="bottom"
@@ -342,14 +347,12 @@ export function ThreadRowLeadingStatus({ thread }: { thread: SidebarThreadSummar
       [thread.environmentId, thread.projectId],
     ),
   );
+  const prTarget = visibleThreadPullRequest(thread);
   const threadProjectCwd = threadProject?.workspaceRoot ?? null;
   const gitCwd = thread.worktreePath ?? threadProjectCwd;
-  const linkedPullRequest = useLinkedThreadPullRequest(
-    thread.environmentId,
-    thread.linkedPullRequest,
-  );
+  const linkedPullRequest = useLinkedThreadPullRequest(thread.environmentId, prTarget);
   const gitStatus = useEnvironmentQuery(
-    thread.linkedPullRequest == null && thread.branch != null && gitCwd !== null
+    prTarget == null && thread.branch != null && gitCwd !== null
       ? vcsEnvironment.status({
           environmentId: thread.environmentId,
           input: { cwd: gitCwd },
@@ -357,8 +360,8 @@ export function ThreadRowLeadingStatus({ thread }: { thread: SidebarThreadSummar
       : null,
   );
   const pr =
-    thread.linkedPullRequest == null
-      ? resolveThreadPr(thread.branch, gitStatus.data)
+    prTarget == null
+      ? visibleBranchStatus(thread, resolveThreadPr(thread.branch, gitStatus.data))
       : (linkedPullRequest?.pr ?? null);
   const prStatus = prStatusIndicator(
     pr,

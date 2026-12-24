@@ -6894,6 +6894,67 @@ describe("ProviderCommandReactor", () => {
       },
     );
 
+  it("persists branch discovery without changing activity and rejects stale V2 results", async () => {
+    const h = await createHarness();
+    const threadId = ThreadId.make("thread-1");
+    const projectId = asProjectId("project-1");
+    const target = {
+      projectId,
+      repository: "owner/project",
+      number: 42,
+      url: "https://github.com/owner/project/pull/42",
+    };
+    const branch = (name: string) =>
+      h.runEffect(
+        h.engine.dispatch({
+          type: "thread.meta.update",
+          threadId,
+          commandId: CommandId.make("branch-" + name),
+          branch: name,
+        }),
+      );
+    const sync = (id: string, expectedUrl: string | null) =>
+      h.runEffect(
+        h.engine.dispatch({
+          type: "thread.pull-request.sync",
+          threadId,
+          projectId,
+          commandId: CommandId.make(id),
+          workspaceRoot: h.projectRoot,
+          worktreePath: null,
+          branch: "feature",
+          expectedUrl,
+          branchPullRequest: target,
+        }),
+      );
+    const manual = (action: "link" | "unlink") =>
+      h.runEffect(
+        h.engine.dispatch({
+          type: "thread.meta.update",
+          threadId,
+          commandId: CommandId.make("manual-" + action),
+          pullRequestLinks: { action, targets: [target] },
+        }),
+      );
+    await branch("feature");
+    const before = (await h.detail())?.updatedAt;
+    await sync("found", null);
+    expect((await h.detail())?.updatedAt).toBe(before);
+    expect((await h.detail())?.pullRequestDiscovery).toEqual({
+      branchPullRequest: target,
+      dismissed: [],
+    });
+    await manual("unlink");
+    await sync("refresh", target.url);
+    expect((await h.detail())?.pullRequestDiscovery?.dismissed).toEqual([target.url]);
+    await manual("link");
+    expect((await h.detail())?.pullRequestDiscovery?.dismissed).toEqual([]);
+    await branch("other");
+    expect((await h.detail())?.pullRequestDiscovery?.branchPullRequest).toBeNull();
+    await expect(sync("late", null)).rejects.toThrow(/branch/);
+    expect((await h.detail())?.linkedPullRequest?.url).toBe(target.url);
+  });
+
   it("binds PR links to the active V2 caller and preserves manual links", async () => {
     const h = await createHarness();
     const turn = turnFor("thread-1");

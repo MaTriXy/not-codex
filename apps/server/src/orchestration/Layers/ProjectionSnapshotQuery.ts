@@ -30,6 +30,7 @@ import {
   type OrchestrationThreadShell,
   ModelSelection,
   ProjectId,
+  ThreadPullRequestDiscovery,
   ThreadLinkedPullRequest,
   ThreadId,
 } from "@notcodex/contracts";
@@ -107,6 +108,7 @@ const ProjectionThreadDbRowSchema = ProjectionThread.mapFields(
     pendingMergeBackFrom: Schema.optional(Schema.NullOr(ThreadId)),
     forkSource: Schema.NullOr(Schema.fromJsonString(StoredForkSource)),
     linkedPullRequest: Schema.NullOr(Schema.fromJsonString(ThreadLinkedPullRequest)),
+    pullRequestDiscovery: Schema.NullOr(Schema.fromJsonString(ThreadPullRequestDiscovery)),
     additionalPullRequests: Schema.NullOr(
       Schema.fromJsonString(Schema.Array(ThreadLinkedPullRequest)),
     ),
@@ -411,6 +413,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           (SELECT source_json FROM orchestration_v2_thread_forks f WHERE f.thread_id=projection_threads.thread_id) AS "forkSource",
           linked_pull_request_json AS "linkedPullRequest",
           additional_pull_requests_json AS "additionalPullRequests",
+          pull_request_discovery_json AS "pullRequestDiscovery",
           latest_turn_id AS "latestTurnId",
           created_at AS "createdAt",
           updated_at AS "updatedAt",
@@ -451,6 +454,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           (SELECT source_json FROM orchestration_v2_thread_forks f WHERE f.thread_id=projection_threads.thread_id) AS "forkSource",
           linked_pull_request_json AS "linkedPullRequest",
           additional_pull_requests_json AS "additionalPullRequests",
+          pull_request_discovery_json AS "pullRequestDiscovery",
           latest_turn_id AS "latestTurnId",
           created_at AS "createdAt",
           updated_at AS "updatedAt",
@@ -493,6 +497,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           (SELECT source_json FROM orchestration_v2_thread_forks f WHERE f.thread_id=projection_threads.thread_id) AS "forkSource",
           linked_pull_request_json AS "linkedPullRequest",
           additional_pull_requests_json AS "additionalPullRequests",
+          pull_request_discovery_json AS "pullRequestDiscovery",
           latest_turn_id AS "latestTurnId",
           created_at AS "createdAt",
           updated_at AS "updatedAt",
@@ -932,6 +937,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           (SELECT source_json FROM orchestration_v2_thread_forks f WHERE f.thread_id=projection_threads.thread_id) AS "forkSource",
           linked_pull_request_json AS "linkedPullRequest",
           additional_pull_requests_json AS "additionalPullRequests",
+          pull_request_discovery_json AS "pullRequestDiscovery",
           latest_turn_id AS "latestTurnId",
           created_at AS "createdAt",
           updated_at AS "updatedAt",
@@ -1663,6 +1669,9 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
                 ...(row.linkedPullRequest === null
                   ? {}
                   : { linkedPullRequest: row.linkedPullRequest }),
+                ...(row.pullRequestDiscovery
+                  ? { pullRequestDiscovery: row.pullRequestDiscovery }
+                  : {}),
                 ...(row.additionalPullRequests
                   ? { additionalPullRequests: row.additionalPullRequests }
                   : {}),
@@ -1885,6 +1894,9 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
                   ...(row.linkedPullRequest === null
                     ? {}
                     : { linkedPullRequest: row.linkedPullRequest }),
+                  ...(row.pullRequestDiscovery
+                    ? { pullRequestDiscovery: row.pullRequestDiscovery }
+                    : {}),
                   ...(row.additionalPullRequests
                     ? { additionalPullRequests: row.additionalPullRequests }
                     : {}),
@@ -2029,6 +2041,9 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
                       ...(row.linkedPullRequest === null
                         ? {}
                         : { linkedPullRequest: row.linkedPullRequest }),
+                      ...(row.pullRequestDiscovery
+                        ? { pullRequestDiscovery: row.pullRequestDiscovery }
+                        : {}),
                       ...(row.additionalPullRequests
                         ? { additionalPullRequests: row.additionalPullRequests }
                         : {}),
@@ -2183,6 +2198,9 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
                   ...(row.linkedPullRequest === null
                     ? {}
                     : { linkedPullRequest: row.linkedPullRequest }),
+                  ...(row.pullRequestDiscovery
+                    ? { pullRequestDiscovery: row.pullRequestDiscovery }
+                    : {}),
                   ...(row.additionalPullRequests
                     ? { additionalPullRequests: row.additionalPullRequests }
                     : {}),
@@ -2448,6 +2466,9 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
         ...(threadRow.value.linkedPullRequest === null
           ? {}
           : { linkedPullRequest: threadRow.value.linkedPullRequest }),
+        ...(threadRow.value.pullRequestDiscovery
+          ? { pullRequestDiscovery: threadRow.value.pullRequestDiscovery }
+          : {}),
         ...(threadRow.value.additionalPullRequests
           ? { additionalPullRequests: threadRow.value.additionalPullRequests }
           : {}),
@@ -2603,6 +2624,9 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
         ...(threadRow.value.linkedPullRequest === null
           ? {}
           : { linkedPullRequest: threadRow.value.linkedPullRequest }),
+        ...(threadRow.value.pullRequestDiscovery
+          ? { pullRequestDiscovery: threadRow.value.pullRequestDiscovery }
+          : {}),
         ...(threadRow.value.additionalPullRequests
           ? { additionalPullRequests: threadRow.value.additionalPullRequests }
           : {}),

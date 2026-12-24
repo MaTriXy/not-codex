@@ -639,6 +639,7 @@ const makeOrchestrationProjectionPipeline = Effect.fn("makeOrchestrationProjecti
             branch: event.payload.branch,
             worktreePath: event.payload.worktreePath,
             linkedPullRequest: event.payload.linkedPullRequest ?? null,
+            pullRequestDiscovery: event.payload.pullRequestDiscovery ?? null,
             additionalPullRequests: event.payload.additionalPullRequests ?? null,
             latestTurnId: null,
             createdAt: event.payload.createdAt,
@@ -839,6 +840,9 @@ const makeOrchestrationProjectionPipeline = Effect.fn("makeOrchestrationProjecti
               : {}),
             ...(event.payload.worktreePath !== undefined
               ? { worktreePath: event.payload.worktreePath }
+              : {}),
+            ...(event.payload.pullRequestDiscovery !== undefined
+              ? { pullRequestDiscovery: event.payload.pullRequestDiscovery }
               : {}),
             ...(event.payload.linkedPullRequest !== undefined
               ? {
