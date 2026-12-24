@@ -46,7 +46,12 @@ import {
   type PendingRequestResult,
 } from "./DelegatedQuestions.ts";
 import { taskReport, taskNeedsInput } from "./TaskNoticeStore.ts";
-import { followUpSource, stillDelegated } from "./DelegatedFollowUp.ts";
+import {
+  planFollowUp,
+  followUpDispatch,
+  followUpSource,
+  stillDelegated,
+} from "./DelegatedFollowUp.ts";
 import { makeProviderCaller, type ProviderCaller } from "./WorktreeHandoff.ts";
 
 export const taskAccess = currentSessionAccess("delegation");
@@ -425,19 +430,16 @@ export const makeDelegatedTasks = Effect.gen(function* () {
     ]);
     // Check the receipt after reading the child. A simultaneous retry
     // may already have changed its latest run to the one we requested.
-    const origin = yield* followUpSource(sql, input.threadId, parent.id, scope.providerInstanceId);
+    const plan = yield* planFollowUp(sql, input, (running) =>
+      followUpSource(sql, input.threadId, parent.id, scope.providerInstanceId, running),
+    );
     const previous = yield* sendReceipt(scope, taskId, fingerprint);
     if (previous) return previous;
-    if (!origin || (yield* isChild(parent.id)))
+    if (!plan || (yield* isChild(parent.id)))
       return yield* fail("Send only to a child whose last task belongs to this thread.");
-    const live =
-      !input.freshContext &&
-      input.mode !== "queue" &&
-      (origin.busy || input.mode === "steer" || input.mode === "restart");
-    const target = live
-      ? yield* followUpSource(sql, input.threadId, parent.id, scope.providerInstanceId, true)
-      : origin;
-    if (!target || (live && !target.turnId))
+    const { origin, active: attempt, delivery } = plan;
+    const target = attempt ?? origin;
+    if (delivery === "restarted" && !attempt?.turnId)
       return yield* fail(
         "No active child turn can receive the instruction. Use queue for a separate turn.",
       );
@@ -457,18 +459,12 @@ export const makeDelegatedTasks = Effect.gen(function* () {
           creationSource: "delegation",
           attachments: [],
           ...(input.freshContext ? { freshContext: true } : {}),
-          dispatchMode: live
-            ? input.mode === "restart"
-              ? { type: "restart_active", targetRunId: target.runId }
-              : { type: "steer_active", targetRunId: target.runId }
-            : origin.busy
-              ? { type: "queue_after_active" }
-              : { type: "start_immediately" },
+          dispatchMode: followUpDispatch(delivery, target.runId),
         },
         {
           delegation: {
             followUpTo: origin.runId,
-            ...(live && target.turnId ? { followUpTurn: target.turnId } : {}),
+            ...(attempt?.turnId ? { followUpTurn: attempt.turnId } : {}),
             origin: {
               parentThreadId: parent.id,
               parentRunId: source.runId,
@@ -482,6 +478,9 @@ export const makeDelegatedTasks = Effect.gen(function* () {
         },
       )
       .pipe(
+        // A concurrent retry may still target a turn that finished before
+        // dispatch. Only the scoped receipt and fingerprint below can accept it.
+        Effect.catchTag("OrchestrationCommandIdConflictError", () => Effect.void),
         Effect.catchTag("OrchestrationCommandInvariantError", () =>
           fail("The child is busy, unavailable or outside the parent’s permissions."),
         ),

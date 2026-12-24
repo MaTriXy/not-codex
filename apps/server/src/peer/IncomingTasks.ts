@@ -2,7 +2,8 @@ import { receivedQuestions } from "./ReceivedQuestions.ts";
 import { decodeQuestion, matchAnswers } from "../orchestration-v2/DelegatedQuestions.ts";
 import type { PeerQuestion } from "./TaskProtocol.ts";
 import * as Crypto from "effect/Crypto";
-import { liveFollowUp, peerSource } from "./FollowUp.ts";
+import { planFollowUp, followUpDispatch } from "../orchestration-v2/DelegatedFollowUp.ts";
+import { peerSource } from "./FollowUp.ts";
 import { PeerSend } from "./TaskProtocol.ts";
 import * as Option from "effect/Option";
 import {
@@ -182,72 +183,64 @@ export const makeIncomingTasks = Effect.gen(function* () {
     const existing = yield* lookup(clientId, taskId);
     if (!existing) {
       const grant = yield* grants.read(clientId);
-      const previous = yield* peerSource(sql, clientId, threadId, sourceTaskId);
+      const plan = yield* planFollowUp(sql, input, (running) =>
+        peerSource(sql, clientId, threadId, sourceTaskId, running),
+      );
       const child = yield* query.getThreadShellById(threadId);
       if (
         !grant ||
-        !previous ||
+        !plan ||
         Option.isNone(child) ||
         child.value.projectId !== grant.projectId ||
         !allowedModes(grant.mode, senderMode).includes(child.value.runtimeMode)
       )
         return yield* refuse("The link no longer owns this thread.");
-      const live = liveFollowUp(input, !!previous.busy);
-      const active = live
-        ? yield* peerSource(sql, clientId, threadId, sourceTaskId, true)
-        : undefined;
-      if (live && !active?.turnId)
+      const { origin: previous, delivery, active } = plan;
+      if (delivery === "restarted" && !active?.turnId)
         return yield* refuse("No active provider turn. Queue a separate turn.");
       const key = yield* digest(clientId + ":" + taskId);
       const messageId = MessageId.make("peer-instruction-" + key);
-      const restart = input.mode === "restart";
       const joined = active?.turnId
         ? { runId: active.runId, turnId: active.turnId, taskId: active.taskId }
         : undefined;
-      yield* engine.dispatch(
-        {
-          type: "message.dispatch",
-          commandId: CommandId.make("peer-send-" + key),
-          threadId,
-          messageId,
-          text: input.message,
-          createdBy: "agent",
-          creationSource: "delegation",
-          attachments: [],
-          ...(input.freshContext ? { freshContext: true } : {}),
-          dispatchMode: joined
-            ? restart
-              ? { type: "restart_active", targetRunId: joined.runId }
-              : { type: "steer_active", targetRunId: joined.runId }
-            : previous.busy
-              ? { type: "queue_after_active" }
-              : { type: "start_immediately" },
-        },
-        {
-          peerStart: {
-            clientId,
-            taskId,
-            fingerprint,
-            root: grant.root,
-            projectId: grant.projectId,
-            runtimeMode: child.value.runtimeMode,
-            followUp: {
-              messageId,
-              sourceTaskId,
-              previousRunId: previous.runId,
-              senderMode,
-              delivery: joined
-                ? restart
-                  ? "restarted"
-                  : "steered"
-                : previous.busy
-                  ? "queued"
-                  : "started",
-              ...(joined ? { live: joined } : {}),
+      yield* engine
+        .dispatch(
+          {
+            type: "message.dispatch",
+            commandId: CommandId.make("peer-send-" + key),
+            threadId,
+            messageId,
+            text: input.message,
+            createdBy: "agent",
+            creationSource: "delegation",
+            attachments: [],
+            ...(input.freshContext ? { freshContext: true } : {}),
+            dispatchMode: followUpDispatch(delivery, joined?.runId ?? previous.runId),
+          },
+          {
+            peerStart: {
+              clientId,
+              taskId,
+              fingerprint,
+              root: grant.root,
+              projectId: grant.projectId,
+              runtimeMode: child.value.runtimeMode,
+              followUp: {
+                messageId,
+                sourceTaskId,
+                previousRunId: previous.runId,
+                senderMode,
+                delivery,
+                ...(joined ? { live: joined } : {}),
+              },
             },
           },
-        },
-      );
+        )
+        .pipe(
+          // Delivery can change between identical retries. Require the same
+          // client, fingerprint and child on the stored receipt below.
+          Effect.catchTag("OrchestrationCommandIdConflictError", () => Effect.void),
+        );
     }
     const accepted = existing ?? (yield* lookup(clientId, taskId));
     if (

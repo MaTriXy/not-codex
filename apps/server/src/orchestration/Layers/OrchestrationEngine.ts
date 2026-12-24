@@ -1,5 +1,9 @@
 import { peerSource } from "../../peer/FollowUp.ts";
-import { followUpSource, stillDelegated } from "../../orchestration-v2/DelegatedFollowUp.ts";
+import {
+  finishedSteerTarget,
+  followUpSource,
+  stillDelegated,
+} from "../../orchestration-v2/DelegatedFollowUp.ts";
 import { allowedModes } from "../../orchestration-v2/DelegationCatalog.ts";
 import { makeManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
 import {
@@ -638,9 +642,36 @@ const makeOrchestrationEngine = Effect.gen(function* () {
           "orchestration.aggregate_id": aggregateRef.aggregateId,
         });
 
+        // Resolve a delegated steer under the command lock. A replacement
+        // attempt or a new owner must never inherit this instruction.
+        const original = envelope.command;
+        const peerFollow = envelope.peerStart?.followUp;
+        const targetTurn = peerFollow?.live?.turnId ?? envelope.delegation?.followUpTurn;
+        const previousRun = peerFollow?.previousRunId ?? envelope.delegation?.followUpTo;
+        const reroute =
+          original.type === "message.dispatch" &&
+          original.dispatchMode.type === "steer_active" &&
+          "targetRunId" in original.dispatchMode &&
+          targetTurn &&
+          previousRun &&
+          original.dispatchMode.targetRunId === previousRun &&
+          !commandReadModel.threads.find((t) => t.id === original.threadId)?.session
+            ?.activeTurnId &&
+          (yield* finishedSteerTarget(sql, original.threadId, previousRun, targetTurn).pipe(
+            Effect.mapError(
+              (cause) =>
+                new OrchestrationCommandInvariantError({
+                  commandType: original.type,
+                  detail: "Could not verify the completed child turn.",
+                  cause,
+                }),
+            ),
+          ));
+        const requested = reroute
+          ? { ...original, dispatchMode: { type: "start_immediately" as const } }
+          : original;
         // A fresh turn never attaches to an active provider session. Normalize
         // before checking receipts so a retry observes the same queue intent.
-        const requested = envelope.command;
         const effective =
           requested.type === "message.dispatch" &&
           requested.freshContext &&
@@ -826,7 +857,11 @@ const makeOrchestrationEngine = Effect.gen(function* () {
             commandType: canonicalCommand.type,
             detail: "Choose a finished turn that is still in the source thread.",
           });
-        const peerStart = envelope.peerStart;
+        let peerStart = envelope.peerStart;
+        if (reroute && peerStart && peerFollow) {
+          const { live: _live, ...separate } = peerFollow;
+          peerStart = { ...peerStart, followUp: { ...separate, delivery: "started" } };
+        }
         if (peerStart) {
           const changed = new OrchestrationCommandInvariantError({
             commandType: canonicalCommand.type,
@@ -1203,7 +1238,7 @@ const makeOrchestrationEngine = Effect.gen(function* () {
                   delegation &&
                   (event.type === "thread.turn-start-requested" ||
                     event.type === "thread.created" ||
-                    (delegation.followUpTurn && event.type === "thread.message-sent"))
+                    (!reroute && delegation.followUpTurn && event.type === "thread.message-sent"))
                 )
                   return {
                     ...event,
@@ -1236,7 +1271,7 @@ const makeOrchestrationEngine = Effect.gen(function* () {
             envelope.origin,
             source?.history,
             stopOwner,
-            envelope.peerStart,
+            peerStart,
           );
         });
         const commitMove = (target: ThreadId | readonly ThreadId[]) =>

@@ -8043,6 +8043,11 @@
       "sha": "1cb3a8c753047efc4fa00600105f5388de8fd7eb",
       "disposition": "defer",
       "notes": "Read delegated thread history with a separate project grant on web and mobile. General linked thread browsing and raw item reads still require a direct connection."
+    },
+    {
+      "sha": "3d77c2a00a4a1494936a79619b89ef588855872f",
+      "disposition": "port",
+      "notes": "Start a turn when a delegated steer reaches an idle child. Recheck the original attempt at dispatch. Keep local and linked retries on the same receipt."
     }
   ]
 }

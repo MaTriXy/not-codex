@@ -8,7 +8,6 @@ import type {
 } from "@notcodex/contracts";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/unstable/sql/SqlClient";
-import type { PeerSend } from "./TaskProtocol.ts";
 
 export type FollowUp = {
   readonly previousRunId: RunId;
@@ -33,8 +32,9 @@ export const peerSource = Effect.fn("PeerFollowUp.source")(function* (
     turnId: TurnId | null;
     instance: ProviderInstanceId;
     busy: number;
+    provider: string;
   }>`
- SELECT i.task_id AS taskId,r.run_id AS runId,a.provider_turn_id AS turnId,r.provider_instance_id AS instance,
+ SELECT r.provider,i.task_id AS taskId,r.run_id AS runId,a.provider_turn_id AS turnId,r.provider_instance_id AS instance,
  EXISTS(SELECT 1 FROM orchestration_v2_projection_runs work WHERE work.thread_id=r.thread_id
  AND work.status IN ('preparing','starting','running','queued')) AS busy
  FROM orchestration_v2_projection_runs r
@@ -59,11 +59,3 @@ export const peerSource = Effect.fn("PeerFollowUp.source")(function* (
  AND NOT EXISTS(SELECT 1 FROM peer_task_stops s WHERE s.client_id=i.client_id AND s.task_id=i.task_id AND r.status IN ('preparing','starting','running','queued'))`;
   return row;
 });
-
-export function liveFollowUp(input: Pick<PeerSend, "mode" | "freshContext">, busy: boolean) {
-  return (
-    !input.freshContext &&
-    input.mode !== "queue" &&
-    (busy || input.mode === "steer" || input.mode === "restart")
-  );
-}

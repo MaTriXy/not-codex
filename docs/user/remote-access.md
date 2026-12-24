@@ -322,7 +322,8 @@ Read a completed result with `task_status` before sending the next message.
 
 - Use `auto` to instruct an active agent or start a new turn in an idle thread.
 - Use `queue` for a separate turn. Save its `taskId` to check or cancel that turn.
-- Use `steer` to require an active turn. Check `read` for provider confirmation.
+- Use `steer` to guide a running turn or start a new turn in an idle thread.
+  During startup, `auto` and `steer` queue the message. Check `read` for confirmation of a live instruction.
 - Use `restart` to replace the active attempt.
 - Set `freshContext` to start a separate session without the previous conversation.
 

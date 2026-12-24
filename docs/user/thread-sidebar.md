@@ -387,7 +387,8 @@ The Agents panel shows one entry for the child. Use the earlier task ID for the 
 
 Ask the parent to update a running child. The default mode sends the instructions
 to the active turn when the provider supports steering. The task ID stays the same.
-Use `mode: "steer"` to require an active turn.
+Use `mode: "steer"` to guide the active turn or start a new turn when the child is idle.
+Both modes queue instructions during startup. Commands that need a separate turn also go into the queue when the child is busy.
 Use `mode: "restart"` to interrupt the current attempt and start a replacement.
 Set `freshContext: true` to start a separate session without the earlier conversation.
 
