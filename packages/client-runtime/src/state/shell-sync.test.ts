@@ -3,11 +3,15 @@ import {
   ThreadId,
   ORCHESTRATION_WS_METHODS,
   OrchestrationGetSnapshotError,
+  type OrchestrationThreadDetailSnapshot,
   type OrchestrationShellSnapshot,
   type OrchestrationShellResumable,
   type OrchestrationShellStreamItem,
   type OrchestrationSubscribeShellInput,
 } from "@notcodex/contracts";
+import { holdThreadPage } from "./idleThreadPages.ts";
+import { ThreadSnapshotLoader } from "./threadSnapshotHttp.ts";
+import { finished, running, page } from "./threadShellFixture.test-helpers.ts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -96,6 +100,10 @@ const makeCachedShell = Effect.fn("Test.makeCachedShell")(function* (
     refreshed,
   ),
   opening?: "relay" | "direct",
+  pages?: {
+    readonly enabled: boolean;
+    readonly save: Persistence.EnvironmentCacheStore["Service"]["saveThread"];
+  },
 ) {
   const inputs = yield* Queue.unbounded<OrchestrationSubscribeShellInput>();
   const writes = yield* Queue.unbounded<{
@@ -116,6 +124,8 @@ const makeCachedShell = Effect.fn("Test.makeCachedShell")(function* (
       ),
   } as unknown as WsRpcProtocolClient;
   const ready = readySession(client);
+  if (pages)
+    ready.initialConfig = Effect.succeed({ threadSnapshotPagination: pages.enabled } as never);
   const target =
     opening === "relay"
       ? new RelayConnectionTarget({ environmentId: TARGET.environmentId, label: TARGET.label })
@@ -145,7 +155,7 @@ const makeCachedShell = Effect.fn("Test.makeCachedShell")(function* (
     saveShell: (_id, snapshot, origin) =>
       Queue.offer(writes, { snapshot, origin }).pipe(Effect.asVoid),
     loadThread: () => Effect.succeedNone,
-    saveThread: () => Effect.void,
+    saveThread: pages?.save ?? (() => Effect.void),
     removeThread: () => Effect.void,
     loadServerConfig: () => Effect.succeedNone,
     saveServerConfig: () => Effect.void,
@@ -167,6 +177,7 @@ const makeCachedShell = Effect.fn("Test.makeCachedShell")(function* (
     }),
   );
   return {
+    supervisor,
     confirm: (migration = 86) =>
       Effect.gen(function* () {
         ready.environment = { ...ready.environment, databaseMigration: migration };
@@ -191,6 +202,138 @@ const makeCachedShell = Effect.fn("Test.makeCachedShell")(function* (
         Effect.map(Option.getOrThrow),
       ),
   };
+});
+
+const warmShell = Effect.fn("Test.warmShell")(function* (enabled = true) {
+  const requests = yield* Queue.unbounded<unknown>();
+  const replies = yield* Queue.unbounded<Option.Option<OrchestrationThreadDetailSnapshot>>();
+  const saved = yield* Queue.unbounded<unknown>();
+  const h = yield* makeCachedShell(
+    { ...held, origin: savedOrigin, threads: [running] },
+    Option.none(),
+    undefined,
+    {
+      enabled,
+      save: (environmentId, snapshot, guard) =>
+        Queue.offer(saved, { environmentId, snapshot, wanted: guard?.() }).pipe(Effect.asVoid),
+    },
+  ).pipe(
+    Effect.provideService(ThreadSnapshotLoader, {
+      load: (_, id, window) =>
+        Queue.offer(requests, { id, window }).pipe(Effect.andThen(Queue.take(replies))),
+    }),
+  );
+  yield* h.next;
+  yield* h.send({ kind: "thread-upserted", thread: finished, sequence: 43 });
+  yield* h.stateAt(43);
+  return {
+    ...h,
+    requests,
+    replies,
+    saved,
+    sync: Effect.gen(function* () {
+      yield* h.send({ kind: "synchronized", eventLogId: "saved", sequence: 45 });
+      yield* h.stateAt(45);
+      yield* TestClock.adjust("1 second");
+    }),
+  };
+});
+
+describe("idle pages during shell synchronization", () => {
+  it.effect("waits for replay and reads a bounded page without subscribing to the thread", () =>
+    Effect.gen(function* () {
+      const h = yield* warmShell();
+      yield* TestClock.adjust("1 second");
+      expect(yield* Queue.size(h.requests)).toBe(0);
+      yield* h.sync;
+      expect(yield* Queue.poll(h.requests)).toEqual(
+        Option.some({ id: finished.id, window: { turnLimit: 10 } }),
+      );
+      yield* Queue.offer(h.replies, Option.some(page));
+      expect(yield* Queue.take(h.saved)).toEqual({
+        environmentId: TARGET.environmentId,
+        snapshot: page,
+        wanted: true,
+      });
+      yield* h.send({
+        kind: "thread.patched",
+        threadId: finished.id,
+        sequence: 63,
+        patch: { title: "Renamed" },
+      });
+      yield* h.stateAt(63);
+      yield* TestClock.adjust("1 second");
+      expect(yield* Queue.size(h.requests)).toBe(0);
+    }),
+  );
+  it.effect("loads one page at a time and continues after a missing page", () =>
+    Effect.gen(function* () {
+      const h = yield* warmShell();
+      const next = {
+        ...finished,
+        id: ThreadId.make("next"),
+        latestTurn: { ...finished.latestTurn, completedAt: "2026-05-01T00:00:00.000Z" },
+      };
+      yield* h.send({ kind: "thread-upserted", sequence: 44, thread: next });
+      yield* h.stateAt(44);
+      yield* h.sync;
+      expect(yield* Queue.size(h.requests)).toBe(1);
+      expect(yield* Queue.take(h.requests)).toMatchObject({ id: next.id });
+      yield* Queue.offer(h.replies, Option.none());
+      expect(yield* Queue.take(h.requests)).toMatchObject({ id: finished.id });
+      yield* Queue.offer(h.replies, Option.some(page));
+      expect(yield* Queue.take(h.saved)).toMatchObject({ wanted: true });
+    }),
+  );
+  for (const condition of ["reader", "legacy"] as const) {
+    it.effect(`does not fetch a background page for ${condition}`, () =>
+      Effect.gen(function* () {
+        const h = yield* warmShell(condition !== "legacy");
+        if (condition === "reader") yield* holdThreadPage(h.supervisor, finished.id);
+        yield* h.sync;
+        expect(yield* Queue.size(h.requests)).toBe(0);
+      }),
+    );
+  }
+  for (const race of [
+    "reader",
+    "session",
+    "deleted",
+    "restarted",
+    "wrong log",
+    "old page",
+    "missing",
+    "unpaged",
+  ] as const) {
+    it.effect(`ignores a late background response after ${race}`, () =>
+      Effect.gen(function* () {
+        const h = yield* warmShell();
+        yield* h.sync;
+        expect(yield* Queue.size(h.requests)).toBe(1);
+        if (race === "reader") yield* Effect.scoped(holdThreadPage(h.supervisor, finished.id));
+        if (race === "session") yield* h.reconnect();
+        if (race === "deleted" || race === "restarted") {
+          yield* h.send(
+            race === "deleted"
+              ? { kind: "thread-removed", threadId: finished.id, sequence: 46 }
+              : { kind: "thread-upserted", thread: running, sequence: 46 },
+          );
+          yield* h.stateAt(46);
+        }
+        const reply =
+          race === "wrong log"
+            ? { ...page, eventLogId: "other" }
+            : race === "old page"
+              ? { ...page, snapshotSequence: 40, page: { ...page.page, snapshotSequence: 40 } }
+              : race === "unpaged"
+                ? { thread: page.thread, snapshotSequence: 60, eventLogId: "saved" }
+                : page;
+        yield* Queue.offer(h.replies, race === "missing" ? Option.none() : Option.some(reply));
+        yield* TestClock.adjust("1 second");
+        expect(yield* Queue.size(h.saved)).toBe(0);
+      }),
+    );
+  }
 });
 
 describe("environment shell synchronization", () => {
