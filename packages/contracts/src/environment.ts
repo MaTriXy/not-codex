@@ -52,6 +52,7 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
       never send the commands under version skew. */
   threadSettlement: Schema.optionalKey(Schema.Boolean),
   threadAutoSettlement: Schema.optionalKey(Schema.Boolean),
+  delegatedTasks: Schema.optionalKey(Schema.Boolean),
   /** Accepts user message.dispatch with start_immediately and stored attachments. */
   messageDispatch: Schema.optionalKey(Schema.Boolean),
   /** Can bind follow-ups to a live Claude attempt without starting a run. */

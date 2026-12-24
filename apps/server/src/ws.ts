@@ -96,6 +96,10 @@ import {
   observeRpcStreamEffect as instrumentRpcStreamEffect,
 } from "./observability/RpcInstrumentation.ts";
 import { ProviderService } from "./provider/Services/ProviderService.ts";
+import {
+  subscribeDelegatedTasks,
+  stopDelegatedTask,
+} from "./orchestration-v2/DelegatedTaskFeed.ts";
 import * as ProviderRegistry from "./provider/Services/ProviderRegistry.ts";
 import * as ProviderMaintenanceRunner from "./provider/providerMaintenanceRunner.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
@@ -375,6 +379,7 @@ const RPC_REQUIRED_SCOPE = new Map<string, AuthEnvironmentScope>([
   [ORCHESTRATION_WS_METHODS.dispatchCommand, AuthOrchestrationOperateScope],
   [ORCHESTRATION_WS_METHODS.getWorkspaceStatus, AuthOrchestrationReadScope],
   [ORCHESTRATION_WS_METHODS.getRunHistory, AuthOrchestrationReadScope],
+  [ORCHESTRATION_WS_METHODS.subscribeDelegatedTasks, AuthOrchestrationReadScope],
   [ORCHESTRATION_WS_METHODS.stopSubagent, AuthOrchestrationOperateScope],
   [ORCHESTRATION_WS_METHODS.getWorkflowScript, AuthOrchestrationReadScope],
   [ORCHESTRATION_WS_METHODS.getTurnDiff, AuthOrchestrationReadScope],
@@ -1453,14 +1458,27 @@ const makeWsRpcLayer = (
               ),
             { "rpc.aggregate": "orchestration" },
           ),
+        [ORCHESTRATION_WS_METHODS.subscribeDelegatedTasks]: ({ threadId }) =>
+          observeRpcStreamEffect(
+            ORCHESTRATION_WS_METHODS.subscribeDelegatedTasks,
+            subscribeDelegatedTasks(threadId, orchestrationEngine, projectionSnapshotQuery),
+            { "rpc.aggregate": "orchestration" },
+          ),
         [ORCHESTRATION_WS_METHODS.stopSubagent]: (input) =>
           observeRpcEffect(
             ORCHESTRATION_WS_METHODS.stopSubagent,
-            providerService.stopSubagent
-              ? providerService
-                  .stopSubagent(input)
-                  .pipe(Effect.catch(() => Effect.succeed("unavailable" as const)))
-              : Effect.succeed("unavailable" as const),
+            input.delegated
+              ? serverCommandId("stop-delegated").pipe(
+                  Effect.flatMap((id) =>
+                    stopDelegatedTask(input, id, orchestrationEngine, projectionSnapshotQuery),
+                  ),
+                  Effect.catch(() => Effect.succeed("unavailable" as const)),
+                )
+              : providerService.stopSubagent
+                ? providerService
+                    .stopSubagent(input)
+                    .pipe(Effect.catch(() => Effect.succeed("unavailable" as const)))
+                : Effect.succeed("unavailable" as const),
             { "rpc.aggregate": "orchestration" },
           ),
         [ORCHESTRATION_WS_METHODS.getWorkflowScript]: (input) =>

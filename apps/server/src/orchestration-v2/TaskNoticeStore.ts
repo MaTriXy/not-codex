@@ -9,8 +9,9 @@ import { OrchestrationCommandInvariantError } from "../orchestration/Errors.ts";
 // A human can keep using the child after the delegated run ends.
 export const taskReport = (
   sql: SqlClient.SqlClient,
+  limit = 16000,
 ) => sql`CASE WHEN r.status IN ('completed','failed') THEN (
-       SELECT substr(m.text,1,16000) FROM projection_thread_messages m
+       SELECT substr(m.text,1,${limit}) FROM projection_thread_messages m
        WHERE m.thread_id=r.thread_id AND m.turn_id=a.provider_turn_id
          AND m.role='assistant' AND m.is_streaming=0 ORDER BY m.created_at DESC,m.message_id DESC LIMIT 1
      ) END`;

@@ -1,6 +1,7 @@
 import type {
   BackgroundTaskRef,
   BackgroundTaskWait,
+  DelegatedTaskSummary,
   OrchestrationThreadShell,
 } from "@notcodex/contracts";
 
@@ -26,5 +27,19 @@ export function needsBackgroundInput(
     status !== "starting" &&
     status !== "error" &&
     backgroundWait(thread.backgroundTasks) === "input"
+  );
+}
+
+/** Interrupt only the original launch. Background work belongs to its provider. */
+export function canStopDelegatedTask(task: DelegatedTaskSummary): boolean {
+  return (
+    !task.archived && !task.background && ["preparing", "starting", "running"].includes(task.status)
+  );
+}
+
+export function isLiveDelegatedTask(task: DelegatedTaskSummary): boolean {
+  return (
+    task.background ||
+    ["preparing", "queued", "starting", "running", "waiting"].includes(task.status)
   );
 }

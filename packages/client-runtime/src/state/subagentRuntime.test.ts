@@ -1,7 +1,17 @@
 import { describe, expect, it } from "vite-plus/test";
-import { classifyTaskAgentKind, type OrchestrationThreadActivity } from "@notcodex/contracts";
+import {
+  EventId,
+  RunId,
+  ThreadId,
+  type DelegatedTaskSnapshot,
+  classifyTaskAgentKind,
+  type OrchestrationThreadActivity,
+} from "@notcodex/contracts";
 import {
   deriveAgentPanelModel,
+  delegatedTaskAgents,
+  canStopSubagent,
+  subagentStopInput,
   foldSubagentActivities,
   formatSubagentModelLabel,
   formatSubagentTokenCount,
@@ -919,5 +929,74 @@ describe("nested agents vs subagent shells", () => {
       }),
     ]);
     expect(agents.map((agent) => agent.id)).toEqual(["nested-1"]);
+  });
+});
+
+describe("delegated task panel", () => {
+  const threadId = ThreadId.make("parent");
+  const task = {
+    title: "Inspect checkout",
+    role: "review",
+    model: "gpt-5",
+    status: "running",
+    taskId: "delegate-1",
+    parentRunId: RunId.make("run-1"),
+    launchId: EventId.make("launch-1"),
+    childThreadId: ThreadId.make("child"),
+    needsInput: false,
+    background: false,
+    archived: false,
+    requestedAt: "2026-12-20T00:00:00.000Z",
+    startedAt: null,
+    completedAt: null,
+    summary: null,
+  } as const;
+  const snapshot = { threadId, tasks: [task] } satisfies DelegatedTaskSnapshot;
+  it("keeps native tasks alongside delegated tasks and binds Stop to the right launch", () => {
+    const native = foldSubagentActivities([
+      activity("task.started", {
+        taskId: "native",
+        title: "Check",
+        taskType: "local_agent",
+        stopLaunchId: "provider-launch",
+      }),
+    ]);
+    const agents = [...native, ...delegatedTaskAgents(threadId, snapshot)];
+    const panel = deriveAgentPanelModel({ agents });
+    expect(panel.liveCount).toBe(2);
+    expect(
+      panel.directAgents.filter(canStopSubagent).map((agent) => subagentStopInput(threadId, agent)),
+    ).toEqual([
+      { threadId, taskId: "native", launchId: "provider-launch" },
+      { threadId, taskId: "delegate-1", launchId: "launch-1", delegated: true },
+    ]);
+    expect(delegatedTaskAgents(task.childThreadId, snapshot)).toEqual([]);
+  });
+  it("keeps waiting and background tasks visible and disables stale stops", () => {
+    const agents = delegatedTaskAgents(threadId, {
+      threadId,
+      tasks: [
+        { ...task, needsInput: true },
+        {
+          ...task,
+          taskId: "background",
+          background: true,
+          status: "completed",
+          summary: "Intermediate",
+        },
+        { ...task, taskId: "finished", status: "completed", summary: "Done" },
+        { ...task, taskId: "archived", archived: true, status: "failed" },
+      ],
+    });
+    expect(agents.filter(canStopSubagent).map((agent) => agent.id)).toEqual(["delegate-1"]);
+    expect(agents[0]).toMatchObject({ status: "waiting", progress: "Needs input" });
+    expect(agents[1]).toMatchObject({ status: "running", result: null });
+    expect(agents[2]).toMatchObject({ status: "completed", result: "Done" });
+    expect(agents.map((agent) => agent.id)).not.toContain("archived");
+    expect(deriveAgentPanelModel({ agents })).toMatchObject({
+      liveCount: 2,
+      waitingCount: 1,
+      settledCount: 1,
+    });
   });
 });

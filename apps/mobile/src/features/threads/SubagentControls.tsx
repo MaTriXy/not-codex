@@ -1,10 +1,12 @@
 import {
   type RuntimeSubagent,
   subagentStopNotice,
+  subagentStopInput,
+  canStopSubagent,
 } from "@notcodex/client-runtime/state/subagentRuntime";
 import type { EnvironmentId, EventId, ThreadId } from "@notcodex/contracts";
 import { useState } from "react";
-import { Alert, Pressable, ScrollView } from "react-native";
+import { Alert, Pressable, ScrollView, View } from "react-native";
 import { AppText as Text } from "../../components/AppText";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -24,7 +26,7 @@ function StopButton({ agent, threadId, environmentId }: Target & { agent: Stoppa
     try {
       const result = await stop({
         environmentId,
-        input: { threadId, taskId: agent.id, launchId: agent.stopLaunchId },
+        input: subagentStopInput(threadId, agent),
       });
       const message = subagentStopNotice(result._tag === "Success" ? result.value : undefined);
       if (message) Alert.alert(title, message);
@@ -56,8 +58,12 @@ function StopButton({ agent, threadId, environmentId }: Target & { agent: Stoppa
 
 export function SubagentControls({
   agents,
+  onOpenTask,
   ...target
-}: Target & { agents: ReadonlyArray<StoppableAgent> }) {
+}: Target & {
+  agents: ReadonlyArray<RuntimeSubagent>;
+  onOpenTask?: ((id: ThreadId) => void) | undefined;
+}) {
   return (
     <ScrollView
       horizontal
@@ -66,7 +72,26 @@ export function SubagentControls({
       keyboardShouldPersistTaps="handled"
     >
       {agents.map((agent) => (
-        <StopButton key={agent.stopLaunchId} agent={agent} {...target} />
+        <View key={agent.id} className="flex-row items-center">
+          {agent.delegatedThreadId && onOpenTask && !agent.archived ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={"Open task " + agent.title}
+              onPress={() => onOpenTask(agent.delegatedThreadId!)}
+              className="mr-2 min-h-11 max-w-60 justify-center rounded-xl bg-card px-3"
+            >
+              <Text numberOfLines={1} className="text-xs font-medium text-foreground">
+                {agent.title}
+              </Text>
+              <Text numberOfLines={1} className="text-xs text-muted-foreground">
+                {agent.progress ?? agent.status}
+              </Text>
+            </Pressable>
+          ) : null}
+          {canStopSubagent(agent) ? (
+            <StopButton key={agent.stopLaunchId} agent={agent} {...target} />
+          ) : null}
+        </View>
       ))}
     </ScrollView>
   );

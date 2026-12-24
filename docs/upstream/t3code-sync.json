@@ -7078,6 +7078,26 @@
       "sha": "9c1dfbb5aaf3aab1a64a6bb4a98e06ad87fbdb81",
       "disposition": "defer",
       "notes": "Model errors list working alternatives. The local snapshots do not yet include updateRequiredModels with minimum CLI versions."
+    },
+    {
+      "sha": "db982ed7f4ddab607432382cd5b49574cdb6d28d",
+      "disposition": "defer",
+      "notes": "Show local delegated tasks with native agents in the web Agents panel and mobile controls. Full inspector, lineage, split views and remote routing still need review."
+    },
+    {
+      "sha": "666ad4e236de987851c8b18b5def74de44b6862e",
+      "disposition": "port",
+      "notes": "Remove archived finished tasks from the shared agent list. Read the archive flag directly from the child projection. Keep live records and omit deleted threads."
+    },
+    {
+      "sha": "a63d17a330f95fe0cd69ed10cfce20e1b820f412",
+      "disposition": "port",
+      "notes": "Use automatic direction on web agent titles and align the open button to the start of the text."
+    },
+    {
+      "sha": "ce5875a64f14e503c8c160b14568e6e66ca775f4",
+      "disposition": "defer",
+      "notes": "The shared panel and its badge count live delegated and native agents. The timeline has no equivalent waiting row. Review run-specific counts with timeline parity."
     }
   ]
 }
