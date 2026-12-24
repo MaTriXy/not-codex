@@ -352,10 +352,15 @@ export class Launcher {
   }
 
   async #recover(): Promise<void> {
-    // A fresh launcher means servers are running again: any stop marker from
-    // a previous explicit stop is stale and must not make a future update
-    // handoff release its tunnel.
-    await NodeFSP.rm(stopMarkerPath(this.#baseDir), { force: true }).catch(() => undefined);
+    // Clear only a previous launcher's marker. An asynchronous unlink can
+    // race stop() and remove this launcher's marker after it was written.
+    if (!this.#stopRequested) {
+      try {
+        NodeFS.rmSync(stopMarkerPath(this.#baseDir), { force: true });
+      } catch {
+        // Stale marker cleanup remains best effort.
+      }
+    }
     const update = this.#state.update;
     if (update?.status !== "pending") {
       if (update !== undefined) {
