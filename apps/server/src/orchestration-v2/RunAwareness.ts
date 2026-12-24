@@ -7,12 +7,8 @@ import { stillDelegated } from "./DelegatedFollowUp.ts";
 // A thread can outlive its assignment. Select the executing run first.
 // A reordered queue can finish in a different order from its launch IDs.
 // The completion receipt may have been consumed before the relay catches up.
-export const readAwarenessRun = Effect.fn("RunAwareness.read")(function* (
-  sql: SqlClient.SqlClient,
-  threadId: ThreadId,
-  monitorActive: boolean,
-) {
-  const [row] = yield* sql<{
+export const awarenessRunQuery = (sql: SqlClient.SqlClient, threadId: ThreadId) =>
+  sql<{
     localParent: ThreadId | null;
     runId: string;
     completedAt: string | null;
@@ -33,9 +29,11 @@ export const readAwarenessRun = Effect.fn("RunAwareness.read")(function* (
       UNION ALL
       -- A notification can cover several jobs. Every job must resolve to
       -- a delegated turn on the same provider before we suppress an alert.
+      -- Match the partial task index, then accept only launches. A time range
+      -- alone sorts unrelated activity for every job in the notification.
       SELECT (SELECT a.run_id FROM orchestration_v2_projection_run_attempts a
         WHERE a.thread_id=r.thread_id AND a.provider_instance_id=r.provider_instance_id
-          AND a.provider_turn_id=(SELECT t.turn_id FROM projection_thread_activities t
+          AND a.provider_turn_id=(SELECT t.turn_id FROM projection_thread_activities t INDEXED BY idx_thread_task_titles
             WHERE t.thread_id=r.thread_id AND t.kind IN ('task.started','task.progress') AND t.kind='task.started'
             AND CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json,'$.taskId') END=job.value
             AND t.created_at<=r.requested_at
@@ -70,6 +68,13 @@ export const readAwarenessRun = Effect.fn("RunAwareness.read")(function* (
          AND json_extract(s.payload_json,'$.queuedMessageId') IS NULL
          AND coalesce(json_extract(s.payload_json,'$.runId'),r.run_id)=r.run_id) AS stopped
     FROM chosen r CROSS JOIN route LEFT JOIN orchestration_events start ON start.event_id=r.run_id AND start.stream_id=r.thread_id`;
+
+export const readAwarenessRun = Effect.fn("RunAwareness.read")(function* (
+  sql: SqlClient.SqlClient,
+  threadId: ThreadId,
+  monitorActive: boolean,
+) {
+  const [row] = yield* awarenessRunQuery(sql, threadId);
   if (!row) return null;
   return {
     localParent: row.localParent,

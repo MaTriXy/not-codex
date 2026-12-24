@@ -8003,6 +8003,11 @@
       "sha": "e0864cf1d17fd72af18c5f40aa1dcaa614f84c53",
       "disposition": "defer",
       "notes": "Pipeline direct list subscriptions with server settings. Check the descriptor against the authenticated session before applying rows. Preserve relay token reuse and cancel superseded HTTP reads. Mobile cache decoding and remaining reconnect optimizations still need review."
+    },
+    {
+      "sha": "0f261d266baf9a4daf13c63b8f51b16c872cc2cc",
+      "disposition": "defer",
+      "notes": "Resolve a background wake through the current run, task ID and original provider turn without sorting the activity history. Keep local and linked ownership checks. Creating or joining a follow-up after the original task closes still needs review."
     }
   ]
 }
