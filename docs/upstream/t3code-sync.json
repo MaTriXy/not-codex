@@ -7523,6 +7523,11 @@
       "sha": "6f5d4bcfb7fffeb275bf02416597119f6a21094f",
       "disposition": "port",
       "notes": "Explain a Claude Fast mode fallback in the existing work log. Use the last parent reply, CLI refusal and final result. Suppress repeats until Fast resumes or a new request turns it off."
+    },
+    {
+      "sha": "abedb259b67960b7d64666882e94a2b5fb943548",
+      "disposition": "port",
+      "notes": "Separate Codex item streams. Withdraw unfinished replies after replacement, including silent retries. Preserve reported, completed and async messages. Withdraw stopped Claude text only after a different message supplies replacement text. Propagate the withdrawal through durable history and live clients."
     }
   ]
 }

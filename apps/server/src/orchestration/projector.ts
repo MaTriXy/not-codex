@@ -1,4 +1,4 @@
-import { projectMessageText } from "@notcodex/shared/waitingRuns";
+import { withdrawAssistantMessage, projectMessageText } from "@notcodex/shared/waitingRuns";
 import type { OrchestrationEvent, OrchestrationReadModel, ThreadId } from "@notcodex/contracts";
 import {
   OrchestrationCheckpointSummary,
@@ -539,6 +539,14 @@ export function projectEvent(
           return nextBase;
         }
 
+        if (payload.withdrawn)
+          return {
+            ...nextBase,
+            threads: updateThread(nextBase.threads, payload.threadId, {
+              ...withdrawAssistantMessage(thread, payload),
+              updatedAt: event.occurredAt,
+            }),
+          };
         const message: OrchestrationMessage = yield* decodeForEvent(
           OrchestrationMessage,
           {

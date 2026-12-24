@@ -389,6 +389,7 @@ export const NativeForkPoint = Schema.Struct({
 export type NativeForkPoint = typeof NativeForkPoint.Type;
 
 const TurnCompletedPayload = Schema.Struct({
+  supersededAssistantItemIds: Schema.optionalKey(Schema.Array(RuntimeItemId)),
   nativeForkPoint: Schema.optionalKey(NativeForkPoint),
   readSteerIds: Schema.optionalKey(Schema.Array(TrimmedNonEmptyStringSchema)),
   unreadSteerIds: Schema.optionalKey(Schema.Array(TrimmedNonEmptyStringSchema)),
@@ -435,6 +436,7 @@ const TurnDiffUpdatedPayload = Schema.Struct({
 export type TurnDiffUpdatedPayload = typeof TurnDiffUpdatedPayload.Type;
 
 export const ItemLifecyclePayload = Schema.Struct({
+  correctedAssistantText: Schema.optionalKey(Schema.String),
   /** Provider-authored public summary parts only. */
   publicSummary: Schema.optionalKey(Schema.Array(Schema.String)),
   itemType: CanonicalItemType,
@@ -453,6 +455,7 @@ export const ItemLifecyclePayload = Schema.Struct({
 export type ItemLifecyclePayload = typeof ItemLifecyclePayload.Type;
 
 const ContentDeltaPayload = Schema.Struct({
+  supersededAssistantItemIds: Schema.optionalKey(Schema.Array(RuntimeItemId)),
   streamKind: RuntimeContentStreamKind,
   delta: Schema.String,
   contentIndex: Schema.optional(Schema.Int),

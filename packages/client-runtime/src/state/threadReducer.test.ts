@@ -933,6 +933,47 @@ describe("applyThreadDetailEvent", () => {
       }
     });
 
+    it("withdraws a retried assistant draft only in its own turn", () => {
+      const event = {
+        ...baseEventFields,
+        sequence: 8,
+        occurredAt: "2026-04-01T07:00:00.000Z",
+        aggregateKind: "thread",
+        aggregateId: ThreadId.make("thread-1"),
+        type: "thread.message-sent",
+        payload: {
+          threadId: ThreadId.make("thread-1"),
+          messageId: MessageId.make("draft"),
+          role: "assistant",
+          text: "Partial",
+          turnId: TurnId.make("turn"),
+          streaming: true,
+          createdAt: "2026-04-01T07:00:00.000Z",
+          updatedAt: "2026-04-01T07:00:00.000Z",
+        },
+      } as const;
+      const draft = applyThreadDetailEvent(baseThread, event);
+      if (draft.kind !== "updated") throw new Error("Missing draft");
+      for (const turn of ["other", "turn"]) {
+        const result = applyThreadDetailEvent(draft.thread, {
+          ...event,
+          sequence: 9,
+          payload: {
+            ...event.payload,
+            text: "",
+            streaming: false,
+            turnId: TurnId.make(turn),
+            withdrawn: true,
+          },
+        });
+        if (result.kind !== "updated") throw new Error("Missing update");
+        expect(result.thread.messages.some((m) => m.id === "draft")).toBe(turn === "other");
+        expect(result.thread.latestTurn?.assistantMessageId).toBe(
+          turn === "other" ? "draft" : null,
+        );
+      }
+    });
+
     it("updates latestTurn for assistant messages with a turn", () => {
       const result = applyThreadDetailEvent(baseThread, {
         ...baseEventFields,

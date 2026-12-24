@@ -2782,6 +2782,59 @@ describe("ProviderRuntimeIngestion", () => {
     expect(message?.streaming).toBe(false);
   });
 
+  it.each([true, false])(
+    "removes superseded drafts from history and keeps completed items (streaming %s)",
+    async (enableLegacyTokenStreaming) => {
+      const h = await createHarness({ serverSettings: { enableLegacyTokenStreaming } });
+      const base = {
+        turnId: asTurnId("retry"),
+        threadId: asThreadId("thread-1"),
+        provider: ProviderDriverKind.make("codex"),
+        createdAt: "2026-01-01T00:00:00.000Z",
+      };
+      h.emit({ ...base, eventId: asEventId("start"), type: "turn.started", payload: {} });
+      const delta = (id: string, text: string) =>
+        h.emit({
+          ...base,
+          eventId: asEventId("delta-" + id),
+          itemId: asItemId(id),
+          type: "content.delta",
+          payload: { streamKind: "assistant_text", delta: text },
+        });
+      const complete = (id: string, correction?: string) =>
+        h.emit({
+          ...base,
+          eventId: asEventId("complete-" + id),
+          itemId: asItemId(id),
+          type: "item.completed",
+          payload: {
+            itemType: "assistant_message",
+            status: "completed",
+            ...(correction ? { correctedAssistantText: correction } : {}),
+          },
+        });
+      delta("intro", "Checking");
+      complete("intro");
+      delta("first", "Partial");
+      delta("second", "Wrong");
+      complete("first", "Corrected");
+      h.emit({
+        ...base,
+        type: "turn.completed",
+        eventId: asEventId("end"),
+        payload: { state: "completed", supersededAssistantItemIds: [asItemId("second")] },
+      });
+      await h.drain();
+      const thread = (await h.readModel()).threads[0]!;
+      expect(Object.fromEntries(thread.messages.map((m) => [m.id, m.text]))).toEqual({
+        "assistant:intro": "Checking",
+        "assistant:first": "Corrected",
+      });
+      expect(thread.messages.every((m) => !m.streaming)).toBe(true);
+      expect(thread.latestTurn?.assistantMessageId).toBe("assistant:first");
+    },
+  );
+
   it("does not duplicate assistant completion when item.completed is followed by turn.completed", async () => {
     const harness = await createHarness();
     const now = "2026-01-01T00:00:00.000Z";

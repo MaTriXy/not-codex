@@ -2679,6 +2679,20 @@ Check Fast mode only for a completed parent request that kept the setting enable
 Use the final reply speed, the result and any rejection notice from the CLI.
 Missing speed alone does not prove a fallback. Use the existing work log on web and mobile.
 
+### Partial replies during a retry
+
+Codex can retry a response without a warning. Keep each item separate.
+At the end of the turn, keep the last nonempty attempt and any items that Codex reports.
+Preserve completed items, asynchronous replies and segments shown before an approval or question.
+An empty retry cannot replace a visible draft.
+
+Claude can stop streaming without sending a snapshot. Wait for text from another message
+before withdrawing the abandoned blocks. Keep confirmed blocks and text interrupted by steering.
+
+Send a full withdrawal event to clients. Match the thread, turn and assistant message.
+Clear buffered chunks and remove the projected draft. Replay uses the same event.
+The original events stay in the log.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `c50b0b4ef8`. The

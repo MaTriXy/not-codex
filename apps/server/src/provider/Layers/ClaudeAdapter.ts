@@ -147,6 +147,8 @@ interface ClaudeResumeState {
 }
 
 interface ClaudeTurnState {
+  nativeMessageId?: string;
+  abandonedBlocks?: Set<AssistantTextBlockState>;
   fastMode?: ReturnType<ReturnType<typeof makeClaudeFastModeNotices>>;
   // A subagent can emit the last SDK message. Only the parent reply is a fork boundary.
   forkPoint?: ClaudeForkPoint;
@@ -172,12 +174,31 @@ interface ClaudeTurnState {
 }
 
 interface AssistantTextBlockState {
+  readonly nativeMessageId: string | undefined;
+  snapshotted?: boolean;
   readonly itemId: string;
   readonly blockIndex: number;
   emittedTextDelta: boolean;
   fallbackText: string;
   streamClosed: boolean;
   completionEmitted: boolean;
+}
+
+// An interrupted Claude request can start a new message without a result.
+// Only a later nonempty reply replaces text the SDK never confirmed.
+function withdrawClaudeDrafts(turn: ClaudeTurnState, block: AssistantTextBlockState, text: string) {
+  const abandoned = turn.abandonedBlocks;
+  if (!abandoned?.size || !block.nativeMessageId || !text.trim()) return {};
+  const supersededAssistantItemIds: RuntimeItemId[] = [];
+  for (const previous of abandoned) {
+    if (previous.nativeMessageId === block.nativeMessageId) continue;
+    abandoned.delete(previous);
+    if (previous.snapshotted) continue;
+    previous.completionEmitted = true;
+    if (previous.emittedTextDelta || previous.fallbackText.trim())
+      supersededAssistantItemIds.push(asRuntimeItemId(previous.itemId));
+  }
+  return supersededAssistantItemIds.length ? { supersededAssistantItemIds } : {};
 }
 
 interface PendingApproval {
@@ -1854,6 +1875,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     options?: {
       readonly fallbackText?: string;
       readonly streamClosed?: boolean;
+      readonly nativeMessageId?: string;
     },
   ) {
     const turnState = context.turnState;
@@ -1862,7 +1884,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     }
 
     const existing = turnState.assistantTextBlocks.get(blockIndex);
-    if (existing && !existing.completionEmitted) {
+    const nativeMessageId = options?.nativeMessageId ?? turnState.nativeMessageId;
+    if (existing && !existing.completionEmitted && existing.nativeMessageId === nativeMessageId) {
       if (existing.fallbackText.length === 0 && options?.fallbackText) {
         existing.fallbackText = options.fallbackText;
       }
@@ -1873,6 +1896,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     }
 
     const block: AssistantTextBlockState = {
+      nativeMessageId,
       itemId: yield* randomUUIDv4,
       blockIndex,
       emittedTextDelta: false,
@@ -1886,7 +1910,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
   });
 
   const createSyntheticAssistantTextBlock = Effect.fn("createSyntheticAssistantTextBlock")(
-    function* (context: ClaudeSessionContext, fallbackText: string) {
+    function* (context: ClaudeSessionContext, fallbackText: string, nativeMessageId?: string) {
       const turnState = context.turnState;
       if (!turnState) {
         return undefined;
@@ -1896,6 +1920,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       turnState.nextSyntheticAssistantBlockIndex -= 1;
       return yield* ensureAssistantTextBlock(context, blockIndex, {
         fallbackText,
+        ...(nativeMessageId ? { nativeMessageId } : {}),
         streamClosed: true,
       });
     },
@@ -1932,6 +1957,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         payload: {
           streamKind: "assistant_text",
           delta: block.fallbackText,
+          ...withdrawClaudeDrafts(turnState, block, block.fallbackText),
         },
         providerRefs: nativeProviderRefs(context),
         ...(options?.rawMethod || options?.rawPayload
@@ -1992,16 +2018,19 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       return;
     }
 
-    const orderedBlocks = turnState.assistantTextBlockOrder.map((block) => ({
-      blockIndex: block.blockIndex,
-      block,
-    }));
+    const nativeId = message.type === "assistant" ? trimmedString(message.message.id) : undefined;
+    const orderedBlocks = turnState.assistantTextBlockOrder
+      .filter((block) => !nativeId || !block.nativeMessageId || block.nativeMessageId === nativeId)
+      .map((block) => ({
+        blockIndex: block.blockIndex,
+        block,
+      }));
 
     for (const [position, text] of snapshotTextBlocks.entries()) {
       const existingEntry = orderedBlocks[position];
       const entry =
         existingEntry ??
-        (yield* createSyntheticAssistantTextBlock(context, text).pipe(
+        (yield* createSyntheticAssistantTextBlock(context, text, nativeId).pipe(
           Effect.map((created) => {
             if (!created) {
               return undefined;
@@ -2014,6 +2043,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         continue;
       }
 
+      entry.block.snapshotted = true;
+      turnState.abandonedBlocks?.delete(entry.block);
       if (entry.block.fallbackText.length === 0) {
         entry.block.fallbackText = text;
       }
@@ -2535,6 +2566,19 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       }
     }
 
+    if (!streamParentToolUseId && context.turnState) {
+      const turn = context.turnState;
+      if (event.type === "message_start") {
+        const id = trimmedString(event.message?.id);
+        if (id) turn.nativeMessageId = id;
+        else delete turn.nativeMessageId;
+      } else if (event.type === "message_stop" && turn.nativeMessageId) {
+        for (const block of turn.assistantTextBlockOrder) {
+          if (block.nativeMessageId === turn.nativeMessageId && !block.snapshotted)
+            (turn.abandonedBlocks ??= new Set()).add(block);
+        }
+      }
+    }
     if (event.type === "message_delta") {
       if (message.parent_tool_use_id !== null && message.parent_tool_use_id !== undefined) {
         return;
@@ -2597,6 +2641,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           payload: {
             streamKind,
             delta: deltaText,
+            ...(assistantBlockEntry && event.delta.type === "text_delta"
+              ? withdrawClaudeDrafts(context.turnState, assistantBlockEntry.block, deltaText)
+              : {}),
           },
           providerRefs: nativeProviderRefs(context),
           raw: {
@@ -3181,6 +3228,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       return;
     }
 
+    // An aborted segment can continue after a steer. Preserve its text.
+    context.turnState?.abandonedBlocks?.clear();
     const status = turnStatusFromResult(message);
     const steering = context.turnState?.steering;
     if (!context.stopped && context.streamFiber && steering) {
