@@ -68,6 +68,7 @@ import {
   UPDATE_PULL_REQUEST_GRAPHQL_MUTATION,
   UPDATE_REVIEW_COMMENT_GRAPHQL_MUTATION,
   VIEWER_PERMISSIONS_GRAPHQL_QUERY,
+  VIEWER_WITH_STACK_GRAPHQL_QUERY,
   decodeViewerPermissionsJson,
   type GitHubBaseComparison,
   type GitHubPullRequestDetail,
@@ -444,6 +445,7 @@ export class GitHubPullRequestCli extends Context.Service<
 
     /** The viewer's standing on its own, for deciding a write without reading the whole detail. */
     readonly getViewerAccess: (input: {
+      readonly includeStack?: boolean;
       readonly cwd: string;
       readonly repository: string;
       readonly host: string;
@@ -1642,18 +1644,24 @@ export const make = Effect.gen(function* () {
 
     getViewerAccess: (input) => {
       const { owner, name } = parseRepositorySelector(input.repository);
-      return graphqlRead({
-        cwd: input.cwd,
-        host: input.host,
-        operation: "getViewerAccess",
-        variables: [
-          ["-f", `owner=${owner}`],
-          ["-f", `name=${name}`],
-          ["-F", `number=${input.number}`],
-        ],
-        query: VIEWER_PERMISSIONS_GRAPHQL_QUERY,
-        decode: decodeViewerPermissionsJson,
-      });
+      const read = (query: string) =>
+        graphqlRead({
+          cwd: input.cwd,
+          host: input.host,
+          operation: "getViewerAccess",
+          variables: [
+            ["-f", `owner=${owner}`],
+            ["-f", `name=${name}`],
+            ["-F", `number=${input.number}`],
+          ],
+          query,
+          decode: decodeViewerPermissionsJson,
+        });
+      if (!input.includeStack || input.host.toLowerCase() !== "github.com")
+        return read(VIEWER_PERMISSIONS_GRAPHQL_QUERY);
+      return read(VIEWER_WITH_STACK_GRAPHQL_QUERY).pipe(
+        Effect.catch(() => read(VIEWER_PERMISSIONS_GRAPHQL_QUERY)),
+      );
     },
 
     listReviewerCandidates: (input) => {

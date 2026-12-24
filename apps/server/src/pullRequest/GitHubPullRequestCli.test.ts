@@ -2329,6 +2329,36 @@ layer("GitHubPullRequestCli.layer", (it) => {
       }),
   );
 
+  it.effect("keeps permission reads available without GitHub stack support", () =>
+    Effect.gen(function* () {
+      mockedExecute
+        .mockReturnValueOnce(Effect.succeed(output("{}")))
+        .mockReturnValue(
+          Effect.succeed(
+            output(
+              '{"data":{"repository":{"viewerPermission":"READ","pullRequest":{"viewerCanUpdate":false}}}}',
+            ),
+          ),
+        );
+      const cli = yield* GitHubPullRequestCli.GitHubPullRequestCli;
+      const input = {
+        cwd: "/w",
+        repository: "acme/web",
+        host: "github.com",
+        number: 7,
+        includeStack: true,
+      };
+      const access = yield* cli.getViewerAccess(input);
+      expect(access.canWrite).toBe(false);
+      expect(callAt(0).args.join(" ")).toContain("stackEntry");
+      expect(callAt(1).args.join(" ")).not.toContain("stackEntry");
+      yield* cli.getViewerAccess({ ...input, host: "github.internal" });
+      expect(callAt(2).args.join(" ")).not.toContain("stackEntry");
+      yield* cli.getViewerAccess({ ...input, includeStack: false });
+      expect(callAt(3).args.join(" ")).not.toContain("stackEntry");
+    }),
+  );
+
   it.effect("sends the base comparison's variables as gh flags, not as bare words", () =>
     Effect.gen(function* () {
       mockedExecute.mockReturnValue(

@@ -747,6 +747,23 @@ describe("viewer permission decoding", () => {
   const viewerJson = (repository: Record<string, unknown>) =>
     JSON.stringify({ data: { repository } });
 
+  it("decodes GitHub stack membership without granting repository access", () => {
+    const payload = (position: number) =>
+      viewerJson({
+        pullRequest: {
+          isCrossRepository: true,
+          stack: { number: 9, size: 3, baseRefName: "main" },
+          stackEntry: { position },
+        },
+      });
+    expect(expectSuccess(decodeViewerPermissionsJson(payload(2)))).toMatchObject({
+      canWrite: false,
+      isCrossRepository: true,
+      stack: { number: 9, size: 3, position: 2, base: "main" },
+    });
+    expect(expectSuccess(decodeViewerPermissionsJson(payload(4))).stack).toBeUndefined();
+  });
+
   it("reads the repository's role and the pull request's own viewer fields together", () => {
     expect(
       expectSuccess(

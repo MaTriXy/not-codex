@@ -2,6 +2,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type {
   PullRequestAction,
+  PullRequestStackMembership,
   PullRequestActor,
   PullRequestBaseComparison,
   PullRequestCapabilities,
@@ -144,6 +145,8 @@ export interface ProviderChangeRequestStat {
 }
 
 export interface ProviderChangeRequestDetail extends ProviderChangeRequest {
+  readonly stack?: PullRequestStackMembership;
+  readonly isCrossRepository?: boolean;
   readonly body: string;
   readonly changedFiles: number;
   readonly mergedAt: string | null;

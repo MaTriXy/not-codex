@@ -7,7 +7,8 @@ import { pullRequestDetailToVcsStatus } from "@notcodex/client-runtime/state/pul
 import type { EnvironmentId, ThreadLinkedPullRequest, VcsStatusResult } from "@notcodex/contracts";
 import { CloudIcon, FolderGit2Icon, GitPullRequestIcon, TerminalIcon } from "lucide-react";
 import { useMemo } from "react";
-import { threadPullRequests, matchesLinkedPullRequestUrl } from "@notcodex/shared/sourceControl";
+import { resolveThreadPullRequestChains } from "@notcodex/shared/threadPullRequests";
+import { threadPullRequests } from "@notcodex/shared/sourceControl";
 import { useOpenPrLink } from "../lib/openPullRequestLink";
 import { useAtomCommand } from "../state/use-atom-command";
 import { threadEnvironment } from "../state/threads";
@@ -58,6 +59,7 @@ export function ThreadPullRequestMenu({
   const openPrLink = useOpenPrLink();
   const update = useAtomCommand(threadEnvironment.updateMetadata);
   if (!links.length) return null;
+  const chains = resolveThreadPullRequestChains(links, [primary, ...additional]);
   return (
     <Popover>
       <PopoverTrigger
@@ -73,43 +75,54 @@ export function ThreadPullRequestMenu({
         className="w-72"
         viewportClassName="max-h-72 overflow-auto p-1"
       >
-        {links.map((link) => {
-          const status = [primary, ...additional].find(
-            (item) => item && matchesLinkedPullRequestUrl(link, item.url),
-          );
-          return (
-            <div key={link.url} className="flex items-center">
-              <button
-                type="button"
-                className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded px-2 py-1 text-xs hover:bg-accent"
-                onClick={(event) => openPrLink(event, link.url)}
-                title={status?.title ?? link.url}
-              >
-                <span className="truncate">
-                  {link.repository}#{link.number}
-                </span>
-                <span className="text-muted-foreground">{status?.state ?? "Unknown"}</span>
-              </button>
-              <button
-                type="button"
-                aria-label={`Unlink ${link.repository}#${link.number} from thread`}
-                className="rounded px-2 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  void update({
-                    environmentId: thread.environmentId,
-                    input: {
-                      threadId: thread.id,
-                      pullRequestLinks: { action: "unlink", targets: [link] },
-                    },
-                  });
-                }}
-              >
-                Unlink
-              </button>
-            </div>
-          );
-        })}
+        {chains.map(({ kind, layers }) => (
+          <div key={layers[0]!.link.url} className="border-border/50 [&+&]:border-t">
+            {layers.length > 1 && (
+              <div className="px-2 pt-1 text-xs text-muted-foreground">
+                {kind === "native" ? "GitHub stack" : "Branch stack"} · {layers.length} PRs
+              </div>
+            )}
+            {layers.map(({ link, status, depth }) => {
+              return (
+                <div
+                  key={link.url}
+                  className="flex items-center"
+                  style={{ paddingLeft: Math.min(depth, 5) * 10 }}
+                >
+                  <button
+                    type="button"
+                    className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded px-2 py-1 text-xs hover:bg-accent"
+                    onClick={(event) => openPrLink(event, link.url)}
+                    title={status?.title ?? link.url}
+                  >
+                    <span className="truncate">
+                      {depth ? "↳ " : ""}
+                      {link.repository}#{link.number}
+                    </span>
+                    <span className="text-muted-foreground">{status?.state ?? "Unknown"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Unlink ${link.repository}#${link.number} from thread`}
+                    className="rounded px-2 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      void update({
+                        environmentId: thread.environmentId,
+                        input: {
+                          threadId: thread.id,
+                          pullRequestLinks: { action: "unlink", targets: [link] },
+                        },
+                      });
+                    }}
+                  >
+                    Unlink
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        ))}
       </PopoverPopup>
     </Popover>
   );

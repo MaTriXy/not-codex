@@ -3,6 +3,7 @@ import * as Exit from "effect/Exit";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import type {
+  PullRequestStackMembership,
   PullRequestActor,
   PullRequestCheck,
   PullRequestCheckStatus,
@@ -2166,6 +2167,8 @@ export function buildReviewerRequestJson(
  * only read access can still be told apart from a passer-by.
  */
 export interface GitHubViewerAccess {
+  readonly stack?: PullRequestStackMembership;
+  readonly isCrossRepository?: boolean;
   readonly canWrite: boolean;
   /** GitHub's own `viewerCanUpdate`, true for the author as well as for anyone with write. */
   readonly canUpdate: boolean;
@@ -2191,12 +2194,33 @@ export const VIEWER_PERMISSIONS_GRAPHQL_QUERY = `query($owner: String!, $name: S
   }
 }`;
 
+// Only GitHub.com offers native PR stacks. Keep the pre-write permission query independent.
+export const VIEWER_WITH_STACK_GRAPHQL_QUERY = VIEWER_PERMISSIONS_GRAPHQL_QUERY.replace(
+  "viewerCanUpdate viewerDidAuthor",
+  "viewerCanUpdate viewerDidAuthor isCrossRepository stack { number size baseRefName } stackEntry { position }",
+);
+
 const RawViewerPermissionsSchema = Schema.Struct({
   data: Schema.Struct({
     repository: Schema.Struct({
       viewerPermission: Schema.optional(Schema.NullOr(Schema.String)),
       /** Null for a number that names no pull request the viewer can see. */
-      pullRequest: Schema.NullOr(RawViewerFieldsSchema),
+      pullRequest: Schema.NullOr(
+        Schema.Struct({
+          ...RawViewerFieldsSchema.fields,
+          isCrossRepository: Schema.optional(Schema.Boolean),
+          stack: Schema.optional(
+            Schema.NullOr(
+              Schema.Struct({
+                number: Schema.Int,
+                size: Schema.Int,
+                baseRefName: Schema.String,
+              }),
+            ),
+          ),
+          stackEntry: Schema.optional(Schema.NullOr(Schema.Struct({ position: Schema.Int }))),
+        }),
+      ),
     }),
   }),
 });
@@ -2214,6 +2238,24 @@ export function decodeViewerPermissionsJson(
   return Result.succeed({
     canWrite: toCanWrite(repository.viewerPermission),
     ...toPullRequestViewerFields(repository.pullRequest),
+    ...(repository.pullRequest?.isCrossRepository !== undefined
+      ? { isCrossRepository: repository.pullRequest.isCrossRepository }
+      : {}),
+    ...(repository.pullRequest?.stack &&
+    repository.pullRequest.stackEntry &&
+    repository.pullRequest.stack.number > 0 &&
+    repository.pullRequest.stack.baseRefName.trim() &&
+    repository.pullRequest.stackEntry.position > 0 &&
+    repository.pullRequest.stackEntry.position <= repository.pullRequest.stack.size
+      ? {
+          stack: {
+            number: repository.pullRequest.stack.number,
+            size: repository.pullRequest.stack.size,
+            base: repository.pullRequest.stack.baseRefName,
+            position: repository.pullRequest.stackEntry.position,
+          },
+        }
+      : {}),
   });
 }
 

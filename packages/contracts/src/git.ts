@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 import { NonNegativeInt, PositiveInt, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { SourceControlProviderError, SourceControlProviderInfo } from "./sourceControl.ts";
+import { PullRequestStackMembership } from "./pullRequest.ts";
 import { VcsDriverKind } from "./vcs.ts";
 
 const TrimmedNonEmptyStringSchema = TrimmedNonEmptyString;
@@ -192,6 +193,8 @@ export type VcsInitInput = typeof VcsInitInput.Type;
 // RPC Results
 
 const VcsStatusChangeRequest = Schema.Struct({
+  stack: Schema.optionalKey(PullRequestStackMembership),
+  isCrossRepository: Schema.optionalKey(Schema.Boolean),
   number: PositiveInt,
   title: TrimmedNonEmptyStringSchema,
   url: Schema.String,
