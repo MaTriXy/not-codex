@@ -48,6 +48,9 @@ On web and desktop, the timer shows elapsed time for the current turn. Select a 
 command or a summary to see individual updates. Subagent actions remain visible when
 a group is closed. Select **Tasks** above the composer to expand the current plan.
 
+Expand a command row to see the command and a short preview of its output, if available.
+The expanded row shows **Command** as its heading.
+
 During a reply, **Thinking** gives way to the active tool or streaming text.
 After a tool fails, select **Thinking** to inspect its calls.
 A restart without another prompt keeps the original timer.

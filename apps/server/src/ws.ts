@@ -83,6 +83,7 @@ import * as ServerSelfUpdate from "./cloud/selfUpdate.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import {
+  liveToolUpdateKey,
   projectActivityEvent,
   projectThreadDetailSnapshot,
 } from "./orchestration/ActivityPayloadProjection.ts";
@@ -1662,6 +1663,7 @@ const makeWsRpcLayer = (
                 orchestrationEngine.subscribeDomainEvents.pipe(
                   Effect.map(Stream.filter(isThisThreadDetailEvent)),
                 ),
+                { latestKey: liveToolUpdateKey },
               );
               const toItem = (event: OrchestrationEvent) => ({
                 kind: "event" as const,

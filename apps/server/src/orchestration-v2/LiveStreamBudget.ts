@@ -277,15 +277,66 @@ const retainLiveStream = Effect.fn("LiveStreamBudget.retainLiveStream")(function
   A extends object,
   E,
   R,
->(source: Stream.Stream<A, E, R>, budget: LiveStreamBudget) {
+>(
+  source: Stream.Stream<A, E, R>,
+  budget: LiveStreamBudget,
+  latestKey?: (item: A) => string | undefined,
+) {
   const queue = yield* Queue.unbounded<
     RetainedLiveItem<A>,
     E | LiveStreamBufferError | Cause.Done
   >();
+  const scope = yield* Effect.scope;
+  const pending = new Map<string, RetainedLiveItem<A>>();
+  let pendingCount = 0;
+  let timerRunning = false;
   let closed = false;
+
+  // Pending updates share the byte and row limits with queued and in-flight
+  // items. Moving a batch into the delivery queue does not release its charge.
+  const flush = () => {
+    if (pending.size === 0) return;
+    pendingCount = 0;
+    Queue.offerAllUnsafe(queue, pending.values());
+    pending.clear();
+  };
+  const offer = Effect.fnUntraced(function* (value: A) {
+    const key = latestKey?.(value);
+    if (key === undefined) {
+      flush();
+      return yield* Queue.offer(queue, yield* budget.retain(value));
+    }
+
+    const previous = pending.get(key);
+    if (previous) {
+      pending.delete(key);
+      budget.release([previous]);
+    }
+    // Reinsertion orders the survivors by their latest event sequence.
+    const item = yield* budget.retain(value);
+    pending.set(key, item);
+    if (++pendingCount >= 512) {
+      flush();
+    } else if (!timerRunning) {
+      timerRunning = true;
+      yield* Effect.sleep("50 millis").pipe(
+        Effect.andThen(
+          Effect.sync(() => {
+            timerRunning = false;
+            flush();
+          }),
+        ),
+        Effect.interruptible,
+        Effect.forkIn(scope),
+      );
+    }
+    return true;
+  });
   const close = Effect.fn("LiveStreamBudget.close")(function* (error?: LiveStreamBufferError) {
     if (closed) return;
     closed = true;
+    budget.release(pending.values());
+    pending.clear();
     budget.release(yield* Queue.clear(queue).pipe(Effect.orElseSucceed(() => [])));
     if (error) yield* Queue.fail(queue, error);
     yield* Queue.shutdown(queue);
@@ -293,12 +344,8 @@ const retainLiveStream = Effect.fn("LiveStreamBudget.retainLiveStream")(function
   yield* Effect.addFinalizer(() => close());
   yield* budget.failed.pipe(Effect.catchTags({ LiveStreamBufferError: close }), Effect.forkScoped);
   yield* source.pipe(
-    Stream.runForEach((value) =>
-      budget.retain(value).pipe(
-        Effect.flatMap((item) => Queue.offer(queue, item)),
-        Effect.uninterruptible,
-      ),
-    ),
+    Stream.runForEach((value) => offer(value).pipe(Effect.uninterruptible)),
+    Effect.andThen(Effect.sync(flush)),
     Effect.raceFirst(budget.failed),
     Effect.exit,
     Effect.flatMap((exit) =>
@@ -313,7 +360,7 @@ const retainLiveStream = Effect.fn("LiveStreamBudget.retainLiveStream")(function
 // subscription immediately, even if the client is still reading the replay.
 export const bufferLiveEvents = Effect.fn("bufferLiveEvents")(function* <A extends object>(
   subscribe: Effect.Effect<Stream.Stream<A>, never, Scope.Scope>,
-  limits?: LiveStreamLimits,
+  limits?: LiveStreamLimits & { readonly latestKey?: (item: A) => string | undefined },
 ) {
   const budget = yield* makeLiveStreamBudget(limits);
   const scope = yield* Scope.fork(yield* Effect.scope);
@@ -321,6 +368,7 @@ export const bufferLiveEvents = Effect.fn("bufferLiveEvents")(function* <A exten
   const buffered = yield* retainLiveStream(
     source.pipe(Stream.ensuring(Scope.close(scope, Exit.void))),
     budget,
+    limits?.latestKey,
   );
   return budget.deliver(buffered);
 });
