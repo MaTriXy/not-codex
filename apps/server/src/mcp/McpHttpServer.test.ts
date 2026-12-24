@@ -194,6 +194,7 @@ it.effect(
       const server = yield* McpServer.McpServer;
       const handoff = server.tools.find(({ tool }) => tool.name === "notcodex_worktree_handoff");
       expect(handoff?.tool.annotations?.destructiveHint).toBe(true);
+      expect(handoff?.tool.inputSchema.properties).not.toHaveProperty("continuationPrompt");
       const call = (
         name: string,
         args: Record<string, unknown>,
@@ -327,6 +328,7 @@ it.effect(
         { branch: "../elsewhere" },
         { branch: "feature", path: "/other" },
         { branch: "feature", threadId: "other" },
+        { branch: "feature", continuationPrompt: "Replace the user request." },
       ])
         expect((yield* call("handoff", invalid)).isError).toBe(true);
       expect((yield* listPrs({ threadId: "other" })).isError).toBe(true);

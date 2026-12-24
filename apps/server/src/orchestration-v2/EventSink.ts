@@ -1081,6 +1081,7 @@ export const makeEventSink = Effect.gen(function* () {
   });
   return {
     writeWithEffects,
+    getRunById: outbox.runs.getById,
     forkHistory: (threadId: ThreadId, turnId: TurnId | null) =>
       outbox.handoffs
         .forkHistory(threadId, turnId)

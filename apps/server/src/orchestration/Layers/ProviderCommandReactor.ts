@@ -76,6 +76,7 @@ import {
   type ProviderCommandReactorShape,
 } from "../Services/ProviderCommandReactor.ts";
 import { canReplaceThreadTitle, DEFAULT_THREAD_TITLE } from "../threadTitles.ts";
+import { worktreeResumeInstruction } from "../../orchestration-v2/WorktreeHandoff.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import { VcsStatusBroadcaster } from "../../vcs/VcsStatusBroadcaster.ts";
 import { GitWorkflowService } from "../../git/GitWorkflowService.ts";
@@ -1447,7 +1448,8 @@ const make = Effect.gen(function* () {
     }
 
     const message = thread.messages.find((entry) => entry.id === event.payload.messageId);
-    if (!message || message.role !== "user") {
+    const worktreeResume = event.payload.worktreeHandoffTurnId !== undefined;
+    if (!message || (message.role !== "user" && !(worktreeResume && message.role === "system"))) {
       yield* appendProviderFailureActivity({
         threadId: event.payload.threadId,
         kind: "provider.turn.start.failed",
@@ -1542,6 +1544,7 @@ const make = Effect.gen(function* () {
     const run = yield* outbox.runs.get(event);
     let renameAfterClaim: Effect.Effect<void> | undefined;
     const isFirstUserMessageTurn =
+      !worktreeResume &&
       !event.payload.nativeContinuation &&
       thread.messages.filter((entry) => entry.role === "user").length === 1;
     if (isFirstUserMessageTurn) {
@@ -1582,7 +1585,8 @@ const make = Effect.gen(function* () {
       (run && !modelSelectionsEqual(run.modelSelection, thread.modelSelection)
         ? run.modelSelection
         : undefined);
-    const transfer = yield* prepare(outbox.mergeBacks.prepare(thread.id, message.text));
+    const input = worktreeResume ? worktreeResumeInstruction : message.text;
+    const transfer = yield* prepare(outbox.mergeBacks.prepare(thread.id, input));
     if (transfer === false) return;
     if (transfer && !transfer.message) {
       yield* prepare(Effect.fail(new ContextHandoffChanged({})));
@@ -1602,7 +1606,7 @@ const make = Effect.gen(function* () {
       yield* prepare(Effect.fail(new ContextHandoffChanged({})));
       return;
     }
-    const messageText = source ? "" : (transfer?.message ?? message.text);
+    const messageText = source ? "" : (transfer?.message ?? input);
     const handoff =
       event.payload.freshContext || source
         ? undefined

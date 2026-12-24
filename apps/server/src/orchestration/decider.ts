@@ -3,14 +3,12 @@ import {
   threadPullRequests,
   visibleThreadPullRequest,
 } from "@notcodex/shared/sourceControl";
-import {
-  worktreeContinuationText,
-  type WorktreeHandoff,
-} from "../orchestration-v2/WorktreeHandoff.ts";
+import { worktreeResumeNotice, type WorktreeHandoff } from "../orchestration-v2/WorktreeHandoff.ts";
 import type { ThreadControlState } from "../orchestration-v2/RunProjection.ts";
 import { withEventBase } from "./eventBase.ts";
 import { dispatchMessage, threadActivityEvents } from "../orchestration-v2/ThreadMessageIntake.ts";
 import {
+  type ModelSelection,
   type MessageId,
   type TurnId,
   type ThreadId,
@@ -315,7 +313,7 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
   readonly sideChatTurnId?: TurnId | null | undefined;
   readonly parkSteer?: boolean | undefined;
   readonly movePath?: string | undefined;
-  readonly handoff?: (WorktreeHandoff & { resume: boolean }) | undefined;
+  readonly handoff?: (WorktreeHandoff & { resume: ModelSelection | undefined }) | undefined;
   readonly launchPath?: string | undefined;
   readonly preparationRequest?:
     | Extract<OrchestrationEvent, { type: "thread.turn-start-requested" }>["payload"]
@@ -1472,6 +1470,9 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
             messageId,
             createdAt,
             manualContinuationOfRunId: command.runId,
+            ...(preparationRequest.worktreeHandoffTurnId
+              ? { worktreeHandoffTurnId: preparationRequest.worktreeHandoffTurnId }
+              : {}),
             ...(modelSelection ? { modelSelection } : {}),
             ...(sourceProposedPlan && !command.native ? { sourceProposedPlan } : {}),
             ...(command.native
@@ -1565,7 +1566,14 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
             commandId: command.commandId,
             threadId: thread.id,
             createdAt,
-            session: { ...session, status: "stopped", activeTurnId: null, updatedAt: createdAt },
+            // A committed handoff completes the caller's work in this checkout.
+            // Keep a user stop visible as an interruption.
+            session: {
+              ...session,
+              status: handoff.resume ? "ready" : "stopped",
+              activeTurnId: null,
+              updatedAt: createdAt,
+            },
           });
         commands.push({ ...command, worktreePath: movePath });
         if (handoff.resume)
@@ -1577,8 +1585,9 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
               messageId: handoff.messageId,
               role: "user",
               attachments: [],
-              text: worktreeContinuationText(handoff),
+              text: worktreeResumeNotice,
             },
+            modelSelection: handoff.resume,
             interactionMode: thread.interactionMode,
             runtimeMode: thread.runtimeMode,
             createdAt,
@@ -1587,9 +1596,11 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
         return planned.map((event) =>
           event.type === "thread.meta-updated"
             ? { ...event, payload: { ...event.payload, branch: handoff.branch } }
-            : event.type === "thread.turn-start-requested"
-              ? { ...event, payload: { ...event.payload, worktreeHandoffTurnId: handoff.turnId } }
-              : event,
+            : event.type === "thread.message-sent"
+              ? { ...event, payload: { ...event.payload, role: "system" as const } }
+              : event.type === "thread.turn-start-requested"
+                ? { ...event, payload: { ...event.payload, worktreeHandoffTurnId: handoff.turnId } }
+                : event,
         );
       }
       if (workspaceIsBusy(thread, control))

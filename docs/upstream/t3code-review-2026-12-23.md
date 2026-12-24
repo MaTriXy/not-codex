@@ -1990,8 +1990,13 @@ The follow-up receives bounded text history through the calling turn.
 No other interrupted prompt enters its history.
 
 - `b7c5f86c07` continues an active caller without requiring a second prompt.
-- `98572a51e2` cancels either continuation when Stop reaches the caller.
-  An explicit prompt can still run after normal completion.
+- `98572a51e2` prevents a continuation when Stop reaches the caller.
+- `2ca367bff8` removes agent prompts from worktree moves.
+  A running caller completes in the original folder. The new session keeps its model.
+  The server sends a fixed instruction. Web and mobile show a system notice.
+  Normal completion and Stop both prevent a new turn.
+  A native Stop acknowledgement during Git no longer invalidates the move.
+  Not Codex retains a separate native session in the new checkout and transfers bounded conversation history.
 - `b2b382bec7` limits repository hooks during supervised moves.
   Not Codex also skips filters, setup and submodules for these moves.
 - `6f05e8a8f3` falls back to project refs after checkout removal.

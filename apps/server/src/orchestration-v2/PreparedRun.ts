@@ -192,7 +192,10 @@ export const makePreparedRuns = Effect.gen(function* () {
       JOIN projection_thread_messages m ON m.thread_id=r.thread_id
         AND m.message_id=json_extract(r.payload_json,'$.userMessageId')
       WHERE e.thread_id=${command.threadId} AND e.effect_id=${command.runId}
-        AND m.role='user' AND ${
+        AND (m.role='user' OR (m.role='system' AND EXISTS (
+          SELECT 1 FROM orchestration_events source WHERE source.sequence=e.event_sequence
+          AND json_extract(source.payload_json,'$.worktreeHandoffTurnId') IS NOT NULL
+        ))) AND ${
           command.native
             ? sql`e.effect_type='provider-turn.interrupted' AND e.status='succeeded' AND r.status='interrupted'`
             : sql`e.effect_type='provider-turn.workspace-missing' AND e.status='failed' AND e.attempt_count=0

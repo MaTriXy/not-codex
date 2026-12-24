@@ -36,7 +36,6 @@ const params = Schema.Struct({
   baseRef: Schema.optional(ref),
   startFromOrigin: Schema.optional(Schema.Boolean),
   runSetupScript: Schema.optional(Schema.Boolean),
-  continuationPrompt: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(120_000))),
 }).annotate({ parseOptions: { onExcessProperty: "error" } });
 const setupResult = Schema.Union([
   Schema.Struct({
@@ -84,7 +83,7 @@ export const WorktreeToolkit = Toolkit.make(
   Tool.make("notcodex_worktree_handoff", {
     ...shared,
     description:
-      "Move this thread to a new Git branch and worktree. Call last in your turn. Use outside Plan mode. Defaults to the local branch. Fetching from origin and running repository hooks or setup require Full access. The next turn continues there unless the user stops it.",
+      "Move this thread to a new Git branch and worktree. Call last in your turn. Use outside Plan mode. Defaults to the local branch. Fetching from origin and running repository hooks or setup require Full access. The server resumes the original request there only if the calling turn is still active.",
     parameters: params,
     success: Schema.Struct({
       worktreePath: Schema.String,
@@ -204,7 +203,6 @@ export const makeWorktreeHandlers = Effect.gen(function* () {
                 current.interactionMode !== "plan",
               branch,
               messageId: MessageId.make("worktree:" + id),
-              prompt: input.continuationPrompt,
             },
           })
           .pipe(
