@@ -2145,6 +2145,21 @@ The renderer keeps the notes with their confirmation until the dialog closes.
 The app displays the existing warning if the release has no notes.
 The existing nightly tooltip uses the same list. The desktop bridge still receives plain data.
 
+### Provider controls and task completion
+
+For `05541bb566`, the provider now reads the current thread shell when it handles
+Stop, approval and user input. It checks the target run and session again before an interrupt.
+The same read covers session setup and runtime mode changes. Commands that need message text
+or the pending provider switch still read the details.
+
+For `f4d17ea750`, snooze already uses projected request counts and run existence checks.
+Migration 67 indexes task launches and progress by thread and task.
+A completion after a restart can find the latest usable title outside the recent activity window.
+The lookup skips malformed records. The live cache keeps thread and task identifiers separate.
+
+The individual subagent Stop in `e9a4ca6e82` remains open.
+The current controls stop the run or session. They cannot confirm an individual child task outcome.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `c50b0b4ef8`. The

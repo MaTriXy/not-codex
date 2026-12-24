@@ -5046,8 +5046,8 @@
     },
     {
       "sha": "05541bb566e82eb3d4e3e2663d61fe2ff0b3f8e7",
-      "disposition": "already-present",
-      "notes": "The in-memory command model omits completed run and request history. V2 active turn, pending start and assigned turn queries already filter on unfinished statuses in SQL."
+      "disposition": "port",
+      "notes": "Keep command checks on the active V2 attempt and current session. Use the thread shell for provider Stop, approval, user input, session setup and runtime control. Retain detail reads when a command needs messages or a pending provider switch."
     },
     {
       "sha": "cc01e83622ddb5aa7c5b309ff8909ea3fe4e294c",
@@ -6813,6 +6813,16 @@
       "sha": "c32c30dfd576cce20d865acbfcc617b5cb7ae7d9",
       "disposition": "port",
       "notes": "Exclude unaccepted iOS predictions from the Not Codex Expo editor draft and cursor offsets. Preserve typed compositions. Add Catalyst tests for acceptance, selection, native echoes and sending."
+    },
+    {
+      "sha": "f4d17ea75020e496be8292d6ef1d472d2ceb5d1d",
+      "disposition": "already-present",
+      "notes": "Snooze checks projected pending counts and run existence in RunProjection.threadControl. The legacy fallback uses the latest turn. No historical run or answered request lists are loaded."
+    },
+    {
+      "sha": "e9a4ca6e829de5b0e38f3851ed28dc782e9cfbaa",
+      "disposition": "defer",
+      "notes": "Stop and task completion use bounded reads in the Not Codex engine. Review individual native subagent and delegated child stop commands with task ownership and outcome handling. The current Stop targets the run or session."
     }
   ]
 }

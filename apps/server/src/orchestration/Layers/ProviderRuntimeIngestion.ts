@@ -1,3 +1,4 @@
+import { makeTaskTitleLookup } from "../../orchestration-v2/TaskTitleLookup.ts";
 import { makeContextHandoffs } from "../../orchestration-v2/ContextHandoff.ts";
 import { isNativeResumeProvider, isSteeringProvider } from "@notcodex/shared/waitingRuns";
 import { makeSupersededTurnLookup } from "../../orchestration-v2/ActiveRestart.ts";
@@ -51,42 +52,7 @@ import { forkParked } from "../../serverActivation.ts";
 import { canReplaceThreadTitle } from "../threadTitles.ts";
 
 const providerTurnKey = (threadId: ThreadId, turnId: TurnId) => `${threadId}:${turnId}`;
-const providerTaskKey = (threadId: ThreadId, taskId: string) => `${threadId}:${taskId}`;
-
-// Fallback when the in-memory description cache no longer has the task name
-// (server restart, session-exit sweep, TTL/capacity eviction): earlier
-// task.started/task.progress activities for the task are persisted with it.
-function findTaskTitleInActivities(
-  activities: ReadonlyArray<OrchestrationThreadActivity> | undefined,
-  taskId: string,
-): string | undefined {
-  if (!activities) {
-    return undefined;
-  }
-  for (let index = activities.length - 1; index >= 0; index -= 1) {
-    const activity = activities[index];
-    if (!activity || (activity.kind !== "task.started" && activity.kind !== "task.progress")) {
-      continue;
-    }
-    const payload =
-      activity.payload && typeof activity.payload === "object"
-        ? (activity.payload as { taskId?: unknown; title?: unknown; detail?: unknown })
-        : undefined;
-    if (payload?.taskId !== taskId) {
-      continue;
-    }
-    const title =
-      typeof payload.title === "string"
-        ? payload.title
-        : activity.kind === "task.started" && typeof payload.detail === "string"
-          ? payload.detail
-          : undefined;
-    if (title && title.trim().length > 0) {
-      return title;
-    }
-  }
-  return undefined;
-}
+const providerTaskKey = (threadId: ThreadId, taskId: string) => JSON.stringify([threadId, taskId]);
 
 interface AssistantSegmentState {
   baseKey: string;
@@ -901,6 +867,7 @@ const make = Effect.gen(function* () {
   const providerService = yield* ProviderService;
   const projectionTurnRepository = yield* ProjectionTurnRepository;
   const handoffs = yield* makeContextHandoffs;
+  const findTaskTitle = yield* makeTaskTitleLookup;
   const isSuperseded = yield* makeSupersededTurnLookup;
   const serverSettingsService = yield* ServerSettingsService;
   const providerCommandId = (event: ProviderRuntimeEvent, tag: string) =>
@@ -955,8 +922,7 @@ const make = Effect.gen(function* () {
     Cache.set(taskDescriptionByTaskKey, providerTaskKey(threadId, taskId), description);
 
   // Entries are left in place after completion so replayed or duplicate
-  // terminal events stay titled; TTL, capacity, and the session-exit sweep
-  // bound the cache.
+  // terminal events stay titled; TTL and capacity bound the cache.
   const lookupTaskDescription = (threadId: ThreadId, taskId: string) =>
     Cache.getOption(taskDescriptionByTaskKey, providerTaskKey(threadId, taskId)).pipe(
       Effect.map((description) =>
@@ -2102,8 +2068,7 @@ const make = Effect.gen(function* () {
       if (event.type === "task.completed") {
         taskTitle = yield* lookupTaskDescription(thread.id, event.payload.taskId);
         if (!taskTitle) {
-          const threadDetail = yield* getLoadedThreadDetail();
-          taskTitle = findTaskTitleInActivities(threadDetail?.activities, event.payload.taskId);
+          taskTitle = yield* findTaskTitle(thread.id, event.payload.taskId);
         }
       }
 

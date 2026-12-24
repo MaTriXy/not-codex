@@ -642,6 +642,7 @@ describe("ProviderCommandReactor", () => {
 
     return {
       engine,
+      watchDetails: () => vi.spyOn(snapshotQuery, "getThreadDetailById"),
       shell: () => runEffect(snapshotQuery.getShellSnapshot()),
       archived: () => runEffect(snapshotQuery.getArchivedShellSnapshot()),
       diffContext: (id: ThreadId) => runEffect(snapshotQuery.getFullThreadDiffContext(id, 0)),
@@ -10063,8 +10064,10 @@ later retry`,
     ).rejects.toThrow(/active run/);
     await harness.drain();
     expect(harness.interruptTurn).not.toHaveBeenCalled();
+    const details = harness.watchDetails();
     const accepted = await harness.runEffect(harness.engine.dispatch(interrupt));
     await waitFor(() => harness.interruptTurn.mock.calls.length === 1);
+    expect(details).not.toHaveBeenCalled();
     expect(harness.interruptTurn).toHaveBeenCalledWith({
       threadId: turn.threadId,
       turnId: "turn-1",
