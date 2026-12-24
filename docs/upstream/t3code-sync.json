@@ -6628,6 +6628,21 @@
       "sha": "9f08738fcb7693c4ffd6df54cefee1812582ca4d",
       "disposition": "port",
       "notes": "Keep completed Claude background replies through process exit. Not Codex drains the stream in order. Reject sends to ended queries during prompt claims and retain the missing conversation error for the same request."
+    },
+    {
+      "sha": "149520fe1a01a62f3a72c39ce6887a48c714cdab",
+      "disposition": "port",
+      "notes": "Share branch evidence by host, repository and number. Reserve terminal results for linked owners including archived threads. Match agent links to the branch and prefer a final merge over a stale close. Keep local sidebar controls."
+    },
+    {
+      "sha": "ca2afd8aea1a452098da09e1e8792f50f0705595",
+      "disposition": "port",
+      "notes": "Stamp links in the engine. Ignore links made after merge or close for PR settlement. Preserve the original time on repeated links."
+    },
+    {
+      "sha": "afb84898be3bf9b83bd4cb98c608b79c433579cc",
+      "disposition": "defer",
+      "notes": "The current project supports one authenticated agent or manual link per thread. Multiple links, stack ownership and aggregate settlement remain open."
     }
   ]
 }

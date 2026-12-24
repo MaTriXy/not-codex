@@ -52,8 +52,9 @@ import {
 import { decideOrchestrationCommand } from "../decider.ts";
 import { createEmptyReadModel, projectEvent } from "../projector.ts";
 import {
-  makeWorktreeCaller,
+  makeProviderCaller,
   worktreeContinuationText,
+  type ProviderCaller,
   type WorktreeHandoff,
 } from "../../orchestration-v2/WorktreeHandoff.ts";
 import { makeEventSink } from "../../orchestration-v2/EventSink.ts";
@@ -91,6 +92,7 @@ const isOrchestrationCommandInvariantError = Schema.is(OrchestrationCommandInvar
 
 interface CommandEnvelope {
   worktreeHandoff: WorktreeHandoff | undefined;
+  pullRequestCaller: ProviderCaller | undefined;
   origin: OrchestrationClientOrigin | undefined;
   command: OrchestrationCommand;
   result: Deferred.Deferred<CommandDispatchResult, OrchestrationDispatchError>;
@@ -125,7 +127,7 @@ const makeOrchestrationEngine = Effect.gen(function* () {
   const commandReceiptRepository = yield* OrchestrationCommandReceiptRepository;
   const projectionPipeline = yield* OrchestrationProjectionPipeline;
   const projectionSnapshotQuery = yield* ProjectionSnapshotQuery;
-  const worktreeCaller = yield* makeWorktreeCaller;
+  const providerCaller = yield* makeProviderCaller;
   const crypto = yield* Crypto.Crypto;
   const path = yield* Path.Path;
   const fs = yield* FileSystem.FileSystem;
@@ -746,6 +748,41 @@ const makeOrchestrationEngine = Effect.gen(function* () {
             commandType: canonicalCommand.type,
             detail: "Choose a finished turn that is still in the source thread.",
           });
+        const agent = envelope.pullRequestCaller;
+        if (agent) {
+          const changed = new OrchestrationCommandInvariantError({
+            commandType: canonicalCommand.type,
+            detail: "The pull request caller, turn or project changed.",
+          });
+          if (
+            canonicalCommand.type !== "thread.meta.update" ||
+            canonicalCommand.linkedPullRequest === undefined
+          )
+            return yield* changed;
+          const thread = commandReadModel.threads.find((t) => t.id === canonicalCommand.threadId);
+          const caller = yield* providerCaller(canonicalCommand.threadId).pipe(
+            Effect.mapError(() => changed),
+          );
+          if (
+            !thread ||
+            thread.deletedAt ||
+            thread.archivedAt ||
+            thread.interactionMode === "plan" ||
+            !caller ||
+            caller.status !== "running" ||
+            caller.stopped ||
+            caller.runId !== agent.runId ||
+            caller.turnId !== agent.turnId ||
+            caller.instanceId !== agent.instanceId ||
+            thread.session?.activeTurnId !== caller.turnId ||
+            thread.session.providerInstanceId !== caller.instanceId ||
+            !commandReadModel.projects.some(
+              (p) => p.id === thread.projectId && p.workspaceRoot === agent.projectRoot,
+            ) ||
+            !agent.isCurrent(thread)
+          )
+            return yield* changed;
+        }
         const handoff = envelope.worktreeHandoff;
         let worktreeContinuation: boolean | undefined;
         if (handoff) {
@@ -764,7 +801,7 @@ const makeOrchestrationEngine = Effect.gen(function* () {
             )
           )
             return yield* changed;
-          const caller = yield* worktreeCaller(canonicalCommand.threadId).pipe(
+          const caller = yield* providerCaller(canonicalCommand.threadId).pipe(
             Effect.mapError(() => changed),
           );
           if (
@@ -783,6 +820,7 @@ const makeOrchestrationEngine = Effect.gen(function* () {
         const eventBase = yield* decideOrchestrationCommand({
           handoff: handoff ? { ...handoff, resume: !!worktreeContinuation } : undefined,
           sideChatTurnId: source?.turnId,
+          agentPullRequest: !!envelope.pullRequestCaller,
           sideChatControls,
           // A new checkout gets a private destination, independent of any
           // client path or branch name. A replay uses the committed event.
@@ -1016,6 +1054,7 @@ const makeOrchestrationEngine = Effect.gen(function* () {
       yield* Queue.offer(commandQueue, {
         origin: options?.origin,
         worktreeHandoff: options?.worktreeHandoff,
+        pullRequestCaller: options?.pullRequestCaller,
         command,
         result,
         startedAtMs: yield* Clock.currentTimeMillis,

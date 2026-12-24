@@ -1145,7 +1145,7 @@ it.layer(GitManagerTestLayer)("GitManager", (it) => {
           state: "open",
         });
         expect(ghCalls).toContain(
-          "pr list --head jasonLaster:statemachine --state all --limit 20 --json number,title,url,baseRefName,headRefName,state,mergedAt,updatedAt,isCrossRepository,headRepository,headRepositoryOwner",
+          "pr list --head jasonLaster:statemachine --state all --limit 20 --json number,title,url,baseRefName,headRefName,state,mergedAt,closedAt,updatedAt,isCrossRepository,headRepository,headRepositoryOwner",
         );
       }),
     20_000,
@@ -1303,6 +1303,7 @@ it.layer(GitManagerTestLayer)("GitManager", (it) => {
         url: "https://github.com/collaborator/example-repo/pull/22",
         baseRef: "main",
         headRef: "feature/status-merged-pr",
+        terminalAt: "2026-01-30T10:00:00Z",
         state: "merged",
       });
     }),

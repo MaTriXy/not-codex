@@ -428,11 +428,16 @@ export const ThreadTitleRegeneration = Schema.Struct({
 });
 export type ThreadTitleRegeneration = typeof ThreadTitleRegeneration.Type;
 
-export const ThreadLinkedPullRequest = Schema.Struct({
+const ThreadPullRequestTarget = Schema.Struct({
   projectId: ProjectId,
   repository: TrimmedNonEmptyString,
   number: PositiveInt,
   url: TrimmedNonEmptyString,
+});
+export const ThreadLinkedPullRequest = Schema.Struct({
+  ...ThreadPullRequestTarget.fields,
+  linkedAt: Schema.optionalKey(IsoDateTime),
+  source: Schema.optionalKey(Schema.Literal("agent")),
 });
 export type ThreadLinkedPullRequest = typeof ThreadLinkedPullRequest.Type;
 
@@ -948,7 +953,7 @@ const ThreadMetaUpdateCommand = Schema.Struct({
   branch: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   expectedBranch: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   worktreePath: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
-  linkedPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
+  linkedPullRequest: Schema.optional(Schema.NullOr(ThreadPullRequestTarget)),
 }).check(
   Schema.makeFilter(
     (input) =>

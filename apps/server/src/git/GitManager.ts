@@ -137,6 +137,7 @@ interface OpenPrInfo {
 }
 
 interface PullRequestInfo extends OpenPrInfo, PullRequestHeadRemoteInfo {
+  terminalAt?: string;
   state: "open" | "closed" | "merged";
   updatedAt: Option.Option<DateTime.Utc>;
 }
@@ -334,6 +335,7 @@ function toPullRequestInfo(summary: ChangeRequest): PullRequestInfo {
     headRefName: summary.headRefName,
     state: summary.state ?? "open",
     updatedAt: summary.updatedAt,
+    ...(summary.terminalAt ? { terminalAt: summary.terminalAt } : {}),
     ...(summary.isCrossRepository !== undefined
       ? { isCrossRepository: summary.isCrossRepository }
       : {}),
@@ -480,20 +482,14 @@ function appendUnique(values: string[], next: string | null | undefined): void {
   values.push(trimmed);
 }
 
-function toStatusPr(pr: PullRequestInfo): {
-  number: number;
-  title: string;
-  url: string;
-  baseRef: string;
-  headRef: string;
-  state: "open" | "closed" | "merged";
-} {
+function toStatusPr(pr: PullRequestInfo): NonNullable<VcsStatusResult["pr"]> {
   return {
     number: pr.number,
     title: pr.title,
     url: pr.url,
     baseRef: pr.baseRefName,
     headRef: pr.headRefName,
+    ...(pr.terminalAt ? { terminalAt: pr.terminalAt } : {}),
     state: pr.state,
   };
 }

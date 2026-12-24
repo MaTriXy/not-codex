@@ -25,6 +25,7 @@ import { CSS } from "@dnd-kit/utilities";
 import {
   canSnooze,
   effectiveSettled,
+  settlementPullRequestState,
   effectiveSnoozed,
   threadWokeAt,
 } from "@notcodex/client-runtime/state/thread-settled";
@@ -687,11 +688,10 @@ const SidebarV2Row = memo(function SidebarV2Row(props: {
     thread.environmentId,
     thread.linkedPullRequest,
   );
-  const pr =
-    thread.linkedPullRequest == null
-      ? resolveThreadPr(thread.branch, gitStatus.data ?? null)
-      : (linkedPullRequestStatus?.pr ?? null);
-  const prState = pr?.state ?? null;
+  const branchPr = resolveThreadPr(thread.branch, gitStatus.data ?? null);
+  const linkedPr = linkedPullRequestStatus?.pr ?? null;
+  const pr = thread.linkedPullRequest == null ? branchPr : linkedPr;
+  const prState = settlementPullRequestState(thread, branchPr, linkedPr);
 
   // Same semantics as v1 (never-visited counts as read): flipping the beta
   // flag must not light up every historical thread as unread.

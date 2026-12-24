@@ -14,6 +14,7 @@ export interface NormalizedAzureDevOpsPullRequestRecord {
   readonly baseRefName: string;
   readonly headRefName: string;
   readonly state: "open" | "closed" | "merged";
+  readonly terminalAt?: string;
   readonly updatedAt: Option.Option<DateTime.Utc>;
 }
 
@@ -157,6 +158,9 @@ function normalizeAzureDevOpsPullRequestRecord(
     baseRefName: normalizeRefName(raw.targetRefName),
     headRefName: normalizeRefName(raw.sourceRefName),
     state: normalizeAzureDevOpsPullRequestState(raw.status),
+    ...(raw.closedDate && Option.isSome(raw.closedDate)
+      ? { terminalAt: DateTime.formatIso(raw.closedDate.value) }
+      : {}),
     updatedAt: (raw.closedDate ?? Option.none()).pipe(
       Option.orElse(() => raw.creationDate ?? Option.none()),
     ),

@@ -1,3 +1,4 @@
+import { matchesLinkedPullRequestUrl } from "@notcodex/shared/sourceControl";
 import {
   worktreeContinuationText,
   type WorktreeHandoff,
@@ -297,9 +298,11 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
   movePath,
   sideChatTurnId,
   handoff,
+  agentPullRequest,
   inSequence,
   sideChatControls,
 }: {
+  readonly agentPullRequest?: boolean;
   readonly inSequence?: boolean;
   readonly sideChatControls?: ReadonlyMap<ThreadId, ThreadControlState | undefined> | undefined;
   readonly sideChatTurnId?: TurnId | null | undefined;
@@ -1057,6 +1060,25 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
           commandType: command.type,
           detail: "A side chat cannot change folders.",
         });
+      const previous = thread.linkedPullRequest;
+      const target = command.linkedPullRequest;
+      const sameLink =
+        !!previous &&
+        !!target &&
+        previous.projectId === target.projectId &&
+        previous.number === target.number &&
+        previous.repository.toLowerCase() === target.repository.toLowerCase() &&
+        (previous.url === target.url || matchesLinkedPullRequestUrl(previous, target.url));
+      if (
+        agentPullRequest &&
+        ((target && (target.projectId !== thread.projectId || (previous && !sameLink))) ||
+          (target === null && previous?.source !== "agent"))
+      )
+        return yield* new OrchestrationCommandInvariantError({
+          commandType: command.type,
+          detail:
+            "An agent can only link one PR in this project and cannot replace or remove a user link.",
+        });
       const branch =
         command.branch !== undefined &&
         command.expectedBranch !== undefined &&
@@ -1094,7 +1116,20 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
           ...(branch !== undefined ? { branch } : {}),
           ...(command.worktreePath !== undefined ? { worktreePath: command.worktreePath } : {}),
           ...(command.linkedPullRequest !== undefined
-            ? { linkedPullRequest: command.linkedPullRequest }
+            ? {
+                linkedPullRequest: target
+                  ? {
+                      projectId: target.projectId,
+                      repository: target.repository,
+                      number: target.number,
+                      url: target.url,
+                      linkedAt: (sameLink && previous?.linkedAt) || occurredAt,
+                      ...(agentPullRequest && (!sameLink || previous?.source === "agent")
+                        ? { source: "agent" as const }
+                        : {}),
+                    }
+                  : null,
+              }
             : {}),
           updatedAt: occurredAt,
         },

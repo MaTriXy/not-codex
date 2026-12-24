@@ -67,7 +67,10 @@ it.layer(NodeServices.layer)("title regeneration decider", (it) => {
 
       expect(event.type).toBe("thread.meta-updated");
       if (event.type === "thread.meta-updated") {
-        expect(event.payload.linkedPullRequest).toEqual(linkedPullRequest);
+        expect(event.payload.linkedPullRequest).toEqual({
+          ...linkedPullRequest,
+          linkedAt: event.occurredAt,
+        });
       }
     }),
   );

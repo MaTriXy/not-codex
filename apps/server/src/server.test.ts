@@ -601,7 +601,10 @@ const buildAppUnderTest = (options?: {
       ? Layer.mock(VcsStatusBroadcaster.VcsStatusBroadcaster)({
           ...options.layers.vcsStatusBroadcaster,
         })
-      : VcsStatusBroadcaster.layer.pipe(Layer.provide(gitWorkflowLayer));
+      : VcsStatusBroadcaster.layer.pipe(
+          Layer.provide(gitWorkflowLayer),
+          Layer.provide(SqlitePersistenceMemory),
+        );
 
     const automationServiceLayer = Layer.succeed(
       AutomationService.AutomationService,

@@ -2013,6 +2013,26 @@ If Claude rejects a saved conversation during startup, the thread and activity k
 Only the current request can use that error.
 The next user send starts a fresh session with completed history.
 
+### Pull request ownership on a shared branch
+
+The V2 engine records the link time on the server.
+It checks the agent credential, active attempt, project and Stop state before it changes a link.
+A repeated link keeps its original time.
+A manual link stays under user control.
+
+- `149520fe1a` checks the host, repository and PR number before sharing a branch result.
+  A matching merge supplies a missing time and takes precedence over a stale close.
+  The server includes archived links in its ownership lookup.
+- `ca2afd8aea` keeps a late link from settling the thread.
+  A new user message also prevents an older merge from settling the thread.
+- `afb84898be` remains open for multiple links and PR stacks.
+  Not Codex currently supports one link per thread.
+
+Web and desktop still use the local idle and inactivity settings.
+Server scheduling, settlement scripts and mobile list parity remain open.
+An isolated browser test used four threads on one checkout and a simulated GitHub CLI.
+The two owners settled. The late link and the unlinked thread stayed active.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `c50b0b4ef8`. The

@@ -1,3 +1,5 @@
+import * as SqlClient from "effect/unstable/sql/SqlClient";
+import { matchesLinkedPullRequestUrl } from "@notcodex/shared/sourceControl";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -180,6 +182,28 @@ const normalizeCwd = (cwd: string) =>
 
 export const make = Effect.gen(function* () {
   const workflow = yield* GitWorkflowService.GitWorkflowService;
+  const sql = yield* SqlClient.SqlClient;
+  // A checkout can be shared by unrelated threads. Match the host and repository
+  // before letting an explicit link reserve a terminal result for its owners.
+  const readRemote = Effect.fn("VcsStatusBroadcaster.readRemote")(function* (
+    cwd: string,
+    options?: { readonly refreshUpstream?: boolean },
+  ) {
+    const remote = yield* workflow.remoteStatus({ cwd }, options);
+    const pr = remote?.pr;
+    if (!remote || !pr || pr.state === "open") return remote;
+    const reserved = yield* sql<{
+      url: string;
+    }>`SELECT json_extract(linked_pull_request_json,'$.url') AS url
+      FROM projection_threads WHERE linked_pull_request_json IS NOT NULL AND deleted_at IS NULL
+      AND json_extract(linked_pull_request_json,'$.number')=${pr.number}`.pipe(
+      Effect.map((links) => links.some((link) => matchesLinkedPullRequestUrl(link, pr.url))),
+      // A transient database failure should keep unlinked threads visible.
+      Effect.catch(() => Effect.succeed(true)),
+    );
+    return reserved ? { ...remote, pr: { ...pr, explicitlyLinked: true as const } } : remote;
+  });
+
   const fs = yield* FileSystem.FileSystem;
   const changesPubSub = yield* Effect.acquireRelease(
     PubSub.unbounded<VcsStatusChange>(),
@@ -329,7 +353,7 @@ export const make = Effect.gen(function* () {
     const [local, remote] = yield* Effect.all(
       [
         cached?.local ? Effect.succeed(cached.local.value) : workflow.localStatus({ cwd }),
-        cached?.remote ? Effect.succeed(cached.remote.value) : workflow.remoteStatus({ cwd }),
+        cached?.remote ? Effect.succeed(cached.remote.value) : readRemote(cwd),
       ],
       { concurrency: "unbounded" },
     );
@@ -358,7 +382,7 @@ export const make = Effect.gen(function* () {
     if (options?.refreshUpstream !== false) {
       yield* workflow.invalidateRemoteStatus(cwd);
     }
-    const remote = yield* workflow.remoteStatus({ cwd }, options);
+    const remote = yield* readRemote(cwd, options);
     return yield* updateCachedRemoteStatus(cwd, remote, { publish: true });
   });
 
@@ -367,10 +391,9 @@ export const make = Effect.gen(function* () {
   )(function* (rawCwd) {
     const cwd = yield* withFileSystem(normalizeCwd(rawCwd));
     yield* workflow.invalidateStatus(cwd);
-    const [local, remote] = yield* Effect.all(
-      [workflow.localStatus({ cwd }), workflow.remoteStatus({ cwd })],
-      { concurrency: "unbounded" },
-    );
+    const [local, remote] = yield* Effect.all([workflow.localStatus({ cwd }), readRemote(cwd)], {
+      concurrency: "unbounded",
+    });
     return yield* updateCachedStatus(cwd, local, remote, { publish: true });
   });
 

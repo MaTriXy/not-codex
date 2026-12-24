@@ -6894,6 +6894,70 @@ describe("ProviderCommandReactor", () => {
       },
     );
 
+  it("binds PR links to the active V2 caller and preserves manual links", async () => {
+    const h = await createHarness();
+    const turn = turnFor("thread-1");
+    const instanceId = ProviderInstanceId.make("codex");
+    const { threadId } = turn;
+    await h.runEffect(h.engine.dispatch(turn));
+    await waitFor(async () => (await h.history()).runs[0]?.status === "running");
+    const run = (await h.history()).runs[0]!;
+    await makeActiveSessionSetter(h, turn, instanceId)("turn-1");
+    const caller = {
+      runId: run.id,
+      turnId: asTurnId("turn-1"),
+      instanceId,
+      projectRoot: h.projectRoot,
+      isCurrent: () => true,
+    };
+    const target = {
+      projectId: asProjectId("project-1"),
+      repository: "owner/project",
+      number: 42,
+      url: "https://github.com/owner/project/pull/42",
+    };
+    const command = (id: string, linkedPullRequest: typeof target | null = target) => ({
+      type: "thread.meta.update" as const,
+      threadId,
+      commandId: CommandId.make(id),
+      linkedPullRequest,
+    });
+    const send = (id: string, link: typeof target | null = target, pullRequestCaller = caller) =>
+      h.runEffect(h.engine.dispatch(command(id, link), { pullRequestCaller }));
+    await expect(send("revoked", target, { ...caller, isCurrent: () => false })).rejects.toThrow(
+      /caller/,
+    );
+    await expect(send("stale", target, { ...caller, turnId: asTurnId("old") })).rejects.toThrow(
+      /caller/,
+    );
+    await expect(
+      send("other-project", { ...target, projectId: asProjectId("project-2") }),
+    ).rejects.toThrow(/project/);
+    await send("first");
+    const original = (await h.detail())?.linkedPullRequest;
+    expect(original).toEqual({ ...target, source: "agent", linkedAt: expect.any(String) });
+    await send("second");
+    expect((await h.detail())?.linkedPullRequest).toEqual(original);
+    await send("remove", null);
+    expect((await h.detail())?.linkedPullRequest).toBeUndefined();
+    await h.runEffect(h.engine.dispatch(command("manual")));
+    const manual = (await h.detail())?.linkedPullRequest;
+    expect(manual?.source).toBeUndefined();
+    await send("same-link");
+    await expect(send("remove-manual", null)).rejects.toThrow(/user link/);
+    await expect(
+      send("replace-manual", {
+        ...target,
+        number: 43,
+        url: "https://github.com/owner/project/pull/43",
+      }),
+    ).rejects.toThrow(/user link/);
+    expect((await h.detail())?.linkedPullRequest).toEqual(manual);
+    await makeActiveSessionSetter(h, turn, instanceId)(null);
+    await expect(send("ended")).rejects.toThrow(/caller/);
+    expect(h.sendTurn).toHaveBeenCalledTimes(1);
+  });
+
   it.each([
     "auto",
     "prompt",

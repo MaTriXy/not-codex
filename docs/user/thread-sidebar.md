@@ -14,6 +14,16 @@ When you return a settled thread to the active list in the web or desktop sideba
 Right-click a pull request link in a thread and choose **Link to thread** to show that pull request
 in the sidebar. Right-click the same link and choose **Unlink from thread** to remove it.
 
+An agent can use `notcodex_link_pull_request` with a pull request URL from the current project.
+It can use `notcodex_unlink_pull_request` to remove that agent link.
+Each thread can have one link. An agent cannot replace your link.
+Both tools require an active turn outside Plan mode. Neither tool changes the remote pull request.
+
+An agent link can settle a thread only when the branch and linked pull request match.
+A link added after a merge or close does not settle the thread.
+Sending another message after the merge or close keeps that result from settling the thread again.
+Other threads on the branch do not inherit a linked pull request's settlement.
+
 On web and desktop, **Settings → Beta → Auto-settle threads after merge** is on by default.
 Turn it off to keep a merge from settling a thread. Closed pull requests still settle idle
 threads. Recent activity keeps a thread active for an hour. The separate inactivity setting

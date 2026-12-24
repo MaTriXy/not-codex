@@ -1,3 +1,7 @@
+import * as Schema from "effect/Schema";
+import { ProjectId, ThreadLinkedPullRequest } from "@notcodex/contracts";
+import * as SqlClient from "effect/unstable/sql/SqlClient";
+import { SqlitePersistenceMemory } from "../persistence/Layers/Sqlite.ts";
 import { assert, it, describe } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Cause from "effect/Cause";
@@ -72,6 +76,7 @@ function makeTestLayer(state: {
   remoteStatusRefreshUpstreamValues?: Array<boolean | undefined>;
 }) {
   return VcsStatusBroadcaster.layer.pipe(
+    Layer.provideMerge(SqlitePersistenceMemory),
     Layer.provideMerge(NodeServices.layer),
     Layer.provide(
       Layer.mock(GitWorkflowService.GitWorkflowService)({
@@ -105,6 +110,40 @@ function makeTestLayer(state: {
 }
 
 describe("VcsStatusBroadcaster", () => {
+  it.effect(
+    "reserves a terminal branch result for its linked threads, including archived owners",
+    () => {
+      const pr = { ...remoteStatusWithPr.pr!, state: "merged" as const };
+      const state = {
+        currentLocalStatus: baseLocalStatus,
+        currentRemoteStatus: { ...baseRemoteStatus, pr },
+        localStatusCalls: 0,
+        remoteStatusCalls: 0,
+        localInvalidationCalls: 0,
+        remoteInvalidationCalls: 0,
+      };
+      return Effect.gen(function* () {
+        const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+        const sql = yield* SqlClient.SqlClient;
+        const encode = Schema.encodeEffect(Schema.fromJsonString(ThreadLinkedPullRequest));
+        const link = {
+          number: pr.number,
+          repository: "MaTriXy/not-codex",
+          projectId: ProjectId.make("project"),
+          url: pr.url,
+        };
+        const refresh = () => broadcaster.refreshStatus("/repo");
+        yield* sql`INSERT INTO projection_threads(thread_id,project_id,title,created_at,updated_at,archived_at,linked_pull_request_json)
+        VALUES('owner','project','Archived','now','now','now',${yield* encode({ ...link, url: pr.url.replace("github.com", "github.example") })})`;
+        assert.isUndefined((yield* refresh()).pr?.explicitlyLinked);
+        yield* sql`UPDATE projection_threads SET linked_pull_request_json=${yield* encode(link)} WHERE thread_id='owner'`;
+        assert.isTrue((yield* refresh()).pr?.explicitlyLinked);
+        yield* sql`UPDATE projection_threads SET deleted_at='now' WHERE thread_id='owner'`;
+        assert.isUndefined((yield* refresh()).pr?.explicitlyLinked);
+      }).pipe(Effect.provide(makeTestLayer(state)));
+    },
+  );
+
   it.effect("reuses the cached VCS status across repeated reads", () => {
     const state = {
       currentLocalStatus: baseLocalStatus,
@@ -182,6 +221,7 @@ describe("VcsStatusBroadcaster", () => {
       failRemoteStatus: false,
     };
     const testLayer = VcsStatusBroadcaster.layer.pipe(
+      Layer.provideMerge(SqlitePersistenceMemory),
       Layer.provideMerge(NodeServices.layer),
       Layer.provide(
         Layer.mock(GitWorkflowService.GitWorkflowService)({
@@ -289,6 +329,7 @@ describe("VcsStatusBroadcaster", () => {
       remoteInvalidationCalls: 0,
     };
     const testLayer = VcsStatusBroadcaster.layer.pipe(
+      Layer.provideMerge(SqlitePersistenceMemory),
       Layer.provideMerge(NodeServices.layer),
       Layer.provide(
         Layer.mock(GitWorkflowService.GitWorkflowService)({
@@ -452,6 +493,7 @@ describe("VcsStatusBroadcaster", () => {
     });
     let firstRemoteAttemptDeferred: Deferred.Deferred<void> | null = null;
     const testLayer = VcsStatusBroadcaster.layer.pipe(
+      Layer.provideMerge(SqlitePersistenceMemory),
       Layer.provideMerge(NodeServices.layer),
       Layer.provide(
         Layer.mock(GitWorkflowService.GitWorkflowService)({
@@ -653,6 +695,7 @@ describe("VcsStatusBroadcaster", () => {
     let remoteInterruptedDeferred: Deferred.Deferred<void, never> | null = null;
     let remoteStartedDeferred: Deferred.Deferred<void, never> | null = null;
     const testLayer = VcsStatusBroadcaster.layer.pipe(
+      Layer.provideMerge(SqlitePersistenceMemory),
       Layer.provideMerge(NodeServices.layer),
       Layer.provide(
         Layer.mock(GitWorkflowService.GitWorkflowService)({

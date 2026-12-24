@@ -10,7 +10,7 @@
  *
  * @module OrchestrationEngineService
  */
-import type { WorktreeHandoff } from "../../orchestration-v2/WorktreeHandoff.ts";
+import type { ProviderCaller, WorktreeHandoff } from "../../orchestration-v2/WorktreeHandoff.ts";
 import type { SubscriptionReplay } from "../../persistence/Services/OrchestrationEventStore.ts";
 import type {
   OrchestrationClientOrigin,
@@ -72,6 +72,7 @@ export interface OrchestrationEngineShape extends SubscriptionReplay {
     options?: {
       readonly origin?: OrchestrationClientOrigin;
       readonly worktreeHandoff?: WorktreeHandoff;
+      readonly pullRequestCaller?: ProviderCaller;
     },
   ) => Effect.Effect<CommandDispatchResult, OrchestrationDispatchError, never>;
 
