@@ -22,6 +22,7 @@ import {
 import { startsWithClaudePath } from "@notcodex/shared/waitingRuns";
 import { forkClaudeSession, readClaudeResumeOptions } from "./ClaudeSessionFork.ts";
 import { makeClaudeSteerMoves } from "./ClaudeSteerMoves.ts";
+import { makeClaudeFastModeNotices } from "./ClaudeFastMode.ts";
 import { makeClaudeSteerReceipts } from "./ClaudeSteerReceipts.ts";
 import { readClaudeLaunchArgs } from "../Drivers/ClaudeLaunchArgs.ts";
 import {
@@ -146,6 +147,7 @@ interface ClaudeResumeState {
 }
 
 interface ClaudeTurnState {
+  fastMode?: ReturnType<ReturnType<typeof makeClaudeFastModeNotices>>;
   // A subagent can emit the last SDK message. Only the parent reply is a fork boundary.
   forkPoint?: ClaudeForkPoint;
   sawSubagent?: boolean;
@@ -246,6 +248,7 @@ interface ToolInFlight {
  * start row aged out of activity retention.
  */
 interface ClaudeTaskAgentState {
+  readonly nativeRunId?: string;
   readonly launchTurnId?: TurnId;
   backgrounded?: boolean;
   readonly stopLaunchId?: EventId;
@@ -368,6 +371,7 @@ interface ClaudeSessionContext {
   readonly inFlightTools: Map<number, ToolInFlight>;
   readonly claudeTasks: ClaudeTaskList;
   readonly taskAgents: Map<string, ClaudeTaskAgentState>;
+  readonly newestTaskRuns: Map<string, string>;
   /**
    * Authoritative subagent models from assistant snapshots that arrived before
    * their task_started registered the task, keyed by parent_tool_use_id.
@@ -1746,6 +1750,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
 
   const adapterScope = yield* Effect.scope;
   const sessions = new Map<ThreadId, ClaudeSessionContext>();
+  const startFastMode = makeClaudeFastModeNotices();
   const runtimeEventQueue = yield* Queue.unbounded<ProviderRuntimeEvent>();
 
   const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
@@ -3143,6 +3148,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
 
     if (context.turnState) {
       context.turnState.items.push(message.message);
+      context.turnState.fastMode?.reply(message.session_id, message.message.usage);
       if (
         normalizeClaudeActiveTokenUsage(
           message.message.usage,
@@ -3187,6 +3193,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       yield* emitRuntimeError(context, errorMessage ?? "Claude turn failed.");
     }
 
+    if (status === "completed" && context.selection.fastMode && !context.selectionUncertain) {
+      const notice = context.turnState?.fastMode?.finish(message);
+      if (notice) yield* emitRuntimeWarning(context, notice);
+    }
     yield* completeTurn(context, status, errorMessage, message);
     yield* flushPendingSelection(context);
   });
@@ -3544,10 +3554,18 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           (typeof rawLaunchEffort === "number" && Number.isFinite(rawLaunchEffort)
             ? String(rawLaunchEffort)
             : (context.selection.effectiveEffort ?? undefined));
+        const nativeRunId = context.newestTaskRuns.get(message.task_id);
+        const previousRunId = context.taskAgents.get(message.task_id)?.nativeRunId;
+        // A progress frame can precede the new launch. Compare the launch
+        // IDs before transferring control, even if progress already arrived.
+        if (nativeRunId && previousRunId && nativeRunId !== previousRunId) {
+          yield* confirmTaskOutcome(context, message.task_id, "cancelled");
+        }
         // Remember the agent identity so every later task.* payload for this
         // taskId is self-describing (identity must survive activity retention).
         context.taskAgents.set(message.task_id, {
           ...details,
+          ...(nativeRunId ? { nativeRunId } : {}),
           ...control,
           taskId: message.task_id,
           ...(context.turnState ? { launchTurnId: context.turnState.turnId } : {}),
@@ -3794,6 +3812,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         });
         return;
       case "notification":
+        if (
+          message.key === "fast-mode-overage-rejected" &&
+          context.turnState?.fastMode &&
+          message.text
+        ) {
+          context.turnState.fastMode.refused(message.text);
+          return;
+        }
         // User-facing CLI notification (e.g. context-limit warnings). Only
         // high-priority ones warrant a work-log row.
         if (message.priority === "high" || message.priority === "immediate") {
@@ -3929,6 +3955,23 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     message: SDKMessage,
   ) {
     yield* logNativeSdkMessage(context, message);
+    // The CLI can resume an agent under the same task ID. Its run IDs sort
+    // in launch order. Ignore older frames before they affect stops, approvals
+    // or usage. SDK versions without run IDs still use the normal task path.
+    if (
+      message.type === "system" &&
+      (message.subtype === "task_started" ||
+        message.subtype === "task_progress" ||
+        message.subtype === "task_updated" ||
+        message.subtype === "task_notification")
+    ) {
+      const run = trimmedString(Reflect.get(message, "run_id"));
+      if (run) {
+        const latest = context.newestTaskRuns.get(message.task_id);
+        if (latest && run < latest) return;
+        if (run !== latest) context.newestTaskRuns.set(message.task_id, run);
+      }
+    }
     // A child init must not replace the parent's resume cursor. A late
     // result from the old session must not close a newly started wake.
     if (
@@ -4917,6 +4960,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         claudeTasks,
         taskAgents,
         pendingTaskModels,
+        newestTaskRuns: new Map(),
         workflowMemberFingerprints,
         liveTaskIds,
         turnState: undefined,
@@ -5021,6 +5065,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
   ) {
     if (!next.modelSelection) return;
     const current = context.selection;
+    // An in-flight reply can arrive before the SDK acknowledges the new flags.
+    if (!next.fastMode && context.turnState) delete context.turnState.fastMode;
     const changeModel = context.selectionUncertain || current.apiModelId !== next.apiModelId;
     const changeFlags =
       current.effectiveEffort !== next.effectiveEffort ||
@@ -5285,6 +5331,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       const steering = makeClaudeSteerReceipts();
       const move = context.query.backgroundTasks?.bind(context.query);
       const turnState: ClaudeTurnState = {
+        fastMode: startFastMode(context.selection.fastMode, context.resumeSessionId),
         steering,
         ...(move
           ? {

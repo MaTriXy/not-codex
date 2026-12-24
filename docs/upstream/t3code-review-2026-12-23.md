@@ -2669,6 +2669,16 @@ If the agent stops or withdraws the request, cancel that request.
 After a restart, cancel only pending background approvals that lost their session.
 Keep ordinary approvals and saved questions separate. Never convert an approval into a message.
 
+### Claude task runs and reply speed
+
+Use Claude run IDs to reject late frames from an earlier launch of the same task.
+Keep task IDs and Not Codex stop handles separate. A remote launch completes the tool call.
+Its task stays open until Claude reports the outcome.
+
+Check Fast mode only for a completed parent request that kept the setting enabled.
+Use the final reply speed, the result and any rejection notice from the CLI.
+Missing speed alone does not prove a fallback. Use the existing work log on web and mobile.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `c50b0b4ef8`. The
