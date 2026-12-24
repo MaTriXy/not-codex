@@ -8068,6 +8068,11 @@
       "sha": "e4d2548aee927c32fc662cd77d22a8889e27c7a2",
       "disposition": "already-present",
       "notes": "The recovered question table holds only the pending batch for the thread. Cancellation joins those activity IDs and the active attempt. Settling the run removes its batch through close_recovered_questions."
+    },
+    {
+      "sha": "0bfb6df34b26dfe0162db6c09dca00bc8c5a5ec4",
+      "disposition": "port",
+      "notes": "Limit duplicate ACP notifications and transient logs. Preserve public summaries and reply withdrawals. Cache Git roots with explicit refresh. Codex already limits raw messages and stops request handlers on shutdown. Not Codex has no native resource monitor."
     }
   ]
 }

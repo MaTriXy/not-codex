@@ -33,6 +33,65 @@ function parseLogLine(line: string) {
 }
 
 describe("EventNdjsonLogger", () => {
+  it.effect("skips transient provider log entries and retains orchestration events", () =>
+    Effect.gen(function* () {
+      const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-provider-log-"));
+      try {
+        const events = [
+          { type: "content.delta" },
+          { event: { method: "item/agentMessage/delta" } },
+          { event: { method: "claude/stream_event/content_block_delta/text_delta" } },
+          { event: { type: "message.part.delta" } },
+          {
+            event: {
+              type: "message.part.updated",
+              payload: { properties: { part: { type: "reasoning" } } },
+            },
+          },
+          {
+            event: {
+              method: "session/update",
+              payload: { update: { sessionUpdate: "agent_message_chunk" } },
+            },
+          },
+          { type: "turn.completed" },
+          {
+            event: {
+              type: "message.part.updated",
+              payload: { properties: { part: { type: "tool" } } },
+            },
+          },
+          {
+            event: {
+              method: "session/update",
+              payload: { update: { sessionUpdate: "tool_call" } },
+            },
+          },
+        ];
+        for (const stream of ["native", "canonical", "orchestration"] as const) {
+          const logger = yield* makeEventNdjsonLogger(NodePath.join(dir, stream, "events.ndjson"), {
+            stream,
+          });
+          assert.exists(logger);
+          if (!logger) return;
+          for (const event of events) yield* logger.write(event, null);
+          yield* logger.close();
+          const payloads = NodeFS.readFileSync(NodePath.join(dir, stream, "_global.log"), "utf8")
+            .trim()
+            .split("\n")
+            .map((line) => parseLogLine(line).payload);
+          const from = stream === "native" ? 6 : stream === "canonical" ? 1 : 0;
+          assert.deepEqual(
+            payloads,
+            events.slice(from).map((event) => encodeUnknownJson(event)),
+          );
+        }
+      } finally {
+        NodeFS.rmSync(dir, { recursive: true, force: true });
+      }
+    }),
+  );
+
   it.effect("logs bounded diagnostics when an event cannot be serialized", () => {
     const messages: Array<unknown> = [];
     const logCapture = Logger.make<unknown, void>(({ message }) => {
