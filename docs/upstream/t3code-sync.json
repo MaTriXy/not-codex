@@ -6822,7 +6822,17 @@
     {
       "sha": "e9a4ca6e829de5b0e38f3851ed28dc782e9cfbaa",
       "disposition": "defer",
-      "notes": "Stop and task completion use bounded reads in the Not Codex engine. Review individual native subagent and delegated child stop commands with task ownership and outcome handling. The current Stop targets the run or session."
+      "notes": "Claude stops use the active thread binding and launch ID without reading run history. Review app-owned delegated tasks separately. They must distinguish an orphaned follow-up from a child run that can still deliver a result."
+    },
+    {
+      "sha": "8c777fbfade340f2092c011483c7fb0cde44c675",
+      "disposition": "port",
+      "notes": "Stop a native Claude task from the Agents panel or mobile without interrupting its owner. Use an operate-scoped RPC for live launches only. Never recover a process to deliver Stop."
+    },
+    {
+      "sha": "265fb7000f84d12a44c4e87c17426e1f29e0bb36",
+      "disposition": "port",
+      "notes": "Require a native outcome from Claude. Distinguish failure, natural completion and cancellation. Keep an unconfirmed task visible. Bind Stop to the launch event ID so a retry cannot target a resumed task."
     }
   ]
 }

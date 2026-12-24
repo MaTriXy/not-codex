@@ -12,6 +12,8 @@
  * @module ProviderService
  */
 import type {
+  StopSubagentInput,
+  StopSubagentResult,
   ModelSelection,
   NativeForkPoint,
   ProviderInterruptTurnInput,
@@ -62,6 +64,11 @@ export interface ProviderServiceShape {
     threadId: ThreadId,
     selection: ModelSelection,
   ) => Effect.Effect<void, ProviderServiceError>;
+
+  /** Stop only the matching live launch. Never recover a session for this request. */
+  readonly stopSubagent?: (
+    input: StopSubagentInput,
+  ) => Effect.Effect<StopSubagentResult, ProviderServiceError>;
 
   /**
    * Interrupt a running provider turn.

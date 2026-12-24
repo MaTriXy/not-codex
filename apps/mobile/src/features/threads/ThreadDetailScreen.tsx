@@ -91,6 +91,7 @@ import {
   COMPOSER_EXPANDED_CHROME,
   ThreadComposer,
 } from "./ThreadComposer";
+import { SubagentControls, type StoppableAgent } from "./SubagentControls";
 import { ThreadFeed } from "./ThreadFeed";
 import type { ThreadContentPresentation } from "./threadContentPresentation";
 
@@ -107,6 +108,7 @@ export interface ThreadDetailScreenProps {
   readonly onOpenSideChat?: (threadId: ThreadId) => void;
   readonly onMergeBack?: (() => void) | undefined;
   readonly onOpenForkSource?: (() => void) | undefined;
+  readonly stoppableAgents: ReadonlyArray<StoppableAgent>;
   readonly selectedThreadFeed: ReadonlyArray<ThreadFeedEntry>;
   readonly activeWorkStartedAt: string | null;
   readonly activePendingApproval: PendingApproval | null;
@@ -839,6 +841,18 @@ export const ThreadDetailScreen = memo(function ThreadDetailScreen(props: Thread
                   </Text>
                 </View>
               )}
+              {props.stoppableAgents.length > 0 &&
+                props.connectionStateLabel === "connected" &&
+                props.selectedThread.session &&
+                props.selectedThread.session.status !== "stopped" &&
+                !props.activePendingApproval &&
+                !props.activePendingUserInput && (
+                  <SubagentControls
+                    environmentId={props.environmentId}
+                    threadId={props.selectedThread.id}
+                    agents={props.stoppableAgents}
+                  />
+                )}
               {props.onNewSideChat &&
                 props.onOpenSideChat &&
                 !props.activePendingApproval &&

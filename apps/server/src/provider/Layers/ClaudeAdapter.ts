@@ -39,6 +39,7 @@ import {
   type ProviderRuntimeEvent,
   type ProviderRuntimeTurnStatus,
   type ProviderSendTurnInput,
+  type StopSubagentResult,
   type ProviderSession,
   type ThreadTokenUsageSnapshot,
   type ProviderUserInputAnswers,
@@ -241,6 +242,9 @@ interface ToolInFlight {
  * start row aged out of activity retention.
  */
 interface ClaudeTaskAgentState {
+  readonly stopLaunchId?: EventId;
+  stopWaiter?: Deferred.Deferred<StopSubagentResult>;
+  outcome?: "completed" | "failed" | "cancelled";
   backgroundCommand?: string;
   backgroundStartedAt?: string;
   readonly taskId: string;
@@ -393,6 +397,7 @@ interface ClaudeQueryRuntime extends AsyncIterable<SDKMessage> {
     ultracode?: boolean | null;
     alwaysThinkingEnabled?: boolean | null;
   }) => Promise<void>;
+  readonly stopTask?: (taskId: string) => Promise<void>;
   readonly backgroundTasks?: (toolUseId: string) => Promise<boolean>;
   readonly setModel: (model?: string) => Promise<void>;
   readonly setPermissionMode: (mode: PermissionMode) => Promise<void>;
@@ -1029,6 +1034,19 @@ function agentIdForParentToolUse(
   return undefined;
 }
 
+function confirmTaskOutcome(
+  context: ClaudeSessionContext,
+  id: string,
+  outcome: "completed" | "failed" | "cancelled",
+) {
+  const task = context.taskAgents.get(id);
+  if (!task?.stopLaunchId || task.outcome) return Effect.void;
+  task.outcome = outcome;
+  return task.stopWaiter
+    ? Deferred.succeed(task.stopWaiter, outcome).pipe(Effect.asVoid)
+    : Effect.void;
+}
+
 /**
  * Linkage bundle repeated on every task.* payload for `taskId`. Reads the
  * remembered identity (from task_started) so progress/terminal rows are
@@ -1043,6 +1061,7 @@ function taskLinkageFor(
     return {};
   }
   return {
+    ...(agent.stopLaunchId ? { stopLaunchId: agent.stopLaunchId } : {}),
     ...(agent.backgroundCommand ? { backgroundCommand: agent.backgroundCommand } : {}),
     ...(agent.backgroundStartedAt ? { backgroundStartedAt: agent.backgroundStartedAt } : {}),
     ...(agent.taskType ? { taskType: agent.taskType } : {}),
@@ -3482,6 +3501,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         const backgroundCommand = opaque
           ? (launch?.command ?? trimmedString(launchingTool?.input.command)?.slice(0, 1024))
           : undefined;
+        const control =
+          context.query.stopTask &&
+          (message.task_type === "local_agent" || message.task_type === "local_workflow")
+            ? { stopLaunchId: stamp.eventId }
+            : {};
         const details = opaque
           ? {
               backgroundStartedAt: stamp.createdAt,
@@ -3514,6 +3538,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         // taskId is self-describing (identity must survive activity retention).
         context.taskAgents.set(message.task_id, {
           ...details,
+          ...control,
           taskId: message.task_id,
           toolUseId: message.tool_use_id,
           description: message.description,
@@ -3539,6 +3564,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           payload: {
             ...details,
             taskId: RuntimeTaskId.make(message.task_id),
+            ...control,
             description: message.description,
             ...(message.task_type ? { taskType: message.task_type } : {}),
             ...(owningAgentId ? { agentId: owningAgentId } : {}),
@@ -3609,8 +3635,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             status ??= "running";
           } else if (!context.background.active(id)) return;
         }
-        const ended = status === "completed" || status === "failed" || status === "cancelled";
-        if (ended) context.liveTaskIds.delete(message.task_id);
+        const ended =
+          status === "completed" || status === "failed" || status === "cancelled"
+            ? status
+            : undefined;
+        if (ended) {
+          context.liveTaskIds.delete(message.task_id);
+          yield* confirmTaskOutcome(context, message.task_id, ended);
+        }
         if (ended || patch.is_backgrounded) {
           context.turnState?.moves?.finish(context.taskAgents.get(message.task_id)?.toolUseId);
         }
@@ -3657,6 +3689,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
           context.pendingWakeTasks.add(message.task_id);
         }
+        yield* confirmTaskOutcome(
+          context,
+          message.task_id,
+          message.status === "stopped" ? "cancelled" : message.status,
+        );
         context.liveTaskIds.delete(message.task_id);
         context.turnState?.moves?.finish(
           message.tool_use_id ?? context.taskAgents.get(message.task_id)?.toolUseId,
@@ -5255,6 +5292,32 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     },
   );
 
+  const stopSubagent: NonNullable<ClaudeAdapterShape["stopSubagent"]> = Effect.fn(
+    "ClaudeAdapter.stopSubagent",
+  )(function* ({ threadId, taskId, launchId }) {
+    const context = sessions.get(threadId);
+    const task = context?.taskAgents.get(taskId);
+    if (!context || context.stopped || !context.query.stopTask || task?.stopLaunchId !== launchId)
+      return "unavailable" as const;
+    if (task.outcome) return task.outcome;
+    if (!context.liveTaskIds.has(taskId)) return "unavailable" as const;
+    if (task.stopWaiter) return "pending" as const;
+    // The SDK promise only acknowledges delivery. Keep the parent alive
+    // and report the outcome of the actual task, including a natural finish.
+    const waiter = Deferred.makeUnsafe<StopSubagentResult>();
+    task.stopWaiter = waiter;
+    return yield* Effect.tryPromise(() => context.query.stopTask!(taskId)).pipe(
+      Effect.andThen(Deferred.await(waiter)),
+      Effect.timeout("2 seconds"),
+      Effect.catch(() => Effect.succeed(task.outcome ?? ("unconfirmed" as const))),
+      Effect.ensuring(
+        Effect.sync(() => {
+          delete task.stopWaiter;
+        }),
+      ),
+    );
+  });
+
   const interruptTurn: ClaudeAdapterShape["interruptTurn"] = Effect.fn("interruptTurn")(
     function* (threadId, turnId) {
       const context = yield* requireSession(threadId);
@@ -5378,6 +5441,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     startSession,
     sendTurn,
     applyModelSelection,
+    stopSubagent,
     interruptTurn,
     readThread,
     rollbackThread,

@@ -1,7 +1,7 @@
 import { ORCHESTRATION_WS_METHODS } from "@notcodex/contracts";
 import { Atom } from "effect/unstable/reactivity";
 
-import { createEnvironmentRpcQueryAtomFamily } from "./runtime.ts";
+import { createEnvironmentRpcCommand, createEnvironmentRpcQueryAtomFamily } from "./runtime.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 
 export function createOrchestrationEnvironmentAtoms<R, E>(
@@ -16,6 +16,10 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
       label: "environment-data:orchestration:run-history",
       tag: ORCHESTRATION_WS_METHODS.getRunHistory,
       staleTimeMs: 0,
+    }),
+    stopSubagent: createEnvironmentRpcCommand(runtime, {
+      label: "environment-command:orchestration:stop-subagent",
+      tag: ORCHESTRATION_WS_METHODS.stopSubagent,
     }),
     workflowScript: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:orchestration:workflow-script",

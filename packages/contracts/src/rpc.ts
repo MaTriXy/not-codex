@@ -846,6 +846,12 @@ export const WsOrchestrationGetRunHistoryRpc = Rpc.make(ORCHESTRATION_WS_METHODS
   error: Schema.Union([OrchestrationGetRunHistoryError, EnvironmentAuthorizationError]),
 });
 
+export const WsOrchestrationStopSubagentRpc = Rpc.make(ORCHESTRATION_WS_METHODS.stopSubagent, {
+  payload: OrchestrationRpcSchemas.stopSubagent.input,
+  success: OrchestrationRpcSchemas.stopSubagent.output,
+  error: EnvironmentAuthorizationError,
+});
+
 export const WsOrchestrationGetWorkflowScriptRpc = Rpc.make(
   ORCHESTRATION_WS_METHODS.getWorkflowScript,
   {
@@ -1275,6 +1281,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationDispatchCommandRpc,
   WsOrchestrationGetWorkspaceStatusRpc,
   WsOrchestrationGetRunHistoryRpc,
+  WsOrchestrationStopSubagentRpc,
   WsOrchestrationGetWorkflowScriptRpc,
   WsOrchestrationGetTurnDiffRpc,
   WsOrchestrationGetFullThreadDiffRpc,

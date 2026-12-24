@@ -578,6 +578,7 @@ export function classifyTaskAgentKind(input: {
  * All fields optional: old emitters and old rows decode unchanged.
  */
 const taskAgentLinkageFields = {
+  stopLaunchId: Schema.optional(EventId),
   backgroundCommand: Schema.optional(TrimmedNonEmptyStringSchema),
   backgroundStartedAt: Schema.optional(IsoDateTime),
   /** SDK task_type (subagent/shell/monitor/local_workflow/…), repeated on

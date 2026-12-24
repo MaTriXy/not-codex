@@ -66,6 +66,38 @@ function fold(rows: ReadonlyArray<OrchestrationThreadActivity>) {
 }
 
 describe("foldSubagentActivities", () => {
+  it("recovers the stop target from retained progress only for supported native tasks", () => {
+    const [agent, other] = fold([
+      activity("task.progress", {
+        taskId: "agent",
+        taskType: "local_agent",
+        stopLaunchId: "launch",
+        status: "running",
+      }),
+      activity("task.started", { taskId: "other", taskType: "local_agent" }),
+    ]);
+    expect(agent?.stopLaunchId).toBe("launch");
+    expect(other?.stopLaunchId).toBeUndefined();
+  });
+  it("keeps the resumed Claude task active after a delayed completion from the old launch", () => {
+    const first = { taskId: "shared", stopLaunchId: "first", taskType: "local_agent" };
+    const second = { ...first, stopLaunchId: "second" };
+    const [agent] = fold([
+      activity("task.started", first),
+      activity("task.completed", { ...first, status: "stopped", summary: "Stopped" }),
+      activity("task.started", first),
+      activity("task.started", second),
+      activity("task.completed", { ...first, status: "failed" }),
+    ]);
+    expect(agent).toMatchObject({
+      activationCount: 2,
+      status: "running",
+      stopLaunchId: "second",
+      error: null,
+      result: null,
+    });
+  });
+
   it("builds an agent from start → progress → completion", () => {
     const agents = fold([
       activity("task.started", {

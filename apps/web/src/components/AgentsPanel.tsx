@@ -18,13 +18,17 @@ import type {
   RuntimeSubagent,
 } from "@notcodex/client-runtime/state/subagentRuntime";
 import {
+  canStopSubagent,
+  subagentStopNotice,
   formatSubagentModelLabel,
   formatSubagentTokenCount,
 } from "@notcodex/client-runtime/state/subagentRuntime";
 import type { EnvironmentId, ThreadId } from "@notcodex/contracts";
-import { Bot, Braces, Check, ChevronDown, ChevronRight, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { Bot, Braces, Check, ChevronDown, ChevronRight, Square, X } from "lucide-react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 
+import { useAtomCommand } from "~/state/use-atom-command";
+import { toastManager } from "./ui/toast";
 import { cn } from "~/lib/utils";
 import { orchestrationEnvironment } from "~/state/orchestration";
 import { ScrollArea } from "~/components/ui/scroll-area";
@@ -136,8 +140,47 @@ function agentActivityText(agent: RuntimeSubagent): string | null {
   );
 }
 
-/** Flat, non-interactive agent status line. No unfold. */
-function AgentRow({ agent }: { agent: RuntimeSubagent }) {
+function AgentStop({
+  agent,
+  environmentId,
+  threadId,
+}: {
+  agent: RuntimeSubagent;
+  environmentId: EnvironmentId | null;
+  threadId: ThreadId | null;
+}) {
+  const stop = useAtomCommand(orchestrationEnvironment.stopSubagent, { reportFailure: false });
+  const [pending, setPending] = useState(false);
+  if (!environmentId || !threadId || !canStopSubagent(agent)) return null;
+  const launchId = agent.stopLaunchId;
+  const label = "Stop " + (agent.workflowName ?? agent.title);
+  const onStop = async () => {
+    if (pending) return;
+    setPending(true);
+    try {
+      const result = await stop({ environmentId, input: { threadId, taskId: agent.id, launchId } });
+      const notice = subagentStopNotice(result._tag === "Success" ? result.value : undefined);
+      if (notice) toastManager.add({ type: "error", title: notice });
+    } finally {
+      setPending(false);
+    }
+  };
+  return (
+    <button
+      type="button"
+      title={label}
+      aria-label={label}
+      disabled={pending}
+      aria-busy={pending}
+      className="inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-destructive/10 hover:text-destructive-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+      onClick={() => void onStop()}
+    >
+      <Square aria-hidden className="size-2.5 fill-current" />
+    </button>
+  );
+}
+
+function AgentRow({ agent, stopControl }: { agent: RuntimeSubagent; stopControl?: ReactNode }) {
   const visuals = STATUS_VISUALS[agent.status];
   const activity = agentActivityText(agent);
   const modelLabel = formatSubagentModelLabel(agent.model, agent.effort);
@@ -168,6 +211,7 @@ function AgentRow({ agent }: { agent: RuntimeSubagent }) {
       <span className="col-start-3 row-start-1 min-w-14 text-right font-mono text-[.7rem] text-muted-foreground/80">
         <span className="inline-flex items-center gap-1">
           <AgentElapsed agent={agent} />
+          {stopControl}
           {agent.status === "completed" ? (
             <Check aria-hidden className="size-3 text-success" />
           ) : null}
@@ -417,6 +461,12 @@ function ExpandedWorkflowSection({
         <span className="ml-auto font-mono normal-case text-muted-foreground/80">
           {settled}/{members.length} settled
         </span>
+        <AgentStop
+          key={group.workflow.stopLaunchId}
+          agent={group.workflow}
+          environmentId={environmentId}
+          threadId={threadId}
+        />
         <button
           type="button"
           onClick={onCollapse}
@@ -558,7 +608,18 @@ export function AgentsPanel({
                 Direct spawns
               </div>
               {model.directAgents.map((agent) => (
-                <AgentRow key={agent.id} agent={agent} />
+                <AgentRow
+                  key={agent.id}
+                  agent={agent}
+                  stopControl={
+                    <AgentStop
+                      key={agent.stopLaunchId}
+                      agent={agent}
+                      environmentId={environmentId}
+                      threadId={threadId}
+                    />
+                  }
+                />
               ))}
             </section>
           ) : null}

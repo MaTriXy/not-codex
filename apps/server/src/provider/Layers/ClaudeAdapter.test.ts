@@ -64,6 +64,7 @@ class FakeClaudeQuery implements AsyncIterable<SDKMessage> {
   public readonly setModelCalls: Array<string | undefined> = [];
   public readonly setPermissionModeCalls: Array<string> = [];
   public readonly setMaxThinkingTokensCalls: Array<number | null> = [];
+  stopTask?: (id: string) => Promise<void>;
   backgroundTasks?: (id: string) => Promise<boolean>;
   public closeCalls = 0;
   interrupt?: () => Promise<void>;
@@ -2638,6 +2639,92 @@ describe("ClaudeAdapterLive", () => {
       Effect.provide(harness.layer),
     );
   });
+
+  for (const outcome of [
+    "stopped",
+    "completed",
+    "failed",
+    "killed",
+    "rejected",
+    "timeout",
+  ] as const) {
+    it.effect("native subagent stop confirms only the owning launch " + outcome, () => {
+      const harness = makeHarness();
+      const calls: string[] = [];
+      let seq = 0;
+      const emit = (event: Record<string, unknown>) =>
+        harness.query.emit({
+          type: "system",
+          session_id: "550e8400-e29b-41d4-a716-446655440001",
+          uuid: "frame-" + seq++,
+          ...event,
+        } as unknown as SDKMessage);
+      harness.query.stopTask = async (id) => {
+        calls.push(id);
+        if (outcome === "rejected") throw new Error("Not running");
+        if (outcome === "timeout") return;
+        if (outcome === "killed")
+          emit({ subtype: "task_updated", task_id: id, patch: { status: "killed" } });
+        else emit({ subtype: "task_notification", task_id: id, status: outcome, summary: "Done" });
+      };
+      return Effect.gen(function* () {
+        const adapter = yield* ClaudeAdapter;
+        const starts = yield* adapter.streamEvents.pipe(
+          Stream.filter((e) => e.type === "task.started"),
+          Stream.take(4),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        const { threadId } = yield* adapter.startSession({
+          threadId: THREAD_ID,
+          provider: ProviderDriverKind.make("claudeAgent"),
+          runtimeMode: "full-access",
+        });
+        yield* adapter.sendTurn({ threadId, input: "Review", attachments: [] });
+        emit({ subtype: "init", model: "claude-sonnet-4-6" });
+        for (const id of ["child", "peer", "shell", "child"])
+          emit({
+            subtype: "task_started",
+            task_id: id,
+            task_type: id === "shell" ? "local_bash" : "local_agent",
+            description: id,
+          });
+        const [old, peer, shell, child] = yield* Fiber.join(starts);
+        assert.ok(old && peer && shell && child && adapter.stopSubagent);
+        assert.equal(child.payload.stopLaunchId, child.eventId);
+        assert.isUndefined(shell.payload.stopLaunchId);
+        const request = { threadId, taskId: "child", launchId: child.eventId };
+        for (const wrong of [
+          { launchId: old.eventId },
+          { taskId: "peer" },
+          { taskId: "shell", launchId: shell.eventId },
+          { threadId: RESUME_THREAD_ID },
+        ]) {
+          assert.equal(yield* adapter.stopSubagent({ ...request, ...wrong }), "unavailable");
+        }
+        assert.deepEqual(calls, []);
+        const stopping = yield* adapter.stopSubagent(request).pipe(Effect.forkChild);
+        if (outcome === "timeout") {
+          yield* TestClock.adjust("1 second");
+          assert.equal(yield* adapter.stopSubagent(request), "pending");
+          yield* TestClock.adjust("2 seconds");
+        }
+        const result = yield* Fiber.join(stopping);
+        const expected =
+          outcome === "stopped" || outcome === "killed"
+            ? "cancelled"
+            : outcome === "timeout" || outcome === "rejected"
+              ? "unconfirmed"
+              : outcome;
+        assert.equal(result, expected);
+        if (expected !== "unconfirmed")
+          assert.equal(yield* adapter.stopSubagent(request), expected);
+        assert.deepEqual(calls, ["child"]);
+        assert.equal(harness.query.closeCalls, 0);
+        assert.ok((yield* adapter.listSessions())[0]?.activeTurnId);
+      }).pipe(Effect.provide(harness.layer));
+    });
+  }
 
   it.effect(
     "reconciles Claude background commands after init without reviving finished work",

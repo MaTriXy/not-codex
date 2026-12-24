@@ -301,6 +301,7 @@ function taskLinkageActivityFields(payload: Record<string, unknown>): Record<str
     }),
   };
   for (const key of [
+    "stopLaunchId",
     "backgroundCommand",
     "backgroundStartedAt",
     "backgroundWait",
