@@ -237,6 +237,22 @@ it.effect(
           );
       expect((yield* delegate({ task: "Check" }, scope)).isError).toBe(true);
       const enabledScope = { ...scope, capabilities: new Set(["delegation"] as const) };
+      expect(
+        (yield* delegate({ threadId, message: "Follow up" }, scope, "notcodex_thread_send"))
+          .isError,
+      ).toBe(true);
+      for (const extra of [
+        { runtimeMode: "full-access" },
+        { environmentId: "remote" },
+        { mode: "restart" },
+      ])
+        expect(
+          (yield* delegate(
+            { threadId, message: "Follow up", ...extra },
+            enabledScope,
+            "notcodex_thread_send",
+          )).isError,
+        ).toBe(true);
       expect((yield* delegate({}, scope, "orchestrator_capabilities")).isError).toBe(true);
       expect(
         (yield* delegate({ environmentId: "remote" }, enabledScope, "orchestrator_capabilities"))
@@ -262,6 +278,14 @@ it.effect(
       expect(reads).toEqual([]);
       expect(
         (yield* delegate({ task: "Check", target: '{"model":"gpt-5"}' }, enabledScope)).isError,
+      ).toBe(true);
+      expect(reads.splice(0)).toEqual([threadId]);
+      expect(
+        (yield* delegate(
+          { threadId, message: "Check again" },
+          enabledScope,
+          "notcodex_thread_send",
+        )).isError,
       ).toBe(true);
       expect(reads.splice(0)).toEqual([threadId]);
 

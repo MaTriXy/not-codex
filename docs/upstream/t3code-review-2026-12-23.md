@@ -2333,6 +2333,25 @@ The web panel and mobile controls keep native agent actions separate.
 Only subscribe when the server advertises `delegatedTasks`.
 Check inspector navigation, remote tasks and follow-up grouping separately.
 
+### Continue work in a local delegated thread
+
+Use `notcodex_thread_send` to send new instructions after a child finishes.
+Find the newest run by child ID and ordinal before checking its origin.
+The command worker checks that run again after it checks the current parent.
+Reject changes to ownership, provider instance or project. Respect the runtime
+limits of the parent session and thread. Check pending questions, background
+waits and queued turns before starting work.
+
+Each follow-up uses the existing checkout and thread with a separate launch,
+receipt and result. The app keeps one pending notice per child. Deliver or
+read the previous result before sending another request. The newest launch
+represents the child in both clients. Older task IDs still return their reports.
+
+The tests cover duplicate and competing requests, later user messages,
+permission changes, parent Stop, pending background work and restart.
+Remote follow-ups, steering and queueing into busy children need further work.
+Keep human follow-ups independent of agent notifications.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `c50b0b4ef8`. The

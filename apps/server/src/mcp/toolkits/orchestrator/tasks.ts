@@ -5,6 +5,7 @@ import * as Schema from "effect/Schema";
 import { McpSchema, McpServer, Tool, Toolkit } from "effect/unstable/ai";
 import {
   DelegateInput,
+  ThreadSendInput,
   DelegatedTaskError,
   TaskResult,
   makeDelegatedTasks,
@@ -42,10 +43,20 @@ export const DelegatedTaskToolkit = Toolkit.make(
   Tool.make("delegate_task", {
     ...common,
     description:
-      "Start one child thread in this project with only the task and no parent messages. Use only when the user requests delegation. Avoid secrets. Shared uses the current checkout. Worktree starts from the committed HEAD. Pass a unique clientRequestId for retries. Supervised modes can pause for approval. Wait mode returns on completion, input or timeout (45 seconds maximum). On timeout the child continues. Async or timed-out tasks notify this thread when done. Reading a completed result with task_status acknowledges it. Use orchestrator_capabilities for provider and model choices. Select target.providerInstanceId or target.driverKind. Pass target.options as a map of option IDs to values. Omitted options inherit on the same model. An empty map clears options. Keep the taskId for task_status or task_cancel.",
+      "Start one child thread in this project with only the task and no parent messages. Use only when the user requests delegation. Avoid secrets. Shared uses the current checkout. Worktree starts from the committed HEAD. Pass a unique clientRequestId for retries. Supervised modes can pause for approval. Wait mode returns on completion, input or timeout (45 seconds maximum). On timeout the child continues. Async or timed-out tasks notify this thread when done. Reading a completed result with task_status acknowledges it. Use orchestrator_capabilities for provider and model choices. Select target.providerInstanceId or target.driverKind. Pass target.options as a map of option IDs to values. Omitted options inherit on the same model. An empty map clears options. Keep the taskId for task_status or task_cancel. Use notcodex_thread_send with childThreadId for a follow-up after completion.",
     parameters: DelegateInput,
   })
     .annotate(Tool.Title, "Delegate a task")
+    .annotate(Tool.Destructive, true)
+    .annotate(Tool.OpenWorld, true)
+    .annotate(McpSchema.EnabledWhen, taskAccess.enabled),
+  Tool.make("notcodex_thread_send", {
+    ...common,
+    description:
+      "Follow up on a finished task in its existing child thread. Set threadId to childThreadId. Read the result first. Send only the new instructions. Keep secrets out. The child must be idle and still owned by this thread. Reuse clientRequestId only to retry the same message. Returns a new taskId for task_status and task_cancel. Completion notifies this thread.",
+    parameters: ThreadSendInput,
+  })
+    .annotate(Tool.Title, "Follow up on a delegated task")
     .annotate(Tool.Destructive, true)
     .annotate(Tool.OpenWorld, true)
     .annotate(McpSchema.EnabledWhen, taskAccess.enabled),
@@ -94,6 +105,8 @@ const handlers = Effect.gen(function* () {
       McpInvocationContext.use((scope) => tasks.delegate(scope, input)).pipe(
         Effect.mapError(failure),
       ),
+    notcodex_thread_send: (input) =>
+      McpInvocationContext.use((scope) => tasks.send(scope, input)).pipe(Effect.mapError(failure)),
     notcodex_pending_request: (input) =>
       McpInvocationContext.use((scope) => tasks.pendingRequest(scope, input)).pipe(
         Effect.mapError(failure),

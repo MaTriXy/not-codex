@@ -343,6 +343,15 @@ An idle parent can start a new turn. Several results can arrive together.
 A completed wait or a result read with `task_status` clears the pending notice.
 Use the task ID to check a long report or a task that needs input.
 
+Ask the parent to continue a finished task in the same child thread.
+The parent uses `notcodex_thread_send` with the child thread ID and new instructions.
+It must read the previous result first if the result has not arrived.
+The child keeps the conversation and checkout. Each follow-up gets a new task ID.
+The Agents panel shows one entry for the child. Use the earlier task ID for the earlier report.
+
+The child must be idle. If you sent your own message in that thread, continue there yourself.
+The parent cannot take over your conversation.
+
 A question ends the wait. The parent can read it with `notcodex_pending_request`.
 The parent can answer from your instructions or ask you for more information.
 You can also answer in the child thread. Only you can approve permission requests.

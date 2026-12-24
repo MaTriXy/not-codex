@@ -80,6 +80,7 @@ export const CapabilityResult = Schema.Struct({
   ),
   features: Schema.Struct({
     appOwnedSubagents: Schema.Boolean,
+    delegatedFollowUps: Schema.Boolean,
     asyncPolling: Schema.Boolean,
     cancellation: Schema.Boolean,
     batchThreadCreation: Schema.Boolean,

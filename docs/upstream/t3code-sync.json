@@ -7098,6 +7098,46 @@
       "sha": "ce5875a64f14e503c8c160b14568e6e66ca775f4",
       "disposition": "defer",
       "notes": "The shared panel and its badge count live delegated and native agents. The timeline has no equivalent waiting row. Review run-specific counts with timeline parity."
+    },
+    {
+      "sha": "c80d450d20d6f88f98105b9e67ae47f5b5113fde",
+      "disposition": "port",
+      "notes": "Use the active parent shell, caller and project root for a delegated follow-up. No parent transcript read is required."
+    },
+    {
+      "sha": "f98e3e58ddefe0e6850a2a5dec563f3b07acf94c",
+      "disposition": "port",
+      "notes": "Select the latest run by child and ordinal. Check ownership and pending delivery by event ID and child ID. Avoid reading the parent's completed task list."
+    },
+    {
+      "sha": "439021009bd859f05de1a29f3da3dacb4532437a",
+      "disposition": "port",
+      "notes": "Rank local task launches by child and sequence before applying the panel limit. Web and mobile share one row per local child. Apply remote identity when remote delegation arrives."
+    },
+    {
+      "sha": "d91915db9e36b03450aa7d6dbd35ff27cb027ffe",
+      "disposition": "defer",
+      "notes": "A local parent send to a finished child now creates a task and notifies its parent. Owner sends without a sender remain separate in Not Codex. Review explicit user opt-in before sending user replies to a parent agent."
+    },
+    {
+      "sha": "aaa3dbabb1fe2beff636ec6bd755d1e1990efa45",
+      "disposition": "defer",
+      "notes": "Gate new local sends on background waits. Follow-up status, questions and delivery observe work and input waits. Review automatic background wake runs and durable wait recovery separately."
+    },
+    {
+      "sha": "c2257b919c34269a55c2a073031de5f1340fa75f",
+      "disposition": "defer",
+      "notes": "The local follow-up tool accepts idle children. Parent Stop tracks the new task and preserves user turns. Add queued agent provenance and selective cancellation with busy sends."
+    },
+    {
+      "sha": "ed57b9b5ec7e7bbe9a25da1d8883f218eaee1b75",
+      "disposition": "defer",
+      "notes": "Follow-ups have separate task IDs, delivery and status for local children. Remote child ownership and authenticated remote routing remain open."
+    },
+    {
+      "sha": "13ddcf369cbe803dc5032ffa91c3dc1bbaf1f9f6",
+      "disposition": "port",
+      "notes": "Bind a follow-up receipt to its original child ID, message and mode. Concurrent identical requests use one launch. Reject conflicting retries even after completion."
     }
   ]
 }
