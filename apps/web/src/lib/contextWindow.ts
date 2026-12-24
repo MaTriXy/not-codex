@@ -54,7 +54,8 @@ export function deriveLatestContextWindowSnapshot(
 ): ContextWindowSnapshot | null {
   for (let index = activities.length - 1; index >= 0; index -= 1) {
     const activity = activities[index];
-    if (activity?.kind === "context.fresh-session") return null;
+    if (activity?.kind === "context.fresh-session" || activity?.kind === "context.handoff")
+      return null;
     if (!activity || activity.kind !== "context-window.updated") {
       continue;
     }

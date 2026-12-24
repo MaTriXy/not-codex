@@ -1497,6 +1497,27 @@ const WorkGroupSection = memo(function WorkGroupSection({
   const GroupContainer = isExpandedToolGroupEntry ? "div" : "section";
 
   if (nonEmptyEntries.length === 0) return null;
+  const handoff = nonEmptyEntries[0];
+  if (handoff?.sourceActivityKind === "context.handoff" && nonEmptyEntries.length === 1) {
+    return (
+      <details className="group/handoff min-w-0 py-1 text-xs text-muted-foreground">
+        <summary className="flex cursor-pointer list-none items-center gap-2 rounded-sm hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring">
+          <span aria-hidden="true" className="h-px min-w-3 flex-1 bg-border" />
+          <span className="min-w-0 text-center wrap-anywhere">{handoff.label}</span>
+          <span
+            aria-hidden="true"
+            className="text-[10px] transition-transform group-open/handoff:rotate-90"
+          >
+            ▸
+          </span>
+          <span aria-hidden="true" className="h-px min-w-3 flex-1 bg-border" />
+        </summary>
+        <p className="mt-1 text-center leading-relaxed wrap-anywhere select-text">
+          {handoff.detail}
+        </p>
+      </details>
+    );
+  }
 
   return (
     <GroupContainer

@@ -9,6 +9,17 @@ the selected provider and project. Selecting a skill adds `$name` to your messag
 On web and desktop, turn off **Show skills in slash menu** in **Settings → General** to
 show only commands when you type `/`. The `$` shortcut still works.
 
+## Switch providers
+
+Select a model from another provider and confirm the switch.
+After a completed turn, **Context handoff pending** shows the source and destination.
+Your next regular message shares recent conversation text with the destination.
+A fresh session skips this transfer. Previous attachments stay in the original conversation.
+
+On web and desktop, expand **Context handoff** to see the exchange count and the known models.
+If a provider resumes its session, the count excludes exchanges it already has.
+The last source model appears next to the destination.
+
 ## Use a hardware keyboard on Android
 
 In a thread, press **Enter** to send a message. Press **Shift+Enter** to start a new line.

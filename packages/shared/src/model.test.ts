@@ -13,6 +13,7 @@ import {
   canUpdateLiveClaudeModel,
   modelSelectionsEqual,
   needsProviderHandoff,
+  pendingHandoffLabel,
   restartProviderOptions,
   getModelSelectionBooleanOptionValue,
   getModelSelectionStringOptionValue,
@@ -260,6 +261,24 @@ describe("provider handoff", () => {
     driver: ProviderDriverKind.make("claudeAgent"),
   };
   const providers = [home, alias, work, other];
+  it("previews only a committed switch with completed history and a known destination", () => {
+    const thread = {
+      session: { providerInstanceId: home.instanceId },
+      providerSwitchTarget: work.instanceId,
+      latestTurn: { state: "completed" },
+    };
+    const entries = providers.map((p) => ({ ...p, displayName: "Codex" }));
+    expect(pendingHandoffLabel(thread, entries)).toBe("Context handoff pending · home → work");
+    expect(pendingHandoffLabel({ ...thread, latestTurn: null }, entries)).toBeNull();
+    expect(
+      pendingHandoffLabel({ ...thread, latestTurn: { state: "running" } }, entries),
+    ).toBeNull();
+    expect(pendingHandoffLabel({ ...thread, providerSwitchTarget: null }, entries)).toBeNull();
+    expect(
+      pendingHandoffLabel({ ...thread, session: { providerInstanceId: work.instanceId } }, entries),
+    ).toBeNull();
+    expect(pendingHandoffLabel(thread, [])).toBeNull();
+  });
   it("offers only ready destinations and identifies their chosen model", () => {
     const ready = {
       ...work,

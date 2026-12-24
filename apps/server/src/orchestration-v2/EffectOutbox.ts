@@ -1,6 +1,7 @@
 import { hasOpenQuestion } from "./DelegatedQuestions.ts";
 import { makeActiveRestart } from "./ActiveRestart.ts";
 import { makeActiveSteering } from "./ActiveSteering.ts";
+import { describeHandoff } from "./HandoffDisplay.ts";
 import { makeContextHandoffs } from "./ContextHandoff.ts";
 import { retireDeletedProviderWork } from "./DeletedProviderWork.ts";
 import { makeMergeBacks } from "./MergeBack.ts";
@@ -275,6 +276,7 @@ export const makeEffectOutbox = Effect.gen(function* () {
     identity: string | undefined,
     previousRunId: string | undefined,
     mergeBackId?: string,
+    handoffPositions?: readonly number[],
   ) =>
     sql.withTransaction(
       Effect.gen(function* () {
@@ -310,7 +312,19 @@ export const makeEffectOutbox = Effect.gen(function* () {
         ) {
           return yield* new ContextHandoffChanged({});
         }
-        yield* runs.start(event, selection, runtimeMode, row.updated_at, nativeThreadId, handoffId);
+        const handoff =
+          handoffId && handoffPositions?.length
+            ? yield* describeHandoff(sql, event.payload.threadId, selection, handoffPositions)
+            : undefined;
+        yield* runs.start(
+          event,
+          selection,
+          runtimeMode,
+          row.updated_at,
+          nativeThreadId,
+          handoffId,
+          handoff,
+        );
         return true;
       }),
     );

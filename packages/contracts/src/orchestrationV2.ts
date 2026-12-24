@@ -86,7 +86,18 @@ export const OrchestrationV2Run = Schema.Struct({
 });
 export type OrchestrationV2Run = typeof OrchestrationV2Run.Type;
 
+const HandoffModel = Schema.Struct({ instanceId: ProviderInstanceId, model: Schema.String });
+export const OrchestrationV2Handoff = Schema.Struct({
+  from: Schema.Array(HandoffModel),
+  to: HandoffModel,
+  exchangeCount: PositiveInt,
+});
+export type OrchestrationV2Handoff = typeof OrchestrationV2Handoff.Type;
+
 export const OrchestrationV2RunAttempt = Schema.Struct({
+  // A restart may replace the model on the run. Retain the actual attempt.
+  model: Schema.optionalKey(Schema.String),
+  handoff: Schema.optionalKey(OrchestrationV2Handoff),
   id: RunAttemptId,
   // Provider-thread rows can be reused after recovery; retain the native input destination.
   nativeThreadId: Schema.optional(Schema.String),

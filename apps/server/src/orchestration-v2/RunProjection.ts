@@ -1,5 +1,6 @@
 import {
   type ContextHandoffId,
+  type OrchestrationV2Handoff,
   type ProviderInstanceId,
   type ModelSelection,
   MessageId,
@@ -216,6 +217,7 @@ export const makeRunProjection = Effect.gen(function* () {
     now: string,
     nativeThreadId: string | undefined,
     handoffId?: ContextHandoffId,
+    handoff?: OrchestrationV2Handoff,
   ) {
     // A pending effect can predate migration 051. Give it an identity only
     // when the original durable claim succeeds.
@@ -229,6 +231,7 @@ export const makeRunProjection = Effect.gen(function* () {
       nativeThreadId,
       handoffId,
       event.payload.recoveredAnswer,
+      handoff,
     );
   });
 
@@ -241,6 +244,7 @@ export const makeRunProjection = Effect.gen(function* () {
     nativeThreadId: string | undefined,
     handoffId?: ContextHandoffId,
     recoveredAnswer = false,
+    handoff?: OrchestrationV2Handoff,
   ) {
     const { threadId, providerInstanceId } = run;
     // The existing adapters own one logical session per instance and thread.
@@ -249,6 +253,8 @@ export const makeRunProjection = Effect.gen(function* () {
       `session:${providerInstanceId.length}:${providerInstanceId}:${threadId}`,
     );
     const attempt: OrchestrationV2RunAttempt = {
+      model: run.modelSelection.model,
+      ...(handoff ? { handoff } : {}),
       id: RunAttemptId.make(`${run.id}:${ordinal}`),
       runId: run.id,
       attemptOrdinal: ordinal,

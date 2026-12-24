@@ -1,3 +1,4 @@
+import { handoffActivity } from "./HandoffDisplay.ts";
 import { prepareRecoveredQuestions, answerRecovered } from "./RecoveredQuestions.ts";
 import { makeTaskGrant, type PeerTaskStart } from "../peer/TaskGrant.ts";
 import { stillDelegated } from "./DelegatedFollowUp.ts";
@@ -484,11 +485,32 @@ export const makeEventSink = Effect.gen(function* () {
                     detail: "This provider wake no longer owns the idle thread.",
                   });
               }
-              if (
+              const started =
                 command.session.status === "running" &&
                 activeTurnId &&
-                activeTurnId !== thread.session?.activeTurnId
-              ) {
+                activeTurnId !== thread.session?.activeTurnId;
+              const receivingTurn = started
+                ? activeTurnId
+                : command.session.status === "ready" && !thread.session?.activeTurnId
+                  ? command.completedTurnId
+                  : undefined;
+              if (receivingTurn && command.session.providerInstanceId && !command.backgroundWake) {
+                const activity = yield* handoffActivity(
+                  sql,
+                  thread.id,
+                  command.session.providerInstanceId,
+                  receivingTurn,
+                  base.occurredAt,
+                );
+                if (activity)
+                  events.unshift({
+                    ...base,
+                    eventId: activity.id,
+                    type: "thread.activity-appended",
+                    payload: { threadId: thread.id, activity },
+                  });
+              }
+              if (started && activeTurnId) {
                 const [fresh] = yield* sql`UPDATE orchestration_v2_context_boundaries AS b
                   SET first_turn_id=${activeTurnId} WHERE thread_id=${thread.id} AND first_turn_id IS NULL
                   AND EXISTS(SELECT 1 FROM orchestration_v2_projection_runs r

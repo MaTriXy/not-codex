@@ -16,19 +16,22 @@ function makeActivity(id: string, kind: string, payload: unknown): Orchestration
 }
 
 describe("contextWindow", () => {
-  it("stops at a fresh session and accepts its next usage update", () => {
-    const events = [
-      makeActivity("old", "context-window.updated", { usedTokens: 900 }),
-      makeActivity("new", "context.fresh-session", {}),
-    ];
-    expect(deriveLatestContextWindowSnapshot(events)).toBeNull();
-    expect(
-      deriveLatestContextWindowSnapshot([
-        ...events,
-        makeActivity("usage", "context-window.updated", { usedTokens: 20 }),
-      ])?.usedTokens,
-    ).toBe(20);
-  });
+  it.each(["context.fresh-session", "context.handoff"])(
+    "stops at %s and accepts its next usage update",
+    (kind) => {
+      const events = [
+        makeActivity("old", "context-window.updated", { usedTokens: 900 }),
+        makeActivity("new", kind, {}),
+      ];
+      expect(deriveLatestContextWindowSnapshot(events)).toBeNull();
+      expect(
+        deriveLatestContextWindowSnapshot([
+          ...events,
+          makeActivity("usage", "context-window.updated", { usedTokens: 20 }),
+        ])?.usedTokens,
+      ).toBe(20);
+    },
+  );
 
   it("derives the latest valid context window snapshot", () => {
     const snapshot = deriveLatestContextWindowSnapshot([

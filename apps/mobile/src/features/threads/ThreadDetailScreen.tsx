@@ -144,6 +144,7 @@ export interface ThreadDetailScreenProps {
   readonly onRemoveDraftImage: (imageId: string) => void;
   readonly onStopThread: () => void;
   readonly canQueueMessage: boolean;
+  readonly pendingHandoff: string | null;
   readonly cancelFreshSession?: (() => void) | undefined;
   readonly canRestartRun: boolean;
   readonly onSendMessage: (
@@ -847,6 +848,14 @@ export const ThreadDetailScreen = memo(function ThreadDetailScreen(props: Thread
               layout={LinearTransition.duration(220)}
               style={{ maxWidth: contentMaxWidth }}
             >
+              {props.pendingHandoff && (
+                <Text
+                  accessibilityLiveRegion="polite"
+                  className="px-4 py-2 text-sm text-foreground"
+                >
+                  {props.pendingHandoff}
+                </Text>
+              )}
               {props.cancelFreshSession && (
                 <View className="flex-row items-center gap-2 px-4 py-2">
                   <Text className="flex-1 text-sm text-foreground">
