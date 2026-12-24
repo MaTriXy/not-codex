@@ -391,10 +391,17 @@ export const resolveProviderMaintenanceCapabilitiesEffect = Effect.fn(
   const fileSystem = yield* FileSystem.FileSystem;
   const realCommandPath = yield* fileSystem
     .realPath(resolvedCommandPath)
-    .pipe(Effect.orElseSucceed(() => resolvedCommandPath));
+    .pipe(Effect.orElseSucceed(() => undefined));
   return {
-    ...resolver.resolve({ ...options, env, resolvedCommandPath, realCommandPath }),
-    installPath: realCommandPath,
+    ...resolver.resolve({
+      ...options,
+      env,
+      resolvedCommandPath,
+      realCommandPath: realCommandPath ?? resolvedCommandPath,
+    }),
+    // A broken link can be the middle of an update. Wait on the driver until
+    // the link has a target instead of treating its name as another install.
+    ...(realCommandPath ? { installPath: realCommandPath } : {}),
   };
 });
 

@@ -21,6 +21,7 @@ import * as Schema from "effect/Schema";
 import { HttpClient } from "effect/unstable/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/unstable/process";
 
+import { providerInstallationLocks, sharesInstallation } from "./ProviderInstallationLocks.ts";
 import type { ProviderInstallationGate } from "./ProviderInstallationGate.ts";
 import { ProviderService } from "./Services/ProviderService.ts";
 import { ProviderRegistry } from "./Services/ProviderRegistry.ts";
@@ -201,6 +202,7 @@ function makeUpdateState(input: {
 
 export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* (
   gate: ProviderInstallationGate | undefined,
+  locks: Pick<typeof providerInstallationLocks, "command" | "replacing">,
 ) {
   const providerRegistry = yield* ProviderRegistry;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -295,21 +297,13 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* (
 
     const affectedInstances = Effect.gen(function* () {
       const affected = new Set([instanceId]);
-      if (provider === "codex") {
-        for (const sibling of yield* providerRegistry.getProviders) {
-          if (sibling.driver !== provider || sibling.instanceId === instanceId) continue;
-          const other = yield* providerRegistry.getProviderMaintenanceCapabilitiesForInstance(
-            sibling.instanceId,
-            provider,
-          );
-          if (
-            other.update?.lockKey === update.lockKey ||
-            (capabilities.installPath !== undefined &&
-              capabilities.installPath === other.installPath)
-          ) {
-            affected.add(sibling.instanceId);
-          }
-        }
+      for (const sibling of yield* providerRegistry.getProviders) {
+        if (sibling.driver !== provider || sibling.instanceId === instanceId) continue;
+        const other = yield* providerRegistry.getProviderMaintenanceCapabilitiesForInstance(
+          sibling.instanceId,
+          provider,
+        );
+        if (sharesInstallation(capabilities, other)) affected.add(sibling.instanceId);
       }
       return Array.from(affected).sort();
     });
@@ -350,6 +344,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* (
 
             const affected = yield* affectedInstances;
             const install = Effect.gen(function* () {
+              yield* locks.replacing(capabilities);
               // Recheck settings after the wait. A new sibling could now own this binary.
               const current = yield* providerRegistry.getProviderMaintenanceCapabilitiesForInstance(
                 instanceId,
@@ -372,15 +367,14 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* (
               }
               return yield* runMaintenanceCommand(update.executable, update.args);
             });
-            const installed =
-              provider !== "codex"
-                ? Option.some(yield* runMaintenanceCommand(update.executable, update.args))
-                : gate
-                  ? yield* gate.update(affected, install)
-                  : Option.none<ProviderMaintenanceCommandResult>();
+            const installed = gate
+              ? yield* gate.update(affected, Effect.scoped(install))
+              : Option.none<ProviderMaintenanceCommandResult>();
             if (Option.isNone(installed)) {
               return yield* new ProviderMaintenanceCommandError({
-                message: "Codex sessions are still in use. Retry the update when they are idle.",
+                message:
+                  (provider === "codex" ? "Codex" : "Provider") +
+                  " sessions are still in use. Retry the update when they are idle.",
               });
             }
             const result = installed.value;
@@ -439,7 +433,13 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* (
           },
         );
 
-        return yield* runCommandAndVerify().pipe(Effect.catchCause(recordFailedUpdate));
+        return yield* locks
+          .command(update.lockKey)
+          .pipe(
+            Effect.andThen(runCommandAndVerify()),
+            Effect.scoped,
+            Effect.catchCause(recordFailedUpdate),
+          );
       },
     );
 
@@ -469,5 +469,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* (
 
 export const layer = Layer.effect(
   ProviderMaintenanceRunner,
-  Effect.flatMap(ProviderService, (service) => make(service.installationGate)),
+  Effect.flatMap(ProviderService, (service) =>
+    make(service.installationGate, providerInstallationLocks),
+  ),
 );

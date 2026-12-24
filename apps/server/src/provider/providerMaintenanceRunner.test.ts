@@ -217,7 +217,10 @@ const makeTestRunner = (
     Effect.provide(
       Layer.effect(
         ProviderMaintenanceRunner.ProviderMaintenanceRunner,
-        ProviderMaintenanceRunner.make(gate),
+        ProviderMaintenanceRunner.make(gate, {
+          command: () => Effect.void,
+          replacing: () => Effect.void,
+        }),
       ).pipe(
         Layer.provide(
           Layer.mergeAll(

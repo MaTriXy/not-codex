@@ -11,6 +11,7 @@ const hold = (lock: Semaphore.Semaphore, permits: number) =>
 /** One gate per server. RPC connections must share it with session launches and recovery. */
 export function makeProviderInstallationGate(
   releaseIdle: (instanceId: ProviderInstanceId) => Effect.Effect<boolean>,
+  waitForInstallation?: (id: ProviderInstanceId) => Effect.Effect<void>,
 ) {
   const locks = new Map<
     ProviderInstanceId,
@@ -25,6 +26,8 @@ export function makeProviderInstallationGate(
   };
 
   const enter = Effect.fn("ProviderInstallationGate.enter")(function* (id: ProviderInstanceId) {
+    // Wait outside the local lock so an update here can still drain its own sessions.
+    if (waitForInstallation) yield* waitForInstallation(id);
     const lock = forInstance(id);
     // Stop small requests from overtaking a waiting installer.
     yield* lock.admission.withPermit(hold(lock.users, 1));

@@ -26,6 +26,7 @@ import type * as PubSub from "effect/PubSub";
 import type * as Scope from "effect/Scope";
 import type * as Stream from "effect/Stream";
 
+import type { ProviderMaintenanceCapabilities } from "../providerMaintenance.ts";
 import type { ProviderAdapterError, ProviderUnsupportedError } from "../Errors.ts";
 import type { ProviderAdapterShape } from "./ProviderAdapter.ts";
 import type { ProviderContinuationIdentity } from "../ProviderDriver.ts";
@@ -43,6 +44,10 @@ export interface ProviderInstanceRoutingInfo {
  * ProviderAdapterRegistryShape - Service API for adapter lookup.
  */
 export interface ProviderAdapterRegistryShape {
+  /** Resolve the installation from the current instance, including after a settings edit. */
+  readonly getInstallation?: (
+    id: ProviderInstanceId,
+  ) => Effect.Effect<ProviderMaintenanceCapabilities | undefined>;
   /**
    * Resolve the adapter for a specific instance id. Returns
    * `ProviderUnsupportedError` if no such instance is currently registered

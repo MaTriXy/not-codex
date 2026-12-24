@@ -2710,8 +2710,22 @@ Check the Linux executable link again after reading its file information.
 This detects a replacement between those two reads.
 Limit the file descriptor count for the macOS executable check.
 
-The update lock covers one server process. Separate servers, other provider updates
-and background shell port detection still need review.
+### Provider updates across local servers
+
+Servers with the same user and temporary directory share update locks.
+Serialize updates that use the same package manager.
+Publish a separate lock for the executable while an installer replaces it.
+Resolve aliases and account for version changes in the executable path.
+Keep independent npm prefixes separate. Wait for any update of the driver
+if the executable is temporarily missing.
+
+Apply the session checks to all drivers. Keep Claude sessions open.
+Wait for Claude background work and approvals before updating.
+After a crash, ignore locks that have gone 60 seconds without renewal.
+If the lock directory is unavailable, fail the update and leave launches available.
+
+The lock delays new work on other servers during replacement.
+Existing sessions on other servers and background shell ports still need review.
 
 ## Continuing the review
 
