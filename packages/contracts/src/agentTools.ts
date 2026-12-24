@@ -30,6 +30,8 @@ export const McpServerTransport = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("stdio"),
     command: TrimmedNonEmptyString,
+    // Omitted on older servers, which start directly with the agent.
+    onDemand: Schema.optionalKey(Schema.Boolean),
     args: Schema.Array(Schema.String).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
     env: Schema.Array(ProviderInstanceEnvironmentVariable)
       .check(unique)

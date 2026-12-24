@@ -1,5 +1,6 @@
+import type { CommandRelay } from "./CommandRelay.ts";
 import type { ManagedMcpServers } from "./ManagedMcpServers.ts";
-import type { EnvironmentId, ProviderInstanceId, ThreadId } from "@notcodex/contracts";
+import type { ProjectId, EnvironmentId, ProviderInstanceId, ThreadId } from "@notcodex/contracts";
 
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -27,6 +28,8 @@ type BackgroundWait = (request: BackgroundWaitRequest) => Effect.Effect<
 >;
 
 export interface McpProviderSessionConfig {
+  readonly projectId?: ProjectId | undefined;
+  readonly relay?: CommandRelay;
   readonly servers?: ManagedMcpServers;
   readonly disabledSkills?: readonly string[];
   readonly toolsChanged?: Effect.Effect<boolean>;
@@ -118,7 +121,34 @@ export function readMcpProviderSession(threadId: ThreadId): McpProviderSessionCo
   return sessionsByThread.get(threadId)?.config;
 }
 
+export function relayFor(scope: McpInvocationScope) {
+  return currentBinding(scope)?.config.relay;
+}
+
+export const refreshCommandRoutes = Effect.suspend(() =>
+  Effect.forEach(
+    [...sessionsByThread.values()].flatMap(({ config }) =>
+      config.relay?.active ? [config.relay] : [],
+    ),
+    (relay) => relay.refresh,
+    { discard: true, concurrency: 4 },
+  ),
+);
+
+export function prepareAgentTools(
+  session: McpProviderSessionConfig,
+  cwd: string,
+  environment: NodeJS.ProcessEnv,
+) {
+  return session.relay
+    ? session.relay
+        .prepare(session, cwd, environment)
+        .pipe(Effect.map((servers): McpProviderSessionConfig => ({ ...session, servers })))
+    : Effect.succeed(session);
+}
+
 export function clearMcpProviderSession(threadId: ThreadId): void {
+  sessionsByThread.get(threadId)?.config.relay?.close();
   const pending = sessionsByThread.get(threadId)?.handoff;
   if (pending) Deferred.doneUnsafe(pending, Exit.void);
   sessionsByThread.delete(threadId);

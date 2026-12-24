@@ -532,7 +532,14 @@ export function makeCursorAdapter(
             ? yield* options.resolveSettings
             : cursorSettings;
 
-          const mcpSession = McpProviderSession.readMcpProviderSession(input.threadId);
+          const binding = McpProviderSession.readMcpProviderSession(input.threadId);
+          const mcpSession = binding
+            ? yield* McpProviderSession.prepareAgentTools(
+                binding,
+                cwd,
+                options?.environment ?? process.env,
+              )
+            : undefined;
           const acp = yield* makeCursorAcpRuntime({
             cursorSettings: effectiveCursorSettings,
             ...(options?.environment ? { environment: options.environment } : {}),

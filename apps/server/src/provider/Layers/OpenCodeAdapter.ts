@@ -2082,7 +2082,15 @@ export function makeOpenCodeAdapter(
                   ? { serverPassword: server.serverPassword }
                   : {}),
               });
-              const mcpSession = McpProviderSession.readMcpProviderSession(input.threadId);
+              const binding = McpProviderSession.readMcpProviderSession(input.threadId);
+              const mcpSession =
+                binding && !server.external
+                  ? yield* McpProviderSession.prepareAgentTools(
+                      binding,
+                      directory,
+                      options?.environment ?? process.env,
+                    )
+                  : undefined;
               if (mcpSession && !server.external) {
                 for (const entry of openCodeMcpServers(mcpSession)) {
                   yield* runOpenCodeSdk("mcp.add", () => client.mcp.add(entry));

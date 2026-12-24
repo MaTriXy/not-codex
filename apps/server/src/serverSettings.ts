@@ -266,10 +266,12 @@ export class ServerSettingsService extends Context.Service<
     readonly getSettings: Effect.Effect<ServerSettings, ServerSettingsError>;
 
     /** Use the committed thread scope. Only the selected project needs its secrets. */
-    readonly getThreadTools?: (
-      id: ThreadId,
-    ) => Effect.Effect<
-      { readonly mcpServers: McpServers; readonly disabledSkills: readonly string[] },
+    readonly getThreadTools?: (id: ThreadId) => Effect.Effect<
+      {
+        readonly projectId?: ProjectId;
+        readonly mcpServers: McpServers;
+        readonly disabledSkills: readonly string[];
+      },
       ServerSettingsError
     >;
 
@@ -680,6 +682,7 @@ const make = Effect.gen(function* () {
       projectSettingsOverrides: { [projectId]: { mcpServers: local } },
     }).pipe(
       Effect.map((scoped) => ({
+        projectId,
         mcpServers: resolveMcpSettings(scoped, projectId),
         disabledSkills,
       })),

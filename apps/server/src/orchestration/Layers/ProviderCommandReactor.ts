@@ -77,6 +77,7 @@ import {
 } from "../Services/ProviderCommandReactor.ts";
 import { canReplaceThreadTitle, DEFAULT_THREAD_TITLE } from "../threadTitles.ts";
 import { worktreeResumeInstruction } from "../../orchestration-v2/WorktreeHandoff.ts";
+import { readMcpProviderSession } from "../../mcp/McpProviderSession.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import { VcsStatusBroadcaster } from "../../vcs/VcsStatusBroadcaster.ts";
 import { GitWorkflowService } from "../../git/GitWorkflowService.ts";
@@ -2259,6 +2260,14 @@ const make = Effect.gen(function* () {
           event.payload.activity.kind === "user-input.requested")
       ) {
         yield* taskNotifications.schedule;
+      }
+      if (
+        event.type === "thread.meta-updated" &&
+        (event.payload.toolOverrides || event.payload.workspaceMove)
+      ) {
+        // Recheck the committed projection without blocking other threads.
+        const relay = readMcpProviderSession(event.payload.threadId)?.relay;
+        if (relay?.active) yield* relay.refresh.pipe(Effect.forkScoped);
       }
       if (
         event.type === "thread.turn-interrupt-requested" ||
