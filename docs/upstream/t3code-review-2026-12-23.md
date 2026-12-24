@@ -3099,7 +3099,13 @@ The provider checks the archive time before it stops the session.
 Web and desktop leave an archived conversation when the live list confirms its removal.
 Regular thread lookups still exclude archived conversations.
 
-Review queued message promotion, delegated notifications and pull request watches separately.
+After **Steer** sends a queued message, the original attempt still owns that turn (`74178f4712`).
+A successful delivery must match the thread, target run, provider turn and cancelled queue entry.
+A rejected delivery or remaining queue entry blocks the request.
+A later message or an unread retry keeps the thread open.
+Delegation, worktree moves and pull request updates retain their original ownership checks.
+
+Review delegated notifications and pull request watches separately.
 Keep peer access and user read state separate from the current session tool.
 
 ## Continuing the review

@@ -8093,6 +8093,11 @@
       "sha": "d1780257c8af8722c7f0f689433792b6261d859e",
       "disposition": "port",
       "notes": "Keep only the latest close request for a thread. Wake the worker on relevant thread changes. Retry after background work ends without rejecting the command ID permanently."
+    },
+    {
+      "sha": "74178f471260b79ae968504909b01ee20e9ba870",
+      "disposition": "port",
+      "notes": "Allow the current agent to organize a thread after Steer delivers a queued message to this attempt. Require a successful delivery for each later cancelled run. Preserve newer instructions and unread recovery."
     }
   ]
 }

@@ -65,7 +65,7 @@ export const makeThreadOrganization = Effect.gen(function* () {
     const current = yield* sql.withTransaction(
       Effect.gen(function* () {
         const row = yield* query.getThreadShellById(threadId);
-        const run = yield* caller(threadId);
+        const run = yield* caller(threadId, "organization");
         if (
           Option.isNone(row) ||
           row.value.archivedAt ||

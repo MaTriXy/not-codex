@@ -1429,6 +1429,11 @@ describe("ProviderCommandReactor", () => {
     "failed",
     "snooze",
     "plan",
+    "promoted",
+    "promoted-late",
+    "promoted-failed",
+    "promoted-partial",
+    "promoted-unread",
   ] as const)("organizes the calling thread after its own turn (%s)", async (scenario) => {
     const options = {
       fileBacked: true,
@@ -1462,6 +1467,37 @@ describe("ProviderCommandReactor", () => {
       await expect(
         h.runEffect(service.organize(scope, { action, threadId: ThreadId.make("thread-2") })),
       ).rejects.toThrow();
+      const promote = async () => {
+        await h.runEffect(h.engine.dispatch(queueAfterActive("promote")));
+        const [active, queued] = (await h.history()).runs;
+        if (scenario === "promoted-partial")
+          await h.runEffect(h.engine.dispatch(queueAfterActive("still-queued")));
+        if (scenario === "promoted-failed")
+          h.sendTurn.mockImplementationOnce(() => Effect.die(new Error("Steer rejected")));
+        else h.sendTurn.mockImplementationOnce(() => Effect.succeed({ threadId, turnId }));
+        await h.runEffect(
+          h.engine.dispatch({
+            type: "queued-message.promote-to-steer",
+            threadId,
+            commandId,
+            queuedRunId: queued!.id,
+            targetRunId: active!.id,
+          }),
+        );
+        await waitFor(() => h.sendTurn.mock.calls.length === 2);
+        await h.drain();
+        expect((await h.history()).runs[1]?.status).toBe("cancelled");
+      };
+      if (scenario.startsWith("promoted") && scenario !== "promoted-late") {
+        await promote();
+        if (scenario === "promoted-failed" || scenario === "promoted-partial") {
+          await expect(request()).rejects.toThrow();
+          expect(await count()).toBe(0);
+          return;
+        }
+        await h.runEffect(service.organize(scope, { action: "pin" }));
+        await h.runEffect(service.organize(scope, { action: "unpin" }));
+      }
       if (scenario === "plan") {
         await h.runEffect(
           h.engine.dispatch({
@@ -1491,6 +1527,7 @@ describe("ProviderCommandReactor", () => {
       expect((await h.history()).runs[0]?.status).toBe("running");
       expect(h.interruptTurn).not.toHaveBeenCalled();
       expect((await h.shell()).threads[0]?.settledAt).toBeNull();
+      if (scenario === "promoted-late") await promote();
       if (scenario === "expired") {
         const sql = await h.peerSql();
         await h.runEffect(sql`UPDATE orchestration_v2_pending_thread_closes SET expires_at=0`);
@@ -1556,7 +1593,14 @@ describe("ProviderCommandReactor", () => {
             },
           }),
         );
-      } else await finishTaskTurn(h, threadId, turnId, "All done.");
+      } else
+        await finishTaskTurn(
+          h,
+          threadId,
+          turnId,
+          "All done.",
+          scenario === "promoted-unread" ? ["queued-promote"] : undefined,
+        );
       if (scenario === "background") {
         const wait = h.watchBackgroundWait().mockReturnValue("working");
         try {
@@ -1625,7 +1669,9 @@ describe("ProviderCommandReactor", () => {
       } else {
         const current = (await h.shell()).threads.find((thread) => thread.id === threadId);
         expect(current).toBeDefined();
-        expect(!!current?.settledAt).toBe(scenario === "settle" || scenario === "background");
+        expect(!!current?.settledAt).toBe(
+          scenario === "settle" || scenario === "background" || scenario === "promoted",
+        );
         if (scenario === "pin" || scenario === "race") expect(current?.pinnedAt).toBeTruthy();
       }
     } finally {

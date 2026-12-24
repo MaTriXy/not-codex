@@ -31,7 +31,28 @@ export const worktreeResumeInstruction =
 // without the run ID changing. A Stop can commit before the provider replies.
 export const makeProviderCaller = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
-  return Effect.fn("ProviderCaller.current")(function* (threadId: ThreadId) {
+  return Effect.fn("ProviderCaller.current")(function* (
+    threadId: ThreadId,
+    purpose?: "organization",
+  ) {
+    // Send now cancels the queued run. Only the successful delivery to this
+    // attempt lets its owner organize the thread past that cancelled run.
+    const ownsLatest =
+      purpose === "organization"
+        ? sql`r.status='running' AND NOT EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_runs later
+          WHERE later.thread_id=r.thread_id AND later.ordinal>r.ordinal AND (
+            later.status!='cancelled' OR NOT EXISTS (
+              SELECT 1 FROM orchestration_v2_effect_outbox sent
+              WHERE sent.thread_id=r.thread_id AND sent.event_sequence>start.event_sequence
+                AND sent.effect_type='provider-turn.steer' AND sent.status='succeeded'
+                AND json_extract(sent.payload_json,'$.promotedRunId')=later.run_id
+                AND json_extract(sent.payload_json,'$.runId')=r.run_id
+                AND json_extract(sent.payload_json,'$.turnId')=a.provider_turn_id
+            )
+          )
+        )`
+        : sql`r.ordinal=(SELECT MAX(ordinal) FROM orchestration_v2_projection_runs WHERE thread_id=r.thread_id)`;
     const [caller] = yield* sql<{
       runId: RunId;
       turnId: TurnId;
@@ -55,7 +76,7 @@ export const makeProviderCaller = Effect.gen(function* () {
           (start.effect_type='provider-turn.interrupted' AND r.status='interrupted'))
         AND start.status='succeeded'
       WHERE r.thread_id=${threadId} AND a.provider_turn_id IS NOT NULL
-        AND r.ordinal=(SELECT MAX(ordinal) FROM orchestration_v2_projection_runs WHERE thread_id=r.thread_id)
+        AND ${ownsLatest}
       ORDER BY a.attempt_ordinal DESC LIMIT 1`;
     return caller;
   });

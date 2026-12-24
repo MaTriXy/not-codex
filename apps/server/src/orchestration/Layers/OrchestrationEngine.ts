@@ -1098,7 +1098,10 @@ const makeOrchestrationEngine = Effect.gen(function* () {
             taskAnswer?.origin.parentThreadId ??
             canonicalCommand.threadId;
           const thread = commandReadModel.threads.find((t) => t.id === owner);
-          const caller = yield* providerCaller(owner).pipe(Effect.mapError(() => changed));
+          const caller = yield* providerCaller(
+            owner,
+            envelope.organizationCaller ? "organization" : undefined,
+          ).pipe(Effect.mapError(() => changed));
           if (
             !thread ||
             thread.deletedAt ||
