@@ -38,6 +38,7 @@ export class GitWorkflowService extends Context.Service<
     readonly status: (
       input: VcsStatusInput,
     ) => Effect.Effect<VcsStatusResult, GitManagerServiceError>;
+    readonly currentBranch: (cwd: string) => Effect.Effect<string | null, GitCommandError>;
     readonly localStatus: (
       input: VcsStatusInput,
     ) => Effect.Effect<VcsStatusLocalResult, GitManagerServiceError>;
@@ -265,6 +266,18 @@ export const make = Effect.gen(function* () {
           isGitRepository ? gitManager.status(input) : Effect.succeed(nonRepositoryStatus()),
         ),
       ),
+    currentBranch: (cwd) =>
+      git
+        .execute({
+          operation: "GitWorkflowService.currentBranch",
+          cwd,
+          args: ["branch", "--show-current"],
+          timeoutMs: 5000,
+        })
+        .pipe(
+          Effect.map(({ stdout }) => stdout.trim() || null),
+          Effect.provideService(GitVcsDriver.SuppressRepositoryCommands, true),
+        ),
     localStatus: (input) =>
       detectGitRepositoryForStatus("GitWorkflowService.localStatus", input.cwd).pipe(
         Effect.flatMap((isGitRepository) =>

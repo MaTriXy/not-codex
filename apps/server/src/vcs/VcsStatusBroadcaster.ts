@@ -126,7 +126,9 @@ interface CachedValue<T> {
 }
 
 interface CachedVcsStatus {
-  readonly local: CachedValue<VcsStatusLocalResult> | null;
+  readonly observation: number;
+  readonly checkout: number;
+  readonly local: CachedValue<VcsStatusLocalResult>;
   readonly remote: CachedValue<VcsStatusRemoteResult | null> | null;
 }
 
@@ -153,9 +155,15 @@ export function remoteRefreshFailureDelay(
   return Duration.max(configuredInterval, cappedBackoff);
 }
 
+export interface BranchChange {
+  readonly cwd: string;
+  readonly refName: string | null;
+}
+
 export class VcsStatusBroadcaster extends Context.Service<
   VcsStatusBroadcaster,
   {
+    readonly streamBranchChanges: Stream.Stream<BranchChange>;
     readonly getStatus: (
       input: VcsStatusInput,
     ) => Effect.Effect<VcsStatusResult, GitManagerServiceError>;
@@ -201,6 +209,10 @@ export const make = Effect.gen(function* () {
     PubSub.unbounded<VcsStatusChange>(),
     (pubsub) => PubSub.shutdown(pubsub),
   );
+  const branchChanges = yield* Effect.acquireRelease(
+    PubSub.unbounded<BranchChange>(),
+    PubSub.shutdown,
+  );
   const broadcasterScope = yield* Effect.acquireRelease(Scope.make(), (scope) =>
     Scope.close(scope, Exit.void),
   );
@@ -213,121 +225,99 @@ export const make = Effect.gen(function* () {
     return yield* Ref.get(cacheRef).pipe(Effect.map((cache) => cache.get(cwd) ?? null));
   });
 
-  const updateCachedLocalStatus = Effect.fn("VcsStatusBroadcaster.updateCachedLocalStatus")(
-    function* (cwd: string, local: VcsStatusLocalResult, options?: { publish?: boolean }) {
-      const nextLocal = {
-        fingerprint: fingerprintStatusPart(local),
-        value: local,
-      } satisfies CachedValue<VcsStatusLocalResult>;
-      const shouldPublish = yield* Ref.modify(cacheRef, (cache) => {
-        const previous = cache.get(cwd) ?? { local: null, remote: null };
-        const nextCache = new Map(cache);
-        nextCache.set(cwd, {
-          ...previous,
-          local: nextLocal,
-        });
-        return [previous.local?.fingerprint !== nextLocal.fingerprint, nextCache] as const;
+  // An older full read may still be waiting on the network when a checkout
+  // refreshes the local snapshot. Never put its branch or PR back in the cache.
+  let observation = 0;
+  const recordStatus = Effect.fn("VcsStatusBroadcaster.recordStatus")(function* (
+    cwd: string,
+    observed: number,
+    local: VcsStatusLocalResult,
+    remote: VcsStatusRemoteResult | null | undefined,
+    publish: boolean,
+  ) {
+    const nextLocal = { fingerprint: fingerprintStatusPart(local), value: local };
+    const result = yield* Ref.modify(cacheRef, (cache) => {
+      const previous = cache.get(cwd);
+      if (previous && previous.observation > observed)
+        return [
+          { status: previous, branchChanged: false, changed: false, clear: false },
+          cache,
+        ] as const;
+      const branchChanged = previous?.local?.value.refName !== local.refName;
+      const clear = branchChanged && previous !== undefined && remote === undefined;
+      const nextRemote =
+        remote === undefined
+          ? branchChanged
+            ? null
+            : (previous?.remote ?? null)
+          : { fingerprint: fingerprintStatusPart(remote), value: remote };
+      const status: CachedVcsStatus = {
+        observation: observed,
+        checkout: branchChanged ? observed : (previous?.checkout ?? observed),
+        local: nextLocal,
+        remote: nextRemote,
+      };
+      const changed =
+        previous?.local?.fingerprint !== nextLocal.fingerprint ||
+        previous?.remote?.fingerprint !== nextRemote?.fingerprint;
+      return [{ status, branchChanged, changed, clear }, new Map(cache).set(cwd, status)] as const;
+    });
+    if (result.branchChanged && local.isRepo)
+      yield* PubSub.publish(branchChanges, { cwd, refName: local.refName });
+    if (publish && result.changed)
+      yield* PubSub.publish(changesPubSub, {
+        cwd,
+        event:
+          remote === undefined && !result.clear
+            ? { _tag: "localUpdated", local }
+            : { _tag: "snapshot", local, remote: remote ?? null },
       });
-
-      if (options?.publish && shouldPublish) {
-        yield* PubSub.publish(changesPubSub, {
-          cwd,
-          event: {
-            _tag: "localUpdated",
-            local,
-          },
-        });
-      }
-
-      return local;
-    },
-  );
+    if (result.clear) yield* workflow.invalidateRemoteStatus(cwd);
+    return result.status;
+  });
 
   const updateCachedRemoteStatus = Effect.fn("VcsStatusBroadcaster.updateCachedRemoteStatus")(
-    function* (cwd: string, remote: VcsStatusRemoteResult | null, options?: { publish?: boolean }) {
-      const nextRemote = {
-        fingerprint: fingerprintStatusPart(remote),
-        value: remote,
-      } satisfies CachedValue<VcsStatusRemoteResult | null>;
+    function* (cwd: string, remote: VcsStatusRemoteResult | null, checkout: number | undefined) {
+      const nextRemote = { fingerprint: fingerprintStatusPart(remote), value: remote };
       const shouldPublish = yield* Ref.modify(cacheRef, (cache) => {
-        const previous = cache.get(cwd) ?? { local: null, remote: null };
-        const nextCache = new Map(cache);
-        nextCache.set(cwd, {
-          ...previous,
-          remote: nextRemote,
-        });
+        const previous = cache.get(cwd);
+        if (!previous || previous.checkout !== checkout) return [false, cache] as const;
+        const nextCache = new Map(cache).set(cwd, { ...previous, remote: nextRemote });
         return [previous.remote?.fingerprint !== nextRemote.fingerprint, nextCache] as const;
       });
-
-      if (options?.publish && shouldPublish) {
-        yield* PubSub.publish(changesPubSub, {
-          cwd,
-          event: {
-            _tag: "remoteUpdated",
-            remote,
-          },
-        });
-      }
-
+      if (shouldPublish)
+        yield* PubSub.publish(changesPubSub, { cwd, event: { _tag: "remoteUpdated", remote } });
       return remote;
     },
   );
 
-  const updateCachedStatus = Effect.fn("VcsStatusBroadcaster.updateCachedStatus")(function* (
-    cwd: string,
-    local: VcsStatusLocalResult,
-    remote: VcsStatusRemoteResult | null,
-    options?: { publish?: boolean },
-  ) {
-    const nextLocal = {
-      fingerprint: fingerprintStatusPart(local),
-      value: local,
-    } satisfies CachedValue<VcsStatusLocalResult>;
-    const nextRemote = {
-      fingerprint: fingerprintStatusPart(remote),
-      value: remote,
-    } satisfies CachedValue<VcsStatusRemoteResult | null>;
-    const shouldPublish = yield* Ref.modify(cacheRef, (cache) => {
-      const previous = cache.get(cwd) ?? { local: null, remote: null };
-      const nextCache = new Map(cache);
-      nextCache.set(cwd, {
-        local: nextLocal,
-        remote: nextRemote,
-      });
-      return [
-        previous.local?.fingerprint !== nextLocal.fingerprint ||
-          previous.remote?.fingerprint !== nextRemote.fingerprint,
-        nextCache,
-      ] as const;
-    });
-
-    if (options?.publish && shouldPublish) {
-      yield* PubSub.publish(changesPubSub, {
-        cwd,
-        event: {
-          _tag: "snapshot",
-          local,
-          remote,
-        },
-      });
-    }
-
-    return mergeGitStatusParts(local, remote);
-  });
+  const merged = (status: CachedVcsStatus) =>
+    mergeGitStatusParts(status.local.value, status.remote?.value ?? null);
 
   const loadLocalStatus = Effect.fn("VcsStatusBroadcaster.loadLocalStatus")(function* (
     cwd: string,
   ) {
+    const observed = ++observation;
     const local = yield* workflow.localStatus({ cwd });
-    return yield* updateCachedLocalStatus(cwd, local);
+    return (yield* recordStatus(cwd, observed, local, undefined, false)).local.value;
   });
+
+  const headChanged = (cwd: string, previous: VcsStatusLocalResult) =>
+    previous.isRepo
+      ? workflow.currentBranch(cwd).pipe(
+          Effect.map((head) => head !== previous.refName),
+          Effect.orElseSucceed(() => false),
+        )
+      : Effect.succeed(false);
 
   const getOrLoadLocalStatus = Effect.fn("VcsStatusBroadcaster.getOrLoadLocalStatus")(function* (
     cwd: string,
   ) {
     const cached = yield* getCachedStatus(cwd);
     if (cached?.local) {
-      return cached.local.value;
+      const previous = cached.local.value;
+      if (!(yield* headChanged(cwd, previous))) return previous;
+      return yield* refreshLocalStatusCore(cwd);
     }
     return yield* loadLocalStatus(cwd);
   });
@@ -339,9 +329,12 @@ export const make = Effect.gen(function* () {
   )(function* (input) {
     const cwd = yield* withFileSystem(normalizeCwd(input.cwd));
     const cached = yield* getCachedStatus(cwd);
+    if (cached?.local && (yield* headChanged(cwd, cached.local.value)))
+      return yield* refreshStatus(cwd);
     if (cached?.local && cached.remote) {
       return mergeGitStatusParts(cached.local.value, cached.remote.value);
     }
+    const observed = ++observation;
     const [local, remote] = yield* Effect.all(
       [
         cached?.local ? Effect.succeed(cached.local.value) : workflow.localStatus({ cwd }),
@@ -349,14 +342,15 @@ export const make = Effect.gen(function* () {
       ],
       { concurrency: "unbounded" },
     );
-    return yield* updateCachedStatus(cwd, local, remote);
+    return merged(yield* recordStatus(cwd, observed, local, remote, false));
   });
 
   const refreshLocalStatusCore = Effect.fn("VcsStatusBroadcaster.refreshLocalStatusCore")(
     function* (cwd: string) {
+      const observed = ++observation;
       yield* workflow.invalidateLocalStatus(cwd);
       const local = yield* workflow.localStatus({ cwd });
-      return yield* updateCachedLocalStatus(cwd, local, { publish: true });
+      return (yield* recordStatus(cwd, observed, local, undefined, true)).local.value;
     },
   );
 
@@ -371,11 +365,12 @@ export const make = Effect.gen(function* () {
     cwd: string,
     options?: { readonly refreshUpstream?: boolean },
   ) {
+    const checkout = (yield* getCachedStatus(cwd))?.checkout;
     if (options?.refreshUpstream !== false) {
       yield* workflow.invalidateRemoteStatus(cwd);
     }
     const remote = yield* readRemote(cwd, options);
-    return yield* updateCachedRemoteStatus(cwd, remote, { publish: true });
+    return yield* updateCachedRemoteStatus(cwd, remote, checkout);
   });
 
   const refreshStatus: VcsStatusBroadcaster["Service"]["refreshStatus"] = Effect.fn(
@@ -383,10 +378,11 @@ export const make = Effect.gen(function* () {
   )(function* (rawCwd) {
     const cwd = yield* withFileSystem(normalizeCwd(rawCwd));
     yield* workflow.invalidateStatus(cwd);
+    const observed = ++observation;
     const [local, remote] = yield* Effect.all([workflow.localStatus({ cwd }), readRemote(cwd)], {
       concurrency: "unbounded",
     });
-    return yield* updateCachedStatus(cwd, local, remote, { publish: true });
+    return merged(yield* recordStatus(cwd, observed, local, remote, true));
   });
 
   const makeRemoteRefreshLoop = (
@@ -545,6 +541,7 @@ export const make = Effect.gen(function* () {
     );
 
   return VcsStatusBroadcaster.of({
+    streamBranchChanges: Stream.fromPubSub(branchChanges),
     getStatus,
     refreshLocalStatus,
     refreshStatus,

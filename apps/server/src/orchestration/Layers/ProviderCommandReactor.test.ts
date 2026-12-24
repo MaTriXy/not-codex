@@ -562,6 +562,7 @@ describe("ProviderCommandReactor", () => {
           refreshLocalStatus: () =>
             Effect.die("refreshLocalStatus should not be called in this test"),
           refreshStatus,
+          streamBranchChanges: Stream.empty,
           streamStatus: () => Stream.die("streamStatus should not be called in this test"),
         }),
       ),

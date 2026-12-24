@@ -26,6 +26,8 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as ManagedRuntime from "effect/ManagedRuntime";
+import * as WorktreeBranchSync from "../../orchestration-v2/WorktreeBranchSync.ts";
+import { GitWorkflowService } from "../../git/GitWorkflowService.ts";
 import * as PubSub from "effect/PubSub";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -313,27 +315,46 @@ describe("CheckpointReactor", () => {
     const ServerConfigLayer = ServerConfig.layerTest(process.cwd(), {
       prefix: "notcodex-checkpoint-reactor-test-",
     });
-    const vcsStatusBroadcasterLayer = Layer.succeed(VcsStatusBroadcaster, {
-      getStatus: () => Effect.die("getStatus should not be called in this test"),
-      refreshLocalStatus: (cwd: string) =>
-        Effect.sync(() => {
-          options?.gitStatusRefreshCalls?.push(cwd);
-        }).pipe(
-          Effect.as({
-            isRepo: true,
-            hasPrimaryRemote: false,
-            isDefaultRef: true,
-            refName:
-              options?.localStatusRefName !== undefined ? options.localStatusRefName : "main",
-            hasWorkingTreeChanges: false,
-            workingTree: { files: [], insertions: 0, deletions: 0 },
+    const vcsStatusBroadcasterLayer = Layer.effect(
+      VcsStatusBroadcaster,
+      Effect.gen(function* () {
+        const changes = yield* PubSub.unbounded<{ cwd: string; refName: string | null }>();
+        return VcsStatusBroadcaster.of({
+          streamBranchChanges: Stream.fromPubSub(changes),
+          getStatus: () => Effect.die("getStatus should not be called in this test"),
+          refreshLocalStatus: (cwd: string) =>
+            Effect.sync(() => {
+              options?.gitStatusRefreshCalls?.push(cwd);
+            }).pipe(
+              Effect.as({
+                isRepo: true,
+                hasPrimaryRemote: false,
+                isDefaultRef: true,
+                refName:
+                  options?.localStatusRefName !== undefined ? options.localStatusRefName : "main",
+                hasWorkingTreeChanges: false,
+                workingTree: { files: [], insertions: 0, deletions: 0 },
+              }),
+              Effect.tap(({ refName }) => PubSub.publish(changes, { cwd, refName })),
+            ),
+          refreshStatus: () => Effect.die("refreshStatus should not be called in this test"),
+          streamStatus: () => Stream.empty,
+        });
+      }),
+    );
+
+    const layer = Layer.merge(
+      CheckpointReactorLive,
+      WorktreeBranchSync.layer.pipe(
+        Layer.provide(SqlitePersistenceMemory),
+        Layer.provide(
+          Layer.mock(GitWorkflowService)({
+            currentBranch: (path) =>
+              Effect.sync(() => runGit(path, ["branch", "--show-current"]).trim() || null),
           }),
         ),
-      refreshStatus: () => Effect.die("refreshStatus should not be called in this test"),
-      streamStatus: () => Stream.empty,
-    });
-
-    const layer = CheckpointReactorLive.pipe(
+      ),
+    ).pipe(
       Layer.provideMerge(orchestrationLayer),
       Layer.provideMerge(projectionSnapshotLayer),
       Layer.provideMerge(RuntimeReceiptBusLive),
@@ -696,6 +717,7 @@ describe("CheckpointReactor", () => {
       localStatusRefName: "notcodex/renamed-by-agent",
     });
 
+    runGit(harness.cwd, ["checkout", "-b", "notcodex/renamed-by-agent"]);
     harness.provider.emit({
       type: "turn.completed",
       eventId: EventId.make("evt-turn-completed-branch-drift"),
@@ -720,7 +742,93 @@ describe("CheckpointReactor", () => {
     expect(thread?.branch).toBe("notcodex/renamed-by-agent");
   });
 
-  it("does not adopt a drifted checkout when another thread shares the worktree", async () => {
+  effectIt.effect(
+    "follows a verified checkout in shared and archived threads without removing user links",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* Effect.promise(() =>
+          createHarness({
+            seedFilesystemCheckpoints: false,
+            threadBranch: "notcodex/original-branch",
+            secondThreadSharingWorktree: true,
+            localStatusRefName: "feature/shared",
+          }),
+        );
+        const first = ThreadId.make("thread-1");
+        const second = ThreadId.make("thread-2");
+        const target = {
+          projectId: asProjectId("project-1"),
+          repository: "owner/project",
+          number: 12,
+          url: "https://github.com/owner/project/pull/12",
+        };
+        yield* harness.engine.dispatch({
+          type: "thread.meta.update",
+          commandId: CommandId.make("link"),
+          threadId: first,
+          linkedPullRequest: target,
+        });
+        const alias = NodePath.join(harness.cwd, "alias");
+        NodeFS.symlinkSync(harness.cwd, alias, "junction");
+        yield* harness.engine.dispatch({
+          type: "thread.meta.update",
+          commandId: CommandId.make("alias"),
+          threadId: second,
+          worktreePath: alias,
+        });
+        yield* harness.engine.dispatch({
+          type: "thread.archive",
+          commandId: CommandId.make("archive"),
+          threadId: second,
+        });
+        runGit(harness.cwd, ["checkout", "-b", "feature/shared"]);
+        harness.provider.emit({
+          type: "turn.completed",
+          eventId: EventId.make("evt-shared"),
+          provider: ProviderDriverKind.make("codex"),
+          createdAt: "2026-01-01T00:00:00.000Z",
+          threadId: first,
+          turnId: asTurnId("turn-shared"),
+          payload: { state: "completed" },
+        });
+        yield* Effect.promise(harness.drain);
+        yield* Effect.promise(() =>
+          vi.waitFor(
+            async () => {
+              const { threads } = await harness.readModel();
+              expect(threads.find((t) => t.id === first)).toMatchObject({
+                branch: "feature/shared",
+                linkedPullRequest: target,
+              });
+              expect(threads.find((t) => t.id === second)).toMatchObject({
+                branch: "feature/shared",
+                worktreePath: alias,
+                archivedAt: expect.any(String),
+              });
+            },
+            { timeout: 3000 },
+          ),
+        );
+        for (const [expectedBranch, expectedWorktreePath] of [
+          ["feature/shared", alias],
+          ["main", harness.cwd],
+        ] as const) {
+          const error = yield* Effect.flip(
+            harness.engine.dispatch({
+              type: "thread.meta.update",
+              threadId: first,
+              commandId: CommandId.make("stale-" + expectedBranch),
+              branch: "feature/stale",
+              expectedBranch,
+              expectedWorktreePath,
+            }),
+          );
+          expect(error.message).toMatch(/worktree or branch/);
+        }
+      }),
+  );
+
+  it("ignores a stale branch report when Git disagrees in a shared worktree", async () => {
     const harness = await createHarness({
       seedFilesystemCheckpoints: false,
       threadBranch: "notcodex/original-branch",

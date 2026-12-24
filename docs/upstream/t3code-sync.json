@@ -6616,8 +6616,8 @@
     },
     {
       "sha": "236eb22d08911a66bcc00a95337e8c19759a3811",
-      "disposition": "defer",
-      "notes": "Report the live Git branch with the recorded branch as fallback. Updating every thread sharing that checkout still needs the upstream branch sync service."
+      "disposition": "port",
+      "notes": "Refresh local status on MCP worktree status reads and fall back to the recorded branch when unavailable. Publish verified changes to the other threads sharing this checkout."
     },
     {
       "sha": "9f28d61c0d7ea990f6b174238d1c312e2d8cf059",
@@ -7568,6 +7568,16 @@
       "sha": "2ca367bff85e59f778f6c581af2f5358d63bc9f1",
       "disposition": "port",
       "notes": "Reject agent continuation prompts. Complete the active caller and keep its model. Resume with a fixed instruction and show a system notice in both clients. A stopped or completed caller cannot restart. Retain the Not Codex separate session and bounded text history for a new checkout."
+    },
+    {
+      "sha": "02cb2fc4653f8aadd2733ec505858aa3d5dc5e08",
+      "disposition": "port",
+      "notes": "Publish branch changes from local and full Git reads. Verify HEAD again before updating each group of worktree threads. Guard each command by path and branch. Preserve explicit pull request links, setup retries and temporary branch rules."
+    },
+    {
+      "sha": "eec74f635497787c844a1adeb693ae7bfd49ebc4",
+      "disposition": "port",
+      "notes": "Query worktree columns directly without a shell snapshot. Resolve each distinct path once per observation with bounded concurrency. Include aliases and archived threads."
     }
   ]
 }

@@ -2003,7 +2003,24 @@ No other interrupted prompt enters its history.
 
 The first implementation covers one Git repository.
 It keeps the existing manual move restrictions and project repair path.
-Multi-repository task folders, shared branch updates and general terminal permission checks remain open.
+Multi-repository task folders and general terminal permission checks remain open.
+
+### Shared worktree branches
+
+- `02cb2fc465` updates threads when Git reports a new branch.
+  The server checks the branch again before dispatch.
+  It rejects updates for an old path or branch.
+  A checkout clears the previous branch's cached remote status.
+  A slow status read cannot restore an older checkout.
+- `eec74f6354` reads the thread IDs, paths and branches directly from SQLite.
+  The server resolves each distinct path once per observation.
+  It includes archived threads and excludes deleted threads.
+- `236eb22d08` refreshes local status when an agent asks about its worktree.
+  Other threads that share the checkout receive the same update.
+
+Not Codex keeps explicit pull request links.
+It ignores detached HEAD, temporary branch names and missing checkouts.
+It preserves the original branch during pending worktree setup and while a failed setup can retry.
 
 ### Claude exits during a background reply or a user request
 

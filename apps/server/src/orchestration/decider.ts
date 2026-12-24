@@ -1164,6 +1164,16 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
         threadId: command.threadId,
       });
       if (
+        command.expectedWorktreePath !== undefined &&
+        (thread.deletedAt !== null ||
+          thread.worktreePath !== command.expectedWorktreePath ||
+          (command.expectedBranch !== undefined && thread.branch !== command.expectedBranch))
+      )
+        return yield* new OrchestrationCommandInvariantError({
+          commandType: command.type,
+          detail: "The worktree or branch changed before the update.",
+        });
+      if (
         thread.sideChatOf &&
         command.worktreePath !== undefined &&
         command.worktreePath !== thread.worktreePath
