@@ -15,6 +15,7 @@ import { OrchestrationEngineService } from "../orchestration/Services/Orchestrat
 import { ProjectionSnapshotQuery } from "../orchestration/Services/ProjectionSnapshotQuery.ts";
 import { forkParked } from "../serverActivation.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
+import { makeThreadOrganization } from "./ThreadOrganization.ts";
 import { checkAutoSettlement } from "./ThreadSettlementPolicy.ts";
 
 const pageSize = 64;
@@ -25,6 +26,12 @@ export const makeThreadSettlementService = Effect.gen(function* () {
   const projection = yield* ProjectionSnapshotQuery;
   const config = yield* ServerSettingsService;
   const crypto = yield* Crypto.Crypto;
+  const {
+    organize,
+    sweepPending,
+    pending: closeRequests,
+    hasPending,
+  } = yield* makeThreadOrganization;
   const automaticSettlement = config.getSettings.pipe(
     Effect.map((settings) => settings.threadSettlement),
     Effect.catch((error) =>
@@ -100,14 +107,43 @@ export const makeThreadSettlementService = Effect.gen(function* () {
     const schedule = Queue.offer(pending, undefined);
     const events = yield* engine.subscribeDomainEvents;
     yield* forkParked(
-      Stream.runForEach(events, (event) =>
-        event.type === "thread.meta-updated" &&
-        (event.payload.linkedPullRequest !== undefined ||
-          event.payload.additionalPullRequests !== undefined ||
-          event.payload.pullRequestDiscovery !== undefined)
-          ? schedule
-          : Effect.void,
+      Effect.forever(
+        Effect.gen(function* () {
+          const retry = yield* sweepPending.pipe(
+            Effect.as(false),
+            Effect.catch((error) =>
+              Effect.logWarning("Could not check pending thread actions", error).pipe(
+                Effect.as(true),
+              ),
+            ),
+          );
+          const wake = Queue.take(closeRequests);
+          if (retry || hasPending()) yield* wake.pipe(Effect.timeoutOption("1 minute"));
+          else yield* wake;
+          yield* Effect.sleep("100 millis");
+        }),
       ),
+    );
+    yield* forkParked(
+      Stream.runForEach(events, (event) => {
+        if (
+          (event.type === "thread.session-set" ||
+            event.type === "thread.unsettled" ||
+            event.type === "thread.archived" ||
+            event.type === "thread.deleted" ||
+            event.type === "thread.turn-interrupt-requested" ||
+            event.type === "thread.pinned" ||
+            event.type === "thread.session-stop-requested") &&
+          hasPending(event.payload.threadId)
+        )
+          return Queue.offer(closeRequests, undefined);
+        return event.type === "thread.meta-updated" &&
+          (event.payload.linkedPullRequest !== undefined ||
+            event.payload.additionalPullRequests !== undefined ||
+            event.payload.pullRequestDiscovery !== undefined)
+          ? schedule
+          : Effect.void;
+      }),
     );
     yield* forkParked(Stream.runForEach(config.streamChanges, () => schedule));
     yield* forkParked(
@@ -125,11 +161,11 @@ export const makeThreadSettlementService = Effect.gen(function* () {
       ),
     );
   });
-  return { start, sweep };
+  return { start, sweep, organize, sweepPending };
 });
 
 export class ThreadSettlementService extends Context.Service<
   ThreadSettlementService,
-  Pick<Effect.Success<typeof makeThreadSettlementService>, "start">
+  Pick<Effect.Success<typeof makeThreadSettlementService>, "start" | "organize">
 >()("notcodex/orchestration-v2/ThreadSettlementService") {}
 export const layer = Layer.effect(ThreadSettlementService, makeThreadSettlementService);

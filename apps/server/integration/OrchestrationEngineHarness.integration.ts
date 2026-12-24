@@ -381,7 +381,7 @@ export const makeOrchestrationIntegrationHarness = (
         }),
       ),
       Layer.provideMerge(Layer.succeed(ThreadPullRequestService, { start: () => Effect.void })),
-      Layer.provideMerge(Layer.succeed(ThreadSettlementService, { start: () => Effect.void })),
+      Layer.provideMerge(Layer.mock(ThreadSettlementService)({ start: () => Effect.void })),
       Layer.provideMerge(
         Layer.succeed(AgentAwarenessRelay.AgentAwarenessRelay, {
           requestCatchUp: () => Effect.void,

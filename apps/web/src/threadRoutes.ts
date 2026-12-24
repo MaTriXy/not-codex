@@ -37,6 +37,13 @@ export function resolveThreadRouteRenderState(input: {
       ? "ready"
       : "loading";
   }
+  // A remote archive can arrive while the selected conversation is still cached.
+  if (
+    input.serverThreadDetailArchived &&
+    !input.serverThreadShellExists &&
+    !input.draftThreadExists
+  )
+    return "missing";
   if (available || input.draftThreadExists) {
     return "ready";
   }

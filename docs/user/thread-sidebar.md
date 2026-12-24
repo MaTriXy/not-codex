@@ -38,6 +38,15 @@ is off by default.
 
 When you return a settled thread to the active list in the web or desktop sidebar, it appears at the top. Other threads keep their positions.
 
+Ask a running agent to organize its own thread with `notcodex_thread_organize` outside Plan mode.
+It can pin, unpin, snooze, unsnooze or return the thread to the active list.
+A snooze without a wake time lasts until you wake the thread.
+
+If you ask the agent to settle or archive its thread, Not Codex waits for a successful reply.
+Only the latest request applies. A new message, a pin, **Stop** or a failed turn cancels the request.
+Pending requests expire after 24 hours.
+Find archived conversations in **Settings → Archived threads**.
+
 Not Codex checks the project branch for a pull request when an agent finishes a turn.
 It also checks branches in the background. Your explicit links take priority.
 On web and desktop, click an automatically detected PR number in the sidebar and select **Unlink** to hide it.

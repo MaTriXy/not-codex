@@ -1913,6 +1913,12 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
       // start unsettles it and brings the session alive). Commands are
       // decided serially against this read model, so checking here — not in
       // the dispatcher's pre-settle snapshot — closes that race.
+      if (command.onlyIfArchived && !thread.archivedAt) {
+        return yield* new OrchestrationCommandInvariantError({
+          commandType: command.type,
+          detail: "The thread is no longer archived.",
+        });
+      }
       if (command.onlyIfSettled === true) {
         const sessionComingAlive =
           thread.session?.status === "starting" || thread.session?.status === "running";
@@ -1936,6 +1942,7 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
         })),
         type: "thread.session-stop-requested",
         payload: {
+          ...(command.onlyIfArchived && thread.archivedAt ? { archivedAt: thread.archivedAt } : {}),
           threadId: command.threadId,
           createdAt: command.createdAt,
         },

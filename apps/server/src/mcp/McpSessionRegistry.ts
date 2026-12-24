@@ -117,7 +117,13 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
         threadId: ThreadId.make(request.threadId),
         providerSessionId,
         providerInstanceId: ProviderInstanceId.make(request.providerInstanceId),
-        capabilities: new Set(["preview", "worktree", "pullRequest", "delegation"]),
+        capabilities: new Set([
+          "preview",
+          "worktree",
+          "pullRequest",
+          "delegation",
+          "threadOrganization",
+        ]),
         issuedAt,
       };
       yield* SynchronizedRef.update(state, ({ records }) => {

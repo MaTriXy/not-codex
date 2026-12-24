@@ -86,6 +86,8 @@ export interface OrchestrationEngineShape extends SubscriptionReplay {
       readonly automaticSettlement?: Effect.Effect<ThreadSettlementSettings | undefined>;
       readonly worktreeHandoff?: WorktreeHandoff;
       readonly pullRequestCaller?: ProviderCaller;
+      readonly organizationCaller?: ProviderCaller;
+      readonly afterRun?: "settle" | "archive";
       readonly taskAnswer?: { readonly origin: DelegatedAnswer; readonly caller: ProviderCaller };
       readonly peerAnswer?: PeerAnswer;
       readonly peerStart?: PeerTaskStart;

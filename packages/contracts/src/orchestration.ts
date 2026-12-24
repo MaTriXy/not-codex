@@ -1423,6 +1423,7 @@ const ThreadSessionStopCommand = Schema.Struct({
   // closes the race a post-settle snapshot read cannot: commands are decided
   // serially against the authoritative read model.
   onlyIfSettled: Schema.optional(Schema.Boolean),
+  onlyIfArchived: Schema.optionalKey(Schema.Boolean),
 });
 
 const DispatchableClientOrchestrationCommand = Schema.Union([
@@ -1991,6 +1992,8 @@ export const ThreadRevertedPayload = Schema.Struct({
 });
 
 export const ThreadSessionStopRequestedPayload = Schema.Struct({
+  // Fence archive cleanup against an unarchive before the provider handles it.
+  archivedAt: Schema.optionalKey(IsoDateTime),
   threadId: ThreadId,
   createdAt: IsoDateTime,
 });

@@ -76,7 +76,7 @@ describe("OrchestrationReactor", () => {
           }),
         ),
         Layer.provideMerge(
-          Layer.succeed(ThreadSettlementService, {
+          Layer.mock(ThreadSettlementService)({
             start: () => {
               started.push("thread-settlement");
               return Effect.void;

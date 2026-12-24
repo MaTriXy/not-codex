@@ -171,6 +171,12 @@ it("opens saved active conversations before the list loads and leaves archived a
     serverThreadDetailArchived: false,
   };
   expect(resolveThreadRouteRenderState(input)).toBe("ready");
+  const archived = { ...input, shellStatus: "live" as const, serverThreadDetailArchived: true };
+  expect(resolveThreadRouteRenderState(archived)).toBe("missing");
+  expect(resolveThreadRouteRenderState({ ...archived, draftThreadExists: true })).toBe("ready");
+  expect(resolveThreadRouteRenderState({ ...archived, serverThreadShellExists: true })).toBe(
+    "ready",
+  );
   expect(resolveThreadRouteRenderState({ ...input, serverThreadDetailDeleted: true })).toBe(
     "loading",
   );

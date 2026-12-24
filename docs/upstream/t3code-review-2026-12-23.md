@@ -3086,6 +3086,22 @@ full lists. A client that cannot rebuild a list retries once with full updates.
 Local Not Codex themes remain in client storage. Remote theme distribution
 and usage source updates still need integration.
 
+## Agent requests to organize the current thread
+
+`notcodex_thread_organize` requires the current provider session and a running turn outside Plan mode.
+Settlement (`37eaf5d293`) and archive (`9e8ab04514`) wait for the attempt to finish.
+Migration 088 stores one request per thread (`d1780257c8`). The latest action wins.
+The command worker checks the attempt and event sequence again before it changes the thread.
+Returning the thread to the active list (`ba657bf140`) or sending another message (`2cc8e73014`) cancels the request.
+
+Archive cleanup reads the archived session by thread ID.
+The provider checks the archive time before it stops the session.
+Web and desktop leave an archived conversation when the live list confirms its removal.
+Regular thread lookups still exclude archived conversations.
+
+Review queued message promotion, delegated notifications and pull request watches separately.
+Keep peer access and user read state separate from the current session tool.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `d35c71d1b9`. The

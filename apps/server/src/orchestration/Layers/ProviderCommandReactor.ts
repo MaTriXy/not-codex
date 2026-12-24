@@ -2093,10 +2093,13 @@ const make = Effect.gen(function* () {
   const processSessionStopRequested = Effect.fn("processSessionStopRequested")(function* (
     event: Extract<ProviderIntentEvent, { type: "thread.session-stop-requested" }>,
   ) {
-    const thread = yield* resolveThreadShell(event.payload.threadId);
-    if (!thread) {
-      return;
-    }
+    const { threadId, archivedAt } = event.payload;
+    const thread = archivedAt
+      ? yield* projectionSnapshotQuery
+          .getThreadShellById(threadId, { includeArchived: true })
+          .pipe(Effect.map(Option.getOrUndefined))
+      : yield* resolveThreadShell(threadId);
+    if (!thread || (archivedAt && thread.archivedAt !== archivedAt)) return;
 
     const now = event.payload.createdAt;
     if (thread.session && thread.session.status !== "stopped") {

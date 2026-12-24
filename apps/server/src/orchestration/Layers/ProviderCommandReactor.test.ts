@@ -728,6 +728,7 @@ describe("ProviderCommandReactor", () => {
       delegated: () => testRuntime.runPromise(makeDelegatedTasks),
       sweepNotices: () =>
         testRuntime.runPromise(makeDelegatedTaskNotifications.pipe(Effect.flatMap((s) => s.sweep))),
+      organization: () => testRuntime.runPromise(makeThreadSettlementService),
       sweep: (afterDays: number | null) =>
         testRuntime.runPromise(
           Effect.gen(function* () {
@@ -739,6 +740,7 @@ describe("ProviderCommandReactor", () => {
             yield* service.sweep;
           }),
         ),
+      watchBackgroundWait: () => vi.spyOn(snapshotQuery, "getBackgroundWait"),
       watchDetails: () => vi.spyOn(snapshotQuery, "getThreadDetailById"),
       shell: () => runEffect(snapshotQuery.getShellSnapshot()),
       archived: () => runEffect(snapshotQuery.getArchivedShellSnapshot()),
@@ -1407,6 +1409,228 @@ describe("ProviderCommandReactor", () => {
       runs: [{ id: run!.id, status: "running", userMessageId: replacement.messageId }],
       attempts: [{ status: "superseded" }, { status: "running" }],
     });
+  });
+
+  it.each([
+    "settle",
+    "archive",
+    "resume",
+    "queue",
+    "unsettle",
+    "pin",
+    "steer",
+    "stop",
+    "stale",
+    "race",
+    "restart",
+    "background",
+    "reopen",
+    "expired",
+    "failed",
+    "snooze",
+    "plan",
+  ] as const)("organizes the calling thread after its own turn (%s)", async (scenario) => {
+    const options = {
+      fileBacked: true,
+      baseDir: NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-organize-")),
+    };
+    const h = await createHarness(options);
+    const service = await h.organization();
+    const turn = turnFor("thread-1");
+    const { threadId } = turn;
+    const instanceId = ProviderInstanceId.make("codex");
+    const { scope: base } = delegationFixture(turn, instanceId);
+    const scope = { ...base, capabilities: new Set(["threadOrganization"] as const) };
+    const turnId = asTurnId("turn-1");
+    const commandId = CommandId.make("user-override");
+    const action = ["archive", "race", "reopen", "failed"].includes(scenario)
+      ? "archive"
+      : "settle";
+    const request = () => h.runEffect(service.organize(scope, { action }));
+    const count = async () => {
+      const sql = await h.peerSql();
+      const [row] = await h.runEffect(
+        sql<{ n: number }>`SELECT COUNT(*) AS n FROM orchestration_v2_pending_thread_closes`,
+      );
+      return row?.n;
+    };
+    try {
+      await h.runEffect(h.engine.dispatch(turn));
+      await waitFor(async () => (await h.history()).runs[0]?.status === "running");
+      await makeActiveSessionSetter(h, turn, instanceId)(turnId);
+      await expect(h.runEffect(service.organize(base, { action }))).rejects.toThrow();
+      await expect(
+        h.runEffect(service.organize(scope, { action, threadId: ThreadId.make("thread-2") })),
+      ).rejects.toThrow();
+      if (scenario === "plan") {
+        await h.runEffect(
+          h.engine.dispatch({
+            type: "thread.interaction-mode.set",
+            threadId,
+            createdAt: turn.createdAt,
+            commandId,
+            interactionMode: "plan",
+          }),
+        );
+        await expect(request()).rejects.toThrow();
+        expect(await count()).toBe(0);
+        return;
+      }
+      if (scenario === "stale") {
+        McpProviderSession.clearMcpProviderSession(threadId);
+        await expect(request()).rejects.toThrow();
+        expect(await count()).toBe(0);
+        return;
+      }
+      expect(await request()).toEqual(
+        action === "archive" ? { archivesWhenTurnEnds: true } : { settlesWhenTurnEnds: true },
+      );
+      await request();
+      expect(await count()).toBe(1);
+      await h.runEffect(service.sweepPending);
+      expect((await h.history()).runs[0]?.status).toBe("running");
+      expect(h.interruptTurn).not.toHaveBeenCalled();
+      expect((await h.shell()).threads[0]?.settledAt).toBeNull();
+      if (scenario === "expired") {
+        const sql = await h.peerSql();
+        await h.runEffect(sql`UPDATE orchestration_v2_pending_thread_closes SET expires_at=0`);
+      }
+      if (scenario === "snooze") {
+        await h.runEffect(service.organize(scope, { action: "snooze" }));
+        expect((await h.shell()).threads[0]?.snoozedUntil).toBeTruthy();
+        await h.runEffect(service.organize(scope, { action: "unsnooze" }));
+        expect((await h.shell()).threads[0]?.snoozedUntil).toBeNull();
+      }
+      if (scenario === "queue") await h.runEffect(h.engine.dispatch(queueAfterActive("keep-open")));
+      if (scenario === "unsettle" || scenario === "pin")
+        await h.runEffect(service.organize(scope, { action: scenario }));
+      if (scenario === "stop")
+        await h.runEffect(
+          h.engine.dispatch({
+            type: "thread.turn.interrupt",
+            threadId,
+            commandId,
+            turnId,
+            createdAt: turn.createdAt,
+          }),
+        );
+      if (scenario === "steer") {
+        h.sendTurn.mockImplementationOnce(() => Effect.succeed({ threadId, turnId }));
+        await h.runEffect(
+          h.engine.dispatch({
+            ...queueAfterActive("change-plan"),
+            dispatchMode: { type: "steer_active", targetRunId: (await h.history()).runs[0]!.id },
+          }),
+        );
+        await waitFor(() => h.sendTurn.mock.calls.length === 2);
+      }
+      if (scenario === "restart") {
+        await h.runEffect(
+          h.engine.dispatch({
+            ...queueAfterActive("do-over"),
+            dispatchMode: { type: "restart_active", targetRunId: (await h.history()).runs[0]!.id },
+          }),
+        );
+        await h.runEffect(service.sweepPending);
+        expect(await count()).toBe(0);
+        return;
+      }
+      if (scenario === "failed") {
+        const createdAt = DateTime.formatIso(await h.runEffect(DateTime.now));
+        await h.runEffect(
+          h.engine.dispatch({
+            type: "thread.session.set",
+            threadId,
+            commandId,
+            createdAt,
+            completedTurnId: turnId,
+            session: {
+              threadId,
+              status: "error",
+              providerName: "codex",
+              providerInstanceId: instanceId,
+              runtimeMode: "approval-required",
+              activeTurnId: null,
+              lastError: "failure",
+              updatedAt: createdAt,
+            },
+          }),
+        );
+      } else await finishTaskTurn(h, threadId, turnId, "All done.");
+      if (scenario === "background") {
+        const wait = h.watchBackgroundWait().mockReturnValue("working");
+        try {
+          await h.runEffect(service.sweepPending);
+          expect(await count()).toBe(1);
+          // The background job starts between the sweep and command handling.
+          wait.mockReturnValueOnce(null);
+          await h.runEffect(service.sweepPending);
+          expect(await count()).toBe(1);
+        } finally {
+          wait.mockRestore();
+        }
+      }
+      if (scenario === "reopen") {
+        const dispatch = h.engine.dispatch;
+        const spy = vi
+          .spyOn(h.engine, "dispatch")
+          .mockImplementation((cmd, opts) =>
+            cmd.type === "thread.session.stop"
+              ? dispatch({ type: "thread.unarchive", threadId, commandId }).pipe(
+                  Effect.andThen(dispatch(cmd, opts)),
+                )
+              : dispatch(cmd, opts),
+          );
+        try {
+          await h.runEffect(service.sweepPending);
+          await h.drain();
+          expect(h.stopSession).not.toHaveBeenCalled();
+          expect((await h.shell()).threads[0]?.session?.status).toBe("ready");
+        } finally {
+          spy.mockRestore();
+        }
+      }
+      if (scenario === "resume") {
+        await closeHarness();
+        const restored = await createHarness(options);
+        const next = await restored.organization();
+        await restored.runEffect(next.sweepPending);
+        expect((await restored.shell()).threads[0]?.settledAt).toBeTruthy();
+        return;
+      }
+      if (scenario === "race") {
+        const dispatch = h.engine.dispatch;
+        const spy = vi
+          .spyOn(h.engine, "dispatch")
+          .mockImplementationOnce((cmd, opts) =>
+            dispatch({ type: "thread.pin", threadId, commandId }).pipe(
+              Effect.andThen(dispatch(cmd, opts)),
+            ),
+          );
+        try {
+          await h.runEffect(service.sweepPending);
+        } finally {
+          spy.mockRestore();
+        }
+      }
+      await h.runEffect(service.sweepPending);
+      await h.runEffect(service.sweepPending);
+      expect(await count()).toBe(0);
+      if (scenario === "archive") {
+        await waitFor(() => h.stopSession.mock.calls.length === 1);
+        await h.drain();
+        expect(
+          (await h.archived()).threads.find((thread) => thread.id === threadId)?.session?.status,
+        ).toBe("stopped");
+      } else {
+        const current = (await h.shell()).threads.find((thread) => thread.id === threadId);
+        expect(current).toBeDefined();
+        expect(!!current?.settledAt).toBe(scenario === "settle" || scenario === "background");
+        if (scenario === "pin" || scenario === "race") expect(current?.pinnedAt).toBeTruthy();
+      }
+    } finally {
+      McpProviderSession.clearMcpProviderSession(threadId);
+    }
   });
 
   it("runs automatic settlement from SQLite without loading histories and preserves pins on restart", async () => {

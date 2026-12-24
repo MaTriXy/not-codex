@@ -1,3 +1,4 @@
+import { canCloseThread, closeState } from "../../orchestration-v2/PendingThreadClose.ts";
 import { peerSource } from "../../peer/FollowUp.ts";
 import {
   finishedSteerTarget,
@@ -114,6 +115,8 @@ interface CommandEnvelope {
   automaticSettlement: Effect.Effect<ThreadSettlementSettings | undefined> | undefined;
   worktreeHandoff: WorktreeHandoff | undefined;
   pullRequestCaller: ProviderCaller | undefined;
+  organizationCaller: ProviderCaller | undefined;
+  afterRun: "settle" | "archive" | undefined;
   origin: OrchestrationClientOrigin | undefined;
   command: OrchestrationCommand;
   result: Deferred.Deferred<CommandDispatchResult, OrchestrationDispatchError>;
@@ -725,6 +728,7 @@ const makeOrchestrationEngine = Effect.gen(function* () {
         const control =
           canonicalCommand.type === "thread.workspace.move" ||
           canonicalCommand.type === "thread.merge_back" ||
+          (canonicalCommand.type === "thread.archive" && envelope.afterRun !== undefined) ||
           canonicalCommand.type === "thread.settle" ||
           canonicalCommand.type === "thread.snooze" ||
           (canonicalCommand.type === "message.dispatch" &&
@@ -739,6 +743,33 @@ const makeOrchestrationEngine = Effect.gen(function* () {
                 ))))
             ? yield* sink.threadControl(canonicalCommand.threadId)
             : undefined;
+        if (envelope.afterRun) {
+          const changed = new OrchestrationCommandInvariantError({
+            commandType: canonicalCommand.type,
+            detail: "The thread changed after the agent requested closure.",
+          });
+          if (
+            (canonicalCommand.type !== "thread.archive" &&
+              canonicalCommand.type !== "thread.settle") ||
+            canonicalCommand.type !== `thread.${envelope.afterRun}` ||
+            !control ||
+            control.hasActiveRun ||
+            control.hasWaitingRun ||
+            control.hasOpenRequest ||
+            control.hasQueuedRun
+          )
+            return yield* changed;
+          const { threadId, commandId } = canonicalCommand;
+          if (
+            !(yield* canCloseThread(projectionSnapshotQuery, threadId).pipe(
+              Effect.mapError(() => changed),
+            )) ||
+            (yield* closeState(sql, { threadId, commandId, action: envelope.afterRun }).pipe(
+              Effect.mapError(() => changed),
+            )) !== "ready"
+          )
+            return yield* changed;
+        }
         let autoSettlementAt: string | undefined;
         if (canonicalCommand.type === "thread.settle" && envelope.automaticSettlement) {
           const changed = new OrchestrationCommandInvariantError({
@@ -1005,14 +1036,20 @@ const makeOrchestrationEngine = Effect.gen(function* () {
 
         const taskAnswer = envelope.taskAnswer;
         const agent =
-          delegation?.caller ?? cancelTask ?? taskAnswer?.caller ?? envelope.pullRequestCaller;
+          delegation?.caller ??
+          cancelTask ??
+          taskAnswer?.caller ??
+          envelope.organizationCaller ??
+          envelope.pullRequestCaller;
         if (agent) {
           const changed = new OrchestrationCommandInvariantError({
             commandType: canonicalCommand.type,
             detail:
               delegation || cancelTask || taskAnswer
                 ? "The delegated task caller, turn or project changed."
-                : "The pull request caller, turn or project changed.",
+                : envelope.organizationCaller
+                  ? "The thread organization caller or turn changed."
+                  : "The pull request caller, turn or project changed.",
           });
           if (delegation) {
             if (
@@ -1028,6 +1065,17 @@ const makeOrchestrationEngine = Effect.gen(function* () {
                   canonicalCommand.dispatchMode.runSetupScript) ||
               delegation.origin.parentRunId !== agent.runId ||
               delegation.origin.providerInstanceId !== agent.instanceId
+            )
+              return yield* changed;
+          } else if (envelope.organizationCaller) {
+            if (
+              ![
+                "thread.pin",
+                "thread.unpin",
+                "thread.snooze",
+                "thread.unsnooze",
+                "thread.unsettle",
+              ].includes(canonicalCommand.type)
             )
               return yield* changed;
           } else if (taskAnswer) {
@@ -1392,7 +1440,9 @@ const makeOrchestrationEngine = Effect.gen(function* () {
               ),
             );
 
-            if (isOrchestrationCommandInvariantError(error)) {
+            // A pending close keeps the same ID while background work drains.
+            // A temporary block must not reject that ID permanently.
+            if (!envelope.afterRun && isOrchestrationCommandInvariantError(error)) {
               yield* commandReceiptRepository
                 .insert({
                   commandType: envelope.command.type,
@@ -1437,6 +1487,8 @@ const makeOrchestrationEngine = Effect.gen(function* () {
         automaticSettlement: options?.automaticSettlement,
         worktreeHandoff: options?.worktreeHandoff,
         pullRequestCaller: options?.pullRequestCaller,
+        organizationCaller: options?.organizationCaller,
+        afterRun: options?.afterRun,
         taskAnswer: options?.taskAnswer,
         peerAnswer: options?.peerAnswer,
         peerStart: options?.peerStart,
