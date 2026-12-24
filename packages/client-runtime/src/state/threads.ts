@@ -8,6 +8,7 @@ import type {
 } from "../operations/commands.ts";
 import {
   ORCHESTRATION_WS_METHODS,
+  MAX_STREAMING_MESSAGES,
   type EnvironmentId as EnvironmentIdType,
   type RunId,
   type OrchestrationThread,
@@ -35,7 +36,7 @@ import { requireReplayCompletion } from "./replayCompletion.ts";
 import { subscribeDynamic } from "../rpc/client.ts";
 import { ThreadSnapshotLoader, type ThreadSnapshotWindow } from "./threadSnapshotHttp.ts";
 import { parseThreadKey, threadKey } from "./entities.ts";
-import { applyThreadDetailEvent } from "./threadReducer.ts";
+import { applyThreadDetailEvent, applyThreadTextDelta } from "./threadReducer.ts";
 import { THREAD_STATE_IDLE_TTL_MS } from "./threadRetention.ts";
 import { followStreamInEnvironment } from "./runtime.ts";
 import {
@@ -145,6 +146,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     Option.match(cached, { onNone: () => 0, onSome: (snapshot) => snapshot.snapshotSequence }),
   );
   let eventLogId = Option.getOrUndefined(cached)?.eventLogId;
+  const reload = yield* Queue.sliding<void>(1);
+  let needsSnapshot = false;
   let awaitingReplay = false;
   const identity = () => (eventLogId === undefined ? {} : { eventLogId });
   const historyEpoch = yield* Ref.make(0);
@@ -280,6 +283,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   const applyItemLocked = Effect.fn("EnvironmentThreadState.applyItemLocked")(function* (
     item: OrchestrationThreadStreamItem,
   ) {
+    if (needsSnapshot && item.kind !== "snapshot" && item.kind !== "thread-missing") return;
     if (item.kind === "thread-missing") {
       awaitingReplay = false;
       yield* setDeleted();
@@ -296,6 +300,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       return;
     }
     if (item.kind === "snapshot") {
+      needsSnapshot = false;
       eventLogId = item.snapshot.eventLogId;
       yield* Ref.set(pendingOlderPage, null);
       yield* Ref.update(historyEpoch, (epoch) => epoch + 1);
@@ -304,23 +309,30 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       return;
     }
 
-    const sequence = yield* SubscriptionRef.get(lastSequence);
-    if (item.event.sequence <= sequence) {
-      return;
-    }
-    yield* SubscriptionRef.set(lastSequence, item.event.sequence);
-
+    const sequence = item.kind === "event" ? item.event.sequence : item.sequence;
+    if (sequence <= (yield* SubscriptionRef.get(lastSequence))) return;
     const current = yield* SubscriptionRef.get(state);
-    if (Option.isNone(current.data)) {
-      if (item.event.type === "thread.deleted") {
-        yield* setDeleted();
-      }
+    if (item.kind === "event" && Option.isNone(current.data)) {
+      if (item.event.type === "thread.deleted") yield* setDeleted();
       return;
     }
-    if (item.event.type === "thread.reverted") {
+    const result = Option.isNone(current.data)
+      ? null
+      : item.kind === "text-delta"
+        ? applyThreadTextDelta(current.data.value, item)
+        : applyThreadDetailEvent(current.data.value, item.event);
+    if (result === null) {
+      needsSnapshot = true;
+      yield* Ref.update(historyEpoch, (epoch) => epoch + 1);
+      yield* Ref.set(pendingOlderPage, null);
+      yield* setSynchronizing;
+      yield* Queue.offer(reload, undefined);
+      return;
+    }
+    yield* SubscriptionRef.set(lastSequence, sequence);
+    if (item.kind === "event" && item.event.type === "thread.reverted") {
       yield* Ref.update(historyEpoch, (epoch) => epoch + 1);
     }
-    const result = applyThreadDetailEvent(current.data.value, item.event);
     if (result.kind === "updated") {
       yield* setThread(result.thread, "keep");
     } else if (result.kind === "deleted") {
@@ -465,7 +477,11 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       ORCHESTRATION_WS_METHODS.subscribeThread,
       Effect.fn("EnvironmentThreadState.makeSubscribeInput")(function* (session) {
         const config = yield* session.initialConfig.pipe(
-          Effect.orElseSucceed(() => ({ threadSnapshotPagination: false, eventLogCursors: false })),
+          Effect.orElseSucceed(() => ({
+            threadSnapshotPagination: false,
+            eventLogCursors: false,
+            threadTextDeltas: false,
+          })),
         );
         awaitingReplay = config.eventLogCursors === true;
         const supportsPagination = config.threadSnapshotPagination === true;
@@ -501,6 +517,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
 
         const sequence = yield* SubscriptionRef.get(lastSequence);
         const canResume =
+          !needsSnapshot &&
           Option.isSome(current.data) &&
           sequence > 0 &&
           (awaitingReplay || eventLogId === undefined);
@@ -513,15 +530,34 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             error: Option.none(),
           }));
         }
+        const acceptTextDeltas = config.threadTextDeltas === true && !needsSnapshot;
+        // Only the IDs and lengths cross the wire. An offset never changes
+        // durable state or the replay cursor.
+        const positions =
+          acceptTextDeltas && canResume && Option.isSome(current.data)
+            ? current.data.value.messages.filter((row) => row.streaming && row.role === "assistant")
+            : [];
+        const useDeltas = acceptTextDeltas && positions.length <= MAX_STREAMING_MESSAGES;
         return {
           threadId,
           acceptCompactIds: true,
+          ...(useDeltas ? { acceptTextDeltas: true } : {}),
+          ...(useDeltas && positions.length
+            ? {
+                messageOffsets: positions.map((row) => ({
+                  id: row.id,
+                  turnId: row.turnId,
+                  offset: row.text.length,
+                })),
+              }
+            : {}),
           ...(awaitingReplay ? { requestCompletionMarker: true } : {}),
           ...(canResume ? { afterSequence: sequence, ...identity() } : {}),
           ...(supportsPagination ? { turnLimit: INITIAL_THREAD_USER_TURN_LIMIT } : {}),
         };
       }),
       {
+        resubscribe: Stream.fromQueue(reload),
         prepareStream: requireReplayCompletion,
         onExpectedFailure: setStreamError,
         retryExpectedFailureAfter: "250 millis",

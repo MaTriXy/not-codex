@@ -6981,6 +6981,83 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
       }).pipe(Effect.provide(NodeHttpServer.layerTest), TestClock.withLive),
   );
 
+  it.effect(
+    "negotiates V2 text deltas across replay and live delivery without changing legacy events",
+    () =>
+      Effect.gen(function* () {
+        const event = {
+          ...bufferedMessageEvent,
+          payload: {
+            ...bufferedMessageEvent.payload,
+            role: "assistant" as const,
+            text: "abc",
+            streaming: true,
+          },
+        };
+        const live = { ...event, sequence: 3, payload: { ...event.payload, text: "de" } };
+        const end = {
+          ...event,
+          sequence: 4,
+          payload: { ...event.payload, text: "", streaming: false },
+        };
+        yield* buildAppUnderTest({
+          layers: {
+            orchestrationEngine: {
+              latestSequence: Effect.succeed(2),
+              replayThread: () => Effect.succeed([event]),
+              subscribeDomainEvents: Effect.succeed(Stream.make(live, end)),
+            },
+          },
+        });
+        const url = yield* getWsServerUrl("/ws");
+        yield* Effect.scoped(
+          withWsRpcClient(url, (client) =>
+            Effect.gen(function* () {
+              const subscribe = client[ORCHESTRATION_WS_METHODS.subscribeThread];
+              const request = {
+                threadId: defaultThreadId,
+                afterSequence: 1,
+                eventLogId: "test-log",
+                requestCompletionMarker: true,
+              };
+              const legacy = yield* subscribe(request).pipe(Stream.take(4), Stream.runCollect);
+              assert.deepEqual(
+                legacy.map((x) => x.kind),
+                ["event", "synchronized", "event", "event"],
+              );
+              const compact = yield* subscribe({ ...request, acceptTextDeltas: true }).pipe(
+                Stream.take(4),
+                Stream.runCollect,
+              );
+              assert.deepEqual(
+                compact.map((x) => x.kind),
+                ["event", "synchronized", "text-delta", "text-delta"],
+              );
+              assert.deepEqual(compact[2], {
+                kind: "text-delta",
+                target: "message",
+                sequence: 3,
+                id: event.payload.messageId,
+                offset: 3,
+                chunk: "de",
+                occurredAt: event.occurredAt,
+              });
+              assert.deepEqual(compact[3], {
+                kind: "text-delta",
+                target: "message",
+                sequence: 4,
+                id: event.payload.messageId,
+                offset: 5,
+                chunk: "",
+                done: true,
+                occurredAt: event.occurredAt,
+              });
+            }),
+          ),
+        );
+      }).pipe(Effect.provide(NodeHttpServer.layerTest), TestClock.withLive),
+  );
+
   it.effect("falls back atomically when the thread wire encoding crosses the replay budget", () =>
     Effect.gen(function* () {
       const thread = makeDefaultOrchestrationReadModel().threads[0]!;

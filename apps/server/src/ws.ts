@@ -2,6 +2,7 @@ import { makeManagedProjectFolders } from "./project/ManagedProjectFolders.ts";
 import * as FileSystem from "effect/FileSystem";
 import { workspaceDirectoryStatus } from "./orchestration-v2/WorkspaceActivity.ts";
 import { canReplay, logIdentity, synchronizedStream } from "./orchestration-v2/EventLog.ts";
+import { withLiveTextDeltas } from "./orchestration-v2/ThreadStream.ts";
 import { shellStreamForSubscriber, shellWireMarkers } from "./orchestration-v2/ShellStream.ts";
 import { clientCommandOptions } from "./orchestration/ClientOrigin.ts";
 import * as Cause from "effect/Cause";
@@ -1084,6 +1085,7 @@ const makeWsRpcLayer = (
                 shellRevealInFileManager: true,
                 shellRevealInFileManagerKind: fileManagerRevealKind,
               }),
+          threadTextDeltas: true,
           eventLogCursors: !!orchestrationEngine.eventLog,
           threadSnapshotPagination: true,
         };
@@ -1627,6 +1629,8 @@ const makeWsRpcLayer = (
           observeRpcStreamEffect(
             ORCHESTRATION_WS_METHODS.subscribeThread,
             Effect.gen(function* () {
+              const encode = <E, R>(stream: Stream.Stream<OrchestrationThreadStreamItem, E, R>) =>
+                withLiveTextDeltas(stream, input);
               const isThisThreadDetailEvent = (event: OrchestrationEvent) =>
                 event.aggregateKind === "thread" &&
                 event.aggregateId === input.threadId &&
@@ -1677,12 +1681,14 @@ const makeWsRpcLayer = (
                     items.push(item);
                   }
                   if (items.length === replay.length)
-                    return synchronizedStream(
-                      Stream.fromIterable(items),
-                      liveAfter(head),
-                      orchestrationEngine.eventLog,
-                      input,
-                      head,
+                    return encode(
+                      synchronizedStream(
+                        Stream.fromIterable(items),
+                        liveAfter(head),
+                        orchestrationEngine.eventLog,
+                        input,
+                        head,
+                      ),
                     );
                 }
               }
@@ -1711,19 +1717,21 @@ const makeWsRpcLayer = (
                 });
               }
 
-              return synchronizedStream(
-                Stream.make({
-                  kind: "snapshot" as const,
-                  snapshot: {
-                    ...projectThreadDetailSnapshot(snapshot.value),
-                    ...logIdentity(orchestrationEngine.eventLog),
-                  },
-                  ...(input.acceptCompactIds ? { idTable: true as const } : {}),
-                }),
-                liveAfter(snapshot.value.snapshotSequence),
-                orchestrationEngine.eventLog,
-                input,
-                snapshot.value.snapshotSequence,
+              return encode(
+                synchronizedStream(
+                  Stream.make({
+                    kind: "snapshot" as const,
+                    snapshot: {
+                      ...projectThreadDetailSnapshot(snapshot.value),
+                      ...logIdentity(orchestrationEngine.eventLog),
+                    },
+                    ...(input.acceptCompactIds ? { idTable: true as const } : {}),
+                  }),
+                  liveAfter(snapshot.value.snapshotSequence),
+                  orchestrationEngine.eventLog,
+                  input,
+                  snapshot.value.snapshotSequence,
+                ),
               );
             }),
             { "rpc.aggregate": "orchestration" },

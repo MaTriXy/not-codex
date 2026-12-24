@@ -5,6 +5,7 @@ import {
   moveWaitingRun,
   projectMessageText,
 } from "@notcodex/shared/waitingRuns";
+import { progressText } from "@notcodex/shared/threadText";
 import { pipe } from "effect/Function";
 import * as Arr from "effect/Array";
 import * as O from "effect/Order";
@@ -13,6 +14,7 @@ import type {
   MessageId,
   OrchestrationCheckpointSummary,
   OrchestrationEvent,
+  OrchestrationV2ThreadTextDelta,
   OrchestrationLatestTurn,
   OrchestrationMessage,
   OrchestrationSession,
@@ -96,9 +98,88 @@ export function applyThreadDetailEvent(
   return reduceThreadDetailEvent(thread, event);
 }
 
+type TextUpdate = {
+  [T in "thread.message-sent" | "thread.proposed-plan-upserted" | "thread.activity-appended"]: Pick<
+    Extract<OrchestrationEvent, { type: T }>,
+    "type" | "payload" | "occurredAt"
+  >;
+}["thread.message-sent" | "thread.proposed-plan-upserted" | "thread.activity-appended"];
+
+// Reuse the normal projection rules, including turn settlement, checkpoint
+// rebinding and ordering. A missing prefix must trigger a fresh snapshot.
+export function applyThreadTextDelta(
+  thread: OrchestrationThread,
+  delta: OrchestrationV2ThreadTextDelta,
+): ThreadDetailReducerResult | null {
+  const { id, occurredAt, offset, chunk } = delta;
+  switch (delta.target) {
+    case "message": {
+      const row = thread.messages.find((message) => message.id === id);
+      if (!row || !row.streaming || row.role !== "assistant" || row.text.length !== offset)
+        return null;
+      return reduceThreadDetailEvent(thread, {
+        type: "thread.message-sent",
+        occurredAt,
+        payload: {
+          threadId: thread.id,
+          messageId: row.id,
+          turnId: row.turnId,
+          role: "assistant",
+          text: delta.done && chunk ? row.text + chunk : chunk,
+          streaming: !delta.done,
+          createdAt: occurredAt,
+          updatedAt: occurredAt,
+        },
+      });
+    }
+    case "plan": {
+      const row = thread.proposedPlans.find((plan) => plan.id === id);
+      if (
+        !row ||
+        row.implementedAt ||
+        row.implementationThreadId ||
+        row.planMarkdown.length !== offset
+      )
+        return null;
+      return reduceThreadDetailEvent(thread, {
+        type: "thread.proposed-plan-upserted",
+        occurredAt,
+        payload: {
+          threadId: thread.id,
+          proposedPlan: {
+            ...row,
+            planMarkdown: row.planMarkdown + chunk,
+            updatedAt: delta.updatedAt ?? occurredAt,
+          },
+        },
+      });
+    }
+    case "turn-item": {
+      const row = thread.activities.find((activity) => activity.id === id);
+      if (!row) return null;
+      const body = progressText(row);
+      if (!body || body.text.length !== offset) return null;
+      const text = body.text + chunk;
+      return reduceThreadDetailEvent(thread, {
+        type: "thread.activity-appended",
+        occurredAt,
+        payload: {
+          threadId: thread.id,
+          activity: {
+            ...row,
+            createdAt: delta.createdAt ?? occurredAt,
+            sequence: delta.activitySequence,
+            payload: { ...body.payload, detail: text, summary: text },
+          },
+        },
+      });
+    }
+  }
+}
+
 function reduceThreadDetailEvent(
   thread: OrchestrationThread,
-  event: OrchestrationEvent,
+  event: OrchestrationEvent | TextUpdate,
 ): ThreadDetailReducerResult {
   switch (event.type) {
     // ── Project events (irrelevant to thread detail) ────────────────

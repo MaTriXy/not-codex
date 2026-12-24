@@ -7488,6 +7488,16 @@
       "sha": "7d8f4323377ff6f7bf7fbe7692de50dad1a2792c",
       "disposition": "port",
       "notes": "Track the event log across engine starts. Validate shell and thread cursors, refresh stale caches after restores, and reject pages from a different history."
+    },
+    {
+      "sha": "d7cdf038b012f3534a5fdb8c4f010c368a5f0a01",
+      "disposition": "defer",
+      "notes": "Integrated compact V2 message, plan and progress updates for web and mobile, with offset verification and snapshot recovery. Not Codex has no duplicate turn items to fuse. Review the separate provider summary and plan producers."
+    },
+    {
+      "sha": "741524d9605fd1a767e8ef1bc7ba7af98aba69d5",
+      "disposition": "port",
+      "notes": "Compare growing plan and task progress prefixes with slice equality. Assistant events already carry chunks."
     }
   ]
 }

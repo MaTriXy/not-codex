@@ -2589,6 +2589,39 @@ Check that the first message and both replacements appear without reloading the 
 Check that the discarded message disappears.
 Restart normally and verify that the same three messages remain.
 
+## Compact live text updates
+
+The server advertises `threadTextDeltas`.
+The shared web and mobile runtime opts in with `acceptTextDeltas`.
+Older clients receive the original events.
+The server keeps the original event log and checks the replay budget before compression.
+
+Keep one encoder per subscription across replay and live events.
+On resume, supply the ID, turn and UTF-16 length of each streaming assistant message.
+Limit this list to 32 messages. Use full events above the limit.
+A socket snapshot replaces these positions. A rollback clears the positions.
+The first event for a new message carries the complete row.
+Subsequent events can omit repeated fields and send only a chunk.
+An empty completion preserves the accumulated text.
+A changed attachment or a replacement body needs the full event.
+
+Send a plan or task progress suffix only for an exact prefix with unchanged metadata.
+Keep timestamps and activity order.
+If the client lacks a row or its length differs, stop applying events.
+Request a fresh snapshot without the cursor or text compression.
+Never save a cursor past a chunk that failed validation.
+
+Not Codex keeps its existing token streaming setting.
+This transport change does not expose private provider data or change when a provider publishes a plan.
+
+### Streaming check
+
+Use a local test provider and enable token streaming in an isolated profile.
+Pause a reply after a Unicode character and reload the page.
+Check that the client resumes with the existing message length.
+Complete the reply and compare the displayed text to the stored message.
+Check that only one message exists and that it has stopped streaming.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `c50b0b4ef8`. The
