@@ -13,6 +13,7 @@ import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/unstable/cli";
 
 import { cli } from "../bin.ts";
+import { DisconnectedLauncherChildLayer } from "../../test/disconnectedLauncherChild.ts";
 import {
   makePersistedServerRuntimeState,
   persistServerRuntimeState,
@@ -170,7 +171,7 @@ describe("notcodex pair", () => {
         assert.equal(credentials.length, 1);
         assert.equal(credentials[0]?.label, "notcodex pair");
       }),
-    ).pipe(Effect.provide(NodeServices.layer)),
+    ).pipe(Effect.provide(Layer.merge(NodeServices.layer, DisconnectedLauncherChildLayer))),
   );
 
   it.effect("pairs through the recorded dev web URL for dev servers", () =>

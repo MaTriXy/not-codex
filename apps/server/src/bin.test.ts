@@ -26,7 +26,9 @@ import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/unstable/cli";
 
 import { cli, makeCli } from "./bin.ts";
+import { DisconnectedLauncherChildLayer } from "../test/disconnectedLauncherChild.ts";
 import * as ServerConfig from "./config.ts";
+import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as ProjectionSnapshotQuery from "./orchestration/Services/ProjectionSnapshotQuery.ts";
 import * as OrchestrationEngine from "./orchestration/Services/OrchestrationEngine.ts";
 import { OrchestrationLayerLive } from "./orchestration/runtimeLayer.ts";
@@ -126,6 +128,7 @@ const withLiveProjectCliServer = <A, E, R>(baseDir: string, run: () => Effect.Ef
       Layer.provideMerge(
         EnvironmentAuth.layer.pipe(
           Layer.provideMerge(SqlitePersistenceLayerLive),
+          Layer.provide(ServerEnvironment.identityLayer),
           Layer.provide(ServerSecretStore.layer),
         ),
       ),
@@ -227,7 +230,7 @@ it.layer(NodeServices.layer)("bin cli parsing", (it) => {
       assert.equal(status.linked, false);
       assert.equal(status.cloudUserId, null);
       assert.equal(status.relayUrl, null);
-    }),
+    }).pipe(Effect.provide(DisconnectedLauncherChildLayer)),
   );
 
   it.effect("reports actionable human-readable headless connect state", () =>
@@ -398,7 +401,7 @@ it.layer(NodeServices.layer)("bin cli parsing", (it) => {
         "relay:write",
       ]);
       assert.equal("token" in (listed[0] ?? {}), false);
-    }),
+    }).pipe(Effect.provide(DisconnectedLauncherChildLayer)),
   );
 
   it.effect("rejects invalid ttl values before running auth commands", () =>

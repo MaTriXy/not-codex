@@ -2913,9 +2913,19 @@ ordered messages, plans, tool rows, attachment previews and checkpoint results.
 The first visible token removes the thinking row. New checkpoint data or a change
 to rollback availability requires a fresh calculation. Side chats keep rollback disabled.
 
+## Environment identity and browser sessions
+
+Reviewed through `42a8fd5103`. Each remote server uses its saved environment
+ID for browser sessions. Local and development servers use their state directory
+and port. Desktop keeps its port-based cookie. The server and CLI use the
+same ID during concurrent startup. See the [session migration details](../cloud/environment-auth.md#browser-session).
+
+The pull request Markdown renderer already uses the later reference parser
+from `fb04ce514a`. It preserves explicit links and code samples.
+
 ## Continuing the review
 
-Resume the [bounded audit](./t3code-sync.md#local-audit) at `c78ae50a5a`. The
+Resume the [bounded audit](./t3code-sync.md#local-audit) at `b17cc3d1bf`. The
 orchestration replacement in `de34391427` touches 1,907 files and changes provider
 ownership. Test migration and reconnects using isolated copies of older databases.
 Review hosted services, analytics and product identity separately.

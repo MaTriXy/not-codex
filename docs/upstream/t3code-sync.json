@@ -12,7 +12,7 @@
     "sha": "e0806d726e7d0143f59094036b5ced62ea2ec069"
   },
   "lastAudited": {
-    "sha": "9ecfc07a8b3acadd1612665b6e24425f625480de"
+    "sha": "42a8fd5103b4af57b16be721a9864ca3a5c18c5b"
   },
   "lastIntegrated": {
     "sha": "1a6599437b6ad77330923819613cc28be3b33945"
@@ -7903,6 +7903,26 @@
       "sha": "a6c69be8df7de0ba207a4e12ff3794f6edf9f7a6",
       "disposition": "port",
       "notes": "Keep waiting on live subagents after a finished comment in the same turn. Clear the label on newer parent work or a new prompt."
+    },
+    {
+      "sha": "c78ae50a5a5fdf8f42d0aaa0103b26ee836f0cfc",
+      "disposition": "port",
+      "notes": "Scope remote cookies by persisted environment ID. Share identity and policy across the server and CLI. Use the state directory and port for local web and development. Preserve desktop names and migrate validated old Not Codex web sessions."
+    },
+    {
+      "sha": "aa33734f8aac52b13b6d8b43be910cd5c69c72e8",
+      "disposition": "port",
+      "notes": "Allow explicit credentials when the scoped browser cookie is empty."
+    },
+    {
+      "sha": "39fcae5267a4a85b637f3e6235641fbfb0c7881e",
+      "disposition": "port",
+      "notes": "Set Secure for HTTPS on new and migrated browser cookies. Use the forwarded protocol handled by this Effect version."
+    },
+    {
+      "sha": "42a8fd5103b4af57b16be721a9864ca3a5c18c5b",
+      "disposition": "replaced",
+      "notes": "The later reference parser from fb04ce514a already links issue numbers and abbreviated commits in sanitized pull request Markdown. Keep its handling of cross-repository links, escapes and code."
     }
   ]
 }

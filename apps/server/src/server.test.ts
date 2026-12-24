@@ -295,6 +295,11 @@ const makeAuthTestLayer = () =>
   EnvironmentAuth.layer.pipe(
     Layer.provide(SqlitePersistenceMemory),
     Layer.provide(ServerSecretStore.layer),
+    Layer.provide(
+      Layer.mock(ServerEnvironment.ServerEnvironmentIdentity)({
+        getEnvironmentId: Effect.succeed(testEnvironmentDescriptor.environmentId),
+      }),
+    ),
   );
 
 const makeBrowserOtlpPayload = (spanName: string) =>
@@ -1617,6 +1622,69 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
       assert.equal(sessionBody.authenticated, true);
       assert.equal(sessionBody.sessionMethod, "browser-session-cookie");
     }).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect.each(["http", "https"])(
+    "issues and migrates a remote web session cookie over %s",
+    (protocol) =>
+      Effect.gen(function* () {
+        yield* buildAppUnderTest({ config: { mode: "web", host: "192.168.1.50" } });
+
+        const headers = { "x-forwarded-proto": protocol };
+        const { cookie } = yield* bootstrapBrowserSession(undefined, { headers });
+        assert.equal(/;\s*Secure/i.test(cookie ?? ""), protocol === "https");
+        const currentCookie = cookie?.split(";")[0] ?? "";
+        const legacyCookie = currentCookie.replace(/^notcodex_session_[^=]+=/, "notcodex_session=");
+        const sessionUrl = yield* getHttpServerUrl("/api/auth/session");
+        const response = yield* fetchEffect(sessionUrl, {
+          headers: { ...headers, cookie: legacyCookie },
+        });
+        const body = yield* responseJsonEffect<{ readonly authenticated: boolean }>(response);
+
+        assert.equal(body.authenticated, true);
+        assert.equal(response.headers["set-cookie"], cookie);
+        assert.equal(response.headers["cache-control"], "no-store");
+      }).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect("does not fall back to a valid old session when the scoped session is invalid", () =>
+    Effect.gen(function* () {
+      yield* buildAppUnderTest({ config: { mode: "web", host: "192.168.1.50" } });
+      const { cookie } = yield* bootstrapBrowserSession();
+      const sessionToken = extractSessionTokenFromSetCookie(cookie ?? "");
+      const cookieName = cookie?.split("=")[0];
+      assert.match(cookieName ?? "", /^notcodex_session_[a-f0-9]{12}$/);
+      const url = yield* getHttpServerUrl("/api/auth/session");
+      const response = yield* fetchEffect(url, {
+        headers: { cookie: `notcodex_session=${sessionToken}; ${cookieName}=invalid` },
+      });
+      const body = yield* responseJsonEffect<{ readonly authenticated: boolean }>(response);
+      assert.equal(body.authenticated, false);
+      assert.isUndefined(response.headers["set-cookie"]);
+    }).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect.each(["cookie", "bearer"])(
+    "does not migrate a stale legacy cookie when %s auth succeeds",
+    (source) =>
+      Effect.gen(function* () {
+        yield* buildAppUnderTest({ config: { mode: "web", host: "192.168.1.50" } });
+
+        const { cookie } = yield* bootstrapBrowserSession();
+        const sessionCookie = cookie?.split(";")[0] ?? "";
+        const sessionToken = extractSessionTokenFromSetCookie(cookie ?? "");
+        const sessionUrl = yield* getHttpServerUrl("/api/auth/session");
+        const response = yield* fetchEffect(sessionUrl, {
+          headers:
+            source === "cookie"
+              ? { cookie: `${sessionCookie}; notcodex_session=stale` }
+              : { authorization: `Bearer ${sessionToken}`, cookie: "notcodex_session=stale" },
+        });
+        const body = yield* responseJsonEffect<{ readonly authenticated: boolean }>(response);
+
+        assert.equal(body.authenticated, true);
+        assert.isUndefined(response.headers["set-cookie"]);
+      }).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
 
   it.effect("exchanges a bootstrap grant for a scoped bearer access token", () =>
