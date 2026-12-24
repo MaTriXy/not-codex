@@ -1,6 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 import * as Stream from "effect/Stream";
+import type { ExecutionEnvironmentDescriptor } from "@notcodex/contracts";
 
 export interface EventLog {
   readonly databaseMigration?: number;
@@ -35,6 +36,13 @@ export const startEventLog = Effect.gen(function* () {
     holds: (id, sequence) => sequence <= (ends.get(id) ?? -1),
   } satisfies EventLog;
 });
+
+// Discovery and the authenticated config must describe the same database.
+// Clients use the first answer only to plan work while the socket opens.
+export function withEventLogDescriptor(descriptor: ExecutionEnvironmentDescriptor, log?: EventLog) {
+  const databaseMigration = log?.databaseMigration;
+  return databaseMigration === undefined ? descriptor : { ...descriptor, databaseMigration };
+}
 
 interface ResumeOptions {
   readonly eventLogId?: string;

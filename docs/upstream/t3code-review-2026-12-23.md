@@ -2965,7 +2965,21 @@ If it refuses the saved list, the client requests one HTTP snapshot.
 If HTTP fails, the socket sends a complete list. Keep the list in the
 synchronizing state until the server confirms the replay.
 
-Loading threads while the socket connects remains open.
+## Loading lists and threads during connection setup
+
+The changes from `2482b03a01` and `e0864cf1d1` start read requests during
+connection setup. Direct connections can request a project and thread list
+while downloading settings. Relay connections can check a saved cursor over
+HTTP. The socket checks it again before replay. Older servers keep the
+previous startup order.
+
+A missing thread can request its first page while the socket opens. Keep the
+result private until the session confirms the environment ID, server version
+and database migration. Cancel work for a replaced connection. A ready socket
+can take over after 30 milliseconds. Wait for replay to finish before saving
+the thread. Keep commands on the authenticated session.
+
+Multi-route descriptor reuse and mobile cache decoding still need review.
 
 ## Server settings and provider updates
 

@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@notcodex/contracts";
+import { EnvironmentId, ExecutionEnvironmentDescriptor } from "@notcodex/contracts";
 import * as Schema from "effect/Schema";
 
 const ConnectionTargetBase = {
@@ -10,6 +10,7 @@ export class PrimaryConnectionTarget extends Schema.TaggedClass<PrimaryConnectio
   "PrimaryConnectionTarget",
   {
     ...ConnectionTargetBase,
+    descriptor: Schema.optionalKey(ExecutionEnvironmentDescriptor),
     httpBaseUrl: Schema.String,
     wsBaseUrl: Schema.String,
   },
@@ -115,6 +116,7 @@ export type PreparedHttpAuthorization =
     };
 
 export interface PreparedConnection {
+  readonly descriptor?: ExecutionEnvironmentDescriptor;
   readonly environmentId: EnvironmentId;
   readonly label: string;
   readonly httpBaseUrl: string;

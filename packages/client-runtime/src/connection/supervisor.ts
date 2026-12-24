@@ -199,6 +199,8 @@ export class EnvironmentSupervisor extends Context.Service<
     readonly target: ConnectionTarget;
     readonly state: SubscriptionRef.SubscriptionRef<SupervisorConnectionState>;
     readonly session: SubscriptionRef.SubscriptionRef<Option.Option<RpcSession.RpcSession>>;
+    /** Only read-only list subscriptions may start before session validation. */
+    readonly shellSession?: SubscriptionRef.SubscriptionRef<Option.Option<RpcSession.RpcSession>>;
     readonly prepared: SubscriptionRef.SubscriptionRef<Option.Option<PreparedConnection>>;
     readonly connect: Effect.Effect<void>;
     readonly disconnect: Effect.Effect<void>;
@@ -241,10 +243,17 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         : connectingState(initialIntent, 0, 1, null),
   );
   const session = yield* SubscriptionRef.make<Option.Option<RpcSession.RpcSession>>(Option.none());
+  const shellSession = yield* SubscriptionRef.make<Option.Option<RpcSession.RpcSession>>(
+    Option.none(),
+  );
   const prepared = yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(Option.none());
 
   const clearLease = Effect.all(
-    [SubscriptionRef.set(session, Option.none()), SubscriptionRef.set(prepared, Option.none())],
+    [
+      SubscriptionRef.set(shellSession, Option.none()),
+      SubscriptionRef.set(session, Option.none()),
+      SubscriptionRef.set(prepared, Option.none()),
+    ],
     { discard: true },
   );
 
@@ -275,6 +284,15 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   ) {
     if ("prepared" in progress) {
       yield* SubscriptionRef.set(prepared, Option.some(progress.prepared));
+      const descriptor = progress.prepared.descriptor;
+      if (
+        progress.session &&
+        progress.prepared.target._tag !== "RelayConnectionTarget" &&
+        descriptor?.environmentId === target.environmentId &&
+        descriptor.databaseMigration !== undefined
+      ) {
+        yield* SubscriptionRef.set(shellSession, Option.some(progress.session));
+      }
     }
     yield* setState(
       connectingState(yield* Ref.get(intent), generation, attempt, lastFailure, progress.stage),
@@ -537,6 +555,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     const connectedAt = yield* Clock.currentTimeMillis;
     yield* SubscriptionRef.set(prepared, Option.some(active.lease.prepared));
     yield* SubscriptionRef.set(session, Option.some(active.lease.session));
+    if (Option.getOrNull(yield* SubscriptionRef.get(shellSession)) !== active.lease.session) {
+      yield* SubscriptionRef.set(shellSession, Option.some(active.lease.session));
+    }
     yield* setState({
       desired: true,
       network: currentIntent.network,
@@ -732,6 +753,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     target,
     state,
     session,
+    shellSession,
     prepared,
     connect,
     disconnect,

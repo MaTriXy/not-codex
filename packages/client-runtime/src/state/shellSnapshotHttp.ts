@@ -1,4 +1,4 @@
-import type { OrchestrationShellSnapshot } from "@notcodex/contracts";
+import type { OrchestrationShellSnapshot, OrchestrationShellResumable } from "@notcodex/contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -11,6 +11,12 @@ import { environmentEndpointUrl } from "../environment/endpoint.ts";
 import { ManagedRelayDpopSigner } from "../relay/managedRelay.ts";
 import { executeEnvironmentHttpRequest, makeEnvironmentHttpApiClient } from "../rpc/http.ts";
 import { buildEnvironmentAuthHeaders, withEnvironmentCredentials } from "./environmentHttpAuth.ts";
+
+type ShellHttpAnswer = OrchestrationShellSnapshot | OrchestrationShellResumable;
+interface ShellResume {
+  readonly resumeFrom: number;
+  readonly eventLogId: string;
+}
 
 // Bounded so a pathologically slow endpoint cannot block the (cheaper) socket
 // fallback for long. The cached shell renders while this runs.
@@ -28,6 +34,7 @@ export const fetchEnvironmentShellSnapshot = Effect.fn(
   readonly prepared: PreparedConnection;
   readonly signer: Option.Option<ManagedRelayDpopSigner["Service"]>;
   readonly timeoutMs?: number;
+  readonly resume?: ShellResume;
 }) {
   const requestUrl = environmentEndpointUrl(input.prepared.httpBaseUrl, "/api/orchestration/shell");
   const client = yield* makeEnvironmentHttpApiClient(input.prepared.httpBaseUrl);
@@ -44,7 +51,13 @@ export const fetchEnvironmentShellSnapshot = Effect.fn(
       input.prepared.httpAuthorization,
       client.orchestration.shellSnapshot({
         headers,
-        payload: { compactShell: "1", compactIds: "1" },
+        payload: {
+          compactShell: "1",
+          compactIds: "1",
+          ...(input.resume
+            ? { resumeFrom: String(input.resume.resumeFrom), eventLogId: input.resume.eventLogId }
+            : {}),
+        },
       }),
     ),
   );
@@ -61,7 +74,8 @@ export class ShellSnapshotLoader extends Context.Service<
   {
     readonly load: (
       prepared: PreparedConnection,
-    ) => Effect.Effect<Option.Option<OrchestrationShellSnapshot>>;
+      resume?: ShellResume,
+    ) => Effect.Effect<Option.Option<ShellHttpAnswer>>;
   }
 >()("@notcodex/client-runtime/state/shellSnapshotHttp/ShellSnapshotLoader") {}
 
@@ -77,16 +91,16 @@ export const shellSnapshotLoaderLayer: Layer.Layer<
     // connections, so the loader must not hard-require it.
     const signer = yield* Effect.serviceOption(ManagedRelayDpopSigner);
     return ShellSnapshotLoader.of({
-      load: (prepared: PreparedConnection) =>
-        fetchEnvironmentShellSnapshot({ prepared, signer }).pipe(
-          Effect.map(Option.some<OrchestrationShellSnapshot>),
+      load: (prepared: PreparedConnection, resume) =>
+        fetchEnvironmentShellSnapshot({ prepared, signer, ...(resume ? { resume } : {}) }).pipe(
+          Effect.map(Option.some<ShellHttpAnswer>),
           Effect.provideService(HttpClient.HttpClient, httpClient),
           Effect.catchCause((cause) =>
             Effect.logWarning(
               "Could not load the environment shell snapshot over HTTP; using the socket snapshot instead.",
             ).pipe(
               Effect.annotateLogs({ cause: Cause.pretty(cause) }),
-              Effect.as(Option.none<OrchestrationShellSnapshot>()),
+              Effect.as(Option.none<ShellHttpAnswer>()),
             ),
           ),
         ),

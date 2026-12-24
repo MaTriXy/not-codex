@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@notcodex/contracts";
+import { EnvironmentId, ExecutionEnvironmentDescriptor } from "@notcodex/contracts";
 import { RelayManagedEndpoint } from "@notcodex/contracts/relay";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
@@ -12,6 +12,7 @@ export class RemoteDpopAccessToken extends Schema.Class<RemoteDpopAccessToken>(
   "@notcodex/client-runtime/authorization/RemoteDpopAccessToken",
 )({
   environmentId: EnvironmentId,
+  descriptor: Schema.optionalKey(ExecutionEnvironmentDescriptor),
   label: Schema.String,
   endpoint: RelayManagedEndpoint,
   accessToken: Schema.String,

@@ -4,6 +4,7 @@ import {
   ORCHESTRATION_WS_METHODS,
   OrchestrationGetSnapshotError,
   type OrchestrationShellSnapshot,
+  type OrchestrationShellResumable,
   type OrchestrationShellStreamItem,
   type OrchestrationSubscribeShellInput,
 } from "@notcodex/contracts";
@@ -19,6 +20,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import {
   AVAILABLE_CONNECTION_STATE,
   PrimaryConnectionTarget,
+  RelayConnectionTarget,
   type PreparedConnection,
 } from "../connection/model.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
@@ -89,8 +91,11 @@ const readySession = (client: WsRpcProtocolClient) => ({
 });
 
 const makeCachedShell = Effect.fn("Test.makeCachedShell")(function* (
-  cached: CachedShellSnapshot,
-  http: Option.Option<OrchestrationShellSnapshot> = Option.some(refreshed),
+  cached: CachedShellSnapshot | undefined,
+  http: Option.Option<OrchestrationShellSnapshot | OrchestrationShellResumable> = Option.some(
+    refreshed,
+  ),
+  opening?: "relay" | "direct",
 ) {
   const inputs = yield* Queue.unbounded<OrchestrationSubscribeShellInput>();
   const writes = yield* Queue.unbounded<{
@@ -110,20 +115,33 @@ const makeCachedShell = Effect.fn("Test.makeCachedShell")(function* (
         ),
       ),
   } as unknown as WsRpcProtocolClient;
+  const ready = readySession(client);
+  const target =
+    opening === "relay"
+      ? new RelayConnectionTarget({ environmentId: TARGET.environmentId, label: TARGET.label })
+      : TARGET;
   const active = yield* SubscriptionRef.make<Option.Option<RpcSession.RpcSession>>(
-    Option.some(readySession(client)),
+    opening ? Option.none() : Option.some(ready),
+  );
+  const shellSession = yield* SubscriptionRef.make<Option.Option<RpcSession.RpcSession>>(
+    opening === "direct" ? Option.some(ready) : Option.none(),
+  );
+  const connection = { ...PREPARED, target, descriptor: ready.environment };
+  const prepared = yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(
+    Option.some(connection),
   );
   const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
-    target: TARGET,
+    target,
     state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
     session: active,
-    prepared: yield* SubscriptionRef.make(Option.some(PREPARED)),
+    ...(opening ? { shellSession } : {}),
+    prepared,
     connect: Effect.void,
     disconnect: Effect.void,
     retryNow: Effect.void,
   });
   const cache = Persistence.EnvironmentCacheStore.of({
-    loadShell: () => Effect.succeed(Option.some(cached)),
+    loadShell: () => Effect.succeed(Option.fromUndefinedOr(cached)),
     saveShell: (_id, snapshot, origin) =>
       Queue.offer(writes, { snapshot, origin }).pipe(Effect.asVoid),
     loadThread: () => Effect.succeedNone,
@@ -136,17 +154,32 @@ const makeCachedShell = Effect.fn("Test.makeCachedShell")(function* (
     clear: () => Effect.void,
   });
   const calls = yield* Ref.make(0);
+  const cursors = yield* Queue.unbounded<unknown>();
   const shell = yield* makeEnvironmentShellState().pipe(
     Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
     Effect.provideService(Persistence.EnvironmentCacheStore, cache),
     Effect.provideService(ShellSnapshotLoader, {
-      load: () => Ref.update(calls, (n) => n + 1).pipe(Effect.as(http)),
+      load: (_connection, resume) =>
+        Ref.update(calls, (n) => n + 1).pipe(
+          Effect.andThen(Queue.offer(cursors, resume)),
+          Effect.as(http),
+        ),
     }),
   );
   return {
+    confirm: (migration = 86) =>
+      Effect.gen(function* () {
+        ready.environment = { ...ready.environment, databaseMigration: migration };
+        yield* SubscriptionRef.set(active, Option.some(ready));
+        if (opening === "relay") yield* SubscriptionRef.set(shellSession, Option.some(ready));
+      }),
+    cancel: SubscriptionRef.set(shellSession, Option.none()),
+    shell: SubscriptionRef.get(shell),
+    pending: Queue.size(inputs),
     reconnect: () => SubscriptionRef.set(active, Option.some(readySession(client))),
     next: Queue.take(inputs),
     calls: Ref.get(calls),
+    cursor: Queue.take(cursors),
     writes,
     send: (item: OrchestrationShellStreamItem) => Queue.offer(events, item),
     stateAt: (sequence: number) =>
@@ -161,6 +194,117 @@ const makeCachedShell = Effect.fn("Test.makeCachedShell")(function* (
 });
 
 describe("environment shell synchronization", () => {
+  it.effect(
+    "requests a cold list on the opening socket and holds it until config is verified",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeCachedShell(undefined, Option.none(), "direct");
+        const first = yield* h.next;
+        expect(first.afterSequence).toBeUndefined();
+        expect(first.requestCompletionMarker).toBe(true);
+        yield* h.send({ kind: "snapshot", snapshot: refreshed });
+        yield* h.send({ kind: "synchronized", eventLogId: "restored", sequence: 7 });
+        yield* TestClock.adjust("1 second");
+        expect(Option.isNone((yield* h.shell).snapshot)).toBe(true);
+        expect(yield* Queue.size(h.writes)).toBe(0);
+        yield* h.confirm();
+        expect((yield* h.stateAt(7)).status).toBe("live");
+        expect(yield* h.pending).toBe(0);
+        expect(yield* h.calls).toBe(0);
+      }),
+  );
+
+  for (const first of ["config", "replay"] as const) {
+    it.effect(`discards a speculative cursor across an upgrade when ${first} wins the race`, () =>
+      Effect.gen(function* () {
+        const h = yield* makeCachedShell(
+          { ...held, origin: savedOrigin },
+          Option.some(refreshed),
+          "direct",
+        );
+        expect((yield* h.next).afterSequence).toBe(42);
+        if (first === "config") yield* h.confirm(87);
+        yield* h.send({ kind: "synchronized", eventLogId: "saved", sequence: 70 });
+        if (first === "replay") {
+          yield* TestClock.adjust("1 second");
+          expect((yield* h.shell).status).toBe("synchronizing");
+          yield* h.confirm(87);
+        }
+        expect((yield* h.next).afterSequence).toBe(5);
+        expect(yield* h.calls).toBe(1);
+        yield* h.send({ kind: "synchronized", sequence: 6, eventLogId: "restored" });
+        expect((yield* h.stateAt(6)).status).toBe("live");
+        yield* TestClock.adjust("1 second");
+        const saved = yield* Queue.take(h.writes);
+        expect(saved.snapshot.eventLogId).toBe("restored");
+        expect(saved.origin?.databaseMigration).toBe(87);
+      }),
+    );
+  }
+
+  it.effect("keeps an abandoned connection from publishing or saving its buffered rows", () =>
+    Effect.gen(function* () {
+      const h = yield* makeCachedShell({ ...held, origin: savedOrigin }, Option.none(), "direct");
+      yield* h.next;
+      yield* h.send({ kind: "snapshot", snapshot: refreshed });
+      yield* h.send({ kind: "synchronized", sequence: 6, eventLogId: "restored" });
+      yield* TestClock.adjust("1 second");
+      yield* h.cancel;
+      yield* TestClock.adjust("1 second");
+      expect(Option.getOrThrow((yield* h.shell).snapshot)).toEqual(held);
+      expect(yield* Queue.size(h.writes)).toBe(0);
+    }),
+  );
+
+  it.effect("rechecks a small relay resume reply against the socket log and repositories", () =>
+    Effect.gen(function* () {
+      const h = yield* makeCachedShell(
+        { ...held, origin: savedOrigin },
+        Option.some({ resumable: true }),
+        "relay",
+      );
+      expect(yield* h.cursor).toEqual({ eventLogId: "saved", resumeFrom: 42 });
+      yield* h.confirm();
+      expect(yield* h.next).toMatchObject({
+        afterSequence: 42,
+        eventLogId: "saved",
+        knownProjectIdentities: "saved-projects",
+        requestCompletionMarker: true,
+      });
+      expect(yield* h.calls).toBe(1);
+    }),
+  );
+
+  it.effect("takes the restored relay list instead of sending a rejected cursor again", () =>
+    Effect.gen(function* () {
+      const h = yield* makeCachedShell(
+        { ...held, origin: savedOrigin },
+        Option.some(refreshed),
+        "relay",
+      );
+      expect(yield* h.cursor).toEqual({ eventLogId: "saved", resumeFrom: 42 });
+      yield* TestClock.adjust("1 second");
+      yield* h.confirm();
+      const request = yield* h.next;
+      expect(request).toMatchObject({ afterSequence: 5, eventLogId: "restored" });
+      expect(request.httpSnapshotFallback).toBeUndefined();
+      expect(yield* h.calls).toBe(1);
+    }),
+  );
+
+  it.effect("shares one relay HTTP list across preparation and the ready socket", () =>
+    Effect.gen(function* () {
+      const h = yield* makeCachedShell(undefined, Option.some(refreshed), "relay");
+      yield* TestClock.adjust("10 millis");
+      expect(yield* h.calls).toBe(1);
+      expect(yield* h.pending).toBe(0);
+      expect(Option.isNone((yield* h.shell).snapshot)).toBe(true);
+      yield* h.confirm();
+      expect((yield* h.next).afterSequence).toBe(5);
+      expect(yield* h.calls).toBe(1);
+    }),
+  );
+
   it.effect("resumes saved rows across sockets and only publishes a verified cursor as live", () =>
     Effect.gen(function* () {
       const h = yield* makeCachedShell({ ...held, origin: savedOrigin });

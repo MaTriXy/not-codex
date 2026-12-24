@@ -45,6 +45,7 @@ import {
   DispatchResult,
   OrchestrationReadModel,
   OrchestrationShellWireSnapshot,
+  OrchestrationShellResumable,
   OrchestrationThreadWireSnapshot,
 } from "./orchestration.ts";
 import {
@@ -565,8 +566,10 @@ export class EnvironmentOrchestrationHttpApi extends HttpApiGroup.make("orchestr
       payload: {
         compactShell: Schema.optionalKey(Schema.Literal("1")),
         compactIds: Schema.optionalKey(Schema.Literal("1")),
+        resumeFrom: Schema.optionalKey(Schema.String),
+        eventLogId: Schema.optionalKey(Schema.String),
       },
-      success: OrchestrationShellWireSnapshot,
+      success: Schema.Union([OrchestrationShellResumable, OrchestrationShellWireSnapshot]),
       error: EnvironmentOrchestrationSnapshotErrors,
     }).middleware(EnvironmentAuthenticatedAuth),
   )

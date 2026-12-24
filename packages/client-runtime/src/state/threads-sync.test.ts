@@ -54,6 +54,14 @@ const PREPARED: PreparedConnection = {
   httpAuthorization: null,
   target: TARGET,
 };
+const DESCRIPTOR = {
+  environmentId: TARGET.environmentId,
+  label: TARGET.label,
+  serverVersion: "1.0.0",
+  databaseMigration: 86,
+  platform: { os: "linux" as const, arch: "x64" as const },
+  capabilities: { repositoryIdentity: true },
+};
 const BASE_THREAD: OrchestrationThread = {
   id: THREAD_ID,
   projectId: ProjectId.make("project-1"),
@@ -114,12 +122,19 @@ const READY_THREAD: OrchestrationThread = {
 
 type TestThreadInput = OrchestrationThreadStreamItem | Error;
 
-function testSession(client: WsRpcProtocolClient, eventLogCursors = false): RpcSession.RpcSession {
+function testSession(
+  client: WsRpcProtocolClient,
+  eventLogCursors = false,
+  migration?: number,
+): RpcSession.RpcSession {
   return {
     client,
     configEvents: Stream.never,
+    ...(migration !== undefined
+      ? { environment: { ...DESCRIPTOR, databaseMigration: migration } }
+      : {}),
     initialConfig: Effect.succeed({
-      threadSnapshotPagination: false,
+      threadSnapshotPagination: migration !== undefined,
       threadTextDeltas: eventLogCursors,
       eventLogCursors,
     } as never),
@@ -145,6 +160,8 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
   readonly eventLogId?: string;
   readonly eventLogCursors?: boolean;
   readonly endFirst?: boolean;
+  readonly opening?: boolean;
+  readonly load?: ThreadSnapshotLoader["Service"]["load"];
   readonly httpSnapshot?: Option.Option<OrchestrationThreadDetailSnapshot>;
 }) {
   const inputs = yield* Queue.unbounded<TestThreadInput>();
@@ -183,18 +200,22 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
       ),
   } as unknown as WsRpcProtocolClient;
   const supervisorSession = yield* SubscriptionRef.make<Option.Option<RpcSession.RpcSession>>(
-    Option.some(testSession(client, options?.eventLogCursors)),
+    options?.opening ? Option.none() : Option.some(testSession(client, options?.eventLogCursors)),
   );
   const prepared = yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(
-    Option.some(PREPARED),
+    Option.some(options?.opening ? { ...PREPARED, descriptor: DESCRIPTOR } : PREPARED),
   );
   const snapshotLoader = ThreadSnapshotLoader.of({
-    load: (_prepared, threadId) =>
+    load: (connection, threadId, window) =>
       Ref.update(loaderCalls, (count) => count + 1).pipe(
-        Effect.as(
-          threadId === THREAD_ID
-            ? (options?.httpSnapshot ?? Option.none<OrchestrationThreadDetailSnapshot>())
-            : Option.none<OrchestrationThreadDetailSnapshot>(),
+        Effect.andThen(() =>
+          options?.load
+            ? options.load(connection, threadId, window)
+            : Effect.succeed(
+                threadId === THREAD_ID
+                  ? (options?.httpSnapshot ?? Option.none<OrchestrationThreadDetailSnapshot>())
+                  : Option.none<OrchestrationThreadDetailSnapshot>(),
+              ),
         ),
       ),
   });
@@ -253,6 +274,9 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
     lastSubscribeAfterSequence,
     supervisorState,
     supervisorSession,
+    prepared,
+    confirm: (migration = 86) =>
+      SubscriptionRef.set(supervisorSession, Option.some(testSession(client, true, migration))),
     savedThreads,
     removedThreads,
     replaceSession: SubscriptionRef.set(
@@ -340,6 +364,129 @@ const deleted = (): OrchestrationThreadStreamItem => ({
 });
 
 describe("EnvironmentThreads", () => {
+  it.effect("loads the first page while opening and commits its cursor after replay", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness({
+        opening: true,
+        load: (_connection, id, window) =>
+          Effect.sync(() => {
+            expect(id).toBe(THREAD_ID);
+            expect(window).toEqual({ turnLimit: 10 });
+            return Option.some({
+              thread: READY_THREAD,
+              snapshotSequence: 4,
+              eventLogId: "initial",
+            });
+          }),
+      });
+      yield* TestClock.adjust("1 second");
+      expect(yield* Ref.get(h.loaderCalls)).toBe(1);
+      expect(Option.isNone((yield* Ref.get(h.latest)).data)).toBe(true);
+      expect(yield* Queue.size(h.requests)).toBe(0);
+      yield* h.confirm();
+      expect(yield* Queue.take(h.requests)).toMatchObject({
+        afterSequence: 4,
+        eventLogId: "initial",
+        turnLimit: 10,
+      });
+      yield* TestClock.adjust("1 second");
+      expect(yield* Ref.get(h.savedThreads)).toEqual([]);
+      yield* Queue.offer(h.inputs, { kind: "synchronized", eventLogId: "confirmed", sequence: 5 });
+      yield* awaitThreadState(h.observed, (s) => s.status === "live");
+      yield* TestClock.adjust("1 second");
+      expect(yield* Ref.get(h.loaderCalls)).toBe(1);
+      expect((yield* Ref.get(h.savedThreads)).at(-1)).toMatchObject({
+        snapshotSequence: 5,
+        eventLogId: "confirmed",
+      });
+    }),
+  );
+
+  it.effect(
+    "cancels a slow opening page and takes the socket snapshot without another HTTP request",
+    () =>
+      Effect.gen(function* () {
+        const cancelled = yield* Ref.make(false);
+        const h = yield* makeHarness({
+          opening: true,
+          load: () => Effect.never.pipe(Effect.onInterrupt(() => Ref.set(cancelled, true))),
+        });
+        yield* TestClock.adjust("1 second");
+        expect(yield* Ref.get(h.loaderCalls)).toBe(1);
+        yield* h.confirm();
+        yield* TestClock.adjust("31 millis");
+        expect((yield* Queue.take(h.requests)).afterSequence).toBeUndefined();
+        expect(yield* Ref.get(cancelled)).toBe(true);
+        expect(yield* Ref.get(h.loaderCalls)).toBe(1);
+      }),
+  );
+
+  it.effect("interrupts a replaced route and takes only its successor's first page", () =>
+    Effect.gen(function* () {
+      const cancelled = yield* Ref.make(false);
+      const replacement = {
+        ...PREPARED,
+        descriptor: DESCRIPTOR,
+        httpBaseUrl: "https://replacement.example.test",
+      };
+      const h = yield* makeHarness({
+        opening: true,
+        load: (connection) =>
+          connection === replacement
+            ? Effect.succeedSome({
+                thread: READY_THREAD,
+                snapshotSequence: 3,
+                eventLogId: "replacement",
+              })
+            : Effect.never.pipe(Effect.onInterrupt(() => Ref.set(cancelled, true))),
+      });
+      yield* TestClock.adjust("1 second");
+      yield* SubscriptionRef.set(h.prepared, Option.some(replacement));
+      yield* TestClock.adjust("1 second");
+      expect(yield* Ref.get(cancelled)).toBe(true);
+      yield* h.confirm();
+      expect(yield* Queue.take(h.requests)).toMatchObject({
+        afterSequence: 3,
+        eventLogId: "replacement",
+      });
+      expect(yield* Ref.get(h.loaderCalls)).toBe(2);
+    }),
+  );
+
+  it.effect("drops the prepared page after a database migration", () =>
+    Effect.gen(function* () {
+      let count = 0;
+      const h = yield* makeHarness({
+        opening: true,
+        load: () =>
+          Effect.sync(() =>
+            Option.some({
+              thread: READY_THREAD,
+              snapshotSequence: ++count,
+              eventLogId: count === 1 ? "stale" : "new",
+            }),
+          ),
+      });
+      yield* TestClock.adjust("1 second");
+      yield* h.confirm(87);
+      expect(yield* Queue.take(h.requests)).toMatchObject({ afterSequence: 2, eventLogId: "new" });
+      expect(yield* Ref.get(h.loaderCalls)).toBe(2);
+    }),
+  );
+
+  it.effect("skips the opening request for cached threads", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness({ opening: true, cached: READY_THREAD, eventLogId: "cached" });
+      yield* TestClock.adjust("1 second");
+      yield* h.confirm();
+      expect(yield* Queue.take(h.requests)).toMatchObject({
+        afterSequence: 7,
+        eventLogId: "cached",
+      });
+      expect(yield* Ref.get(h.loaderCalls)).toBe(0);
+    }),
+  );
+
   it.effect("publishes cached data immediately from a warm cache", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({ cached: BASE_THREAD });

@@ -160,10 +160,12 @@ export function runStream<TTag extends EnvironmentStreamCommandRpcTag>(
 }
 
 interface SubscriptionOptions<TTag extends EnvironmentSubscriptionRpcTag> {
+  readonly includeOpeningSession?: boolean;
   /** Applied separately to each attempt, before subscription error recovery. */
   readonly prepareStream?: (
     stream: Stream.Stream<EnvironmentRpcStreamValue<TTag>, EnvironmentRpcStreamFailure<TTag>>,
     input: EnvironmentRpcInput<TTag>,
+    session: RpcSession,
   ) => Stream.Stream<EnvironmentRpcStreamValue<TTag>, EnvironmentRpcStreamFailure<TTag>>;
   readonly onExpectedFailure?: (
     cause: Cause.Cause<EnvironmentRpcStreamFailure<TTag>>,
@@ -184,15 +186,17 @@ export function subscribeDynamic<TTag extends EnvironmentSubscriptionRpcTag>(
   return Stream.unwrap(
     EnvironmentSupervisor.pipe(
       Effect.map((supervisor) => {
-        const sessionChanges = SubscriptionRef.changes(supervisor.session);
+        const sessionRef =
+          options?.includeOpeningSession && tag === ORCHESTRATION_WS_METHODS.subscribeShell
+            ? (supervisor.shellSession ?? supervisor.session)
+            : supervisor.session;
+        const sessionChanges = SubscriptionRef.changes(sessionRef);
         const sessions =
           options?.resubscribe === undefined
             ? sessionChanges
             : Stream.merge(
                 sessionChanges,
-                options.resubscribe.pipe(
-                  Stream.mapEffect(() => SubscriptionRef.get(supervisor.session)),
-                ),
+                options.resubscribe.pipe(Stream.mapEffect(() => SubscriptionRef.get(sessionRef))),
               );
         return sessions.pipe(
           Stream.switchMap(
@@ -218,7 +222,7 @@ export function subscribeDynamic<TTag extends EnvironmentSubscriptionRpcTag>(
                       makeInput(session).pipe(
                         Effect.map((input) => {
                           const stream = method(input);
-                          return (options?.prepareStream?.(stream, input) ?? stream).pipe(
+                          return (options?.prepareStream?.(stream, input, session) ?? stream).pipe(
                             Stream.catchCause((cause) => {
                               const hasOnlyExpectedFailures =
                                 cause.reasons.length > 0 &&

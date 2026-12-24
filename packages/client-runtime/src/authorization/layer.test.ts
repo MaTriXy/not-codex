@@ -26,6 +26,7 @@ const DESCRIPTOR = {
     arch: "x64",
   },
   serverVersion: "0.0.0-test",
+  databaseMigration: 86,
   capabilities: {
     repositoryIdentity: true,
   },
@@ -259,6 +260,7 @@ describe("RemoteEnvironmentAuthorization", () => {
       expect(yield* Ref.get(harness.bootstrapCalls)).toBe(1);
       expect((yield* Ref.get(harness.tokens)).get(ENVIRONMENT_ID)).toEqual(
         expect.objectContaining({
+          descriptor: DESCRIPTOR,
           accessToken: "replacement-access-token",
         }),
       );
@@ -333,6 +335,7 @@ describe("RemoteEnvironmentAuthorization", () => {
       expect(yield* Ref.get(harness.bootstrapCalls)).toBe(1);
       expect((yield* Ref.get(harness.tokens)).get(ENVIRONMENT_ID)).toEqual(
         expect.objectContaining({
+          descriptor: DESCRIPTOR,
           accessToken: "replacement-access-token",
         }),
       );
