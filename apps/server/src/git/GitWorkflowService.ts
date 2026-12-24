@@ -38,6 +38,7 @@ export class GitWorkflowService extends Context.Service<
     readonly status: (
       input: VcsStatusInput,
     ) => Effect.Effect<VcsStatusResult, GitManagerServiceError>;
+    readonly repositoryRoot: (cwd: string) => Effect.Effect<string | null, GitCommandError>;
     readonly currentBranch: (cwd: string) => Effect.Effect<string | null, GitCommandError>;
     readonly localStatus: (
       input: VcsStatusInput,
@@ -238,7 +239,7 @@ export const make = Effect.gen(function* () {
       ),
     );
     if (!handle) {
-      return false;
+      return null;
     }
     if (handle.kind !== "git") {
       return yield* new GitCommandError({
@@ -248,7 +249,7 @@ export const make = Effect.gen(function* () {
         detail: `The ${operation} command currently supports Git repositories only; detected ${handle.kind}.`,
       });
     }
-    return true;
+    return handle.repository.rootPath;
   });
 
   const routeGitManager =
@@ -266,6 +267,8 @@ export const make = Effect.gen(function* () {
           isGitRepository ? gitManager.status(input) : Effect.succeed(nonRepositoryStatus()),
         ),
       ),
+    repositoryRoot: (cwd) =>
+      detectGitRepositoryForCommand("GitWorkflowService.repositoryRoot", cwd),
     currentBranch: (cwd) =>
       git
         .execute({
@@ -313,8 +316,8 @@ export const make = Effect.gen(function* () {
     ),
     listRefs: (input) =>
       detectGitRepositoryForCommand("GitWorkflowService.listRefs", input.cwd).pipe(
-        Effect.flatMap((isGitRepository) =>
-          isGitRepository ? git.listRefs(input) : Effect.succeed(nonRepositoryListRefs()),
+        Effect.flatMap((root) =>
+          root !== null ? git.listRefs(input) : Effect.succeed(nonRepositoryListRefs()),
         ),
       ),
     createWorktree: (input) =>
