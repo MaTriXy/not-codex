@@ -2040,6 +2040,13 @@ A detached Git process can write to the directory after the command exits.
 The server retries cleanup once. A second cleanup failure can leave a temporary trace.
 The caller still receives the actual command result.
 
+### iOS composer predictions
+
+For `c32c30dfd5`, the Not Codex Expo editor excludes pending inline predictions from outgoing text and selection offsets.
+Normal keyboard composition stays in the draft. Accepting the suggestion includes it in the next change.
+The macOS job runs the editor under Catalyst with a test Expo bridge.
+The separate Nitro editor is outside the Not Codex app.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `c50b0b4ef8`. The

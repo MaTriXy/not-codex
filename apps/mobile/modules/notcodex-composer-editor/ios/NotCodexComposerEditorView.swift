@@ -64,6 +64,7 @@ private final class ComposerTextView: UITextView {
   var onPasteImages: (([String]) -> Void)?
   var onAttributedMutation: (() -> Void)?
   var onSubmit: (() -> Void)?
+  private var isShowingInlinePrediction = false
 
   override var keyCommands: [UIKeyCommand]? {
     var commands = super.keyCommands ?? []
@@ -184,8 +185,37 @@ private final class ComposerTextView: UITextView {
     onAttributedMutation?()
   }
 
+  // The keyboard renders its suggestion as colored marked text after the caret.
+  // Keep ordinary marked input, including uncommitted Japanese text, in the draft.
+  override func setAttributedMarkedText(_ markedText: NSAttributedString?, selectedRange: NSRange) {
+    isShowingInlinePrediction =
+      markedText.map {
+        $0.length > 0 && $0.attribute(.foregroundColor, at: 0, effectiveRange: nil) != nil
+      } == true && NSEqualRanges(selectedRange, NSRange(location: 0, length: 0))
+    super.setAttributedMarkedText(markedText, selectedRange: selectedRange)
+  }
+
+  override func setMarkedText(_ markedText: String?, selectedRange: NSRange) {
+    isShowingInlinePrediction = false
+    super.setMarkedText(markedText, selectedRange: selectedRange)
+  }
+
+  private var inlinePredictionRange: NSRange? {
+    guard isShowingInlinePrediction, let marked = markedTextRange else { return nil }
+    let start = offset(from: beginningOfDocument, to: marked.start)
+    let end = offset(from: beginningOfDocument, to: marked.end)
+    guard start >= 0, end > start, end <= attributedText.length else { return nil }
+    return NSRange(location: start, length: end - start)
+  }
+
   func serializedText() -> String {
-    serializedText(in: NSRange(location: 0, length: attributedText.length))
+    let length = attributedText.length
+    guard let prediction = inlinePredictionRange else {
+      return serializedText(in: NSRange(location: 0, length: length))
+    }
+    let end = NSMaxRange(prediction)
+    return serializedText(in: NSRange(location: 0, length: prediction.location))
+      + serializedText(in: NSRange(location: end, length: length - end))
   }
 
   func serializedText(in range: NSRange) -> String {
@@ -232,6 +262,9 @@ private final class ComposerTextView: UITextView {
       } else {
         sourceOffset += attributeRange.length
       }
+    }
+    if let prediction = inlinePredictionRange, prediction.location < boundedOffset {
+      sourceOffset -= min(boundedOffset, NSMaxRange(prediction)) - prediction.location
     }
     return sourceOffset
   }
