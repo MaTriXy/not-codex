@@ -76,6 +76,8 @@ export class EnvironmentCacheStore extends Context.Service<
     readonly saveThread: (
       environmentId: EnvironmentId,
       snapshot: OrchestrationThreadDetailSnapshot,
+      /** Background reads may only replace older pages while no reader owns the thread. */
+      ifNewer?: () => boolean,
     ) => Effect.Effect<void, ConnectionPersistenceError>;
     readonly removeThread: (
       environmentId: EnvironmentId,
@@ -110,6 +112,56 @@ export class EnvironmentCacheStore extends Context.Service<
     ) => Effect.Effect<void, ConnectionPersistenceError>;
   }
 >()("@notcodex/client-runtime/platform/persistence/EnvironmentCacheStore") {}
+
+type Cache = EnvironmentCacheStore["Service"];
+type ThreadWriter = (
+  environmentId: EnvironmentId,
+  snapshot: OrchestrationThreadDetailSnapshot,
+  write: { readonly background: boolean; readonly current: () => boolean },
+) => Effect.Effect<void, ConnectionPersistenceError>;
+
+// Encoding can yield. A removal, clear, or newer foreground save always
+// supersedes a pending encoder. Retain only the entries still writing.
+export function makeOrderedEnvironmentCache(
+  store: Omit<Cache, "saveThread"> & { saveThread: ThreadWriter },
+): Cache {
+  const writing = new Map<string, { environmentId: EnvironmentId }>();
+  const keyFor = (id: EnvironmentId, threadId: ThreadId) => JSON.stringify([id, threadId]);
+  return EnvironmentCacheStore.of({
+    ...store,
+    saveThread: (environmentId, snapshot, wanted) =>
+      Effect.suspend(() => {
+        const key = keyFor(environmentId, snapshot.thread.id);
+        if (wanted && (writing.has(key) || !wanted())) return Effect.void;
+        const entry = { environmentId };
+        writing.set(key, entry);
+        const active = () => writing.get(key) === entry;
+        return store
+          .saveThread(environmentId, snapshot, {
+            background: !!wanted,
+            current: () => active() && (!wanted || wanted()),
+          })
+          .pipe(
+            Effect.ensuring(
+              Effect.sync(() => {
+                if (active()) writing.delete(key);
+              }),
+            ),
+          );
+      }),
+    removeThread: (environmentId, threadId) =>
+      Effect.suspend(() => {
+        writing.delete(keyFor(environmentId, threadId));
+        return store.removeThread(environmentId, threadId);
+      }),
+    clear: (environmentId) =>
+      Effect.suspend(() => {
+        for (const [key, entry] of writing)
+          if (entry.environmentId === environmentId) writing.delete(key);
+        return store.clear(environmentId);
+      }),
+  });
+}
 
 // A missing or unresponsive cache must not block a live connection. Check the
 // embedded identity even when a platform store matched the outer record key.

@@ -2,16 +2,16 @@ import {
   ConnectionPersistenceError,
   EnvironmentCacheStore,
   cachedShellForEnvironment,
+  canSaveIdlePage,
+  makeOrderedEnvironmentCache,
+  decodeStoredThreadSnapshot,
+  encodeStoredThreadSnapshot,
+  THREAD_SNAPSHOT_CACHE_SCHEMA_VERSION,
   decodeStoredShellSnapshot,
   encodeStoredShellSnapshot,
   SHELL_SNAPSHOT_CACHE_SCHEMA_VERSION,
 } from "@notcodex/client-runtime/platform";
-import {
-  type EnvironmentId,
-  OrchestrationThreadDetailSnapshot,
-  ServerConfig,
-  VcsListRefsResult,
-} from "@notcodex/contracts";
+import { type EnvironmentId, ServerConfig, VcsListRefsResult } from "@notcodex/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -19,16 +19,9 @@ import * as Schema from "effect/Schema";
 
 import * as MobileDatabase from "../persistence/mobile-database";
 
-const THREAD_SNAPSHOT_CACHE_SCHEMA_VERSION = 3;
 const SERVER_CONFIG_CACHE_SCHEMA_VERSION = 1;
 const VCS_REFS_CACHE_SCHEMA_VERSION = 1;
 
-const StoredThreadSnapshot = Schema.Struct({
-  schemaVersion: Schema.Literal(THREAD_SNAPSHOT_CACHE_SCHEMA_VERSION),
-  environmentId: Schema.String,
-  threadId: Schema.String,
-  snapshot: OrchestrationThreadDetailSnapshot,
-});
 const StoredServerConfig = Schema.Struct({
   schemaVersion: Schema.Literal(SERVER_CONFIG_CACHE_SCHEMA_VERSION),
   environmentId: Schema.String,
@@ -41,10 +34,6 @@ const StoredVcsRefs = Schema.Struct({
   refs: VcsListRefsResult,
 });
 
-const decodeStoredThreadSnapshot = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(StoredThreadSnapshot),
-);
-const encodeStoredThreadSnapshot = Schema.encodeEffect(Schema.fromJsonString(StoredThreadSnapshot));
 const decodeStoredServerConfig = Schema.decodeUnknownEffect(
   Schema.fromJsonString(StoredServerConfig),
 );
@@ -105,7 +94,7 @@ function loadDecodedCache<A, B>(input: {
 
 export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
   const database = yield* MobileDatabase.MobileDatabase;
-  return EnvironmentCacheStore.of({
+  return makeOrderedEnvironmentCache({
     loadShell: Effect.fn("MobileEnvironmentCache.loadShell")((environmentId) =>
       loadDecodedCache({
         database,
@@ -145,23 +134,42 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
         operation: "load-thread",
         decode: decodeStoredThreadSnapshot,
         select: (stored) =>
-          stored.environmentId === environmentId && stored.threadId === threadId
+          stored.environmentId === environmentId &&
+          stored.threadId === threadId &&
+          stored.snapshot.thread.id === threadId
             ? Option.some(stored.snapshot)
             : Option.none(),
       }),
     ),
-    saveThread: Effect.fn("MobileEnvironmentCache.saveThread")(function* (environmentId, snapshot) {
-      const threadId = snapshot.thread.id;
-      const payload = yield* encodeStoredThreadSnapshot({
-        schemaVersion: THREAD_SNAPSHOT_CACHE_SCHEMA_VERSION,
-        environmentId,
-        threadId,
-        snapshot,
-      }).pipe(Effect.mapError((cause) => persistenceError("save-thread", cause)));
-      yield* database
-        .saveCache(environmentId, "thread", threadId, THREAD_SNAPSHOT_CACHE_SCHEMA_VERSION, payload)
-        .pipe(Effect.mapError(mapDatabaseError("save-thread")));
-    }),
+    saveThread: Effect.fn("MobileEnvironmentCache.saveThread")(
+      function* (environmentId, snapshot, write) {
+        const threadId = snapshot.thread.id;
+        const previous = write.background
+          ? yield* database
+              .loadCache(environmentId, "thread", threadId)
+              .pipe(Effect.mapError(mapDatabaseError("save-thread")))
+          : undefined;
+        if (previous && !canSaveIdlePage(Option.getOrUndefined(previous), environmentId, snapshot))
+          return;
+        const payload = yield* encodeStoredThreadSnapshot({
+          schemaVersion: THREAD_SNAPSHOT_CACHE_SCHEMA_VERSION,
+          environmentId,
+          threadId,
+          snapshot,
+        }).pipe(Effect.mapError((cause) => persistenceError("save-thread", cause)));
+        if (!write.current()) return;
+        yield* database
+          .saveCache(
+            environmentId,
+            "thread",
+            threadId,
+            THREAD_SNAPSHOT_CACHE_SCHEMA_VERSION,
+            payload,
+            previous,
+          )
+          .pipe(Effect.mapError(mapDatabaseError("save-thread")));
+      },
+    ),
     removeThread: Effect.fn("MobileEnvironmentCache.removeThread")((environmentId, threadId) =>
       database
         .removeCache(environmentId, "thread", threadId)

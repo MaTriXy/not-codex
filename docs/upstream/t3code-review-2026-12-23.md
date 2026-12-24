@@ -2985,6 +2985,24 @@ the thread. Keep commands on the authenticated session.
 
 Multi-route descriptor reuse and mobile cache decoding still need review.
 
+## Threads that finish while another thread is open
+
+The changes from `df6bd40c36`, `0ced31f58b` and `31c4531333` compare the
+previous list with live rows after replay. The first list for a new event log
+establishes the baseline. A new turn can start and finish between updates.
+A paused turn can finish with the same ID.
+
+Group changes for 150 milliseconds. Read up to eight recent completions, one
+at a time per environment. Skip archived, explicitly settled, snoozed and
+open threads. Ask for ten turns over HTTP only if the server supports pages.
+A background read never creates a thread subscription.
+
+The cache follows `96b8ff602d`. A foreground reader can replace a pending
+save. Removing a thread or clearing its environment invalidates the pending
+write. Compare the event log and sequence inside the IndexedDB transaction.
+On mobile, update SQLite only if the saved record still matches the original
+read. Retain the existing Not Codex cache format and storage names.
+
 ## Server settings and provider updates
 
 The changes from `b883fc066e` and `7aca1b83ef` share one settings subscription

@@ -8008,6 +8008,26 @@
       "sha": "0f261d266baf9a4daf13c63b8f51b16c872cc2cc",
       "disposition": "defer",
       "notes": "Resolve a background wake through the current run, task ID and original provider turn without sorting the activity history. Keep local and linked ownership checks. Creating or joining a follow-up after the original task closes still needs review."
+    },
+    {
+      "sha": "df6bd40c36c50e2fa323c9f585e4873d86a506e3",
+      "disposition": "port",
+      "notes": "Save a bounded HTTP page when an unobserved thread stops working. Wait for list replay and protect live readers, newer cursors and changed sessions on web and mobile."
+    },
+    {
+      "sha": "0ced31f58b6fbc6484d1075748980bcf3a5fd9ca",
+      "disposition": "port",
+      "notes": "Refresh a paused turn that completes between list updates even when the turn ID stays the same."
+    },
+    {
+      "sha": "31c4531333dbb4b1e9c682cace5c9a42e19900cb",
+      "disposition": "port",
+      "notes": "Compare the previous list to the current event log after replay. Include new finished threads and limit a burst to the eight most recent completions."
+    },
+    {
+      "sha": "96b8ff602d2b23e00f3a2bdf787232d67aac5a07",
+      "disposition": "port",
+      "notes": "Track only pending thread saves. Cancel stale writes on foreground replacement, thread removal or environment clear. Release the entry on completion or interruption."
     }
   ]
 }

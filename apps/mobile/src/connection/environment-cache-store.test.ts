@@ -1,4 +1,10 @@
-import { EnvironmentId, type VcsListRefsResult } from "@notcodex/contracts";
+import {
+  ProjectId,
+  ProviderInstanceId,
+  ThreadId,
+  EnvironmentId,
+  type VcsListRefsResult,
+} from "@notcodex/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -57,6 +63,65 @@ function makeDatabase() {
 }
 
 describe("mobile SQLite environment cache store", () => {
+  it.effect("refreshes only older idle pages of the same log without replacing a live page", () =>
+    Effect.gen(function* () {
+      const memory = makeDatabase();
+      const store = yield* make().pipe(Effect.provideService(MobileDatabase, memory.database));
+      const stubThread = {
+        id: ThreadId.make("thread-1"),
+        projectId: ProjectId.make("project-1"),
+        title: "Test Thread",
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        runtimeMode: "full-access" as const,
+        interactionMode: "default" as const,
+        branch: null,
+        worktreePath: null,
+        latestTurn: null,
+        createdAt: "2026-04-01T00:00:00.000Z",
+        updatedAt: "2026-04-01T00:00:00.000Z",
+        archivedAt: null,
+        settledOverride: null,
+        settledAt: null,
+        latestUserMessageAt: null,
+        hasPendingApprovals: false,
+        hasPendingUserInput: false,
+        hasActionableProposedPlan: false,
+        session: null,
+      } as const;
+
+      const thread = {
+        ...stubThread,
+        deletedAt: null,
+        messages: [],
+        proposedPlans: [],
+        activities: [],
+        checkpoints: [],
+      };
+      const save = (sequence: number, log = "log", wanted = true) =>
+        store.saveThread(
+          ENVIRONMENT_ID,
+          {
+            thread,
+            eventLogId: log,
+            snapshotSequence: sequence,
+            page: { snapshotSequence: sequence, hasMore: true, beforeCursor: "older" },
+          },
+          () => wanted,
+        );
+      const read = () =>
+        store.loadThread(ENVIRONMENT_ID, thread.id).pipe(Effect.map(Option.getOrThrow));
+      yield* save(1);
+      yield* save(3);
+      expect((yield* read()).snapshotSequence).toBe(3);
+      yield* save(4, "other");
+      yield* save(2);
+      yield* save(5, "log", false);
+      expect((yield* read()).snapshotSequence).toBe(3);
+      yield* store.saveThread(ENVIRONMENT_ID, { thread, eventLogId: "log", snapshotSequence: 4 });
+      yield* save(4);
+      expect((yield* read()).page).toBeUndefined();
+    }),
+  );
   it.effect(
     "keeps the server origin with the saved shell and accepts earlier offline-only rows",
     () =>

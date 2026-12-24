@@ -28,6 +28,7 @@ import { subscribeDynamic } from "../rpc/client.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import { makePreparedSnapshot, sameSnapshotSource } from "./preparedSnapshot.ts";
 import { ShellSnapshotLoader } from "./shellSnapshotHttp.ts";
+import { makeIdleThreadPageSaver } from "./idleThreadPages.ts";
 import { applyShellStreamEvent } from "./shellReducer.ts";
 import type { EnvironmentCatalogState } from "./connections.ts";
 import { followStreamInEnvironment } from "./runtime.ts";
@@ -119,9 +120,17 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     readonly origin: ShellCacheOrigin | undefined;
   }
   const persistence = yield* Queue.sliding<PendingSave>(1);
+  const saveIdlePages = yield* makeIdleThreadPageSaver(
+    Option.getOrUndefined(cachedSnapshot),
+    () => {
+      const current = SubscriptionRef.getUnsafe(state);
+      return current.status === "live" ? Option.getOrUndefined(current.snapshot) : undefined;
+    },
+  );
   const save = (snapshot: OrchestrationShellSnapshot) =>
     Ref.get(origin).pipe(
       Effect.flatMap((current) => Queue.offer(persistence, { snapshot, origin: current })),
+      Effect.andThen(() => saveIdlePages(snapshot)),
     );
   const persist = Effect.fn("EnvironmentShellState.persist")(function* (pending: PendingSave) {
     yield* cache.saveShell(environmentId, pending.snapshot, pending.origin).pipe(

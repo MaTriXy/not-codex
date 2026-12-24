@@ -7,6 +7,11 @@ import {
   EMPTY_CONNECTION_CATALOG_DOCUMENT,
   EnvironmentCacheStore,
   cachedShellForEnvironment,
+  canSaveIdlePage,
+  makeOrderedEnvironmentCache,
+  decodeStoredThreadSnapshot,
+  encodeStoredThreadSnapshot,
+  THREAD_SNAPSHOT_CACHE_SCHEMA_VERSION,
   decodeStoredShellSnapshot,
   encodeStoredShellSnapshot,
   SHELL_SNAPSHOT_CACHE_SCHEMA_VERSION,
@@ -21,13 +26,7 @@ import {
   CredentialStore,
   ProfileStore,
 } from "@notcodex/client-runtime/connection";
-import {
-  EnvironmentId,
-  OrchestrationThreadDetailSnapshot,
-  ServerConfig,
-  ThreadId,
-  VcsListRefsResult,
-} from "@notcodex/contracts";
+import { EnvironmentId, ServerConfig, ThreadId, VcsListRefsResult } from "@notcodex/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -45,16 +44,6 @@ const SERVER_CONFIG_STORE_NAME = "server-config";
 const VCS_REFS_STORE_NAME = "vcs-refs";
 const CATALOG_KEY = "document";
 
-// v2 stores the snapshot sequence alongside the thread so a warm cache can
-// resume via `afterSequence` instead of re-downloading the full thread body.
-// Older v1 entries (no sequence) fail to decode and are treated as a cold cache.
-const StoredThreadSnapshot = Schema.Struct({
-  schemaVersion: Schema.Literal(3),
-  environmentId: EnvironmentId,
-  threadId: ThreadId,
-  snapshot: OrchestrationThreadDetailSnapshot,
-});
-const StoredThreadSnapshotJson = Schema.fromJsonString(StoredThreadSnapshot);
 const StoredServerConfig = Schema.Struct({
   schemaVersion: Schema.Literal(1),
   environmentId: EnvironmentId,
@@ -71,8 +60,6 @@ const StoredVcsRefsJson = Schema.fromJsonString(StoredVcsRefs);
 const ConnectionCatalogDocumentJson = Schema.fromJsonString(ConnectionCatalogDocument);
 const decodeConnectionCatalogDocument = Schema.decodeUnknownEffect(ConnectionCatalogDocumentJson);
 const encodeConnectionCatalogDocument = Schema.encodeEffect(ConnectionCatalogDocumentJson);
-const decodeStoredThreadSnapshot = Schema.decodeUnknownEffect(StoredThreadSnapshotJson);
-const encodeStoredThreadSnapshot = Schema.encodeEffect(StoredThreadSnapshotJson);
 const decodeStoredServerConfig = Schema.decodeUnknownEffect(StoredServerConfigJson);
 const encodeStoredServerConfig = Schema.encodeEffect(StoredServerConfigJson);
 const decodeStoredVcsRefs = Schema.decodeUnknownEffect(StoredVcsRefsJson);
@@ -160,6 +147,7 @@ function writeDatabaseValue(
   storeName: string,
   key: IDBValidKey,
   value: unknown,
+  canWrite?: (stored: unknown) => boolean,
 ) {
   return Effect.callback<void, ConnectionTransientError>((resume) => {
     const transaction = database.transaction(storeName, "readwrite");
@@ -171,7 +159,16 @@ function writeDatabaseValue(
     transaction.addEventListener("complete", () => {
       resume(Effect.void);
     });
-    transaction.objectStore(storeName).put(value, key);
+    const store = transaction.objectStore(storeName);
+    // A read and write in one transaction also protect against other tabs.
+    if (canWrite) {
+      const read = store.get(key);
+      read.addEventListener("success", () => {
+        if (canWrite(read.result)) store.put(value, key);
+      });
+    } else {
+      store.put(value, key);
+    }
   }).pipe(Effect.withSpan("web.connectionStorage.writeDatabaseValue"));
 }
 
@@ -454,7 +451,7 @@ export const connectionStorageLayer = Layer.effectContext(
           ),
         })),
     });
-    const cacheStore = EnvironmentCacheStore.of({
+    const cacheStore = makeOrderedEnvironmentCache({
       loadShell: (environmentId) =>
         readDatabaseValue(database, SHELL_STORE_NAME, environmentId).pipe(
           Effect.flatMap((raw) => {
@@ -535,7 +532,9 @@ export const connectionStorageLayer = Layer.effectContext(
             return decodeStoredThreadSnapshot(raw).pipe(
               Effect.mapError((cause) => persistenceError("load-thread", cause)),
               Effect.map((stored) =>
-                stored.environmentId === environmentId && stored.threadId === threadId
+                stored.environmentId === environmentId &&
+                stored.threadId === threadId &&
+                stored.snapshot.thread.id === threadId
                   ? Option.some(stored.snapshot)
                   : Option.none(),
               ),
@@ -547,19 +546,23 @@ export const connectionStorageLayer = Layer.effectContext(
               : persistenceError("load-thread", cause),
           ),
         ),
-      saveThread: (environmentId, snapshot) =>
+      saveThread: (environmentId, snapshot, write) =>
         Effect.gen(function* () {
           const encoded = yield* encodeStoredThreadSnapshot({
-            schemaVersion: 3,
+            schemaVersion: THREAD_SNAPSHOT_CACHE_SCHEMA_VERSION,
             environmentId,
             threadId: snapshot.thread.id,
             snapshot,
           }).pipe(Effect.mapError((cause) => persistenceError("save-thread", cause)));
+          if (!write.current()) return;
           yield* writeDatabaseValue(
             database,
             THREAD_STORE_NAME,
             threadCacheKey(environmentId, snapshot.thread.id),
             encoded,
+            write.background
+              ? (raw) => write.current() && canSaveIdlePage(raw, environmentId, snapshot)
+              : undefined,
           );
         }).pipe(
           Effect.mapError((cause) =>

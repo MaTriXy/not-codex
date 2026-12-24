@@ -1,4 +1,9 @@
-import { EnvironmentId, OrchestrationShellSnapshot } from "@notcodex/contracts";
+import {
+  EnvironmentId,
+  OrchestrationShellSnapshot,
+  OrchestrationThreadDetailSnapshot,
+  ThreadId,
+} from "@notcodex/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -32,4 +37,32 @@ export function cachedShellForEnvironment(
   return Option.some(
     stored.origin ? { ...stored.snapshot, origin: stored.origin } : stored.snapshot,
   );
+}
+
+export const THREAD_SNAPSHOT_CACHE_SCHEMA_VERSION = 3;
+const StoredThreadSnapshot = Schema.Struct({
+  schemaVersion: Schema.Literal(THREAD_SNAPSHOT_CACHE_SCHEMA_VERSION),
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  snapshot: OrchestrationThreadDetailSnapshot,
+});
+const StoredThreadSnapshotJson = Schema.fromJsonString(StoredThreadSnapshot);
+export const decodeStoredThreadSnapshot = Schema.decodeUnknownEffect(StoredThreadSnapshotJson);
+export const encodeStoredThreadSnapshot = Schema.encodeEffect(StoredThreadSnapshotJson);
+
+// Both stores encode this header before the thread body. Avoid decoding an entire
+// conversation on the UI thread or comparing cursors from different event logs.
+// Leave unknown layouts to the foreground reader.
+export function canSaveIdlePage(
+  raw: unknown,
+  environmentId: EnvironmentId,
+  snapshot: OrchestrationThreadDetailSnapshot,
+) {
+  if (!snapshot.eventLogId) return false;
+  if (raw === undefined) return true;
+  if (typeof raw !== "string") return false;
+  const header = `{"schemaVersion":${THREAD_SNAPSHOT_CACHE_SCHEMA_VERSION},"environmentId":${JSON.stringify(environmentId)},"threadId":${JSON.stringify(snapshot.thread.id)},"snapshot":{"eventLogId":${JSON.stringify(snapshot.eventLogId)},"snapshotSequence":`;
+  if (!raw.startsWith(header)) return false;
+  const sequence = /^(\d+),/.exec(raw.slice(header.length, header.length + 18));
+  return sequence !== null && Number(sequence[1]) < snapshot.snapshotSequence;
 }

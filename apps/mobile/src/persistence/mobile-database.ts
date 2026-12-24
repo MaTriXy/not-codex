@@ -197,6 +197,7 @@ export class MobileDatabase extends Context.Service<
       cacheKey: string,
       schemaVersion: number,
       payload: string,
+      expected?: Option.Option<string>,
     ) => Effect.Effect<void, MobileDatabaseError>;
     readonly removeCache: (
       environmentId: EnvironmentId,
@@ -288,24 +289,43 @@ const makeAvailable = Effect.gen(function* () {
       }).pipe(Effect.map((row) => Option.fromNullishOr(row?.payload))),
     ),
     saveCache: Effect.fn("MobileDatabase.saveCache")(
-      (environmentId, kind, cacheKey, schemaVersion, payload) =>
+      (environmentId, kind, cacheKey, schemaVersion, payload, expected) =>
         Effect.tryPromise({
-          try: () =>
-            database.runAsync(
+          try: () => {
+            // A foreground write or removal during encoding supersedes a background page.
+            if (expected && Option.isSome(expected)) {
+              return database.runAsync(
+                `UPDATE client_cache SET schema_version=?, payload=?, updated_at=?
+                  WHERE environment_id=? AND kind=? AND cache_key=? AND payload=?`,
+                schemaVersion,
+                payload,
+                Date.now(),
+                environmentId,
+                kind,
+                cacheKey,
+                expected.value,
+              );
+            }
+            return database.runAsync(
               `INSERT INTO client_cache
                       (environment_id, kind, cache_key, schema_version, payload, updated_at)
                      VALUES (?, ?, ?, ?, ?, ?)
-                     ON CONFLICT (environment_id, kind, cache_key) DO UPDATE SET
+                     ON CONFLICT (environment_id, kind, cache_key) DO ${
+                       expected
+                         ? "NOTHING"
+                         : `UPDATE SET
                        schema_version = excluded.schema_version,
                        payload = excluded.payload,
-                       updated_at = excluded.updated_at`,
+                       updated_at = excluded.updated_at`
+                     }`,
               environmentId,
               kind,
               cacheKey,
               schemaVersion,
               payload,
               Date.now(),
-            ),
+            );
+          },
           catch: databaseError("save-cache"),
         }).pipe(Effect.asVoid),
     ),
