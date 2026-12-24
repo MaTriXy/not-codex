@@ -122,7 +122,9 @@ import {
   derivePendingApprovals,
   derivePendingUserInputs,
   derivePhase,
-  deriveTimelineEntries,
+  createMessageAttachmentPreviewProjector,
+  deriveTimelineEntriesWithState,
+  type TimelineEntriesProjection,
   deriveActiveWorkStartedAt,
   deriveActivePlanState,
   composerTaskProgress,
@@ -165,10 +167,8 @@ import {
   type Project,
   type SessionPhase,
   type Thread,
-  type TurnDiffSummary,
 } from "../types";
 import { useTheme } from "../hooks/useTheme";
-import { useTurnDiffSummaries } from "../hooks/useTurnDiffSummaries";
 import { isCommandPaletteOpen } from "../commandPaletteBus";
 import { buildTemporaryWorktreeBranchName } from "@notcodex/shared/git";
 import { useMediaQuery } from "../hooks/useMediaQuery";
@@ -197,6 +197,7 @@ import { RightPanelTabs, type PullRequestTabStatus } from "./RightPanelTabs";
 import { AgentsPanel } from "./AgentsPanel";
 import {
   deriveAgentPanelModel,
+  waitingOnSubagentsLabel,
   delegatedTaskAgents,
   foldSubagentActivities,
 } from "@notcodex/client-runtime/state/subagentRuntime";
@@ -2762,21 +2763,15 @@ function ChatViewContent(props: ChatViewProps) {
       ),
     [serverAttachmentIds, serverAttachmentUrls],
   );
-  const displayServerMessages = useMemo<ReadonlyArray<ChatMessage>>(() => {
-    if (!serverMessages) return [];
-    return serverMessages.map((message) => {
-      if (!message.attachments || message.attachments.length === 0) {
-        return message;
-      }
-      return {
-        ...message,
-        attachments: message.attachments.map((attachment) => {
-          const previewUrl = serverAttachmentUrlById.get(attachment.id);
-          return previewUrl ? { ...attachment, previewUrl } : attachment;
-        }),
-      };
-    });
-  }, [serverAttachmentUrlById, serverMessages]);
+  const [projectServerPreviews] = useState(createMessageAttachmentPreviewProjector);
+  const [projectHandoffPreviews] = useState(createMessageAttachmentPreviewProjector);
+  const displayServerMessages = useMemo<ReadonlyArray<ChatMessage>>(
+    () =>
+      serverMessages?.map((message) =>
+        projectServerPreviews(message, (attachment) => serverAttachmentUrlById.get(attachment.id)),
+      ) ?? [],
+    [projectServerPreviews, serverAttachmentUrlById, serverMessages],
+  );
   useEffect(() => {
     if (typeof Image === "undefined" || displayServerMessages.length === 0) {
       return;
@@ -2866,41 +2861,13 @@ function ChatViewContent(props: ChatViewProps) {
     const serverMessagesWithPreviewHandoff =
       Object.keys(attachmentPreviewHandoffByMessageId).length === 0
         ? messages
-        : // Spread only fires for the few messages that actually changed;
-          // unchanged ones early-return their original reference.
-          // In-place mutation would break React's immutable state contract.
-          messages.map((message) => {
-            if (
-              message.role !== "user" ||
-              !message.attachments ||
-              message.attachments.length === 0
-            ) {
-              return message;
-            }
-            const handoffPreviewUrls = attachmentPreviewHandoffByMessageId[message.id];
-            if (!handoffPreviewUrls || handoffPreviewUrls.length === 0) {
-              return message;
-            }
-
-            let changed = false;
+        : messages.map((message) => {
+            const urls = attachmentPreviewHandoffByMessageId[message.id];
+            if (message.role !== "user" || !urls?.length) return message;
             let imageIndex = 0;
-            const attachments = message.attachments.map((attachment) => {
-              if (!isImageAttachment(attachment)) {
-                return attachment;
-              }
-              const handoffPreviewUrl = handoffPreviewUrls[imageIndex];
-              imageIndex += 1;
-              if (!handoffPreviewUrl || attachment.previewUrl === handoffPreviewUrl) {
-                return attachment;
-              }
-              changed = true;
-              return {
-                ...attachment,
-                previewUrl: handoffPreviewUrl,
-              };
-            });
-
-            return changed ? { ...message, attachments } : message;
+            return projectHandoffPreviews(message, (attachment) =>
+              isImageAttachment(attachment) ? urls[imageIndex++] : undefined,
+            );
           });
 
     if (optimisticUserMessages.length === 0) {
@@ -2912,17 +2879,55 @@ function ChatViewContent(props: ChatViewProps) {
       return serverMessagesWithPreviewHandoff;
     }
     return [...serverMessagesWithPreviewHandoff, ...pendingMessages];
-  }, [attachmentPreviewHandoffByMessageId, displayServerMessages, optimisticUserMessages]);
-  const timelineEntries = useMemo(
+  }, [
+    attachmentPreviewHandoffByMessageId,
+    displayServerMessages,
+    optimisticUserMessages,
+    projectHandoffPreviews,
+  ]);
+  const waitingLabel = useMemo(
     () =>
-      deriveTimelineEntries(
-        timelineMessages,
-        activeThread?.proposedPlans ?? [],
-        workLogEntries,
-        turnPlans,
-      ),
-    [activeThread?.proposedPlans, timelineMessages, turnPlans, workLogEntries],
+      isWorking
+        ? waitingOnSubagentsLabel({
+            turnId:
+              activeThread?.session?.activeTurnId ??
+              (activeLatestTurn?.state === "running" ? activeLatestTurn.turnId : null),
+            agents: nativeAgents,
+            delegated:
+              delegatedQuery.data?.threadId === activeThread?.id ? delegatedQuery.data : undefined,
+            activities: threadActivities,
+            latestMessage: timelineMessages.at(-1),
+          })
+        : undefined,
+    [
+      isWorking,
+      activeThread?.session?.activeTurnId,
+      activeLatestTurn,
+      activeThread?.id,
+      delegatedQuery.data,
+      nativeAgents,
+      threadActivities,
+      timelineMessages,
+    ],
   );
+  const lastTimeline = useRef<{
+    threadKey: typeof activeThreadKey;
+    projection: TimelineEntriesProjection;
+  } | null>(null);
+  const timeline = useMemo(() => {
+    const last = lastTimeline.current;
+    return deriveTimelineEntriesWithState(
+      timelineMessages,
+      activeThread?.proposedPlans ?? [],
+      workLogEntries,
+      last && last.threadKey === activeThreadKey ? last.projection : null,
+      turnPlans,
+    );
+  }, [activeThreadKey, activeThread?.proposedPlans, timelineMessages, turnPlans, workLogEntries]);
+  useLayoutEffect(() => {
+    lastTimeline.current = { threadKey: activeThreadKey, projection: timeline };
+  }, [activeThreadKey, timeline]);
+  const timelineEntries = timeline.entries;
   const [dockedDraftHeroThreadKey, setDockedDraftHeroThreadKey] = useState<string | null>(null);
   const draftHeroDockRequested =
     activeThreadKey !== null && dockedDraftHeroThreadKey === activeThreadKey;
@@ -2933,55 +2938,6 @@ function ChatViewContent(props: ChatViewProps) {
     attachDraftHeroComposerAnchorRef,
     captureDraftHeroComposerRect,
   ] = useDraftHeroLayoutTransition(isDraftHeroState);
-  const { turnDiffSummaries, inferredCheckpointTurnCountByTurnId } =
-    useTurnDiffSummaries(activeThread);
-  const turnDiffSummaryByAssistantMessageId = useMemo(() => {
-    const byMessageId = new Map<MessageId, TurnDiffSummary>();
-    for (const summary of turnDiffSummaries) {
-      if (!summary.assistantMessageId) continue;
-      byMessageId.set(summary.assistantMessageId, summary);
-    }
-    return byMessageId;
-  }, [turnDiffSummaries]);
-  const revertTurnCountByUserMessageId = useMemo(() => {
-    const byUserMessageId = new Map<MessageId, number>();
-    if (threadDetail?.sideChatOf) return byUserMessageId;
-    for (let index = 0; index < timelineEntries.length; index += 1) {
-      const entry = timelineEntries[index];
-      if (!entry || entry.kind !== "message" || entry.message.role !== "user") {
-        continue;
-      }
-
-      for (let nextIndex = index + 1; nextIndex < timelineEntries.length; nextIndex += 1) {
-        const nextEntry = timelineEntries[nextIndex];
-        if (!nextEntry || nextEntry.kind !== "message") {
-          continue;
-        }
-        if (nextEntry.message.role === "user") {
-          break;
-        }
-        const summary = turnDiffSummaryByAssistantMessageId.get(nextEntry.message.id);
-        if (!summary) {
-          continue;
-        }
-        const turnCount =
-          summary.checkpointTurnCount ?? inferredCheckpointTurnCountByTurnId[summary.turnId];
-        if (typeof turnCount !== "number") {
-          break;
-        }
-        byUserMessageId.set(entry.message.id, Math.max(0, turnCount - 1));
-        break;
-      }
-    }
-
-    return byUserMessageId;
-  }, [
-    threadDetail?.sideChatOf,
-    inferredCheckpointTurnCountByTurnId,
-    timelineEntries,
-    turnDiffSummaryByAssistantMessageId,
-  ]);
-
   const scratchDraft = isLocalDraftThread && isScratchProjectId(activeProject?.id);
   const gitCwd =
     activeProject && !scratchDraft
@@ -6536,10 +6492,6 @@ function ChatViewContent(props: ChatViewProps) {
     },
     [activeThreadRef, isServerThread, onDiffPanelOpen],
   );
-  // Both the Map and the revert handler are read from refs at call-time so
-  // the callback reference is fully stable and never busts context identity.
-  const revertTurnCountRef = useRef(revertTurnCountByUserMessageId);
-  revertTurnCountRef.current = revertTurnCountByUserMessageId;
   const forkFromTurn = useForkThread();
   const canStartSideChat =
     !!workspaceCapabilities?.sideChats &&
@@ -6589,11 +6541,7 @@ function ChatViewContent(props: ChatViewProps) {
   );
   const onRevertToTurnCountRef = useRef(onRevertToTurnCount);
   onRevertToTurnCountRef.current = onRevertToTurnCount;
-  const onRevertUserMessage = useCallback((messageId: MessageId) => {
-    const targetTurnCount = revertTurnCountRef.current.get(messageId);
-    if (typeof targetTurnCount !== "number") {
-      return;
-    }
+  const onRevertTimelineTurn = useCallback((targetTurnCount: number) => {
     void onRevertToTurnCountRef.current(targetTurnCount);
   }, []);
 
@@ -6974,6 +6922,8 @@ function ChatViewContent(props: ChatViewProps) {
               {/* Messages — LegendList handles virtualization and scrolling internally */}
               <MessagesTimeline
                 agentPanelModel={agentPanelModel}
+                waitingLabel={waitingLabel}
+                waitingForInput={activePendingApproval !== null || activePendingUserInput !== null}
                 onOpenAgents={addAgentsSurface}
                 key={activeThread.id}
                 isWorking={isWorking}
@@ -6988,11 +6938,11 @@ function ChatViewContent(props: ChatViewProps) {
                     ? activeThread.session.activeTurnId
                     : null
                 }
-                turnDiffSummaryByAssistantMessageId={turnDiffSummaryByAssistantMessageId}
+                turnDiffSummaries={activeThread.checkpoints}
                 activeThreadEnvironmentId={activeThread.environmentId}
                 routeThreadKey={routeThreadKey}
                 onOpenTurnDiff={onOpenTurnDiff}
-                revertTurnCountByUserMessageId={revertTurnCountByUserMessageId}
+                supportsConversationRollback={!threadDetail?.sideChatOf}
                 onAskSideChat={canStartSideChat ? askInSideChat : undefined}
                 onAddToChat={
                   threadDetail?.sideChatOf && forkSource && !forkSource.archivedAt
@@ -7002,7 +6952,7 @@ function ChatViewContent(props: ChatViewProps) {
                 onForkTurn={
                   workspaceCapabilities?.threadFork && threadDetail ? onForkTurn : undefined
                 }
-                onRevertUserMessage={onRevertUserMessage}
+                onRevertToTurnCount={onRevertTimelineTurn}
                 isRevertingCheckpoint={isRevertingCheckpoint}
                 onUseArtifactTemplate={useArtifactTemplate}
                 onImageExpand={onExpandTimelineImage}

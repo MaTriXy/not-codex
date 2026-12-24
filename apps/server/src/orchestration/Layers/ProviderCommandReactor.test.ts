@@ -9726,9 +9726,9 @@ describe("ProviderCommandReactor", () => {
       });
       expect(second.taskId).not.toBe(first.taskId);
       expect((await h.runEffect(tasks.send(scope, send))).runId).toBe(second.runId);
-      expect((await h.taskPanel(scope.threadId)).tasks).toMatchObject([
-        { taskId: first.taskId, status: "running" },
-      ]);
+      const panel = await h.taskPanel(scope.threadId);
+      expect(panel.tasks).toMatchObject([{ taskId: first.taskId, status: "running" }]);
+      expect(panel.activeParent).toEqual({ runId: panel.tasks[0]!.parentRunId, turnId: "turn-1" });
       expect(
         await h.stopTask({
           threadId: scope.threadId,

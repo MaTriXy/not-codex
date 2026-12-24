@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   EventId,
   RunId,
+  TurnId,
   EnvironmentId,
   ThreadId,
   type DelegatedTaskSnapshot,
@@ -20,6 +21,7 @@ import {
   isSubagentActivityKind,
   isTimelineBypassActivity,
   workflowCardMembers,
+  waitingOnSubagentsLabel,
 } from "./subagentRuntime.ts";
 
 let sequence = 0;
@@ -953,6 +955,53 @@ describe("delegated task panel", () => {
     summary: null,
   } as const;
   const snapshot = { threadId, tasks: [task] } satisfies DelegatedTaskSnapshot;
+  it("matches only the current run and counts one remote child across queued follow-ups", () => {
+    const turnId = TurnId.make("active");
+    const activeParent = { turnId, runId: task.parentRunId };
+    const linked = {
+      ...task,
+      taskId: "remote",
+      environmentId: EnvironmentId.make("remote"),
+      environmentLabel: "device",
+      offline: false,
+      stopping: false,
+    };
+    const label = (
+      delegated: DelegatedTaskSnapshot,
+      activities: OrchestrationThreadActivity[] = [],
+    ) =>
+      waitingOnSubagentsLabel({
+        turnId,
+        activities,
+        agents: [],
+        latestMessage: undefined,
+        delegated,
+      });
+    expect(label(snapshot)).toBeUndefined();
+    expect(label({ ...snapshot, activeParent })).toBe("Waiting on a subagent");
+    expect(
+      label({
+        ...snapshot,
+        activeParent,
+        linkedTasks: [linked, { ...linked, taskId: "queued", status: "queued" }],
+      }),
+    ).toBe("Waiting on 2 subagents");
+    expect(
+      label({ ...snapshot, activeParent: { ...activeParent, turnId: TurnId.make("new") } }),
+    ).toBeUndefined();
+    expect(
+      label({ ...snapshot, activeParent: { ...activeParent, runId: RunId.make("other") } }),
+    ).toBeUndefined();
+    expect(
+      label({ ...snapshot, activeParent, tasks: [{ ...task, background: true }] }),
+    ).toBeUndefined();
+    expect(
+      label({ ...snapshot, activeParent }, [
+        activity("tool.started", {}, "2026-12-20T00:00:01.000Z"),
+      ]),
+    ).toBeUndefined();
+  });
+
   it("keeps native tasks alongside delegated tasks and binds Stop to the right launch", () => {
     const native = foldSubagentActivities([
       activity("task.started", {
@@ -1078,5 +1127,67 @@ describe("delegated task panel", () => {
       waitingCount: 1,
       settledCount: 1,
     });
+  });
+});
+
+describe("waitingOnSubagentsLabel", () => {
+  const turnId = TurnId.make("parent");
+  const row = (kind: string, payload: Record<string, unknown>) => ({
+    ...activity(kind, payload, "2026-08-01T10:00:00.000Z"),
+    turnId,
+  });
+  const launch = (taskId: string) => row("task.started", { taskId, taskType: "local_agent" });
+  const reply = {
+    role: "assistant",
+    turnId,
+    streaming: false,
+    createdAt: "2026-08-01T10:00:03.000Z",
+  } as const;
+  const label = (
+    activities: OrchestrationThreadActivity[],
+    latestMessage?: Parameters<typeof waitingOnSubagentsLabel>[0]["latestMessage"],
+  ) =>
+    waitingOnSubagentsLabel({
+      activities,
+      turnId,
+      latestMessage,
+      agents: foldSubagentActivities(activities),
+    });
+  it("counts a launch once and follows completion after a finished parent comment", () => {
+    const tasks = [
+      launch("first"),
+      launch("second"),
+      row("task.progress", { taskId: "first", status: "running" }),
+    ];
+    expect(label(tasks, reply)).toBe("Waiting on 2 subagents");
+    tasks.push(row("task.completed", { taskId: "second", status: "completed" }));
+    expect(label(tasks, reply)).toBe("Waiting on a subagent");
+    tasks.push(row("task.completed", { taskId: "first", status: "completed" }));
+    expect(label(tasks, reply)).toBeUndefined();
+  });
+  it("stops at parent work even when a hidden child progress update arrives later", () => {
+    const tasks = [launch("first"), row("tool.started", { agentId: "first" })];
+    expect(label(tasks)).toBe("Waiting on a subagent");
+    expect(
+      label([...tasks, row("tool.started", {}), row("task.progress", { taskId: "first" })]),
+    ).toBeUndefined();
+    expect(label(tasks, { ...reply, role: "user" })).toBeUndefined();
+    expect(label(tasks, { ...reply, streaming: true })).toBeUndefined();
+    expect(label(tasks, { ...reply, turnId: TurnId.make("next") })).toBeUndefined();
+  });
+  it("excludes background shells, old launches and disconnected agents", () => {
+    const agent = launch("first");
+    expect(label([{ ...agent, turnId: TurnId.make("old") }])).toBeUndefined();
+    expect(
+      label([row("task.started", { taskId: "shell", taskType: "local_bash" })]),
+    ).toBeUndefined();
+    expect(
+      waitingOnSubagentsLabel({
+        activities: [agent],
+        agents: foldSubagentActivities([agent], { sessionLive: false }),
+        turnId,
+        latestMessage: reply,
+      }),
+    ).toBeUndefined();
   });
 });

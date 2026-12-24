@@ -112,6 +112,7 @@ export interface ThreadDetailScreenProps {
   readonly onMergeBack?: (() => void) | undefined;
   readonly onOpenForkSource?: (() => void) | undefined;
   readonly panelAgents: ReadonlyArray<RuntimeSubagent>;
+  readonly waitingLabel?: string | undefined;
   readonly selectedThreadFeed: ReadonlyArray<ThreadFeedEntry>;
   readonly activeWorkStartedAt: string | null;
   readonly activePendingApproval: PendingApproval | null;
@@ -288,6 +289,7 @@ const USER_INPUT_TOGGLE_TIMING = {
 const WORKING_INDICATOR_HEIGHT = 52;
 
 const WorkingDurationPill = memo(function WorkingDurationPill(props: {
+  readonly waitingLabel: string | undefined;
   readonly startedAt: string;
 }) {
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -313,7 +315,8 @@ const WorkingDurationPill = memo(function WorkingDurationPill(props: {
             <View className="h-1.5 w-1.5 rounded-full bg-neutral-400/60 dark:bg-neutral-500/60" />
           </View>
           <Text className="font-notcodex-medium text-xs text-neutral-600 dark:text-neutral-400">
-            Working for {durationLabel}
+            {props.waitingLabel ? props.waitingLabel + " · " : "Working for "}
+            {durationLabel}
           </Text>
         </View>
       </View>
@@ -880,7 +883,14 @@ export const ThreadDetailScreen = memo(function ThreadDetailScreen(props: Thread
                   />
                 )}
               {props.activeWorkStartedAt ? (
-                <WorkingDurationPill startedAt={props.activeWorkStartedAt} />
+                <WorkingDurationPill
+                  startedAt={props.activeWorkStartedAt}
+                  waitingLabel={
+                    props.activePendingApproval || props.activePendingUserInput
+                      ? undefined
+                      : props.waitingLabel
+                  }
+                />
               ) : null}
               {props.activePendingApproval || props.activePendingUserInput ? (
                 <Animated.View

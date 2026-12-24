@@ -18,6 +18,7 @@ import {
 import {
   canStopSubagent,
   foldSubagentActivities,
+  waitingOnSubagentsLabel,
   delegatedTaskAgents,
 } from "@notcodex/client-runtime/state/subagentRuntime";
 import { projectScriptCwd, projectScriptRuntimeEnv } from "@notcodex/shared/projectScripts";
@@ -204,8 +205,8 @@ function ThreadRouteContent(
   const selectedThreadDetailState = props.selectedThreadDetailState;
   const selectedThreadDetail = Option.getOrNull(selectedThreadDetailState.data);
   const agentActivities = selectedThreadDetail?.activities;
-  const stoppableAgents = useMemo(
-    () => (agentActivities ? foldSubagentActivities(agentActivities).filter(canStopSubagent) : []),
+  const nativeAgents = useMemo(
+    () => (agentActivities ? foldSubagentActivities(agentActivities) : []),
     [agentActivities],
   );
   const taskParent = selectedThread?.taskParent;
@@ -856,10 +857,22 @@ function ThreadRouteContent(
         })
       : null,
   );
+  const waitingLabel = useMemo(() => {
+    if (!selectedThreadDetail || !composer.activeWorkStartedAt) return;
+    const { session, latestTurn, activities, messages } = selectedThreadDetail;
+    return waitingOnSubagentsLabel({
+      turnId: session?.activeTurnId ?? (latestTurn?.state === "running" ? latestTurn.turnId : null),
+      activities,
+      agents: nativeAgents,
+      delegated:
+        delegatedQuery.data?.threadId === selectedThreadDetail.id ? delegatedQuery.data : undefined,
+      latestMessage: messages.at(-1),
+    });
+  }, [composer.activeWorkStartedAt, selectedThreadDetail, nativeAgents, delegatedQuery.data]);
   const panelAgents = useMemo(
     () => [
       ...(selectedThread?.session && selectedThread.session.status !== "stopped"
-        ? stoppableAgents
+        ? nativeAgents.filter(canStopSubagent)
         : []),
       ...delegatedTaskAgents(
         selectedThread?.id,
@@ -870,7 +883,7 @@ function ThreadRouteContent(
     [
       selectedThread?.id,
       selectedThread?.session?.status,
-      stoppableAgents,
+      nativeAgents,
       delegatedQuery.data,
       selectedThread?.activeLinkedChildren,
     ],
@@ -963,6 +976,7 @@ function ThreadRouteContent(
               : undefined
           }
           panelAgents={panelAgents}
+          waitingLabel={waitingLabel}
           selectedThreadFeed={composer.selectedThreadFeed}
           activeWorkStartedAt={composer.activeWorkStartedAt}
           activePendingApproval={requests.activePendingApproval}

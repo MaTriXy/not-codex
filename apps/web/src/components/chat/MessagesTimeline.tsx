@@ -60,6 +60,7 @@ import {
 import ChatMarkdown from "../ChatMarkdown";
 import {
   BotIcon,
+  BrainIcon,
   CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
@@ -89,8 +90,7 @@ import { ChangedFilesTree } from "./ChangedFilesTree";
 import { DiffStatLabel, hasNonZeroStat } from "./DiffStatLabel";
 import { MessageCopyButton } from "./MessageCopyButton";
 import {
-  computeStableMessagesTimelineRows,
-  deriveMessagesTimelineRows,
+  deriveMessagesTimelineRowsWithState,
   normalizeCompactToolLabel,
   shouldPreserveAssistantLineBreaks,
   workEntryIsVisibleInGroup,
@@ -103,7 +103,7 @@ import {
   resolveTimelineMinimapInteractiveWidth,
   resolveTimelineMinimapIndexFromPointer,
   resolveTimelineMinimapTopPercent,
-  type StableMessagesTimelineRowsState,
+  type MessagesTimelineRowsProjection,
   type MessagesTimelineRow,
   TIMELINE_MINIMAP_MIN_ITEMS,
   type TimelineLatestTurn,
@@ -161,7 +161,7 @@ interface TimelineRowSharedState {
   onForkTurn?: ((turnId: TurnId) => void) | undefined;
   onAddToChat?: ((text: string) => void) | undefined;
   onAskSideChat?: ((text: string) => void) | undefined;
-  onRevertUserMessage: (messageId: MessageId) => void;
+  onRevertToTurnCount: (targetTurnCount: number) => void;
   onUseArtifactTemplate?: ((template: CodexArtifactTemplate) => void) | undefined;
   onImageExpand: (preview: ExpandedImagePreview) => void;
   onFileDownload: (attachment: ChatFileAttachment) => void;
@@ -221,6 +221,8 @@ const TIMELINE_MAINTAIN_SCROLL_AT_END = {
 
 interface MessagesTimelineProps {
   isPreparingWorktree?: boolean;
+  waitingForInput?: boolean;
+  waitingLabel?: string | undefined;
   agentPanelModel?: AgentPanelModel;
   onOpenAgents?: () => void;
   isWorking: boolean;
@@ -231,14 +233,14 @@ interface MessagesTimelineProps {
   timelineEntries: ReturnType<typeof deriveTimelineEntries>;
   latestTurn: TimelineLatestTurn | null;
   runningTurnId: TurnId | null;
-  turnDiffSummaryByAssistantMessageId: Map<MessageId, TurnDiffSummary>;
+  turnDiffSummaries: ReadonlyArray<TurnDiffSummary>;
   routeThreadKey: string;
   onOpenTurnDiff: (turnId: TurnId, filePath?: string) => void;
-  revertTurnCountByUserMessageId: Map<MessageId, number>;
+  supportsConversationRollback: boolean;
   onForkTurn?: ((turnId: TurnId) => void) | undefined;
   onAddToChat?: ((text: string) => void) | undefined;
   onAskSideChat?: ((text: string) => void) | undefined;
-  onRevertUserMessage: (messageId: MessageId) => void;
+  onRevertToTurnCount: (targetTurnCount: number) => void;
   isRevertingCheckpoint: boolean;
   onUseArtifactTemplate?: ((template: CodexArtifactTemplate) => void) | undefined;
   onImageExpand: (preview: ExpandedImagePreview) => void;
@@ -276,6 +278,8 @@ interface MessagesTimelineProps {
 
 export const MessagesTimeline = memo(function MessagesTimeline({
   isPreparingWorktree = false,
+  waitingForInput = false,
+  waitingLabel,
   isWorking,
 
   activeTurnInProgress,
@@ -286,14 +290,14 @@ export const MessagesTimeline = memo(function MessagesTimeline({
   timelineEntries,
   latestTurn,
   runningTurnId,
-  turnDiffSummaryByAssistantMessageId,
+  turnDiffSummaries,
   routeThreadKey,
   onOpenTurnDiff,
-  revertTurnCountByUserMessageId,
+  supportsConversationRollback,
   onForkTurn,
   onAddToChat,
   onAskSideChat,
-  onRevertUserMessage,
+  onRevertToTurnCount,
   isRevertingCheckpoint,
   onUseArtifactTemplate,
   onImageExpand,
@@ -397,32 +401,43 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       setTurnFolds((current) => updateTurnFolds(current, previous, latestTurn));
   }, [latestTurn]);
 
-  const rawRows = useMemo(
+  const previousRows = useRef<MessagesTimelineRowsProjection | null>(null);
+  const projection = useMemo(
     () =>
-      deriveMessagesTimelineRows({
-        timelineEntries,
-        latestTurn,
-        runningTurnId,
-        expandedTurnIds,
-        expandedWorkGroupIds,
-        isWorking,
-        activeTurnStartedAt,
-        turnDiffSummaryByAssistantMessageId,
-        revertTurnCountByUserMessageId,
-      }),
+      deriveMessagesTimelineRowsWithState(
+        {
+          timelineEntries,
+          latestTurn,
+          runningTurnId,
+          expandedTurnIds,
+          expandedWorkGroupIds,
+          waitingForInput,
+          waitingLabel,
+          isWorking,
+          activeTurnStartedAt,
+          turnDiffSummaries,
+          supportsConversationRollback,
+        },
+        previousRows.current,
+      ),
     [
       timelineEntries,
       latestTurn,
       runningTurnId,
       expandedTurnIds,
       expandedWorkGroupIds,
+      waitingForInput,
+      waitingLabel,
       isWorking,
       activeTurnStartedAt,
-      turnDiffSummaryByAssistantMessageId,
-      revertTurnCountByUserMessageId,
+      turnDiffSummaries,
+      supportsConversationRollback,
     ],
   );
-  const rows = useStableRows(rawRows);
+  useEffect(() => {
+    previousRows.current = projection;
+  }, [projection]);
+  const rows = projection.rows;
   // Wait for the selected thread's rows. Subsequent stream updates must not move the reader.
   const [listReady, setListReady] = useState(false);
   const searchPages = useRef<{ target: string; cursors: Set<string> } | null>(null);
@@ -556,7 +571,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       onForkTurn,
       onAddToChat,
       onAskSideChat,
-      onRevertUserMessage,
+      onRevertToTurnCount,
       onUseArtifactTemplate,
       onImageExpand,
       onFileDownload,
@@ -577,7 +592,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       onForkTurn,
       onAddToChat,
       onAskSideChat,
-      onRevertUserMessage,
+      onRevertToTurnCount,
       onUseArtifactTemplate,
       onImageExpand,
       onFileDownload,
@@ -970,7 +985,8 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
   const isExpandedToolGroupEntry = row.kind === "work" && row.isExpandedToolGroupEntry;
   const isLastExpandedToolGroupEntry = row.kind === "work" && row.isLastExpandedToolGroupEntry;
   const isExpandedToolGroupHeader =
-    (row.kind === "work-toggle" && row.expanded) || (row.kind === "work-live" && row.expanded);
+    (row.kind === "work-toggle" || row.kind === "work-live" || row.kind === "thinking") &&
+    row.expanded === true;
 
   return (
     <div
@@ -983,7 +999,7 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
             : "pb-0"
           : isExpandedToolGroupHeader
             ? "pb-0"
-            : row.kind === "turn-fold" || row.kind === "working"
+            : row.kind === "turn-fold" || row.kind === "working" || row.kind === "thinking"
               ? "pb-1.5"
               : (row.kind === "message" &&
                     row.message.role === "assistant" &&
@@ -1019,6 +1035,7 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
       {row.kind === "proposed-plan" ? <ProposedPlanTimelineRow row={row} /> : null}
       {row.kind === "turn-plan" ? <TurnPlanTimelineRow steps={row.turnPlan.plan.steps} /> : null}
       {row.kind === "working" ? <WorkingTimelineRow row={row} /> : null}
+      {row.kind === "thinking" ? <ThinkingTimelineRow row={row} /> : null}
     </div>
   );
 });
@@ -1054,7 +1071,6 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
   ];
   const previewImages = userImages.filter((image) => image.name.startsWith("preview-annotation-"));
   const regularImages = userImages.filter((image) => !image.name.startsWith("preview-annotation-"));
-  const canRevertAgentWork = typeof row.revertTurnCount === "number";
 
   return (
     <div className="group flex flex-col items-end gap-1">
@@ -1177,7 +1193,9 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
             </TooltipPopup>
           </Tooltip>
           <div className="flex items-center gap-0.5">
-            {canRevertAgentWork && <RevertUserMessageButton messageId={row.message.id} />}
+            {typeof row.revertTurnCount === "number" && (
+              <RevertUserMessageButton turnCount={row.revertTurnCount} />
+            )}
             {displayedUserMessage.copyText && (
               <MessageCopyButton text={displayedUserMessage.copyText} variant="ghost" />
             )}
@@ -1188,7 +1206,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
   );
 }
 
-function RevertUserMessageButton({ messageId }: { messageId: MessageId }) {
+function RevertUserMessageButton({ turnCount }: { turnCount: number }) {
   const ctx = use(TimelineRowCtx);
   const activity = use(TimelineRowActivityCtx);
 
@@ -1201,7 +1219,7 @@ function RevertUserMessageButton({ messageId }: { messageId: MessageId }) {
             size="xs"
             variant="ghost"
             disabled={activity.isRevertingCheckpoint || activity.isWorking}
-            onClick={() => ctx.onRevertUserMessage(messageId)}
+            onClick={() => ctx.onRevertToTurnCount(turnCount)}
             aria-label="Revert to this message"
           />
         }
@@ -1383,35 +1401,49 @@ function ProposedPlanTimelineRow({
 function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "working" }> }) {
   const { isPreparingWorktree } = use(TimelineRowActivityCtx);
   return (
-    <div>
-      <div className="border-b border-border/60 pb-2 pt-1">
-        <div className="flex h-6 min-w-0 items-baseline px-1 text-sm leading-relaxed text-muted-foreground tabular-nums">
-          <span
-            key={isPreparingWorktree ? "setup" : "working"}
-            className="relative shrink-0 overflow-hidden whitespace-nowrap transition-opacity duration-150 starting:opacity-0 motion-reduce:transition-none"
-          >
-            {isPreparingWorktree ? (
-              <>
-                Setting up worktree…
-                <ActivityShimmerOverlay>Setting up worktree…</ActivityShimmerOverlay>
-              </>
-            ) : row.createdAt ? (
-              <>
-                Working for <WorkingTimer createdAt={row.createdAt} />
-              </>
-            ) : (
-              "Working..."
-            )}
-          </span>
-        </div>
+    <div className="border-b border-border/60 pb-2 pt-1">
+      <div className="flex h-6 min-w-0 items-baseline px-1 text-sm leading-relaxed text-muted-foreground tabular-nums">
+        <span
+          key={isPreparingWorktree ? "setup" : "working"}
+          className="relative shrink-0 overflow-hidden whitespace-nowrap transition-opacity duration-150 starting:opacity-0 motion-reduce:transition-none"
+        >
+          {isPreparingWorktree ? (
+            <>
+              Setting up worktree…
+              <ActivityShimmerOverlay>Setting up worktree…</ActivityShimmerOverlay>
+            </>
+          ) : row.createdAt ? (
+            <>
+              Working for <WorkingTimer createdAt={row.createdAt} />
+            </>
+          ) : (
+            "Working..."
+          )}
+        </span>
       </div>
-      {row.showThinking ? (
-        // Reserve the activity row during setup so the handoff keeps the same height.
-        <div className="mt-1 min-h-7">
-          {isPreparingWorktree ? null : <LiveActivityRow label="Thinking" />}
-        </div>
-      ) : null}
     </div>
+  );
+}
+
+function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "thinking" }> }) {
+  const { isPreparingWorktree } = use(TimelineRowActivityCtx);
+  const ctx = use(TimelineRowCtx);
+  if (isPreparingWorktree) return <div className="min-h-7" />;
+  const content = (
+    <LiveActivityRow label={row.label ?? "Thinking"} iconName={row.label ? "bot" : "brain"} />
+  );
+  const { groupId } = row;
+  if (!groupId) return content;
+  return (
+    <button
+      type="button"
+      className="group/live-work flex min-h-6 w-full items-center rounded-md text-left focus-visible:ring-2 focus-visible:ring-ring/70"
+      aria-expanded={row.expanded}
+      aria-label={row.expanded ? "Thinking, hide tool calls" : "Thinking, show tool calls"}
+      onClick={() => ctx.onToggleWorkGroup(groupId, row.id)}
+    >
+      {content}
+    </button>
   );
 }
 
@@ -1566,7 +1598,7 @@ function LiveActivityContent({
 
 function LiveWorkEntryTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "work-live" }> }) {
   const ctx = use(TimelineRowCtx);
-  const label = liveWorkEntryLabel(row.entry, ctx.workspaceRoot);
+  const label = liveWorkEntryLabel(row.entry, ctx.workspaceRoot, row.active);
   const failed = workEntryDisplayIndicatesToolFailure(row.entry);
 
   return (
@@ -1577,7 +1609,18 @@ function LiveWorkEntryTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "
       aria-expanded={row.expanded}
       onClick={() => ctx.onToggleWorkGroup(row.groupId, row.id)}
     >
-      <LiveActivityRow label={label} iconName={workEntryIconName(row.entry)} failed={failed} />
+      {row.active ? (
+        <LiveActivityRow label={label} iconName={workEntryIconName(row.entry)} failed={failed} />
+      ) : (
+        <div className="min-h-6 w-fit max-w-full min-w-0 overflow-hidden rounded-md text-sm leading-relaxed">
+          <LiveActivityContent
+            label={label}
+            iconName={workEntryIconName(row.entry)}
+            failed={failed}
+            announceFailure={failed}
+          />
+        </div>
+      )}
     </button>
   );
 }
@@ -2123,26 +2166,6 @@ function UserMessageReviewCommentCard({ comment }: { comment: ReviewCommentConte
 }
 
 // ---------------------------------------------------------------------------
-// Structural sharing — reuse old row references when data hasn't changed
-// so LegendList (and React) can skip re-rendering unchanged items.
-// ---------------------------------------------------------------------------
-
-/** Returns a structurally-shared copy of `rows`: for each row whose content
- *  hasn't changed since last call, the previous object reference is reused. */
-function useStableRows(rows: MessagesTimelineRow[]): MessagesTimelineRow[] {
-  const prevState = useRef<StableMessagesTimelineRowsState>({
-    byId: new Map<string, MessagesTimelineRow>(),
-    result: [],
-  });
-
-  return useMemo(() => {
-    const nextState = computeStableMessagesTimelineRows(rows, prevState.current);
-    prevState.current = nextState;
-    return nextState.result;
-  }, [rows]);
-}
-
-// ---------------------------------------------------------------------------
 // Pure helpers
 // ---------------------------------------------------------------------------
 
@@ -2174,6 +2197,7 @@ function formatWorkingTimerNow(startIso: string): string {
 }
 
 type WorkEntryIconName =
+  | "brain"
   | "bot"
   | "check"
   | "circle-alert"
@@ -2189,6 +2213,8 @@ type WorkEntryIconName =
 
 function WorkEntryIconSvg({ name, className }: { name: WorkEntryIconName; className: string }) {
   switch (name) {
+    case "brain":
+      return <BrainIcon className={className} aria-hidden />;
     case "bot":
       return <BotIcon className={className} aria-hidden />;
     case "check":
@@ -2300,6 +2326,7 @@ function buildToolCallExpandedBody(
 function liveWorkEntryLabel(
   workEntry: TimelineWorkEntry,
   workspaceRoot: string | undefined,
+  active: boolean,
 ): string {
   if (
     workEntry.sourceActivityKind === "plan.draft" ||
@@ -2315,11 +2342,14 @@ function liveWorkEntryLabel(
   if (workEntry.itemType === "mcp_tool_call") return toolWorkEntryHeading(workEntry);
   const command = workEntry.command?.trim();
   if (command) {
-    // This row describes the active parent turn, not the command lifecycle.
-    // Keep its live "Running" copy until the turn or contiguous tool run settles.
     const program = commandProgramName(command);
-    if (program) return `Running ${program}`;
-    return "Running command";
+    const verb = active
+      ? "Running"
+      : workEntry.toolLifecycleStatus === "declined"
+        ? "Declined"
+        : "Ran";
+    if (program) return `${verb} ${program}`;
+    return `${verb} command`;
   }
 
   return workEntryPreview(workEntry, workspaceRoot) ?? toolWorkEntryHeading(workEntry);

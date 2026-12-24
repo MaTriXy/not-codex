@@ -12,7 +12,7 @@
     "sha": "e0806d726e7d0143f59094036b5ced62ea2ec069"
   },
   "lastAudited": {
-    "sha": "9bc7a56848eb7c7546605e54ff02c6abea176f96"
+    "sha": "9ecfc07a8b3acadd1612665b6e24425f625480de"
   },
   "lastIntegrated": {
     "sha": "1a6599437b6ad77330923819613cc28be3b33945"
@@ -7843,6 +7843,66 @@
       "sha": "66a24d6c1a008430eebd855cd5640607d5aef38c",
       "disposition": "port",
       "notes": "Queue new tasks and messages during uploads and keep the active transfer when the draft clears."
+    },
+    {
+      "sha": "9ecfc07a8b3acadd1612665b6e24425f625480de",
+      "disposition": "port",
+      "notes": "Separate the elapsed timer from live activity. Retain the running call when a concurrent tool finishes. Preserve task plans, public summaries, MCP tools and the Agents panel."
+    },
+    {
+      "sha": "a924fbe08e681ef56d8cfb8b99e1e803d52aa463",
+      "disposition": "replaced",
+      "notes": "Reverted by 163d50846b. Use the later activity behavior in 590a579f2e."
+    },
+    {
+      "sha": "163d50846bc8989b5858802bb02253254dcee0dd",
+      "disposition": "replaced",
+      "notes": "This exactly reverses a924fbe08e. The later implementation shares one activity row while retaining history."
+    },
+    {
+      "sha": "590a579f2e9292ce314c69e459e19620004578fe",
+      "disposition": "port",
+      "notes": "Reuse the activity row for thinking and the most recent command between calls. Keep separate in-progress tool groups visible."
+    },
+    {
+      "sha": "c15735dd8894f829ce396c922ce4b5a48073f05a",
+      "disposition": "port",
+      "notes": "Return to thinking on tool failure. Keep explicit declines visible."
+    },
+    {
+      "sha": "70e5a40c20ddbaab7831ab36e17e64c9908269a5",
+      "disposition": "port",
+      "notes": "Expand the failed tool group from the thinking row and retain its group identity through recovery."
+    },
+    {
+      "sha": "65f1839ae82af4e67f389f23e4ccc50f51a4a83f",
+      "disposition": "port",
+      "notes": "Group provider restarts after a single prompt into one live response. Retain only the current turn as a live tool owner."
+    },
+    {
+      "sha": "19c1710a88a2c87c159d76269dacdf0b17ddd9f4",
+      "disposition": "port",
+      "notes": "Reuse ordered entries, attachment previews and rendered history during text streaming. Include Not Codex task plans in stable timestamp ordering."
+    },
+    {
+      "sha": "076d753ae6cb97136b6b4199fb8fc0b379282dba",
+      "disposition": "port",
+      "notes": "Skip checkpoint lookups during text updates. Derive revert counts with the timeline and keep rollback unavailable for side chats."
+    },
+    {
+      "sha": "0938476b95fa28f6d626144d6a34b0e20d1dd595",
+      "disposition": "port",
+      "notes": "Hide Thinking while the latest reply streams visible text. Mobile retains its duration indicator without a second thinking label."
+    },
+    {
+      "sha": "c8db8be305056bda6f82f96a43c65db178e62d36",
+      "disposition": "port",
+      "notes": "Use the active V2 run and provider turn for delegated task waits. Both clients also check native task launches and later parent activity."
+    },
+    {
+      "sha": "a6c69be8df7de0ba207a4e12ff3794f6edf9f7a6",
+      "disposition": "port",
+      "notes": "Keep waiting on live subagents after a finished comment in the same turn. Clear the label on newer parent work or a new prompt."
     }
   ]
 }

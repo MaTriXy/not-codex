@@ -1,4 +1,5 @@
 import { readLinkedTasks } from "../peer/LinkedTaskFeed.ts";
+import { readActiveRun } from "./RunProjection.ts";
 import { stillDelegated } from "./DelegatedFollowUp.ts";
 import {
   type BackgroundTaskWait,
@@ -109,8 +110,13 @@ export const readDelegatedTasks = (
       };
     });
     const linkedTasks = yield* readLinkedTasks(sql, threadId);
+    const activeParent =
+      tasks.some(isLiveDelegatedTask) || linkedTasks.some(isLiveDelegatedTask)
+        ? yield* readActiveRun(sql, threadId)
+        : undefined;
     return {
       threadId,
+      ...(activeParent ? { activeParent } : {}),
       tasks,
       ...(linkedTasks.length ? { linkedTasks } : {}),
     } satisfies DelegatedTaskSnapshot;
@@ -146,6 +152,7 @@ export const subscribeDelegatedTasks = Effect.fn("DelegatedTaskFeed.subscribe")(
       }
       if (child === threadId) {
         if (
+          (active && event.type === "thread.session-set") ||
           event.type === "thread.deleted" ||
           event.type === "thread.reverted" ||
           (event.type === "thread.meta-updated" && event.payload.workspaceMove)
