@@ -7028,6 +7028,90 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
   } satisfies Extract<OrchestrationEvent, { type: "thread.message-sent" }>;
 
   it.effect(
+    "refuses a saved shell before sending any rows and keeps the socket fallback for fresh snapshots",
+    () =>
+      Effect.gen(function* () {
+        let snapshots = 0;
+        let projectReads = 0;
+        yield* buildAppUnderTest({
+          layers: {
+            orchestrationEngine: {
+              eventLog: { id: "current", databaseMigration: 81, holds: (id) => id === "current" },
+              latestSequence: Effect.succeed(9),
+              replayShell: (after) => Effect.succeed(after < 3 ? undefined : []),
+            },
+            projectionSnapshotQuery: {
+              getShellProjects: () =>
+                Effect.sync(() => {
+                  projectReads++;
+                  return [];
+                }),
+              getShellSnapshot: () =>
+                Effect.sync(() => {
+                  snapshots++;
+                  return {
+                    snapshotSequence: 9,
+                    projects: [],
+                    threads: [],
+                    updatedAt: "2026-02-01T00:00:00.000Z",
+                  };
+                }),
+            },
+          },
+        });
+        const wsUrl = yield* getWsServerUrl("/ws");
+        yield* Effect.scoped(
+          withWsRpcClient(wsUrl, (client) =>
+            Effect.gen(function* () {
+              const config = yield* client[WS_METHODS.serverGetConfig]({});
+              assert.equal(config.environment.databaseMigration, 81);
+              const subscribe = client[ORCHESTRATION_WS_METHODS.subscribeShell];
+              const held = {
+                afterSequence: 6,
+                eventLogId: "current",
+                httpSnapshotFallback: true,
+                requestCompletionMarker: true,
+                compactIds: true,
+                compactShell: true,
+              } as const;
+              for (const changed of [
+                { eventLogId: "lost" },
+                { afterSequence: 2 },
+                { knownProjectIdentities: "different" },
+              ]) {
+                const refused = yield* subscribe({ ...held, ...changed }).pipe(Stream.runCollect);
+                assert.deepEqual(refused, [{ kind: "snapshot-required" }]);
+              }
+              assert.equal(snapshots, 0);
+              assert.equal(projectReads, 1);
+              const initial = yield* subscribe({
+                afterSequence: 2,
+                eventLogId: "current",
+                requestCompletionMarker: true,
+                compactShell: true,
+              }).pipe(Stream.take(2), Stream.runCollect);
+              assert.equal(initial[0]?.kind, "snapshot");
+              const identities =
+                initial[0]?.kind === "snapshot" ? initial[0].snapshot.projectIdentities : undefined;
+              assert.isString(identities);
+              const resumed = yield* subscribe({
+                ...held,
+                knownProjectIdentities: identities!,
+              }).pipe(Stream.runHead);
+              assert.deepEqual(Option.getOrThrow(resumed), {
+                kind: "synchronized",
+                sequence: 9,
+                eventLogId: "current",
+              });
+              assert.equal(snapshots, 1);
+              assert.equal(projectReads, 2);
+            }),
+          ),
+        );
+      }).pipe(Effect.provide(NodeHttpServer.layerTest), TestClock.withLive),
+  );
+
+  it.effect(
     "replaces stale V2 cursors on compact shell and thread streams and confirms valid replays",
     () =>
       Effect.gen(function* () {
@@ -7502,7 +7586,7 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
               const subscribe = () =>
                 view === "shell"
                   ? client[ORCHESTRATION_WS_METHODS.subscribeShell]({ afterSequence: 1 }).pipe(
-                      Stream.map((item) => (item.kind === "snapshot" ? -1 : item.sequence)),
+                      Stream.map((item) => ("sequence" in item ? item.sequence : -1)),
                     )
                   : client[ORCHESTRATION_WS_METHODS.subscribeThread]({
                       threadId: defaultThreadId,

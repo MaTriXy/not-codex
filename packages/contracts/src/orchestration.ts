@@ -653,6 +653,8 @@ const OrchestrationSynchronized = Schema.Struct({
 });
 
 export const OrchestrationShellSnapshot = Schema.Struct({
+  /** Identities of the repositories resolved when the server loaded this snapshot. */
+  projectIdentities: Schema.optionalKey(Schema.String),
   eventLogId: EventLogId,
   snapshotSequence: NonNegativeInt,
   projects: Schema.Array(OrchestrationProjectShell),
@@ -759,6 +761,7 @@ export type OrchestrationShellStreamEvent = typeof OrchestrationShellStreamEvent
 export const OrchestrationShellStreamItem = withShellWire(
   Schema.Union([
     OrchestrationSynchronized,
+    Schema.Struct({ kind: Schema.Literal("snapshot-required") }),
     Schema.Struct({
       kind: Schema.Literal("snapshot"),
       snapshot: OrchestrationShellSnapshot,
@@ -770,6 +773,9 @@ export const OrchestrationShellStreamItem = withShellWire(
 export type OrchestrationShellStreamItem = typeof OrchestrationShellStreamItem.Type;
 
 export const OrchestrationSubscribeShellInput = Schema.Struct({
+  /** Refuse an unreplayable resume with a single item instead of sending a socket snapshot. */
+  httpSnapshotFallback: Schema.optionalKey(Schema.Literal(true)),
+  knownProjectIdentities: Schema.optionalKey(Schema.String),
   ...EventLogResume,
   ...ShellWireOptions,
   /** Only send field patches when the subscriber can retain and update a full row. */

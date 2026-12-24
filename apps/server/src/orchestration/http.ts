@@ -1,5 +1,5 @@
 import { logIdentity } from "../orchestration-v2/EventLog.ts";
-import { shellWireMarkers } from "../orchestration-v2/ShellStream.ts";
+import { projectIdentitiesDigest, shellWireMarkers } from "../orchestration-v2/ShellStream.ts";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
@@ -55,6 +55,7 @@ export const orchestrationHttpApiLayer = HttpApiBuilder.group(
           return yield* projectionSnapshotQuery.getShellSnapshot().pipe(
             Effect.map((snapshot) => ({
               ...snapshot,
+              projectIdentities: projectIdentitiesDigest(snapshot.projects),
               ...logIdentity(orchestrationEngine.eventLog),
               ...shellWireMarkers({
                 compactShell: args.payload.compactShell === "1",

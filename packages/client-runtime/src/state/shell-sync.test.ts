@@ -5,6 +5,7 @@ import {
   OrchestrationGetSnapshotError,
   type OrchestrationShellSnapshot,
   type OrchestrationShellStreamItem,
+  type OrchestrationSubscribeShellInput,
 } from "@notcodex/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -22,6 +23,7 @@ import {
 } from "../connection/model.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as ConnectionWakeups from "../connection/wakeups.ts";
+import type { CachedShellSnapshot, ShellCacheOrigin } from "../platform/orchestrationCache.ts";
 import * as Persistence from "../platform/persistence.ts";
 import * as RpcSession from "../rpc/session.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
@@ -60,7 +62,223 @@ function session(client: WsRpcProtocolClient): RpcSession.RpcSession {
   };
 }
 
+const savedOrigin = { serverVersion: "1.0.0", databaseMigration: 86, snapshotAt: 0 };
+const held = {
+  ...LIVE_SHELL_SNAPSHOT,
+  snapshotSequence: 42,
+  eventLogId: "saved",
+  projectIdentities: "saved-projects",
+};
+const refreshed = {
+  ...held,
+  snapshotSequence: 5,
+  eventLogId: "restored",
+  projectIdentities: "other-projects",
+};
+const readySession = (client: WsRpcProtocolClient) => ({
+  ...session(client),
+  environment: {
+    environmentId: TARGET.environmentId,
+    label: TARGET.label,
+    serverVersion: "1.0.0",
+    databaseMigration: 86,
+    platform: { os: "darwin" as const, arch: "arm64" as const },
+    capabilities: { repositoryIdentity: true },
+  },
+});
+
+const makeCachedShell = Effect.fn("Test.makeCachedShell")(function* (
+  cached: CachedShellSnapshot,
+  http: Option.Option<OrchestrationShellSnapshot> = Option.some(refreshed),
+) {
+  const inputs = yield* Queue.unbounded<OrchestrationSubscribeShellInput>();
+  const writes = yield* Queue.unbounded<{
+    snapshot: OrchestrationShellSnapshot;
+    origin: ShellCacheOrigin | undefined;
+  }>();
+  const events = yield* Queue.unbounded<OrchestrationShellStreamItem>();
+  const client = {
+    [ORCHESTRATION_WS_METHODS.subscribeShell]: (input: OrchestrationSubscribeShellInput) =>
+      Stream.unwrap(
+        Queue.offer(inputs, input).pipe(
+          Effect.as(
+            Stream.fromQueue(events).pipe(
+              Stream.takeUntil((item) => item.kind === "snapshot-required"),
+            ),
+          ),
+        ),
+      ),
+  } as unknown as WsRpcProtocolClient;
+  const active = yield* SubscriptionRef.make<Option.Option<RpcSession.RpcSession>>(
+    Option.some(readySession(client)),
+  );
+  const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+    target: TARGET,
+    state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
+    session: active,
+    prepared: yield* SubscriptionRef.make(Option.some(PREPARED)),
+    connect: Effect.void,
+    disconnect: Effect.void,
+    retryNow: Effect.void,
+  });
+  const cache = Persistence.EnvironmentCacheStore.of({
+    loadShell: () => Effect.succeed(Option.some(cached)),
+    saveShell: (_id, snapshot, origin) =>
+      Queue.offer(writes, { snapshot, origin }).pipe(Effect.asVoid),
+    loadThread: () => Effect.succeedNone,
+    saveThread: () => Effect.void,
+    removeThread: () => Effect.void,
+    loadServerConfig: () => Effect.succeedNone,
+    saveServerConfig: () => Effect.void,
+    loadVcsRefs: () => Effect.succeedNone,
+    saveVcsRefs: () => Effect.void,
+    clear: () => Effect.void,
+  });
+  const calls = yield* Ref.make(0);
+  const shell = yield* makeEnvironmentShellState().pipe(
+    Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+    Effect.provideService(Persistence.EnvironmentCacheStore, cache),
+    Effect.provideService(ShellSnapshotLoader, {
+      load: () => Ref.update(calls, (n) => n + 1).pipe(Effect.as(http)),
+    }),
+  );
+  return {
+    reconnect: () => SubscriptionRef.set(active, Option.some(readySession(client))),
+    next: Queue.take(inputs),
+    calls: Ref.get(calls),
+    writes,
+    send: (item: OrchestrationShellStreamItem) => Queue.offer(events, item),
+    stateAt: (sequence: number) =>
+      SubscriptionRef.changes(shell).pipe(
+        Stream.filter(
+          (state) => Option.getOrUndefined(state.snapshot)?.snapshotSequence === sequence,
+        ),
+        Stream.runHead,
+        Effect.map(Option.getOrThrow),
+      ),
+  };
+});
+
 describe("environment shell synchronization", () => {
+  it.effect("resumes saved rows across sockets and only publishes a verified cursor as live", () =>
+    Effect.gen(function* () {
+      const h = yield* makeCachedShell({ ...held, origin: savedOrigin });
+      expect(yield* h.next).toMatchObject({
+        eventLogId: "saved",
+        afterSequence: 42,
+        knownProjectIdentities: "saved-projects",
+        httpSnapshotFallback: true,
+        requestCompletionMarker: true,
+      });
+      expect(yield* h.calls).toBe(0);
+      yield* h.send({ kind: "cursor", sequence: 45 });
+      expect((yield* h.stateAt(45)).status).toBe("synchronizing");
+      yield* TestClock.adjust("1 second");
+      expect(yield* Queue.size(h.writes)).toBe(0);
+      yield* h.send({ kind: "synchronized", sequence: 47, eventLogId: "next" });
+      expect((yield* h.stateAt(47)).status).toBe("live");
+      yield* TestClock.adjust("1 second");
+      expect(yield* Queue.take(h.writes)).toEqual({
+        snapshot: { ...held, snapshotSequence: 47, eventLogId: "next" },
+        origin: savedOrigin,
+      });
+      yield* h.reconnect();
+      expect(yield* h.next).toMatchObject({
+        eventLogId: "next",
+        afterSequence: 47,
+        httpSnapshotFallback: true,
+      });
+      expect(yield* h.calls).toBe(0);
+      yield* h.send({ kind: "synchronized", sequence: 48, eventLogId: "next" });
+      expect((yield* h.stateAt(48)).status).toBe("live");
+      yield* TestClock.adjust("12 hours");
+      yield* h.reconnect();
+      expect((yield* h.next).afterSequence).toBe(5);
+      expect(yield* h.calls).toBe(1);
+    }),
+  );
+
+  it.effect(
+    "reloads a refused cache over HTTP exactly once and accepts a lower restored cursor",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeCachedShell({ ...held, origin: savedOrigin });
+        expect((yield* h.next).httpSnapshotFallback).toBe(true);
+        yield* h.send({ kind: "snapshot-required" });
+        const retry = yield* h.next;
+        expect(retry).toMatchObject({
+          afterSequence: 5,
+          eventLogId: "restored",
+          requestCompletionMarker: true,
+        });
+        expect(retry.httpSnapshotFallback).toBeUndefined();
+        expect(retry.knownProjectIdentities).toBeUndefined();
+        expect(yield* h.calls).toBe(1);
+        expect((yield* h.stateAt(5)).status).toBe("synchronizing");
+        yield* h.send({ kind: "synchronized", sequence: 7, eventLogId: "restored" });
+        expect((yield* h.stateAt(7)).status).toBe("live");
+        yield* h.reconnect();
+        expect(yield* h.next).toMatchObject({
+          afterSequence: 7,
+          knownProjectIdentities: "other-projects",
+          httpSnapshotFallback: true,
+        });
+        expect(yield* h.calls).toBe(1);
+      }),
+  );
+
+  it.effect("requests a full socket snapshot if a refused cache cannot reload over HTTP", () =>
+    Effect.gen(function* () {
+      const h = yield* makeCachedShell({ ...held, origin: savedOrigin }, Option.none());
+      yield* h.next;
+      yield* h.send({ kind: "snapshot-required" });
+      const retry = yield* h.next;
+      expect(retry.afterSequence).toBeUndefined();
+      expect(retry.httpSnapshotFallback).toBeUndefined();
+      expect(retry.requestCompletionMarker).toBe(true);
+      yield* h.send({ kind: "snapshot", snapshot: refreshed });
+      yield* h.send({ kind: "synchronized", sequence: 6, eventLogId: "restored" });
+      expect((yield* h.stateAt(6)).status).toBe("live");
+      expect(yield* h.calls).toBe(1);
+    }),
+  );
+
+  it.effect("ignores an HTTP snapshot without a log id when the server requires completion", () =>
+    Effect.gen(function* () {
+      const h = yield* makeCachedShell(held, Option.some(LIVE_SHELL_SNAPSHOT));
+      const input = yield* h.next;
+      expect(input.afterSequence).toBeUndefined();
+      expect(input.requestCompletionMarker).toBe(true);
+      yield* h.send({ kind: "snapshot", snapshot: refreshed });
+      yield* h.send({ kind: "synchronized", sequence: 6, eventLogId: "restored" });
+      expect((yield* h.stateAt(6)).status).toBe("live");
+    }),
+  );
+
+  for (const [reason, snapshot] of [
+    ["old format", held],
+    ["different server version", { ...held, origin: { ...savedOrigin, serverVersion: "older" } }],
+    ["different migration", { ...held, origin: { ...savedOrigin, databaseMigration: 85 } }],
+    ["future timestamp", { ...held, origin: { ...savedOrigin, snapshotAt: 1 } }],
+    [
+      "missing event log",
+      { ...LIVE_SHELL_SNAPSHOT, projectIdentities: "saved-projects", origin: savedOrigin },
+    ],
+    [
+      "missing repository identities",
+      { ...LIVE_SHELL_SNAPSHOT, eventLogId: "saved", origin: savedOrigin },
+    ],
+  ] as const) {
+    it.effect(`reloads unverified cache rows with ${reason}`, () =>
+      Effect.gen(function* () {
+        const h = yield* makeCachedShell(snapshot);
+        const input = yield* h.next;
+        expect(input.afterSequence).toBe(5);
+        expect(input.httpSnapshotFallback).toBeUndefined();
+        expect(yield* h.calls).toBe(1);
+      }),
+    );
+  }
   it.effect("publishes live state before persistence and preserves it when ready", () =>
     Effect.gen(function* () {
       const events = yield* Queue.unbounded<OrchestrationShellStreamItem>();

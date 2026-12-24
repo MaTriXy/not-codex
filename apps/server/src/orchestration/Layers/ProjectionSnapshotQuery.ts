@@ -2006,6 +2006,29 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
         }),
       );
 
+  const activeShellProjects = Effect.fn("ProjectionSnapshotQuery.activeShellProjects")(function* (
+    rows: ReadonlyArray<Schema.Schema.Type<typeof ProjectionProjectDbRowSchema>>,
+  ) {
+    const identities = yield* resolveRepositoryIdentitiesForProjects(rows);
+    return Arr.filterMap(rows, (row) =>
+      row.deletedAt === null
+        ? Result.succeed(mapProjectShellRow(row, identities.get(row.projectId) ?? null))
+        : Result.failVoid,
+    );
+  });
+
+  const getShellProjects = Effect.fn("ProjectionSnapshotQuery.getShellProjects")(function* () {
+    const rows = yield* listProjectRows(undefined).pipe(
+      Effect.mapError(
+        toPersistenceSqlOrDecodeError(
+          "ProjectionSnapshotQuery.getShellProjects:query",
+          "ProjectionSnapshotQuery.getShellProjects:decodeRows",
+        ),
+      ),
+    );
+    return yield* activeShellProjects(rows);
+  });
+
   const getShellSnapshot: ProjectionSnapshotQueryShape["getShellSnapshot"] = () =>
     sql
       .withTransaction(
@@ -2078,7 +2101,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
               updatedAt = maxIso(updatedAt, row.updatedAt);
             }
 
-            const repositoryIdentities = yield* resolveRepositoryIdentitiesForProjects(projectRows);
+            const projects = yield* activeShellProjects(projectRows);
             const latestTurnByThread = new Map(
               latestTurnRows.map((row) => [row.threadId, mapLatestTurn(row)] as const),
             );
@@ -2088,13 +2111,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
 
             const snapshot = {
               snapshotSequence: computeSnapshotSequence(stateRows),
-              projects: Arr.filterMap(projectRows, (row) =>
-                row.deletedAt === null
-                  ? Result.succeed(
-                      mapProjectShellRow(row, repositoryIdentities.get(row.projectId) ?? null),
-                    )
-                  : Result.failVoid,
-              ),
+              projects,
               threads: Arr.filterMap(threadRows, (row) =>
                 row.deletedAt === null
                   ? Result.succeed({
@@ -3139,6 +3156,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
     getCommandReadModel,
     getSnapshot,
     getShellSnapshot,
+    getShellProjects,
     getArchivedShellSnapshot,
     getSnapshotSequence,
     getCounts,

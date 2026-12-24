@@ -6,6 +6,10 @@ import {
   ConnectionTargetStore,
   EMPTY_CONNECTION_CATALOG_DOCUMENT,
   EnvironmentCacheStore,
+  cachedShellForEnvironment,
+  decodeStoredShellSnapshot,
+  encodeStoredShellSnapshot,
+  SHELL_SNAPSHOT_CACHE_SCHEMA_VERSION,
   registerConnectionInCatalog,
   removeCatalogValue,
   removeConnectionFromCatalog,
@@ -19,7 +23,6 @@ import {
 } from "@notcodex/client-runtime/connection";
 import {
   EnvironmentId,
-  OrchestrationShellSnapshot,
   OrchestrationThreadDetailSnapshot,
   ServerConfig,
   ThreadId,
@@ -41,14 +44,7 @@ const THREAD_STORE_NAME = "thread";
 const SERVER_CONFIG_STORE_NAME = "server-config";
 const VCS_REFS_STORE_NAME = "vcs-refs";
 const CATALOG_KEY = "document";
-const SHELL_SNAPSHOT_CACHE_SCHEMA_VERSION = 1;
 
-const StoredShellSnapshot = Schema.Struct({
-  schemaVersion: Schema.Literal(SHELL_SNAPSHOT_CACHE_SCHEMA_VERSION),
-  environmentId: EnvironmentId,
-  snapshot: OrchestrationShellSnapshot,
-});
-const StoredShellSnapshotJson = Schema.fromJsonString(StoredShellSnapshot);
 // v2 stores the snapshot sequence alongside the thread so a warm cache can
 // resume via `afterSequence` instead of re-downloading the full thread body.
 // Older v1 entries (no sequence) fail to decode and are treated as a cold cache.
@@ -75,8 +71,6 @@ const StoredVcsRefsJson = Schema.fromJsonString(StoredVcsRefs);
 const ConnectionCatalogDocumentJson = Schema.fromJsonString(ConnectionCatalogDocument);
 const decodeConnectionCatalogDocument = Schema.decodeUnknownEffect(ConnectionCatalogDocumentJson);
 const encodeConnectionCatalogDocument = Schema.encodeEffect(ConnectionCatalogDocumentJson);
-const decodeStoredShellSnapshot = Schema.decodeUnknownEffect(StoredShellSnapshotJson);
-const encodeStoredShellSnapshot = Schema.encodeEffect(StoredShellSnapshotJson);
 const decodeStoredThreadSnapshot = Schema.decodeUnknownEffect(StoredThreadSnapshotJson);
 const encodeStoredThreadSnapshot = Schema.encodeEffect(StoredThreadSnapshotJson);
 const decodeStoredServerConfig = Schema.decodeUnknownEffect(StoredServerConfigJson);
@@ -469,11 +463,7 @@ export const connectionStorageLayer = Layer.effectContext(
             }
             return decodeStoredShellSnapshot(raw).pipe(
               Effect.mapError((cause) => persistenceError("load-shell", cause)),
-              Effect.map((stored) =>
-                stored.environmentId === environmentId
-                  ? Option.some(stored.snapshot)
-                  : Option.none(),
-              ),
+              Effect.map((stored) => cachedShellForEnvironment(stored, environmentId)),
             );
           }),
           Effect.mapError((cause) =>
@@ -482,10 +472,11 @@ export const connectionStorageLayer = Layer.effectContext(
               : persistenceError("load-shell", cause),
           ),
         ),
-      saveShell: (environmentId, snapshot) =>
+      saveShell: (environmentId, snapshot, origin) =>
         Effect.gen(function* () {
           const encoded = yield* encodeStoredShellSnapshot({
             schemaVersion: SHELL_SNAPSHOT_CACHE_SCHEMA_VERSION,
+            ...(origin ? { origin } : {}),
             environmentId,
             snapshot,
           }).pipe(Effect.mapError((cause) => persistenceError("save-shell", cause)));

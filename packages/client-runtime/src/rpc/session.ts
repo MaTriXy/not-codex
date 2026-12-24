@@ -24,6 +24,8 @@ import {
 const SOCKET_OPEN_TIMEOUT = "15 seconds";
 
 export interface RpcSession {
+  /** Available once ready has validated the initial configuration. */
+  readonly environment?: ServerConfig["environment"] | undefined;
   readonly client: WsRpcProtocolClient;
   readonly initialConfig: Effect.Effect<ServerConfig, ConnectionAttemptError>;
   readonly ready: Effect.Effect<void, ConnectionAttemptError>;
@@ -121,9 +123,15 @@ export const make = Effect.gen(function* () {
       Effect.withSpan("environment.websocket.connect"),
     );
     const client = yield* makeWsRpcProtocolClient.pipe(Effect.provide(protocolContext));
+    let environment: ServerConfig["environment"] | undefined;
     const initialConfig = yield* Effect.cached(
       client[WS_METHODS.serverGetConfig]({}).pipe(
         Effect.mapError(mapSessionRpcError),
+        Effect.tap((config) =>
+          Effect.sync(() => {
+            environment = config.environment;
+          }),
+        ),
         Effect.withSpan("environment.initialSync"),
       ),
     );
@@ -140,6 +148,9 @@ export const make = Effect.gen(function* () {
 
     return {
       client,
+      get environment() {
+        return environment;
+      },
       initialConfig,
       ready: Deferred.await(connected).pipe(
         Effect.andThen(initialConfig),
