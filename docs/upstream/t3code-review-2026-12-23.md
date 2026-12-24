@@ -2528,6 +2528,10 @@ The relay sends no task or peer identifiers in the notification.
 
 For background updates, match each job to its original provider and thread.
 Suppress the final alert only when every job belongs to a delegated run.
+The lookup from `0f261d266b` uses the current run index and the task ID index
+from migration 067. Only a launch at or before the wake can own the work.
+A later use of the same ID cannot change the result. The upstream rules for
+creating and joining follow-up tasks still need review.
 Keep an active monitor visible while it produces more output.
 Stop and settlement clear finished work. A queued cancellation leaves the active run alone.
 
