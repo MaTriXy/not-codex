@@ -57,7 +57,10 @@ export interface ProviderAdapterShape<TError> {
    */
   readonly startSession: (
     // Only the matching Claude instance can adopt tasks from a pre-upgrade session.
-    input: ProviderSessionStartInput & { readonly previousClaudeTaskCursor?: unknown },
+    input: ProviderSessionStartInput & {
+      readonly previousClaudeTaskCursor?: unknown;
+      readonly prepareAfterRefresh?: Effect.Effect<void>;
+    },
     fork?: NativeForkPoint,
   ) => Effect.Effect<ProviderSession & { readonly nativeForkId?: string }, TError>;
 
@@ -112,6 +115,8 @@ export interface ProviderAdapterShape<TError> {
    * List currently active provider sessions for this adapter.
    */
   readonly listSessions: () => Effect.Effect<ReadonlyArray<ProviderSession>>;
+  /** Revalidate a resumable idle process immediately before the next normal send. */
+  readonly shouldRefreshSession?: (session: ProviderSession) => Effect.Effect<boolean>;
 
   /**
    * Check whether this adapter owns an active session id.

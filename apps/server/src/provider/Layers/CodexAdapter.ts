@@ -1,3 +1,4 @@
+import type { WatchCodexProgram } from "./CodexProgram.ts";
 /**
  * CodexAdapterLive - Scoped live implementation for the Codex provider adapter.
  *
@@ -73,6 +74,7 @@ const isCodexResumeCursorSchema = Schema.is(CodexResumeCursorSchema);
 const PROVIDER = ProviderDriverKind.make("codex");
 
 export interface CodexAdapterLiveOptions {
+  readonly watchProgram?: WatchCodexProgram;
   readonly instanceId?: ProviderInstanceId;
   readonly environment?: NodeJS.ProcessEnv;
   readonly makeRuntime?: (
@@ -1550,6 +1552,19 @@ function mapToRuntimeEvents(
     ];
   }
 
+  if (event.method === "process/replaced") {
+    return [
+      {
+        type: "runtime.warning",
+        ...runtimeEventBase(event, canonicalThreadId),
+        payload: {
+          message:
+            "Codex was updated outside Not Codex. If a tool failed, send another message to try again.",
+        },
+      },
+    ];
+  }
+
   if (event.method === "process/stderr") {
     const message = event.message ?? "Codex process stderr";
     const isFatal = isFatalCodexProcessStderrMessage(message);
@@ -1671,10 +1686,34 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         }
 
         const existing = sessions.get(input.threadId);
+        if (input.refreshIdleProgramAt !== undefined) {
+          const current =
+            existing && !existing.stopped ? yield* existing.runtime.getSession : undefined;
+          if (
+            !existing ||
+            !current ||
+            !existing.runtime.shouldRefresh ||
+            !isCodexResumeCursorSchema(input.resumeCursor) ||
+            !(yield* existing.runtime.shouldRefresh({
+              ...current,
+              updatedAt: input.refreshIdleProgramAt,
+              resumeCursor: input.resumeCursor,
+            })) ||
+            existing.stopped ||
+            sessions.get(input.threadId) !== existing
+          ) {
+            return yield* new ProviderAdapterValidationError({
+              provider: PROVIDER,
+              operation: "startSession",
+              issue: "The Codex session changed during the update. Retry when the thread is idle.",
+            });
+          }
+        }
         if (existing && !existing.stopped) {
           yield* Effect.suspend(() => stopSessionInternal(existing));
         }
 
+        if (input.prepareAfterRefresh) yield* input.prepareAfterRefresh;
         const serviceTier =
           input.modelSelection?.instanceId === boundInstanceId
             ? getCodexServiceTierOptionValue(input.modelSelection)
@@ -1685,6 +1724,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             : undefined;
         const mcpSession = McpProviderSession.readMcpProviderSession(input.threadId);
         const runtimeInput: CodexSessionRuntimeOptions = {
+          ...(input.refreshIdleProgramAt !== undefined ? { requireResume: true } : {}),
+          ...(options?.watchProgram ? { watchProgram: options.watchProgram } : {}),
           ...(fork ? { fork } : {}),
           ...(reasoningEffort ? { reasoningEffort } : {}),
           threadId: input.threadId,
@@ -2009,6 +2050,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
     respondToUserInput,
     stopSession,
     listSessions,
+    shouldRefreshSession: (session) =>
+      Effect.gen(function* () {
+        const owner = sessions.get(session.threadId);
+        if (!owner?.runtime.shouldRefresh || owner.stopped) return false;
+        const refresh = yield* owner.runtime.shouldRefresh(session);
+        return refresh && !owner.stopped && sessions.get(session.threadId) === owner;
+      }),
     hasSession,
     stopAll,
     get streamEvents() {

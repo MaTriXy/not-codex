@@ -481,6 +481,24 @@ describe("openCodexThread", () => {
         },
       };
 
+      const refresh = yield* Effect.exit(
+        openCodexThread({
+          client,
+          threadId: ThreadId.make("thread-1"),
+          runtimeMode: "full-access",
+          cwd: "/tmp/project",
+          requestedModel: "gpt-5.3-codex",
+          serviceTier: undefined,
+          resumeThreadId: "stale-thread",
+          requireResume: true,
+        }),
+      );
+      NodeAssert.equal(refresh._tag, "Failure");
+      NodeAssert.deepEqual(
+        calls.splice(0).map((call) => call.method),
+        ["thread/resume"],
+      );
+
       const opened = yield* openCodexThread({
         client,
         threadId: ThreadId.make("thread-1"),

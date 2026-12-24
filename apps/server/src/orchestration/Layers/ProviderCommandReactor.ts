@@ -824,6 +824,7 @@ const make = Effect.gen(function* () {
     };
     const fork = options?.nativeFork;
     const startProviderSession = (input?: {
+      readonly refreshIdleProgramAt?: string;
       readonly resumeCursor?: unknown;
       readonly provider?: ProviderDriverKind;
     }) =>
@@ -837,6 +838,9 @@ const make = Effect.gen(function* () {
           ...(thread.title ? { title: thread.title } : {}),
           modelSelection: desiredModelSelection,
           ...(input?.resumeCursor !== undefined ? { resumeCursor: input.resumeCursor } : {}),
+          ...(input?.refreshIdleProgramAt
+            ? { refreshIdleProgramAt: input.refreshIdleProgramAt }
+            : {}),
           ...(options?.nativeContinuation &&
           options.returnTo &&
           (preferredProvider === "claudeAgent" || preferredProvider === "opencode")
@@ -938,7 +942,25 @@ const make = Effect.gen(function* () {
               : "The provider continuation identity changed. Start a new thread to keep this session intact.",
         });
       }
-      if (transition.type !== "restart_and_resume" && !shouldRestartForModelChange) {
+      const refreshProgram =
+        transition.type !== "restart_and_resume" &&
+        !shouldRestartForModelChange &&
+        options?.pendingTurnStart === true &&
+        !options.nativeContinuation &&
+        activeSession.provider === "codex" &&
+        currentInstanceId === desiredInstanceId &&
+        activeSession.status === "ready" &&
+        !activeSession.activeTurnId &&
+        !thread.hasPendingApprovals &&
+        !thread.hasPendingUserInput &&
+        nativeThreadIdForSession(activeSession) !== undefined &&
+        providerService.shouldRefreshSession !== undefined &&
+        (yield* providerService.shouldRefreshSession(activeSession));
+      if (
+        transition.type !== "restart_and_resume" &&
+        !shouldRestartForModelChange &&
+        !refreshProgram
+      ) {
         return targetSession;
       }
 
@@ -958,12 +980,14 @@ const make = Effect.gen(function* () {
         previousCwd: activeSession?.cwd,
         desiredCwd: effectiveCwd,
         modelChanged,
+        refreshProgram,
         shouldRestartForModelChange,
         hasResumeCursor: resumeCursor !== undefined,
       });
-      const restartedSession = yield* startProviderSession(
-        resumeCursor !== undefined ? { resumeCursor } : undefined,
-      );
+      const restartedSession = yield* startProviderSession({
+        ...(resumeCursor !== undefined ? { resumeCursor } : {}),
+        ...(refreshProgram ? { refreshIdleProgramAt: activeSession.updatedAt } : {}),
+      });
       yield* Effect.logInfo("provider command reactor restarted provider session", {
         threadId,
         previousSessionId: existingSessionThreadId,

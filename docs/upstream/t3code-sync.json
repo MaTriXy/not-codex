@@ -6928,6 +6928,11 @@
       "sha": "9f25a242a26098cc7a69a983939773242b1d06ce",
       "disposition": "defer",
       "notes": "Verify that the local OpenCode adapter keeps a child approval and accepts a nested question after a parent turn error. The separate upstream OpenCode 2 background call projection and broken-session cleanup remain open."
+    },
+    {
+      "sha": "1fcf4c3115ce53d4927a4e570167606d26eefb30",
+      "disposition": "port",
+      "notes": "Detect replacement of the active Codex executable on Linux and macOS. Warn on the affected turn. Check ownership, pending input and live child turns before restarting the idle process for a normal send. Require the original native thread and defer MCP credential rotation until the final check."
     }
   ]
 }
