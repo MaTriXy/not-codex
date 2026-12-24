@@ -1,3 +1,4 @@
+import { stillDelegated } from "./DelegatedFollowUp.ts";
 import { workspaceBaseRef } from "../checkpointing/Utils.ts";
 import { EventId } from "@notcodex/contracts";
 import type {
@@ -113,6 +114,7 @@ export const makeEventSink = Effect.gen(function* () {
     commandReadModel: OrchestrationReadModel,
     origin: OrchestrationClientOrigin | undefined,
     forkHistory?: ReadonlyArray<ProviderHistoryExchange>,
+    parentTaskStop?: ThreadId,
   ) {
     return yield* sql
       .withTransaction(
@@ -293,6 +295,35 @@ export const makeEventSink = Effect.gen(function* () {
             };
           });
           const events = [...eventBases];
+          // A parent cancellation removes only its own waiting sends. Write
+          // these events before the interrupt so replay still finds the
+          // original run last. A stale interrupt rolls the batch back.
+          if (parentTaskStop && command.type === "run.interrupt") {
+            const base = eventBases[0];
+            if (!base || base.type !== "thread.turn-interrupt-requested")
+              return yield* new OrchestrationCommandInvariantError({
+                commandType: command.type,
+                detail: "Missing delegated interrupt.",
+              });
+            const waiting = yield* sql<{ runId: RunId }>`SELECT e.event_id AS runId
+              FROM orchestration_v2_projection_runs r JOIN orchestration_events e ON e.event_id=r.run_id
+              JOIN orchestration_events original ON original.event_id=${command.runId} AND original.stream_id=e.stream_id
+              WHERE r.thread_id=${command.threadId} AND r.status='queued' AND r.run_id<>${command.runId}
+                AND e.event_type='thread.turn-start-requested' AND e.command_id GLOB 'delegate-*'
+                AND json_extract(e.payload_json,'$.queueAfterActive')=1 AND ${stillDelegated(sql)}
+                AND json_extract(e.metadata_json,'$.delegatedTask.parentThreadId')=${parentTaskStop}
+                AND json_extract(original.metadata_json,'$.delegatedTask.parentThreadId')=${parentTaskStop}
+                AND json_extract(e.metadata_json,'$.delegatedTask.providerInstanceId')=
+                    json_extract(original.metadata_json,'$.delegatedTask.providerInstanceId')
+              ORDER BY r.ordinal`;
+            const removals = waiting.map(({ runId }) => ({
+              ...base,
+              eventId: EventId.make(base.eventId + "-remove-" + runId),
+              payload: { threadId: command.threadId, runId, createdAt: base.occurredAt },
+            }));
+            events.unshift(...removals);
+          }
+
           const promotion =
             command.type === "queued-message.promote-to-steer"
               ? yield* outbox.steering.promotion(command)
@@ -720,23 +751,29 @@ export const makeEventSink = Effect.gen(function* () {
               nextEvent.type === "thread.turn-interrupt-requested" && "turnId" in nextEvent.payload
                 ? (nextEvent.payload.turnId ?? undefined)
                 : undefined;
-            const pendingPrompt =
-              nextEvent.type === "thread.turn-interrupt-requested" &&
-              command.type === "thread.turn.interrupt" &&
-              turnId === undefined
-                ? yield* outbox.runs.pendingPrompt(command.threadId)
+            const queueTarget =
+              nextEvent.type === "thread.turn-interrupt-requested" && turnId === undefined
+                ? command.type === "thread.turn.interrupt"
+                  ? yield* outbox.runs.pendingPrompt(command.threadId)
+                  : parentTaskStop &&
+                      command.type === "run.interrupt" &&
+                      "runId" in nextEvent.payload &&
+                      nextEvent.payload.runId !== command.runId
+                    ? nextEvent.payload.runId
+                    : undefined
                 : undefined;
             const cancellation =
-              command.type === "queued-run.cancel" ||
-              (command.type === "run.interrupt" && turnId === undefined)
-                ? command
-                : pendingPrompt && command.type === "thread.turn.interrupt"
-                  ? {
-                      type: "queued-run.cancel" as const,
-                      runId: pendingPrompt,
-                      threadId: command.threadId,
-                      commandId: command.commandId,
-                    }
+              queueTarget &&
+              (command.type === "run.interrupt" || command.type === "thread.turn.interrupt")
+                ? {
+                    type: "queued-run.cancel" as const,
+                    runId: queueTarget,
+                    threadId: command.threadId,
+                    commandId: command.commandId,
+                  }
+                : command.type === "queued-run.cancel" ||
+                    (command.type === "run.interrupt" && turnId === undefined)
+                  ? command
                   : undefined;
             if (nextEvent.type === "thread.turn-interrupt-requested" && cancellation) {
               const queuedMessageId = yield* outbox.cancelQueued(

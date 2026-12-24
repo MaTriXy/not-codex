@@ -7823,6 +7823,292 @@ describe("ProviderCommandReactor", () => {
     },
   );
 
+  it.each([
+    "deliver",
+    "task-stop",
+    "multiple",
+    "question",
+    "recover-pending",
+    "held",
+    "panel-stop",
+    "parent-stop",
+    "remove",
+    "edit",
+    "restart",
+  ] as const)("handles a delegated queue with independent user work for %s", async (scenario) => {
+    const options =
+      scenario === "restart" || scenario === "recover-pending"
+        ? {
+            baseDir: NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-delegate-queue-")),
+            fileBacked: true,
+          }
+        : {};
+    const h = await createHarness(options);
+    const tasks = await h.delegated();
+    const turn = turnFor("thread-1");
+    const instanceId = ProviderInstanceId.make("codex");
+    const { scope, input } = delegationFixture(turn, instanceId);
+    try {
+      await h.runEffect(h.engine.dispatch(turn));
+      await waitFor(async () => (await h.history()).runs[0]?.status === "running");
+      await makeActiveSessionSetter(h, turn, instanceId)("turn-1");
+      const firstTurn = asTurnId("first-child");
+      h.sendTurn.mockImplementationOnce((request) =>
+        Effect.succeed({
+          threadId: (request as { threadId: ThreadId }).threadId,
+          turnId: firstTurn,
+        }),
+      );
+      const first = await h.runEffect(tasks.delegate(scope, input));
+      const threadId = first.childThreadId;
+      await waitFor(async () => (await h.history(0, threadId)).runs[0]?.status === "running");
+      await makeActiveSessionSetter(h, { ...turn, threadId }, instanceId)(firstTurn);
+      const send = {
+        threadId,
+        message: "Also check the logs",
+        mode: "queue" as const,
+        clientRequestId: "queue-log",
+      };
+      const second = await h.runEffect(tasks.send(scope, send));
+      expect(second).toMatchObject({
+        status: "queued",
+        childThreadId: threadId,
+        workState: "working",
+      });
+      expect(second.taskId).not.toBe(first.taskId);
+      expect((await h.runEffect(tasks.send(scope, send))).runId).toBe(second.runId);
+      expect((await h.taskPanel(scope.threadId)).tasks).toMatchObject([
+        { taskId: first.taskId, status: "running" },
+      ]);
+      expect(h.sendTurn).toHaveBeenCalledTimes(2);
+      if (scenario === "question") {
+        await h.runEffect(
+          h.engine.dispatch({
+            type: "thread.activity.append",
+            threadId,
+            commandId: CommandId.make("ask-while-queued"),
+            createdAt: turn.createdAt,
+            activity: {
+              id: EventId.make("queued-question"),
+              turnId: firstTurn,
+              tone: "info",
+              kind: "user-input.requested",
+              summary: "Question",
+              createdAt: turn.createdAt,
+              payload: {
+                requestId: "ask",
+                questions: [
+                  {
+                    id: "color",
+                    header: "Color",
+                    question: "Which color?",
+                    options: [{ label: "Blue", description: "Dark blue" }],
+                    multiSelect: false,
+                  },
+                ],
+              },
+            },
+          }),
+        );
+        const active = await h.runEffect(tasks.status(scope, first.taskId));
+        expect(active.pendingQuestionRequestIds).toHaveLength(1);
+        expect(active.workState).toBe("needs_input");
+        const queued = await h.runEffect(tasks.status(scope, second.taskId));
+        expect(queued.workState).toBe("working");
+        expect(queued.pendingQuestionRequestIds).toBeUndefined();
+        await h.runEffect(tasks.cancel(scope, second.taskId));
+        expect(
+          (await h.runEffect(tasks.status(scope, first.taskId))).pendingQuestionRequestIds,
+        ).toEqual(active.pendingQuestionRequestIds);
+        return;
+      }
+      if (scenario === "held") {
+        await h.runEffect(
+          h.engine.dispatch({
+            type: "run.interrupt",
+            threadId,
+            runId: first.runId,
+            commandId: CommandId.make("child-hold"),
+            holdQueue: true,
+          }),
+        );
+        await waitFor(() => h.interruptTurn.mock.calls.length === 1);
+        await finishTaskTurn(h, threadId, firstTurn, "Stopped.");
+        await h.drain();
+        expect((await h.history(0, threadId)).runs[1]).toMatchObject({
+          status: "queued",
+          queueHeld: true,
+        });
+        expect(await h.runEffect(tasks.status(scope, second.taskId))).toMatchObject({
+          status: "queued",
+          workState: "needs_input",
+        });
+        expect((await h.taskPanel(scope.threadId)).tasks).toMatchObject([
+          { taskId: second.taskId, needsInput: true, status: "queued" },
+        ]);
+        expect(
+          await h.stopTask({
+            threadId: scope.threadId,
+            taskId: second.taskId,
+            launchId: EventId.make(second.runId),
+            delegated: true,
+          }),
+        ).toBe("pending");
+        expect((await h.history(0, threadId)).runs[1]?.status).toBe("cancelled");
+        expect(h.interruptTurn.mock.calls).toHaveLength(1);
+        return;
+      }
+      if (scenario === "recover-pending") {
+        await closeHarness();
+        const parked = await createHarness({ ...options, serverActivation: Effect.never });
+        await parked.runEffect(
+          parked.engine.dispatch({
+            type: "thread.turn.interrupt",
+            threadId: scope.threadId,
+            turnId: asTurnId("turn-1"),
+            commandId: CommandId.make("stop-parked-queue"),
+            createdAt: turn.createdAt,
+          }),
+        );
+        await finishTaskTurn(parked, threadId, firstTurn, "Finished after stop.");
+        await closeHarness();
+        const restored = await createHarness(options);
+        await waitFor(
+          async () => (await restored.history(0, threadId)).runs[1]?.status === "cancelled",
+          3000,
+        );
+        await restored.drain();
+        expect(restored.sendTurn).not.toHaveBeenCalled();
+        return;
+      }
+      if (scenario === "multiple") {
+        const third = await h.runEffect(
+          tasks.send(scope, { ...send, message: "Verify again", clientRequestId: "another" }),
+        );
+        expect(third.status).toBe("queued");
+        await h.runEffect(tasks.cancel(scope, first.taskId));
+        const history = await h.history(0, threadId);
+        expect(history.runs.slice(1).map((r) => r.status)).toEqual(["cancelled", "cancelled"]);
+        expect(h.sendTurn).toHaveBeenCalledTimes(2);
+        return;
+      }
+      if (scenario === "remove") {
+        await h.runEffect(tasks.cancel(scope, second.taskId));
+        expect((await h.history(0, threadId)).runs.map((r) => r.status)).toEqual([
+          "running",
+          "cancelled",
+        ]);
+        expect(h.interruptTurn).not.toHaveBeenCalled();
+        return;
+      }
+      if (scenario === "deliver" || scenario === "restart") {
+        const nextTurn = asTurnId("next-child");
+        h.sendTurn.mockImplementationOnce(() => Effect.succeed({ threadId, turnId: nextTurn }));
+        await finishTaskTurn(h, threadId, firstTurn, "Review complete.");
+        expect((await h.runEffect(tasks.status(scope, first.taskId))).summary).toBe(
+          "Review complete.",
+        );
+        await waitFor(
+          async () => (await h.history(0, threadId)).runs[1]?.status === "running",
+          3000,
+        );
+        expect(h.sendTurn.mock.calls[2]?.[0]).toMatchObject({ input: send.message, threadId });
+        await makeActiveSessionSetter(h, { ...turn, threadId }, instanceId)(nextTurn);
+        expect((await h.taskPanel(scope.threadId)).tasks).toMatchObject([
+          { taskId: second.taskId, status: "running" },
+        ]);
+        await finishTaskTurn(h, threadId, nextTurn, "Logs clean.");
+        await h.sweepNotices();
+        await waitFor(
+          () =>
+            h.sendTurn.mock.calls.some(([request]) =>
+              (request as { input: string }).input.includes("Logs clean."),
+            ),
+          3000,
+        );
+        if (scenario === "restart") {
+          await closeHarness();
+          const next = await createHarness(options);
+          McpProviderSession.setMcpProviderSession({
+            ...scope,
+            authorizationHeader: "test",
+            endpoint: "test",
+          });
+          const restored = await next.delegated();
+          expect((await next.runEffect(restored.status(scope, second.taskId))).summary).toBe(
+            "Logs clean.",
+          );
+          expect((await next.runEffect(restored.status(scope, first.taskId))).summary).toBe(
+            "Review complete.",
+          );
+          expect(next.sendTurn).not.toHaveBeenCalled();
+        }
+        return;
+      }
+      if (scenario === "edit") {
+        await h.runEffect(
+          h.engine.dispatch({
+            type: "queued-run.edit",
+            commandId: CommandId.make("edit-agent"),
+            threadId,
+            runId: second.runId,
+            text: "My private update",
+          }),
+        );
+        await expect(h.runEffect(tasks.status(scope, second.taskId))).rejects.toThrow();
+        await expect(
+          h.runEffect(
+            h.engine.dispatch(
+              {
+                type: "queued-run.cancel",
+                threadId,
+                runId: second.runId,
+                commandId: CommandId.make("late-stop"),
+              },
+              { parentTaskStop: scope.threadId },
+            ),
+          ),
+        ).rejects.toThrow(/owned/);
+      }
+      const human = { ...queueAfterActive("human"), threadId };
+      await h.runEffect(h.engine.dispatch(human));
+      if (scenario === "parent-stop") {
+        await h.runEffect(
+          h.engine.dispatch({
+            type: "thread.turn.interrupt",
+            threadId: turn.threadId,
+            turnId: asTurnId("turn-1"),
+            commandId: CommandId.make("stop-parent-queue"),
+            createdAt: turn.createdAt,
+          }),
+        );
+      } else if (scenario === "panel-stop") {
+        expect(
+          await h.stopTask({
+            threadId: scope.threadId,
+            taskId: first.taskId,
+            launchId: EventId.make(first.runId),
+            delegated: true,
+          }),
+        ).toBe("pending");
+      } else await h.runEffect(tasks.cancel(scope, first.taskId));
+      await waitFor(
+        () =>
+          h.interruptTurn.mock.calls.some(
+            ([req]) => (req as { threadId: ThreadId }).threadId === threadId,
+          ),
+        3000,
+      );
+      const expected = scenario === "edit" ? "queued" : "cancelled";
+      await waitFor(async () => (await h.history(0, threadId)).runs[1]?.status === expected, 2500);
+      const history = await h.history(0, threadId);
+      expect(history.runs[2]).toMatchObject({ userMessageId: human.messageId, status: "queued" });
+      expect(h.sendTurn).toHaveBeenCalledTimes(2);
+    } finally {
+      McpProviderSession.clearMcpProviderSession(scope.threadId);
+    }
+  });
+
   it.each(["permissions", "user", "stop", "race", "background"] as const)(
     "guards a delegated follow-up against %s changes",
     async (scenario) => {

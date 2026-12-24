@@ -1,3 +1,4 @@
+import { stillDelegated } from "./DelegatedFollowUp.ts";
 import {
   type BackgroundTaskWait,
   type CommandId,
@@ -17,7 +18,7 @@ import * as Stream from "effect/Stream";
 import type * as SqlClient from "effect/unstable/sql/SqlClient";
 import type { OrchestrationEngineShape } from "../orchestration/Services/OrchestrationEngine.ts";
 import type { ProjectionSnapshotQueryShape } from "../orchestration/Services/ProjectionSnapshotQuery.ts";
-import { taskReport } from "./TaskNoticeStore.ts";
+import { taskReport, taskNeedsInput } from "./TaskNoticeStore.ts";
 
 type Row = Omit<DelegatedTaskSummary, "needsInput" | "archived" | "background"> & {
   needsInput: number;
@@ -36,14 +37,17 @@ export const readDelegatedTasks = (
     const rows = yield* sql<Row>`WITH history AS (
     SELECT e.event_id, e.command_id, e.stream_id, e.sequence, e.metadata_json,
       r.status IN ('preparing','queued','starting','running','waiting') AS live,
-      row_number() OVER (PARTITION BY e.stream_id ORDER BY e.sequence DESC) AS childRank
+      row_number() OVER (PARTITION BY e.stream_id ORDER BY
+        CASE WHEN r.status IN ('preparing','starting','running','waiting') THEN 0
+             WHEN r.status='queued' THEN 1 ELSE 2 END,
+        CASE WHEN r.status='queued' THEN r.ordinal END,e.sequence DESC) AS childRank
     FROM orchestration_events e
     JOIN orchestration_v2_projection_runs r ON r.run_id=e.event_id AND r.thread_id=e.stream_id
     JOIN projection_threads child ON child.thread_id=e.stream_id AND child.deleted_at IS NULL
     JOIN projection_threads parent ON parent.thread_id=${threadId} AND parent.project_id=child.project_id
       AND parent.deleted_at IS NULL
     WHERE e.event_type='thread.turn-start-requested' AND json_valid(e.metadata_json)
-      AND e.command_id GLOB 'delegate-*'
+      AND e.command_id GLOB 'delegate-*' AND ${stillDelegated(sql)}
       AND json_extract(e.metadata_json,'$.delegatedTask.parentThreadId')=${threadId}
       AND NOT EXISTS (SELECT 1 FROM orchestration_events newer
         WHERE newer.aggregate_kind='thread' AND newer.stream_id IN (${threadId},e.stream_id)
@@ -60,7 +64,7 @@ export const readDelegatedTasks = (
     r.status,r.requested_at AS requestedAt,
     json_extract(r.payload_json,'$.startedAt') AS startedAt,
     json_extract(r.payload_json,'$.completedAt') AS completedAt,
-    e.live AND (t.pending_approval_count>0 OR t.pending_user_input_count>0) AS needsInput,
+    ${taskNeedsInput(sql)} AS needsInput,
     NOT EXISTS(SELECT 1 FROM orchestration_v2_projection_runs newer
       WHERE newer.thread_id=r.thread_id AND newer.ordinal>r.ordinal) AS latest,
     ${taskReport(sql, 512)} AS summary
@@ -184,11 +188,14 @@ export const stopDelegatedTask = Effect.fn("DelegatedTaskFeed.stop")(function* (
   const { tasks } = yield* query.getDelegatedTasks(input.threadId);
   const task = tasks.find((t) => t.taskId === input.taskId && t.launchId === input.launchId);
   if (!task || !canStopDelegatedTask(task)) return "unavailable" as const;
-  yield* engine.dispatch({
-    type: "run.interrupt",
-    commandId,
-    threadId: task.childThreadId,
-    runId: RunId.make(task.launchId),
-  });
+  yield* engine.dispatch(
+    {
+      type: task.status === "queued" ? "queued-run.cancel" : "run.interrupt",
+      commandId,
+      threadId: task.childThreadId,
+      runId: RunId.make(task.launchId),
+    },
+    { parentTaskStop: input.threadId },
+  );
   return "pending" as const satisfies StopSubagentResult;
 });

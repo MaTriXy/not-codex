@@ -1,3 +1,4 @@
+import { stillDelegated, parentStopped } from "./DelegatedFollowUp.ts";
 import { moveWaitingRun } from "@notcodex/shared/waitingRuns";
 import {
   type OrchestrationV2QueuedRunReorder,
@@ -34,6 +35,10 @@ export const makeQueuedRunOrder = Effect.gen(function* () {
       JOIN orchestration_v2_projection_runs waiting ON waiting.run_id=w.effect_id AND waiting.thread_id=w.thread_id AND waiting.status='queued'
       WHERE w.thread_id=${threadId} AND w.status='pending' AND w.effect_type='provider-turn.wait'
         AND (${includeHeld ? 1 : 0}=1 OR COALESCE(json_extract(waiting.payload_json,'$.queueHeld'),0)=0)
+        -- A parent Stop can commit before the cancellation reactor runs.
+        -- Never release its pending send in that interval or during recovery.
+        AND NOT EXISTS (SELECT 1 FROM orchestration_events e WHERE e.event_id=w.effect_id
+          AND e.command_id GLOB 'delegate-*' AND ${stillDelegated(sql)} AND ${parentStopped(sql)})
         AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs r
           WHERE r.thread_id=${threadId} AND r.status IN ('preparing','starting','running'))
         AND NOT EXISTS (SELECT 1 FROM orchestration_v2_effect_outbox p

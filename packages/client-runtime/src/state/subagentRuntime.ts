@@ -376,12 +376,16 @@ export function delegatedTaskAgents(
         completedAt: task.background ? null : task.completedAt,
         updatedAt: task.completedAt ?? task.startedAt ?? task.requestedAt,
         progress: task.needsInput
-          ? "Needs input"
+          ? task.status === "queued"
+            ? "Queue paused"
+            : "Needs input"
           : task.background
             ? "Working in background"
-            : status === "pending"
-              ? "Starting"
-              : null,
+            : task.status === "queued"
+              ? "Queued"
+              : status === "pending"
+                ? "Starting"
+                : null,
         result: task.background ? null : task.summary,
       };
     });

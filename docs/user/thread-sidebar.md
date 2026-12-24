@@ -330,7 +330,7 @@ The desktop app uses your favorites and model order when it selects a different 
 
 Open **Agents** in the right panel to see the tasks and their status.
 Select a task title to open the child thread. On mobile, tap the task name.
-Use **Stop** next to a running task to stop that task only.
+Use **Stop** next to a running task to stop it and remove its pending follow-ups from the parent.
 The panel shows a short result. Open the child thread for the full report.
 Archived tasks leave the list when they finish.
 
@@ -349,7 +349,13 @@ It must read the previous result first if the result has not arrived.
 The child keeps the conversation and checkout. Each follow-up gets a new task ID.
 The Agents panel shows one entry for the child. Use the earlier task ID for the earlier report.
 
-The child must be idle. If you sent your own message in that thread, continue there yourself.
+Ask the parent to queue a follow-up while the child works.
+The parent uses `mode: "queue"` to start a separate turn after the current work.
+Use the queued task ID to cancel only that message.
+If the panel shows **Queue paused**, open the child to resume the queue.
+
+Editing a queued message makes it yours. The parent cannot cancel it or read its result.
+If you sent your own message in that thread, continue there yourself.
 The parent cannot take over your conversation.
 
 A question ends the wait. The parent can read it with `notcodex_pending_request`.

@@ -972,6 +972,26 @@ describe("delegated task panel", () => {
     ]);
     expect(delegatedTaskAgents(task.childThreadId, snapshot)).toEqual([]);
   });
+  it("shows queued delegated tasks with their own Stop handle", () => {
+    const [queued] = delegatedTaskAgents(threadId, {
+      threadId,
+      tasks: [{ ...task, status: "queued" }],
+    });
+    expect(queued).toMatchObject({
+      progress: "Queued",
+      status: "pending",
+      stopLaunchId: task.launchId,
+    });
+    expect(canStopSubagent(queued!)).toBe(true);
+  });
+  it("distinguishes a paused queue from a provider question", () => {
+    const [queued] = delegatedTaskAgents(threadId, {
+      threadId,
+      tasks: [{ ...task, status: "queued", needsInput: true }],
+    });
+    expect(queued).toMatchObject({ progress: "Queue paused", status: "waiting" });
+    expect(canStopSubagent(queued!)).toBe(true);
+  });
   it("keeps waiting and background tasks visible and disables stale stops", () => {
     const agents = delegatedTaskAgents(threadId, {
       threadId,

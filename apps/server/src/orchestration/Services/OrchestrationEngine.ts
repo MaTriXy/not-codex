@@ -84,6 +84,7 @@ export interface OrchestrationEngineShape extends SubscriptionReplay {
       readonly pullRequestCaller?: ProviderCaller;
       readonly taskAnswer?: { readonly origin: DelegatedAnswer; readonly caller: ProviderCaller };
       readonly taskNotice?: DelegatedCompletion;
+      readonly parentTaskStop?: DelegatedTaskOrigin["parentThreadId"];
       readonly taskCancellation?: ProviderCaller & {
         readonly parentThreadId: DelegatedTaskOrigin["parentThreadId"];
       };
