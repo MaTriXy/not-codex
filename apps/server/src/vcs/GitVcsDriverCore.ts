@@ -792,8 +792,69 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     },
   );
 
+  const executeWithPolicy = Effect.fnUntraced(function* (input: GitVcsDriver.ExecuteGitInput) {
+    if (!(yield* GitVcsDriver.SuppressRepositoryCommands)) return yield* executeRaw(input);
+    // Git also supports configured hooks outside core.hooksPath. Read names
+    // only. Never include hook commands or filter definitions in diagnostics.
+    const config = yield* executeRaw({
+      operation: "GitVcsDriver.repositoryCommandNames",
+      cwd: input.cwd,
+      args: [
+        "config",
+        "--null",
+        "--name-only",
+        "--get-regexp",
+        "^(hook|filter)\\..+\\.(command|event|process|smudge|clean)$",
+      ],
+      env: { ...input.env, GIT_CONFIG: undefined },
+      allowNonZeroExit: true,
+    });
+    const unavailable = () =>
+      new GitCommandError({
+        ...gitCommandContext(input),
+        detail: "Cannot safely disable repository commands for this Git operation.",
+      });
+    if (config.stdoutTruncated || (config.exitCode !== 0 && config.exitCode !== 1))
+      return yield* unavailable();
+    const args = [
+      "-c",
+      "core.hooksPath=/dev/null",
+      "-c",
+      "core.fsmonitor=false",
+      "-c",
+      "submodule.recurse=false",
+    ];
+    const names = new Set<string>();
+    for (const key of config.stdout.split("\0")) {
+      if (!key) continue;
+      const match = /^(hook|filter)\.(.+)\.(?:command|event|process|smudge|clean)$/.exec(key);
+      const name = match?.[2];
+      if (!name || name.includes("=")) return yield* unavailable();
+      const id = match[1] + "." + name;
+      if (names.has(id)) continue;
+      names.add(id);
+      if (match[1] === "hook") args.push("-c", id + ".enabled=false");
+      else
+        args.push(
+          "-c",
+          id + ".process=",
+          "-c",
+          id + ".clean=",
+          "-c",
+          id + ".smudge=",
+          "-c",
+          id + ".required=false",
+        );
+    }
+    return yield* executeRaw({
+      ...input,
+      args: [...args, ...input.args],
+      env: { ...input.env, GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "" },
+    });
+  });
+
   const execute: GitVcsDriver.GitVcsDriver["Service"]["execute"] = (input) =>
-    executeRaw(input).pipe(
+    executeWithPolicy(input).pipe(
       withMetrics({
         counter: gitCommandsTotal,
         timer: gitCommandDuration,
@@ -2420,7 +2481,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const hasSubmodules = yield* fileSystem
       .exists(path.join(worktreePath, ".gitmodules"))
       .pipe(Effect.orElseSucceed(() => false));
-    if (hasSubmodules) {
+    if (hasSubmodules && !(yield* GitVcsDriver.SuppressRepositoryCommands)) {
       yield* runGit("GitVcsDriver.createWorktree.updateSubmodules", worktreePath, [
         "submodule",
         "update",

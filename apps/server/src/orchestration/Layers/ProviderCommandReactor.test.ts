@@ -6891,6 +6891,90 @@ describe("ProviderCommandReactor", () => {
       },
     );
 
+  it.each([
+    "auto",
+    "prompt",
+    "stop",
+    "stop-prompt",
+    "completed",
+    "completed-prompt",
+    "stale",
+    "replaced",
+    "queued",
+  ] as const)("binds a worktree handoff to its V2 caller (%s)", async (scenario) => {
+    const h = await createHarness();
+    const turn = turnFor("thread-1");
+    const instanceId = ProviderInstanceId.make("codex");
+    const { threadId } = turn;
+    await h.runEffect(h.engine.dispatch(turn));
+    await waitFor(async () => (await h.history()).runs[0]?.status === "running");
+    const run = (await h.history()).runs[0]!;
+    const setActive = makeActiveSessionSetter(h, turn, instanceId);
+    await setActive("turn-1");
+    const destination = NodePath.join(h.stateDir, "new-worktree");
+    NodeFS.mkdirSync(destination, { recursive: true });
+    const command = {
+      ...moveWorkspace,
+      projectId: moveWorkspace.expectedProjectId,
+      worktreePath: destination,
+    };
+    const worktreeHandoff = {
+      runId: run.id,
+      turnId: asTurnId(scenario === "stale" ? "old" : "turn-1"),
+      instanceId,
+      projectRoot: h.projectRoot,
+      branch: "feature-test",
+      messageId: asMessageId("handoff"),
+      isCurrent: () => scenario !== "replaced",
+      ...(scenario.endsWith("prompt") ? { prompt: "Build in the new checkout." } : {}),
+    };
+    if (scenario === "queued") await h.runEffect(h.engine.dispatch(queueAfterActive("waiting")));
+    if (scenario.startsWith("stop"))
+      await h.runEffect(
+        h.engine.dispatch({
+          type: "run.interrupt",
+          threadId,
+          commandId: CommandId.make("stop-handoff"),
+          runId: run.id,
+          reason: "user stop",
+        }),
+      );
+    if (scenario.startsWith("completed")) await setActive(null);
+    const move = h.engine.dispatch(command, { worktreeHandoff });
+    if (["queued", "stale", "replaced"].includes(scenario)) {
+      await expect(h.runEffect(move)).rejects.toThrow();
+      expect((await h.detail())?.worktreePath).toBeNull();
+      return;
+    }
+    const result = await h.runEffect(move);
+    const resume = ["auto", "prompt", "completed-prompt"].includes(scenario);
+    expect(result.worktreeContinuation).toBe(resume);
+    expect(await h.runEffect(move)).toEqual({ ...result, replayed: true });
+    if (resume)
+      await expect(
+        h.runEffect(
+          h.engine.dispatch(command, {
+            worktreeHandoff: { ...worktreeHandoff, prompt: "Another prompt." },
+          }),
+        ),
+      ).rejects.toThrow();
+    await h.drain();
+    expect(await h.detail()).toMatchObject({ worktreePath: destination, branch: "feature-test" });
+    expect(h.stopSession).toHaveBeenCalledTimes(1);
+    expect(h.sendTurn).toHaveBeenCalledTimes(resume ? 2 : 1);
+    const { runs } = await h.history();
+    expect(runs).toHaveLength(resume ? 2 : 1);
+    expect(runs[0]?.status).toBe(scenario.startsWith("completed") ? "completed" : "interrupted");
+    if (resume) {
+      expect(h.startSession.mock.calls[1]?.[1]).toMatchObject({ cwd: destination });
+      expect(h.startSession.mock.calls[1]?.[1]).not.toHaveProperty("resumeCursor");
+      expect(h.sendTurn.mock.calls[1]?.[0]).toMatchObject({
+        history: [{ prompt: "message for thread-1", answer: null }],
+        input: worktreeHandoff.prompt ?? "Continue the current task in the new worktree.",
+      });
+    }
+  });
+
   const interruptedRun = async (driver: "codex" | "claudeAgent" | "opencode" = "codex") => {
     const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-native-"));
     const instanceId = ProviderInstanceId.make(driver);

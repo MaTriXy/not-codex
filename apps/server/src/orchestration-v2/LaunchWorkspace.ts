@@ -52,8 +52,10 @@ export const makeLaunchWorkspace = Effect.gen(function* () {
   }) {
     const { cwd, baseRef } = input;
     let refName = baseRef;
+    let startedFromOrigin = false;
     // The origin preference also applies to projects without a remote.
     if (input.startFromOrigin && (yield* git.remoteExists({ cwd, remoteName: "origin" }))) {
+      startedFromOrigin = true;
       yield* git.fetchRemote({ cwd, remoteName: "origin" });
       refName = (yield* git.resolveRemoteTrackingCommit({
         cwd,
@@ -61,13 +63,14 @@ export const makeLaunchWorkspace = Effect.gen(function* () {
         fallbackRemoteName: "origin",
       })).commitSha;
     }
-    return yield* git.createWorktree({
+    const result = yield* git.createWorktree({
       cwd,
       refName,
       newRefName: input.branch,
       baseRefName: baseRef,
       path: input.path,
     });
+    return { ...result, startedFromOrigin };
   });
 
   const startSetup = Effect.fn("LaunchWorkspace.startSetup")(function* (
@@ -116,9 +119,9 @@ export const makeLaunchWorkspace = Effect.gen(function* () {
         worktreePath,
         detail,
       });
-      return;
+      return { status: "failed" as const, detail };
     }
-    if (result.success.status !== "started") return;
+    if (result.success.status !== "started") return result.success;
     const { scriptId, scriptName, terminalId } = result.success;
     const payload = { scriptId, scriptName, terminalId };
     yield* record("setup-script.requested", "Starting setup script", payload, requestedAt);
@@ -128,6 +131,7 @@ export const makeLaunchWorkspace = Effect.gen(function* () {
       payload,
       DateTime.formatIso(yield* DateTime.now),
     );
+    return { status: "started" as const, scriptName, terminalId };
   });
   return { createWorktree, startSetup };
 });

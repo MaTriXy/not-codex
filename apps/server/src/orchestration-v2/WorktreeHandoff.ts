@@ -1,0 +1,55 @@
+import type {
+  MessageId,
+  OrchestrationThread,
+  ProviderInstanceId,
+  RunId,
+  ThreadId,
+  TurnId,
+} from "@notcodex/contracts";
+import * as Effect from "effect/Effect";
+import * as SqlClient from "effect/unstable/sql/SqlClient";
+
+export interface WorktreeHandoff {
+  readonly runId: RunId;
+  readonly turnId: TurnId;
+  readonly instanceId: ProviderInstanceId;
+  readonly projectRoot: string;
+  readonly branch: string;
+  readonly messageId: MessageId;
+  readonly prompt?: string | undefined;
+  readonly isCurrent: (thread: OrchestrationThread) => boolean;
+}
+export const worktreeContinuationText = (handoff: WorktreeHandoff) =>
+  handoff.prompt ?? "Continue the current task in the new worktree.";
+
+// Capture the actual caller before Git starts. The latest attempt can change
+// without the run ID changing. A Stop can commit before the provider replies.
+export const makeWorktreeCaller = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  return Effect.fn("WorktreeHandoff.caller")(function* (threadId: ThreadId) {
+    const [caller] = yield* sql<{
+      runId: RunId;
+      turnId: TurnId;
+      instanceId: ProviderInstanceId;
+      status: string;
+      stopped: number;
+    }>`SELECT r.run_id AS runId, a.provider_turn_id AS turnId,
+        a.provider_instance_id AS instanceId, r.status,
+        EXISTS(SELECT 1 FROM orchestration_events e
+          WHERE e.aggregate_kind='thread' AND e.stream_id=r.thread_id AND e.sequence>start.event_sequence
+          AND (e.event_type='thread.session-stop-requested' OR (
+            e.event_type='thread.turn-interrupt-requested'
+            AND json_extract(e.payload_json,'$.queuedMessageId') IS NULL
+            AND COALESCE(json_extract(e.payload_json,'$.turnId'),a.provider_turn_id)=a.provider_turn_id
+            AND COALESCE(json_extract(e.payload_json,'$.runId'),r.run_id)=r.run_id
+          ))) AS stopped
+      FROM orchestration_v2_projection_runs r
+      JOIN orchestration_v2_projection_run_attempts a ON a.run_id=r.run_id
+      JOIN orchestration_v2_effect_outbox start ON start.effect_id=r.run_id
+        AND start.effect_type='provider-turn.start' AND start.status='succeeded'
+      WHERE r.thread_id=${threadId} AND a.provider_turn_id IS NOT NULL
+        AND r.ordinal=(SELECT MAX(ordinal) FROM orchestration_v2_projection_runs WHERE thread_id=r.thread_id)
+      ORDER BY a.attempt_ordinal DESC LIMIT 1`;
+    return caller;
+  });
+});

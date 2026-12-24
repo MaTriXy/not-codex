@@ -1565,6 +1565,7 @@ const make = Effect.gen(function* () {
                     ordinal: event.payload.restartAttemptOrdinal,
                   }
                 : undefined,
+              event.payload.worktreeHandoffTurnId,
             ),
           );
     if (handoff === false) return;

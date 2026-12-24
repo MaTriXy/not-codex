@@ -8,6 +8,16 @@ import * as Stream from "effect/Stream";
 import { McpSchema, McpServer } from "effect/unstable/ai";
 import { HttpBody, HttpClient, HttpRouter, HttpServerResponse } from "effect/unstable/http";
 
+import * as Option from "effect/Option";
+import { ProjectId, type OrchestrationThreadShell } from "@notcodex/contracts";
+import { WorktreeRegistrationLive } from "./toolkits/worktree.ts";
+import { ProjectionSnapshotQuery } from "../orchestration/Services/ProjectionSnapshotQuery.ts";
+import { OrchestrationEngineService } from "../orchestration/Services/OrchestrationEngine.ts";
+import { GitWorkflowService } from "../git/GitWorkflowService.ts";
+import { VcsStatusBroadcaster } from "../vcs/VcsStatusBroadcaster.ts";
+import { ProjectSetupScriptRunner } from "../project/ProjectSetupScriptRunner.ts";
+import { layerTest as configLayerTest } from "../config.ts";
+import { SqlitePersistenceMemory } from "../persistence/Layers/Sqlite.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpProviderSession from "./McpProviderSession.ts";
 import { BackgroundWaitRegistrationLive } from "./toolkits/orchestrator/backgroundWait.ts";
@@ -95,6 +105,134 @@ it.effect("routes background_wait only to the current authenticated provider pro
     ),
     Effect.ensuring(Effect.sync(() => McpProviderSession.clearMcpProviderSession(threadId))),
   ),
+);
+
+it.effect(
+  "scopes worktree tools to the current session and forbids setup from supervised threads",
+  () => {
+    const scope = { ...invocation, capabilities: new Set(["worktree"] as const) };
+    const now = "2026-01-01T00:00:00.000Z";
+    const projectId = ProjectId.make("project");
+    const shell: OrchestrationThreadShell = {
+      id: threadId,
+      projectId,
+      title: "Current thread",
+      modelSelection: { instanceId: scope.providerInstanceId, model: "gpt-5" },
+      runtimeMode: "approval-required",
+      interactionMode: "default",
+      branch: "main",
+      worktreePath: null,
+      latestTurn: null,
+      createdAt: now,
+      updatedAt: now,
+      archivedAt: null,
+      settledOverride: null,
+      settledAt: null,
+      session: null,
+      latestUserMessageAt: null,
+      hasPendingApprovals: false,
+      hasPendingUserInput: false,
+      hasActionableProposedPlan: false,
+    };
+    const reads: string[] = [];
+    const services = Layer.mergeAll(
+      configLayerTest("/repo", { prefix: "notcodex-worktree-" }),
+      Layer.mock(ProjectionSnapshotQuery)({
+        getThreadShellById: (id) =>
+          Effect.sync(() => {
+            reads.push(id);
+            return Option.some(shell);
+          }),
+        getProjectShellById: (id) =>
+          Effect.succeed(
+            Option.some({
+              id,
+              title: "Project",
+              workspaceRoot: "/repo",
+              defaultModelSelection: null,
+              scripts: [],
+              createdAt: now,
+              updatedAt: now,
+            }),
+          ),
+      }),
+      Layer.mock(GitWorkflowService)({
+        listRefs: (input) =>
+          Effect.sync(() => {
+            reads.push(input.cwd);
+            return {
+              refs: [],
+              isRepo: true,
+              hasPrimaryRemote: false,
+              nextCursor: null,
+              totalCount: 0,
+            };
+          }),
+      }),
+      Layer.mock(ProjectSetupScriptRunner)({}),
+      Layer.mock(OrchestrationEngineService)({}),
+      Layer.mock(VcsStatusBroadcaster)({}),
+      SqlitePersistenceMemory,
+    );
+    return Effect.gen(function* () {
+      const server = yield* McpServer.McpServer;
+      const handoff = server.tools.find(({ tool }) => tool.name === "notcodex_worktree_handoff");
+      expect(handoff?.tool.annotations?.destructiveHint).toBe(true);
+      const call = (
+        name: string,
+        args: Record<string, unknown>,
+        current: McpInvocationContext.McpInvocationScope = scope,
+      ) =>
+        server
+          .callTool({ name: "notcodex_worktree_" + name, arguments: args })
+          .pipe(
+            Effect.provideService(McpInvocationContext.McpInvocationContext, current),
+            Effect.provideService(McpSchema.McpServerClient, client),
+          );
+      const config = {
+        ...scope,
+        endpoint: "http://localhost/mcp",
+        authorizationHeader: "Bearer test",
+      };
+      McpProviderSession.setMcpProviderSession(config);
+      for (const unauthorized of [
+        invocation,
+        { ...scope, providerSessionId: "old" },
+        { ...scope, environmentId: EnvironmentId.make("another") },
+      ]) {
+        expect((yield* call("list", {}, unauthorized)).isError).toBe(true);
+      }
+      for (const invalid of [
+        { branch: "-b" },
+        { branch: "../elsewhere" },
+        { branch: "feature", path: "/other" },
+        { branch: "feature", threadId: "other" },
+      ])
+        expect((yield* call("handoff", invalid)).isError).toBe(true);
+      expect(reads).toEqual([]);
+      expect((yield* call("list", { cwd: "/other" })).structuredContent).toMatchObject({
+        isRepo: true,
+      });
+      expect(reads).toEqual([threadId, "/repo"]);
+      const denied = yield* call("handoff", { branch: "feature", startFromOrigin: true });
+      expect(denied.isError).toBe(true);
+      expect(denied.content).toContainEqual(
+        expect.objectContaining({ type: "text", text: expect.stringContaining("Full access") }),
+      );
+      McpProviderSession.setMcpProviderSession({ ...config, providerSessionId: "next" });
+      expect((yield* call("list", {})).isError).toBe(true);
+      expect(reads).toEqual([threadId, "/repo", threadId]);
+    }).pipe(
+      Effect.provide(
+        WorktreeRegistrationLive.pipe(
+          Layer.provideMerge(McpServer.McpServer.layer),
+          Layer.provide(services),
+          Layer.provide(NodeServices.layer),
+        ),
+      ),
+      Effect.ensuring(Effect.sync(() => McpProviderSession.clearMcpProviderSession(threadId))),
+    );
+  },
 );
 
 it("normalizes empty successful notification responses to accepted", () => {

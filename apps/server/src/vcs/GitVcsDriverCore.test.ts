@@ -744,6 +744,39 @@ it.layer(TestLayer)("GitVcsDriver core integration", (it) => {
   });
 
   describe("worktree operations", () => {
+    it.effect(
+      "isolates agent worktree creation from hooks and restores the caller's Git policy",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          const { initialBranch } = yield* initRepoWithCommit(cwd);
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const repoHook = path.join(cwd, ".git", "hooks", "post-checkout");
+          yield* fs.writeFileString(repoHook, "#!/bin/sh\ntouch ran-hook\n");
+          yield* fs.chmod(repoHook, 0o755);
+          yield* git(cwd, ["config", "hook.worktree-test.event", "post-checkout"]);
+          yield* git(cwd, ["config", "hook.worktree-test.command", "touch ran-configured-hook"]);
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          const base = yield* makeTmpDir("git-worktrees-");
+          for (const restricted of [true, false]) {
+            const name = restricted ? "agent" : "regular";
+            const target = path.join(base, name);
+            const checkout = driver.createWorktree({
+              cwd,
+              path: target,
+              newRefName: name,
+              refName: initialBranch,
+            });
+            yield* restricted
+              ? checkout.pipe(Effect.provideService(GitVcsDriver.SuppressRepositoryCommands, true))
+              : checkout;
+            assert.strictEqual(yield* fs.exists(path.join(target, "ran-hook")), !restricted);
+            if (restricted)
+              assert.isFalse(yield* fs.exists(path.join(target, "ran-configured-hook")));
+          }
+        }),
+    );
     it.effect("checks out submodules in a new worktree", () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;

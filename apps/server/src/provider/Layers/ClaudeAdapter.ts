@@ -340,6 +340,7 @@ interface ClaudeSessionContext {
   readonly sendLock: Semaphore.Semaphore;
   readonly backgroundLock: Semaphore.Semaphore;
   unbindBackgroundWait?: () => void;
+  handingOffWorktree?: () => boolean;
   selection: ReturnType<typeof compileClaudeSelection>;
   pendingSelection?: ReturnType<typeof compileClaudeSelection>;
   selectionUncertain: boolean;
@@ -394,6 +395,7 @@ interface ClaudeQueryRuntime extends AsyncIterable<SDKMessage> {
   readonly setModel: (model?: string) => Promise<void>;
   readonly setPermissionMode: (mode: PermissionMode) => Promise<void>;
   readonly setMaxThinkingTokens: (maxThinkingTokens: number | null) => Promise<void>;
+  readonly interrupt?: () => Promise<void>;
   readonly close: () => void;
 }
 
@@ -4809,6 +4811,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       yield* Ref.set(contextRef, context);
       sessions.set(threadId, context);
       if (mcpSession) {
+        context.handingOffWorktree = () => McpProviderSession.handingOffWorktree(mcpSession);
         context.unbindBackgroundWait = McpProviderSession.bindBackgroundWait(
           mcpSession,
           (request) =>
@@ -5291,6 +5294,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
   const stopSession: ClaudeAdapterShape["stopSession"] = Effect.fn("stopSession")(
     function* (threadId) {
       const context = yield* requireSession(threadId);
+      // Closing stdin alone lets the CLI process its pending MCP result
+      // during shutdown and start a second request from the old checkout.
+      if (context.handingOffWorktree?.() && context.turnState && context.query.interrupt) {
+        yield* Effect.tryPromise(() => context.query.interrupt!()).pipe(
+          Effect.timeout("1 second"),
+          Effect.ignore({ log: true }),
+        );
+      }
       yield* stopSessionInternal(context, {
         emitExitEvent: true,
       });

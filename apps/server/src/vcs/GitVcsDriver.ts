@@ -39,6 +39,13 @@ import { makeGitVcsDriverCore } from "./GitVcsDriverCore.ts";
 import * as VcsDriver from "./VcsDriver.ts";
 import * as VcsProcess from "./VcsProcess.ts";
 
+// Agent worktree tools can inspect a checkout or create a local branch
+// without authorizing repository commands. Other Git callers retain their policy.
+export const SuppressRepositoryCommands = Context.Reference<boolean>(
+  "notcodex/vcs/SuppressRepositoryCommands",
+  { defaultValue: () => false },
+);
+
 export interface ExecuteGitInput {
   readonly operation: string;
   readonly cwd: string;

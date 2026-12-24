@@ -49,6 +49,26 @@ Files and open terminals stay in their original locations.
 The next message starts a new provider session with recent conversation context.
 You can undo changes from the new workspace only.
 
+## Ask an agent to continue in a worktree
+
+Ask the agent to move this thread to a new branch and continue there.
+Use a Git project in its original checkout. Leave Plan mode first.
+Finish pending approvals and queued or background work.
+
+The agent can check the branch with `notcodex_worktree_status` and list branches with `notcodex_worktree_list`.
+It calls `notcodex_worktree_handoff` as the last action of the turn.
+The server creates a new checkout from the local branch by default.
+Your uncommitted files and open terminals stay in the original checkout.
+
+The next turn uses a new provider session in the worktree.
+It receives recent text from the conversation and any follow-up prompt.
+Select **Stop generation** during the move to prevent that follow-up.
+Check the branch before retrying. Git can finish creating it after you select Stop.
+
+Supervised moves use local refs and skip repository hooks, filters, submodules and setup.
+Full access allows an explicit fetch from origin and runs configured setup by default.
+Set `runSetupScript` to `false` to skip setup.
+
 ## Repair a missing project folder
 
 Use this option if you moved or renamed the project folder outside Not Codex.

@@ -6593,6 +6593,36 @@
       "sha": "62d39bf00d5ddd83a9b36a81321fe9aa4d2502bb",
       "disposition": "port",
       "notes": "Stop nested OpenCode sessions once per request. Wait for child cleanup before reporting interruption or allowing another prompt. Keep native continuation and bounded teardown."
+    },
+    {
+      "sha": "98572a51e2c57def5a9b329b57708fa5c1d23600",
+      "disposition": "port",
+      "notes": "Check the original run and turn in the command queue. Stop suppresses both automatic and prompted worktree continuations, including before provider acknowledgement."
+    },
+    {
+      "sha": "b7c5f86c0719e8f5f941a5aa2ceb8674baa26beb",
+      "disposition": "port",
+      "notes": "Continue an active caller in a fresh workspace with bounded history. Only a supplied prompt continues after natural completion. Keep the Not Codex MCP namespace and thread credential."
+    },
+    {
+      "sha": "6f05e8a8f37a13175aeabda32cc1516d47271b87",
+      "disposition": "port",
+      "notes": "List project refs when an attached checkout is missing or its leftover folder is no longer a Git repository."
+    },
+    {
+      "sha": "b2b382bec757910386f6efb69cd478c4ec4bbbce",
+      "disposition": "port",
+      "notes": "Suppress file and configured hooks for supervised local worktree creation. Skip repository filters, setup, submodule initialization and remote fetch in this path."
+    },
+    {
+      "sha": "236eb22d08911a66bcc00a95337e8c19759a3811",
+      "disposition": "defer",
+      "notes": "Report the live Git branch with the recorded branch as fallback. Updating every thread sharing that checkout still needs the upstream branch sync service."
+    },
+    {
+      "sha": "9f28d61c0d7ea990f6b174238d1c312e2d8cf059",
+      "disposition": "defer",
+      "notes": "The agent worktree move rechecks the destination and Full access before starting setup. General setup terminal permission enforcement still needs a separate review."
     }
   ]
 }
