@@ -1,3 +1,4 @@
+import { PendingRequestInput, QuestionReply } from "../orchestration-v2/DelegatedQuestions.ts";
 import {
   MessageId,
   EnvironmentId,
@@ -39,6 +40,19 @@ export const PeerSend = Schema.Struct({
 export type PeerSend = typeof PeerSend.Type;
 export const PeerSubmission = Schema.Union([PeerTaskRequest, PeerSend]);
 export type PeerSubmission = typeof PeerSubmission.Type;
+export const PeerQuestion = Schema.Struct({
+  ...PeerTaskRef.fields,
+  threadId: ThreadId,
+  action: Schema.Literals(["read", "respond"]),
+  requestId: EventId,
+  answers: PendingRequestInput.fields.answers,
+}).annotate(strict);
+export type PeerQuestion = typeof PeerQuestion.Type;
+export const PeerQuestionOperation = Schema.Struct({
+  name: Schema.Literal("notcodex_pending_request"),
+  arguments: PeerQuestion,
+});
+export const PeerQuestionResult = QuestionReply;
 export const PeerTaskOperation = Schema.Union([
   Schema.Struct({ name: Schema.Literal("notcodex_thread_send"), arguments: PeerSend }),
   Schema.Struct({ name: Schema.Literal("delegate_task"), arguments: PeerTaskRequest }),
@@ -62,6 +76,15 @@ export const TaskResult = Schema.Struct({
   environmentId: Schema.optionalKey(EnvironmentId),
 });
 export type TaskResult = typeof TaskResult.Type;
+// Older linked clients reject the whole task when they see question IDs.
+// Keep reporting needs_input until the caller advertises support.
+export const peerQuestionsHeader = "x-notcodex-task-questions";
+export function peerTaskReply(result: TaskResult, supportsQuestions: boolean): TaskResult {
+  if (supportsQuestions || !result.pendingQuestionRequestIds) return result;
+  const { pendingQuestionRequestIds: _, ...legacy } = result;
+  return legacy;
+}
+
 export const RemoteReceipt = Schema.Struct({
   taskId: PeerTaskId,
   environmentId: EnvironmentId,

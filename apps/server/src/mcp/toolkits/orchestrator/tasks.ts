@@ -103,7 +103,7 @@ export const DelegatedTaskToolkit = Toolkit.make(
   Tool.make("notcodex_pending_request", {
     ...common,
     description:
-      "List, read or answer open questions in a child you delegated. Use the child threadId. Read by requestId. For respond, key answers by each question ID. Answer only from the task or explicit user instructions. Ask the user when unsure. Never send secrets. This tool cannot approve permissions.",
+      "List, read or answer open questions in a child you delegated. Use the child threadId and include environmentId for a linked task. Read by requestId. For respond, key answers by each question ID. Answer only from the task or explicit user instructions. Ask the user when unsure. Never send secrets. This tool cannot approve permissions.",
     parameters: PendingRequestInput,
     success: PendingRequestResult,
   })
@@ -199,9 +199,16 @@ const handlers = Effect.gen(function* () {
         }),
       ).pipe(Effect.mapError(failure)),
     notcodex_pending_request: (input) =>
-      McpInvocationContext.use((scope) => tasks.pendingRequest(scope, input)).pipe(
-        Effect.mapError(failure),
-      ),
+      McpInvocationContext.use((scope) =>
+        Effect.gen(function* () {
+          if (
+            (input.environmentId && input.environmentId !== scope.environmentId) ||
+            input.threadId.startsWith("peer-task-")
+          )
+            return yield* remote.pendingRequest(tasks, scope, input);
+          return yield* tasks.pendingRequest(scope, input);
+        }),
+      ).pipe(Effect.mapError(failure)),
     task_status: ({ taskId }) =>
       McpInvocationContext.use((scope) =>
         Effect.gen(function* () {

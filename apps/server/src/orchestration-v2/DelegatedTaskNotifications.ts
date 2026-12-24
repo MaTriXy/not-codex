@@ -109,12 +109,9 @@ export const makeDelegatedTaskNotifications = Effect.gen(function* () {
     const groups = new Map<RunId, ReadyTask[]>();
     for (const task of ready) {
       if (task.status === "running") {
-        const [id, ...rest] = yield* store.questions.list(
-          task.parentId,
-          task.instanceId,
-          task.childId,
-          true,
-        );
+        const [id, ...rest] = task.taskId.startsWith("remote-")
+          ? yield* store.questions.remote.list(task.taskId, true)
+          : yield* store.questions.list(task.parentId, task.instanceId, task.childId, true);
         if (id) yield* deliver(task, [], [id, ...rest]);
         continue;
       }

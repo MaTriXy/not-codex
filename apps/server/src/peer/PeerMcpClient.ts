@@ -1,4 +1,10 @@
-import { TaskResult, type PeerTaskOperation } from "./TaskProtocol.ts";
+import {
+  peerQuestionsHeader,
+  PeerQuestionResult,
+  type PeerQuestion,
+  TaskResult,
+  type PeerTaskOperation,
+} from "./TaskProtocol.ts";
 import {
   ExecutionEnvironmentDescriptor,
   PeerLinkError,
@@ -68,6 +74,12 @@ const decodeExecutionEnvironmentDescriptor = decode(ExecutionEnvironmentDescript
 const decodeRegistered = decode(registered);
 const decodeDecision = decode(decision);
 const decodeIssued = decode(issued);
+const decodeQuestion = decode(
+  Schema.Union([
+    Schema.Struct({ result: Schema.Struct({ structuredContent: PeerQuestionResult }) }),
+    Schema.Struct({ error: Schema.Struct({ code: Schema.Number }) }),
+  ]),
+);
 const decodeTask = decode(
   Schema.Union([
     Schema.Struct({ result: Schema.Struct({ structuredContent: TaskResult }) }),
@@ -178,6 +190,7 @@ export const makePeerClient = Effect.gen(function* () {
   ) {
     const post = (payload: object, sessionId?: string) =>
       send(origin, "/mcp", HttpBody.jsonUnsafe({ jsonrpc: "2.0", ...payload }), {
+        [peerQuestionsHeader]: "1",
         authorization: "Bearer " + Redacted.value(token),
         accept: "application/json, text/event-stream",
         ...(sessionId ? { "mcp-session-id": sessionId, "mcp-protocol-version": "2025-06-18" } : {}),
@@ -230,12 +243,39 @@ export const makePeerClient = Effect.gen(function* () {
           !value.delivery ||
           !value.messageId)) ||
       !/^peer-task-[A-Za-z0-9_-]{43}$/.test(value.childThreadId) ||
-      value.pendingQuestionRequestIds ||
+      (value.pendingQuestionRequestIds &&
+        (value.workState !== "needs_input" ||
+          value.status !== "running" ||
+          value.liveOwnerTaskId ||
+          value.pendingQuestionRequestIds.length > 128 ||
+          value.pendingQuestionRequestIds.some((id) => id.length > 512))) ||
       value.environmentId ||
       (value.summary?.length ?? 0) > 32000
     )
       return yield* incompatible;
     return value;
   });
-  return { probe, pair, revoke, inspect, open, task };
+  const question = Effect.fn("PeerClient.question")(function* (
+    origin: string,
+    token: Redacted.Redacted<string>,
+    input: PeerQuestion,
+  ) {
+    const post = yield* open(origin, token);
+    const reply = yield* post({
+      id: 2,
+      method: "tools/call",
+      params: { name: "notcodex_pending_request", arguments: input },
+    }).pipe(Effect.flatMap(decodeQuestion));
+    if ("error" in reply)
+      return yield* failure("disabled", "The question was closed or the link changed.");
+    const answer = reply.result.structuredContent;
+    if (
+      input.action === "read"
+        ? !("requestId" in answer) || answer.requestId !== input.requestId
+        : !("sequence" in answer)
+    )
+      return yield* incompatible;
+    return answer;
+  });
+  return { probe, pair, revoke, inspect, open, task, question };
 }).pipe(Effect.provide(FetchHttpClient.layer));

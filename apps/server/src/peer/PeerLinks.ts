@@ -1,4 +1,4 @@
-import type { PeerTaskOperation } from "./TaskProtocol.ts";
+import type { PeerQuestion, PeerTaskOperation } from "./TaskProtocol.ts";
 import {
   PeerAccess,
   PeerLink,
@@ -251,21 +251,33 @@ const make = Effect.gen(function* () {
       { concurrency: 4 },
     );
   });
-  const task = Effect.fn("PeerLinks.task")(function* (
+  const writable = Effect.fn("PeerLinks.writable")(function* (
     id: EnvironmentId,
     secretName: string,
-    operation: PeerTaskOperation,
   ) {
     const row = yield* get(id);
     if (!row || row.secret !== secretName) return yield* unknown();
     if (row.access === "read-only")
       return yield* failure("disabled", "The environment link is read-only.");
-    const { result } = yield* contact(row, (origin, token) =>
-      client.task(origin, token, operation),
-    );
-    return result;
+    return row;
   });
-  return { link, list, inspect, names, unlink, task };
+  const task = Effect.fn("PeerLinks.task")(function* (
+    id: EnvironmentId,
+    secret: string,
+    operation: PeerTaskOperation,
+  ) {
+    const row = yield* writable(id, secret);
+    return (yield* contact(row, (origin, token) => client.task(origin, token, operation))).result;
+  });
+  const question = Effect.fn("PeerLinks.question")(function* (
+    id: EnvironmentId,
+    secret: string,
+    input: PeerQuestion,
+  ) {
+    const row = yield* writable(id, secret);
+    return (yield* contact(row, (origin, token) => client.question(origin, token, input))).result;
+  });
+  return { link, list, inspect, names, unlink, task, question };
 });
 export class PeerLinks extends Context.Service<PeerLinks, Effect.Success<typeof make>>()(
   "notcodex/peer/PeerLinks",
