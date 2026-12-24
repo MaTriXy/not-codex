@@ -26,6 +26,7 @@ import {
   type ProviderSession,
 } from "@notcodex/contracts";
 import { causeErrorTag } from "@notcodex/shared/observability";
+import * as Equal from "effect/Equal";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -265,8 +266,11 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
     threadId: ThreadId,
     providerInstanceId: ProviderInstanceId,
   ) {
-    const servers = yield* settingsService.getSettings.pipe(
-      Effect.map((settings) => resolveMcpServers(settings.mcpServers, threadId, hostEnvironment)),
+    const readServers = (
+      settingsService.getThreadMcpServers?.(threadId) ??
+      settingsService.getSettings.pipe(Effect.map((settings) => settings.mcpServers))
+    ).pipe(Effect.map((settings) => resolveMcpServers(settings, threadId, hostEnvironment)));
+    const servers = yield* readServers.pipe(
       Effect.catch(() =>
         Effect.logWarning("Could not read MCP settings. Using built-in tools only.").pipe(
           Effect.as([]),
@@ -277,7 +281,16 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
       threadId,
       providerInstanceId,
     });
-    if (credential) McpProviderSession.setMcpProviderSession({ ...credential.config, servers });
+    if (credential)
+      McpProviderSession.setMcpProviderSession({
+        ...credential.config,
+        servers,
+        // Compare resolved values, including rotated secrets, only in memory.
+        serversChanged: readServers.pipe(
+          Effect.map((next) => !Equal.equals(servers, next)),
+          Effect.orElseSucceed(() => false),
+        ),
+      });
     return credential;
   });
   const clearMcpSession = (threadId: ThreadId) =>

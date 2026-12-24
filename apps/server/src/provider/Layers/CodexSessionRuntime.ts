@@ -111,6 +111,7 @@ type CodexThreadItem =
   | EffectCodexSchema.V2ThreadRollbackResponse["thread"]["turns"][number]["items"][number];
 
 export interface CodexSessionRuntimeOptions {
+  readonly serversChanged?: Effect.Effect<boolean>;
   readonly mcpSession?: Parameters<typeof codexMcpConfig>[0];
   readonly requireResume?: boolean;
   readonly watchProgram?: WatchCodexProgram;
@@ -2201,7 +2202,12 @@ export const makeCodexSessionRuntime = (
       canReleaseForUpdate: canRelease(),
       shouldRefresh: (expected) =>
         Effect.gen(function* () {
-          if (!(yield* programReplaced) && !(yield* networkChanged)) return false;
+          if (
+            !(yield* programReplaced) &&
+            !(yield* networkChanged) &&
+            !(options.serversChanged && (yield* options.serversChanged))
+          )
+            return false;
           return yield* canRelease(expected);
         }),
       sendTurn: (input) =>

@@ -28,6 +28,7 @@ type BackgroundWait = (request: BackgroundWaitRequest) => Effect.Effect<
 
 export interface McpProviderSessionConfig {
   readonly servers?: ManagedMcpServers;
+  readonly serversChanged?: Effect.Effect<boolean>;
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly providerSessionId: string;

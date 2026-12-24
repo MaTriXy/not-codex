@@ -1,3 +1,4 @@
+import { ThreadToolOverrides } from "@notcodex/contracts";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 import * as SqlSchema from "effect/unstable/sql/SqlSchema";
 import * as Effect from "effect/Effect";
@@ -23,6 +24,7 @@ import {
 const ProjectionThreadDbRow = ProjectionThread.mapFields(
   Struct.assign({
     modelSelection: Schema.fromJsonString(ModelSelection),
+    toolOverrides: Schema.NullOr(Schema.fromJsonString(ThreadToolOverrides)),
     linkedPullRequest: Schema.NullOr(Schema.fromJsonString(ThreadLinkedPullRequest)),
     pullRequestDiscovery: Schema.NullOr(Schema.fromJsonString(ThreadPullRequestDiscovery)),
     additionalPullRequests: Schema.NullOr(
@@ -44,6 +46,7 @@ const makeProjectionThreadRepository = Effect.gen(function* () {
           project_id,
           title,
           model_selection_json,
+          tool_overrides_json,
           runtime_mode,
           interaction_mode,
           branch,
@@ -75,6 +78,7 @@ const makeProjectionThreadRepository = Effect.gen(function* () {
           ${row.projectId},
           ${row.title},
           ${JSON.stringify(row.modelSelection)},
+          ${row.toolOverrides ? JSON.stringify(row.toolOverrides) : null},
           ${row.runtimeMode},
           ${row.interactionMode},
           ${row.branch},
@@ -106,6 +110,7 @@ const makeProjectionThreadRepository = Effect.gen(function* () {
           project_id = excluded.project_id,
           title = excluded.title,
           model_selection_json = excluded.model_selection_json,
+          tool_overrides_json = excluded.tool_overrides_json,
           runtime_mode = excluded.runtime_mode,
           interaction_mode = excluded.interaction_mode,
           branch = excluded.branch,
@@ -144,6 +149,7 @@ const makeProjectionThreadRepository = Effect.gen(function* () {
           project_id AS "projectId",
           title,
           model_selection_json AS "modelSelection",
+          tool_overrides_json AS "toolOverrides",
           runtime_mode AS "runtimeMode",
           interaction_mode AS "interactionMode",
           branch,
@@ -184,6 +190,7 @@ const makeProjectionThreadRepository = Effect.gen(function* () {
           project_id AS "projectId",
           title,
           model_selection_json AS "modelSelection",
+          tool_overrides_json AS "toolOverrides",
           runtime_mode AS "runtimeMode",
           interaction_mode AS "interactionMode",
           branch,

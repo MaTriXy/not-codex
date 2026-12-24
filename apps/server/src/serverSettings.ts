@@ -18,6 +18,12 @@ import {
   DEFAULT_SERVER_SETTINGS,
   isProviderDriverKind,
   type ModelSelection,
+  type McpServerTransport,
+  type McpServers,
+  ThreadToolOverrides,
+  ThreadId,
+  ProjectId,
+  type ProjectSettingsOverrides,
   type ProviderInstanceConfig,
   type ProviderInstanceEnvironmentVariable,
   ProviderDriverKind,
@@ -45,12 +51,17 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as SqlSchema from "effect/unstable/sql/SqlSchema";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 import { writeFileStringAtomically } from "./atomicWrite.ts";
 import * as ServerConfig from "./config.ts";
 import { type DeepPartial, deepMerge } from "@notcodex/shared/Struct";
 import { fromJsonStringPretty, fromLenientJson } from "@notcodex/shared/schemaJson";
-import { applyServerSettingsPatch, canKeepMcpSecrets } from "@notcodex/shared/serverSettings";
+import {
+  resolveMcpSettings,
+  applyServerSettingsPatch,
+  canKeepMcpSecrets,
+} from "@notcodex/shared/serverSettings";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 
 const encodeServerSettings = Schema.encodeEffect(ServerSettings);
@@ -170,23 +181,57 @@ function settingsVariables(settings: ServerSettings) {
       },
     });
   }
-  for (const [instanceId, server] of Object.entries(settings.mcpServers)) {
-    const { transport } = server;
+  const projectSettingsOverrides: Record<string, ProjectSettingsOverrides> = {
+    ...settings.projectSettingsOverrides,
+  };
+  const addTransport = (
+    instanceId: string,
+    transport: McpServerTransport,
+    apply: (next: McpServerTransport) => void,
+    projectId?: string,
+  ) => {
+    const prefix =
+      projectId === undefined
+        ? "mcp"
+        : "project-mcp-" + NodeCrypto.createHash("sha256").update(projectId).digest("hex");
     groups.push({
       instanceId,
       variables: transport.type === "http" ? transport.headers : transport.env,
       secretKey: (name) =>
-        `mcp-${transport.type}-${instanceId}-${NodeCrypto.createHash("sha256").update(name, "utf8").digest("hex")}`,
-      replace: (variables) => {
-        mcpServers[instanceId] = {
-          ...server,
-          transport:
-            transport.type === "http"
-              ? { ...transport, headers: variables }
-              : { ...transport, env: variables },
-        };
-      },
+        [
+          prefix,
+          transport.type,
+          instanceId,
+          NodeCrypto.createHash("sha256").update(name, "utf8").digest("hex"),
+        ].join("-"),
+      replace: (variables) =>
+        apply(
+          transport.type === "http"
+            ? { ...transport, headers: variables }
+            : { ...transport, env: variables },
+        ),
     });
+  };
+  for (const [name, server] of Object.entries(settings.mcpServers)) {
+    addTransport(name, server.transport, (transport) => {
+      mcpServers[name] = { ...server, transport };
+    });
+  }
+  for (const [id, project] of Object.entries(settings.projectSettingsOverrides)) {
+    if (!project.mcpServers) continue;
+    const entries = { ...project.mcpServers };
+    projectSettingsOverrides[id] = { ...project, mcpServers: entries };
+    for (const [name, server] of Object.entries(entries)) {
+      if (server.transport)
+        addTransport(
+          name,
+          server.transport,
+          (transport) => {
+            entries[name] = { ...server, transport };
+          },
+          id,
+        );
+    }
   }
   return {
     groups,
@@ -194,6 +239,8 @@ function settingsVariables(settings: ServerSettings) {
       ...settings,
       providerInstances: providerInstances as ServerSettings["providerInstances"],
       mcpServers,
+      projectSettingsOverrides:
+        projectSettingsOverrides as ServerSettings["projectSettingsOverrides"],
     },
   };
 }
@@ -216,6 +263,9 @@ export class ServerSettingsService extends Context.Service<
 
     /** Read the current settings. */
     readonly getSettings: Effect.Effect<ServerSettings, ServerSettingsError>;
+
+    /** Use the committed thread scope. Only the selected project needs its secrets. */
+    readonly getThreadMcpServers?: (id: ThreadId) => Effect.Effect<McpServers, ServerSettingsError>;
 
     /** Patch settings and persist. Returns the new full settings object. */
     readonly updateSettings: (
@@ -585,6 +635,40 @@ const make = Effect.gen(function* () {
       return copy.settings;
     });
 
+  const threadScope = SqlSchema.findOneOption({
+    Request: ThreadId,
+    Result: Schema.Struct({
+      projectId: ProjectId,
+      overrides: Schema.NullOr(Schema.fromJsonString(ThreadToolOverrides)),
+    }),
+    execute: (id) =>
+      sql`SELECT project_id AS "projectId", tool_overrides_json AS overrides FROM projection_threads WHERE thread_id=${id} AND deleted_at IS NULL`,
+  });
+  const getThreadMcpServers = Effect.fn("ServerSettings.getThreadMcpServers")(function* (
+    id: ThreadId,
+  ) {
+    const settings = yield* getSettingsFromCache;
+    if (
+      Object.keys(settings.mcpServers).length === 0 &&
+      Object.keys(settings.projectSettingsOverrides).length === 0
+    )
+      return {};
+    const row = yield* threadScope(id).pipe(
+      Effect.mapError(
+        (cause) => new ServerSettingsError({ settingsPath, operation: "read-thread-tools", cause }),
+      ),
+    );
+    if (Option.isNone(row)) return {};
+    const { projectId, overrides } = row.value;
+    const project = settings.projectSettingsOverrides[projectId];
+    const scoped = yield* materializeSettingsSecrets({
+      ...settings,
+      providerInstances: {},
+      projectSettingsOverrides: project ? { [projectId]: project } : {},
+    });
+    return resolveMcpSettings(scoped, projectId, overrides ?? undefined);
+  });
+
   const persistSettingsSecrets = (
     current: ServerSettings,
     next: ServerSettings,
@@ -771,6 +855,7 @@ const make = Effect.gen(function* () {
   return {
     start,
     ready: Deferred.await(startedDeferred),
+    getThreadMcpServers,
     getSettings: getSettingsFromCache.pipe(
       Effect.flatMap(materializeSettingsSecrets),
       Effect.map(resolveTextGenerationProvider),
@@ -779,14 +864,25 @@ const make = Effect.gen(function* () {
       writeSemaphore.withPermits(1)(
         Effect.gen(function* () {
           const current = yield* getSettingsFromCache;
-          for (const [name, server] of Object.entries(patch.mcpServers ?? {})) {
-            if (server && !canKeepMcpSecrets(current.mcpServers[name]?.transport, server.transport))
-              return yield* new ServerSettingsError({
-                settingsPath,
-                operation: "normalize",
-                cause: new Error("Enter the MCP credentials again for this destination."),
-              });
-          }
+          const projectEdit = patch.setProjectMcpServer;
+          const invalidDevice = Object.entries(patch.mcpServers ?? {}).some(
+            ([name, server]) =>
+              server && !canKeepMcpSecrets(current.mcpServers[name]?.transport, server.transport),
+          );
+          const invalidProject =
+            projectEdit?.server?.transport &&
+            !canKeepMcpSecrets(
+              current.projectSettingsOverrides[projectEdit.projectId]?.mcpServers?.[
+                projectEdit.name
+              ]?.transport,
+              projectEdit.server.transport,
+            );
+          if (invalidDevice || invalidProject)
+            return yield* new ServerSettingsError({
+              settingsPath,
+              operation: "normalize",
+              cause: new Error("Enter the MCP credentials again for this destination."),
+            });
           const nextPersisted = yield* persistSettingsSecrets(
             current,
             applyServerSettingsPatch(current, patch),

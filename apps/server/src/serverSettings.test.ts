@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   DEFAULT_SERVER_SETTINGS,
+  ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   resolveProviderInstanceEnabled,
@@ -887,6 +888,58 @@ it.layer(NodeServices.layer)("server settings", (it) => {
         },
         automaticGitFetchInterval: 10_000,
       });
+    }).pipe(Effect.provide(makeServerSettingsLayer())),
+  );
+
+  it.effect("isolates same-name MCP secrets by project and removes the project override", () =>
+    Effect.gen(function* () {
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const server = (value: string) => ({
+        enabled: true,
+        transport: {
+          type: "http" as const,
+          url: "https://example.org",
+          headers: [{ name: "Authorization", value, sensitive: true }],
+        },
+      });
+      const alpha = ProjectId.make("alpha");
+      const beta = ProjectId.make("beta");
+      const patch = (projectId: ProjectId, value: string | null) => ({
+        setProjectMcpServer: {
+          projectId,
+          name: "tools",
+          server: value === null ? null : server(value),
+        },
+      });
+      yield* service.updateSettings({ mcpServers: { tools: server("device-secret") } });
+      yield* service.updateSettings(patch(alpha, "alpha-secret"));
+      const settings = yield* service.updateSettings(patch(beta, "beta-secret"));
+      const read = (transport: import("@notcodex/contracts").McpServerTransport | undefined) =>
+        transport?.type === "http" ? transport.headers[0]?.value : undefined;
+      const get = (s: typeof settings, id: ProjectId) =>
+        s.projectSettingsOverrides[id]?.mcpServers?.tools?.transport;
+      assert.equal(read(settings.mcpServers.tools?.transport), "device-secret");
+      assert.equal(read(get(settings, alpha)), "alpha-secret");
+      assert.equal(read(get(settings, beta)), "beta-secret");
+      const view = ServerSettingsModule.redactServerSettingsForClient(settings);
+      assert.equal(read(get(view, alpha)), "");
+      assert.equal(read(get(view, beta)), "");
+      assert.notInclude(yield* fs.readFileString(config.settingsPath), "-secret");
+      const changed = yield* service.updateSettings(patch(alpha, null));
+      assert.isUndefined(get(changed, alpha));
+      assert.equal(read(get(changed, beta)), "beta-secret");
+      const copy = yield* service
+        .updateSettings({
+          setProjectMcpServer: {
+            projectId: alpha,
+            name: "tools",
+            server: view.projectSettingsOverrides[beta]!.mcpServers!.tools!,
+          },
+        })
+        .pipe(Effect.result);
+      assert.equal(copy._tag, "Failure");
     }).pipe(Effect.provide(makeServerSettingsLayer())),
   );
 

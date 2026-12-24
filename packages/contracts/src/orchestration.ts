@@ -1,3 +1,4 @@
+import { McpServerName, ThreadToolOverrides } from "./agentTools.ts";
 import { VcsStatusChangeRequest } from "./git.ts";
 import { PullRequestDetail } from "./pullRequest.ts";
 import { BackgroundTaskWait, NativeForkPoint, ProviderBackgroundWake } from "./providerRuntime.ts";
@@ -516,6 +517,7 @@ export const OrchestrationThread = Schema.Struct({
   // a snoozed thread stays "active" in the model and is only suppressed from
   // the inbox until snoozedUntil passes (or the thread raises its hand).
   // Optional so payloads from pre-snooze servers still decode.
+  toolOverrides: Schema.optional(ThreadToolOverrides),
   snoozedUntil: Schema.optional(Schema.NullOr(IsoDateTime)),
   snoozedAt: Schema.optional(Schema.NullOr(IsoDateTime)),
   // Optional so payloads from pre-pinning servers remain compatible.
@@ -607,6 +609,7 @@ export const OrchestrationThreadShell = Schema.Struct({
   settledAt: Schema.NullOr(IsoDateTime).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
   // See OrchestrationThread.unsettledAt: last re-entry into the active list.
   unsettledAt: Schema.optional(Schema.NullOr(IsoDateTime)),
+  toolOverrides: Schema.optional(ThreadToolOverrides),
   snoozedUntil: Schema.optional(Schema.NullOr(IsoDateTime)),
   snoozedAt: Schema.optional(Schema.NullOr(IsoDateTime)),
   pinnedAt: Schema.optional(Schema.NullOr(IsoDateTime)),
@@ -682,6 +685,7 @@ export const OrchestrationThreadShellPatch = Schema.Struct({
   ),
   settledAt: Schema.optionalKey(Schema.toType(OrchestrationThreadShell.fields.settledAt)),
   unsettledAt: OrchestrationThreadShell.fields.unsettledAt,
+  toolOverrides: OrchestrationThreadShell.fields.toolOverrides,
   snoozedUntil: OrchestrationThreadShell.fields.snoozedUntil,
   snoozedAt: OrchestrationThreadShell.fields.snoozedAt,
   pinnedAt: OrchestrationThreadShell.fields.pinnedAt,
@@ -1005,6 +1009,12 @@ const ThreadPinReorderCommand = Schema.Struct({
 });
 
 const ThreadMetaUpdateCommand = Schema.Struct({
+  setMcpServer: Schema.optionalKey(
+    Schema.Struct({
+      name: McpServerName,
+      enabled: Schema.NullOr(Schema.Boolean),
+    }),
+  ),
   type: Schema.Literal("thread.meta.update"),
   commandId: CommandId,
   threadId: ThreadId,
@@ -1875,6 +1885,7 @@ export const ThreadPinReorderedPayload = Schema.Struct({
 });
 
 export const ThreadMetaUpdatedPayload = Schema.Struct({
+  toolOverrides: Schema.optional(ThreadToolOverrides),
   // Keep the original request for receipt comparison, even if realpath resolved a symlink.
   workspaceMove: Schema.optionalKey(Schema.Struct(WorkspaceMoveFields)),
   providerSwitch: Schema.optionalKey(Schema.Literal(true)),

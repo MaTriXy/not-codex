@@ -60,6 +60,7 @@ export function mergeEnvironmentThread(
     settledOverride: shell.settledOverride,
     settledAt: shell.settledAt,
     unsettledAt: shell.unsettledAt,
+    toolOverrides: shell.toolOverrides,
     snoozedUntil: shell.snoozedUntil,
     snoozedAt: shell.snoozedAt,
     pinnedAt: shell.pinnedAt,

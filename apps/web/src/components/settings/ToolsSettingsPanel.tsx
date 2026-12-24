@@ -1,4 +1,6 @@
-import { canKeepMcpSecrets } from "@notcodex/shared/serverSettings";
+import { useProjects, useThreadShellsForProjectRefs } from "../../state/entities";
+import { threadEnvironment } from "../../state/threads";
+import { canKeepMcpSecrets, resolveMcpSettings } from "@notcodex/shared/serverSettings";
 import { useRef, useState } from "react";
 import { CheckIcon, PlusIcon, WrenchIcon, XIcon } from "lucide-react";
 import * as Schema from "effect/Schema";
@@ -7,6 +9,7 @@ import {
   McpServerConfig,
   McpServerName,
   type McpServers,
+  type McpServerProjectOverride,
   type ProviderInstanceEnvironmentVariable as Variable,
 } from "@notcodex/contracts";
 import { useEnvironmentSettings } from "../../hooks/useSettings";
@@ -25,11 +28,13 @@ const validConfig = Schema.is(McpServerConfig);
 function ServerForm({
   servers,
   initialName,
+  inherited,
   onSave,
   onCancel,
 }: {
   servers: McpServers;
   initialName: string;
+  inherited: boolean;
   onSave: Save;
   onCancel: () => void;
 }) {
@@ -83,7 +88,7 @@ function ServerForm({
     } else if (!command.trim()) return setError("Enter a command.");
     if (!validConfig(config))
       return setError("Check the names and values. Each name must be unique.");
-    if (!canKeepMcpSecrets(source, transport))
+    if (!canKeepMcpSecrets(inherited ? undefined : source, transport))
       return setError("Enter the saved secrets again for the new destination.");
     void onSave(key, config);
   };
@@ -242,21 +247,54 @@ export function ToolsSettingsPanel({
   readonly environmentLabel: string;
   readonly readOnly?: boolean;
 }) {
-  const servers = useEnvironmentSettings(environmentId, (s) => s.mcpServers);
+  const settings = useEnvironmentSettings(environmentId);
+  const projects = useProjects().filter((project) => project.environmentId === environmentId);
+  const [projectKey, setProject] = useState("");
+  const [threadKey, setThread] = useState("");
+  const project = projects.find((item) => item.id === projectKey);
+  const threads = useThreadShellsForProjectRefs(
+    project ? [{ environmentId, projectId: project.id }] : [],
+  );
+  const thread = threads.find((item) => item.id === threadKey);
+  const projectServers = project
+    ? settings.projectSettingsOverrides[project.id]?.mcpServers
+    : undefined;
+  const threadServers = thread?.toolOverrides?.mcpServers;
+  const servers = resolveMcpSettings(settings, project?.id ?? null, thread?.toolOverrides);
   const save = useAtomCommand(serverEnvironment.updateSettings, "MCP server settings");
+  const updateThread = useAtomCommand(threadEnvironment.updateMetadata, "Thread MCP servers");
   const [edit, setEdit] = useState<string | null>(null);
   const [remove, setRemove] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
-  const change: Save = async (name, server) => {
-    if (readOnly || busy) return;
+  const missing = Boolean((projectKey && !project) || (threadKey && !thread));
+  const change = async (name: string, server: McpServerProjectOverride | null) => {
+    if (readOnly || busy || missing) return;
     setBusy(true);
     setFailed(false);
     try {
-      const result = await save({
-        environmentId,
-        input: { patch: { mcpServers: { [name]: server } } },
-      });
+      const persist = async () => {
+        if (thread) {
+          return updateThread({
+            environmentId,
+            input: {
+              threadId: thread.id,
+              setMcpServer: { name, enabled: server?.enabled ?? null },
+            },
+          });
+        }
+        if (project)
+          return save({
+            environmentId,
+            input: { patch: { setProjectMcpServer: { projectId: project.id, name, server } } },
+          });
+        if (server && !server.transport) throw new Error("A device server needs a transport");
+        const deviceServer = server?.transport
+          ? { enabled: server.enabled, transport: server.transport }
+          : null;
+        return save({ environmentId, input: { patch: { mcpServers: { [name]: deviceServer } } } });
+      };
+      const result = await persist();
       if (result._tag === "Success") {
         setEdit(null);
         setRemove(null);
@@ -265,91 +303,188 @@ export function ToolsSettingsPanel({
       setBusy(false);
     }
   };
-  const locked = busy || readOnly || edit !== null;
+  const locked = busy || readOnly || edit !== null || missing;
+  const selectStyle =
+    "h-9 w-full min-w-0 rounded-lg border border-input bg-background px-3 text-sm text-foreground outline-none focus:border-ring focus:ring-2 focus:ring-ring/20";
+  const selectThread = (id: string) => {
+    setThread(id);
+    setRemove(null);
+    setFailed(false);
+  };
   return (
     <SettingsSection title="MCP servers" icon={<WrenchIcon className="size-3.5" />}>
       <SettingsRow
         title={environmentLabel}
         description={
-          "New agent sessions can use these servers alongside Not Codex tools. " +
-          (readOnly ? "You have read-only access." : "Provider configuration files stay unchanged.")
+          readOnly
+            ? "You have read-only access."
+            : thread
+              ? "Switch servers for this thread. Reset a switch to follow the project."
+              : project
+                ? "Project settings override this device. Other projects keep their own settings."
+                : "Set defaults for this device or select a project to customize its servers."
         }
         control={
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              setEdit("");
-              setRemove(null);
-            }}
-            disabled={locked}
-          >
-            <PlusIcon className="size-3.5" />
-            Add server
-          </Button>
+          thread || missing ? null : (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={locked}
+              onClick={() => {
+                setEdit("");
+                setRemove(null);
+              }}
+            >
+              <PlusIcon className="size-3.5" />
+              Add server
+            </Button>
+          )
         }
-      />
-      {Object.entries(servers).map(([name, server]) => (
-        <SettingsRow
-          key={name}
-          title={name}
-          description={server.transport.type === "http" ? "HTTP" : "Command"}
-          control={
-            <div className="flex flex-wrap items-center gap-2">
-              {remove === name ? (
-                <>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={locked}
-                    onClick={() => setRemove(null)}
-                  >
-                    Cancel
-                  </Button>
-                  <Button size="sm" disabled={locked} onClick={() => void change(name, null)}>
-                    Confirm removal
-                  </Button>
-                </>
-              ) : (
-                <>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    disabled={locked}
-                    onClick={() => {
-                      setRemove(null);
-                      setEdit(name);
-                    }}
-                  >
-                    Edit
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    disabled={locked}
-                    onClick={() => setRemove(name)}
-                  >
-                    Remove
-                  </Button>
-                  <Switch
-                    aria-label={"Enable " + name}
-                    checked={server.enabled}
-                    disabled={locked}
-                    onCheckedChange={(checked) =>
-                      void change(name, { ...server, enabled: checked })
-                    }
-                  />
-                </>
-              )}
-            </div>
-          }
-        />
-      ))}
+      >
+        <div className="grid gap-3 py-3 sm:grid-cols-2">
+          <label className="grid min-w-0 gap-1 text-xs">
+            Project
+            <select
+              aria-label="Project"
+              disabled={busy || edit !== null}
+              className={selectStyle}
+              value={projectKey}
+              onChange={(e) => {
+                setProject(e.target.value);
+                selectThread("");
+              }}
+            >
+              <option value="">Device defaults</option>
+              {projects.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.title} · {item.workspaceRoot}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="grid min-w-0 gap-1 text-xs">
+            Thread
+            <select
+              aria-label="Thread"
+              disabled={!project || busy || edit !== null}
+              className={selectStyle}
+              value={threadKey}
+              onChange={(e) => selectThread(e.target.value)}
+            >
+              <option value="">Project defaults</option>
+              {threads.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.title}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        <p className="pb-3 text-xs text-muted-foreground">
+          Codex and Claude pick up changes on the next idle turn. Other agents use them in new
+          sessions.
+        </p>
+      </SettingsRow>
+      {missing ? (
+        <p role="alert" className="p-4 text-sm">
+          This selection is no longer available. Choose another project or thread.
+        </p>
+      ) : null}
+      {!missing &&
+        Object.entries(servers).map(([name, server]) => {
+          const override = projectServers?.[name];
+          const inherited = !!project && !override?.transport;
+          const ownSwitch = threadServers?.[name] !== undefined;
+          const source =
+            thread && ownSwitch
+              ? "Thread"
+              : override?.transport
+                ? "Project server"
+                : override
+                  ? "Project switch"
+                  : "Device";
+          const reset = thread
+            ? ownSwitch
+            : project && override && (!override.transport || settings.mcpServers[name]);
+          const toggle = (enabled: boolean) =>
+            change(name, thread || inherited ? { enabled } : { ...server, enabled });
+          return (
+            <SettingsRow
+              key={name}
+              title={name}
+              description={source + " · " + (server.transport.type === "http" ? "HTTP" : "Command")}
+              control={
+                <div className="flex flex-wrap items-center gap-2">
+                  {remove === name ? (
+                    <>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={locked}
+                        onClick={() => setRemove(null)}
+                      >
+                        Cancel
+                      </Button>
+                      <Button size="sm" disabled={locked} onClick={() => void change(name, null)}>
+                        {reset ? "Confirm reset" : "Confirm removal"}
+                      </Button>
+                    </>
+                  ) : (
+                    <>
+                      {!thread ? (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={locked}
+                          onClick={() => {
+                            setRemove(null);
+                            setEdit(name);
+                          }}
+                        >
+                          {inherited ? "Customize" : "Edit"}
+                        </Button>
+                      ) : null}
+                      {reset ? (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={locked}
+                          onClick={() => {
+                            if (thread || inherited) void change(name, null);
+                            else setRemove(name);
+                          }}
+                        >
+                          Reset
+                        </Button>
+                      ) : !thread && !inherited ? (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={locked}
+                          onClick={() => setRemove(name)}
+                        >
+                          Remove
+                        </Button>
+                      ) : null}
+                      <Switch
+                        aria-label={"Enable " + name}
+                        checked={server.enabled}
+                        disabled={locked}
+                        onCheckedChange={(value) => void toggle(value)}
+                      />
+                    </>
+                  )}
+                </div>
+              }
+            />
+          );
+        })}
       {edit !== null && !readOnly ? (
         <fieldset disabled={busy}>
           <ServerForm
             key={edit}
             initialName={edit}
+            inherited={!!project && !projectServers?.[edit]?.transport}
             servers={servers}
             onSave={change}
             onCancel={() => setEdit(null)}
@@ -357,7 +492,7 @@ export function ToolsSettingsPanel({
         </fieldset>
       ) : null}
       {failed ? (
-        <p className="p-4 text-sm text-destructive-foreground" role="alert">
+        <p role="alert" className="p-4 text-sm text-destructive-foreground">
           Could not save the server settings.
         </p>
       ) : null}
