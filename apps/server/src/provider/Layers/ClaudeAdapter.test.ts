@@ -1091,6 +1091,162 @@ describe("ClaudeAdapterLive", () => {
     );
   });
 
+  it.effect(
+    "reports a Fast mode fallback once per native conversation until speed recovers",
+    () => {
+      const harness = makeHarness();
+      return Effect.gen(function* () {
+        const adapter = yield* ClaudeAdapter;
+        yield* adapter.startSession({
+          threadId: THREAD_ID,
+          provider: ProviderDriverKind.make("claudeAgent"),
+          modelSelection: createModelSelection(
+            ProviderInstanceId.make("claudeAgent"),
+            "claude-opus-4-6",
+            [{ id: "fastMode", value: true }],
+          ),
+          runtimeMode: "full-access",
+        });
+        let frame = 0;
+        const emit = (data: Record<string, unknown>) =>
+          harness.query.emit({
+            type: "system",
+            session_id: "fast-session",
+            uuid: "fast-" + frame++,
+            ...data,
+          } as unknown as SDKMessage);
+        const run = Effect.fnUntraced(function* (
+          speeds: readonly (string | null)[],
+          result: Record<string, unknown> = {},
+          refused = false,
+        ) {
+          const turn = yield* adapter.sendTurn({
+            threadId: THREAD_ID,
+            input: "Review",
+            attachments: [],
+          });
+          emit({ subtype: "init", model: "claude-opus-4-6" });
+          if (refused)
+            emit({
+              subtype: "notification",
+              priority: "high",
+              text: "No credits",
+              key: "fast-mode-overage-rejected",
+            });
+          for (const speed of speeds)
+            emit({
+              type: "assistant",
+              parent_tool_use_id: null,
+              message: {
+                role: "assistant",
+                usage: { speed },
+                content: [{ type: "text", text: "Hi." }],
+              },
+            });
+          emit({
+            type: "assistant",
+            parent_tool_use_id: "child",
+            message: { role: "assistant", usage: { speed: "standard" }, content: [] },
+          });
+          emit({ type: "result", subtype: "success", is_error: false, errors: [], ...result });
+          const events = yield* adapter.streamEvents.pipe(
+            Stream.takeUntil((e) => e.type === "turn.completed"),
+            Stream.runCollect,
+          );
+          return Array.from(events).flatMap((e) => {
+            if (e.type !== "runtime.warning") return [];
+            assert.equal(e.turnId, turn.turnId);
+            return [e.payload.message];
+          });
+        });
+        assert.deepEqual(yield* run([null]), []);
+        assert.deepEqual(
+          yield* run([null], { fast_mode_state: "off", fast_mode_disabled_reason: "pending" }),
+          [],
+        );
+        assert.deepEqual(yield* run(["standard"], { origin: { kind: "task-notification" } }), []);
+        assert.deepEqual(yield* run([], { fast_mode_state: "off" }), []);
+        assert.deepEqual(yield* run([null], {}, true), ["No credits"]);
+        assert.deepEqual(yield* run(["standard"], {}, true), []);
+        assert.deepEqual(yield* run(["fast"]), []);
+        assert.deepEqual(yield* run([null], { fast_mode_state: "cooldown" }), [
+          "Claude reached a rate limit for Fast mode. Claude is answering at standard speed.",
+        ]);
+        assert.deepEqual(
+          yield* run(["fast", null], {
+            fast_mode_state: "off",
+            fast_mode_disabled_reason: "model_not_allowed",
+          }),
+          ["This model does not support Fast mode. Claude is answering at standard speed."],
+        );
+        assert.deepEqual(yield* run(["fast", "standard"]), [
+          "Claude did not apply Fast mode. Claude is answering at standard speed.",
+        ]);
+      }).pipe(
+        Effect.provideService(Random.Random, makeDeterministicRandomService()),
+        Effect.provide(harness.layer),
+      );
+    },
+  );
+
+  it.effect.each([true, false])(
+    "does not report a Fast mode fallback if steering changes the request (%s)",
+    (startFast) => {
+      const harness = makeHarness();
+      return Effect.gen(function* () {
+        const adapter = yield* ClaudeAdapter;
+        const model = (enabled: boolean) =>
+          createModelSelection(ProviderInstanceId.make("claudeAgent"), "claude-opus-4-6", [
+            { id: "fastMode", value: enabled },
+          ]);
+        const { threadId } = yield* adapter.startSession({
+          threadId: THREAD_ID,
+          provider: ProviderDriverKind.make("claudeAgent"),
+          runtimeMode: "full-access",
+          modelSelection: model(startFast),
+        });
+        const turn = yield* adapter.sendTurn({ threadId, input: "Review", attachments: [] });
+        harness.query.applyFlagSettings = async () => {};
+        for (const enabled of startFast ? [false, true] : [true]) {
+          yield* adapter.sendTurn({
+            threadId,
+            input: "Follow up",
+            attachments: [],
+            modelSelection: model(enabled),
+            steer: { expectedTurnId: turn.turnId, clientUserMessageId: "follow-" + enabled },
+          });
+        }
+        harness.query.emit({
+          type: "assistant",
+          uuid: "reply",
+          session_id: "test",
+          parent_tool_use_id: null,
+          message: {
+            role: "assistant",
+            content: [{ type: "text", text: "Hi" }],
+            usage: { speed: "standard" },
+          },
+        } as unknown as SDKMessage);
+        harness.query.emit({
+          type: "result",
+          subtype: "success",
+          uuid: "result",
+          session_id: "test",
+          fast_mode_state: "off",
+          is_error: false,
+        } as unknown as SDKMessage);
+        const events = yield* adapter.streamEvents.pipe(
+          Stream.takeUntil((e) => e.type === "turn.completed"),
+          Stream.runCollect,
+        );
+        assert.isFalse(Array.from(events).some((e) => e.type === "runtime.warning"));
+      }).pipe(
+        Effect.provideService(Random.Random, makeDeterministicRandomService()),
+        Effect.provide(harness.layer),
+      );
+    },
+  );
+
   it.effect("ignores claude fast mode for non-opus models", () => {
     const harness = makeHarness();
     return Effect.gen(function* () {
@@ -3772,6 +3928,86 @@ describe("ClaudeAdapterLive", () => {
     );
   });
 
+  it.effect("keeps a Claude remote launch running until its native completion", () => {
+    const harness = makeHarness();
+    return Effect.gen(function* () {
+      const adapter = yield* ClaudeAdapter;
+      yield* adapter.startSession({
+        threadId: THREAD_ID,
+        provider: ProviderDriverKind.make("claudeAgent"),
+        runtimeMode: "full-access",
+      });
+      yield* adapter.sendTurn({ threadId: THREAD_ID, input: "Review", attachments: [] });
+      let n = 0;
+      const emit = (data: Record<string, unknown>) =>
+        harness.query.emit({
+          type: "system",
+          session_id: "remote-session",
+          uuid: "remote-" + n++,
+          ...data,
+        } as unknown as SDKMessage);
+      emit({
+        type: "stream_event",
+        parent_tool_use_id: null,
+        event: {
+          type: "content_block_start",
+          index: 0,
+          content_block: { type: "tool_use", id: "launch", name: "Agent", input: {} },
+        },
+      });
+      emit({
+        type: "stream_event",
+        parent_tool_use_id: null,
+        event: { type: "content_block_stop", index: 0 },
+      });
+      emit({
+        subtype: "task_started",
+        task_id: "remote",
+        tool_use_id: "launch",
+        task_type: "remote_agent",
+        description: "Review",
+      });
+      emit({
+        type: "user",
+        parent_tool_use_id: null,
+        tool_use_result: { status: "remote_launched", agentId: "remote" },
+        message: {
+          role: "user",
+          content: [{ type: "tool_result", tool_use_id: "launch", content: "Started" }],
+        },
+      });
+      emit({ type: "result", subtype: "success", is_error: false, errors: [] });
+      emit({
+        subtype: "task_notification",
+        task_id: "remote",
+        tool_use_id: "launch",
+        status: "completed",
+        summary: "Review completed",
+      });
+      const events = Array.from(
+        yield* adapter.streamEvents.pipe(
+          Stream.takeUntil((e) => e.type === "task.completed"),
+          Stream.runCollect,
+        ),
+      );
+      assert.deepEqual(
+        events
+          .filter((e) => e.type.startsWith("task.") || e.type === "turn.completed")
+          .map((e) => e.type),
+        ["task.started", "turn.completed", "task.completed"],
+      );
+      assert.isTrue(
+        events.some((event) => event.type === "item.completed" && event.itemId === "launch"),
+      );
+      const done = events.at(-1);
+      if (done?.type !== "task.completed") return assert.fail("Expected task completion");
+      assert.equal(done.payload.summary, "Review completed");
+    }).pipe(
+      Effect.provideService(Random.Random, makeDeterministicRandomService()),
+      Effect.provide(harness.layer),
+    );
+  });
+
   it.effect("task.started carries model/effort; subagent snapshots refine the model", () => {
     const harness = makeHarness();
     return Effect.gen(function* () {
@@ -5353,6 +5589,7 @@ describe("ClaudeAdapterLive", () => {
     "nested",
     "during launch",
     "moved back",
+    "resumed",
     "after reply",
     "later turn",
     "stop",
@@ -5395,14 +5632,40 @@ describe("ClaudeAdapterLive", () => {
         task_id: "review",
         task_type: "local_agent",
         description: "Check changes",
+        ...(when === "resumed" ? { run_id: "run-1" } : {}),
         is_backgrounded:
           when === "during launch" ||
+          when === "resumed" ||
           when === "moved back" ||
           when === "stop" ||
           when === "task ended",
         ...(when === "nested" ? { parent_task_id: "root" } : {}),
       });
       yield* next("task.started");
+      if (when === "resumed") {
+        const old = permission(
+          "Bash",
+          { command: "pwd" },
+          { agentID: "review", toolUseID: "previous", signal: new AbortController().signal },
+        );
+        yield* next("request.opened");
+        emit({
+          subtype: "task_progress",
+          task_id: "review",
+          run_id: "run-2",
+          description: "Resuming",
+        });
+        emit({
+          subtype: "task_started",
+          task_id: "review",
+          task_type: "local_agent",
+          run_id: "run-2",
+          is_backgrounded: true,
+          description: "Check changes",
+        });
+        yield* next("task.started");
+        assert.equal(((yield* Effect.promise(() => old)) as PermissionResult).behavior, "deny");
+      }
       if (when === "moved back") {
         emit({ subtype: "task_updated", task_id: "review", patch: { is_backgrounded: false } });
         yield* next("task.updated");
@@ -5430,6 +5693,28 @@ describe("ClaudeAdapterLive", () => {
         opened.payload.backgroundAgent,
         foreground ? undefined : { taskId: RuntimeTaskId.make("review"), title: "Check changes" },
       );
+      if (when === "resumed") {
+        const stale = { task_id: "review", run_id: "run-1" };
+        emit({ ...stale, subtype: "task_notification", status: "completed", summary: "Old reply" });
+        emit({ ...stale, subtype: "task_updated", patch: { status: "killed" } });
+        emit({ ...stale, subtype: "task_progress", description: "Old progress" });
+        emit({
+          ...stale,
+          subtype: "task_started",
+          task_type: "local_agent",
+          description: "Old launch",
+        });
+        emit({
+          subtype: "task_progress",
+          task_id: "review",
+          run_id: "run-2",
+          description: "Current progress",
+        });
+        const progress = yield* Stream.runHead(adapter.streamEvents);
+        if (progress._tag !== "Some" || progress.value.type !== "task.progress")
+          return assert.fail("A stale frame reached the resumed agent");
+        assert.equal(progress.value.payload.description, "Current progress");
+      }
       if (when === "after reply") yield* later();
       if (when === "stop") yield* adapter.stopSession(THREAD_ID);
       else if (when === "task ended")

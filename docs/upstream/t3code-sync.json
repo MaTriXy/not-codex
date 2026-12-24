@@ -7508,6 +7508,21 @@
       "sha": "424926e287839a03ad0ecca95090303a60114677",
       "disposition": "port",
       "notes": "Track live Claude background agent approvals on the session. Preserve task ID and name across later turns, abort and stop. Cancel a lost agent approval on restart. Keep ordinary approvals and the independent saved question path."
+    },
+    {
+      "sha": "b9f893d2c0e9f1ec7d4d951dd4b44189b8e954de",
+      "disposition": "port",
+      "notes": "Track native task runs within each Claude process. Discard stale starts, progress, updates and completions before they affect usage, Stop or a resumed agent's approvals."
+    },
+    {
+      "sha": "baf7ced9c30d2963b698086223a07280e71cf4fe",
+      "disposition": "already-present",
+      "notes": "The Claude adapter completes the Agent tool item independently of the native task. Added a regression test for a remote_launched response followed by the parent result and a later task_notification."
+    },
+    {
+      "sha": "6f5d4bcfb7fffeb275bf02416597119f6a21094f",
+      "disposition": "port",
+      "notes": "Explain a Claude Fast mode fallback in the existing work log. Use the last parent reply, CLI refusal and final result. Suppress repeats until Fast resumes or a new request turns it off."
     }
   ]
 }

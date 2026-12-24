@@ -25,6 +25,10 @@ Select **Details** to identify the command that needs attention.
 You can snooze a waiting thread unless it needs your input.
 You can settle the thread after Claude releases the wait or the task ends.
 
+An agent can request approval after the parent replies.
+Check the agent name and the command before you approve.
+If Claude resumes an agent, an earlier run cannot use the approval for the new run.
+
 Select **Stop** to end the session and stop all its background work.
 Reloading the page keeps the list while the same Claude process runs.
 
@@ -41,6 +45,12 @@ You do not need to send another prompt.
 
 Messages already in the queue keep their saved model. If Plan mode
 prevents a live change, automatic replies keep the current model.
+
+## Fast mode
+
+If you select Fast mode, Claude can still answer at standard speed.
+Check the work log for the reason when Claude reports a fallback.
+Not Codex shows the warning once per conversation until Fast mode resumes or you send a request with Fast mode off.
 
 ## Missing Claude conversations
 
