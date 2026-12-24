@@ -89,6 +89,43 @@ const encode = Schema.encodeSync(OrchestrationThreadStreamItem);
 const decode = Schema.decodeUnknownSync(OrchestrationThreadStreamItem);
 const roundtrip = (item: Item) => decode(JSON.parse(JSON.stringify(encode(item))));
 describe("V2 thread text deltas", () => {
+  it.each(["plan.draft", "reasoning.summary"])(
+    "only compacts %s for readers that support provider previews",
+    (kind) => {
+      const preview = (detail: string) => {
+        const item = progress(detail);
+        if (item.kind !== "event" || item.event.type !== "thread.activity-appended")
+          throw Error("fixture");
+        const { event } = item;
+        return {
+          kind: "event" as const,
+          event: {
+            ...event,
+            payload: {
+              ...event.payload,
+              activity: { ...event.payload.activity, kind, payload: { detail } },
+            },
+          },
+        };
+      };
+      const legacy = makeTextEncoder({ threadId, acceptTextDeltas: true });
+      const current = makeTextEncoder({
+        threadId,
+        acceptTextDeltas: true,
+        acceptProviderProgressDeltas: true,
+      });
+      for (const encoder of [legacy, current]) expect(encoder(preview("🦊")).kind).toBe("event");
+      expect(legacy(preview("🦊!")).kind).toBe("event");
+      expect(roundtrip(current(preview("🦊!")))).toMatchObject({
+        kind: "text-delta",
+        target: "turn-item",
+        offset: 2,
+        chunk: "!",
+      });
+      expect(current(preview("corrected")).kind).toBe("event");
+    },
+  );
+
   it("tracks UTF-16 offsets and empty completion without changing stored events", () => {
     const project = makeTextEncoder({ threadId });
     const first = message(1, "a🦊");

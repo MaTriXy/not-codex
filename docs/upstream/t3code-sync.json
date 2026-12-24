@@ -5997,7 +5997,7 @@
     {
       "sha": "6b64497aefe632afe3160204c7a1735b36438051",
       "disposition": "defer",
-      "notes": "Port cached size estimation for the live event budget. Remaining producer batching, shell and thread projection changes depend on additional V2 stream work."
+      "notes": "Port cached size estimation for the live event budget and coalesce public Codex summaries and plan drafts. Review remaining producer batching, shell and thread projection changes separately."
     },
     {
       "sha": "5f0c1a74be84aeaeeabee593e6f320ae1a75c495",
@@ -7491,8 +7491,8 @@
     },
     {
       "sha": "d7cdf038b012f3534a5fdb8c4f010c368a5f0a01",
-      "disposition": "defer",
-      "notes": "Integrated compact V2 message, plan and progress updates for web and mobile, with offset verification and snapshot recovery. Not Codex has no duplicate turn items to fuse. Review the separate provider summary and plan producers."
+      "disposition": "port",
+      "notes": "Web and mobile reconstruct compact message, plan and progress updates after sequence and offset checks. Provider plan drafts and public summaries negotiate their own activity updates. Not Codex stores no duplicate message turn items."
     },
     {
       "sha": "741524d9605fd1a767e8ef1bc7ba7af98aba69d5",

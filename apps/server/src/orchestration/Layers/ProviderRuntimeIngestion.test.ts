@@ -1935,6 +1935,138 @@ describe("ProviderRuntimeIngestion", () => {
     });
   });
 
+  const progressTurn = {
+    threadId: asThreadId("thread-1"),
+    turnId: asTurnId("turn-progress"),
+    provider: ProviderDriverKind.make("codex"),
+    createdAt: "2026-01-01T00:00:00.000Z",
+  };
+  it("replaces a live draft with only the corrected provider proposal", async () => {
+    const h = await createHarness();
+    h.emit({ ...progressTurn, type: "turn.started", eventId: asEventId("start") });
+    h.emit({
+      ...progressTurn,
+      type: "turn.proposed.delta",
+      eventId: asEventId("draft"),
+      payload: { delta: "Draft" },
+    });
+    const preview = await waitForThread(h.readModel, (t) =>
+      t.activities.some((a) => a.kind === "plan.draft"),
+    );
+    expect(preview.proposedPlans).toEqual([]);
+    const draft = preview.activities.find((a) => a.kind === "plan.draft");
+    expect(draft?.payload).toEqual({ detail: "Draft" });
+    h.emit({
+      ...progressTurn,
+      type: "turn.proposed.delta",
+      eventId: asEventId("tail"),
+      payload: { delta: " correction" },
+    });
+    h.emit({
+      ...progressTurn,
+      type: "turn.proposed.completed",
+      eventId: asEventId("published"),
+      payload: { planMarkdown: "# Final" },
+    });
+    h.emit({
+      ...progressTurn,
+      type: "turn.completed",
+      eventId: asEventId("complete"),
+      payload: { state: "completed" },
+    });
+    const final = await waitForThread(h.readModel, (t) =>
+      t.activities.some((a) => a.kind === "plan.published"),
+    );
+    expect(final.proposedPlans.map((p) => p.planMarkdown)).toEqual(["# Final"]);
+    expect(final.activities.filter((a) => a.id === draft?.id)).toMatchObject([
+      { kind: "plan.published", payload: { detail: "" } },
+    ]);
+  });
+  it.each(["interrupted", "failed", "cancelled"] as const)(
+    "never promotes a draft after a %s turn",
+    async (state) => {
+      const h = await createHarness();
+      h.emit({ ...progressTurn, type: "turn.started", eventId: asEventId("start") });
+      h.emit({
+        ...progressTurn,
+        type: "turn.proposed.delta",
+        eventId: asEventId("draft"),
+        payload: { delta: "Incomplete" },
+      });
+      h.emit({
+        ...progressTurn,
+        type: "turn.completed",
+        eventId: asEventId("stop"),
+        payload: { state },
+      });
+      const end = await waitForThread(h.readModel, (t) =>
+        t.activities.some((a) => a.kind === "plan.draft"),
+      );
+      expect(end.proposedPlans).toEqual([]);
+      expect(end.activities.find((a) => a.kind === "plan.draft")?.payload).toEqual({
+        detail: "Incomplete",
+      });
+      h.emit({
+        ...progressTurn,
+        type: "turn.proposed.completed",
+        eventId: asEventId("late"),
+        payload: { planMarkdown: "Late" },
+      });
+      await h.drain();
+      expect(
+        (await h.readModel()).threads.find((t) => t.id === progressTurn.threadId)?.proposedPlans,
+      ).toEqual([]);
+    },
+  );
+  it("coalesces ordered public summary parts and keeps private text out of activities", async () => {
+    const h = await createHarness();
+    h.emit({ ...progressTurn, type: "turn.started", eventId: asEventId("start") });
+    const item = { ...progressTurn, itemId: asItemId("summary") };
+    h.emit({
+      ...item,
+      type: "content.delta",
+      eventId: asEventId("private"),
+      payload: { streamKind: "reasoning_text", delta: "private fixture" },
+    });
+    for (const [index, delta] of [
+      [1, "Second"],
+      [0, "First"],
+      [0, "."],
+    ] as const) {
+      h.emit({
+        ...item,
+        type: "content.delta",
+        eventId: asEventId("summary-" + delta),
+        payload: { streamKind: "reasoning_summary_text", delta, summaryIndex: index },
+      });
+    }
+    const preview = await waitForThread(h.readModel, (t) =>
+      t.activities.some(
+        (a) => a.kind === "reasoning.summary" && JSON.stringify(a.payload).includes("First."),
+      ),
+    );
+    const row = preview.activities.find((a) => a.kind === "reasoning.summary");
+    expect(row?.payload).toEqual({ detail: "First.\n\nSecond" });
+    h.emit({
+      ...item,
+      type: "item.completed",
+      eventId: asEventId("complete"),
+      payload: {
+        itemType: "reasoning",
+        publicSummary: ["Complete"],
+        data: { content: ["private fixture"] },
+      },
+    });
+    const final = await waitForThread(h.readModel, (t) =>
+      t.activities.some((a) => a.id === row?.id && JSON.stringify(a.payload).includes("Complete")),
+    );
+    expect(final.activities.filter((a) => a.kind === "reasoning.summary")).toMatchObject([
+      { id: row?.id, payload: { detail: "Complete" } },
+    ]);
+    expect(JSON.stringify(final.activities)).not.toContain("private fixture");
+    expect(final.messages).toEqual([]);
+  });
+
   it("finalizes buffered proposed-plan deltas into a first-class proposed plan on turn completion", async () => {
     const harness = await createHarness();
     const now = "2026-01-01T00:00:00.000Z";

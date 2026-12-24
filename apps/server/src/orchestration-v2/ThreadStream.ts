@@ -68,7 +68,11 @@ export function makeTextEncoder(input: OrchestrationSubscribeThreadInput) {
     else remember(plans, plan.id, plan);
   }
   function recordProgress(activity: OrchestrationThreadActivity) {
-    if (progressText(activity)) remember(progress, activity.id, activity);
+    if (
+      (activity.kind === "task.progress" || input.acceptProviderProgressDeltas) &&
+      progressText(activity)
+    )
+      remember(progress, activity.id, activity);
     else progress.delete(activity.id);
   }
   return (item: Item): Item => {
@@ -77,7 +81,7 @@ export function makeTextEncoder(input: OrchestrationSubscribeThreadInput) {
       const { thread } = item.snapshot;
       for (const row of thread.messages) if (row.streaming) recordMessage(row);
       for (const row of thread.proposedPlans) recordPlan(row);
-      for (const row of thread.activities) if (row.kind === "task.progress") recordProgress(row);
+      for (const row of thread.activities) recordProgress(row);
     }
     if (item.kind !== "event") return item;
     const { event } = item;
@@ -146,6 +150,7 @@ export function makeTextEncoder(input: OrchestrationSubscribeThreadInput) {
         if (
           !previous ||
           event.payload.mergeBack ||
+          previous.kind !== row.kind ||
           previous.summary !== row.summary ||
           previous.tone !== row.tone ||
           previous.turnId !== row.turnId

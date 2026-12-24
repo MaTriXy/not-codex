@@ -2255,6 +2255,17 @@ function liveWorkEntryLabel(
   workEntry: TimelineWorkEntry,
   workspaceRoot: string | undefined,
 ): string {
+  if (
+    workEntry.sourceActivityKind === "plan.draft" ||
+    workEntry.sourceActivityKind === "reasoning.summary"
+  ) {
+    const firstLine = workEntry.detail
+      ?.trim()
+      .split("\n", 1)[0]
+      ?.replace(/^#+\s+/, "")
+      .slice(0, 160);
+    return firstLine ? `${workEntry.label} · ${firstLine}` : workEntry.label;
+  }
   if (workEntry.itemType === "mcp_tool_call") return toolWorkEntryHeading(workEntry);
   const command = workEntry.command?.trim();
   if (command) {

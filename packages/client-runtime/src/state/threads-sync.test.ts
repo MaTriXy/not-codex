@@ -628,6 +628,42 @@ describe("EnvironmentThreads", () => {
       }),
   );
 
+  it.effect("resumes a public summary without inventing task data", () =>
+    Effect.gen(function* () {
+      const occurredAt = "2026-04-01T01:00:00.000Z";
+      const id = EventId.make("summary");
+      const activity = {
+        id,
+        turnId: TurnId.make("turn"),
+        kind: "reasoning.summary",
+        tone: "info" as const,
+        summary: "Reasoning summary",
+        createdAt: occurredAt,
+        payload: { detail: "a" },
+      };
+      const h = yield* makeHarness({
+        cached: { ...READY_THREAD, activities: [activity] },
+        eventLogId: "log",
+        eventLogCursors: true,
+      });
+      expect(yield* Queue.take(h.requests)).toMatchObject({ acceptProviderProgressDeltas: true });
+      yield* Queue.offer(h.inputs, {
+        kind: "text-delta",
+        sequence: 8,
+        target: "turn-item",
+        id,
+        offset: 1,
+        chunk: "b",
+        occurredAt,
+      });
+      yield* Queue.offer(h.inputs, { kind: "synchronized", sequence: 8, eventLogId: "log" });
+      const live = yield* awaitThreadState(h.observed, (s) => s.status === "live");
+      expect(Option.getOrThrow(live.data).activities).toEqual([
+        { ...activity, payload: { detail: "ab" } },
+      ]);
+    }),
+  );
+
   it.effect("resumes a warm cache via afterSequence without an HTTP fetch", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({ cached: BASE_THREAD });

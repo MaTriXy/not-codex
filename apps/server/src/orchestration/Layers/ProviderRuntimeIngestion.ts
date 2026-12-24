@@ -1,3 +1,8 @@
+import {
+  makeProviderProgress,
+  type ProgressTick,
+} from "../../orchestration-v2/ProviderProgress.ts";
+import type { DrainableWorker } from "@notcodex/shared/DrainableWorker";
 import { makeTaskTitleLookup } from "../../orchestration-v2/TaskTitleLookup.ts";
 import { makeContextHandoffs } from "../../orchestration-v2/ContextHandoff.ts";
 import { isNativeResumeProvider, isSteeringProvider } from "@notcodex/shared/waitingRuns";
@@ -27,6 +32,7 @@ import {
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
 import * as Crypto from "effect/Crypto";
+import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -78,6 +84,12 @@ type TurnStartRequestedDomainEvent = Extract<
 >;
 
 type RuntimeIngestionInput =
+  | {
+      source: "progress";
+      tick: ProgressTick;
+      threadId: ThreadId;
+      event: Pick<ProviderRuntimeEvent, "eventId" | "type">;
+    }
   | {
       source: "runtime";
       event: ProviderRuntimeEvent;
@@ -871,10 +883,44 @@ const make = Effect.gen(function* () {
   const findTaskTitle = yield* makeTaskTitleLookup;
   const isSuperseded = yield* makeSupersededTurnLookup;
   const serverSettingsService = yield* ServerSettingsService;
-  const providerCommandId = (event: ProviderRuntimeEvent, tag: string) =>
+  const providerCommandId = (event: Pick<ProviderRuntimeEvent, "eventId">, tag: string) =>
     crypto.randomUUIDv4.pipe(
       Effect.map((uuid) => CommandId.make(`provider:${event.eventId}:${tag}:${uuid}`)),
     );
+
+  const scope = yield* Effect.scope;
+  const progress = makeProviderProgress();
+  const scheduleProgress = (event: ProviderRuntimeEvent, tick: ProgressTick | undefined) => {
+    if (!tick) return Effect.void;
+    const input: RuntimeIngestionInput = {
+      source: "progress",
+      tick,
+      threadId: event.threadId,
+      event: { eventId: event.eventId, type: event.type },
+    };
+    // Route timers through the same worker as completion and session exit.
+    return Effect.sleep(tick.delay).pipe(
+      Effect.andThen(worker.enqueue(input)),
+      Effect.forkIn(scope),
+      Effect.asVoid,
+    );
+  };
+  const publishProgress = (
+    event: Pick<ProviderRuntimeEvent, "eventId">,
+    threadId: ThreadId,
+    activity: OrchestrationThreadActivity | undefined,
+  ) =>
+    Effect.gen(function* () {
+      if (!activity) return;
+      yield* orchestrationEngine.dispatch({
+        type: "thread.activity.append",
+        commandId: yield* providerCommandId(event, "provider-progress"),
+        threadId,
+        activity,
+        // Keep the row at its original position, but timestamp the write at flush.
+        createdAt: DateTime.formatIso(yield* DateTime.now),
+      });
+    });
 
   // A late wake can lose the race with a user send. Its following deltas
   // and terminal frame must never attach to that pending prompt.
@@ -1327,7 +1373,7 @@ const make = Effect.gen(function* () {
       const bufferedPlan = yield* takeBufferedProposedPlan(input.planId);
       const bufferedMarkdown = normalizeProposedPlanMarkdown(bufferedPlan?.text);
       const fallbackMarkdown = normalizeProposedPlanMarkdown(input.fallbackMarkdown);
-      const planMarkdown = bufferedMarkdown ?? fallbackMarkdown;
+      const planMarkdown = fallbackMarkdown ?? bufferedMarkdown;
       if (!planMarkdown) {
         return;
       }
@@ -1346,6 +1392,12 @@ const make = Effect.gen(function* () {
         updatedAt: input.updatedAt,
       });
       yield* clearBufferedProposedPlan(input.planId);
+      if (input.turnId)
+        yield* publishProgress(
+          input.event,
+          input.threadId,
+          progress.complete(input.threadId, input.turnId, input.updatedAt),
+        );
     });
 
   const clearTurnStateForSession = (threadId: ThreadId) =>
@@ -1712,6 +1764,52 @@ const make = Effect.gen(function* () {
         }
       }
 
+      const progressEvent =
+        event.type === "turn.proposed.delta" ||
+        event.type === "turn.proposed.completed" ||
+        (event.type === "content.delta" && event.payload.streamKind === "reasoning_summary_text") ||
+        (event.type === "item.completed" && event.payload.itemType === "reasoning");
+      if (
+        progressEvent &&
+        eventTurnId &&
+        (conflictsWithActiveTurn ||
+          (activeTurnId === null &&
+            ((thread.latestTurn?.turnId === eventTurnId && thread.latestTurn.state !== "running") ||
+              (yield* isSuperseded(thread.id, eventTurnId)))))
+      )
+        return;
+      if (
+        eventTurnId &&
+        event.itemId &&
+        event.type === "content.delta" &&
+        event.payload.streamKind === "reasoning_summary_text"
+      ) {
+        yield* scheduleProgress(
+          event,
+          progress.append(
+            thread.id,
+            eventTurnId,
+            now,
+            event.payload.delta,
+            event.itemId,
+            event.payload.summaryIndex,
+          ),
+        );
+        return;
+      }
+      if (
+        eventTurnId &&
+        event.itemId &&
+        event.type === "item.completed" &&
+        event.payload.itemType === "reasoning"
+      ) {
+        yield* publishProgress(
+          event,
+          thread.id,
+          progress.complete(thread.id, eventTurnId, now, event.itemId, event.payload.publicSummary),
+        );
+      }
+
       const assistantDelta =
         event.type === "content.delta" && event.payload.streamKind === "assistant_text"
           ? event.payload.delta
@@ -1808,6 +1906,11 @@ const make = Effect.gen(function* () {
       if (proposedPlanDelta && proposedPlanDelta.length > 0) {
         const planId = proposedPlanIdFromEvent(event, thread.id);
         yield* appendBufferedProposedPlan(planId, proposedPlanDelta, now);
+        if (eventTurnId)
+          yield* scheduleProgress(
+            event,
+            progress.append(thread.id, eventTurnId, now, proposedPlanDelta),
+          );
       }
 
       const assistantCompletion =
@@ -1918,14 +2021,30 @@ const make = Effect.gen(function* () {
           yield* clearAssistantMessageIdsForTurn(thread.id, turnId);
           yield* clearAssistantSegmentStateForTurn(thread.id, turnId);
 
-          yield* finalizeBufferedProposedPlan({
-            event,
-            threadId: thread.id,
-            threadProposedPlans: proposedPlans,
-            planId: proposedPlanIdForTurn(thread.id, turnId),
-            turnId,
-            updatedAt: now,
-          });
+          if (shouldApplyThreadLifecycle && event.payload.state === "completed") {
+            yield* finalizeBufferedProposedPlan({
+              event,
+              threadId: thread.id,
+              threadProposedPlans: proposedPlans,
+              planId: proposedPlanIdForTurn(thread.id, turnId),
+              turnId,
+              updatedAt: now,
+            });
+          }
+        }
+      }
+
+      if (
+        event.type === "session.exited" ||
+        event.type === "turn.completed" ||
+        event.type === "turn.aborted"
+      ) {
+        const endedTurn = event.type === "session.exited" ? undefined : eventTurnId;
+        if (endedTurn)
+          yield* clearBufferedProposedPlan(proposedPlanIdForTurn(thread.id, endedTurn));
+        if (endedTurn || event.type === "session.exited") {
+          for (const activity of progress.finish(thread.id, endedTurn))
+            yield* publishProgress(event, thread.id, activity);
         }
       }
 
@@ -2096,7 +2215,11 @@ const make = Effect.gen(function* () {
   const processDomainEvent = (_event: TurnStartRequestedDomainEvent) => Effect.void;
 
   const processInput = (input: RuntimeIngestionInput) =>
-    input.source === "runtime" ? processRuntimeEvent(input.event) : processDomainEvent(input.event);
+    input.source === "progress"
+      ? publishProgress(input.event, input.threadId, progress.flush(input.tick))
+      : input.source === "runtime"
+        ? processRuntimeEvent(input.event)
+        : processDomainEvent(input.event);
 
   const processInputSafely = (input: RuntimeIngestionInput) =>
     processInput(input).pipe(
@@ -2113,7 +2236,8 @@ const make = Effect.gen(function* () {
       }),
     );
 
-  const worker = yield* makeDrainableWorker(processInputSafely);
+  const worker: DrainableWorker<RuntimeIngestionInput> =
+    yield* makeDrainableWorker(processInputSafely);
 
   const start: ProviderRuntimeIngestionShape["start"] = () =>
     Effect.gen(function* () {

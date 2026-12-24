@@ -541,7 +541,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         return {
           threadId,
           acceptCompactIds: true,
-          ...(useDeltas ? { acceptTextDeltas: true } : {}),
+          ...(useDeltas ? { acceptTextDeltas: true, acceptProviderProgressDeltas: true } : {}),
           ...(useDeltas && positions.length
             ? {
                 messageOffsets: positions.map((row) => ({
