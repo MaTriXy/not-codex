@@ -1,3 +1,4 @@
+import { userInputPlaceholder } from "@notcodex/client-runtime/state/thread-activity";
 import { parseSideChatCommand } from "../../lib/sideChat";
 import { ComposerBanner } from "./ComposerBanner";
 import {
@@ -494,7 +495,11 @@ export interface ChatComposerProps {
     isLastQuestion: boolean;
     canAdvance: boolean;
     customAnswer: string;
-    activeQuestion: { id: string; multiSelect?: boolean | undefined } | null;
+    activeQuestion: {
+      id: string;
+      options: readonly unknown[];
+      multiSelect?: boolean | undefined;
+    } | null;
   } | null;
   activePendingResolvedAnswers: Record<string, unknown> | null;
   activePendingIsResponding: boolean;
@@ -726,6 +731,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             environmentId,
           })
       : null);
+  const pendingAnswerPlaceholder = userInputPlaceholder(
+    activePendingProgress?.activeQuestion?.options ?? [],
+    "web",
+  );
   const sendDisabledReason = activePendingProgress
     ? null
     : workspaceMissing
@@ -2884,8 +2893,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 aria-label="Expand composer"
               >
                 {activePendingProgress
-                  ? activePendingProgress.customAnswer ||
-                    "Type your own answer, or leave this blank to use the selected option"
+                  ? activePendingProgress.customAnswer || pendingAnswerPlaceholder
                   : prompt.trim() || "Ask anything..."}
               </button>
               <button
@@ -3230,7 +3238,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   isComposerApprovalState
                     ? (activePendingApproval?.detail ?? "Resolve this approval request to continue")
                     : activePendingProgress
-                      ? "Type your own answer, or leave this blank to use the selected option"
+                      ? pendingAnswerPlaceholder
                       : showPlanFollowUpPrompt && activeProposedPlan
                         ? "Add feedback to refine the plan, or leave this blank to implement it"
                         : projectSelectionRequired

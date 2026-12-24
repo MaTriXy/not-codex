@@ -346,7 +346,7 @@ function toUserInputQuestions(questions: ReadonlyArray<CodexToolUserInputQuestio
         question.options
           ?.map((option) => {
             const label = trimText(option.label);
-            const description = trimText(option.description);
+            const description = trimText(option.description) ?? label;
             if (!label || !description) {
               return undefined;
             }
@@ -355,9 +355,15 @@ function toUserInputQuestions(questions: ReadonlyArray<CodexToolUserInputQuestio
           .filter((option) => option !== undefined) ?? [];
 
       const id = trimText(question.id);
-      const header = trimText(question.header);
+      const header = trimText(question.header) ?? "Question";
       const prompt = trimText(question.question);
-      if (!id || !header || !prompt || options.length === 0) {
+      // A missing or empty options list is a free-text request. Secret
+      // input needs a separate channel from the ordinary transcript.
+      if (
+        !id ||
+        !prompt ||
+        (options.length === 0 && (question.isSecret || question.options?.length))
+      ) {
         return undefined;
       }
       return {

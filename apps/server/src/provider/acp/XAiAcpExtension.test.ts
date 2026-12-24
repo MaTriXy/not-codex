@@ -205,6 +205,21 @@ describe("XAiAcpExtension", () => {
     });
   });
 
+  it("keeps a free text question and sends the typed notes", () => {
+    const request = {
+      sessionId: "session-1",
+      toolCallId: "ask-text",
+      mode: "default" as const,
+      questions: [{ question: "What else?", options: [] }],
+    };
+    expect(extractXAiAskUserQuestions(request)[0]?.options).toEqual([]);
+    expect(makeXAiAskUserQuestionResponse(request, { "What else?": "Include the logs" })).toEqual({
+      outcome: "accepted",
+      answers: { "What else?": ["Other"] },
+      annotations: { "What else?": { notes: "Include the logs" } },
+    });
+  });
+
   it("encodes typed custom answers as xAI Other annotations", () => {
     const response = makeXAiAskUserQuestionResponse(
       {

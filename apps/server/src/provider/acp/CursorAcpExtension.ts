@@ -72,13 +72,10 @@ export function extractAskQuestions(
     header: "Question",
     question: question.prompt,
     multiSelect: question.allowMultiple === true,
-    options:
-      question.options.length > 0
-        ? question.options.map((option) => ({
-            label: option.label,
-            description: option.label,
-          }))
-        : [{ label: "OK", description: "Continue" }],
+    options: question.options.map((option) => ({
+      label: option.label,
+      description: option.label,
+    })),
   }));
 }
 

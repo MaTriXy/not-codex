@@ -10379,6 +10379,7 @@ later retry`,
         requestId: asApprovalRequestId("user-input-request-1"),
         answers: {
           sandbox_mode: "workspace-write",
+          details: "Include the migration tests.",
         },
         createdAt: now,
       }),
@@ -10390,6 +10391,7 @@ later retry`,
       requestId: "user-input-request-1",
       answers: {
         sandbox_mode: "workspace-write",
+        details: "Include the migration tests.",
       },
     });
   });

@@ -219,6 +219,23 @@ describe("derivePendingApprovals", () => {
 });
 
 describe("derivePendingUserInputs", () => {
+  it("keeps a free-text question and rejects malformed choices", () => {
+    const question = { id: "details", header: "Details", question: "What else?", options: [] };
+    const requests = derivePendingUserInputs([
+      makeActivity({
+        id: "free-input",
+        createdAt: "2026-02-23T00:00:01.000Z",
+        kind: "user-input.requested",
+        summary: "Input",
+        tone: "info",
+        payload: {
+          requestId: "input-1",
+          questions: [question, { ...question, id: "invalid", options: [{}] }],
+        },
+      }),
+    ]);
+    expect(requests[0]?.questions).toEqual([{ ...question, multiSelect: false }]);
+  });
   it("tracks open structured prompts and removes resolved ones", () => {
     const activities: OrchestrationThreadActivity[] = [
       makeActivity({
