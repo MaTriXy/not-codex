@@ -2786,7 +2786,14 @@ Thread events contain only switches. Apply each change to the latest thread stat
 Compare the resolved servers before the next idle Codex or Claude turn.
 Resume the same provider conversation if its servers changed.
 
-Keep the entries open for skill controls, agent editing and imports.
+## Skill controls
+
+Apply each skill switch by name. A thread takes priority over its project and device.
+Filter web and mobile suggestions while keeping historical messages intact.
+Use session settings for Codex and Claude. Append skill exclusions to OpenCode permissions.
+Keep skill exclusions when an MCP credential fails to load.
+
+Keep the entries open for agent editing and imports.
 Review command relay and live changes for other providers separately.
 
 ## Continuing the review

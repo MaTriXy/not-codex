@@ -47,3 +47,20 @@ Not Codex leaves provider configuration files unchanged.
 
 If Codex already uses the same name for a different transport, the native server keeps that name.
 Choose another name for the new server to use both.
+
+## Manage skills
+
+1. Open **Settings → Tools** on the web or desktop app.
+2. Select the device, project or thread.
+3. Find the skill under **Skills**. Use its exact name if the list does not include it.
+4. Turn off the switch or select **Disable by name**.
+5. Select **Reset** beside a project or thread switch to use the parent setting.
+
+The same switch applies to all copies of a skill with that name.
+Not Codex ignores letter case when it compares names.
+Switches affect suggestions on web and mobile. Old messages keep their original skill references.
+
+Codex and Claude apply changes at the next idle message.
+Start a new OpenCode session to apply permission changes.
+Other providers can still use skills through their own tools.
+A switch cannot install a skill or override a provider restriction.

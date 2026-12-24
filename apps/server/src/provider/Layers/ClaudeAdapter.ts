@@ -4910,8 +4910,20 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         "full-access": "bypassPermissions",
       };
       const permissionMode = runtimeModeToPermission[input.runtimeMode];
+      const mcpSession = McpProviderSession.readMcpProviderSession(input.threadId);
+      const inheritedSkills = launchSettings?.skillOverrides;
       const settings = {
         ...launchSettings,
+        ...(mcpSession?.disabledSkills?.length
+          ? {
+              skillOverrides: {
+                ...(inheritedSkills && typeof inheritedSkills === "object" ? inheritedSkills : {}),
+                ...Object.fromEntries(
+                  mcpSession.disabledSkills.map((name) => [name, "off" as const]),
+                ),
+              },
+            }
+          : {}),
         ...(typeof thinking === "boolean" ? { alwaysThinkingEnabled: thinking } : {}),
         ...(fastMode ? { fastMode: true } : {}),
         ...(ultracode ? { ultracode: true } : {}),
@@ -4919,7 +4931,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           ? { autoCompactWindow: Number(claudeSettings.autoCompactWindow) }
           : {}),
       };
-      const mcpSession = McpProviderSession.readMcpProviderSession(input.threadId);
       const resumeCheck = existingResumeSessionId
         ? watchClaudeResume(existingResumeSessionId)
         : undefined;
@@ -5048,7 +5059,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
 
       const context: ClaudeSessionContext = {
         refreshNeeded: Effect.flatMap(networkChanged, (changed) =>
-          changed ? Effect.succeed(true) : (mcpSession?.serversChanged ?? Effect.succeed(false)),
+          changed ? Effect.succeed(true) : (mcpSession?.toolsChanged ?? Effect.succeed(false)),
         ),
         resumeCheck,
         session,

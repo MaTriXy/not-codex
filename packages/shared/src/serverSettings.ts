@@ -3,6 +3,7 @@ import {
   type McpServers,
   type ProjectId,
   type ThreadToolOverrides,
+  type SkillSwitch,
   ServerSettings,
   type ServerSettingsPatch,
 } from "@notcodex/contracts";
@@ -36,6 +37,36 @@ export function canKeepMcpSecrets(
       (old) => old.name === v.name && old.sensitive && (old.valueRedacted || old.value.length > 0),
     ),
   );
+}
+
+// Providers can discover the same skill through multiple paths and spellings.
+export function updateSkillSwitch(
+  current: Readonly<Record<string, boolean>> | undefined,
+  { name, enabled }: SkillSwitch,
+) {
+  const key = name.toLowerCase();
+  const result = Object.fromEntries(
+    Object.entries(current ?? {}).filter(([entry]) => entry.toLowerCase() !== key),
+  );
+  if (enabled !== null) result[name] = enabled;
+  return result;
+}
+
+export function resolveDisabledSkills(
+  settings: Pick<ServerSettings, "disabledSkills" | "projectSettingsOverrides">,
+  projectId: ProjectId | null,
+  thread?: ThreadToolOverrides,
+): readonly string[] {
+  const disabled = new Map(settings.disabledSkills.map((name) => [name.toLowerCase(), name]));
+  const project = projectId === null ? undefined : settings.projectSettingsOverrides[projectId];
+  const set = (name: string, off: boolean) => {
+    const key = name.toLowerCase();
+    if (off) disabled.set(key, disabled.get(key) ?? name);
+    else disabled.delete(key);
+  };
+  for (const [name, off] of Object.entries(project?.disabledSkills ?? {})) set(name, off);
+  for (const [name, on] of Object.entries(thread?.skills ?? {})) set(name, !on);
+  return [...disabled.values()].sort();
 }
 
 export function resolveMcpSettings(
@@ -132,6 +163,7 @@ export function applyServerSettingsPatch(
     initializeThreadSettlement,
     mcpServers,
     setProjectMcpServer,
+    setSkill,
     ...patchForMerge
   } = patch;
   const servers = { ...current.mcpServers };
@@ -151,8 +183,28 @@ export function applyServerSettingsPatch(
     else if (Object.keys(rest).length) projects[projectId] = rest;
     else delete projects[projectId];
   }
+  let disabledSkills = current.disabledSkills;
+  if (setSkill) {
+    const { projectId, name, enabled } = setSkill;
+    if (projectId === undefined) {
+      disabledSkills = current.disabledSkills.filter(
+        (entry) => entry.toLowerCase() !== name.toLowerCase(),
+      );
+      if (enabled === false) disabledSkills = [...disabledSkills, name].sort();
+    } else {
+      const { disabledSkills: existing, ...rest } = projects[projectId] ?? {};
+      const entries = updateSkillSwitch(existing, {
+        name,
+        enabled: enabled === null ? null : !enabled,
+      });
+      if (Object.keys(entries).length) projects[projectId] = { ...rest, disabledSkills: entries };
+      else if (Object.keys(rest).length) projects[projectId] = rest;
+      else delete projects[projectId];
+    }
+  }
   const nextWithReplacements = {
     ...next,
+    disabledSkills,
     projectSettingsOverrides: projects as ServerSettings["projectSettingsOverrides"],
     mcpServers: servers,
     // A second client can finish hydrating after another client saved a new policy.

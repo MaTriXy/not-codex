@@ -59,6 +59,7 @@ import { type DeepPartial, deepMerge } from "@notcodex/shared/Struct";
 import { fromJsonStringPretty, fromLenientJson } from "@notcodex/shared/schemaJson";
 import {
   resolveMcpSettings,
+  resolveDisabledSkills,
   applyServerSettingsPatch,
   canKeepMcpSecrets,
 } from "@notcodex/shared/serverSettings";
@@ -265,7 +266,12 @@ export class ServerSettingsService extends Context.Service<
     readonly getSettings: Effect.Effect<ServerSettings, ServerSettingsError>;
 
     /** Use the committed thread scope. Only the selected project needs its secrets. */
-    readonly getThreadMcpServers?: (id: ThreadId) => Effect.Effect<McpServers, ServerSettingsError>;
+    readonly getThreadTools?: (
+      id: ThreadId,
+    ) => Effect.Effect<
+      { readonly mcpServers: McpServers; readonly disabledSkills: readonly string[] },
+      ServerSettingsError
+    >;
 
     /** Patch settings and persist. Returns the new full settings object. */
     readonly updateSettings: (
@@ -644,29 +650,45 @@ const make = Effect.gen(function* () {
     execute: (id) =>
       sql`SELECT project_id AS "projectId", tool_overrides_json AS overrides FROM projection_threads WHERE thread_id=${id} AND deleted_at IS NULL`,
   });
-  const getThreadMcpServers = Effect.fn("ServerSettings.getThreadMcpServers")(function* (
-    id: ThreadId,
-  ) {
+  const getThreadTools = Effect.fn("ServerSettings.getThreadTools")(function* (id: ThreadId) {
     const settings = yield* getSettingsFromCache;
-    if (
-      Object.keys(settings.mcpServers).length === 0 &&
-      Object.keys(settings.projectSettingsOverrides).length === 0
-    )
-      return {};
     const row = yield* threadScope(id).pipe(
       Effect.mapError(
         (cause) => new ServerSettingsError({ settingsPath, operation: "read-thread-tools", cause }),
       ),
     );
-    if (Option.isNone(row)) return {};
+    if (Option.isNone(row)) return { mcpServers: {}, disabledSkills: settings.disabledSkills };
     const { projectId, overrides } = row.value;
     const project = settings.projectSettingsOverrides[projectId];
-    const scoped = yield* materializeSettingsSecrets({
+    const disabledSkills = resolveDisabledSkills(settings, projectId, overrides ?? undefined);
+    if (!project?.mcpServers && Object.keys(settings.mcpServers).length === 0)
+      return { mcpServers: {}, disabledSkills };
+    // Resolve the owner before reading secrets. Disabled or shadowed transports
+    // must not require credentials or prevent unrelated skills from loading.
+    const resolved = resolveMcpSettings(settings, projectId, overrides ?? undefined);
+    const device: Record<string, McpServers[string]> = {};
+    const local: Record<string, McpServers[string]> = {};
+    for (const [name, server] of Object.entries(resolved)) {
+      if (!server.enabled) continue;
+      const target = project?.mcpServers?.[name]?.transport ? local : device;
+      target[name] = server;
+    }
+    return yield* materializeSettingsSecrets({
       ...settings,
       providerInstances: {},
-      projectSettingsOverrides: project ? { [projectId]: project } : {},
-    });
-    return resolveMcpSettings(scoped, projectId, overrides ?? undefined);
+      mcpServers: device,
+      projectSettingsOverrides: { [projectId]: { mcpServers: local } },
+    }).pipe(
+      Effect.map((scoped) => ({
+        mcpServers: resolveMcpSettings(scoped, projectId),
+        disabledSkills,
+      })),
+      Effect.catch(() =>
+        Effect.logWarning("Could not read MCP credentials. Withholding configured servers.").pipe(
+          Effect.as({ mcpServers: {}, disabledSkills }),
+        ),
+      ),
+    );
   });
 
   const persistSettingsSecrets = (
@@ -855,7 +877,7 @@ const make = Effect.gen(function* () {
   return {
     start,
     ready: Deferred.await(startedDeferred),
-    getThreadMcpServers,
+    getThreadTools,
     getSettings: getSettingsFromCache.pipe(
       Effect.flatMap(materializeSettingsSecrets),
       Effect.map(resolveTextGenerationProvider),

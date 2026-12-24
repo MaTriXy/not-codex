@@ -1,3 +1,4 @@
+import { updateSkillSwitch } from "@notcodex/shared/serverSettings";
 import {
   matchesLinkedPullRequestUrl,
   threadPullRequests,
@@ -1278,6 +1279,12 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
         if (enabled === null) delete mcpServers[name];
         else mcpServers[name] = enabled;
         toolOverrides = { ...thread.toolOverrides, mcpServers };
+      }
+      if (command.setSkill) {
+        toolOverrides = {
+          ...(toolOverrides ?? thread.toolOverrides),
+          skills: updateSkillSwitch(thread.toolOverrides?.skills, command.setSkill),
+        };
       }
       const discoveryChanged =
         (moved && discovered) ||

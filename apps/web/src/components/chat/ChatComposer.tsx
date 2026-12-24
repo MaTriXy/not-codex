@@ -173,6 +173,7 @@ import type { PendingApproval, PendingUserInput } from "../../session-logic";
 import { type ContextWindowSnapshot, formatProviderDisplayName } from "../../lib/contextWindow";
 import {
   formatProviderSkillDisplayName,
+  providerForSkillMenu,
   searchProviderSkills,
   slashCommandSkills,
 } from "@notcodex/client-runtime/providerSkills";
@@ -524,6 +525,7 @@ export interface ChatComposerProps {
   supportsProviderSwitch?: boolean;
   switchTargetId?: ProviderInstanceId | undefined;
   providerStatuses: ServerProvider[];
+  skillProjectId?: Thread["projectId"] | null;
   activeProjectDefaultModelSelection: ModelSelection | null | undefined;
   activeThreadModelSelection: ModelSelection | null | undefined;
 
@@ -647,6 +649,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     switchTargetId,
     providerStatuses,
     activeProjectDefaultModelSelection,
+    skillProjectId,
     activeThreadModelSelection,
     activeContextWindow,
     compactDisabled,
@@ -987,8 +990,20 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const resolvedCompactDisabledReason =
     compactDisabledReason ?? (noProviderAvailable ? "Compacting is unavailable right now" : null);
   const selectedProviderStatus = useMemo(
-    () => selectedProviderEntry?.snapshot ?? null,
-    [selectedProviderEntry],
+    () =>
+      providerForSkillMenu(
+        selectedProviderEntry?.snapshot,
+        settings,
+        activeThread?.projectId ?? skillProjectId ?? null,
+        activeThread?.toolOverrides,
+      ),
+    [
+      selectedProviderEntry,
+      settings,
+      activeThread?.projectId,
+      skillProjectId,
+      activeThread?.toolOverrides,
+    ],
   );
   const selectedProviderModels = useMemo<ReadonlyArray<ServerProvider["models"][number]>>(
     () => selectedProviderEntry?.models ?? [],

@@ -516,6 +516,37 @@ describe("ClaudeAdapterLive", () => {
       Effect.provide(harness.layer),
     );
   });
+  it.effect("applies skill switches without replacing other Claude launch overrides", () => {
+    const harness = makeHarness({
+      claudeConfig: {
+        launchArgs: `--settings '{"skillOverrides":{"review":"on","other":"name-only"}}'`,
+      },
+    });
+    return Effect.gen(function* () {
+      McpProviderSession.setMcpProviderSession({
+        threadId: THREAD_ID,
+        environmentId: EnvironmentId.make("local"),
+        providerInstanceId: ProviderInstanceId.make("claude"),
+        providerSessionId: "skill-session",
+        endpoint: "http://localhost/mcp",
+        authorizationHeader: "Bearer test",
+        disabledSkills: ["review", "lint"],
+      });
+      const adapter = yield* ClaudeAdapter;
+      yield* adapter.startSession({
+        threadId: THREAD_ID,
+        provider: ProviderDriverKind.make("claudeAgent"),
+        runtimeMode: "full-access",
+      });
+      assert.deepEqual(harness.getLastCreateQueryInput()?.options.settings, {
+        skillOverrides: { review: "off", other: "name-only", lint: "off" },
+      });
+    }).pipe(
+      Effect.ensuring(Effect.sync(() => McpProviderSession.clearMcpProviderSession(THREAD_ID))),
+      Effect.provideService(Random.Random, makeDeterministicRandomService()),
+      Effect.provide(harness.layer),
+    );
+  });
   it.effect("rejects malformed launch settings without including the contents", () => {
     const harness = makeHarness({
       claudeConfig: { launchArgs: `--settings '{"env":{"SAMPLE":"private-value"}'` },

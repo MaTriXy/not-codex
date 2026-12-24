@@ -1,3 +1,4 @@
+import { providerForSkillMenu } from "@notcodex/client-runtime/providerSkills";
 import { isScratchProjectId } from "@notcodex/shared/path";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
@@ -425,10 +426,14 @@ export function NewTaskFlowProvider(props: React.PropsWithChildren) {
     ) ?? null;
   const selectedProviderStatus = useMemo(
     () =>
-      selectedEnvironmentServerConfig?.providers.find(
-        (provider) => provider.instanceId === selectedModel?.instanceId,
-      ) ?? null,
-    [selectedEnvironmentServerConfig, selectedModel?.instanceId],
+      providerForSkillMenu(
+        selectedEnvironmentServerConfig?.providers.find(
+          (provider) => provider.instanceId === selectedModel?.instanceId,
+        ),
+        selectedEnvironmentServerConfig?.settings,
+        selectedProject?.id ?? null,
+      ),
+    [selectedEnvironmentServerConfig, selectedModel?.instanceId, selectedProject?.id],
   );
   const setSelectedModelKey = useCallback(
     // Options ride along in the same write: a follow-up setSelectedModelOptions
