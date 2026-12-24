@@ -49,6 +49,7 @@ import {
   isDesktopUpdateButtonDisabled,
   resolveDesktopUpdateButtonAction,
 } from "../../components/desktopUpdate.logic";
+import { AutomationModelPicker, useAutomationModel } from "../automations/AutomationModelPicker";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { TraitsPicker } from "../chat/TraitsPicker";
 import { isDesktopLocalConnectionTarget } from "../../connection/desktopLocal";
@@ -1488,6 +1489,7 @@ export function EnvironmentProviderSettings({
   readonly readOnly?: boolean;
 }) {
   const settings = useEnvironmentSettings(environmentId);
+  const automationModel = useAutomationModel(environmentId, null, settings.defaultModelSelection);
   const updateSettings = useUpdateEnvironmentSettings(environmentId);
   const serverProviders =
     useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS;
@@ -1829,6 +1831,17 @@ export function EnvironmentProviderSettings({
           aria-disabled={readOnly || undefined}
           className={readOnly ? "opacity-50 select-none" : undefined}
         >
+          <SettingsRow
+            title="Automation default model"
+            description="Use this model for new automations when the project has no available default."
+            control={
+              <AutomationModelPicker
+                device
+                state={automationModel}
+                onChange={(defaultModelSelection) => updateSettings({ defaultModelSelection })}
+              />
+            }
+          />
           {rows.map((row) => {
             const driverOption = getDriverOption(row.driver);
             const liveProvider = serverProviders.find(

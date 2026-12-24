@@ -3,6 +3,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./scheduled-task-model": {
+      "types": "./src/scheduledTaskModel.ts",
+      "default": "./src/scheduledTaskModel.ts"
+    },
     "./connection": {
       "types": "./src/connection/index.ts",
       "default": "./src/connection/index.ts"

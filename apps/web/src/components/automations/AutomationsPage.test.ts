@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  emptyAutomationEditor,
   automationCompletionFromEditor,
   automationEditorFromDefinition,
   automationPublishFromEditor,
@@ -18,7 +19,11 @@ const definition = decodeDefinition({
   description: "Keep the repository healthy.",
   enabled: true,
   prompt: "Fix the next maintenance issue and verify it.",
-  modelSelection: { instanceId: "provider-1", model: "model-1" },
+  modelSelection: {
+    instanceId: "provider-1",
+    model: "model-1",
+    options: [{ id: "reasoningEffort", value: "high" }],
+  },
   runtimeMode: "auto-accept-edits",
   schedule: {
     type: "calendar",
@@ -61,6 +66,8 @@ describe("Automations editor model", () => {
   it("preserves runtime, follow-up checks, and PR title policy while editing", () => {
     const editor = automationEditorFromDefinition(definition);
 
+    expect(emptyAutomationEditor().modelSelection).toBeNull();
+    expect(editor.modelSelection).toEqual(definition.modelSelection);
     expect(editor.runtimeMode).toBe("auto-accept-edits");
     expect(editor.followUntilType).toBe("checks-pass");
     expect(editor.checkScriptIds).toEqual(["typecheck", "test"]);

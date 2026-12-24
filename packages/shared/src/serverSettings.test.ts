@@ -13,6 +13,24 @@ import {
 } from "./serverSettings.ts";
 
 describe("serverSettings helpers", () => {
+  it("replaces or clears the device model without retaining options from another model", () => {
+    const first = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      defaultModelSelection: createModelSelection(ProviderInstanceId.make("codex"), "one", [
+        { id: "fastMode", value: true },
+      ]),
+    });
+    const second = createModelSelection(ProviderInstanceId.make("other"), "two");
+    expect(applyServerSettingsPatch(first, {}).defaultModelSelection).toEqual(
+      first.defaultModelSelection,
+    );
+    expect(
+      applyServerSettingsPatch(first, { defaultModelSelection: second }).defaultModelSelection,
+    ).toEqual(second);
+    expect(
+      applyServerSettingsPatch(first, { defaultModelSelection: null }).defaultModelSelection,
+    ).toBeNull();
+  });
+
   it("migrates settlement once and preserves a newer policy from another client", () => {
     const initial = { afterDays: null, onMerge: false, keepPullRequests: true };
     const migrated = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {

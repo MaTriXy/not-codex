@@ -7,7 +7,18 @@ diffs, branch, and pull request through the same product surfaces used for an in
 ## Create an automation
 
 Open **Automations** in the primary sidebar and select **New automation**, or start from a template.
-Choose a project, write an outcome-oriented prompt, and configure:
+Choose a project and review the model and its options.
+New tasks use the project default first.
+If that model is hidden or unavailable, Not Codex checks **Settings → Providers → Automation default model** on the selected device.
+If neither choice works, the editor prefers visible models from the hidden default’s provider.
+Otherwise, it uses an available provider default or the first visible model.
+
+Saving a task stores its model and options.
+Changing a default leaves saved tasks unchanged.
+Select **Use defaults** to apply the current defaults to a saved task.
+If the saved model becomes unavailable, choose a replacement before running the task.
+
+Write the agent prompt and configure the following settings.
 
 - **Schedule:** manual, one time, recurring interval, or weekly calendar with an IANA time zone.
 - **Workspace:** an isolated Git worktree (recommended) or the active project checkout.

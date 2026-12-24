@@ -2838,6 +2838,18 @@ Mobile startup controls, other upstream adapters and Claude-specific native comm
 The command relay does not handle OAuth for HTTP servers.
 Keep the review checkpoint unchanged.
 
+## Scheduled task models
+
+The automation editor uses the selected device’s live providers and the client’s model preferences.
+New tasks prefer the project model, then the device model, then a visible model.
+The picker and the default selection use the same list.
+Editing a saved task preserves the exact provider instance, model and options.
+The V2 executor uses the saved task snapshot for initial and follow-up turns.
+
+The device setting applies to automations only.
+Interactive drafts and Git text generation retain their current preferences.
+The mobile task editor and provider-specific aliases remain open.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `c50b0b4ef8`. The

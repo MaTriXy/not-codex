@@ -9,6 +9,7 @@ import {
 } from "@notcodex/contracts";
 import {
   createModelSelection,
+  providerAvailabilityIssue,
   normalizeModelSlug,
   resolveSelectableModel,
 } from "@notcodex/shared/model";
@@ -24,6 +25,7 @@ import {
 import { ModelEsque } from "./components/chat/providerIconUtils";
 import {
   type ProviderInstanceEntry,
+  applyProviderInstanceSettings,
   deriveProviderInstanceEntries,
   resolveSelectableProviderInstance,
 } from "./providerInstances";
@@ -241,6 +243,30 @@ export function getAppModelOptionsForInstance(
     selectedModel,
     preferences.hiddenModels,
   );
+}
+
+/** Use one catalog for automation defaults and the picker, including instance-specific custom models. */
+export function automationModelCatalog(
+  settings: UnifiedSettings,
+  providers: readonly ServerProvider[],
+) {
+  const entries = applyProviderInstanceSettings(deriveProviderInstanceEntries(providers), settings);
+  return entries.flatMap((entry) => {
+    if (!entry.enabled || providerAvailabilityIssue(entry.snapshot)) return [];
+    const bySlug = new Map(entry.models.map((model) => [model.slug, model]));
+    const models = getAppModelOptionsForInstance(settings, entry)
+      .filter((model) => !model.isUnavailable && !bySlug.get(model.slug)?.isLegacy)
+      .map((model) => ({ ...model, isDefault: bySlug.get(model.slug)?.isDefault }));
+    if (!models.length) return [];
+    return [
+      {
+        entry,
+        instanceId: entry.instanceId,
+        models,
+        hiddenModels: readInstanceModelPreferences(settings, entry.instanceId).hiddenModels,
+      },
+    ];
+  });
 }
 
 export function resolveAppModelSelection(
