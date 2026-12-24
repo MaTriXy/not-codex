@@ -13,6 +13,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { resolveThreadStatus } from "../threads/threadPresentation";
 import { buildHomeThreadGroups } from "./homeThreadList";
+import { nextThreadListTick, lifecycleActions } from "./threadLifecycle";
 
 function makeProject(
   input: Partial<EnvironmentProject> & Pick<EnvironmentProject, "environmentId" | "id" | "title">,
@@ -448,5 +449,92 @@ describe("buildHomeThreadGroups", () => {
     expect(groups[0]?.projects).toHaveLength(2);
     expect(groups[0]?.newThreadTarget?.environmentId).toBe(desktopEnv);
     expect(groups[0]?.newThreadTarget?.id).toBe(desktopProject.id);
+  });
+});
+
+describe("mobile thread lifecycle", () => {
+  const environmentId = EnvironmentId.make("one");
+  const project = makeProject({ environmentId, id: ProjectId.make("p"), title: "Local" });
+  const thread = makeThread({
+    environmentId,
+    projectId: project.id,
+    id: ThreadId.make("t"),
+    title: "Test",
+  });
+  const now = new Date(NOW).toISOString();
+  const settled = { ...thread, settledOverride: "settled" as const, settledAt: now };
+  const snoozed = { ...thread, snoozedAt: now, snoozedUntil: new Date(NOW + 1300).toISOString() };
+  const caps = { threadSettlement: true, threadSnooze: true };
+
+  it("restores pins as each wake time passes, even within one minute", () => {
+    const later = {
+      ...snoozed,
+      id: ThreadId.make("later"),
+      pinnedAt: now,
+      pinOrderKey: "a0",
+      snoozedUntil: new Date(NOW + 4000).toISOString(),
+    };
+    const threads = [later, snoozed];
+    expect(nextThreadListTick(threads, NOW)).toBe(NOW + 1300);
+    expect(nextThreadListTick(threads, NOW + 1300)).toBe(NOW + 4000);
+    expect(nextThreadListTick(threads, NOW + 4000)).toBe(NOW + 60000);
+    expect(buildGroups([project], threads).map((g) => [g.title, g.threads])).toEqual([
+      ["Snoozed", [snoozed, later]],
+    ]);
+    expect(
+      buildGroups([project], threads, { now: NOW + 4000 }).map((g) => [g.title, g.threads]),
+    ).toEqual([
+      ["Pinned", [later]],
+      ["Local", [snoozed]],
+    ]);
+  });
+
+  it("keeps blocked work in its project and scopes settlement by environment and search", () => {
+    const blocked = { ...settled, id: ThreadId.make("input"), hasPendingUserInput: true };
+    const approval = { ...snoozed, id: ThreadId.make("approval"), hasPendingApprovals: true };
+    const older = { ...settled, id: ThreadId.make("old"), settledAt: thread.createdAt };
+    const threads = [older, blocked, approval, settled, { ...snoozed, archivedAt: now }];
+    const groups = buildGroups([project], threads);
+    expect(groups.map((g) => g.title)).toEqual(["Local", "Settled"]);
+    expect(groups[0]?.threads).toEqual(expect.arrayContaining([blocked, approval]));
+    expect(groups[1]?.threads).toEqual([settled, older]);
+    expect(groups[1]?.newThreadTarget).toBeNull();
+    expect(buildGroups([project], threads, { searchQuery: "settled" })).toEqual([groups[1]]);
+    expect(buildGroups([project], threads, { environmentId: EnvironmentId.make("other") })).toEqual(
+      [],
+    );
+  });
+
+  it("keeps queued work visible and ignores malformed or elapsed wake times", () => {
+    const queued = { ...settled, settledAt: thread.createdAt, latestUserMessageAt: now };
+    const invalid = { ...snoozed, id: ThreadId.make("invalid"), snoozedUntil: "invalid" };
+    const expired = { ...snoozed, id: ThreadId.make("expired"), snoozedUntil: now };
+    const threads = [queued, invalid, expired];
+    expect(buildGroups([project], threads).map((group) => group.title)).toEqual(["Local"]);
+    expect(nextThreadListTick(threads, NOW)).toBe(NOW + 60000);
+    expect(lifecycleActions({ ...thread, latestUserMessageAt: now }, caps, now)).toEqual([]);
+  });
+
+  it("keeps identical thread IDs on separate servers distinct", () => {
+    const other = EnvironmentId.make("two");
+    const projects = [project, { ...project, environmentId: other, title: "Remote" }];
+    const remote = { ...snoozed, environmentId: other };
+    const threads = [settled, remote];
+    expect(
+      buildGroups(projects, threads, { environmentId: other }).flatMap((group) => group.threads),
+    ).toEqual([remote]);
+    expect(
+      buildGroups(projects, threads, { searchQuery: "local" }).flatMap((group) => group.threads),
+    ).toEqual([settled]);
+  });
+
+  it("limits actions to the connected server and eligible work", () => {
+    expect(lifecycleActions(thread, {}, now)).toEqual([]);
+    expect(lifecycleActions(thread, caps, now)).toEqual(["settle", "snooze"]);
+    expect(lifecycleActions(settled, caps, now)).toEqual(["unsettle"]);
+    expect(lifecycleActions(snoozed, caps, now)).toEqual(["settle", "unsnooze"]);
+    expect(lifecycleActions({ ...thread, hasPendingApprovals: true }, caps, now)).toEqual([]);
+    expect(lifecycleActions({ ...thread, archivedAt: now }, caps, now)).toEqual([]);
+    expect(lifecycleActions(thread, { threadSnooze: true }, now)).toEqual(["snooze"]);
   });
 });

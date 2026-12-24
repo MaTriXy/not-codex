@@ -7,7 +7,7 @@ import {
   type EnvironmentProject,
   type EnvironmentThreadShell,
 } from "@notcodex/client-runtime/state/shell";
-import { sortPinnedThreadsByOrderKey } from "@notcodex/client-runtime/state/thread-sort";
+import { useThreadListControls } from "./useThreadListControls";
 import type {
   EnvironmentId,
   SidebarProjectGroupingMode,
@@ -24,8 +24,7 @@ import { useThemeColor } from "../../lib/useThemeColor";
 import { EmptyState } from "../../components/EmptyState";
 import type { WorkspaceState } from "../../state/workspaceModel";
 import type { SavedRemoteConnection } from "../../lib/connection";
-import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
-import { useServerConfigs } from "../../state/entities";
+import { scopedProjectKey } from "../../lib/scopedEntities";
 import { mobilePreferencesAtom, updateMobilePreferencesAtom } from "../../state/preferences";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
 import {
@@ -173,42 +172,7 @@ export function HomeScreen(props: HomeScreenProps) {
   const listRef = useRef<LegendListRef | null>(null);
   const insets = useSafeAreaInsets();
   const accentColor = useThemeColor("--color-icon-muted");
-  const serverConfigs = useServerConfigs();
-  const pinningEnvironmentIds = useMemo(() => {
-    const supported = new Set<EnvironmentId>();
-    for (const [environmentId, config] of serverConfigs) {
-      if (config.environment.capabilities.threadPinning === true) supported.add(environmentId);
-    }
-    return supported;
-  }, [serverConfigs]);
-  const pinReorderEnvironmentIds = useMemo(() => {
-    const supported = new Set<EnvironmentId>();
-    for (const [environmentId, config] of serverConfigs) {
-      if (config.environment.capabilities.threadPinReorder === true) supported.add(environmentId);
-    }
-    return supported;
-  }, [serverConfigs]);
-  const titleRegenerationEnvironmentIds = useMemo(() => {
-    const supported = new Set<EnvironmentId>();
-    for (const [environmentId, config] of serverConfigs) {
-      if (config.environment.capabilities.threadTitleRegeneration === true) {
-        supported.add(environmentId);
-      }
-    }
-    return supported;
-  }, [serverConfigs]);
-  const arrangedPinnedKeys = useMemo(
-    () =>
-      sortPinnedThreadsByOrderKey(
-        props.threads.filter(
-          (thread) =>
-            thread.pinnedAt != null &&
-            thread.archivedAt === null &&
-            pinReorderEnvironmentIds.has(thread.environmentId),
-        ),
-      ).map((thread) => scopedThreadKey(thread.environmentId, thread.id)),
-    [pinReorderEnvironmentIds, props.threads],
-  );
+  const controls = useThreadListControls(props.threads);
   const effectiveGroupDisplayStates = useMemo(() => {
     const next = new Map(groupDisplayStates);
     if (!AsyncResult.isSuccess(preferencesResult)) {
@@ -268,6 +232,7 @@ export function HomeScreen(props: HomeScreenProps) {
   const projectGroups = useMemo(
     () =>
       buildHomeThreadGroups({
+        now: controls.now,
         projects: props.projects,
         threads: props.threads,
         pendingTasks: props.pendingTasks,
@@ -278,6 +243,7 @@ export function HomeScreen(props: HomeScreenProps) {
         projectGroupingMode: props.projectGroupingMode,
       }),
     [
+      controls.now,
       props.pendingTasks,
       props.projectGroupingMode,
       props.projects,
@@ -309,8 +275,8 @@ export function HomeScreen(props: HomeScreenProps) {
   }, [props.projects]);
 
   const extraData = useMemo(
-    () => ({ savedConnectionsById: props.savedConnectionsById, projectCwdByKey }),
-    [props.savedConnectionsById, projectCwdByKey],
+    () => ({ controls, savedConnectionsById: props.savedConnectionsById, projectCwdByKey }),
+    [controls, props.savedConnectionsById, projectCwdByKey],
   );
 
   const renderItem = useCallback(
@@ -331,7 +297,7 @@ export function HomeScreen(props: HomeScreenProps) {
               newThreadTarget={item.group.newThreadTarget}
               onNewThread={props.onNewThreadInProject}
               project={item.group.representative}
-              pinned={item.group.key === "pinned-threads"}
+              shelf={item.group.shelf}
               threadCount={item.group.threads.length + item.group.pendingTasks.length}
               title={item.group.title}
             />
@@ -352,9 +318,6 @@ export function HomeScreen(props: HomeScreenProps) {
           );
         case "thread": {
           const thread = item.thread;
-          const arrangedPinnedIndex = arrangedPinnedKeys.indexOf(
-            scopedThreadKey(thread.environmentId, thread.id),
-          );
           return (
             <ThreadListRow
               variant="compact"
@@ -369,12 +332,7 @@ export function HomeScreen(props: HomeScreenProps) {
               isLast={item.isLast}
               onArchiveThread={props.onArchiveThread}
               onDeleteThread={props.onDeleteThread}
-              pinningSupported={pinningEnvironmentIds.has(thread.environmentId)}
-              pinReorderSupported={pinReorderEnvironmentIds.has(thread.environmentId)}
-              canMovePinnedUp={arrangedPinnedIndex > 0}
-              canMovePinnedDown={
-                arrangedPinnedIndex !== -1 && arrangedPinnedIndex < arrangedPinnedKeys.length - 1
-              }
+              controls={controls}
               onPinThread={(target) => {
                 void props.onPinThread(target);
               }}
@@ -387,7 +345,6 @@ export function HomeScreen(props: HomeScreenProps) {
               onRegenerateThreadTitle={(target) => {
                 void props.onRegenerateThreadTitle(target);
               }}
-              titleRegenerationSupported={titleRegenerationEnvironmentIds.has(thread.environmentId)}
               onSelectThread={props.onSelectThread}
               onSwipeableClose={handleSwipeableClose}
               onSwipeableWillOpen={handleSwipeableWillOpen}
@@ -409,9 +366,7 @@ export function HomeScreen(props: HomeScreenProps) {
     [
       handleSwipeableClose,
       handleSwipeableWillOpen,
-      arrangedPinnedKeys,
-      pinningEnvironmentIds,
-      pinReorderEnvironmentIds,
+      controls,
       projectCwdByKey,
       props.onArchiveThread,
       props.onDeletePendingTask,
@@ -424,7 +379,6 @@ export function HomeScreen(props: HomeScreenProps) {
       props.onSelectThread,
       props.onUnpinThread,
       props.savedConnectionsById,
-      titleRegenerationEnvironmentIds,
       updateGroupDisplay,
     ],
   );

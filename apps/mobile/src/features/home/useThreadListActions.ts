@@ -4,6 +4,7 @@ import {
   planPinnedMove,
   sortPinnedThreadsByOrderKey,
 } from "@notcodex/client-runtime/state/thread-sort";
+import { effectiveSnoozed } from "@notcodex/client-runtime/state/thread-settled";
 import * as Cause from "effect/Cause";
 import * as Haptics from "expo-haptics";
 import { useCallback, useRef } from "react";
@@ -51,7 +52,7 @@ function actionFailureMessage(action: ThreadListAction, cause: Cause.Cause<unkno
   return `The thread could not be ${verb}.`;
 }
 
-function selectionHaptic(): void {
+export function selectionHaptic(): void {
   void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
 }
 
@@ -263,7 +264,13 @@ export function useThreadListActions(): {
         ),
       );
       const orderedIds = pinned.map((shell) => scopedThreadKey(shell.environmentId, shell.id));
+      const now = new Date().toISOString();
       const assignments = planPinnedMove({
+        hiddenIds: new Set(
+          pinned
+            .filter((shell) => effectiveSnoozed(shell, { now }))
+            .map((shell) => scopedThreadKey(shell.environmentId, shell.id)),
+        ),
         orderedIds,
         keysById: new Map(
           pinned.map((shell) => [

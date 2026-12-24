@@ -76,6 +76,24 @@ describe("sortThreads", () => {
 });
 
 describe("planPinnedMove", () => {
+  it("steps across snoozed pins without replacing their keys", () => {
+    const input = {
+      orderedIds: ["a", "b", "c"],
+      keysById: new Map([
+        ["a", "f"],
+        ["b", "m"],
+        ["c", "t"],
+      ]),
+      hiddenIds: new Set(["b"]),
+    };
+    const up = planPinnedMove({ ...input, movedId: "c", direction: "up" });
+    expect(up).toHaveLength(1);
+    expect(up![0]!.orderKey < "f").toBe(true);
+    const down = planPinnedMove({ ...input, movedId: "a", direction: "down" });
+    expect(down![0]!.orderKey > "t").toBe(true);
+    expect(planPinnedMove({ ...input, movedId: "b", direction: "up" })).toBeNull();
+  });
+
   it("moves a thread up with a single key write", () => {
     const assignments = planPinnedMove({
       orderedIds: ["a", "b", "c"],

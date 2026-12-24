@@ -1,3 +1,7 @@
+import { snoozeWakeLabel } from "@notcodex/client-runtime/state/thread-snooze";
+import { scopedThreadKey } from "../../lib/scopedEntities";
+import type { ThreadListControls } from "../home/useThreadListControls";
+import { lifecycleActions, threadShelf, type ThreadShelf } from "../home/threadLifecycle";
 import { useWorkspaceMove } from "./ThreadWorkspaceSheet";
 import { useRecyclingState } from "@legendapp/list/react-native";
 import type {
@@ -85,7 +89,7 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
   /** Project a quick new thread should target; null hides the button. */
   readonly newThreadTarget?: EnvironmentProject | null;
   readonly onNewThread?: (project: EnvironmentProject) => void;
-  readonly pinned?: boolean;
+  readonly shelf?: ThreadShelf | undefined;
 }) {
   const iconMutedColor = useThemeColor("--color-icon-muted");
   const { groupKey, onGroupAction, onNewThread } = props;
@@ -124,17 +128,23 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
       <Pressable
         accessibilityRole="button"
         accessibilityState={{ expanded: !props.collapsed }}
-        accessibilityLabel={`${props.title}, ${props.threadCount} threads`}
-        accessibilityHint={props.collapsed ? "Expands the project" : "Collapses the project"}
+        accessibilityLabel={`${props.title}, ${props.threadCount} ${props.threadCount === 1 ? "thread" : "threads"}`}
+        accessibilityHint={props.collapsed ? "Expands the group" : "Collapses the group"}
         className={
           compact ? "flex-1 flex-row items-center gap-2.5" : "flex-1 flex-row items-center gap-2"
         }
         hitSlop={{ ...verticalHitSlop, left: compact ? 20 : 12 }}
         onPress={handleToggle}
       >
-        {props.pinned ? (
+        {props.shelf ? (
           <SymbolView
-            name="pin"
+            name={
+              props.shelf === "snoozed"
+                ? "clock"
+                : props.shelf === "settled"
+                  ? "checkmark.circle"
+                  : "pin"
+            }
             size={compact ? 19 : 16}
             tintColor={iconMutedColor}
             type="monochrome"
@@ -168,6 +178,14 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
         >
           {props.threadCount}
         </Text>
+        {props.shelf ? (
+          <SymbolView
+            name={props.collapsed ? "chevron.right" : "chevron.down"}
+            size={12}
+            tintColor={iconMutedColor}
+            type="monochrome"
+          />
+        ) : null}
       </Pressable>
       {showNewThreadButton ? (
         <Pressable
@@ -215,7 +233,13 @@ export const ThreadListShowMoreRow = memo(function ThreadListShowMoreRow(props: 
   const button = (label: string, icon: "chevron.down" | "chevron.up", onPress: () => void) => (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={label === "Show more" ? "Show more threads" : "Show fewer threads"}
+      accessibilityLabel={
+        label === "Show more"
+          ? props.hiddenCount === 1
+            ? "Show 1 more thread"
+            : `Show more, ${props.hiddenCount} threads remaining`
+          : "Show fewer threads"
+      }
       className="rounded-full bg-subtle"
       hitSlop={6}
       onPress={onPress}
@@ -432,15 +456,11 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   readonly onSelectThread: (thread: EnvironmentThreadShell) => void;
   readonly onArchiveThread: (thread: EnvironmentThreadShell) => void;
   readonly onDeleteThread: (thread: EnvironmentThreadShell) => void;
-  readonly pinningSupported?: boolean;
-  readonly pinReorderSupported?: boolean;
-  readonly canMovePinnedUp?: boolean;
-  readonly canMovePinnedDown?: boolean;
+  readonly controls: ThreadListControls;
   readonly onPinThread?: (thread: EnvironmentThreadShell) => void;
   readonly onUnpinThread?: (thread: EnvironmentThreadShell) => void;
   readonly onMovePinnedThread?: (thread: EnvironmentThreadShell, direction: "up" | "down") => void;
   readonly onRegenerateThreadTitle: (thread: EnvironmentThreadShell) => void;
-  readonly titleRegenerationSupported: boolean;
   readonly onSwipeableWillOpen: (methods: SwipeableMethods) => void;
   readonly onSwipeableClose: (methods: SwipeableMethods) => void;
   readonly simultaneousSwipeGesture?: ComponentProps<
@@ -467,12 +487,18 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   const openWorkspaceMove = useWorkspaceMove(thread);
   const status = resolveThreadStatus(thread);
   const pr = useThreadPr(thread, props.projectCwd);
-  const timestamp = relativeTime(
-    thread.latestUserMessageAt ?? thread.updatedAt ?? thread.createdAt,
-  );
+  const { controls } = props;
+  const caps = controls.configs.get(thread.environmentId)?.environment.capabilities;
+  const wake =
+    thread.snoozedUntil && threadShelf(thread, controls.nowIso) === "snoozed"
+      ? snoozeWakeLabel(thread.snoozedUntil, new Date(controls.now))
+      : null;
+  const timestamp =
+    wake ?? relativeTime(thread.latestUserMessageAt ?? thread.updatedAt ?? thread.createdAt);
   const extraPrs = thread.additionalPullRequests ?? [];
   const threadAccessibilityLabel = [
     thread.title,
+    wake ? "Wakes in " + wake : null,
     pr?.accessibilityLabel,
     ...extraPrs.map((link) => `${link.repository} #${link.number}`),
   ]
@@ -519,6 +545,15 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   );
   const handleMenuAction = useCallback(
     ({ nativeEvent }: { readonly nativeEvent: { readonly event: string } }) => {
+      if (
+        nativeEvent.event === "settle" ||
+        nativeEvent.event === "unsettle" ||
+        nativeEvent.event === "unsnooze" ||
+        nativeEvent.event.startsWith("snooze:")
+      ) {
+        void controls.onAction(thread, nativeEvent.event);
+        return;
+      }
       if (nativeEvent.event === "archive") handleArchive();
       if (nativeEvent.event === "delete") handleDelete();
       if (nativeEvent.event === "pin") handlePin();
@@ -529,6 +564,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       if (nativeEvent.event === "regenerate-title") handleRegenerateTitle();
     },
     [
+      controls,
       handleArchive,
       handleDelete,
       handleMovePinnedDown,
@@ -542,20 +578,21 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   );
   const menuActions = useMemo<MenuAction[]>(() => {
     const pinActions: MenuAction[] = [];
-    if (props.pinningSupported === true) {
-      if (thread.pinnedAt != null && props.pinReorderSupported === true) {
+    if (caps?.threadPinning === true) {
+      const pinIndex = controls.pinIndices.get(scopedThreadKey(thread.environmentId, thread.id));
+      if (pinIndex !== undefined) {
         pinActions.push(
           {
             id: "move-pin-up",
             title: "Move up",
             image: "arrow.up",
-            attributes: { disabled: props.canMovePinnedUp !== true },
+            attributes: { disabled: pinIndex === 0 },
           },
           {
             id: "move-pin-down",
             title: "Move down",
             image: "arrow.down",
-            attributes: { disabled: props.canMovePinnedDown !== true },
+            attributes: { disabled: pinIndex === controls.pinIndices.size - 1 },
           },
         );
       }
@@ -568,25 +605,28 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     return [
       { id: "archive", title: "Archive", image: "archivebox" },
       ...pinActions,
+      ...lifecycleActions(thread, caps ?? {}, controls.nowIso).map((action): MenuAction => {
+        switch (action) {
+          case "settle":
+            return { id: action, title: "Settle", image: "checkmark.circle" };
+          case "unsettle":
+            return { id: action, title: "Unsettle", image: "arrow.uturn.backward" };
+          case "snooze":
+            return { id: action, title: "Snooze", image: "clock", subactions: controls.presets };
+          case "unsnooze":
+            return { id: action, title: "Wake now", image: "bell" };
+        }
+      }),
       ...(openWorkspaceMove
         ? [{ id: "move-workspace", title: "Move thread…", image: "folder" }]
         : []),
       ...buildThreadTitleRegenerationMenuItems({
-        supported: props.titleRegenerationSupported,
+        supported: caps?.threadTitleRegeneration === true,
         isRegenerating: thread.titleRegeneration != null,
       }),
       { id: "delete", title: "Delete", image: "trash", attributes: { destructive: true } },
     ];
-  }, [
-    openWorkspaceMove,
-    props.canMovePinnedDown,
-    props.canMovePinnedUp,
-    props.pinReorderSupported,
-    props.pinningSupported,
-    props.titleRegenerationSupported,
-    thread.pinnedAt,
-    thread.titleRegeneration,
-  ]);
+  }, [openWorkspaceMove, thread, caps, controls]);
 
   const statusPill = effectiveStatus ? (
     <View className={`${effectiveStatus.pillClassName} rounded-full px-1.5 py-0.5`}>

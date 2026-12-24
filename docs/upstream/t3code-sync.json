@@ -1148,7 +1148,7 @@
     {
       "sha": "b0c4992c79605ec310ed9fee6b60fad6e145def4",
       "disposition": "defer",
-      "notes": "Defer to the adapted Sidebar v2 program: preserve the upstream lifecycle idea, but split contracts/server migrations from the Not Codex web and mobile presentation."
+      "notes": "Both mobile lists use server settlement and snooze state. The full replacement layout remains under review to preserve local grouping and unsent tasks."
     },
     {
       "sha": "d25b15737a058614ab6632bbad23d2497e49b62c",
@@ -1617,8 +1617,8 @@
     },
     {
       "sha": "916cff733cd00c85fe0419df5bcb9372a6384746",
-      "disposition": "defer",
-      "notes": "Defer to the adapted Sidebar v2 program: preserve the upstream lifecycle idea, but split contracts/server migrations from the Not Codex web and mobile presentation."
+      "disposition": "port",
+      "notes": "Home and the navigation sidebar can collapse Settled. Search expands matching threads across groups."
     },
     {
       "sha": "03adf215ceebedeb9c5e813406154dd8353b36f6",
@@ -3647,7 +3647,7 @@
     {
       "sha": "33a8b07dd3b46e5cab8661a323faec20823ed9cb",
       "disposition": "port",
-      "notes": "Port or semantically adapt upstream behavior: fix(mobile): rotate snoozed and settled shelf chevrons (#7276)"
+      "notes": "Show the current collapse direction on mobile Snoozed and Settled groups and report expansion to screen readers."
     },
     {
       "sha": "a4cc1367b03ee0c1dc2b50fceac81ef5e63212e2",
@@ -6893,6 +6893,31 @@
       "sha": "2c3d3b4501349f28c3d71b52af8c62baa0969847",
       "disposition": "port",
       "notes": "Check queued and waiting runs again inside the command worker. Keep explicit waits across restart and session errors. The local engine never cancels a queued wake for an automatic settle."
+    },
+    {
+      "sha": "37474b44a7d2f1afacb9688f975e7bae0cdcc102",
+      "disposition": "port",
+      "notes": "Compute mobile snooze menu choices once per list tick. Share local calendar rules with web and desktop."
+    },
+    {
+      "sha": "a56ecdafa7c944286f3b45aa51486be4ffe079fd",
+      "disposition": "port",
+      "notes": "Refresh mobile snooze choices on each minute and on resume. Resolve the chosen duration again at dispatch."
+    },
+    {
+      "sha": "3e76d0a36f620bdced7d13be62f1d428656e5e45",
+      "disposition": "port",
+      "notes": "Announce a single remaining thread in the singular on mobile. For larger groups, announce the remaining count separately from the page size."
+    },
+    {
+      "sha": "03be432a5d8de7201cf46ca94100b45f4893278c",
+      "disposition": "defer",
+      "notes": "Ported exact snooze wake times and consecutive wakes in one minute. The held-move queue in the upstream arrangement sheet is absent locally."
+    },
+    {
+      "sha": "bce7294f7bfa82e821ba701169e6eee934c363aa",
+      "disposition": "defer",
+      "notes": "Share server lifecycle rules with web for Snoozed and Settled in both Not Codex mobile lists. Row layout preferences and additional shelves remain open."
     }
   ]
 }
