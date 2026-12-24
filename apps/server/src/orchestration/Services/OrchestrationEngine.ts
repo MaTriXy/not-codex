@@ -10,6 +10,7 @@
  *
  * @module OrchestrationEngineService
  */
+import type { DelegatedTaskOrigin } from "@notcodex/contracts";
 import type { ProviderCaller, WorktreeHandoff } from "../../orchestration-v2/WorktreeHandoff.ts";
 import type { SubscriptionReplay } from "../../persistence/Services/OrchestrationEventStore.ts";
 import type {
@@ -76,6 +77,13 @@ export interface OrchestrationEngineShape extends SubscriptionReplay {
       readonly automaticSettlement?: Effect.Effect<ThreadSettlementSettings | undefined>;
       readonly worktreeHandoff?: WorktreeHandoff;
       readonly pullRequestCaller?: ProviderCaller;
+      readonly taskCancellation?: ProviderCaller & {
+        readonly parentThreadId: DelegatedTaskOrigin["parentThreadId"];
+      };
+      readonly delegation?: {
+        readonly origin: DelegatedTaskOrigin;
+        readonly caller: ProviderCaller;
+      };
     },
   ) => Effect.Effect<CommandDispatchResult, OrchestrationDispatchError, never>;
 

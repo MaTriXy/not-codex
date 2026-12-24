@@ -1198,6 +1198,8 @@ it("accepts immediate V2 sends and rejects unsupported intents or impersonation"
   assert.isTrue(fresh.type === "message.dispatch" && fresh.freshContext === true);
   for (const extra of [
     { createdBy: "agent" },
+    { creationSource: "delegation" },
+    { creationSource: "delegation", createdBy: "agent" },
     { creationSource: "provider" },
     { freshContext: "true" },
     { explicitQueue: true },

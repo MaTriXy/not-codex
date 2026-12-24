@@ -1,0 +1,77 @@
+import { TrimmedNonEmptyString } from "@notcodex/contracts";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import { McpSchema, McpServer, Tool, Toolkit } from "effect/unstable/ai";
+import {
+  DelegateInput,
+  DelegatedTaskError,
+  TaskResult,
+  makeDelegatedTasks,
+  taskAccess,
+} from "../../../orchestration-v2/DelegatedTasks.ts";
+import { McpInvocationContext } from "../../McpInvocationContext.ts";
+
+const common = {
+  dependencies: [McpInvocationContext],
+  success: TaskResult,
+  failure: Schema.String,
+};
+const taskRef = Schema.Struct({ taskId: TrimmedNonEmptyString }).annotate({
+  parseOptions: { onExcessProperty: "error" },
+});
+export const DelegatedTaskToolkit = Toolkit.make(
+  Tool.make("delegate_task", {
+    ...common,
+    description:
+      "Start one child thread in this project with only the task and no parent messages. Use only when the user requests delegation. Avoid secrets. Shared uses the current checkout. Worktree starts from the committed HEAD. Pass a unique clientRequestId for retries. Supervised modes can pause for approval. Wait mode returns on completion, input or timeout (45 seconds maximum). On timeout, the child continues. Use task_status to read later results. Keep the taskId for task_status or task_cancel.",
+    parameters: DelegateInput,
+  })
+    .annotate(Tool.Title, "Delegate a task")
+    .annotate(Tool.Destructive, true)
+    .annotate(Tool.OpenWorld, true)
+    .annotate(McpSchema.EnabledWhen, taskAccess.enabled),
+  Tool.make("task_status", {
+    ...common,
+    description:
+      "Check one task launched by this thread. Read its result when available. A child that needs input must be opened by the user.",
+    parameters: taskRef,
+  })
+    .annotate(Tool.Title, "Check a delegated task")
+    .annotate(Tool.Readonly, true)
+    .annotate(Tool.Destructive, false)
+    .annotate(McpSchema.EnabledWhen, taskAccess.enabled),
+  Tool.make("task_cancel", {
+    ...common,
+    description:
+      "Request cancellation of the original delegated run. Later messages in the child thread are independent.",
+    parameters: taskRef,
+  })
+    .annotate(Tool.Title, "Cancel a delegated task")
+    .annotate(Tool.Destructive, true)
+    .annotate(Tool.Idempotent, true)
+    .annotate(McpSchema.EnabledWhen, taskAccess.enabled),
+);
+const isTaskError = Schema.is(DelegatedTaskError);
+const handlers = Effect.gen(function* () {
+  const tasks = yield* makeDelegatedTasks;
+  const failure = (cause: unknown) =>
+    isTaskError(cause) ? cause.message : "The delegated task could not be updated.";
+  return DelegatedTaskToolkit.of({
+    delegate_task: (input) =>
+      McpInvocationContext.use((scope) => tasks.delegate(scope, input)).pipe(
+        Effect.mapError(failure),
+      ),
+    task_status: ({ taskId }) =>
+      McpInvocationContext.use((scope) => tasks.status(scope, taskId)).pipe(
+        Effect.mapError(failure),
+      ),
+    task_cancel: ({ taskId }) =>
+      McpInvocationContext.use((scope) => tasks.cancel(scope, taskId)).pipe(
+        Effect.mapError(failure),
+      ),
+  });
+});
+export const DelegatedTaskRegistrationLive = McpServer.toolkit(DelegatedTaskToolkit).pipe(
+  Layer.provide(DelegatedTaskToolkit.toLayer(handlers)),
+);
