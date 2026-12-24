@@ -63,6 +63,9 @@ function ServerForm({
     imported ? suggestMcpServerName(imported.name, new Set(Object.keys(servers))) : initialName,
   );
   const [type, setType] = useState(source?.type ?? "stdio");
+  const [onDemand, setOnDemand] = useState(
+    source?.type === "stdio" && !imported ? !!source.onDemand : true,
+  );
   const [command, setCommand] = useState(source?.type === "stdio" ? source.command : "");
   const [args, setArgs] = useState(source?.type === "stdio" ? source.args.join("\n") : "");
   const [url, setUrl] = useState(source?.type === "http" ? source.url : "");
@@ -94,6 +97,7 @@ function ServerForm({
       : {
           type: "stdio" as const,
           command: command.trim(),
+          ...(onDemand ? { onDemand: true } : {}),
           args:
             source?.type === "stdio" && args === source.args.join("\n")
               ? source.args
@@ -196,8 +200,15 @@ function ServerForm({
               onChange={(e) => setArgs(e.target.value)}
             />
           </label>
+          <div className="flex items-center gap-2">
+            <Switch aria-label="Start on demand" checked={onDemand} onCheckedChange={setOnDemand} />
+            Start on demand
+          </div>
           <p className="text-muted-foreground">
-            Use only trusted commands. The selected device runs them when an agent session starts.
+            Use only trusted commands.{" "}
+            {onDemand
+              ? "Not Codex starts the command to discover tools. Later sessions can reuse the tool list until the first call."
+              : "The agent starts this command with each session."}
           </p>
         </>
       )}
@@ -609,7 +620,13 @@ export function ToolsSettingsPanel({
                 key={name}
                 title={name}
                 description={
-                  source + " · " + (server.transport.type === "http" ? "HTTP" : "Command")
+                  source +
+                  " · " +
+                  (server.transport.type === "http"
+                    ? "HTTP"
+                    : server.transport.onDemand
+                      ? "Command · On demand"
+                      : "Command · With session")
                 }
                 control={
                   <div className="flex flex-wrap items-center gap-2">

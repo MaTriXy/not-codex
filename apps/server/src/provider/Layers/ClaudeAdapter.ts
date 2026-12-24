@@ -4942,6 +4942,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       };
       delete queryEnvironment.CLAUDE_CODE_RESUME_INTERRUPTED_TURN;
       delete queryEnvironment.CLAUDE_CODE_RESUME_REASON;
+      const routedSession = mcpSession
+        ? yield* McpProviderSession.prepareAgentTools(
+            mcpSession,
+            input.cwd ?? process.cwd(),
+            queryEnvironment,
+          )
+        : undefined;
       let processId: number | undefined;
       const networkChanged = yield* watchProviderNetwork(() => processId);
       const queryOptions: ClaudeQueryOptions = {
@@ -4991,7 +4998,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         ...(mcpSession
           ? {
               allowedTools: ["mcp__notcodex__background_wait"],
-              mcpServers: claudeMcpServers(mcpSession),
+              mcpServers: claudeMcpServers(routedSession ?? mcpSession),
             }
           : {}),
       };

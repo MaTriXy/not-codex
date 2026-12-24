@@ -97,9 +97,11 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
 
   const pruneDead = (records: ReadonlyMap<string, CredentialRecord>, timestamp: number) => {
     const next = new Map(
-      Array.from(records).filter(
-        ([, record]) => timestamp - record.lastAliveAt <= livenessWindowMs,
-      ),
+      Array.from(records).filter(([, record]) => {
+        const alive = timestamp - record.lastAliveAt <= livenessWindowMs;
+        if (!alive) McpProviderSession.relayFor(record.scope)?.close();
+        return alive;
+      }),
     );
     return next.size === records.size ? records : next;
   };
@@ -170,7 +172,13 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
 
   const revokeWhere = (predicate: (record: CredentialRecord) => boolean) =>
     SynchronizedRef.update(state, ({ records }) => ({
-      records: new Map(Array.from(records).filter(([, record]) => !predicate(record))),
+      records: new Map(
+        Array.from(records).filter(([, record]) => {
+          if (!predicate(record)) return true;
+          McpProviderSession.relayFor(record.scope)?.close();
+          return false;
+        }),
+      ),
     }));
 
   return McpSessionRegistry.of({
@@ -185,7 +193,7 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
     revokeThread: Effect.fn("McpSessionRegistry.revokeThread")(function* (threadId) {
       yield* revokeWhere((record) => record.scope.threadId === threadId);
     }),
-    revokeAll: SynchronizedRef.set(state, { records: new Map() }),
+    revokeAll: revokeWhere(() => true),
   });
 });
 
@@ -200,11 +208,15 @@ const make = Effect.acquireRelease(
     ),
   ),
   (registry) =>
-    Effect.sync(() => {
-      if (activeMcpSessionRegistry === registry) {
-        activeMcpSessionRegistry = undefined;
-      }
-    }),
+    registry.revokeAll.pipe(
+      Effect.andThen(
+        Effect.sync(() => {
+          if (activeMcpSessionRegistry === registry) {
+            activeMcpSessionRegistry = undefined;
+          }
+        }),
+      ),
+    ),
 );
 
 export const layer = Layer.effect(McpSessionRegistry, make);

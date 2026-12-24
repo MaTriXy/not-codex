@@ -18,6 +18,26 @@ Keep credentials out of the command, arguments and URL. These fields remain visi
 A blank field labeled **Saved secret** keeps the stored value.
 Enter credentials again when you change the destination or command arguments.
 
+## Choose when a command starts
+
+New commands use **Start on demand**. Existing commands keep their previous startup behavior.
+Use **Edit** to change this option. Use **Customize** to set it for one project.
+
+With **Start on demand**, Not Codex runs the command once to discover its tools.
+Later sessions can reuse that list in the same project and working directory.
+The first tool call starts a separate process for that client.
+A change to the command, provider instance or environment can require a new list.
+Not Codex also checks for updated lists after 15 minutes of cache age.
+It stops using a saved list after four hours.
+
+Turn off **Start on demand** if the command must run at the start of each session.
+This choice applies to commands that Not Codex supplies to Codex, Claude, Cursor, Grok and local OpenCode.
+An agent can still start commands from its own files.
+
+If a command stops during a call, check the result before trying again.
+Not Codex can start the command again on the next call.
+It does not automatically repeat an interrupted call.
+
 ## Import from an agent
 
 1. Choose **Device defaults** or select a project. Leave **Thread** at **Project defaults**.

@@ -1739,7 +1739,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           input.modelSelection?.instanceId === boundInstanceId
             ? getModelSelectionStringOptionValue(input.modelSelection, "reasoningEffort")
             : undefined;
-        const mcpSession = McpProviderSession.readMcpProviderSession(input.threadId);
+        const binding = McpProviderSession.readMcpProviderSession(input.threadId);
+        const mcpSession = binding
+          ? yield* McpProviderSession.prepareAgentTools(
+              binding,
+              input.cwd ?? process.cwd(),
+              options?.environment ?? process.env,
+            )
+          : undefined;
         const runtimeInput: CodexSessionRuntimeOptions = {
           ...(input.refreshIdleProgramAt !== undefined ||
           (isCodexResumeCursorSchema(input.resumeCursor) &&

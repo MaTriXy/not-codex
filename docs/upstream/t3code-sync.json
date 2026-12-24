@@ -7673,6 +7673,16 @@
       "sha": "46ae2790204b28b104c376e39417b67620cbfd1e",
       "disposition": "port",
       "notes": "Keep other project configurations available when a saved server shares their name but uses different settings."
+    },
+    {
+      "sha": "b379b6944339033ab5f25b36ca15378527862868",
+      "disposition": "defer",
+      "notes": "Claude now uses the command relay for managed on-demand servers. Native Claude command discovery and agent-specific environment handling remain open."
+    },
+    {
+      "sha": "0c320fcdc6670ea7962c8e4fdc0055f0502a759f",
+      "disposition": "defer",
+      "notes": "Share the on-demand gateway across Codex, Claude, Cursor, Grok and local OpenCode. Mobile controls, additional adapters and port attribution remain open."
     }
   ]
 }

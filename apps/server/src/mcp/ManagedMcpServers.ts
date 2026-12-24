@@ -1,10 +1,16 @@
 import type { McpServers, ThreadId } from "@notcodex/contracts";
 
 type ResolvedServer = { readonly name: string } & (
-  | { readonly type: "http"; readonly url: string; readonly headers: Record<string, string> }
+  | {
+      readonly type: "http";
+      readonly gateway?: true;
+      readonly url: string;
+      readonly headers: Record<string, string>;
+    }
   | {
       readonly type: "stdio";
       readonly command: string;
+      readonly onDemand?: boolean;
       readonly args: string[];
       readonly env: Record<string, string>;
     }
@@ -45,6 +51,7 @@ export function resolveMcpServers(
             name,
             type: "stdio",
             command: expand(transport.command),
+            ...(transport.onDemand ? { onDemand: true } : {}),
             args: transport.args.map(expand),
             env: { ...resolved, NOT_CODEX_THREAD_ID: threadId, NOT_CODEX_MCP_SERVER: "1" },
           };
@@ -88,7 +95,14 @@ export function acpMcpServers(session: Session) {
 }
 
 export function claudeMcpServers(session: Session) {
-  return Object.fromEntries(allServers(session).map(({ name, ...transport }) => [name, transport]));
+  return Object.fromEntries(
+    allServers(session).map((server) => [
+      server.name,
+      server.type === "http"
+        ? { type: server.type, url: server.url, headers: server.headers }
+        : { type: server.type, command: server.command, args: server.args, env: server.env },
+    ]),
+  );
 }
 
 export function openCodeMcpServers(session: Session) {
@@ -132,7 +146,9 @@ export function codexMcpConfig(
     config["mcp_servers." + server.name] =
       server.type === "stdio"
         ? { command: server.command, args: server.args, env: server.env }
-        : { url: server.url, http_headers: server.headers };
+        : server.gateway
+          ? { url: server.url, bearer_token_env_var: "NOT_CODEX_MCP_BEARER_TOKEN" }
+          : { url: server.url, http_headers: server.headers };
   }
   return { config, name };
 }

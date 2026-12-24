@@ -2820,6 +2820,24 @@ The theme editor now loads when a session opens to keep startup within the exist
 The gateway, sign-in and mobile icon changes from `be12c40832` remain open.
 The continuous review checkpoint stays unchanged.
 
+## On-demand MCP commands
+
+Port the command relay, protocol handling and catalog from `0c320fcdc6` and `b379b69443`.
+Keep existing commands on their previous startup path. Enable on-demand startup for new commands in Tools.
+The device or project transport stores this choice. Threads retain their existing switches.
+
+Use the current V2 provider credential for each local gateway route.
+Check the effective settings after reading the request body.
+End a route on credential replacement, settings changes that remove its access or a workspace move.
+Keep the Not Codex tool endpoint and peer authentication separate.
+Scope each saved catalog to the project, working directory, instance, environment and command.
+Keep each client's process and session ID separate.
+
+The local integration covers Codex, Claude, Cursor, Grok and local OpenCode.
+Mobile startup controls, other upstream adapters and Claude-specific native command discovery remain open.
+The command relay does not handle OAuth for HTTP servers.
+Keep the review checkpoint unchanged.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `c50b0b4ef8`. The

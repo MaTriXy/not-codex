@@ -40,6 +40,7 @@ import * as Stream from "effect/Stream";
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import { HostProcessEnvironment } from "@notcodex/shared/hostProcess";
+import { CommandRelay } from "../../mcp/CommandRelay.ts";
 import { resolveMcpServers } from "../../mcp/ManagedMcpServers.ts";
 import * as ServerConfig from "../../config.ts";
 import {
@@ -262,22 +263,30 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
   const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
   const settingsService = yield* ServerSettingsService;
   const hostEnvironment = yield* HostProcessEnvironment;
+  if (settingsService.streamChanges)
+    yield* settingsService.streamChanges.pipe(
+      Stream.runForEach(() => McpProviderSession.refreshCommandRoutes),
+      Effect.forkScoped,
+    );
   const prepareMcpSession = Effect.fn("ProviderService.prepareMcpSession")(function* (
     threadId: ThreadId,
     providerInstanceId: ProviderInstanceId,
   ) {
-    const readTools = (
-      settingsService.getThreadTools?.(threadId) ?? settingsService.getSettings
-    ).pipe(
-      Effect.map(({ mcpServers, disabledSkills }) => ({
-        servers: resolveMcpServers(mcpServers, threadId, hostEnvironment),
-        disabledSkills,
-      })),
-    );
+    const readTools = Effect.gen(function* () {
+      const settings = yield* (
+        settingsService.getThreadTools?.(threadId) ?? settingsService.getSettings
+      );
+      return {
+        projectId: "projectId" in settings ? settings.projectId : undefined,
+        servers: resolveMcpServers(settings.mcpServers, threadId, hostEnvironment),
+        disabledSkills: settings.disabledSkills,
+      };
+    });
     const tools = yield* readTools.pipe(
       Effect.catch(() =>
         Effect.logWarning("Could not read tool settings. Withholding configured servers.").pipe(
           Effect.as({
+            projectId: undefined,
             servers: [],
             disabledSkills:
               McpProviderSession.readMcpProviderSession(threadId)?.disabledSkills ?? [],
@@ -289,16 +298,27 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
       threadId,
       providerInstanceId,
     });
-    if (credential)
+    if (credential) {
+      const relay = tools.servers.some((server) => server.type === "stdio" && server.onDemand)
+        ? new CommandRelay(
+            serverConfig.stateDir,
+            readTools.pipe(
+              Effect.map((next) => (next.projectId === tools.projectId ? next.servers : [])),
+              Effect.orElseSucceed(() => []),
+            ),
+          )
+        : undefined;
       McpProviderSession.setMcpProviderSession({
+        ...(relay ? { relay } : {}),
         ...credential.config,
         ...tools,
         // Compare resolved values, including rotated secrets, only in memory.
         toolsChanged: readTools.pipe(
-          Effect.map((next) => !Equal.equals(tools, next)),
+          Effect.map((next) => relay?.changed === true || !Equal.equals(tools, next)),
           Effect.orElseSucceed(() => false),
         ),
       });
+    }
     return credential;
   });
   const clearMcpSession = (threadId: ThreadId) =>
