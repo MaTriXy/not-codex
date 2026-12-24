@@ -176,6 +176,9 @@ jobs:
       - name: Lint mobile native sources
         run: vp run lint:mobile
 
+      - name: Test iOS composer predictions
+        run: bash apps/mobile/modules/notcodex-composer-editor/tests/run-ios.sh
+
   release_smoke:
     name: Release Smoke
     runs-on: ubuntu-24.04

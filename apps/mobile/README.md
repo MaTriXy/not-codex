@@ -82,6 +82,12 @@ vp run config:dev
 vp run config:preview
 ```
 
+On a Mac with Xcode, test composer drafts and keyboard suggestions with UIKit under Catalyst.
+
+```sh
+bash modules/notcodex-composer-editor/tests/run-ios.sh
+```
+
 Run static checks for mobile native code:
 
 ```bash

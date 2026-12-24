@@ -6648,6 +6648,11 @@
       "sha": "ca6bfa9b2c9c3fd86ffe4cbfe5361d964d48a445",
       "disposition": "port",
       "notes": "Give Git trace monitoring a private directory. Retry cleanup once after late maintenance writes and preserve both successful and failed Git results."
+    },
+    {
+      "sha": "c32c30dfd576cce20d865acbfcc617b5cb7ae7d9",
+      "disposition": "port",
+      "notes": "Exclude unaccepted iOS predictions from the Not Codex Expo editor draft and cursor offsets. Preserve typed compositions. Add Catalyst tests for acceptance, selection, native echoes and sending."
     }
   ]
 }
