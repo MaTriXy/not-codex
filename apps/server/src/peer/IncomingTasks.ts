@@ -1,3 +1,7 @@
+import { receivedQuestions } from "./ReceivedQuestions.ts";
+import { decodeQuestion, matchAnswers } from "../orchestration-v2/DelegatedQuestions.ts";
+import type { PeerQuestion } from "./TaskProtocol.ts";
+import * as Crypto from "effect/Crypto";
 import { liveFollowUp, peerSource } from "./FollowUp.ts";
 import { PeerSend } from "./TaskProtocol.ts";
 import * as Option from "effect/Option";
@@ -39,6 +43,8 @@ const refuse = (message: string) => new PeerLinkError({ reason: "disabled", mess
 export const makeIncomingTasks = Effect.gen(function* () {
   const grants = yield* makeTaskGrant;
   const sql = yield* SqlClient.SqlClient;
+  const questions = receivedQuestions(sql);
+  const crypto = yield* Crypto.Crypto;
   const engine = yield* OrchestrationEngineService;
   const query = yield* ProjectionSnapshotQuery;
   const catalog = yield* makeDelegationCatalog;
@@ -80,7 +86,12 @@ export const makeIncomingTasks = Effect.gen(function* () {
       row.latest && row.status === "completed"
         ? query.getBackgroundWait?.(row.childThreadId)
         : null;
+    const ids =
+      row.status === "running" && row.needsInput && !row.liveOwnerTaskId
+        ? yield* questions.list(clientId, taskId)
+        : [];
     const result: TaskResult = {
+      ...(ids.length ? { pendingQuestionRequestIds: ids } : {}),
       taskId,
       childThreadId: row.childThreadId,
       ...(row.messageId && row.delivery
@@ -265,7 +276,32 @@ export const makeIncomingTasks = Effect.gen(function* () {
     );
     return (yield* lookup(clientId, taskId))?.result ?? task;
   });
-  return { handle, grants };
+  const question = Effect.fn("IncomingTasks.question")(function* (
+    clientId: string,
+    input: PeerQuestion,
+  ) {
+    const { taskId, threadId, requestId, action, answers } = input;
+    if (!(yield* grants.read(clientId))) return yield* refuse("No project grant.");
+    const data = yield* questions.read(clientId, taskId, threadId, requestId);
+    const item = data ? Option.getOrUndefined(decodeQuestion(data)) : undefined;
+    if (!item) return yield* refuse("Question closed.");
+    if (action === "read") return { requestId, questions: item.questions };
+    const matched = answers && matchAnswers(item.questions, answers);
+    if (!matched) return yield* refuse("Answer each question ID exactly once.");
+    const { sequence } = yield* engine.dispatch(
+      {
+        type: "thread.user-input.respond",
+        threadId,
+        requestId: item.requestId,
+        answers: matched,
+        createdAt: DateTime.formatIso(yield* DateTime.now),
+        commandId: CommandId.make("peer-answer-" + (yield* crypto.randomUUIDv4)),
+      },
+      { peerAnswer: { clientId, taskId, questionId: requestId } },
+    );
+    return { sequence };
+  });
+  return { handle, grants, question };
 });
 
 export const stopIncoming = (

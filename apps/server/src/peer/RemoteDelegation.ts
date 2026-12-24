@@ -1,3 +1,8 @@
+import type {
+  PendingRequestInput,
+  PendingRequestResult,
+} from "../orchestration-v2/DelegatedQuestions.ts";
+import { remoteQuestions } from "./RemoteQuestions.ts";
 import type { EnvironmentId, ProviderInstanceId, ThreadId, RunId } from "@notcodex/contracts";
 import * as Clock from "effect/Clock";
 import * as Crypto from "effect/Crypto";
@@ -53,6 +58,7 @@ const receipt = (row: Row): RemoteResult => ({
 
 export const makeRemoteDelegation = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  const questions = remoteQuestions(sql);
   const links = yield* PeerLinks;
   const crypto = yield* Crypto.Crypto;
   const hash = Effect.fn("RemoteDelegation.hash")(function* (values: unknown[]) {
@@ -105,8 +111,19 @@ export const makeRemoteDelegation = Effect.gen(function* () {
     // A live instruction shares its active task's notice. If the provider
     // returns it unread, the recovered queue entry has its own run instead.
     const joined = finished && "liveOwnerTaskId" in result && !!result.liveOwnerTaskId;
-    yield* sql`UPDATE peer_outgoing_tasks SET deliver_after=CASE WHEN ${Number(joined)} THEN -1 ELSE deliver_after END,lease_until=0,request_json=NULL,result_json=${yield* encodeResult(result)},finished=${Number(finished)},failures=0,
- next_check=CASE WHEN cancel_requested=1 THEN ${at} ELSE ${at + 2000} END WHERE task_id=${taskId} AND lease_until=${lease}`;
+    const pending =
+      "pendingQuestionRequestIds" in result ? result.pendingQuestionRequestIds : undefined;
+    const encoded = yield* encodeResult(result);
+    yield* sql.withTransaction(
+      Effect.gen(function* () {
+        const [accepted] =
+          yield* sql`UPDATE peer_outgoing_tasks SET deliver_after=CASE WHEN ${Number(joined)} THEN -1 ELSE deliver_after END,lease_until=0,request_json=NULL,result_json=${pending ? sql`json_remove(${encoded},'$.pendingQuestionRequestIds')` : sql`${encoded}`},finished=${Number(finished)},failures=0,
+ next_check=CASE WHEN cancel_requested=1 THEN ${at} ELSE ${at + 2000} END WHERE task_id=${taskId} AND lease_until=${lease}
+    RETURNING cancel_requested,detached`;
+        if (accepted && !finished && !accepted.cancel_requested && !accepted.detached)
+          yield* questions.reconcile(taskId, pending ?? []);
+      }),
+    );
   });
   const sweep = Effect.gen(function* () {
     const due = yield* sql<{
@@ -139,17 +156,25 @@ export const makeRemoteDelegation = Effect.gen(function* () {
     scope: McpInvocationScope,
     id: string,
     acknowledge: boolean,
+    waiting = false,
   ) {
     const row = yield* owned(scope, id);
     if (row.finished && acknowledge)
       yield* sql`UPDATE peer_outgoing_tasks SET deliver_after=-1 WHERE task_id=${id}`;
-    return row.result ? yield* decodeResult(row.result) : receipt(row);
+    const value = row.result ? yield* decodeResult(row.result) : receipt(row);
+    if (value.workState === "needs_input" && "childThreadId" in value) {
+      const ids = yield* questions.list(id);
+      if (acknowledge) yield* questions.acknowledge(ids, waiting);
+      if (ids.length) return { ...value, pendingQuestionRequestIds: ids };
+    }
+    return value;
   });
   const control = Effect.fn("RemoteDelegation.control")(function* (
     parent: Parent,
     scope: McpInvocationScope,
     id: string,
     cancel = false,
+    waiting = false,
   ) {
     if (cancel) yield* parent.remoteParent(scope);
     else yield* parent.discoveryParent(scope);
@@ -160,7 +185,7 @@ export const makeRemoteDelegation = Effect.gen(function* () {
       yield* follow(id);
     }
     yield* parent.discoveryParent(scope);
-    return yield* result(scope, id, true);
+    return yield* result(scope, id, true, waiting);
   });
   const persist = Effect.fn("RemoteDelegation.persist")(function* (
     scope: McpInvocationScope,
@@ -364,13 +389,13 @@ export const makeRemoteDelegation = Effect.gen(function* () {
     const run = Effect.gen(function* () {
       yield* follow(taskId);
       yield* tasks.discoveryParent(scope);
-      let value = yield* result(scope, taskId, waiting);
+      let value = yield* result(scope, taskId, waiting, waiting);
       if (!waiting) return value;
       while (value.workState === "working") {
         const left = deadline - (yield* Clock.currentTimeMillis);
         if (left <= 0) return { ...value, waitTimedOut: true };
         yield* Effect.sleep(Math.min(500, left));
-        value = yield* control(tasks, scope, taskId);
+        value = yield* control(tasks, scope, taskId, false, true);
       }
       return value;
     });
@@ -384,5 +409,44 @@ export const makeRemoteDelegation = Effect.gen(function* () {
       ),
     );
   });
-  return { delegate, send, control, sweep };
+  const pendingRequest = Effect.fn("RemoteDelegation.pendingRequest")(function* (
+    tasks: Parent,
+    scope: McpInvocationScope,
+    input: typeof PendingRequestInput.Type,
+  ) {
+    const { action, threadId, environmentId, requestId, answers } = input;
+    if (action === "respond") yield* tasks.remoteParent(scope);
+    else yield* tasks.discoveryParent(scope);
+    const find = () =>
+      questions.lookup(
+        scope.threadId,
+        scope.providerInstanceId,
+        threadId,
+        environmentId,
+        action === "list" ? undefined : requestId,
+      );
+    const rows = yield* find();
+    if (!taskAccess.canAccess(scope)) return yield* unknown();
+    if (action === "list")
+      return { requestIds: rows.map((r) => r.id) } satisfies typeof PendingRequestResult.Type;
+    const item = rows[0];
+    if (!requestId || !item) return yield* fail("This linked question is no longer pending.");
+    if (action === "respond" && !answers) return yield* fail("Provide one answer per question.");
+    const reply = yield* links.question(item.environment, item.secret, {
+      taskId: item.taskId,
+      threadId,
+      action,
+      requestId: item.remoteId,
+      ...(action === "respond" ? { answers } : {}),
+    });
+    if ("sequence" in reply) {
+      yield* questions.answered(item.taskId, requestId);
+      return { sequence: reply.sequence };
+    }
+    yield* tasks.discoveryParent(scope);
+    if (!(yield* find()).length) return yield* unknown();
+    yield* questions.acknowledge([requestId]);
+    return { requestId, questions: reply.questions };
+  });
+  return { delegate, send, control, sweep, pendingRequest };
 });

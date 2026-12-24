@@ -7276,13 +7276,13 @@
     },
     {
       "sha": "d9867937a2c947b51e5771cd2ed49d1c68eaa20f",
-      "disposition": "defer",
-      "notes": "Remote tasks report needs_input. Forwarding questions and notifying the parent of pending input remain open."
+      "disposition": "port",
+      "notes": "Notify the original parent about blocking questions on linked runs. Show local request IDs. Keep permission decisions on the receiving server."
     },
     {
       "sha": "9fc81c7a4bf8a185157731576eefca2b3cb07885",
-      "disposition": "defer",
-      "notes": "Remote question wake cleanup belongs with remote question forwarding."
+      "disposition": "port",
+      "notes": "Reconcile remote questions with each accepted status. Remove stale notifications on cancellation, closure and completion. Check pending IDs again before sending to the provider."
     },
     {
       "sha": "19b33eca4c45de943460553c37040485d36fe5f7",

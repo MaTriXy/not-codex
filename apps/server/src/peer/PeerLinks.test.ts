@@ -1,3 +1,5 @@
+import { EventId, RunId, ThreadId } from "@notcodex/contracts";
+import { peerTaskReply, type TaskResult } from "./TaskProtocol.ts";
 import { expect, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
@@ -8,6 +10,21 @@ import { layerTest } from "../config.ts";
 import { SqlitePersistenceMemory } from "../persistence/Layers/Sqlite.ts";
 import { peerOrigin } from "./PeerMcpClient.ts";
 import { clientAdmin, linkRedirect, linkSoftware, makePeerAuth, peerCrypto } from "./PeerAuth.ts";
+
+it("keeps linked questions compatible with parents that reject question IDs", () => {
+  const task: TaskResult = {
+    taskId: "remote-task",
+    childThreadId: ThreadId.make("peer-task-example"),
+    runId: RunId.make("run"),
+    status: "running",
+    workState: "needs_input",
+    pendingQuestionRequestIds: [EventId.make("question")],
+  };
+  expect(peerTaskReply(task, true)).toEqual(task);
+  const legacy = peerTaskReply(task, false);
+  expect(legacy.workState).toBe("needs_input");
+  expect(legacy).not.toHaveProperty("pendingQuestionRequestIds");
+});
 
 it("accepts base addresses only and restricts cleartext to loopback and Tailscale", () => {
   for (const value of [

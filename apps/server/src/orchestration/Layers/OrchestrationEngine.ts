@@ -99,6 +99,7 @@ const isOrchestrationCommandInvariantError = Schema.is(OrchestrationCommandInvar
 interface CommandEnvelope {
   parentTaskStop: ThreadId | undefined;
   taskAnswer: NonNullable<Parameters<OrchestrationEngineShape["dispatch"]>[1]>["taskAnswer"];
+  peerAnswer: NonNullable<Parameters<OrchestrationEngineShape["dispatch"]>[1]>["peerAnswer"];
   peerStart: NonNullable<Parameters<OrchestrationEngineShape["dispatch"]>[1]>["peerStart"];
   taskNotice: NonNullable<Parameters<OrchestrationEngineShape["dispatch"]>[1]>["taskNotice"];
   taskCancellation: NonNullable<
@@ -1177,7 +1178,7 @@ const makeOrchestrationEngine = Effect.gen(function* () {
         );
         const events = Array.isArray(eventBase) ? eventBase : [eventBase];
         const planned =
-          notice || taskAnswer || delegation
+          notice || taskAnswer || envelope.peerAnswer || delegation
             ? events.map((event) => {
                 if (
                   notice &&
@@ -1185,6 +1186,11 @@ const makeOrchestrationEngine = Effect.gen(function* () {
                     (notice.questionIds && event.type === "thread.turn-start-requested"))
                 )
                   return { ...event, metadata: { ...event.metadata, delegatedCompletion: notice } };
+                if (envelope.peerAnswer && event.type === "thread.user-input-response-requested")
+                  return {
+                    ...event,
+                    metadata: { ...event.metadata, peerAnswer: envelope.peerAnswer },
+                  };
                 if (taskAnswer && event.type === "thread.user-input-response-requested")
                   return {
                     ...event,
@@ -1393,6 +1399,7 @@ const makeOrchestrationEngine = Effect.gen(function* () {
         worktreeHandoff: options?.worktreeHandoff,
         pullRequestCaller: options?.pullRequestCaller,
         taskAnswer: options?.taskAnswer,
+        peerAnswer: options?.peerAnswer,
         peerStart: options?.peerStart,
         taskNotice: options?.taskNotice,
         taskCancellation: options?.taskCancellation,

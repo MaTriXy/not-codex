@@ -177,6 +177,14 @@ export const makeTaskNoticeStore = Effect.gen(function* () {
     JOIN projection_threads p ON p.thread_id=n.parent_thread_id
     WHERE n.finished=1 AND n.deliver_after BETWEEN 0 AND ${now}
       AND ${parentReady}
+    UNION ALL
+    SELECT n.task_id,n.parent_thread_id,n.parent_run_id,n.provider_instance_id,
+      n.child_thread_id,'running',parent.status,NULL,0,0
+    FROM peer_live_outgoing_questions n
+    JOIN orchestration_v2_projection_runs parent ON parent.run_id=n.parent_run_id
+    JOIN projection_threads p ON p.thread_id=n.parent_thread_id
+    WHERE n.can_notify AND n.deliver_after<=${now} AND ${parentReady}
+    GROUP BY n.task_id
     ORDER BY parentId,parentRunId,ordinal`;
   return { record, ready, questions };
 });

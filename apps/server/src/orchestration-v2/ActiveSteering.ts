@@ -321,9 +321,12 @@ export const makeActiveSteering = Effect.fn("ActiveSteering.make")(function* (
       // Rebuild an unread question from live records. Never queue an old
       // prompt after an answer, cancellation or replacement.
       if (row.questionIds) {
-        if (active)
+        if (active) {
           yield* sql`UPDATE orchestration_v2_task_questions SET delivery='pending'
           WHERE question_id IN (SELECT value FROM json_each(${row.questionIds})) AND answer_event_id IS NULL`;
+          yield* sql`UPDATE peer_outgoing_questions SET delivery='pending'
+          WHERE question_id IN (SELECT value FROM json_each(${row.questionIds}))`;
+        }
         continue;
       }
       // Stop wins even if the provider races it with a normal completion. A

@@ -1,5 +1,8 @@
+import { remoteQuestions } from "../peer/RemoteQuestions.ts";
+import { receivedQuestions } from "../peer/ReceivedQuestions.ts";
 import {
   ApprovalRequestId,
+  EnvironmentId,
   EventId,
   ThreadId,
   TrimmedNonEmptyString,
@@ -16,6 +19,7 @@ import { OrchestrationCommandInvariantError } from "../orchestration/Errors.ts";
 
 const answer = TrimmedNonEmptyString.check(Schema.isMaxLength(16000));
 export const PendingRequestInput = Schema.Struct({
+  environmentId: Schema.optionalKey(EnvironmentId),
   action: Schema.Literals(["list", "read", "respond"]),
   threadId: ThreadId,
   requestId: Schema.optional(EventId),
@@ -23,10 +27,13 @@ export const PendingRequestInput = Schema.Struct({
     Schema.Record(TrimmedNonEmptyString, Schema.Union([answer, Schema.NonEmptyArray(answer)])),
   ),
 }).annotate({ parseOptions: { onExcessProperty: "error" } });
-export const PendingRequestResult = Schema.Union([
-  Schema.Struct({ requestIds: Schema.Array(EventId) }),
+export const QuestionReply = Schema.Union([
   Schema.Struct({ requestId: EventId, questions: Schema.Array(UserInputQuestion) }),
   Schema.Struct({ sequence: Schema.Number }),
+]);
+export const PendingRequestResult = Schema.Union([
+  Schema.Struct({ requestIds: Schema.Array(EventId) }),
+  ...QuestionReply.members,
 ]);
 const payload = Schema.Struct({
   requestId: ApprovalRequestId,
@@ -35,7 +42,7 @@ const payload = Schema.Struct({
   ),
 });
 const parse = Schema.decodeUnknownOption(payload);
-const decode = Schema.decodeUnknownOption(Schema.fromJsonString(payload));
+export const decodeQuestion = Schema.decodeUnknownOption(Schema.fromJsonString(payload));
 const request = Schema.decodeUnknownOption(
   Schema.Struct({ requestId: ApprovalRequestId, detail: Schema.optional(Schema.String) }),
 );
@@ -72,18 +79,21 @@ export function matchAnswers(
 // Check at the provider offer boundary for both an idle start and a steer.
 export const hasOpenQuestion = (sql: SqlClient.SqlClient, ids: readonly EventId[]) =>
   sql`SELECT 1 FROM orchestration_v2_live_task_questions
-      WHERE question_id IN ${sql.in(ids)} AND answer_event_id IS NULL LIMIT 1`.pipe(
+      WHERE question_id IN ${sql.in(ids)} AND answer_event_id IS NULL
+      UNION ALL SELECT 1 FROM peer_live_outgoing_questions WHERE question_id IN ${sql.in(ids)} LIMIT 1`.pipe(
     Effect.map((rows) => rows.length > 0),
   );
 
 export const makeDelegatedQuestions = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  const received = receivedQuestions(sql);
   const record = Effect.fn("DelegatedQuestions.record")(function* (event: OrchestrationEvent) {
     if (event.type === "thread.activity-appended") {
       const { activity, threadId } = event.payload;
       if (activity.kind === "user-input.requested") {
         const input = parse(activity.payload);
         if (Option.isNone(input)) return;
+        yield* received.open(threadId, event.eventId, input.value.requestId, activity.id);
         yield* sql`INSERT INTO orchestration_v2_task_questions(question_id,task_id,request_id,activity_id)
        SELECT ${event.eventId},n.task_id,${input.value.requestId},${activity.id}
        FROM orchestration_v2_pending_task_notices n
@@ -100,11 +110,11 @@ export const makeDelegatedQuestions = Effect.gen(function* () {
         if (Option.isNone(data)) return;
         const match = sql`task_id IN (SELECT task_id FROM orchestration_v2_pending_task_notices WHERE child_thread_id=${threadId})
          AND request_id=${data.value.requestId}`;
-        if (
+        const closed =
           activity.kind === "user-input.resolved" ||
-          /stale pending|unknown pending/i.test(data.value.detail ?? "")
-        )
-          yield* sql`DELETE FROM orchestration_v2_task_questions WHERE ${match}`;
+          /stale pending|unknown pending/i.test(data.value.detail ?? "");
+        yield* received.resolve(threadId, data.value.requestId, closed);
+        if (closed) yield* sql`DELETE FROM orchestration_v2_task_questions WHERE ${match}`;
         else
           yield* sql`UPDATE orchestration_v2_task_questions SET answer_event_id=NULL WHERE ${match}`;
       }
@@ -115,10 +125,12 @@ export const makeDelegatedQuestions = Effect.gen(function* () {
       event.type === "thread.session-stop-requested" ||
       event.type === "thread.archived"
     ) {
+      yield* received.stop(event.payload.threadId);
       yield* sql`DELETE FROM orchestration_v2_task_questions WHERE task_id IN
       (SELECT task_id FROM orchestration_v2_pending_task_notices WHERE child_thread_id=${event.payload.threadId})`;
     }
     if (event.type === "thread.user-input-response-requested") {
+      yield* received.claim(event);
       const answer = event.metadata.delegatedAnswer;
       const { threadId, requestId } = event.payload;
       const claimed =
@@ -146,13 +158,16 @@ export const makeDelegatedQuestions = Effect.gen(function* () {
     }
     const notice = event.metadata.delegatedCompletion;
     if (event.type === "thread.message-sent" && notice?.questionIds) {
-      const sent = yield* sql`UPDATE orchestration_v2_task_questions SET delivery='sent'
-       WHERE question_id IN (SELECT question_id FROM orchestration_v2_live_task_questions
-       WHERE parent_thread_id=${event.payload.threadId} AND parent_run_id=${notice.parentRunId}
+      const match = sql`parent_thread_id=${event.payload.threadId} AND parent_run_id=${notice.parentRunId}
          AND provider_instance_id=${notice.providerInstanceId} AND deliver_after<=${yield* Clock.currentTimeMillis}
          AND task_id IN ${sql.in(notice.taskIds)} AND question_id IN ${sql.in(notice.questionIds)}
-         AND answer_event_id IS NULL AND can_notify) RETURNING question_id`;
-      if (sent.length !== notice.questionIds.length)
+         AND can_notify`;
+      const sent = yield* sql`UPDATE orchestration_v2_task_questions SET delivery='sent'
+       WHERE question_id IN (SELECT question_id FROM orchestration_v2_live_task_questions
+        WHERE ${match} AND answer_event_id IS NULL) RETURNING question_id`;
+      const remote = yield* sql`UPDATE peer_outgoing_questions SET delivery='sent'
+       WHERE question_id IN (SELECT question_id FROM peer_live_outgoing_questions WHERE ${match}) RETURNING question_id`;
+      if (sent.length + remote.length !== notice.questionIds.length)
         return yield* new OrchestrationCommandInvariantError({
           commandType: "message.dispatch",
           detail: "A delegated question changed before delivery.",
@@ -183,7 +198,7 @@ export const makeDelegatedQuestions = Effect.gen(function* () {
     }>`SELECT payload_json AS payload FROM orchestration_v2_live_task_questions
     WHERE parent_thread_id=${parent} AND provider_instance_id=${instance} AND child_thread_id=${child}
     AND question_id=${id} AND answer_event_id IS NULL`;
-    return row ? Option.getOrUndefined(decode(row.payload)) : undefined;
+    return row ? Option.getOrUndefined(decodeQuestion(row.payload)) : undefined;
   });
   // A blocking wait owns the prompt only for the original parent run.
   // A read or a sent notification permanently acknowledges it.
@@ -196,5 +211,5 @@ export const makeDelegatedQuestions = Effect.gen(function* () {
     sql`SELECT 1 FROM orchestration_v2_live_task_questions WHERE answer_event_id=${eventId}`.pipe(
       Effect.map((rows) => rows.length === 1),
     );
-  return { record, list, read, acknowledge, current };
+  return { record, list, read, acknowledge, current, received, remote: remoteQuestions(sql) };
 });

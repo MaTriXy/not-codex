@@ -2414,7 +2414,7 @@ the same delivery record. Stop suppresses further notices and requests
 cancellation. The receiving worker also checks for expired and revoked clients.
 
 The remote task starts with the task text and no parent history.
-Use the receiving server for approvals and questions.
+Review approvals on the receiving server. See [linked questions](#linked-questions) for task questions.
 Remote thread views and mobile link controls remain open.
 Keep the audit baseline unchanged.
 
@@ -2432,6 +2432,25 @@ Check the grant again before recovery. Keep a revoked instruction out of the que
 
 The receiver reports the answer from the selected provider turn.
 Tracking the source of each background notification still needs review.
+
+### Linked questions
+
+Migration 075 records new questions against the original incoming run.
+On the parent server, give each question a local ID. Keep the remote ID out of prompts.
+Join each question to its task, parent thread, provider and original link.
+Recheck the active receiver session and provider turn before sending the answer.
+A local answer on the receiving server and an answer from the parent compete for the same request.
+
+Store the remote status and its open question IDs together.
+An explicit read consumes the question notice. The task can still send its final result.
+A blocking wait holds a question until the parent finishes its turn.
+Recheck the pending question before the provider starts or accepts a live instruction.
+A completed or cancelled task clears its question notices.
+The next successful poll reconciles open requests after a disconnection.
+
+A file-backed test checks restart after notification.
+The two-server test uses isolated databases, a Codex client and a simulated model.
+Keep approval decisions and questions that predate migration 075 on the receiving server.
 
 ## Continuing the review
 

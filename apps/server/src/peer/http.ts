@@ -1,5 +1,12 @@
 import { makeIncomingTasks } from "./IncomingTasks.ts";
-import { PeerTaskOperation, TaskResult } from "./TaskProtocol.ts";
+import {
+  peerQuestionsHeader,
+  peerTaskReply,
+  PeerQuestionOperation,
+  PeerQuestionResult,
+  PeerTaskOperation,
+  TaskResult,
+} from "./TaskProtocol.ts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -21,6 +28,8 @@ import {
 import { Registration, Decision, Exchange, Revoke, PeerAuth, PeerDenied } from "./PeerAuth.ts";
 import packageJson from "../../package.json" with { type: "json" };
 
+const parseQuestion = Schema.decodeUnknownOption(PeerQuestionOperation);
+const encodeQuestion = Schema.encodeEffect(Schema.fromJsonString(PeerQuestionResult));
 const encodeTask = Schema.encodeEffect(Schema.fromJsonString(TaskResult));
 const parseTask = Schema.decodeUnknownOption(PeerTaskOperation);
 const encodeCapabilities = Schema.encodeEffect(Schema.fromJsonString(PeerCapabilities));
@@ -110,7 +119,7 @@ const call = Schema.Struct({
   name: Schema.Literal("orchestrator_capabilities"),
   arguments: Schema.optionalKey(CapabilityInput),
 });
-const taskTools = PeerTaskOperation.members.map((member) => ({
+const taskTools = [...PeerTaskOperation.members, PeerQuestionOperation].map((member) => ({
   name: member.fields.name.literal,
   inputSchema: Schema.toJsonSchemaDocument(member.fields.arguments).schema,
 }));
@@ -166,6 +175,17 @@ export const makePeerHandler = Effect.gen(function* () {
         if (method === "tools/list")
           return result({ tools: grant ? [...tools, ...taskTools] : tools });
         if (method !== "tools/call") return error(-32601, "Unknown method.");
+        const question = parseQuestion(params);
+        if (grant && question._tag === "Some") {
+          const response = yield* incoming
+            .question(clientId, question.value.arguments)
+            .pipe(Effect.option);
+          if (response._tag === "None") return error(-32602, "The linked question is unavailable.");
+          return result({
+            structuredContent: response.value,
+            content: [{ type: "text", text: yield* encodeQuestion(response.value) }],
+          });
+        }
         const operation = parseTask(params);
         if (grant && operation._tag === "Some") {
           const response = yield* incoming
@@ -173,9 +193,10 @@ export const makePeerHandler = Effect.gen(function* () {
             .pipe(Effect.match({ onFailure: () => undefined, onSuccess: (value) => value }));
           if (!response)
             return error(-32602, "The task is unavailable or outside this link grant.");
+          const task = peerTaskReply(response, request.headers[peerQuestionsHeader] === "1");
           return result({
-            structuredContent: response,
-            content: [{ type: "text", text: yield* encodeTask(response) }],
+            structuredContent: task,
+            content: [{ type: "text", text: yield* encodeTask(task) }],
           });
         }
         const tool = Schema.decodeUnknownOption(call)(params);

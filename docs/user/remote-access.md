@@ -264,9 +264,28 @@ Shared tasks use the project root. Worktree tasks start at the receiving project
 The agent gets the task text without the parent conversation.
 
 Use `task_status` to check progress or `task_cancel` to request cancellation.
-If the task needs input, open the receiving server to answer questions or review approvals.
+Review permission requests on the receiving server.
 The parent gets a completion notice unless it already read the result or stopped.
 An offline server can delay cancellation. Revoke the incoming client on the receiving server to stop its active tasks.
+
+### Answer a remote task question
+
+Update both servers to handle questions from the parent thread.
+When a linked agent asks a question, the parent receives a request ID.
+Use `task_status` to check `pendingQuestionRequestIds`.
+If the task needs input without a question ID, check the receiving server.
+
+Use `notcodex_pending_request` from the parent thread.
+Include `environmentId` and pass `childThreadId` as `threadId`.
+
+1. Use `action: "list"` to find open request IDs.
+2. Use `action: "read"` with a `requestId` to get the questions.
+3. Check the task and the user's instructions. Ask the user if the answer is unclear.
+4. Use `action: "respond"` with the same `requestId`. Include one entry in `answers` for each question ID.
+
+Never send secrets. This tool cannot approve permissions.
+If someone already answered on the receiving server, check the task status again.
+Handle questions that were open before the upgrade on the receiving server.
 
 ### Continue a remote task
 

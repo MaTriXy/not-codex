@@ -11,6 +11,7 @@
  * @module OrchestrationEngineService
  */
 import type {
+  PeerAnswer,
   DelegatedAnswer,
   DelegatedCompletion,
   DelegatedTaskOrigin,
@@ -85,6 +86,7 @@ export interface OrchestrationEngineShape extends SubscriptionReplay {
       readonly worktreeHandoff?: WorktreeHandoff;
       readonly pullRequestCaller?: ProviderCaller;
       readonly taskAnswer?: { readonly origin: DelegatedAnswer; readonly caller: ProviderCaller };
+      readonly peerAnswer?: PeerAnswer;
       readonly peerStart?: PeerTaskStart;
       readonly taskNotice?: DelegatedCompletion;
       readonly parentTaskStop?: DelegatedTaskOrigin["parentThreadId"];
