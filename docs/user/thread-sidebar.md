@@ -346,8 +346,20 @@ Use the task ID to check a long report or a task that needs input.
 Ask the parent to continue a finished task in the same child thread.
 The parent uses `notcodex_thread_send` with the child thread ID and new instructions.
 It must read the previous result first if the result has not arrived.
-The child keeps the conversation and checkout. Each follow-up gets a new task ID.
+The child keeps the conversation and checkout. Each new turn gets a new task ID.
 The Agents panel shows one entry for the child. Use the earlier task ID for the earlier report.
+
+Ask the parent to update a running child. The default mode sends the instructions
+to the active turn when the provider supports steering. The task ID stays the same.
+Use `mode: "steer"` to require an active turn.
+Use `mode: "restart"` to interrupt the current attempt and start a replacement.
+Set `freshContext: true` to start a separate session without the earlier conversation.
+
+The result includes the message ID and delivery method.
+For a live instruction, `read: true` means the provider confirmed the message.
+Repeat the same request with the same `clientRequestId` to check after the turn ends.
+An unread instruction can move to a separate queued task.
+The repeated request then returns that task ID.
 
 Ask the parent to queue a follow-up while the child works.
 The parent uses `mode: "queue"` to start a separate turn after the current work.

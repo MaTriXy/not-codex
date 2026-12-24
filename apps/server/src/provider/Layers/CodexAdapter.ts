@@ -1064,6 +1064,7 @@ function mapToRuntimeEvents(
           event.turnId === payload.turn.id
             ? { nativeForkPoint: { sessionId: payload.threadId, messageId: payload.turn.id } }
             : {}),
+          ...(event.readSteerIds ? { readSteerIds: event.readSteerIds } : {}),
           ...(event.unreadSteerIds ? { unreadSteerIds: event.unreadSteerIds } : {}),
           ...(errorMessage ? { errorMessage } : {}),
         },

@@ -1,4 +1,10 @@
-import type { DelegatedTaskOrigin, ProviderInstanceId, RunId, ThreadId } from "@notcodex/contracts";
+import type {
+  DelegatedTaskOrigin,
+  ProviderInstanceId,
+  RunId,
+  ThreadId,
+  TurnId,
+} from "@notcodex/contracts";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/unstable/sql/SqlClient";
 
@@ -21,23 +27,39 @@ export const followUpSource = Effect.fn("DelegatedFollowUp.source")(function* (
   child: ThreadId,
   parent: ThreadId,
   instance: ProviderInstanceId,
+  runningOnly = false,
 ) {
   const [row] = yield* sql<{
     runId: RunId;
+    turnId: TurnId | null;
     role: DelegatedTaskOrigin["role"];
     childInstance: ProviderInstanceId;
     unread: number;
     busy: number;
-  }>`SELECT r.run_id AS runId,
+  }>`SELECT r.run_id AS runId, a.provider_turn_id AS turnId,
        json_extract(e.metadata_json,'$.delegatedTask.role') AS role,
        json_extract(r.payload_json,'$.providerInstanceId') AS childInstance,
-       r.status IN ('starting','running','preparing','queued') AS busy,
+       EXISTS(SELECT 1 FROM orchestration_v2_projection_runs work
+         WHERE work.thread_id=r.thread_id AND work.status IN ('starting','running','preparing','queued')) AS busy,
        EXISTS(SELECT 1 FROM orchestration_v2_pending_task_notices n
          WHERE n.child_thread_id=r.thread_id) AS unread
      FROM orchestration_v2_projection_runs r
      JOIN orchestration_events e ON e.event_id=r.run_id AND e.stream_id=r.thread_id
+     LEFT JOIN orchestration_v2_projection_run_attempts a
+       ON a.attempt_id=json_extract(r.payload_json,'$.activeAttemptId') AND a.run_id=r.run_id AND a.status='running'
      WHERE r.run_id=(SELECT run_id FROM orchestration_v2_projection_runs
-         WHERE thread_id=${child} ORDER BY ordinal DESC LIMIT 1)
+         WHERE thread_id=${child} ${runningOnly ? sql`AND status='running'` : sql``} ORDER BY ordinal DESC LIMIT 1)
+       ${
+         runningOnly
+           ? sql`AND a.provider_turn_id IS NOT NULL AND NOT EXISTS (
+         SELECT 1 FROM orchestration_events stop WHERE stop.aggregate_kind='thread'
+           AND stop.stream_id=e.stream_id AND stop.sequence>e.sequence
+           AND (stop.event_type='thread.session-stop-requested' OR
+             (stop.event_type='thread.turn-interrupt-requested' AND json_extract(stop.payload_json,'$.queuedMessageId') IS NULL
+               AND COALESCE(json_extract(stop.payload_json,'$.turnId'),a.provider_turn_id)=a.provider_turn_id
+               AND COALESCE(json_extract(stop.payload_json,'$.runId'),r.run_id)=r.run_id)))`
+           : sql``
+       }
        AND r.status NOT IN ('rolled_back','waiting') AND ${stillDelegated(sql)}
        AND (r.status NOT IN ('starting','running','preparing','queued') OR NOT ${parentStopped(sql)})
        AND e.event_type='thread.turn-start-requested' AND e.command_id GLOB 'delegate-*'

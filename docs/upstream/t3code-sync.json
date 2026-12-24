@@ -7163,6 +7163,46 @@
       "sha": "24e77473ecf41bc1f7142529c7911c1c1aae1d76",
       "disposition": "defer",
       "notes": "Explicit parent-queued sends have distinct task IDs. Review work a child queues for itself with same-task completion and automatic wake support."
+    },
+    {
+      "sha": "5fda4f7bff9717f6c873bbbf12531b07d397494d",
+      "disposition": "port",
+      "notes": "An automatic agent send targets the active delegated run while an explicit follow-up stays queued. Cancelling that follow-up leaves the active run available."
+    },
+    {
+      "sha": "afc12ab70aede492efc1f92b12f48afc9dfd4a6a",
+      "disposition": "port",
+      "notes": "Reuse the active task and attempt for a live steer. Only a recovered unread instruction or a separate follow-up owns a new task and completion notice."
+    },
+    {
+      "sha": "f69b3a27a7945745889a4f77662e75560c9c8af4",
+      "disposition": "port",
+      "notes": "Resolve the original send receipt by command before requiring an active target. Replays after the turn ends return the original run and report."
+    },
+    {
+      "sha": "f0a7b208fa9e0b07cc5fa9534970712f3863d581",
+      "disposition": "port",
+      "notes": "Block steering or restart when the child has an open request. Report live question IDs through the existing task_status tool. A separate queued turn cannot inherit the question."
+    },
+    {
+      "sha": "19aad4eca2274fe67f52822ee7112d3a1d5ab9c8",
+      "disposition": "port",
+      "notes": "Select the running child through the thread and status index. Join the active attempt by ID without hydrating past turns or loading the conversation."
+    },
+    {
+      "sha": "7de84b18a34029595679fc46cb7157c0223b49a1",
+      "disposition": "port",
+      "notes": "A live send reports read only after a matching provider acknowledgement. Retain Codex root message IDs and Claude command starts or prompt echoes at turn completion. Older clients without receipts cannot confirm a read."
+    },
+    {
+      "sha": "631ea1b6df900d15393cade6899fa6a3428fed8c",
+      "disposition": "defer",
+      "notes": "Use Not Codex restart support for a replacement attempt on the same run. Review the upstream stop and next-turn fallback for providers without restart support separately."
+    },
+    {
+      "sha": "8cbaf750558fbffc2f26d33aca60e01bd2da14f3",
+      "disposition": "defer",
+      "notes": "Preserve the original send receipt, task controls and report after unread recovery. Compare historical turn item positions and provider handoff after a requeue separately."
     }
   ]
 }

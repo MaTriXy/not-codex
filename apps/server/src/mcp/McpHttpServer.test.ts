@@ -244,7 +244,7 @@ it.effect(
       for (const extra of [
         { runtimeMode: "full-access" },
         { environmentId: "remote" },
-        { mode: "restart" },
+        { mode: "invalid" },
       ])
         expect(
           (yield* delegate(
