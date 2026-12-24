@@ -107,6 +107,7 @@ layer("GitLabCli.layer", (it) => {
                 target_branch: " main ",
                 source_branch: " feature/mr-list ",
                 state: "merged",
+                merged_at: "2026-01-03T00:00:00.000Z",
               },
             ]),
           ),
@@ -130,6 +131,7 @@ layer("GitLabCli.layer", (it) => {
           baseRefName: "main",
           headRefName: "feature/mr-list",
           state: "merged",
+          terminalAt: "2026-01-03T00:00:00.000Z",
         },
       ]);
       expect(mockedRun).toHaveBeenCalledWith(

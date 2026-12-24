@@ -3,7 +3,13 @@ import type { EnvironmentId, ProviderInstanceId, ThreadId } from "@notcodex/cont
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Deferred from "effect/Deferred";
-import type { McpInvocationScope } from "./McpInvocationContext.ts";
+import * as Context from "effect/Context";
+import * as Fiber from "effect/Fiber";
+import {
+  McpInvocationContext,
+  type McpCapability,
+  type McpInvocationScope,
+} from "./McpInvocationContext.ts";
 
 export interface BackgroundWaitRequest {
   readonly taskIds: readonly string[];
@@ -59,6 +65,16 @@ function currentBinding(scope: McpInvocationScope) {
 }
 export function isCurrentMcpSession(scope: McpInvocationScope) {
   return currentBinding(scope) !== undefined;
+}
+export function currentSessionAccess(capability: McpCapability) {
+  const canAccess = (scope: McpInvocationScope) =>
+    scope.capabilities.has(capability) && isCurrentMcpSession(scope);
+  const enabled = () => {
+    const fiber = Fiber.getCurrent();
+    const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+    return !!scope && canAccess(scope);
+  };
+  return { canAccess, enabled };
 }
 export function backgroundWaitFor(scope: McpInvocationScope): BackgroundWait | undefined {
   return currentBinding(scope)?.wait;

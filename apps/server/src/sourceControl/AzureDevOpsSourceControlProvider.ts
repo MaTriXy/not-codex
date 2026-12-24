@@ -64,6 +64,7 @@ function toChangeRequest(summary: {
   readonly headRefName: string;
   readonly state: "open" | "closed" | "merged";
   readonly updatedAt: ChangeRequest["updatedAt"];
+  readonly terminalAt?: string;
 }): ChangeRequest {
   return {
     provider: "azure-devops",
@@ -72,6 +73,7 @@ function toChangeRequest(summary: {
     url: summary.url,
     baseRefName: summary.baseRefName,
     headRefName: summary.headRefName,
+    ...(summary.terminalAt ? { terminalAt: summary.terminalAt } : {}),
     state: summary.state,
     updatedAt: summary.updatedAt,
     isCrossRepository: false,

@@ -41,12 +41,19 @@ export function createLinkedPullRequestDetailAtomFamily<R, E>(
 export function pullRequestDetailToVcsStatus(
   detail: PullRequestDetail,
 ): NonNullable<VcsStatusResult["pr"]> {
+  const terminalAt =
+    detail.state === "merged"
+      ? detail.mergedAt
+      : detail.state === "closed"
+        ? detail.closedAt
+        : null;
   return {
     number: detail.number,
     title: detail.title,
     url: detail.url,
     baseRef: detail.baseBranch,
     headRef: detail.headBranch,
+    ...(terminalAt ? { terminalAt } : {}),
     state: detail.state,
   };
 }

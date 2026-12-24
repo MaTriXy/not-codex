@@ -9,24 +9,26 @@ import type {
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 
-export interface WorktreeHandoff {
+export interface ProviderCaller {
   readonly runId: RunId;
   readonly turnId: TurnId;
   readonly instanceId: ProviderInstanceId;
   readonly projectRoot: string;
+  readonly isCurrent: (thread: OrchestrationThread) => boolean;
+}
+export interface WorktreeHandoff extends ProviderCaller {
   readonly branch: string;
   readonly messageId: MessageId;
   readonly prompt?: string | undefined;
-  readonly isCurrent: (thread: OrchestrationThread) => boolean;
 }
 export const worktreeContinuationText = (handoff: WorktreeHandoff) =>
   handoff.prompt ?? "Continue the current task in the new worktree.";
 
 // Capture the actual caller before Git starts. The latest attempt can change
 // without the run ID changing. A Stop can commit before the provider replies.
-export const makeWorktreeCaller = Effect.gen(function* () {
+export const makeProviderCaller = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
-  return Effect.fn("WorktreeHandoff.caller")(function* (threadId: ThreadId) {
+  return Effect.fn("ProviderCaller.current")(function* (threadId: ThreadId) {
     const [caller] = yield* sql<{
       runId: RunId;
       turnId: TurnId;

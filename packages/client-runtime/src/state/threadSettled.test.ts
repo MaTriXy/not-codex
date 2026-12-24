@@ -9,6 +9,7 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  settlementPullRequestState,
   canSettle,
   canSnooze,
   effectiveSnoozed,
@@ -21,6 +22,76 @@ import {
 const NOW = "2026-04-10T00:00:00.000Z";
 const FRESH = "2026-04-09T00:00:00.000Z";
 const STALE = "2026-04-06T23:59:59.999Z";
+
+describe("settlementPullRequestState", () => {
+  const url = "https://github.com/owner/project/pull/42";
+  const link = {
+    projectId: ProjectId.make("project-1"),
+    repository: "owner/project",
+    number: 42,
+    url,
+    linkedAt: STALE,
+  };
+  const thread = { createdAt: STALE, latestUserMessageAt: null, linkedPullRequest: link };
+  const closed = { number: 42, url, state: "closed" as const };
+  const merged = { ...closed, state: "merged" as const, terminalAt: FRESH };
+
+  it("shares branch evidence only with threads linked before the merge", () => {
+    expect(settlementPullRequestState(thread, merged, closed)).toBe("merged");
+    const agent = { ...thread, linkedPullRequest: { ...link, source: "agent" as const } };
+    expect(settlementPullRequestState(agent, merged, closed)).toBe("merged");
+    const reserved = { ...merged, explicitlyLinked: true as const };
+    expect(settlementPullRequestState(agent, reserved, closed)).toBe("merged");
+    expect(
+      settlementPullRequestState({ ...agent, linkedPullRequest: null }, reserved, null),
+    ).toBeNull();
+    expect(settlementPullRequestState(agent, null, merged)).toBeNull();
+    expect(settlementPullRequestState(agent, { ...merged, state: "open" }, merged)).toBeNull();
+    expect(
+      settlementPullRequestState(
+        { ...thread, linkedPullRequest: { ...link, linkedAt: NOW } },
+        merged,
+        closed,
+      ),
+    ).toBeNull();
+    expect(settlementPullRequestState({ ...thread, createdAt: NOW }, merged, closed)).toBeNull();
+    expect(
+      settlementPullRequestState({ ...thread, latestUserMessageAt: NOW }, merged, closed),
+    ).toBeNull();
+    expect(
+      settlementPullRequestState(
+        { ...thread, linkedPullRequest: null, latestUserMessageAt: NOW },
+        merged,
+        null,
+      ),
+    ).toBeNull();
+  });
+
+  it("requires a matching linked result even when branches share a name", () => {
+    expect(settlementPullRequestState(thread, merged, null)).toBeNull();
+    expect(settlementPullRequestState(thread, merged, { ...closed, state: "open" })).toBe("open");
+    for (const other of [
+      { ...merged, number: 43 },
+      { ...merged, url: url.replace("owner", "fork") },
+      { ...merged, url: url.replace("github.com", "github.local") },
+    ]) {
+      expect(settlementPullRequestState(thread, other, closed)).toBeNull();
+      expect(settlementPullRequestState(thread, merged, other)).toBeNull();
+    }
+  });
+
+  it("prefers the latest close after a reopen and never downgrades a merge", () => {
+    const reopened = { ...closed, terminalAt: FRESH };
+    const old = { ...closed, terminalAt: "2026-04-05T00:00:00Z" };
+    expect(settlementPullRequestState(thread, reopened, old)).toBe("closed");
+    expect(settlementPullRequestState(thread, old, reopened)).toBe("closed");
+    expect(settlementPullRequestState(thread, reopened, merged)).toBe("merged");
+    expect(settlementPullRequestState(thread, null, merged)).toBe("merged");
+    expect(settlementPullRequestState({ ...thread, linkedPullRequest: null }, closed, null)).toBe(
+      "closed",
+    );
+  });
+});
 
 function makeShell(input: {
   readonly settledOverride?: "settled" | "active" | null;

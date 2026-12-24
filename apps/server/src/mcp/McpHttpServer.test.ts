@@ -11,6 +11,7 @@ import { HttpBody, HttpClient, HttpRouter, HttpServerResponse } from "effect/uns
 import * as Option from "effect/Option";
 import { ProjectId, type OrchestrationThreadShell } from "@notcodex/contracts";
 import { WorktreeRegistrationLive } from "./toolkits/worktree.ts";
+import { PullRequestRegistrationLive } from "./toolkits/pullRequest.ts";
 import { ProjectionSnapshotQuery } from "../orchestration/Services/ProjectionSnapshotQuery.ts";
 import { OrchestrationEngineService } from "../orchestration/Services/OrchestrationEngine.ts";
 import { GitWorkflowService } from "../git/GitWorkflowService.ts";
@@ -108,9 +109,9 @@ it.effect("routes background_wait only to the current authenticated provider pro
 );
 
 it.effect(
-  "scopes worktree tools to the current session and forbids setup from supervised threads",
+  "scopes PR and worktree tools to the current session and forbids supervised setup",
   () => {
-    const scope = { ...invocation, capabilities: new Set(["worktree"] as const) };
+    const scope = { ...invocation, capabilities: new Set(["worktree", "pullRequest"] as const) };
     const now = "2026-01-01T00:00:00.000Z";
     const projectId = ProjectId.make("project");
     const shell: OrchestrationThreadShell = {
@@ -189,6 +190,17 @@ it.effect(
             Effect.provideService(McpInvocationContext.McpInvocationContext, current),
             Effect.provideService(McpSchema.McpServerClient, client),
           );
+      const link = (
+        args: Record<string, unknown>,
+        current: McpInvocationContext.McpInvocationScope = scope,
+      ) =>
+        server
+          .callTool({ name: "notcodex_link_pull_request", arguments: args })
+          .pipe(
+            Effect.provideService(McpInvocationContext.McpInvocationContext, current),
+            Effect.provideService(McpSchema.McpServerClient, client),
+          );
+      const url = "https://github.com/owner/project/pull/42";
       const config = {
         ...scope,
         endpoint: "http://localhost/mcp",
@@ -201,7 +213,14 @@ it.effect(
         { ...scope, environmentId: EnvironmentId.make("another") },
       ]) {
         expect((yield* call("list", {}, unauthorized)).isError).toBe(true);
+        expect((yield* link({ url }, unauthorized)).isError).toBe(true);
       }
+      for (const invalid of [
+        { url, threadId: "other" },
+        { url: "not a URL" },
+        { url: "https://user@github.com/owner/project/pull/42" },
+      ])
+        expect((yield* link(invalid)).isError).toBe(true);
       for (const invalid of [
         { branch: "-b" },
         { branch: "../elsewhere" },
@@ -221,10 +240,11 @@ it.effect(
       );
       McpProviderSession.setMcpProviderSession({ ...config, providerSessionId: "next" });
       expect((yield* call("list", {})).isError).toBe(true);
+      expect((yield* link({ url })).isError).toBe(true);
       expect(reads).toEqual([threadId, "/repo", threadId]);
     }).pipe(
       Effect.provide(
-        WorktreeRegistrationLive.pipe(
+        Layer.merge(WorktreeRegistrationLive, PullRequestRegistrationLive).pipe(
           Layer.provideMerge(McpServer.McpServer.layer),
           Layer.provide(services),
           Layer.provide(NodeServices.layer),

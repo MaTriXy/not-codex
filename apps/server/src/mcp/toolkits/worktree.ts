@@ -6,11 +6,9 @@ import {
   TrimmedNonEmptyString,
   type ThreadId,
 } from "@notcodex/contracts";
-import * as Context from "effect/Context";
 import * as Crypto from "effect/Crypto";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -21,19 +19,13 @@ import { GitWorkflowService } from "../../git/GitWorkflowService.ts";
 import { OrchestrationEngineService } from "../../orchestration/Services/OrchestrationEngine.ts";
 import { ProjectionSnapshotQuery } from "../../orchestration/Services/ProjectionSnapshotQuery.ts";
 import { makeLaunchWorkspace } from "../../orchestration-v2/LaunchWorkspace.ts";
-import { makeWorktreeCaller } from "../../orchestration-v2/WorktreeHandoff.ts";
+import { makeProviderCaller } from "../../orchestration-v2/WorktreeHandoff.ts";
 import { SuppressRepositoryCommands } from "../../vcs/GitVcsDriver.ts";
 import { VcsStatusBroadcaster } from "../../vcs/VcsStatusBroadcaster.ts";
 import { McpInvocationContext, type McpInvocationScope } from "../McpInvocationContext.ts";
-import { awaitWorktreeDetach, isCurrentMcpSession } from "../McpProviderSession.ts";
+import { awaitWorktreeDetach, currentSessionAccess } from "../McpProviderSession.ts";
 
-const canAccess = (scope: McpInvocationScope) =>
-  scope.capabilities.has("worktree") && isCurrentMcpSession(scope);
-const enabled = () => {
-  const fiber = Fiber.getCurrent();
-  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
-  return !!scope && canAccess(scope);
-};
+const { canAccess, enabled } = currentSessionAccess("worktree");
 
 const ref = TrimmedNonEmptyString.check(
   Schema.isMaxLength(256),
@@ -119,7 +111,7 @@ export const makeWorktreeHandlers = Effect.gen(function* () {
   const launch = yield* makeLaunchWorkspace;
   const broadcaster = yield* VcsStatusBroadcaster;
   const engine = yield* OrchestrationEngineService;
-  const caller = yield* makeWorktreeCaller;
+  const caller = yield* makeProviderCaller;
   const crypto = yield* Crypto.Crypto;
   const path = yield* Path.Path;
   const fs = yield* FileSystem.FileSystem;

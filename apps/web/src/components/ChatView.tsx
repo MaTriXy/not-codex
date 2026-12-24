@@ -57,7 +57,10 @@ import {
   type EnvironmentConnectionPresentation,
 } from "@notcodex/client-runtime/connection";
 import { getComposerProviderState } from "./chat/composerProviderState";
-import { threadWokeAt } from "@notcodex/client-runtime/state/thread-settled";
+import {
+  settlementPullRequestState,
+  threadWokeAt,
+} from "@notcodex/client-runtime/state/thread-settled";
 import {
   parseScopedThreadKey,
   scopedThreadKey,
@@ -6739,11 +6742,16 @@ function ChatViewContent(props: ChatViewProps) {
               activeThreadTitle={activeThread.title}
               isServerThread={isServerThread}
               changeRequestState={
-                activeThread.linkedPullRequest != null
-                  ? (linkedPullRequestStatus?.pr.state ?? null)
-                  : gitStatusQuery.data?.refName === activeThread.branch
-                    ? (gitStatusQuery.data.pr?.state ?? null)
-                    : null
+                activeThreadShell
+                  ? settlementPullRequestState(
+                      activeThreadShell,
+                      activeThreadShell.branch !== null &&
+                        gitStatusQuery.data?.refName === activeThreadShell.branch
+                        ? (gitStatusQuery.data.pr ?? null)
+                        : null,
+                      linkedPullRequestStatus?.pr ?? null,
+                    )
+                  : null
               }
               activeProjectName={activeProject?.title}
               activeProjectCwd={activeProjectCwd}

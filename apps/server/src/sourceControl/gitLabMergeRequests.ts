@@ -14,6 +14,7 @@ export interface NormalizedGitLabMergeRequestRecord {
   readonly baseRefName: string;
   readonly headRefName: string;
   readonly state: "open" | "closed" | "merged";
+  readonly terminalAt?: string;
   readonly updatedAt: Option.Option<DateTime.Utc>;
   readonly isCrossRepository?: boolean;
   readonly headRepositoryNameWithOwner?: string | null;
@@ -42,6 +43,8 @@ const GitLabMergeRequestSchema = Schema.Struct({
   target_branch: TrimmedNonEmptyString,
   state: Schema.optional(Schema.NullOr(Schema.String)),
   updated_at: Schema.optional(Schema.OptionFromNullOr(Schema.DateTimeUtcFromString)),
+  merged_at: Schema.optional(Schema.NullOr(Schema.String)),
+  closed_at: Schema.optional(Schema.NullOr(Schema.String)),
   source_project_id: Schema.optional(Schema.NullOr(Schema.Number)),
   target_project_id: Schema.optional(Schema.NullOr(Schema.Number)),
   source_project: Schema.optional(Schema.NullOr(GitLabProjectReferenceSchema)),
@@ -101,13 +104,18 @@ function normalizeGitLabMergeRequestRecord(
         : undefined;
   const headRepositoryOwnerLogin = ownerLoginFromPathWithNamespace(sourceProjectPath);
 
+  const state = normalizeGitLabMergeRequestState(raw.state);
+  const terminalAt = (
+    state === "merged" ? raw.merged_at : state === "closed" ? raw.closed_at : null
+  )?.trim();
   return {
     number: raw.iid,
     title: raw.title,
     url: raw.web_url,
     baseRefName: raw.target_branch,
     headRefName: raw.source_branch,
-    state: normalizeGitLabMergeRequestState(raw.state),
+    state,
+    ...(terminalAt ? { terminalAt } : {}),
     updatedAt: raw.updated_at ?? Option.none(),
     ...(typeof isCrossRepository === "boolean" ? { isCrossRepository } : {}),
     ...(sourceProjectPath ? { headRepositoryNameWithOwner: sourceProjectPath } : {}),

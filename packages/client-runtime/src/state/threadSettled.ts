@@ -1,7 +1,57 @@
+import { matchesLinkedPullRequestUrl } from "@notcodex/shared/sourceControl";
 import { backgroundWait } from "@notcodex/shared/backgroundTasks";
-import type { OrchestrationThreadShell } from "@notcodex/contracts";
+import type { OrchestrationThreadShell, VcsStatusResult } from "@notcodex/contracts";
 
 export type ChangeRequestStateLike = "open" | "closed" | "merged";
+
+type SettlementPr = Pick<
+  NonNullable<VcsStatusResult["pr"]>,
+  "number" | "url" | "state" | "terminalAt" | "explicitlyLinked"
+>;
+
+function samePullRequest(a: Pick<SettlementPr, "number" | "url">, b: SettlementPr) {
+  return a.number === b.number && matchesLinkedPullRequestUrl(a, b.url);
+}
+
+// Branch status is shared across rows. A linked PR must have its own resolved
+// result, and an agent's link needs evidence that this is the branch's PR.
+export function settlementPullRequestState(
+  thread: Pick<OrchestrationThreadShell, "createdAt" | "latestUserMessageAt" | "linkedPullRequest">,
+  branch: SettlementPr | null,
+  detail: SettlementPr | null,
+): ChangeRequestStateLike | null {
+  const link = thread.linkedPullRequest;
+  if (!link && branch?.explicitlyLinked) return null;
+  let result = branch;
+  if (link) {
+    if (!detail || !samePullRequest(link, detail)) return null;
+    if (detail.state === "open") return "open";
+    const shared = branch && samePullRequest(link, branch) ? branch : null;
+    if (link.source === "agent" && (!shared || shared.state === "open")) return null;
+    result = detail;
+    if (shared && shared.state !== "open") {
+      if (shared.state === "merged" && (detail.state !== "merged" || !detail.terminalAt))
+        result = shared;
+      if (
+        shared.state === "closed" &&
+        detail.state === "closed" &&
+        shared.terminalAt &&
+        (!detail.terminalAt || Date.parse(shared.terminalAt) > Date.parse(detail.terminalAt))
+      )
+        result = shared;
+    }
+  }
+  if (!result || result.state === "open") return result?.state ?? null;
+  // Old servers sent state alone. Preserve the idle guard for these links.
+  if (!result.terminalAt) return link?.linkedAt ? null : result.state;
+  const ended = Date.parse(result.terminalAt);
+  const anchor = Math.max(
+    Date.parse(thread.createdAt),
+    Date.parse(link?.linkedAt ?? thread.createdAt),
+    Date.parse(thread.latestUserMessageAt ?? thread.createdAt),
+  );
+  return ended >= anchor ? result.state : null;
+}
 
 const DAY_MS = 24 * 60 * 60 * 1_000;
 

@@ -198,6 +198,8 @@ const VcsStatusChangeRequest = Schema.Struct({
   baseRef: TrimmedNonEmptyStringSchema,
   headRef: TrimmedNonEmptyStringSchema,
   state: VcsStatusChangeRequestState,
+  terminalAt: Schema.optionalKey(TrimmedNonEmptyString),
+  explicitlyLinked: Schema.optionalKey(Schema.Literal(true)),
 });
 
 const VcsStatusLocalShape = {
