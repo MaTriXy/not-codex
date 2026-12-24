@@ -838,6 +838,18 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
     }
   });
 
+  const stopSubagent: NonNullable<ProviderServiceMethod<"stopSubagent">> = Effect.fn(
+    "ProviderService.stopSubagent",
+  )(function* (input) {
+    const routed = yield* resolveRoutableSession({
+      threadId: input.threadId,
+      operation: "ProviderService.stopSubagent",
+      allowRecovery: false,
+    });
+    if (!routed.isActive || !routed.adapter.stopSubagent) return "unavailable" as const;
+    return yield* routed.adapter.stopSubagent(input);
+  });
+
   const interruptTurn: ProviderServiceMethod<"interruptTurn"> = Effect.fn("interruptTurn")(
     function* (rawInput) {
       const input = yield* decodeInputOrValidationError({
@@ -1195,6 +1207,7 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
     startSession,
     sendTurn,
     applyModelSelection,
+    stopSubagent,
     interruptTurn,
     respondToRequest,
     respondToUserInput,

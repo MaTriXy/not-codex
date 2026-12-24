@@ -95,6 +95,7 @@ import {
   observeRpcStream as instrumentRpcStream,
   observeRpcStreamEffect as instrumentRpcStreamEffect,
 } from "./observability/RpcInstrumentation.ts";
+import { ProviderService } from "./provider/Services/ProviderService.ts";
 import * as ProviderRegistry from "./provider/Services/ProviderRegistry.ts";
 import * as ProviderMaintenanceRunner from "./provider/providerMaintenanceRunner.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
@@ -374,6 +375,7 @@ const RPC_REQUIRED_SCOPE = new Map<string, AuthEnvironmentScope>([
   [ORCHESTRATION_WS_METHODS.dispatchCommand, AuthOrchestrationOperateScope],
   [ORCHESTRATION_WS_METHODS.getWorkspaceStatus, AuthOrchestrationReadScope],
   [ORCHESTRATION_WS_METHODS.getRunHistory, AuthOrchestrationReadScope],
+  [ORCHESTRATION_WS_METHODS.stopSubagent, AuthOrchestrationOperateScope],
   [ORCHESTRATION_WS_METHODS.getWorkflowScript, AuthOrchestrationReadScope],
   [ORCHESTRATION_WS_METHODS.getTurnDiff, AuthOrchestrationReadScope],
   [ORCHESTRATION_WS_METHODS.getFullThreadDiff, AuthOrchestrationReadScope],
@@ -537,6 +539,7 @@ const makeWsRpcLayer = (
       const terminalManager = yield* TerminalManager.TerminalManager;
       const previewManager = yield* PreviewManager.PreviewManager;
       const portDiscovery = yield* PortScanner.PortDiscovery;
+      const providerService = yield* ProviderService;
       const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
       const providerMaintenanceRunner = yield* ProviderMaintenanceRunner.ProviderMaintenanceRunner;
       const serverSelfUpdate = yield* ServerSelfUpdate.ServerSelfUpdate;
@@ -1448,6 +1451,16 @@ const makeWsRpcLayer = (
                     new OrchestrationGetRunHistoryError({ message: "Failed to load run history" }),
                 ),
               ),
+            { "rpc.aggregate": "orchestration" },
+          ),
+        [ORCHESTRATION_WS_METHODS.stopSubagent]: (input) =>
+          observeRpcEffect(
+            ORCHESTRATION_WS_METHODS.stopSubagent,
+            providerService.stopSubagent
+              ? providerService
+                  .stopSubagent(input)
+                  .pipe(Effect.catch(() => Effect.succeed("unavailable" as const)))
+              : Effect.succeed("unavailable" as const),
             { "rpc.aggregate": "orchestration" },
           ),
         [ORCHESTRATION_WS_METHODS.getWorkflowScript]: (input) =>

@@ -212,8 +212,10 @@ function makeFakeCodexAdapter(provider: ProviderDriverKind = CODEX_DRIVER) {
       }),
   );
 
+  const stopSubagent = vi.fn(() => Effect.succeed("cancelled" as const));
   const applyModelSelection = vi.fn(() => Effect.void);
   const adapter: ProviderAdapterShape<ProviderAdapterError> = {
+    stopSubagent,
     applyModelSelection,
     provider,
     capabilities: {
@@ -258,6 +260,7 @@ function makeFakeCodexAdapter(provider: ProviderDriverKind = CODEX_DRIVER) {
   return {
     adapter,
     emit,
+    stopSubagent,
     applyModelSelection,
     updateSession,
     startSession,
@@ -993,6 +996,29 @@ routing.layer("ProviderServiceLive routing", (it) => {
 
       yield* provider.stopSession({ threadId: session.threadId });
       routing.codex.sendTurn.mockClear();
+    }),
+  );
+
+  it.effect("native subagent stop uses the bound provider and never resumes a process", () =>
+    Effect.gen(function* () {
+      const provider = yield* ProviderService.ProviderService;
+      const threadId = asThreadId("stop-subagent-thread");
+      const input = { threadId, taskId: "child", launchId: asEventId("launch") };
+      const startCount = routing.claude.startSession.mock.calls.length;
+      yield* provider.startSession(threadId, {
+        threadId,
+        provider: CLAUDE_AGENT_DRIVER,
+        providerInstanceId: claudeAgentInstanceId,
+        cwd: "/tmp/project",
+        runtimeMode: "full-access",
+      });
+      assert.equal(yield* provider.stopSubagent!(input), "cancelled");
+      yield* provider.stopSession({ threadId });
+      assert.equal(yield* provider.stopSubagent!(input), "unavailable");
+      assert.deepEqual(routing.claude.stopSubagent.mock.calls, [[input]]);
+      assert.lengthOf(routing.codex.stopSubagent.mock.calls, 0);
+      assert.lengthOf(routing.claude.startSession.mock.calls, startCount + 1);
+      routing.claude.startSession.mockClear();
     }),
   );
 

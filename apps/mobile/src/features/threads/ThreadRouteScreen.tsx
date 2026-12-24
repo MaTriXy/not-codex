@@ -15,6 +15,10 @@ import {
   requestOlderThreadTurns,
   threadHasOlderTurns,
 } from "@notcodex/client-runtime/state/threads";
+import {
+  canStopSubagent,
+  foldSubagentActivities,
+} from "@notcodex/client-runtime/state/subagentRuntime";
 import { projectScriptCwd, projectScriptRuntimeEnv } from "@notcodex/shared/projectScripts";
 import { Alert, Platform, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -197,6 +201,11 @@ function ThreadRouteContent(
     useThreadSelection();
   const selectedThreadDetailState = props.selectedThreadDetailState;
   const selectedThreadDetail = Option.getOrNull(selectedThreadDetailState.data);
+  const agentActivities = selectedThreadDetail?.activities;
+  const stoppableAgents = useMemo(
+    () => (agentActivities ? foldSubagentActivities(agentActivities).filter(canStopSubagent) : []),
+    [agentActivities],
+  );
   const contextSource = selectedThreadDetail?.sideChatOf ?? selectedThreadDetail?.forkedFrom;
   const mergeSource = useThreadShell(
     selectedThread && selectedThreadDetail?.pendingMergeBackFrom
@@ -901,6 +910,7 @@ function ThreadRouteContent(
                   )
               : undefined
           }
+          stoppableAgents={stoppableAgents}
           selectedThreadFeed={composer.selectedThreadFeed}
           activeWorkStartedAt={composer.activeWorkStartedAt}
           activePendingApproval={requests.activePendingApproval}

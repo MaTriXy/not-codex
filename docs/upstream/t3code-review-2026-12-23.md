@@ -2157,8 +2157,21 @@ Migration 67 indexes task launches and progress by thread and task.
 A completion after a restart can find the latest usable title outside the recent activity window.
 The lookup skips malformed records. The live cache keeps thread and task identifiers separate.
 
-The individual subagent Stop in `e9a4ca6e82` remains open.
-The current controls stop the run or session. They cannot confirm an individual child task outcome.
+### Stop a Claude task
+
+For `8c777fbfad` and `265fb7000f`, Claude advertises Stop on native agent and workflow launches
+when the live SDK supports it. The desktop and web Agents panel and the mobile composer
+send the thread, task and launch IDs. The server requires permission to operate the environment.
+It routes the request to the current process without reading the conversation or starting a session.
+A replacement process or a resumed launch cannot receive the previous launch's Stop.
+
+The SDK can acknowledge delivery before the task ends. Wait up to two seconds for a terminal update.
+The provider event determines the result. A timeout leaves the task visible and permits a retry.
+A completion notification can wake the parent after its reply. The wake has a separate run.
+Reloading the client does not repeat the request.
+
+The native path in `e9a4ca6e82` uses the live task map. The app-owned delegated task path remains open.
+An orphaned follow-up and a child that can still deliver its result need different handling.
 
 ## Continuing the review
 

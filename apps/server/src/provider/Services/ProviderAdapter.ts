@@ -8,6 +8,8 @@
  * @module ProviderAdapter
  */
 import type {
+  StopSubagentInput,
+  StopSubagentResult,
   ApprovalRequestId,
   ModelSelection,
   NativeForkPoint,
@@ -74,6 +76,9 @@ export interface ProviderAdapterShape<TError> {
     threadId: ThreadId,
     selection: ModelSelection,
   ) => Effect.Effect<void>;
+
+  /** Stop only the matching live launch. Never recover a session for this request. */
+  readonly stopSubagent?: (input: StopSubagentInput) => Effect.Effect<StopSubagentResult>;
 
   /**
    * Interrupt an active turn.

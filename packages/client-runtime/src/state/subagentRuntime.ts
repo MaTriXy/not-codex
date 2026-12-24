@@ -17,7 +17,12 @@
  * folding (completion can create an agent; a late start only fills
  * metadata).
  */
-import { CLAUDE_MCP_TASK_TYPE, type OrchestrationThreadActivity } from "@notcodex/contracts";
+import {
+  EventId,
+  CLAUDE_MCP_TASK_TYPE,
+  type OrchestrationThreadActivity,
+  type StopSubagentResult,
+} from "@notcodex/contracts";
 
 export type RuntimeSubagentStatus =
   | "pending"
@@ -57,6 +62,7 @@ export interface SubagentRunHandles {
 }
 
 export interface RuntimeSubagent {
+  readonly stopLaunchId?: EventId;
   readonly id: string;
   readonly kind: "subagent" | "workflow" | "workflow_agent";
   readonly title: string;
@@ -102,6 +108,19 @@ export function isTerminalSubagentStatus(status: RuntimeSubagentStatus): boolean
  * but resumable; waiting counts as active because it needs the user. */
 export function isActiveSubagentStatus(status: RuntimeSubagentStatus): boolean {
   return status === "pending" || status === "running" || status === "waiting";
+}
+
+export function canStopSubagent(
+  agent: RuntimeSubagent,
+): agent is RuntimeSubagent & { readonly stopLaunchId: EventId } {
+  return !!agent.stopLaunchId && isActiveSubagentStatus(agent.status);
+}
+
+export function subagentStopNotice(result: StopSubagentResult | undefined) {
+  if (result === "unavailable") return "This task is no longer available in the current session.";
+  if (!result || result === "unconfirmed")
+    return "Could not confirm the stop request. Check the task status before you try again.";
+  return null;
 }
 
 const RECENT_ACTIVITY_LIMIT = 6;
@@ -225,6 +244,7 @@ function mergeUsageMax(
 }
 
 interface MutableAgent {
+  stopLaunchId?: EventId;
   id: string;
   kind: RuntimeSubagent["kind"];
   title: string;
@@ -313,6 +333,8 @@ function getOrCreate(
 
 /** Metadata fill from any payload: never downgrades known values to null. */
 function fillMetadata(agent: MutableAgent, payload: Record<string, unknown>): void {
+  const launchId = asString(payload.stopLaunchId);
+  if (launchId) agent.stopLaunchId = EventId.make(launchId);
   const title = asString(payload.title);
   if (title) agent.title = title;
   const role = asString(payload.role);
@@ -460,6 +482,7 @@ export function foldSubagentActivities(
   options?: { readonly sessionLive?: boolean },
 ): ReadonlyArray<RuntimeSubagent> {
   const agents = new Map<string, MutableAgent>();
+  const retiredLaunches = new Set<string>();
 
   for (const activity of activities) {
     if (typeof activity.payload !== "object" || activity.payload === null) {
@@ -468,6 +491,8 @@ export function foldSubagentActivities(
     const payload = activity.payload as Record<string, unknown>;
     const at = activity.createdAt;
 
+    const launchId = asString(payload.stopLaunchId);
+    if (launchId && retiredLaunches.has(launchId)) continue;
     switch (activity.kind) {
       case "task.started": {
         const taskId = asString(payload.taskId);
@@ -477,15 +502,14 @@ export function foldSubagentActivities(
         // not the Agents surface (a "Run 12s stall" shell is not a subagent).
         if (isBackgroundTaskActivity(payload)) break;
         const agent = getOrCreate(agents, taskId, payload, at);
+        // A new native launch can reuse a completed task ID. Late starts
+        // for the same launch only supply metadata, as on older providers.
+        const replaced = launchId && agent.stopLaunchId && launchId !== agent.stopLaunchId;
+        if (replaced && agent.stopLaunchId) retiredLaunches.add(agent.stopLaunchId);
         fillMetadata(agent, payload);
-        // Order-robustness: a start row arriving after a terminal state is a
-        // late/out-of-order delivery and only fills metadata — it must not
-        // reopen the run. Reactivation comes exclusively from explicit
-        // status transitions (task.updated / progress status). Guard on the
-        // status itself, not activationCount: a task first seen via a
-        // terminal task.updated has zero activations but is still settled
-        // (review finding: a late start reopened a failed child).
-        if (agent.activationCount === 0 && !isTerminalSubagentStatus(agent.status)) {
+        if (replaced && isTerminalSubagentStatus(agent.status)) {
+          applyStatus(agent, "running", at);
+        } else if (agent.activationCount === 0 && !isTerminalSubagentStatus(agent.status)) {
           agent.activationCount = 1;
           agent.startedAt = agent.startedAt ?? at;
           agent.status = "running";

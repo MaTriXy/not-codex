@@ -34,6 +34,7 @@ export const ORCHESTRATION_WS_METHODS = {
   dispatchCommand: "orchestration.dispatchCommand",
   getWorkspaceStatus: "orchestration.getWorkspaceStatus",
   getRunHistory: "orchestration.getRunHistory",
+  stopSubagent: "orchestration.stopSubagent",
   getWorkflowScript: "orchestration.getWorkflowScript",
   getTurnDiff: "orchestration.getTurnDiff",
   getFullThreadDiff: "orchestration.getFullThreadDiff",
@@ -2275,11 +2276,30 @@ export class OrchestrationGetWorkflowScriptError extends Schema.TaggedErrorClass
     return WORKFLOW_SCRIPT_ERROR_MESSAGES[this.reason];
   }
 }
+// Live provider controls bind to one task launch. Never replay a stop
+// against a replacement SDK process that reused the same task ID.
+export const StopSubagentInput = Schema.Struct({
+  threadId: ThreadId,
+  taskId: TrimmedNonEmptyString,
+  launchId: EventId,
+});
+export type StopSubagentInput = typeof StopSubagentInput.Type;
+export const StopSubagentResult = Schema.Literals([
+  "cancelled",
+  "completed",
+  "failed",
+  "pending",
+  "unavailable",
+  "unconfirmed",
+]);
+export type StopSubagentResult = typeof StopSubagentResult.Type;
+
 export const OrchestrationRpcSchemas = {
   dispatchCommand: {
     input: ClientOrchestrationCommand,
     output: DispatchResult,
   },
+  stopSubagent: { input: StopSubagentInput, output: StopSubagentResult },
   getWorkflowScript: {
     input: OrchestrationGetWorkflowScriptInput,
     output: OrchestrationGetWorkflowScriptResult,
