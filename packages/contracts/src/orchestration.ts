@@ -1047,7 +1047,12 @@ export type ThreadTurnStartBootstrap = typeof ThreadTurnStartBootstrap.Type;
 // Rolling out V2 incrementally requires rejecting unknown delivery options.
 // Silently dropping a queue, restart or fresh-context request would send a
 // prompt to the wrong session.
-const MessageCreationSource = Schema.Literals(["web", "mobile", "delegation"]);
+const MessageCreationSource = Schema.Literals([
+  "web",
+  "mobile",
+  "delegation",
+  "delegated_completion",
+]);
 const ClientMessageAttachments = Schema.Array(Schema.Union([UploadChatAttachment, ChatAttachment]));
 // New checkouts always get a server-owned directory. Only an existing
 // checkout can name a path, which must match its Git branch.
@@ -1960,6 +1965,7 @@ export const OrchestrationClientOrigin = Schema.Struct({
 export type OrchestrationClientOrigin = typeof OrchestrationClientOrigin.Type;
 
 export const DelegatedTaskOrigin = Schema.Struct({
+  notifyAfter: Schema.optionalKey(NonNegativeInt),
   parentThreadId: ThreadId,
   parentRunId: RunId,
   providerInstanceId: ProviderInstanceId,
@@ -1968,7 +1974,15 @@ export const DelegatedTaskOrigin = Schema.Struct({
 });
 export type DelegatedTaskOrigin = typeof DelegatedTaskOrigin.Type;
 
+export const DelegatedCompletion = Schema.Struct({
+  parentRunId: RunId,
+  providerInstanceId: ProviderInstanceId,
+  taskIds: Schema.NonEmptyArray(TrimmedNonEmptyString),
+});
+export type DelegatedCompletion = typeof DelegatedCompletion.Type;
+
 export const OrchestrationEventMetadata = Schema.Struct({
+  delegatedCompletion: Schema.optionalKey(DelegatedCompletion),
   delegatedTask: Schema.optionalKey(DelegatedTaskOrigin),
   origin: Schema.optional(OrchestrationClientOrigin),
   providerTurnId: Schema.optional(TrimmedNonEmptyString),

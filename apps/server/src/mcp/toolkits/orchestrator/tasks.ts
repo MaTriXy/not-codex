@@ -24,7 +24,7 @@ export const DelegatedTaskToolkit = Toolkit.make(
   Tool.make("delegate_task", {
     ...common,
     description:
-      "Start one child thread in this project with only the task and no parent messages. Use only when the user requests delegation. Avoid secrets. Shared uses the current checkout. Worktree starts from the committed HEAD. Pass a unique clientRequestId for retries. Supervised modes can pause for approval. Wait mode returns on completion, input or timeout (45 seconds maximum). On timeout, the child continues. Use task_status to read later results. Keep the taskId for task_status or task_cancel.",
+      "Start one child thread in this project with only the task and no parent messages. Use only when the user requests delegation. Avoid secrets. Shared uses the current checkout. Worktree starts from the committed HEAD. Pass a unique clientRequestId for retries. Supervised modes can pause for approval. Wait mode returns on completion, input or timeout (45 seconds maximum). On timeout the child continues. Async or timed-out tasks notify this thread when done. Reading a completed result with task_status acknowledges it. Keep the taskId for task_status or task_cancel.",
     parameters: DelegateInput,
   })
     .annotate(Tool.Title, "Delegate a task")
@@ -34,7 +34,7 @@ export const DelegatedTaskToolkit = Toolkit.make(
   Tool.make("task_status", {
     ...common,
     description:
-      "Check one task launched by this thread. Read its result when available. A child that needs input must be opened by the user.",
+      "Check one task launched by this thread. Reading a completed result acknowledges it. A child that needs input must be opened by the user.",
     parameters: taskRef,
   })
     .annotate(Tool.Title, "Check a delegated task")

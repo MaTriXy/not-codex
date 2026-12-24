@@ -45,6 +45,7 @@ import {
 } from "../../orchestration-v2/ProviderAttemptIdentity.ts";
 import { makeDeferredLaunch } from "../../orchestration-v2/DeferredLaunch.ts";
 import { runIdForTurn } from "../../orchestration-v2/QueuedRunOrder.ts";
+import { makeDelegatedTaskNotifications } from "../../orchestration-v2/DelegatedTaskNotifications.ts";
 import { makeDelegatedTaskStops } from "../../orchestration-v2/DelegatedTaskStops.ts";
 import { makeProviderRuntimeRecovery } from "../../orchestration-v2/ProviderRuntimeRecoveryService.ts";
 import { makeThreadCommandExecutor } from "../../orchestration-v2/ThreadCommandExecutor.ts";
@@ -335,6 +336,7 @@ const make = Effect.gen(function* () {
   const prepareLaunch = yield* makeDeferredLaunch(outbox);
   const recovery = yield* makeProviderRuntimeRecovery;
   const taskStops = yield* makeDelegatedTaskStops;
+  const taskNotifications = yield* makeDelegatedTaskNotifications;
   const advanceQueue = Effect.fn("ProviderCommandReactor.advanceQueue")(function* (
     threadId: ThreadId,
   ) {
@@ -2234,6 +2236,14 @@ const make = Effect.gen(function* () {
     const processEvent = Effect.fn("processEvent")(function* (event: OrchestrationEvent) {
       yield* taskStops.onEvent(event);
       if (
+        event.type === "thread.session-set" ||
+        event.type === "thread.turn-diff-completed" ||
+        event.type === "thread.turn-interrupt-requested" ||
+        event.type === "thread.unsnoozed"
+      ) {
+        yield* taskNotifications.schedule;
+      }
+      if (
         event.type === "thread.turn-interrupt-requested" ||
         event.type === "thread.session-stop-requested" ||
         event.type === "thread.archived" ||
@@ -2273,6 +2283,7 @@ const make = Effect.gen(function* () {
     // Subscribe before returning, even while event handling waits for server activation.
     const domainEvents = yield* orchestrationEngine.subscribeDomainEvents;
     const through = yield* orchestrationEngine.latestSequence;
+    yield* taskNotifications.start();
     yield* forkParked(
       Effect.andThen(
         Effect.andThen(taskStops.recover, recovery.recover(through, processEvent)),

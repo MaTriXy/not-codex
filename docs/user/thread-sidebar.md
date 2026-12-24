@@ -327,7 +327,11 @@ The child cannot have more access than the parent. A child cannot delegate anoth
 Finish or cancel the task before you archive, settle or move the parent thread.
 
 The agent can wait up to 45 seconds. A timeout leaves the child running.
-The parent must use `task_status` with the returned task ID to read a later result.
+Not Codex sends unread results to the parent thread when the child finishes.
+An idle parent can start a new turn. Several results can arrive together.
+A completed wait or a result read with `task_status` clears the pending notice.
+Use the task ID to check a long report or a task that needs input.
+
 Cancellation leaves later user messages in the child thread alone.
 Use **Stop** in the parent thread to stop its active delegated runs.
 Removing a queued message does not stop a delegated run.

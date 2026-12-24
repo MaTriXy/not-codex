@@ -25,6 +25,7 @@ import type { McpInvocationScope } from "../mcp/McpInvocationContext.ts";
 import { OrchestrationEngineService } from "../orchestration/Services/OrchestrationEngine.ts";
 import { ProjectionSnapshotQuery } from "../orchestration/Services/ProjectionSnapshotQuery.ts";
 import { ProviderService } from "../provider/Services/ProviderService.ts";
+import { taskReport } from "./TaskNoticeStore.ts";
 import { makeProviderCaller } from "./WorktreeHandoff.ts";
 
 export const taskAccess = currentSessionAccess("delegation");
@@ -114,11 +115,7 @@ export const makeDelegatedTasks = Effect.gen(function* () {
      (t.pending_approval_count>0 OR t.pending_user_input_count>0) AS needsInput,
      NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs later
        WHERE later.thread_id=r.thread_id AND later.ordinal>r.ordinal) AS latest,
-     CASE WHEN r.status IN ('completed','failed') THEN (
-       SELECT substr(m.text,1,16000) FROM projection_thread_messages m
-       WHERE m.thread_id=e.stream_id AND m.turn_id=a.provider_turn_id
-         AND m.role='assistant' AND m.is_streaming=0 ORDER BY m.created_at DESC,m.message_id DESC LIMIT 1
-     ) END AS summary
+     ${taskReport(sql)} AS summary
      FROM orchestration_events e
      JOIN orchestration_v2_projection_runs r ON r.run_id=e.event_id AND r.thread_id=e.stream_id
      JOIN projection_threads t ON t.thread_id=e.stream_id AND t.deleted_at IS NULL
@@ -155,6 +152,8 @@ export const makeDelegatedTasks = Effect.gen(function* () {
     };
     return { result, fingerprint: row.fingerprint };
   });
+  const acknowledge = (taskId: string) =>
+    sql`DELETE FROM orchestration_v2_pending_task_notices WHERE task_id=${taskId}`;
   const status = Effect.fn("DelegatedTasks.status")(function* (
     scope: McpInvocationScope,
     taskId: string,
@@ -162,6 +161,7 @@ export const makeDelegatedTasks = Effect.gen(function* () {
     yield* owner(scope);
     const row = yield* lookup(scope, taskId);
     if (!row || !taskAccess.canAccess(scope)) return yield* fail("Unknown delegated task.");
+    if (row.result.workState === "result_available") yield* acknowledge(taskId);
     return row.result;
   });
 
@@ -232,6 +232,7 @@ export const makeDelegatedTasks = Effect.gen(function* () {
       input.target?.providerInstanceId,
       input.target?.model,
     ]);
+    const waitMs = Math.max(0, Math.min(45000, Math.floor(input.timeoutMs ?? 45000)));
     const previous = yield* lookup(scope, taskId);
     if (!previous) {
       const [child] =
@@ -315,6 +316,8 @@ export const makeDelegatedTasks = Effect.gen(function* () {
         {
           delegation: {
             origin: {
+              notifyAfter:
+                input.mode === "wait" ? (yield* Clock.currentTimeMillis) + waitMs + 1000 : 0,
               parentThreadId: parent.id,
               parentRunId: source.runId,
               providerInstanceId: scope.providerInstanceId,
@@ -342,18 +345,32 @@ export const makeDelegatedTasks = Effect.gen(function* () {
       return yield* fail("The delegated task is unavailable.");
     if (accepted.fingerprint !== fingerprint)
       return yield* fail("This request ID already belongs to a different task.");
-    let result = accepted.result;
-    if (input.mode === "wait") {
-      const deadline =
-        (yield* Clock.currentTimeMillis) + Math.max(0, Math.min(45000, input.timeoutMs ?? 45000));
+    if (input.mode !== "wait") return accepted.result;
+    const deadline = (yield* Clock.currentTimeMillis) + waitMs;
+    // A wait owns delivery while the tool call is alive. Expiry also covers
+    // a server crash, where no finalizer can release the notification.
+    return yield* Effect.gen(function* () {
+      let result = accepted.result;
+      if (result.workState === "result_available") yield* acknowledge(taskId);
+      else if (previous)
+        yield* sql`UPDATE orchestration_v2_pending_task_notices
+        SET deliver_after=${deadline + 1000} WHERE task_id=${taskId}`;
       while (result.workState === "working") {
         const remaining = deadline - (yield* Clock.currentTimeMillis);
         if (remaining <= 0) return { ...result, waitTimedOut: true };
         yield* Effect.sleep(Math.min(500, remaining));
         result = yield* status(scope, taskId);
       }
-    }
-    return result;
+      return result;
+    }).pipe(
+      Effect.ensuring(
+        sql`UPDATE orchestration_v2_pending_task_notices SET deliver_after=0 WHERE task_id=${taskId}`.pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("Could not release the delegated task notification", { error }),
+          ),
+        ),
+      ),
+    );
   });
   return { delegate, cancel, status };
 });

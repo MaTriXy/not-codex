@@ -6978,6 +6978,36 @@
       "sha": "7dc50dc099dcb112dcc296f530a186c8053a759a",
       "disposition": "port",
       "notes": "Look up the original run by its accepted delegation using the parent index. Match stops with stream sequences and return only active IDs. Do not load conversation or tool history."
+    },
+    {
+      "sha": "5533151d779ca3969a5615381a5526712f0ebb14",
+      "disposition": "port",
+      "notes": "Each completion notice identifies the child thread and the task. Include short quoted reports in the parent turn and point larger ones to task_status."
+    },
+    {
+      "sha": "303903acd9b571033b99b1c71616505ae386883d",
+      "disposition": "port",
+      "notes": "Release an outstanding notification if the wait ends on timeout or interruption. A successful wait acknowledges the result. Tested disconnection after dispatch."
+    },
+    {
+      "sha": "e6ba483403910c3b7597d4c2bb1ff117573cb8a8",
+      "disposition": "port",
+      "notes": "Route an unread delegated completion through the original waiting message. A turn that finishes before steering can claim the update also releases it once as a queued follow-up."
+    },
+    {
+      "sha": "e27de4ead0d5e84890ba8f3faa32fdbe3defe110",
+      "disposition": "port",
+      "notes": "Retain the completed parent run when a child reports a result. An idle delivery creates a separate follow-up with one durable receipt."
+    },
+    {
+      "sha": "3eaebac0f94d5044d97112164c579963c41baf75",
+      "disposition": "already-present",
+      "notes": "The local task result has one summary for the original run. It does not repeat that text in a second latest-terminal field."
+    },
+    {
+      "sha": "7391f5ddcd67a31eec62b7c5589dd065db58940c",
+      "disposition": "defer",
+      "notes": "Unclaimed pending notifications survive restart. A delivery accepted by the local outbox can still fail before the prompt reaches a provider. Review the continuation service before retrying uncertain deliveries."
     }
   ]
 }

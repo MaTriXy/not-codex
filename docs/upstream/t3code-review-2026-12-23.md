@@ -2252,9 +2252,8 @@ keep retries, status and cancellation tied to the first run across restarts. A l
 message in the same thread belongs to a separate run. A parent with an active task cannot
 move, settle or archive. Tests cover competing retries, approval waits, restart and a later send.
 
-Continue with parent notifications, question handoff, remote targets and provider capability
-discovery. The current caller can read results with `task_status`. It receives no automatic
-follow-up. Keep the continuous audit checkpoint unchanged.
+Continue with question handoff, remote targets and provider capability discovery.
+Keep the continuous audit checkpoint unchanged.
 
 ### Stop delegated work
 
@@ -2266,6 +2265,23 @@ Check again when the provider session and turn ID become available in either ord
 Reconcile saved stops before replaying pending launches after restart. Tests use a
 blocked adapter and a file-backed database. Remote tasks and pull request watches
 still require separate integration.
+
+### Deliver local task results
+
+Migration 69 records a pending notification when V2 accepts a new delegation.
+Do not wake old conversations on upgrade. A successful wait or an explicit result
+read consumes the notification. An interrupted wait releases it. A deadline covers
+a process exit before that cleanup runs.
+
+Group unread results by parent run. Preserve the parent session, pending user
+work and open approvals. Deliver the update to an active Codex or Claude turn
+when possible. A ready parent gets a separate turn. Claim the results inside
+the message transaction. Stop, rollback and competing reads can cancel the
+claim. Tests cover restart before delivery, competing workers, timeouts and
+an unread update that the engine must queue.
+
+Question forwarding and remote task results still need integration. A provider
+failure with uncertain delivery needs separate recovery to avoid duplicate sends.
 
 ## Continuing the review
 
