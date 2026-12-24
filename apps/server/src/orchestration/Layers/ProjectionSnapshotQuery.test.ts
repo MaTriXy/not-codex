@@ -36,6 +36,83 @@ const projectionSnapshotLayer = it.layer(
 );
 
 projectionSnapshotLayer("ProjectionSnapshotQuery", (it) => {
+  it.effect(
+    "narrows relay recovery to requests, live work and recent results even without a latest turn",
+    () =>
+      Effect.gen(function* () {
+        const snapshot = yield* ProjectionSnapshotQuery;
+        const live = yield* ThreadBackgroundLiveness.ThreadBackgroundLivenessService;
+        const sql = yield* SqlClient.SqlClient;
+        const after = "2026-01-01T00:00:00.000Z";
+        const later = "2026-01-01T00:00:01.000Z";
+        yield* sql`INSERT INTO projection_projects(project_id,title,workspace_root,scripts_json,created_at,updated_at)
+      VALUES ('recovery','Recovery','/test','[]',${after},${after})`;
+        for (const name of [
+          "live",
+          "done",
+          "old",
+          "approval",
+          "failed",
+          "cancelled",
+          "queued",
+          "archived",
+          "deleted",
+          "background",
+          "legacy",
+          "stale",
+          "session",
+          "missing",
+        ]) {
+          const id = "relay-" + name;
+          yield* sql`INSERT INTO projection_threads(thread_id,project_id,title,created_at,updated_at,archived_at,deleted_at,pending_approval_count,latest_turn_id)
+        VALUES (${id},${name === "missing" ? "missing" : "recovery"},${name},${after},${after},${name === "archived" ? later : null},${name === "deleted" ? later : null},${name === "approval" ? 1 : 0},${name === "legacy" ? "turn" : null})`;
+          if (["background", "session", "approval"].includes(name)) continue;
+          if (name === "legacy" || name === "stale") {
+            yield* sql`INSERT INTO projection_turns(thread_id,turn_id,state,requested_at,completed_at,checkpoint_files_json)
+          VALUES (${id},'turn','completed',${after},${later},'[]')`;
+            continue;
+          }
+          const status =
+            name === "live"
+              ? "running"
+              : ["queued", "cancelled", "failed"].includes(name)
+                ? name
+                : "completed";
+          yield* sql`INSERT INTO orchestration_v2_projection_runs(run_id,thread_id,ordinal,provider,provider_instance_id,status,requested_at,completed_at,payload_json)
+        VALUES (${id},${id},1,'codex','codex',${status},${after},${name === "old" ? after : status === "running" ? null : later},'{}')`;
+        }
+        yield* sql`INSERT INTO projection_thread_sessions(thread_id,status,updated_at) VALUES('relay-session','starting',${after})`;
+        const ids = (cutoff: string) =>
+          snapshot.getAwarenessThreadIds!(cutoff).pipe(
+            Effect.map((rows) => rows.filter((id) => id.startsWith("relay-"))),
+          );
+        live.recordTaskLiveness({
+          threadId: "relay-background",
+          taskId: "job",
+          taskType: "local_bash",
+          kind: "started",
+          status: undefined,
+          createdAt: after,
+          activityId: asEventId("task"),
+        });
+        assert.deepEqual(yield* ids(after), [
+          "relay-approval",
+          "relay-background",
+          "relay-done",
+          "relay-failed",
+          "relay-legacy",
+          "relay-live",
+          "relay-session",
+        ]);
+        live.clearThreadLiveness("relay-background");
+        assert.deepEqual(yield* ids(later), ["relay-approval", "relay-live", "relay-session"]);
+        yield* sql`DELETE FROM orchestration_v2_projection_runs WHERE thread_id LIKE 'relay-%'`;
+        yield* sql`DELETE FROM projection_turns WHERE thread_id LIKE 'relay-%'`;
+        yield* sql`DELETE FROM projection_thread_sessions WHERE thread_id='relay-session'`;
+        yield* sql`DELETE FROM projection_threads WHERE thread_id LIKE 'relay-%'`;
+        yield* sql`DELETE FROM projection_projects WHERE project_id='recovery'`;
+      }),
+  );
   it.effect("hydrates read model from projection tables and computes snapshot sequence", () =>
     Effect.gen(function* () {
       const snapshotQuery = yield* ProjectionSnapshotQuery;

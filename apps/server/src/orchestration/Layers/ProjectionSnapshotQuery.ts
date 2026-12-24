@@ -2873,7 +2873,62 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
     }
     return path;
   });
+  // Select IDs before reading any thread bodies. Side chats can finish before
+  // the first sweep, and a V2 result need not have a materialized latest turn.
+  // Drive the joins from the time ranges even before SQLite has statistics.
+  // UNION ALL keeps each range scan independent. Deduplicate after filtering.
+  const listAwarenessIds = SqlSchema.findAll({
+    Request: Schema.Struct({
+      after: Schema.String,
+      background: Schema.fromJsonString(Schema.Array(Schema.String)),
+    }),
+    Result: Schema.Struct({ threadId: ThreadId }),
+    execute: ({ after, background }) => sql`
+      WITH candidates(id) AS (
+        SELECT value FROM json_each(${background})
+        UNION ALL SELECT thread_id FROM projection_threads
+          WHERE pending_approval_count>0 OR pending_user_input_count>0
+        UNION ALL SELECT thread_id FROM projection_thread_sessions WHERE status IN ('starting','running')
+        UNION ALL SELECT thread_id FROM orchestration_v2_projection_runs
+          WHERE status IN ('queued','preparing','starting','running','waiting')
+            AND status NOT IN ('queued','preparing')
+        UNION ALL SELECT thread_id FROM orchestration_v2_projection_runs INDEXED BY idx_awareness_results
+          WHERE status IN ('completed','failed') AND completed_at>${after}
+        UNION ALL SELECT r.thread_id FROM projection_turns r INDEXED BY idx_projection_turns_open
+          CROSS JOIN projection_threads t ON t.thread_id=r.thread_id AND t.latest_turn_id=r.turn_id
+          WHERE r.state='running'
+        UNION ALL SELECT r.thread_id FROM projection_turns r INDEXED BY idx_awareness_turn_results
+          CROSS JOIN projection_threads t ON t.thread_id=r.thread_id AND t.latest_turn_id=r.turn_id
+          WHERE r.completed_at IS NOT NULL AND r.completed_at>${after}
+      )
+      SELECT DISTINCT t.thread_id AS "threadId" FROM candidates c
+      CROSS JOIN projection_threads t ON t.thread_id=c.id
+      CROSS JOIN projection_projects p ON p.project_id=t.project_id
+      WHERE t.deleted_at IS NULL AND t.archived_at IS NULL AND p.deleted_at IS NULL
+      ORDER BY (t.pending_approval_count>0 OR t.pending_user_input_count>0) DESC, t.thread_id
+    `,
+  });
   return {
+    getAwarenessThreadIds: (after) =>
+      Effect.suspend(() =>
+        listAwarenessIds({ after, background: threadBackgroundLiveness.liveThreadIds() }),
+      ).pipe(
+        Effect.map((rows) =>
+          rows
+            .map((row) => row.threadId)
+            .sort(
+              (a, b) =>
+                Number(!!threadBackgroundLiveness.getInputRequest(b)) -
+                Number(!!threadBackgroundLiveness.getInputRequest(a)),
+            ),
+        ),
+        Effect.mapError(
+          toPersistenceSqlOrDecodeError(
+            "ProjectionSnapshotQuery.getAwarenessThreadIds:query",
+            "ProjectionSnapshotQuery.getAwarenessThreadIds:decode",
+          ),
+        ),
+      ),
     getAwarenessThreadById: (threadId) =>
       sql
         .withTransaction(

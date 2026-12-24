@@ -2531,6 +2531,14 @@ A restart rechecks those threads, including deleted threads.
 An unlink clears recovery records and the link identifier.
 A credential refresh keeps the same identifier.
 
+The recovery query uses the current link start time.
+It reads thread IDs for outstanding requests, live work and recent results.
+This includes completed side chats without a checkpoint.
+Read the latest state of each candidate before sending anything.
+Process waiting children before their parents to route the alert once.
+A link change resets the time boundary. A refresh keeps the existing heartbeat deadline.
+These changes cover `044775d697`, `b3011e9508` and `8f79a6df4e`.
+
 A stalled request times out after ten seconds.
 Network retries wait one, two, four, eight and sixteen seconds, then one minute.
 An authorization rejection stops delivery for that credential.

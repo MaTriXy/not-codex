@@ -1,3 +1,4 @@
+import { AgentAwarenessRelay } from "../relay/AgentAwarenessRelay.ts";
 import * as NodeCrypto from "node:crypto";
 import {
   AuthRelayReadScope,
@@ -356,6 +357,7 @@ const decodeCloudHealthProof = Schema.decodeUnknownEffect(RelayCloudEnvironmentH
 const decodeCloudMintProof = Schema.decodeUnknownEffect(RelayCloudMintCredentialProofPayload);
 
 interface CloudHttpDependencies {
+  readonly requestAwarenessCatchUp: () => Effect.Effect<void>;
   readonly secrets: ServerSecretStore.ServerSecretStore["Service"];
   readonly environment: ServerEnvironment.ServerEnvironment["Service"];
   readonly endpointRuntime: ManagedEndpointRuntime.CloudManagedEndpointRuntime["Service"];
@@ -365,7 +367,9 @@ interface CloudHttpDependencies {
 }
 
 const cloudHttpDependencies = Effect.gen(function* () {
+  const relay = yield* Effect.serviceOption(AgentAwarenessRelay);
   return {
+    requestAwarenessCatchUp: Option.isSome(relay) ? relay.value.requestCatchUp : () => Effect.void,
     secrets: yield* ServerSecretStore.ServerSecretStore,
     environment: yield* ServerEnvironment.ServerEnvironment,
     endpointRuntime: yield* ManagedEndpointRuntime.CloudManagedEndpointRuntime,
@@ -497,6 +501,7 @@ const applyCloudRelayConfig = Effect.fn("environment.cloud.applyRelayConfig")(fu
   } else {
     yield* dependencies.secrets.remove(CLOUD_ENDPOINT_RUNTIME_CONFIG);
   }
+  yield* dependencies.requestAwarenessCatchUp();
   return { ok, endpointRuntimeStatus } satisfies EnvironmentCloudRelayConfigResult;
 });
 
@@ -772,6 +777,7 @@ const cloudUnlinkHandler = Effect.fn("environment.cloud.unlink")(
       ],
       { concurrency: 7 },
     );
+    yield* dependencies.requestAwarenessCatchUp();
     yield* setCliDesiredCloudLink(false);
     return { ok: true, endpointRuntimeStatus } satisfies EnvironmentCloudRelayConfigResult;
   },
@@ -791,6 +797,7 @@ const cloudPreferencesHandler = Effect.fn("environment.cloud.preferences")(
       PUBLISH_AGENT_ACTIVITY_SECRET,
       stringToBytes(String(payload.publishAgentActivity)),
     );
+    yield* dependencies.requestAwarenessCatchUp();
     return yield* readCloudLinkState(dependencies);
   },
   Effect.catchIf(

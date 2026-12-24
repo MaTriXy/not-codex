@@ -631,6 +631,7 @@ describe.sequential("signRelayAgentActivityPublishProof", () => {
       sent.push(body.state);
       return replies.shift()?.() ?? Response.json({ ok: true, deliveries: [] });
     }) as typeof fetch;
+    const snapshots: string[] = [];
     const rows = new Map<ThreadId, AwarenessThread>();
     const parent = "parent" as ThreadId;
     const project = {
@@ -661,6 +662,13 @@ describe.sequential("signRelayAgentActivityPublishProof", () => {
       }),
       Layer.mock(OrchestrationEngineService)({ streamDomainEvents: Stream.empty }),
       Layer.mock(ProjectionSnapshotQuery)({
+        getAwarenessThreadIds: (after) =>
+          Effect.sync(() => {
+            snapshots.push(after);
+            // The projection lists actionable waits before live parents.
+            const waiting = (id: ThreadId) => !!rows.get(id)?.waitId;
+            return [...rows.keys()].sort((a, b) => Number(waiting(b)) - Number(waiting(a)));
+          }),
         getShellSnapshot: () =>
           Effect.succeed({
             snapshotSequence: 1,
@@ -716,6 +724,7 @@ describe.sequential("signRelayAgentActivityPublishProof", () => {
       parent,
       put,
       rows,
+      snapshots,
       requests,
       replies,
       sent,
@@ -866,6 +875,23 @@ describe.sequential("signRelayAgentActivityPublishProof", () => {
         expect(h.requests).toEqual(["running"]);
         yield* h.secrets.setString(RELAY_ENVIRONMENT_CREDENTIAL_SECRET, "renewed");
         yield* relay.publishThread(h.alternate);
+        expect(h.requests).toEqual(["running", "running"]);
+      }),
+    ),
+  );
+
+  it.effect("does not renew an active thread early when its event beats the first snapshot", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const h = yield* fixture;
+        h.put(h.id, {});
+        const relay = yield* h.make;
+        yield* relay.publishThread(h.id);
+        yield* TestClock.adjust(1000);
+        yield* relay.catchUp;
+        expect(h.requests).toEqual(["running"]);
+        yield* TestClock.adjust(239000);
+        yield* relay.catchUp;
         expect(h.requests).toEqual(["running", "running"]);
       }),
     ),
@@ -1177,6 +1203,91 @@ describe.sequential("signRelayAgentActivityPublishProof", () => {
         expect(h.requests).toEqual(["waiting_for_approval", "waiting_for_approval", null]);
       }),
     ),
+  );
+
+  it.effect(
+    "recovers side chat results after startup and same-link refresh without repeating a result",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const h = yield* fixture;
+          const relay = yield* h.make;
+          const finish = (
+            id: ThreadId,
+            runId: string,
+            completedAt: string,
+            status: "completed" | "failed",
+          ) =>
+            h.put(
+              id,
+              { sideChatOf: { threadId: h.parent, title: "Parent", turnId: null } },
+              {
+                run: {
+                  runId,
+                  completedAt,
+                  status,
+                  delegated: false,
+                  monitoring: false,
+                  stopRequested: false,
+                },
+              },
+            );
+          finish(h.id, "old", "1970-01-01T00:00:00.000Z", "completed");
+          yield* TestClock.adjust(1000);
+          finish(h.alternate, "first", "1970-01-01T00:00:00.500Z", "completed");
+          yield* relay.catchUp;
+          yield* TestClock.adjust(5000);
+          yield* relay.drain;
+          expect(h.requests).toEqual(["completed"]);
+          expect(h.sent[0]?.threadId).toBe(h.alternate);
+          finish(h.id, "second", "1970-01-01T00:00:05.000Z", "failed");
+          yield* relay.requestCatchUp();
+          yield* relay.drain;
+          yield* relay.catchUp;
+          yield* TestClock.adjust(6000);
+          yield* relay.drain;
+          expect(h.requests).toEqual(["completed", "failed"]);
+          expect(h.sent[1]?.threadId).toBe(h.id);
+          expect(h.snapshots).toEqual(Array(3).fill("1970-01-01T00:00:00.000Z"));
+        }),
+      ),
+  );
+
+  it.effect(
+    "does not replay a side chat from a different link or publish a suppressed result",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const h = yield* fixture;
+          const relay = yield* h.make;
+          yield* relay.catchUp;
+          yield* TestClock.adjust(5000);
+          const sideChatOf = { threadId: h.parent, title: "Parent", turnId: null };
+          const run = {
+            runId: "finished",
+            status: "completed" as const,
+            completedAt: "1970-01-01T00:00:01.000Z",
+            delegated: false,
+            stopRequested: false,
+            monitoring: false,
+          };
+          h.put(h.id, { sideChatOf }, { run });
+          yield* h.secrets.setString(ACTIVITY_LINK_ID, "new-link");
+          yield* relay.catchUp;
+          expect(h.snapshots.at(-1)).toBe("1970-01-01T00:00:05.000Z");
+          yield* TestClock.adjust(1000);
+          h.put(
+            h.alternate,
+            { settledOverride: "settled" },
+            { run: { ...run, completedAt: "1970-01-01T00:00:06.000Z" } },
+          );
+          yield* relay.catchUp;
+          yield* TestClock.adjust(6000);
+          yield* relay.drain;
+          expect(h.sent).toEqual([]);
+          expect(Option.isNone(yield* h.secrets.store.get(PENDING_ACTIVITY))).toBe(true);
+        }),
+      ),
   );
 
   it.effect("announces each side chat result and clears the old row immediately on resume", () =>

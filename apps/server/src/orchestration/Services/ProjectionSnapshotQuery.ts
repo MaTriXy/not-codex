@@ -74,6 +74,10 @@ export interface AwarenessThread {
  * ProjectionSnapshotQueryShape - Service API for read-model snapshots.
  */
 export interface ProjectionSnapshotQueryShape {
+  /** Select actionable waits first, then live work and results completed after the link started. */
+  readonly getAwarenessThreadIds?: (
+    completedAfter: string,
+  ) => Effect.Effect<readonly ThreadId[], ProjectionRepositoryError>;
   /** Read the notification owner and its shell in the same transaction. */
   readonly getAwarenessThreadById?: (
     threadId: ThreadId,

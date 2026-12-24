@@ -85,6 +85,7 @@ describe("OrchestrationReactor", () => {
         ),
         Layer.provideMerge(
           Layer.succeed(AgentAwarenessRelay.AgentAwarenessRelay, {
+            requestCatchUp: () => Effect.void,
             publishThread: () => Effect.void,
             start: () => {
               started.push("agent-awareness-relay");
