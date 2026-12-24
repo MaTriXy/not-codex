@@ -6833,6 +6833,36 @@
       "sha": "265fb7000f84d12a44c4e87c17426e1f29e0bb36",
       "disposition": "port",
       "notes": "Require a native outcome from Claude. Distinguish failure, natural completion and cancellation. Keep an unconfirmed task visible. Bind Stop to the launch event ID so a retry cannot target a resumed task."
+    },
+    {
+      "sha": "c73b38b379542cde87ec8bc855b70e7fae78fb5c",
+      "disposition": "port",
+      "notes": "Support hardware Enter and alternate queue shortcuts in the Android thread composer. Save the Enter preference on the device. Keep soft keyboards and draft fields multiline."
+    },
+    {
+      "sha": "13226b1c21b703e1ddce8bd1d60ae54bca85ab42",
+      "disposition": "port",
+      "notes": "Ignore late blur requests after focus moves to another Android text editor."
+    },
+    {
+      "sha": "9c5b6f3d7732d2e312bebb8acff00a6acd8eff5a",
+      "disposition": "port",
+      "notes": "Keep the Android caret in place when a finger finishes scrolling through the message."
+    },
+    {
+      "sha": "45f65827df1958c030ee6ff4049b70d653f808f4",
+      "disposition": "port",
+      "notes": "Suppress long presses during a drag at a scroll limit. Keep stationary long presses available."
+    },
+    {
+      "sha": "9be1d2dcd29018d63794e8bf12d9869f3ac8d153",
+      "disposition": "port",
+      "notes": "Use the Android Done action so the TalkBack braille keyboard does not move focus to another field."
+    },
+    {
+      "sha": "8430537c8ef413828312d9ce8351cbafa5b40816",
+      "disposition": "defer",
+      "notes": "The three upstream provider and scheduled task settings forms have no matching discard dialog here. Apply Android Back dismissal when porting those forms."
     }
   ]
 }

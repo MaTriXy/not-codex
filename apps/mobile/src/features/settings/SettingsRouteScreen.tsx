@@ -544,6 +544,17 @@ function GeneralSettingsSection() {
     <SettingsSection title="General">
       <SettingsRow icon="folder" label="Project Grouping" target="SettingsProjectGrouping" />
       <SettingsRow icon="chart.bar.xaxis" label="Usage" target="SettingsUsage" />
+      {Platform.OS === "android" && (
+        <SettingsSwitchRow
+          icon="keyboard"
+          label="Send with hardware Enter"
+          disabled={!AsyncResult.isSuccess(preferences)}
+          value={
+            AsyncResult.isSuccess(preferences) && preferences.value.hardwareReturnSends !== false
+          }
+          onValueChange={(value) => savePreferences({ hardwareReturnSends: value })}
+        />
+      )}
       <SettingsSwitchRow
         icon="hammer"
         label="Plan Mode"

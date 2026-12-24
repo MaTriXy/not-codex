@@ -738,7 +738,12 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
               placeholder={props.placeholder}
               onFocus={handleFocus}
               onBlur={handleBlur}
-              onSubmit={handleSend}
+              onSubmit={canSend ? handleSend : undefined}
+              onAlternateSubmit={
+                canSend && !sendingSideChat && showStopAction && props.canQueueMessage
+                  ? () => void submitMessage("queue_after_active")
+                  : undefined
+              }
               scrollEnabled={isExpanded}
               // Android: collapsed single line centers natively (gravity) in
               // a pill-height box matching the send button; iOS keeps insets.

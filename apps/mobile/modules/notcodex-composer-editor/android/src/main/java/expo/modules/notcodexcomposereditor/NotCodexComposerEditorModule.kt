@@ -48,6 +48,12 @@ class NotCodexComposerEditorModule : Module() {
       Prop("autoCorrect") { view: NotCodexComposerEditorView, autoCorrect: Boolean ->
         view.setAutoCorrect(autoCorrect)
       }
+      Prop("submitEnabled") { view: NotCodexComposerEditorView, enabled: Boolean ->
+        view.setSubmitEnabled(enabled)
+      }
+      Prop("returnSends") { view: NotCodexComposerEditorView, enabled: Boolean ->
+        view.setReturnSends(enabled)
+      }
       Prop("spellCheck") { view: NotCodexComposerEditorView, spellCheck: Boolean ->
         view.setSpellCheck(spellCheck)
       }
@@ -56,6 +62,7 @@ class NotCodexComposerEditorModule : Module() {
         "onComposerChange",
         "onComposerSelectionChange",
         "onComposerFocus",
+        "onComposerSubmit",
         "onComposerBlur",
         "onComposerPasteImages",
         "onComposerContentSizeChange",

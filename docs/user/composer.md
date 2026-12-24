@@ -9,6 +9,20 @@ the selected provider and project. Selecting a skill adds `$name` to your messag
 On web and desktop, turn off **Show skills in slash menu** in **Settings → General** to
 show only commands when you type `/`. The `$` shortcut still works.
 
+## Use a hardware keyboard on Android
+
+In a thread, press **Enter** to send a message. Press **Shift+Enter** to start a new line.
+To use **Enter** for a new line, turn off **Send with hardware Enter** in **Settings → General**.
+This setting applies to the current device.
+
+| Send with hardware Enter | Send           | Queue when available |
+| ------------------------ | -------------- | -------------------- |
+| On                       | **Enter**      | **Ctrl+Enter**       |
+| Off                      | **Ctrl+Enter** | **Ctrl+Shift+Enter** |
+
+If you cannot queue a message, the queue shortcut sends the message.
+The on-screen keyboard still inserts a new line.
+
 ## Navigate a browser preview
 
 In the desktop app, press **Tab** from the last toolbar control to enter the page.
