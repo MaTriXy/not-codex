@@ -1,5 +1,5 @@
 import { CommandId, TrimmedNonEmptyString } from "@notcodex/contracts";
-import { matchesLinkedPullRequestUrl, parseChangeRequestUrl } from "@notcodex/shared/sourceControl";
+import { parseChangeRequestUrl } from "@notcodex/shared/sourceControl";
 import * as Crypto from "effect/Crypto";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -21,11 +21,38 @@ const common = {
   failure: Schema.String,
   success: Schema.Struct({ url: Schema.String, linked: Schema.Boolean }),
 };
+const batch = {
+  ...common,
+  parameters: Schema.Struct({
+    urls: Schema.Array(TrimmedNonEmptyString.check(Schema.isMaxLength(2048))).check(
+      Schema.isMinLength(1),
+      Schema.isMaxLength(25),
+    ),
+  }).annotate({ parseOptions: { onExcessProperty: "error" } }),
+  success: Schema.Struct({ urls: Schema.Array(Schema.String), linked: Schema.Boolean }),
+};
 export const PullRequestToolkit = Toolkit.make(
+  Tool.make("notcodex_link_pull_requests", {
+    ...batch,
+    description:
+      "Link up to 25 PR URLs in this project to this thread together. Leave Plan mode first. Remote PRs are unchanged.",
+  })
+    .annotate(Tool.Readonly, false)
+    .annotate(Tool.Destructive, false)
+    .annotate(Tool.Idempotent, true)
+    .annotate(McpSchema.EnabledWhen, enabled),
+  Tool.make("notcodex_unlink_pull_requests", {
+    ...batch,
+    description:
+      "Remove matching agent links from this thread together. User links and remote PRs are unchanged.",
+  })
+    .annotate(Tool.Readonly, false)
+    .annotate(Tool.Destructive, true)
+    .annotate(McpSchema.EnabledWhen, enabled),
   Tool.make("notcodex_link_pull_request", {
     ...common,
     description:
-      "Link a pull request URL from this project to the current thread. This does not change the remote PR. A thread holds one link. Leave Plan mode first.",
+      "Link a pull request URL from this project to the current thread. This does not change the remote PR. Use notcodex_link_pull_requests for several URLs. Leave Plan mode first.",
   })
     .annotate(Tool.Readonly, false)
     .annotate(Tool.Destructive, false)
@@ -48,17 +75,28 @@ const handlers = Effect.gen(function* () {
   const crypto = yield* Crypto.Crypto;
   const update = Effect.fn("PullRequestMcp.update")(function* (
     scope: McpInvocationScope,
-    raw: string,
+    rawUrls: readonly string[],
     linked: boolean,
   ) {
     if (!canAccess(scope)) return yield* Effect.fail("The provider session changed.");
-    const target = parseChangeRequestUrl(raw);
-    if (!target) return yield* Effect.fail("Supply a pull request URL.");
-    const url = new URL(raw);
-    if (url.username || url.password || url.port)
-      return yield* Effect.fail("Use a pull request URL without credentials or a custom port.");
-    url.search = "";
-    url.hash = "";
+    const parsed = new Map<
+      number,
+      { host: string; repository: string; number: number; url: string }
+    >();
+    for (const raw of rawUrls) {
+      const target = parseChangeRequestUrl(raw);
+      if (!target) return yield* Effect.fail("Supply a pull request URL.");
+      const url = new URL(raw);
+      if (url.username || url.password || url.port)
+        return yield* Effect.fail("Use a pull request URL without credentials or a custom port.");
+      url.search = "";
+      url.hash = "";
+      const existing = parsed.get(target.number);
+      if (existing && (existing.host !== target.host || existing.repository !== target.repository))
+        return yield* Effect.fail("All URLs must belong to one repository.");
+      parsed.set(target.number, { ...target, url: url.href });
+    }
+    const targets = [...parsed.values()];
     const { threadId } = scope;
     const row = yield* query.getThreadShellById(threadId);
     if (Option.isNone(row) || row.value.archivedAt || row.value.interactionMode === "plan")
@@ -67,8 +105,11 @@ const handlers = Effect.gen(function* () {
     const project = yield* query.getProjectShellById(thread.projectId);
     if (
       Option.isNone(project) ||
-      project.value.repositoryIdentity?.canonicalKey.toLowerCase() !==
-        target.host + "/" + target.repository
+      targets.some(
+        (target) =>
+          project.value.repositoryIdentity?.canonicalKey.toLowerCase() !==
+          target.host + "/" + target.repository,
+      )
     )
       return yield* Effect.fail("The pull request must belong to this project's repository.");
     const source = yield* caller(threadId);
@@ -80,18 +121,20 @@ const handlers = Effect.gen(function* () {
       source.turnId !== thread.session?.activeTurnId
     )
       return yield* Effect.fail("Only the current agent turn can change a pull request link.");
-    const ref = {
-      projectId: thread.projectId,
-      repository: target.repository,
-      number: target.number,
-      url: url.href,
-    };
     yield* engine.dispatch(
       {
         type: "thread.meta.update",
         threadId,
         commandId: CommandId.make("server:pr-link:" + (yield* crypto.randomUUIDv4)),
-        linkedPullRequest: linked ? ref : null,
+        pullRequestLinks: {
+          action: linked ? "link" : "unlink",
+          targets: targets.map(({ repository, number, url }) => ({
+            projectId: thread.projectId,
+            repository,
+            number,
+            url,
+          })),
+        },
       },
       {
         pullRequestCaller: {
@@ -99,23 +142,17 @@ const handlers = Effect.gen(function* () {
           turnId: source.turnId,
           instanceId: source.instanceId,
           projectRoot: project.value.workspaceRoot,
-          isCurrent: (current) =>
-            canAccess(scope) &&
-            current.projectId === thread.projectId &&
-            (linked ||
-              (!!current.linkedPullRequest &&
-                current.linkedPullRequest.projectId === ref.projectId &&
-                matchesLinkedPullRequestUrl(current.linkedPullRequest, ref.url))),
+          isCurrent: (current) => canAccess(scope) && current.projectId === thread.projectId,
         },
       },
     );
-    return { url: ref.url, linked };
+    return { urls: targets.map((target) => target.url), linked };
   });
   const call =
     (linked: boolean) =>
-    ({ url }: { url: string }) =>
+    ({ urls }: { urls: readonly string[] }) =>
       McpInvocationContext.use((scope) =>
-        update(scope, url, linked).pipe(
+        update(scope, urls, linked).pipe(
           Effect.mapError((error) =>
             typeof error === "string"
               ? error
@@ -125,9 +162,17 @@ const handlers = Effect.gen(function* () {
           ),
         ),
       );
+  const single =
+    (linked: boolean) =>
+    ({ url }: { url: string }) =>
+      call(linked)({ urls: [url] }).pipe(
+        Effect.map((result) => ({ url: result.urls[0]!, linked })),
+      );
   return PullRequestToolkit.of({
-    notcodex_link_pull_request: call(true),
-    notcodex_unlink_pull_request: call(false),
+    notcodex_link_pull_request: single(true),
+    notcodex_unlink_pull_request: single(false),
+    notcodex_link_pull_requests: call(true),
+    notcodex_unlink_pull_requests: call(false),
   });
 });
 export const PullRequestRegistrationLive = McpServer.toolkit(PullRequestToolkit).pipe(

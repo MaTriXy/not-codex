@@ -7,10 +7,15 @@ import { pullRequestDetailToVcsStatus } from "@notcodex/client-runtime/state/pul
 import type { EnvironmentId, ThreadLinkedPullRequest, VcsStatusResult } from "@notcodex/contracts";
 import { CloudIcon, FolderGit2Icon, GitPullRequestIcon, TerminalIcon } from "lucide-react";
 import { useMemo } from "react";
+import { threadPullRequests, matchesLinkedPullRequestUrl } from "@notcodex/shared/sourceControl";
+import { useOpenPrLink } from "../lib/openPullRequestLink";
+import { useAtomCommand } from "../state/use-atom-command";
+import { threadEnvironment } from "../state/threads";
+import { Popover, PopoverPopup, PopoverTrigger } from "./ui/popover";
 import { useEnvironment, usePrimaryEnvironmentId } from "../state/environments";
 import { useProject } from "../state/entities";
 import { useEnvironmentQuery } from "../state/query";
-import { linkedPullRequestDetailAtom } from "../state/pullRequests";
+import { linkedPullRequestDetailAtom, useLinkedDetailsQuery } from "../state/pullRequests";
 import { useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { vcsEnvironment } from "../state/vcs";
 import { useUiStateStore } from "../uiStateStore";
@@ -38,6 +43,94 @@ export type ThreadPr = VcsStatusResult["pr"];
 export interface LinkedThreadPullRequestStatus {
   readonly pr: NonNullable<ThreadPr>;
   readonly sourceControlProvider: NonNullable<VcsStatusResult["sourceControlProvider"]>;
+}
+
+export function ThreadPullRequestMenu({
+  thread,
+  primary,
+  additional,
+}: {
+  thread: SidebarThreadSummary;
+  primary: ThreadPr;
+  additional: readonly NonNullable<ThreadPr>[];
+}) {
+  const links = threadPullRequests(thread);
+  const openPrLink = useOpenPrLink();
+  const update = useAtomCommand(threadEnvironment.updateMetadata);
+  if (!links.length) return null;
+  return (
+    <Popover>
+      <PopoverTrigger
+        aria-label={`Show ${links.length} linked pull requests`}
+        className="shrink-0 font-mono text-xs text-muted-foreground hover:text-foreground hover:underline"
+        onClick={(event) => event.stopPropagation()}
+      >
+        #{links[0]!.number} +{links.length - 1}
+      </PopoverTrigger>
+      <PopoverPopup
+        side="bottom"
+        align="end"
+        className="w-72"
+        viewportClassName="max-h-72 overflow-auto p-1"
+      >
+        {links.map((link) => {
+          const status = [primary, ...additional].find(
+            (item) => item && matchesLinkedPullRequestUrl(link, item.url),
+          );
+          return (
+            <div key={link.url} className="flex items-center">
+              <button
+                type="button"
+                className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded px-2 py-1 text-xs hover:bg-accent"
+                onClick={(event) => openPrLink(event, link.url)}
+                title={status?.title ?? link.url}
+              >
+                <span className="truncate">
+                  {link.repository}#{link.number}
+                </span>
+                <span className="text-muted-foreground">{status?.state ?? "Unknown"}</span>
+              </button>
+              <button
+                type="button"
+                aria-label={`Unlink ${link.repository}#${link.number} from thread`}
+                className="rounded px-2 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  void update({
+                    environmentId: thread.environmentId,
+                    input: {
+                      threadId: thread.id,
+                      pullRequestLinks: { action: "unlink", targets: [link] },
+                    },
+                  });
+                }}
+              >
+                Unlink
+              </button>
+            </div>
+          );
+        })}
+      </PopoverPopup>
+    </Popover>
+  );
+}
+
+export function useAdditionalPullRequests(
+  environmentId: EnvironmentId | null,
+  links: readonly ThreadLinkedPullRequest[] | null | undefined,
+) {
+  const { values, error } = useLinkedDetailsQuery(
+    !environmentId || !links
+      ? []
+      : links.map(({ projectId, repository, number }) => ({
+          environmentId,
+          input: { projectId, repository, number },
+        })),
+  );
+  return useMemo(
+    () => (error ? [] : values.map(([, detail]) => pullRequestDetailToVcsStatus(detail))),
+    [values, error],
+  );
 }
 
 export function useLinkedThreadPullRequest(

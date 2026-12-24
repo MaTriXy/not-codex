@@ -2025,8 +2025,7 @@ A manual link stays under user control.
   The server includes archived links in its ownership lookup.
 - `ca2afd8aea` keeps a late link from settling the thread.
   A new user message also prevents an older merge from settling the thread.
-- `afb84898be` remains open for multiple links and PR stacks.
-  Not Codex currently supports one link per thread.
+- `afb84898be` remains open for PR stacks and automatic discovery.
 
 Web and desktop still use the local idle and inactivity settings.
 Server scheduling, settlement scripts and mobile list parity remain open.
@@ -2046,6 +2045,20 @@ For `c32c30dfd5`, the Not Codex Expo editor excludes pending inline predictions 
 Normal keyboard composition stays in the draft. Accepting the suggestion includes it in the next change.
 The macOS job runs the editor under Catalyst with a test Expo bridge.
 The separate Nitro editor is outside the Not Codex app.
+
+### Multiple pull requests per thread
+
+For `01bd0a2702` and part of `afb84898be`, agents can link or remove several URLs in one command.
+Not Codex limits the command to the active turn and its repository.
+A failed permission check cancels the entire change.
+The 25-link limit bounds the number of status requests for each visible thread.
+
+Migration 65 preserves the primary link for older clients.
+It adds an index for extra links, including those on archived threads.
+Both web sidebar layouts support individual removal.
+An unfinished link blocks settlement from a PR.
+A finished agent link needs evidence from the branch before it can settle the thread.
+Automatic discovery and ownership across PR stacks remain open.
 
 ## Continuing the review
 

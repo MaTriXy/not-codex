@@ -1,4 +1,8 @@
-import type { SourceControlProviderInfo, SourceControlProviderKind } from "@notcodex/contracts";
+import type {
+  ThreadLinkedPullRequest,
+  SourceControlProviderInfo,
+  SourceControlProviderKind,
+} from "@notcodex/contracts";
 
 export interface ChangeRequestPresentation {
   readonly icon: "github" | "gitlab" | "azure-devops" | "bitbucket" | "change-request";
@@ -334,4 +338,19 @@ function claim(host: string, match: RegExpExecArray | null): ChangeRequestLink |
   return repository && Number.isSafeInteger(number) && number > 0
     ? { host, repository: repository.toLowerCase(), number }
     : null;
+}
+
+/** The first link stays in the original field for older servers and clients. */
+export function threadPullRequests(
+  thread:
+    | {
+        readonly linkedPullRequest?: ThreadLinkedPullRequest | null | undefined;
+        readonly additionalPullRequests?: readonly ThreadLinkedPullRequest[] | null | undefined;
+      }
+    | null
+    | undefined,
+): readonly ThreadLinkedPullRequest[] {
+  return thread?.linkedPullRequest
+    ? [thread.linkedPullRequest, ...(thread.additionalPullRequests ?? [])]
+    : [];
 }

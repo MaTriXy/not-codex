@@ -6642,7 +6642,12 @@
     {
       "sha": "afb84898be3bf9b83bd4cb98c608b79c433579cc",
       "disposition": "defer",
-      "notes": "The current project supports one authenticated agent or manual link per thread. Multiple links, stack ownership and aggregate settlement remain open."
+      "notes": "Multiple explicit links, targeted removal and aggregate settlement are available. Automatic discovery, stack relationships and inherited ownership remain open."
+    },
+    {
+      "sha": "01bd0a270253e8045053b564669ff1908bf82205",
+      "disposition": "port",
+      "notes": "Add authenticated batch PR tools to the current V2 turn. Validate the full list before writing. Keep the existing single-URL tools."
     },
     {
       "sha": "ca6bfa9b2c9c3fd86ffe4cbfe5361d964d48a445",

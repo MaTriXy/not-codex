@@ -136,6 +136,10 @@ describe("VcsStatusBroadcaster", () => {
         yield* sql`INSERT INTO projection_threads(thread_id,project_id,title,created_at,updated_at,archived_at,linked_pull_request_json)
         VALUES('owner','project','Archived','now','now','now',${yield* encode({ ...link, url: pr.url.replace("github.com", "github.example") })})`;
         assert.isUndefined((yield* refresh()).pr?.explicitlyLinked);
+        yield* sql`UPDATE projection_threads SET additional_pull_requests_json=json_array(json(${yield* encode(link)})) WHERE thread_id='owner'`;
+        assert.isTrue((yield* refresh()).pr?.explicitlyLinked);
+        yield* sql`UPDATE projection_threads SET additional_pull_requests_json=NULL WHERE thread_id='owner'`;
+        assert.isUndefined((yield* refresh()).pr?.explicitlyLinked);
         yield* sql`UPDATE projection_threads SET linked_pull_request_json=${yield* encode(link)} WHERE thread_id='owner'`;
         assert.isTrue((yield* refresh()).pr?.explicitlyLinked);
         yield* sql`UPDATE projection_threads SET deleted_at='now' WHERE thread_id='owner'`;

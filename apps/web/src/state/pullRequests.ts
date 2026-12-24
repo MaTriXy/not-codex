@@ -87,6 +87,11 @@ function createMergedEnvironmentQuery<Input, A>(
   };
 }
 
+export const useLinkedDetailsQuery = createMergedEnvironmentQuery(
+  "web-pull-requests:additional-details",
+  linkedPullRequestDetailAtom,
+);
+
 const usePullRequestListsQuery = createMergedEnvironmentQuery(
   "web-pull-requests:list",
   pullRequestEnvironment.list,

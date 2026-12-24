@@ -6953,6 +6953,35 @@ describe("ProviderCommandReactor", () => {
       }),
     ).rejects.toThrow(/user link/);
     expect((await h.detail())?.linkedPullRequest).toEqual(manual);
+    const second = { ...target, number: 43, url: target.url.replace("42", "43") };
+    const third = { ...target, number: 44, url: target.url.replace("42", "44") };
+    const batch = (id: string, action: "link" | "unlink", targets: Array<typeof target>) =>
+      h.runEffect(
+        h.engine.dispatch(
+          {
+            type: "thread.meta.update",
+            threadId,
+            commandId: CommandId.make(id),
+            pullRequestLinks: { action, targets },
+          },
+          { pullRequestCaller: caller },
+        ),
+      );
+    await batch("add-many", "link", [target, second, third, second]);
+    const saved = (await h.detail())?.additionalPullRequests;
+    expect(saved).toEqual(
+      [second, third].map((ref) => ({ ...ref, source: "agent", linkedAt: expect.any(String) })),
+    );
+    await batch("retry-many", "link", [third, second]);
+    await expect(batch("deny-many", "unlink", [third, target])).rejects.toThrow(/user link/);
+    expect((await h.detail())?.additionalPullRequests).toEqual(saved);
+    expect((await h.detail())?.linkedPullRequest).toEqual(manual);
+    await h.runEffect(h.engine.dispatch(command("clear-primary", null)));
+    expect((await h.detail())?.linkedPullRequest).toEqual(saved?.[0]);
+    expect((await h.detail())?.additionalPullRequests).toEqual(saved?.slice(1));
+    await batch("remove-many", "unlink", [second, third]);
+    expect((await h.detail())?.linkedPullRequest).toBeUndefined();
+    expect((await h.detail())?.additionalPullRequests).toBeUndefined();
     await makeActiveSessionSetter(h, turn, instanceId)(null);
     await expect(send("ended")).rejects.toThrow(/caller/);
     expect(h.sendTurn).toHaveBeenCalledTimes(1);

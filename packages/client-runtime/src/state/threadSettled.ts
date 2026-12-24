@@ -1,4 +1,4 @@
-import { matchesLinkedPullRequestUrl } from "@notcodex/shared/sourceControl";
+import { matchesLinkedPullRequestUrl, threadPullRequests } from "@notcodex/shared/sourceControl";
 import { backgroundWait } from "@notcodex/shared/backgroundTasks";
 import type { OrchestrationThreadShell, VcsStatusResult } from "@notcodex/contracts";
 
@@ -16,10 +16,42 @@ function samePullRequest(a: Pick<SettlementPr, "number" | "url">, b: SettlementP
 // Branch status is shared across rows. A linked PR must have its own resolved
 // result, and an agent's link needs evidence that this is the branch's PR.
 export function settlementPullRequestState(
-  thread: Pick<OrchestrationThreadShell, "createdAt" | "latestUserMessageAt" | "linkedPullRequest">,
+  thread: Pick<
+    OrchestrationThreadShell,
+    "createdAt" | "latestUserMessageAt" | "linkedPullRequest" | "additionalPullRequests"
+  >,
   branch: SettlementPr | null,
   detail: SettlementPr | null,
+  additional: readonly SettlementPr[] = [],
 ): ChangeRequestStateLike | null {
+  if (thread.additionalPullRequests?.length) {
+    let latest = -Infinity;
+    let state: ChangeRequestStateLike | null = null;
+    for (const link of threadPullRequests(thread)) {
+      const resolved =
+        link === thread.linkedPullRequest
+          ? detail
+          : additional.find((pr) => samePullRequest(link, pr));
+      if (!resolved || !samePullRequest(link, resolved)) return null;
+      if (resolved.state === "open") return "open";
+      const shared = branch && samePullRequest(link, branch) ? branch : null;
+      const owned = settlementPullRequestState(
+        { ...thread, linkedPullRequest: link, additionalPullRequests: null },
+        shared,
+        resolved,
+      );
+      if (!owned) continue;
+      const timestamp = Math.max(
+        resolved.state === owned && resolved.terminalAt ? Date.parse(resolved.terminalAt) : 0,
+        shared?.state === owned && shared.terminalAt ? Date.parse(shared.terminalAt) : 0,
+      );
+      if (timestamp > latest) {
+        latest = timestamp;
+        state = owned;
+      }
+    }
+    return state;
+  }
   const link = thread.linkedPullRequest;
   if (!link && branch?.explicitlyLinked) return null;
   let result = branch;

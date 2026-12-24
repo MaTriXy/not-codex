@@ -123,7 +123,10 @@ function reduceThreadDetailEvent(
           ...(event.payload.sideChatOf ? { sideChatOf: event.payload.sideChatOf } : {}),
           ...(event.payload.forkedFrom ? { forkedFrom: event.payload.forkedFrom } : {}),
           ...(event.payload.linkedPullRequest
-            ? { linkedPullRequest: event.payload.linkedPullRequest }
+            ? {
+                linkedPullRequest: event.payload.linkedPullRequest,
+                additionalPullRequests: event.payload.additionalPullRequests ?? null,
+              }
             : {}),
           latestTurn: null,
           createdAt: event.payload.createdAt,
@@ -296,7 +299,10 @@ function reduceThreadDetailEvent(
             ? { worktreePath: event.payload.worktreePath }
             : {}),
           ...(event.payload.linkedPullRequest !== undefined
-            ? { linkedPullRequest: event.payload.linkedPullRequest }
+            ? {
+                linkedPullRequest: event.payload.linkedPullRequest,
+                additionalPullRequests: event.payload.additionalPullRequests ?? null,
+              }
             : {}),
           updatedAt: event.payload.updatedAt,
         },
