@@ -58,6 +58,7 @@ import * as ProcessRunner from "./processRunner.ts";
 import * as GitManager from "./git/GitManager.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
+import * as WorktreeBranchSync from "./orchestration-v2/WorktreeBranchSync.ts";
 import * as ThreadPullRequestService from "./orchestration-v2/ThreadPullRequestService.ts";
 import * as ThreadSettlementService from "./orchestration-v2/ThreadSettlementService.ts";
 import { OrchestrationReactorLive } from "./orchestration/Layers/OrchestrationReactor.ts";
@@ -482,6 +483,7 @@ const RuntimeCoreWithAutomationExecutorLive = AutomationExecutorLive.pipe(
 );
 
 const RuntimeCoreDependenciesLive = Layer.mergeAll(
+  WorktreeBranchSync.layer,
   ProviderAutoUpdate.layer.pipe(Layer.provide(ProviderMaintenanceRunner.layer)),
   AutomationSchedulerRuntimeLive,
   AutomationExecutorRuntimeLive,

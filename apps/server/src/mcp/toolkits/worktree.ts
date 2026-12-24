@@ -269,11 +269,13 @@ export const makeWorktreeHandlers = Effect.gen(function* () {
       McpInvocationContext.use((scope) =>
         Effect.gen(function* () {
           const { thread, root } = yield* load(scope);
-          const status = yield* git.localStatus({ cwd: thread.worktreePath ?? root });
+          const status = yield* broadcaster
+            .refreshLocalStatus(thread.worktreePath ?? root)
+            .pipe(Effect.orElseSucceed(() => null));
           return {
             attached: thread.worktreePath !== null,
             worktreePath: thread.worktreePath,
-            branch: status.refName ?? thread.branch,
+            branch: status?.refName ?? thread.branch,
             projectWorkspaceRoot: root,
             defaultStartFromOrigin: false,
           };

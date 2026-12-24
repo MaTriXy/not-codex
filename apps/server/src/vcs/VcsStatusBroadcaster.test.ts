@@ -8,6 +8,7 @@ import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -80,6 +81,7 @@ function makeTestLayer(state: {
     Layer.provideMerge(NodeServices.layer),
     Layer.provide(
       Layer.mock(GitWorkflowService.GitWorkflowService)({
+        currentBranch: () => Effect.succeed(state.currentLocalStatus.refName),
         localStatus: () =>
           Effect.sync(() => {
             state.localStatusCalls += 1;
@@ -229,6 +231,7 @@ describe("VcsStatusBroadcaster", () => {
       Layer.provideMerge(NodeServices.layer),
       Layer.provide(
         Layer.mock(GitWorkflowService.GitWorkflowService)({
+          currentBranch: () => Effect.succeed(baseLocalStatus.refName),
           localStatus: () =>
             Effect.sync(() => {
               state.localStatusCalls += 1;
@@ -302,7 +305,6 @@ describe("VcsStatusBroadcaster", () => {
 
       state.currentLocalStatus = {
         ...baseLocalStatus,
-        refName: "feature/local-only-refresh",
         hasWorkingTreeChanges: true,
       };
 
@@ -322,6 +324,82 @@ describe("VcsStatusBroadcaster", () => {
     }).pipe(Effect.provide(makeTestLayer(state)));
   });
 
+  it.effect("drops the previous PR when a checkout overtakes a slow full status read", () =>
+    Effect.gen(function* () {
+      const slow = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      let current = baseLocalStatus;
+      let reads = 0;
+      const layer = VcsStatusBroadcaster.layer.pipe(
+        Layer.provide(SqlitePersistenceMemory),
+        Layer.provide(NodeServices.layer),
+        Layer.provide(
+          Layer.mock(GitWorkflowService.GitWorkflowService)({
+            currentBranch: () => Effect.succeed(current.refName),
+            localStatus: () => Effect.succeed(current),
+            remoteStatus: () =>
+              Effect.gen(function* () {
+                if (++reads === 2) {
+                  yield* Deferred.succeed(slow, undefined);
+                  yield* Deferred.await(release);
+                }
+                return reads <= 2 ? remoteStatusWithPr : baseRemoteStatus;
+              }),
+            invalidateStatus: () => Effect.void,
+            invalidateRemoteStatus: () => Effect.void,
+            invalidateLocalStatus: () => Effect.void,
+          }),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+        const first = yield* broadcaster.getStatus({ cwd: "/repo" });
+        assert.equal(first.pr?.number, 2978);
+        const pending = yield* broadcaster.refreshStatus("/repo").pipe(Effect.forkChild);
+        yield* Deferred.await(slow);
+        current = { ...baseLocalStatus, refName: "feature/new" };
+        yield* broadcaster.refreshLocalStatus("/repo");
+        yield* Deferred.succeed(release, undefined);
+        const late = yield* Fiber.join(pending);
+        assert.equal(late.refName, "feature/new");
+        assert.equal(late.pr, null);
+        const latest = yield* broadcaster.getStatus({ cwd: "/repo" });
+        assert.equal(latest.refName, "feature/new");
+        assert.equal(latest.pr, null);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("observes an external branch switch on a cached status read", () => {
+    const state = {
+      currentLocalStatus: baseLocalStatus,
+      currentRemoteStatus: remoteStatusWithPr,
+      localStatusCalls: 0,
+      remoteStatusCalls: 0,
+      localInvalidationCalls: 0,
+      remoteInvalidationCalls: 0,
+    };
+    return Effect.gen(function* () {
+      const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+      const events = yield* broadcaster.streamBranchChanges.pipe(
+        Stream.take(2),
+        Stream.runCollect,
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* broadcaster.getStatus({ cwd: "/repo" });
+      yield* broadcaster.refreshLocalStatus("/repo");
+      state.currentLocalStatus = { ...baseLocalStatus, refName: "feature/external" };
+      state.currentRemoteStatus = baseRemoteStatus;
+      const changed = yield* broadcaster.getStatus({ cwd: "/repo" });
+      assert.equal(changed.refName, "feature/external");
+      assert.equal(changed.pr, null);
+      assert.deepStrictEqual(Array.from(yield* Fiber.join(events)), [
+        { cwd: "/repo", refName: baseLocalStatus.refName },
+        { cwd: "/repo", refName: "feature/external" },
+      ]);
+    }).pipe(Effect.provide(makeTestLayer(state)));
+  });
+
   it.effect("normalizes symlinked CWDs before cache lookup and workflow calls", () => {
     const seenCwds: string[] = [];
     const state = {
@@ -337,6 +415,7 @@ describe("VcsStatusBroadcaster", () => {
       Layer.provideMerge(NodeServices.layer),
       Layer.provide(
         Layer.mock(GitWorkflowService.GitWorkflowService)({
+          currentBranch: () => Effect.succeed(state.currentLocalStatus.refName),
           localStatus: (input) =>
             Effect.sync(() => {
               seenCwds.push(input.cwd);
@@ -501,6 +580,7 @@ describe("VcsStatusBroadcaster", () => {
       Layer.provideMerge(NodeServices.layer),
       Layer.provide(
         Layer.mock(GitWorkflowService.GitWorkflowService)({
+          currentBranch: () => Effect.succeed(state.currentLocalStatus.refName),
           localStatus: () =>
             Effect.sync(() => {
               state.localStatusCalls += 1;
@@ -703,6 +783,7 @@ describe("VcsStatusBroadcaster", () => {
       Layer.provideMerge(NodeServices.layer),
       Layer.provide(
         Layer.mock(GitWorkflowService.GitWorkflowService)({
+          currentBranch: () => Effect.succeed(state.currentLocalStatus.refName),
           localStatus: () =>
             Effect.sync(() => {
               state.localStatusCalls += 1;
