@@ -93,14 +93,15 @@ const decodeCapabilities = decode(capabilities);
 
 // Bound a line before splitting it. A peer may omit the newline or split a
 // UTF-8 character across chunks. A heartbeat is encoded as JSON null.
-export function decodeTaskOutput<E>(body: Stream.Stream<Uint8Array, E>) {
+export function decodeTaskOutput<E>(body: Stream.Stream<Uint8Array, E>, history = false) {
   return Stream.suspend(() => {
+    const limit = history ? 1_310_720 : 196608;
     let size = 0;
     return body.pipe(
       Stream.mapEffect((chunk) => {
         for (const byte of chunk) {
           if (byte === 10) size = 0;
-          else if (++size > 196608) return Effect.fail(incompatible);
+          else if (++size > limit) return Effect.fail(incompatible);
         }
         return Effect.succeed(chunk);
       }),
@@ -324,7 +325,9 @@ export const makePeerClient = Effect.gen(function* () {
           response.headers["content-type"]?.split(";")[0] !== "application/x-ndjson"
         )
           return yield* incompatible;
-        return decodeTaskOutput(response.stream).pipe(Stream.concat(Stream.fail(unreachable)));
+        return decodeTaskOutput(response.stream, !!input.history).pipe(
+          Stream.concat(Stream.fail(unreachable)),
+        );
       }),
     ).pipe(Stream.provideService(FetchHttpClient.RequestInit, { redirect: "error" }));
   return { probe, pair, revoke, inspect, open, task, question, output };

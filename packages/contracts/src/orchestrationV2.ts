@@ -197,7 +197,33 @@ export type TaskRelationship = typeof TaskRelationship.Type;
 
 // A linked task grants access to its own result only. The caller cannot
 // supply a remote address, credential or provider turn.
+const LinkedHistoryId = Schema.String.check(Schema.isMaxLength(1024));
+export const LinkedHistoryCursor = Schema.Struct({
+  beforeCursor: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(2048))),
+  beforeItem: Schema.optionalKey(Schema.Struct({ id: LinkedHistoryId, offset: NonNegativeInt })),
+});
+export type LinkedHistoryCursor = typeof LinkedHistoryCursor.Type;
+const LinkedHistoryHash = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{43}$/));
+export const LINKED_HISTORY_TEXT_LIMIT = 65536;
+export const LINKED_HISTORY_ITEM_LIMIT = 128;
+const LinkedHistoryText = Schema.String.check(Schema.isMaxLength(LINKED_HISTORY_TEXT_LIMIT));
+export const LinkedHistoryItem = Schema.Struct({
+  id: LinkedHistoryId,
+  role: Schema.Literals(["user", "assistant", "plan", "activity"]),
+  text: LinkedHistoryText,
+  streaming: Schema.Boolean,
+  continued: Schema.Boolean,
+});
+export type LinkedHistoryItem = typeof LinkedHistoryItem.Type;
+export const LinkedHistoryPage = Schema.Struct({
+  kind: Schema.Literal("history"),
+  hash: LinkedHistoryHash,
+  older: Schema.NullOr(LinkedHistoryCursor),
+  items: Schema.Array(LinkedHistoryItem).check(Schema.isMaxLength(LINKED_HISTORY_ITEM_LIMIT)),
+});
+export type LinkedHistoryPage = typeof LinkedHistoryPage.Type;
 export const LinkedTaskOutputInput = Schema.Struct({
+  history: Schema.optionalKey(LinkedHistoryCursor),
   threadId: ThreadId,
   environmentId: EnvironmentId,
   childThreadId: ThreadId,
@@ -208,11 +234,22 @@ const LinkedTaskText = Schema.String.check(Schema.isMaxLength(32000));
 export const LinkedTaskOutput = Schema.Struct({
   kind: Schema.Literal("snapshot"),
   status: OrchestrationV2RunStatus,
+  historyEnabled: Schema.optionalKey(Schema.Boolean),
   text: LinkedTaskText,
   truncated: Schema.Boolean,
 });
 export type LinkedTaskOutput = typeof LinkedTaskOutput.Type;
 export const LinkedTaskOutputEvent = Schema.Union([
+  LinkedHistoryPage,
+  Schema.Struct({ kind: Schema.Literal("history-current"), hash: LinkedHistoryHash }),
+  Schema.Struct({
+    kind: Schema.Literal("history-append"),
+    previous: LinkedHistoryHash,
+    hash: LinkedHistoryHash,
+    id: LinkedHistoryId,
+    text: LinkedHistoryText,
+    streaming: Schema.Boolean,
+  }),
   LinkedTaskOutput,
   Schema.Struct({
     ...LinkedTaskOutput.fields,

@@ -2512,11 +2512,31 @@ Check the parent receipt and link before opening the stream.
 The receiver checks the original task, client, project grant and workspace for each update.
 Repeat these checks every five seconds during idle periods.
 Limit the preview to the first 16,000 characters of the latest assistant reply from the current run attempt.
-Keep user messages, tools, attachments and other turns on the receiving server.
+This preview excludes user messages, tools, attachments and other turns.
 
 Send new text and status changes. Replace the reply when the previous text changes.
 Clear the preview when the link fails or access ends.
 Retry transport failures up to three times. Check access again before restoring the reply.
+
+### Linked thread history
+
+Migration 087 keeps history sharing off for all current and new task grants.
+On the receiving server, select `Share history` in Linked environments and confirm the action.
+The CLI command is `notcodex environment history <client-id> <project-id> --sharing on`.
+Use `Hide history` or `--sharing off` to end history access and keep task access.
+
+This permission covers threads the client started in the granted project.
+It includes past and future messages, attachment names, plans and activity summaries.
+This includes conversations a user starts later in the same thread.
+Keep attachment contents, tool payloads, system messages and provider state on the receiver.
+
+Open `Thread history` from the task preview on web or mobile.
+Each page covers up to five user turns, 128 items and 65,536 UTF-16 code units.
+Use `Older` and `Newer` for earlier turns and long messages.
+Only the current page stays in memory. The navigation list contains cursors.
+The owner sends text changes and replaces the page after edits.
+During a reconnect, hide the page until access and the page hash match.
+Discard the page when access ends. Use `Task reply` to return to the original run.
 
 ### Parent and child navigation
 

@@ -11,7 +11,11 @@
  *   it settles; older collapsed runs can still be opened at run granularity.
  * - Static status dots, DOM-write elapsed timers, plain token counters.
  */
-import { linkedOutputTarget, linkedOutputText } from "@notcodex/client-runtime/state/orchestration";
+import {
+  linkedOutputTarget,
+  linkedHistoryLabel,
+  linkedViewModel,
+} from "@notcodex/client-runtime/state/orchestration";
 import { useAtomValue } from "@effect/atom-react";
 import type {
   AgentPanelModel,
@@ -25,7 +29,12 @@ import {
   formatSubagentModelLabel,
   formatSubagentTokenCount,
 } from "@notcodex/client-runtime/state/subagentRuntime";
-import type { EnvironmentId, ThreadId, LinkedTaskOutputInput } from "@notcodex/contracts";
+import type {
+  EnvironmentId,
+  ThreadId,
+  LinkedHistoryCursor,
+  LinkedTaskOutputInput,
+} from "@notcodex/contracts";
 import { Bot, Braces, Check, ChevronDown, ChevronRight, Square, X } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
@@ -614,9 +623,18 @@ function LinkedTaskOutputView({
   agent: RuntimeSubagent;
   onClose: () => void;
 }) {
-  const result = useAtomValue(orchestrationEnvironment.linkedTaskOutput({ environmentId, input }));
-  const output =
-    result._tag === "Success" ? result.value : result._tag === "Initial" ? undefined : null;
+  const [cursors, setCursors] = useState<readonly LinkedHistoryCursor[]>([]);
+  const history = cursors.at(-1);
+  const result = useAtomValue(
+    orchestrationEnvironment.linkedTaskOutput({
+      environmentId,
+      input: history ? { ...input, history } : input,
+    }),
+  );
+  const output = linkedViewModel(
+    result._tag === "Success" ? result.value : result._tag === "Initial" ? undefined : null,
+    cursors,
+  );
   return (
     <section className="flex h-full min-h-0 flex-col" aria-label="Linked task output">
       <header className="flex items-center gap-2 border-b border-border/60 p-3">
@@ -634,15 +652,47 @@ function LinkedTaskOutputView({
             {agent.delegatedEnvironmentLabel} · Read only
           </p>
         </div>
-        {output && (
+        {output.status && (
           <span className="ml-auto text-xs capitalize text-muted-foreground">{output.status}</span>
         )}
       </header>
-      <ScrollArea className="min-h-0 flex-1">
-        <div className="p-4 text-sm leading-relaxed whitespace-pre-wrap wrap-anywhere select-text">
-          {linkedOutputText(output)}
-        </div>
-        {output?.truncated && (
+      {output.actions.length > 0 && (
+        <nav
+          aria-label="Linked task pages"
+          className="flex flex-wrap gap-1 border-b border-border/60 px-3 py-2"
+        >
+          {output.actions.map((action) => (
+            <button
+              key={action.label}
+              type="button"
+              onClick={() => setCursors(action.cursors)}
+              className="rounded-md px-2 py-1 text-xs font-medium text-foreground hover:bg-muted"
+            >
+              {action.label}
+            </button>
+          ))}
+        </nav>
+      )}
+      <ScrollArea key={cursors.length} className="min-h-0 flex-1">
+        {output.text && (
+          <div className="p-4 text-sm leading-relaxed whitespace-pre-wrap wrap-anywhere select-text">
+            {output.text}
+          </div>
+        )}
+        {output.items.map((item) => (
+          <article
+            key={item.id}
+            className="space-y-1 border-b border-border/40 px-4 py-3 last:border-0"
+          >
+            <h4 className="text-xs font-medium text-muted-foreground">
+              {linkedHistoryLabel(item)}
+            </h4>
+            <div className="text-sm leading-relaxed whitespace-pre-wrap wrap-anywhere select-text">
+              {item.text}
+            </div>
+          </article>
+        ))}
+        {output.truncated && (
           <p className="px-4 pb-3 text-xs text-muted-foreground">
             Showing the first 16,000 characters.
           </p>

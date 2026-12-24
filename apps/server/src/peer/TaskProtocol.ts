@@ -19,6 +19,10 @@ import { ProviderTarget } from "../orchestration-v2/DelegationCatalog.ts";
 const strict = { parseOptions: { onExcessProperty: "error" as const } };
 export const PeerTaskId = LinkedTaskOutputInput.fields.taskId;
 export const PeerOutputRequest = Schema.Struct({
+  history: LinkedTaskOutputInput.fields.history,
+  ifSnapshotMatches: Schema.optionalKey(
+    Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{43}$/)),
+  ),
   taskId: PeerTaskId,
   childThreadId: ThreadId,
   runId: RunId,

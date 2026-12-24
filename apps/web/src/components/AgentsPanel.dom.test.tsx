@@ -133,11 +133,30 @@ it("previews a linked reply through the parent and opens the full task with a di
         onOpenTask={open}
       />,
     );
-  linkedTaskOutput.mockReturnValue(
+  const reply = Atom.make({
+    _tag: "Success",
+    value: {
+      kind: "snapshot",
+      status: "running",
+      text: "Build output",
+      truncated: true,
+      historyEnabled: true,
+    },
+  });
+  const history = (text: string, beforeCursor: string | null) =>
     Atom.make({
       _tag: "Success",
-      value: { status: "running", text: "Build output", truncated: true },
-    }),
+      value: {
+        kind: "history",
+        hash: "page",
+        older: beforeCursor ? { beforeCursor } : null,
+        items: [{ role: "user", id: "one", text, streaming: false, continued: false }],
+      },
+    });
+  const latest = history("Current request", "before");
+  const older = history("Older request", null);
+  linkedTaskOutput.mockImplementation(({ input }) =>
+    input.history ? (input.history.beforeCursor ? older : latest) : reply,
   );
   const click = (label: string) =>
     act(async () => host.querySelector<HTMLButtonElement>('[aria-label="' + label + '"]')!.click());
@@ -152,6 +171,22 @@ it("previews a linked reply through the parent and opens the full task with a di
     });
     expect(host.textContent).toContain("Build output");
     expect(host.textContent).toContain("16,000");
+    const navigate = (label: string) =>
+      act(async () =>
+        Array.from(host.querySelectorAll("button"))
+          .find((button) => button.textContent === label)!
+          .click(),
+      );
+    await navigate("Thread history");
+    expect(host.textContent).toContain("Current request");
+    expect(host.textContent).not.toContain("Build output");
+    await navigate("Older");
+    expect(host.textContent).toContain("Older request");
+    expect(host.textContent).not.toContain("Current request");
+    await navigate("Newer");
+    expect(host.textContent).toContain("Current request");
+    await navigate("Task reply");
+    expect(host.textContent).toContain("Build output");
     await click("Back to agents");
     expect(host.textContent).not.toContain("Build output");
     await act(async () => render(true));

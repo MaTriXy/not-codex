@@ -177,7 +177,13 @@ export function LinkedEnvironments() {
               {client.taskAccess
                 ? `Task access · ${data.projects?.find((project) => project.projectId === client.taskProjectId)?.title ?? client.taskProjectId} · ${client.taskAccess}`
                 : "Incoming access · Discovery only"}{" "}
-              · {client.id}
+              {client.historyEnabled ? "· Thread history shared " : ""}· {client.id}
+              {removal?.key === "history-" + client.id && !client.historyEnabled && (
+                <span className="mt-1 block">
+                  Share past and future messages, attachment names, plans and activity summaries in
+                  threads this client started. This includes later conversations on this server.
+                </span>
+              )}
             </span>
           }
           control={
@@ -199,6 +205,28 @@ export function LinkedEnvironments() {
                   Allow tasks
                 </Button>
               ) : null}
+              {client.taskProjectId &&
+                controls({
+                  key: "history-" + client.id,
+                  label: client.historyEnabled ? "Hide history" : "Share history",
+                  remove: async () => {
+                    const projectId = client.taskProjectId;
+                    if (!projectId) return "Check the project grant.";
+                    const updated = await runPrimaryHttp(
+                      PrimaryEnvironmentHttpClient.use((api) =>
+                        api.auth.setPeerHistory({
+                          headers: {},
+                          payload: {
+                            id: client.id,
+                            projectId,
+                            enabled: !client.historyEnabled,
+                          },
+                        }),
+                      ),
+                    );
+                    return updated ? null : "Check the client and project grant.";
+                  },
+                })}
               {controls({
                 key: client.id,
                 label: "Revoke",

@@ -1,6 +1,13 @@
 import { EnvironmentId, ThreadId } from "@notcodex/contracts";
 import { describe, expect, it } from "vite-plus/test";
-import { applyLinkedTaskOutput, linkedOutputTarget, linkedOutputText } from "./orchestration.ts";
+import {
+  applyLinkedView,
+  linkedViewStep,
+  linkedViewModel,
+  applyLinkedTaskOutput,
+  linkedOutputTarget,
+  linkedOutputText,
+} from "./orchestration.ts";
 
 const initial = { kind: "snapshot", text: "One 🦊", status: "running", truncated: false } as const;
 const append = {
@@ -55,5 +62,62 @@ describe("linked task output", () => {
     expect(
       linkedOutputTarget(threadId, { id: taskId, delegatedThreadId: childThreadId }),
     ).toBeNull();
+  });
+});
+
+describe("linked thread history", () => {
+  const item = {
+    id: "answer",
+    role: "assistant",
+    text: "One",
+    streaming: true,
+    continued: false,
+  } as const;
+  const page = {
+    kind: "history",
+    hash: "a".repeat(43),
+    items: [item],
+    older: { beforeCursor: "previous" },
+  } as const;
+  const change = {
+    kind: "history-append",
+    previous: page.hash,
+    hash: "b".repeat(43),
+    id: "answer",
+    text: " 🦊",
+    streaming: false,
+  } as const;
+  it("restores only the verified page and discards revoked or invalid data", () => {
+    const [hidden, rendered] = linkedViewStep(page, { kind: "reconnecting" });
+    expect(rendered).toEqual([undefined]);
+    expect(applyLinkedView(hidden, { kind: "history-current", hash: page.hash })).toBe(page);
+    expect(applyLinkedView(hidden, { kind: "history-current", hash: "old" })).toBeNull();
+    const [cleared] = linkedViewStep(hidden, { kind: "unavailable" });
+    expect(cleared).toBeNull();
+    expect(applyLinkedView(cleared, { kind: "history-current", hash: page.hash })).toBeNull();
+    const next = applyLinkedView(page, change);
+    expect(next).toEqual({
+      ...page,
+      hash: change.hash,
+      items: [{ ...item, text: "One 🦊", streaming: false }],
+    });
+    expect(applyLinkedView(next, change)).toBeNull();
+    expect(applyLinkedView(page, { ...change, id: "missing" })).toBeNull();
+    expect(applyLinkedView(page, { ...change, text: "x".repeat(65536) })).toBeNull();
+  });
+  it("exposes history only with a grant and keeps page cursors separate from replies", () => {
+    expect(linkedViewModel(initial, []).actions).toHaveLength(0);
+    const granted = { ...initial, historyEnabled: true };
+    const latest = linkedViewModel(granted, []).actions[0]!;
+    expect(latest.cursors).toEqual([{}]);
+    const older = linkedViewModel(page, latest.cursors).actions[1]!;
+    expect(older.cursors).toEqual([{}, page.older]);
+    const previous = linkedViewModel({ ...page, older: null }, older.cursors);
+    expect(previous.actions).toEqual([
+      { label: "Task reply", cursors: [] },
+      { label: "Newer", cursors: [{}] },
+    ]);
+    expect(linkedViewModel(applyLinkedTaskOutput(granted, append), []).actions).toHaveLength(0);
+    expect(linkedViewModel(null, older.cursors).items).toHaveLength(0);
   });
 });

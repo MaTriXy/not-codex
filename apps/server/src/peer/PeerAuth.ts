@@ -68,7 +68,8 @@ export const clientAdmin = Effect.gen(function* () {
   return {
     list: Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
-      return yield* sql<{
+      const rows = yield* sql<{
+        historyEnabled: number | null;
         id: string;
         name: string;
         access: PeerAccess;
@@ -77,8 +78,9 @@ export const clientAdmin = Effect.gen(function* () {
         issuedAt: number;
         expiresAt: number;
       }>`SELECT c.id,c.name,c.access,c.issued_at AS issuedAt,c.expires_at AS expiresAt,
-      g.project_id AS taskProjectId,g.runtime_mode AS taskAccess FROM peer_clients c
+      g.share_history AS historyEnabled,g.project_id AS taskProjectId,g.runtime_mode AS taskAccess FROM peer_clients c
       LEFT JOIN peer_task_grants g ON g.client_id=c.id WHERE c.expires_at>${now} ORDER BY c.name,c.id`;
+      return rows.map((row) => ({ ...row, historyEnabled: row.historyEnabled === 1 }));
     }),
     revoke: (id: string) =>
       sql`DELETE FROM peer_clients WHERE id=${id} RETURNING id`.pipe(

@@ -281,7 +281,7 @@ const make = Effect.gen(function* () {
     const row = yield* writable(id, secret);
     return (yield* contact(row, (origin, token) => client.question(origin, token, input))).result;
   });
-  const openOutput = (input: LinkedTaskOutputInput) =>
+  const openOutput = (input: LinkedTaskOutputInput, hash: string | undefined) =>
     Stream.unwrap(
       Effect.gen(function* () {
         const owner = yield* outputOwner(sql, input);
@@ -294,6 +294,8 @@ const make = Effect.gen(function* () {
             taskId: input.taskId,
             childThreadId: input.childThreadId,
             runId: owner.runId,
+            ...(input.history ? { history: input.history } : {}),
+            ...(hash ? { ifSnapshotMatches: hash } : {}),
           })
           .pipe(
             Stream.mapEffect((event) =>
@@ -313,20 +315,39 @@ const make = Effect.gen(function* () {
     );
   // Clear displayed text as soon as the remote connection ends. Reopen
   // with a fresh receipt, grant and snapshot only for transport failures.
-  const output = (
-    input: LinkedTaskOutputInput,
-    attempt = 0,
-  ): Stream.Stream<LinkedTaskOutputEvent> =>
-    openOutput(input).pipe(
-      Stream.catch((error) => {
-        if (!isLinkError(error) || error.reason !== "unreachable" || attempt >= 3)
-          return Stream.make(unavailable);
-        return Stream.make({ kind: "reconnecting" } as const).pipe(
-          Stream.concat(Stream.fromEffect(Effect.sleep(1000 * 2 ** attempt)).pipe(Stream.drain)),
-          Stream.concat(Stream.suspend(() => output(input, attempt + 1))),
+  const output = (input: LinkedTaskOutputInput): Stream.Stream<LinkedTaskOutputEvent> =>
+    Stream.suspend(() => {
+      let hash: string | undefined;
+      const attempt = (count: number): Stream.Stream<LinkedTaskOutputEvent> =>
+        openOutput(input, hash).pipe(
+          Stream.map((event) => {
+            if (
+              event.kind === "history" ||
+              event.kind === "history-current" ||
+              event.kind === "history-append"
+            ) {
+              if (
+                !input.history ||
+                (event.kind === "history-current" && event.hash !== hash) ||
+                (event.kind === "history-append" && event.previous !== hash)
+              )
+                return unavailable;
+              hash = event.hash;
+            }
+            return event;
+          }),
+          Stream.takeUntil((event) => event.kind === "unavailable"),
+          Stream.catch((error) => {
+            if (!isLinkError(error) || error.reason !== "unreachable" || count >= 3)
+              return Stream.make(unavailable);
+            return Stream.make({ kind: "reconnecting" } as const).pipe(
+              Stream.concat(Stream.fromEffect(Effect.sleep(1000 * 2 ** count)).pipe(Stream.drain)),
+              Stream.concat(Stream.suspend(() => attempt(count + 1))),
+            );
+          }),
         );
-      }),
-    );
+      return attempt(0);
+    });
   return { link, list, inspect, names, unlink, task, question, output };
 });
 export class PeerLinks extends Context.Service<PeerLinks, Effect.Success<typeof make>>()(

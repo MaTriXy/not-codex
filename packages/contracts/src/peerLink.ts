@@ -61,11 +61,17 @@ export const PeerGrantInput = Schema.Struct({
   projectId: ProjectId,
   access: RuntimeMode,
 });
+export const PeerHistoryGrantInput = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  projectId: ProjectId,
+  enabled: Schema.Boolean,
+});
 export const PeerClient = Schema.Struct({
   id: TrimmedNonEmptyString,
   name: Schema.String,
   access: PeerAccess,
   taskProjectId: Schema.optionalKey(Schema.NullOr(ProjectId)),
+  historyEnabled: Schema.optionalKey(Schema.Boolean),
   taskAccess: Schema.optionalKey(Schema.NullOr(RuntimeMode)),
   issuedAt: Schema.Number,
   expiresAt: Schema.Number,
