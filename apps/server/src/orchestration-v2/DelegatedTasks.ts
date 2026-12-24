@@ -1,0 +1,359 @@
+import {
+  CommandId,
+  MessageId,
+  ThreadId,
+  ProviderInstanceId,
+  RunId,
+  TrimmedNonEmptyString,
+  RuntimeMode,
+  ProviderInteractionMode,
+  DelegatedTaskOrigin,
+  OrchestrationV2RunStatus,
+  type ThreadLaunchWorkspaceStrategy,
+} from "@notcodex/contracts";
+import * as Clock from "effect/Clock";
+import * as Crypto from "effect/Crypto";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Encoding from "effect/Encoding";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/unstable/sql/SqlClient";
+import { ChildProcess, ChildProcessSpawner } from "effect/unstable/process";
+import { currentSessionAccess } from "../mcp/McpProviderSession.ts";
+import type { McpInvocationScope } from "../mcp/McpInvocationContext.ts";
+import { OrchestrationEngineService } from "../orchestration/Services/OrchestrationEngine.ts";
+import { ProjectionSnapshotQuery } from "../orchestration/Services/ProjectionSnapshotQuery.ts";
+import { ProviderService } from "../provider/Services/ProviderService.ts";
+import { makeProviderCaller } from "./WorktreeHandoff.ts";
+
+export const taskAccess = currentSessionAccess("delegation");
+const strict = { parseOptions: { onExcessProperty: "error" as const } };
+const target = Schema.Struct({
+  providerInstanceId: Schema.optional(ProviderInstanceId),
+  model: Schema.optional(TrimmedNonEmptyString),
+}).annotate(strict);
+export const DelegateInput = Schema.Struct({
+  task: TrimmedNonEmptyString.check(Schema.isMaxLength(32000)),
+  title: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(200))),
+  clientRequestId: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(128))),
+  mode: Schema.optional(Schema.Literals(["async", "wait"])),
+  timeoutMs: Schema.optional(Schema.Finite),
+  role: Schema.optional(DelegatedTaskOrigin.fields.role),
+  isolation: Schema.optional(Schema.Literals(["shared", "worktree"])),
+  runtimeMode: Schema.optional(Schema.Union([RuntimeMode, Schema.Literal("inherit")])),
+  interactionMode: Schema.optional(
+    Schema.Union([ProviderInteractionMode, Schema.Literal("inherit")]),
+  ),
+  target: Schema.optional(Schema.Union([target, Schema.fromJsonString(target)])),
+}).annotate(strict);
+
+export const TaskResult = Schema.Struct({
+  taskId: TrimmedNonEmptyString,
+  childThreadId: ThreadId,
+  runId: RunId,
+  status: OrchestrationV2RunStatus,
+  workState: Schema.Literals(["working", "needs_input", "result_available"]),
+  waitTimedOut: Schema.optionalKey(Schema.Boolean),
+  summary: Schema.optionalKey(Schema.String),
+});
+export class DelegatedTaskError extends Schema.TaggedErrorClass<DelegatedTaskError>()(
+  "DelegatedTaskError",
+  { message: Schema.String },
+) {}
+const fail = (message: string) => Effect.fail(new DelegatedTaskError({ message }));
+const modes: readonly RuntimeMode[] = ["approval-required", "auto-accept-edits", "full-access"];
+const terminal = new Set<OrchestrationV2RunStatus>([
+  "completed",
+  "cancelled",
+  "interrupted",
+  "failed",
+  "rolled_back",
+]);
+export const makeDelegatedTasks = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const engine = yield* OrchestrationEngineService;
+  const query = yield* ProjectionSnapshotQuery;
+  const caller = yield* makeProviderCaller;
+  const providers = yield* ProviderService;
+  const crypto = yield* Crypto.Crypto;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const digest = (values: unknown[]) =>
+    crypto
+      .digest("SHA-256", new TextEncoder().encode(JSON.stringify(values)))
+      .pipe(Effect.map(Encoding.encodeHex));
+  const owner = Effect.fn("DelegatedTasks.owner")(function* (scope: McpInvocationScope) {
+    if (!taskAccess.canAccess(scope))
+      return yield* fail("This provider session no longer owns the thread.");
+    const row = yield* query.getThreadShellById(scope.threadId);
+    if (
+      Option.isNone(row) ||
+      row.value.archivedAt ||
+      row.value.modelSelection.instanceId !== scope.providerInstanceId ||
+      row.value.session?.providerInstanceId !== scope.providerInstanceId
+    )
+      return yield* fail("Delegation requires an active parent thread.");
+    return row.value;
+  });
+  // The original command owns exactly one initial run. Never follow the latest
+  // run in the child thread: it may now belong to a human follow-up.
+  const lookup = Effect.fn("DelegatedTasks.lookup")(function* (
+    scope: McpInvocationScope,
+    taskId: string,
+  ) {
+    const [row] = yield* sql<{
+      childThreadId: ThreadId;
+      runId: RunId;
+      status: OrchestrationV2RunStatus;
+      fingerprint: string;
+      needsInput: number;
+      latest: number;
+      summary: string | null;
+    }>`SELECT e.stream_id AS childThreadId,r.run_id AS runId,r.status,
+     json_extract(e.metadata_json,'$.delegatedTask.fingerprint') AS fingerprint,
+     (t.pending_approval_count>0 OR t.pending_user_input_count>0) AS needsInput,
+     NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs later
+       WHERE later.thread_id=r.thread_id AND later.ordinal>r.ordinal) AS latest,
+     CASE WHEN r.status IN ('completed','failed') THEN (
+       SELECT substr(m.text,1,16000) FROM projection_thread_messages m
+       WHERE m.thread_id=e.stream_id AND m.turn_id=a.provider_turn_id
+         AND m.role='assistant' AND m.is_streaming=0 ORDER BY m.created_at DESC,m.message_id DESC LIMIT 1
+     ) END AS summary
+     FROM orchestration_events e
+     JOIN orchestration_v2_projection_runs r ON r.run_id=e.event_id AND r.thread_id=e.stream_id
+     JOIN projection_threads t ON t.thread_id=e.stream_id AND t.deleted_at IS NULL
+     JOIN projection_threads parent ON parent.thread_id=${scope.threadId} AND parent.project_id=t.project_id
+       AND parent.deleted_at IS NULL
+     LEFT JOIN orchestration_v2_projection_run_attempts a ON a.run_id=r.run_id
+     WHERE e.command_id=${taskId} AND e.event_type='thread.turn-start-requested'
+       AND json_extract(e.metadata_json,'$.delegatedTask.parentThreadId')=${scope.threadId}
+       AND json_extract(e.metadata_json,'$.delegatedTask.providerInstanceId')=${scope.providerInstanceId}
+       AND NOT EXISTS (SELECT 1 FROM orchestration_events newer
+         WHERE newer.aggregate_kind='thread' AND newer.stream_id IN (${scope.threadId},e.stream_id)
+          AND newer.sequence>e.sequence AND newer.event_type IN ('thread.deleted','thread.created'))
+     ORDER BY a.attempt_ordinal DESC LIMIT 1`;
+    if (!row) return;
+    const background =
+      row.status === "completed" && row.latest
+        ? query.getBackgroundWait?.(row.childThreadId)
+        : null;
+    const result: typeof TaskResult.Type = {
+      taskId,
+      childThreadId: row.childThreadId,
+      runId: row.runId,
+      status: row.status,
+      workState: background
+        ? background === "input"
+          ? "needs_input"
+          : "working"
+        : terminal.has(row.status)
+          ? "result_available"
+          : row.needsInput
+            ? "needs_input"
+            : "working",
+      ...(row.summary ? { summary: row.summary } : {}),
+    };
+    return { result, fingerprint: row.fingerprint };
+  });
+  const status = Effect.fn("DelegatedTasks.status")(function* (
+    scope: McpInvocationScope,
+    taskId: string,
+  ) {
+    yield* owner(scope);
+    const row = yield* lookup(scope, taskId);
+    if (!row || !taskAccess.canAccess(scope)) return yield* fail("Unknown delegated task.");
+    return row.result;
+  });
+
+  const active = Effect.fn("DelegatedTasks.active")(function* (scope: McpInvocationScope) {
+    const parent = yield* owner(scope);
+    const source = yield* caller(scope.threadId);
+    if (
+      parent.interactionMode === "plan" ||
+      !source ||
+      source.stopped ||
+      source.status !== "running" ||
+      source.instanceId !== scope.providerInstanceId ||
+      parent.session?.activeTurnId !== source.turnId
+    )
+      return yield* fail("Delegation requires an active turn outside Plan mode.");
+    return { parent, source };
+  });
+  const cancel = Effect.fn("DelegatedTasks.cancel")(function* (
+    scope: McpInvocationScope,
+    taskId: string,
+  ) {
+    const { source, parent } = yield* active(scope);
+    const project = yield* query.getProjectShellById(parent.projectId);
+    if (Option.isNone(project)) return yield* fail("The parent project is unavailable.");
+    const task = yield* status(scope, taskId);
+    if (terminal.has(task.status)) return task;
+    yield* engine.dispatch(
+      {
+        type: "run.interrupt",
+        threadId: task.childThreadId,
+        runId: task.runId,
+        commandId: CommandId.make("cancel-" + taskId),
+        reason: "Cancelled by parent task",
+      },
+      {
+        taskCancellation: {
+          projectRoot: project.value.workspaceRoot,
+          parentThreadId: scope.threadId,
+          instanceId: scope.providerInstanceId,
+          runId: source.runId,
+          turnId: source.turnId,
+          isCurrent: () => taskAccess.canAccess(scope),
+        },
+      },
+    );
+    return yield* status(scope, taskId);
+  });
+  const delegate = Effect.fn("DelegatedTasks.delegate")(function* (
+    scope: McpInvocationScope,
+    input: typeof DelegateInput.Type,
+  ) {
+    const { parent, source } = yield* active(scope);
+    const request = input.clientRequestId ?? (yield* crypto.randomUUIDv4);
+    const key = yield* digest([
+      scope.environmentId,
+      scope.threadId,
+      scope.providerInstanceId,
+      request,
+    ]);
+    const taskId = "delegate-" + key;
+    const fingerprint = yield* digest([
+      input.task,
+      input.title,
+      input.role ?? "general",
+      input.isolation ?? "shared",
+      input.runtimeMode ?? "inherit",
+      input.interactionMode ?? "inherit",
+      input.target?.providerInstanceId,
+      input.target?.model,
+    ]);
+    const previous = yield* lookup(scope, taskId);
+    if (!previous) {
+      const [child] =
+        yield* sql`SELECT 1 FROM orchestration_events WHERE aggregate_kind='thread' AND stream_id=${scope.threadId}
+        AND event_type='thread.created' AND json_extract(metadata_json,'$.delegatedTask') IS NOT NULL LIMIT 1`;
+      if (child) return yield* fail("A delegated child cannot start another task.");
+      const project = yield* query.getProjectShellById(parent.projectId);
+      if (Option.isNone(project)) return yield* fail("The parent project is unavailable.");
+      const root = project.value.workspaceRoot;
+      const runtimeMode =
+        input.runtimeMode && input.runtimeMode !== "inherit"
+          ? input.runtimeMode
+          : parent.runtimeMode;
+      if (
+        modes.indexOf(runtimeMode) >
+        Math.min(modes.indexOf(parent.runtimeMode), modes.indexOf(parent.session!.runtimeMode))
+      )
+        return yield* fail("The child cannot receive more access than its parent.");
+      const providerInstanceId =
+        input.target?.providerInstanceId ?? parent.modelSelection.instanceId;
+      const provider = yield* providers.getInstanceInfo(providerInstanceId);
+      if (!provider.enabled) return yield* fail("The selected provider is disabled.");
+      const modelSelection =
+        providerInstanceId === parent.modelSelection.instanceId &&
+        (!input.target?.model || input.target.model === parent.modelSelection.model)
+          ? parent.modelSelection
+          : input.target?.model
+            ? { instanceId: providerInstanceId, model: input.target.model }
+            : undefined;
+      if (!modelSelection) return yield* fail("Select a model when changing providers.");
+      let workspaceStrategy: ThreadLaunchWorkspaceStrategy;
+      if (input.isolation === "worktree") {
+        const baseRef = (yield* spawner
+          .string(
+            ChildProcess.make("git", ["rev-parse", "--verify", "HEAD"], {
+              cwd: parent.worktreePath ?? root,
+            }),
+          )
+          .pipe(Effect.timeout("5 seconds"))).trim();
+        if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(baseRef))
+          return yield* fail("No committed Git revision is available.");
+        workspaceStrategy = {
+          type: "worktree",
+          branch: "notcodex/task-" + key.slice(0, 12),
+          baseRef,
+        };
+      } else if (parent.worktreePath) {
+        if (!parent.branch) return yield* fail("A shared checkout requires a branch.");
+        workspaceStrategy = {
+          type: "existing_worktree",
+          branch: parent.branch,
+          worktreePath: parent.worktreePath,
+        };
+      } else
+        workspaceStrategy = { type: "root", ...(parent.branch ? { branch: parent.branch } : {}) };
+      const threadId = ThreadId.make("task-" + key);
+      yield* engine.dispatch(
+        {
+          type: "message.dispatch",
+          commandId: CommandId.make(taskId),
+          threadId,
+          messageId: MessageId.make("instruction-" + key),
+          text: input.task,
+          createdBy: "agent",
+          creationSource: "delegation",
+          attachments: [],
+          dispatchMode: {
+            type: "defer_start",
+            workspaceStrategy,
+            runSetupScript: false,
+            createThread: {
+              title: input.title ?? input.task.slice(0, 80).trim(),
+              projectId: parent.projectId,
+              modelSelection,
+              runtimeMode,
+              interactionMode: input.interactionMode === "plan" ? "plan" : "default",
+              createdAt: DateTime.formatIso(yield* DateTime.now),
+            },
+          },
+        },
+        {
+          delegation: {
+            origin: {
+              parentThreadId: parent.id,
+              parentRunId: source.runId,
+              providerInstanceId: scope.providerInstanceId,
+              fingerprint,
+              role: input.role ?? "general",
+            },
+            caller: {
+              ...source,
+              projectRoot: root,
+              isCurrent: (current) =>
+                taskAccess.canAccess(scope) &&
+                current.projectId === parent.projectId &&
+                current.worktreePath === parent.worktreePath &&
+                current.branch === parent.branch &&
+                current.runtimeMode === parent.runtimeMode &&
+                current.session?.runtimeMode === parent.session?.runtimeMode &&
+                current.modelSelection.instanceId === parent.modelSelection.instanceId,
+            },
+          },
+        },
+      );
+    }
+    const accepted = previous ?? (yield* lookup(scope, taskId));
+    if (!accepted || !taskAccess.canAccess(scope))
+      return yield* fail("The delegated task is unavailable.");
+    if (accepted.fingerprint !== fingerprint)
+      return yield* fail("This request ID already belongs to a different task.");
+    let result = accepted.result;
+    if (input.mode === "wait") {
+      const deadline =
+        (yield* Clock.currentTimeMillis) + Math.max(0, Math.min(45000, input.timeoutMs ?? 45000));
+      while (result.workState === "working") {
+        const remaining = deadline - (yield* Clock.currentTimeMillis);
+        if (remaining <= 0) return { ...result, waitTimedOut: true };
+        yield* Effect.sleep(Math.min(500, remaining));
+        result = yield* status(scope, taskId);
+      }
+    }
+    return result;
+  });
+  return { delegate, cancel, status };
+});

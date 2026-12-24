@@ -25,6 +25,7 @@ import {
 import { LoopyToolkit } from "./toolkits/loopy/tools.ts";
 import { WorktreeRegistrationLive } from "./toolkits/worktree.ts";
 import { PullRequestRegistrationLive } from "./toolkits/pullRequest.ts";
+import { DelegatedTaskRegistrationLive } from "./toolkits/orchestrator/tasks.ts";
 import { BackgroundWaitRegistrationLive } from "./toolkits/orchestrator/backgroundWait.ts";
 import { LoopyToolkitHandlersLive } from "./toolkits/loopy/handlers.ts";
 
@@ -229,6 +230,7 @@ const McpTransportLive = McpServer.layerHttp({
 }).pipe(Layer.provide(McpAuthMiddlewareLive));
 
 export const layer = Layer.mergeAll(
+  DelegatedTaskRegistrationLive,
   BackgroundWaitRegistrationLive,
   WorktreeRegistrationLive,
   PullRequestRegistrationLive,

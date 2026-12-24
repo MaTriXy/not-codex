@@ -1047,7 +1047,7 @@ export type ThreadTurnStartBootstrap = typeof ThreadTurnStartBootstrap.Type;
 // Rolling out V2 incrementally requires rejecting unknown delivery options.
 // Silently dropping a queue, restart or fresh-context request would send a
 // prompt to the wrong session.
-const MessageCreationSource = Schema.Literals(["web", "mobile"]);
+const MessageCreationSource = Schema.Literals(["web", "mobile", "delegation"]);
 const ClientMessageAttachments = Schema.Array(Schema.Union([UploadChatAttachment, ChatAttachment]));
 // New checkouts always get a server-owned directory. Only an existing
 // checkout can name a path, which must match its Git branch.
@@ -1082,7 +1082,7 @@ const DeferredThreadLaunch = Schema.Struct({
 export const OrchestrationV2MessageDispatch = Schema.Struct({
   freshContext: Schema.optionalKey(Schema.Boolean),
   type: Schema.Literal("message.dispatch"),
-  createdBy: Schema.Literal("user"),
+  createdBy: Schema.Literals(["user", "agent"]),
   creationSource: MessageCreationSource,
   commandId: CommandId,
   threadId: ThreadId,
@@ -1121,6 +1121,8 @@ export type OrchestrationV2MessageDispatch = typeof OrchestrationV2MessageDispat
 // Durable commands and events only carry references to stored attachments.
 const ClientMessageDispatch = Schema.Struct({
   ...OrchestrationV2MessageDispatch.fields,
+  createdBy: Schema.Literal("user"),
+  creationSource: Schema.Literals(["web", "mobile"]),
   attachments: ClientMessageAttachments,
 }).annotate({ parseOptions: { onExcessProperty: "error" } });
 
@@ -1957,7 +1959,17 @@ export const OrchestrationClientOrigin = Schema.Struct({
 });
 export type OrchestrationClientOrigin = typeof OrchestrationClientOrigin.Type;
 
+export const DelegatedTaskOrigin = Schema.Struct({
+  parentThreadId: ThreadId,
+  parentRunId: RunId,
+  providerInstanceId: ProviderInstanceId,
+  fingerprint: TrimmedNonEmptyString,
+  role: Schema.Literals(["general", "implementation", "research", "review", "design", "test"]),
+});
+export type DelegatedTaskOrigin = typeof DelegatedTaskOrigin.Type;
+
 export const OrchestrationEventMetadata = Schema.Struct({
+  delegatedTask: Schema.optionalKey(DelegatedTaskOrigin),
   origin: Schema.optional(OrchestrationClientOrigin),
   providerTurnId: Schema.optional(TrimmedNonEmptyString),
   providerItemId: Schema.optional(ProviderItemId),

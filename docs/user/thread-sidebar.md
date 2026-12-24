@@ -312,3 +312,20 @@ Finish active work and clear the parent queue before you select **Merge back**.
 A new selection from the same fork replaces the pending selection.
 Send the parent message before you select another fork.
 Deleting or rewinding either thread removes the pending selection.
+
+## Delegate a task in the current project
+
+Ask the agent to delegate a specific task. Include the files and instructions the child needs.
+The child gets only that task. It starts in a new thread under the same project.
+
+- The default shares the current checkout, including local edits.
+- Ask for a separate worktree to start from the last commit in the current checkout.
+- Open the child thread to answer a question or approve an action.
+- Ask the parent agent to check the task or cancel its original run.
+
+The child cannot have more access than the parent. A child cannot delegate another task.
+Finish or cancel the task before you archive, settle or move the parent thread.
+
+The agent can wait up to 45 seconds. A timeout leaves the child running.
+The parent must use `task_status` with the returned task ID to read a later result.
+Cancellation leaves later user messages in the child thread alone.

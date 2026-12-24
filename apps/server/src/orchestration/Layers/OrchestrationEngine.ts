@@ -94,6 +94,10 @@ const isOrchestrationCommandIdConflictError = Schema.is(OrchestrationCommandIdCo
 const isOrchestrationCommandInvariantError = Schema.is(OrchestrationCommandInvariantError);
 
 interface CommandEnvelope {
+  taskCancellation: NonNullable<
+    Parameters<OrchestrationEngineShape["dispatch"]>[1]
+  >["taskCancellation"];
+  delegation: NonNullable<Parameters<OrchestrationEngineShape["dispatch"]>[1]>["delegation"];
   automaticSettlement: Effect.Effect<ThreadSettlementSettings | undefined> | undefined;
   worktreeHandoff: WorktreeHandoff | undefined;
   pullRequestCaller: ProviderCaller | undefined;
@@ -635,6 +639,15 @@ const makeOrchestrationEngine = Effect.gen(function* () {
             requested.dispatchMode.type === "restart_active")
             ? { ...requested, dispatchMode: { type: "queue_after_active" as const } }
             : requested;
+        if (
+          effective.type === "message.dispatch" &&
+          (effective.creationSource === "delegation" || effective.createdBy === "agent") &&
+          !envelope.delegation
+        )
+          return yield* new OrchestrationCommandInvariantError({
+            commandType: effective.type,
+            detail: "Delegated messages require a provider caller.",
+          });
         const replay = yield* replayCommand(effective, envelope.worktreeHandoff);
         if (replay) return replay;
 
@@ -745,6 +758,25 @@ const makeOrchestrationEngine = Effect.gen(function* () {
               return yield* reject("Stop background work before changing workspace.");
           }
         }
+        if (
+          canonicalCommand.type === "thread.archive" ||
+          canonicalCommand.type === "thread.settle" ||
+          canonicalCommand.type === "thread.workspace.move"
+        ) {
+          const unavailable = new OrchestrationCommandInvariantError({
+            commandType: canonicalCommand.type,
+            detail: "Wait for delegated tasks to finish or cancel them first.",
+          });
+          const [busy] = yield* sql`SELECT 1 FROM orchestration_events e
+            JOIN orchestration_v2_projection_runs r ON r.run_id=e.event_id AND r.thread_id=e.stream_id
+            JOIN projection_threads t ON t.thread_id=e.stream_id AND t.deleted_at IS NULL
+            WHERE e.event_type='thread.turn-start-requested' AND json_valid(e.metadata_json)
+              AND e.command_id GLOB 'delegate-*'
+              AND json_extract(e.metadata_json,'$.delegatedTask.parentThreadId')=${canonicalCommand.threadId}
+              AND r.status IN ('preparing','queued','starting','running','waiting')
+            LIMIT 1`.pipe(Effect.mapError(() => unavailable));
+          if (busy) return yield* unavailable;
+        }
         const sideChatControls =
           canonicalCommand.type === "thread.archive"
             ? new Map(
@@ -781,21 +813,50 @@ const makeOrchestrationEngine = Effect.gen(function* () {
             commandType: canonicalCommand.type,
             detail: "Choose a finished turn that is still in the source thread.",
           });
-        const agent = envelope.pullRequestCaller;
+        const delegation = envelope.delegation;
+        const cancelTask = envelope.taskCancellation;
+        const agent = delegation?.caller ?? cancelTask ?? envelope.pullRequestCaller;
         if (agent) {
           const changed = new OrchestrationCommandInvariantError({
             commandType: canonicalCommand.type,
-            detail: "The pull request caller, turn or project changed.",
+            detail:
+              delegation || cancelTask
+                ? "The delegated task caller, turn or project changed."
+                : "The pull request caller, turn or project changed.",
           });
-          if (
+          if (delegation) {
+            if (
+              canonicalCommand.type !== "message.dispatch" ||
+              canonicalCommand.createdBy !== "agent" ||
+              canonicalCommand.creationSource !== "delegation" ||
+              canonicalCommand.dispatchMode.type !== "defer_start" ||
+              canonicalCommand.dispatchMode.runSetupScript ||
+              delegation.origin.parentRunId !== agent.runId ||
+              delegation.origin.providerInstanceId !== agent.instanceId
+            )
+              return yield* changed;
+          } else if (cancelTask) {
+            if (canonicalCommand.type !== "run.interrupt") return yield* changed;
+            const [owned] = yield* sql`SELECT 1 FROM orchestration_events e
+              WHERE e.event_id=${canonicalCommand.runId} AND e.stream_id=${canonicalCommand.threadId}
+                AND e.event_type='thread.turn-start-requested'
+                AND json_extract(e.metadata_json,'$.delegatedTask.parentThreadId')=${cancelTask.parentThreadId}
+                AND json_extract(e.metadata_json,'$.delegatedTask.providerInstanceId')=${cancelTask.instanceId}`.pipe(
+              Effect.mapError(() => changed),
+            );
+            if (!owned) return yield* changed;
+          } else if (
             canonicalCommand.type !== "thread.meta.update" ||
             (canonicalCommand.linkedPullRequest === undefined && !canonicalCommand.pullRequestLinks)
           )
             return yield* changed;
-          const thread = commandReadModel.threads.find((t) => t.id === canonicalCommand.threadId);
-          const caller = yield* providerCaller(canonicalCommand.threadId).pipe(
-            Effect.mapError(() => changed),
-          );
+          if (!("threadId" in canonicalCommand)) return yield* changed;
+          const owner =
+            delegation?.origin.parentThreadId ??
+            cancelTask?.parentThreadId ??
+            canonicalCommand.threadId;
+          const thread = commandReadModel.threads.find((t) => t.id === owner);
+          const caller = yield* providerCaller(owner).pipe(Effect.mapError(() => changed));
           if (
             !thread ||
             thread.deletedAt ||
@@ -902,7 +963,17 @@ const makeOrchestrationEngine = Effect.gen(function* () {
                 }),
           ),
         );
-        const planned = Array.isArray(eventBase) ? eventBase : [eventBase];
+        const events = Array.isArray(eventBase) ? eventBase : [eventBase];
+        const planned = delegation
+          ? events.map((event) =>
+              event.type === "thread.turn-start-requested" || event.type === "thread.created"
+                ? {
+                    ...event,
+                    metadata: { ...event.metadata, delegatedTask: delegation.origin },
+                  }
+                : event,
+            )
+          : events;
         const write = Effect.gen(function* () {
           // Claim a directory only after replay and invariants have succeeded.
           // The move receipt keeps the caller's original selection. The thread
@@ -1090,6 +1161,8 @@ const makeOrchestrationEngine = Effect.gen(function* () {
         automaticSettlement: options?.automaticSettlement,
         worktreeHandoff: options?.worktreeHandoff,
         pullRequestCaller: options?.pullRequestCaller,
+        taskCancellation: options?.taskCancellation,
+        delegation: options?.delegation,
         command,
         result,
         startedAtMs: yield* Clock.currentTimeMillis,

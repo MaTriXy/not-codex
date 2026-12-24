@@ -2240,6 +2240,22 @@ the last session update and the absence of pending approvals, user input or live
 Recheck before disconnecting the process or replacing its MCP credential.
 A failed refresh cannot silently start a fresh conversation.
 
+### Delegated tasks in the local project
+
+The MCP server exposes `delegate_task`, `task_status` and `task_cancel` to a current
+provider session. A child starts with one instruction. It can use the parent checkout
+or a separate worktree from the committed revision. It cannot grant itself more access.
+The engine checks the parent run and session again before accepting a launch or cancellation.
+
+Migration 68 indexes delegation metadata on accepted requests. Receipts and run attempts
+keep retries, status and cancellation tied to the first run across restarts. A later user
+message in the same thread belongs to a separate run. A parent with an active task cannot
+move, settle or archive. Tests cover competing retries, approval waits, restart and a later send.
+
+Continue with parent notifications, question handoff, remote targets and provider capability
+discovery. The current caller can read results with `task_status`. It receives no automatic
+follow-up. Keep the continuous audit checkpoint unchanged.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `c50b0b4ef8`. The

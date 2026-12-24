@@ -5061,8 +5061,8 @@
     },
     {
       "sha": "9b4a7f2402613afb6edf6a5c8f7320915ec67a2b",
-      "disposition": "defer",
-      "notes": "Validate nested target keys including JSON text when adding the delegate_task MCP tool. The local MCP server does not expose this tool."
+      "disposition": "port",
+      "notes": "Reject unknown delegate_task target keys in nested objects and JSON text before reading any thread. The MCP test also checks a valid JSON target."
     },
     {
       "sha": "ce9b60078923f519a6cd412e7fe457f7255d8d59",
@@ -6933,6 +6933,36 @@
       "sha": "1fcf4c3115ce53d4927a4e570167606d26eefb30",
       "disposition": "port",
       "notes": "Detect replacement of the active Codex executable on Linux and macOS. Warn on the affected turn. Check ownership, pending input and live child turns before restarting the idle process for a normal send. Require the original native thread and defer MCP credential rotation until the final check."
+    },
+    {
+      "sha": "ac1cb9232dde82f13c2bd9ac7fc9650a3073ea19",
+      "disposition": "port",
+      "notes": "Refuse parent archive, settlement and workspace moves inside the serialized engine while an owned child run is active. Index accepted tasks by parent in migration 68."
+    },
+    {
+      "sha": "8b460a3c851d629df896f7420aa32eb32df1daca",
+      "disposition": "port",
+      "notes": "Explain approval pauses for supervised delegated tasks in the MCP tool description. Not Codex caps the child at the parent session and thread permissions."
+    },
+    {
+      "sha": "ac781dcb770e80ee66fe74f5ff2058d90d4ee190",
+      "disposition": "port",
+      "notes": "Return a handle on wait expiry. Limit blocking to 45 seconds, including caller overrides, so the caller can check progress without starting another run."
+    },
+    {
+      "sha": "25629a76a0458bdeb707483722894158af090b41",
+      "disposition": "port",
+      "notes": "Launch an isolated task with the existing Not Codex worktree preparation path from the parent checkout HEAD. A retry reuses the original task. No setup script runs."
+    },
+    {
+      "sha": "924fb0c4d4941f9d186e46030ab358ebbdb064f8",
+      "disposition": "defer",
+      "notes": "The local wait returns needs_input for pending approvals and questions. Port the answer handoff and provider notification path with parent wake delivery."
+    },
+    {
+      "sha": "e2f1a2126293cb0348def61ad5582d5f1d60e251",
+      "disposition": "defer",
+      "notes": "Read a failed child's last complete assistant message for its original run. Combining a provider error with the message by event order still requires the provider item projection."
     }
   ]
 }

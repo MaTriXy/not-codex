@@ -10,6 +10,8 @@ import { HttpBody, HttpClient, HttpRouter, HttpServerResponse } from "effect/uns
 
 import * as Option from "effect/Option";
 import { ProjectId, type OrchestrationThreadShell } from "@notcodex/contracts";
+import { DelegatedTaskRegistrationLive } from "./toolkits/orchestrator/tasks.ts";
+import { ProviderService } from "../provider/Services/ProviderService.ts";
 import { WorktreeRegistrationLive } from "./toolkits/worktree.ts";
 import { PullRequestService } from "../pullRequest/PullRequestService.ts";
 import { PullRequestRegistrationLive } from "./toolkits/pullRequest.ts";
@@ -172,6 +174,7 @@ it.effect(
           }),
       }),
       Layer.mock(ProjectSetupScriptRunner)({}),
+      Layer.mock(ProviderService)({}),
       Layer.mock(PullRequestService)({}),
       Layer.mock(OrchestrationEngineService)({}),
       Layer.mock(VcsStatusBroadcaster)({}),
@@ -219,6 +222,27 @@ it.effect(
         authorizationHeader: "Bearer test",
       };
       McpProviderSession.setMcpProviderSession(config);
+      const delegate = (
+        args: Record<string, unknown>,
+        current: McpInvocationContext.McpInvocationScope,
+      ) =>
+        server
+          .callTool({ name: "delegate_task", arguments: args })
+          .pipe(
+            Effect.provideService(McpInvocationContext.McpInvocationContext, current),
+            Effect.provideService(McpSchema.McpServerClient, client),
+          );
+      expect((yield* delegate({ task: "Check" }, scope)).isError).toBe(true);
+      const enabledScope = { ...scope, capabilities: new Set(["delegation"] as const) };
+      for (const target of [{ unknown: "field" }, '{"extra":true}']) {
+        expect((yield* delegate({ task: "Check", target }, enabledScope)).isError).toBe(true);
+      }
+      expect(reads).toEqual([]);
+      expect(
+        (yield* delegate({ task: "Check", target: '{"model":"gpt-5"}' }, enabledScope)).isError,
+      ).toBe(true);
+      expect(reads.splice(0)).toEqual([threadId]);
+
       for (const unauthorized of [
         invocation,
         { ...scope, providerSessionId: "old" },
@@ -273,7 +297,11 @@ it.effect(
       expect((yield* listPrs({})).isError).toBe(true);
     }).pipe(
       Effect.provide(
-        Layer.merge(WorktreeRegistrationLive, PullRequestRegistrationLive).pipe(
+        Layer.mergeAll(
+          WorktreeRegistrationLive,
+          PullRequestRegistrationLive,
+          DelegatedTaskRegistrationLive,
+        ).pipe(
           Layer.provideMerge(McpServer.McpServer.layer),
           Layer.provide(services),
           Layer.provide(NodeServices.layer),
