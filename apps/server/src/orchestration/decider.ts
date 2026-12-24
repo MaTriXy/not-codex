@@ -1058,6 +1058,63 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
       };
     }
 
+    case "thread.pull-request.snapshot": {
+      const thread = yield* requireThread({ readModel, command, threadId: command.threadId });
+      const discovery = thread.pullRequestDiscovery;
+      const original = threadPullRequests(thread);
+      const apply = (link: (typeof original)[number], branch: boolean) => {
+        const changed = command.updates.find(
+          (update) =>
+            update.branch === branch &&
+            update.projectId === link.projectId &&
+            update.expectedUrl === link.url &&
+            update.expectedLinkedAt === (link.linkedAt ?? null) &&
+            update.expectedSyncedAt === (link.snapshot?.syncedAt ?? null) &&
+            update.snapshot.number === link.number &&
+            matchesLinkedPullRequestUrl(link, update.snapshot.url),
+        );
+        if (!changed) return link;
+        const { snapshot } = changed;
+        if (
+          link.snapshot &&
+          (Date.parse(snapshot.updatedAt) < Date.parse(link.snapshot.updatedAt) ||
+            (link.snapshot.state === "merged" && snapshot.state !== "merged"))
+        )
+          return link;
+        return { ...link, url: snapshot.url, snapshot };
+      };
+      const links = original.map((link) => apply(link, false));
+      const branch = discovery?.branchPullRequest;
+      const nextBranch = branch ? apply(branch, true) : branch;
+      const linksChanged = links.some((link, index) => link !== original[index]);
+      if (thread.archivedAt || (!linksChanged && nextBranch === branch))
+        return yield* new OrchestrationCommandInvariantError({
+          commandType: command.type,
+          detail: "The thread links changed during pull request refresh.",
+        });
+      return {
+        ...(yield* withEventBase({
+          aggregateKind: "thread",
+          aggregateId: thread.id,
+          occurredAt: yield* nowIso,
+          commandId: command.commandId,
+        })),
+        type: "thread.meta-updated",
+        payload: {
+          threadId: thread.id,
+          updatedAt: thread.updatedAt,
+          ...(linksChanged
+            ? {
+                linkedPullRequest: links[0]!,
+                additionalPullRequests: links.length > 1 ? links.slice(1) : null,
+              }
+            : {}),
+          ...(discovery && nextBranch && nextBranch !== branch
+            ? { pullRequestDiscovery: { ...discovery, branchPullRequest: nextBranch } }
+            : {}),
+        },
+      };
+    }
     case "thread.pull-request.sync": {
       const thread = yield* requireThread({ readModel, command, threadId: command.threadId });
       const project = readModel.projects.find((p) => p.id === thread.projectId);
@@ -1090,7 +1147,11 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
           threadId: thread.id,
           updatedAt: thread.updatedAt,
           pullRequestDiscovery: {
-            branchPullRequest: command.branchPullRequest,
+            branchPullRequest:
+              previous?.branchPullRequest &&
+              previous.branchPullRequest.url === command.branchPullRequest?.url
+                ? previous.branchPullRequest
+                : command.branchPullRequest,
             dismissed: previous?.dismissed ?? [],
           },
         },
@@ -1176,6 +1237,9 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
           number: target.number,
           url: target.url,
           linkedAt: previous?.linkedAt ?? occurredAt,
+          ...(previous?.snapshot && previous.projectId === target.projectId
+            ? { snapshot: previous.snapshot }
+            : {}),
           ...(agentPullRequest ? { source: "agent" as const } : {}),
         };
         if (previous) links[index] = link;

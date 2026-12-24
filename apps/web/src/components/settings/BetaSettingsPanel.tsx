@@ -54,6 +54,9 @@ export function BetaSettingsPanel() {
   const sidebarV2Enabled = useClientSettings(
     (settings) => !settings.sidebarV2ConfiguredByUser || settings.sidebarV2Enabled,
   );
+  const keepPullRequests = useClientSettings(
+    (settings) => settings.sidebarAutoSettleKeepPullRequests,
+  );
   const sidebarAutoSettleOnMerge = useClientSettings(
     (settings) => settings.sidebarAutoSettleOnMerge,
   );
@@ -112,16 +115,31 @@ export function BetaSettingsPanel() {
               }
             />
             {sidebarAutoSettleAfterDays !== null ? (
-              <SettingsRow
-                title="Days of inactivity before auto-settle"
-                description="Any new activity un-settles a thread automatically."
-                control={
-                  <AutoSettleDaysInput
-                    value={sidebarAutoSettleAfterDays}
-                    onCommit={(days) => updateSettings({ sidebarAutoSettleAfterDays: days })}
-                  />
-                }
-              />
+              <>
+                <SettingsRow
+                  title="Days of inactivity before auto-settle"
+                  description="Any new activity un-settles a thread automatically."
+                  control={
+                    <AutoSettleDaysInput
+                      value={sidebarAutoSettleAfterDays}
+                      onCommit={(days) => updateSettings({ sidebarAutoSettleAfterDays: days })}
+                    />
+                  }
+                />
+                <SettingsRow
+                  title="Keep threads with a PR"
+                  description="Keep threads with a pull request active during inactivity. Merge and close rules still apply."
+                  control={
+                    <Switch
+                      checked={keepPullRequests}
+                      aria-label="Keep threads with a PR"
+                      onCheckedChange={(checked) =>
+                        updateSettings({ sidebarAutoSettleKeepPullRequests: checked })
+                      }
+                    />
+                  }
+                />
+              </>
             ) : null}
           </>
         ) : null}

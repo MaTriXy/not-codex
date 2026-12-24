@@ -2106,7 +2106,7 @@ Migration 66 stores the discovered PR and the links that the user removed.
 For `dad1199131`, removal also hides the same PR in live branch status.
 A later explicit link restores it. An automatic match does not claim ownership for settlement.
 For `b720a66cc7`, discovery preserves removals across refreshes.
-Discovery in additional tracked repositories and persistent provider status snapshots remain open.
+Discovery in additional tracked repositories remains open. The snapshot update below covers PR status.
 
 ### Claude side chats after background notifications
 
@@ -2118,6 +2118,25 @@ A provider change or missing evidence keeps the existing history transfer.
 
 The checkout exclusions in `771ae9498d` would remove files that the Not Codex server tests import.
 Keep the web source and desktop runtime in the server CI job.
+
+### PR status recovery and inactivity
+
+The V2 reactor stores a status summary inside the existing link records.
+The server checks the project and PR identity before it accepts a host URL.
+The update compares the previous link and sync times to prevent a delayed response from replacing a new link.
+It does not move the thread in the activity list.
+
+- `382bf4d906` isolates credentials by project. `dff224df1d` saves the host URL.
+- `8dec2ffef9` slows quiet reads. `a10f9e41d3` delays retries after failures.
+- `453e596da7` and `28df6c2120` stop checks for explicitly settled threads and their inherited side chat links.
+- `3e35e7e17c` leaves capacity for interactive requests.
+- `bf8ffe81a6` and `921b8da361` keep inactivity and PR settlement separate.
+
+The clients can restore stack order and status without a live provider response.
+A saved branch match can prove ownership for a linked agent PR.
+A thread without an explicit link still needs live ownership information before a branch PR can settle it.
+The desktop and web clients retain the existing three-day inactivity default.
+Server-wide automatic settlement, review watches and automatic stack expansion remain open.
 
 ## Continuing the review
 

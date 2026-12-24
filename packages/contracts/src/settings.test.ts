@@ -72,6 +72,11 @@ describe("ClientSettings sidebar v2", () => {
     expect(settings.sidebarV2Enabled).toBe(true);
     expect(settings.sidebarV2ConfiguredByUser).toBe(false);
     expect(settings.sidebarAutoSettleAfterDays).toBe(3);
+    expect(settings.sidebarAutoSettleKeepPullRequests).toBe(false);
+    expect(
+      decodeClientSettings(decodeClientSettingsPatch({ sidebarAutoSettleKeepPullRequests: true }))
+        .sidebarAutoSettleKeepPullRequests,
+    ).toBe(true);
     expect(settings.sidebarAutoSettleOnMerge).toBe(true);
     const patch = decodeClientSettingsPatch({ sidebarAutoSettleOnMerge: false });
     expect(decodeClientSettings(patch).sidebarAutoSettleOnMerge).toBe(false);

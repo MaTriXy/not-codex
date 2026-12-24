@@ -18,6 +18,7 @@ import { OrchestrationEngineService } from "../orchestration/Services/Orchestrat
 import { RepositoryIdentityResolver } from "../project/RepositoryIdentityResolver.ts";
 import { forkParked } from "../serverActivation.ts";
 
+import { makePullRequestSyncReactor } from "./PullRequestSyncReactor.ts";
 import { makeNoPullRequestRechecks } from "./noPullRequestRechecks.ts";
 
 interface Candidate {
@@ -42,6 +43,7 @@ export class ThreadPullRequestService extends Context.Service<
 export const layer = Layer.effect(
   ThreadPullRequestService,
   Effect.gen(function* () {
+    const snapshots = yield* makePullRequestSyncReactor;
     const engine = yield* OrchestrationEngineService;
     const git = yield* GitManager;
     const identities = yield* RepositoryIdentityResolver;
@@ -183,6 +185,7 @@ export const layer = Layer.effect(
     });
 
     const start = Effect.fn("ThreadPullRequestService.start")(function* () {
+      yield* snapshots.start();
       const pending = new Map<ThreadId, boolean>();
       const worker = yield* makeDrainableWorker((id: ThreadId) =>
         Effect.gen(function* () {

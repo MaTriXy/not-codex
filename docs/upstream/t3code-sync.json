@@ -6642,7 +6642,7 @@
     {
       "sha": "afb84898be3bf9b83bd4cb98c608b79c433579cc",
       "disposition": "defer",
-      "notes": "Multiple links, targeted removal, stack relationships and aggregate settlement are available. Project branch discovery is available. Discovery in additional tracked repositories and persistent provider snapshots remain open."
+      "notes": "Multiple links, targeted removal, stack relationships and aggregate settlement are available. Project branch discovery and persistent PR status snapshots are available. Additional tracked repositories, review watch state and automatic stack expansion remain open."
     },
     {
       "sha": "6a555d11337aebcfaef3919fb0b82742db943a87",
@@ -6693,6 +6693,66 @@
       "sha": "771ae9498d38de0f0b46ea019a3a79265be726fb",
       "disposition": "reject",
       "notes": "The upstream server checkout omits web source. Not Codex imports web source in apps/server/test/ActivityPayloadProjection.test.ts and installs Electron for its server tests. Keep those dependencies."
+    },
+    {
+      "sha": "dff224df1db98bcfdee3ef823afcd05899ac7eb1",
+      "disposition": "port",
+      "notes": "Store the canonical host URL only when the project, host, repository and PR number match the original link."
+    },
+    {
+      "sha": "8dec2ffef970979613f63f6b68cf3219729ef895",
+      "disposition": "port",
+      "notes": "Refresh quiet open PRs every five minutes. Recent open PRs remain on the one-minute schedule."
+    },
+    {
+      "sha": "a10f9e41d378de696f1bb2f1c69580c5df59af18",
+      "disposition": "port",
+      "notes": "Double the delay between failed PR status reads, from one minute up to fifteen minutes. Skip unchanged snapshots."
+    },
+    {
+      "sha": "453e596da7e98d973e3853a5c2728681dedf363b",
+      "disposition": "port",
+      "notes": "Stop scheduled PR snapshot reads for archived and explicitly settled threads. Resume checks on unarchive or return to active."
+    },
+    {
+      "sha": "33c0ebbe30078d8c1abb51dfb80ae8a9e3405c81",
+      "disposition": "replaced",
+      "notes": "Not Codex keeps tokenized avatars out of the persisted thread summary. Avatar rotation cannot cause a metadata write."
+    },
+    {
+      "sha": "382bf4d90623b5a62b850bcd9224f14e7959f1a9",
+      "disposition": "port",
+      "notes": "Group reads by project and qualified PR identity. Keep provider failures separate across credentials."
+    },
+    {
+      "sha": "4d73e1d5cdd32dbfb470e9422421cc40475d5e99",
+      "disposition": "defer",
+      "notes": "Skip unchanged snapshots and batch changed links per thread. The existing reducer still replaces a changed thread\u2019s full link collection."
+    },
+    {
+      "sha": "28df6c212073888226ff09651259dd19ee3143c2",
+      "disposition": "port",
+      "notes": "Compare the parent project, PR identity and link time. Skip inherited explicit links when the parent is settled. Not Codex does not allow nested side chats."
+    },
+    {
+      "sha": "3e35e7e17c9f6d2d45baaf88c6cfe082430dea16",
+      "disposition": "port",
+      "notes": "Limit background snapshot work to two concurrent reads. Other requests can still use the four-slot host budget."
+    },
+    {
+      "sha": "921b8da361f77753e9d210afd83e18c3a546d29f",
+      "disposition": "port",
+      "notes": "An unsynced link blocks PR settlement only. The user can separately exempt threads with a PR from inactivity."
+    },
+    {
+      "sha": "bf8ffe81a63c82d3de5fbaa9991fd5f30034a452",
+      "disposition": "port",
+      "notes": "Add the optional Keep threads with a PR switch to Not Codex client settings. Use the same decision for the sidebar and thread menu. Keep existing merge and close rules."
+    },
+    {
+      "sha": "54b6b667f340c03132e9fc2cb2c3d657571442a2",
+      "disposition": "defer",
+      "notes": "Pause queued reads by project and host. Respect a busy retry interval. The GitHub CLI reports quota exhaustion without a reset timestamp, so that pause currently lasts fifteen minutes."
     },
     {
       "sha": "4e0c6b6833f0b7659bb8149b30b1cad8e57ca8f9",

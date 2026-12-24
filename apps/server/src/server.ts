@@ -373,7 +373,7 @@ const AutomationLayerLive = Layer.empty.pipe(
 
 const RuntimeCorePrimaryDependenciesLive = ReactorLayerLive.pipe(
   // Core Services
-  Layer.provideMerge(CheckpointingLayerLive),
+  Layer.provideMerge(Layer.mergeAll(CheckpointingLayerLive, PullRequestServiceLayerLive)),
   Layer.provideMerge(SourceControlProviderRegistryLayerLive),
   Layer.provideMerge(GitLayerLive),
   Layer.provideMerge(VcsLayerLive),

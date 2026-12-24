@@ -192,7 +192,7 @@ export type VcsInitInput = typeof VcsInitInput.Type;
 
 // RPC Results
 
-const VcsStatusChangeRequest = Schema.Struct({
+export const VcsStatusChangeRequest = Schema.Struct({
   stack: Schema.optionalKey(PullRequestStackMembership),
   isCrossRepository: Schema.optionalKey(Schema.Boolean),
   number: PositiveInt,
