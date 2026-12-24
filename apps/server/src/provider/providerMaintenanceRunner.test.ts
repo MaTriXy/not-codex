@@ -15,12 +15,14 @@ import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
+import * as TestClock from "effect/testing/TestClock";
 import * as Stream from "effect/Stream";
 import { HttpClient, HttpClientResponse } from "effect/unstable/http";
 import { ChildProcessSpawner } from "effect/unstable/process";
 import { HostProcessEnvironment, HostProcessPlatform } from "@notcodex/shared/hostProcess";
 import { SpawnExecutableResolution } from "@notcodex/shared/shell";
 
+import { makeProviderInstallationGate } from "./ProviderInstallationGate.ts";
 import { ProviderRegistry, type ProviderRegistryShape } from "./Services/ProviderRegistry.ts";
 import * as ProviderMaintenanceRunner from "./providerMaintenanceRunner.ts";
 import {
@@ -207,10 +209,16 @@ function makeRegistry(
   });
 }
 
-const makeTestRunner = (registry: ProviderRegistryShape) =>
+const makeTestRunner = (
+  registry: ProviderRegistryShape,
+  gate = makeProviderInstallationGate(() => Effect.succeed(true)),
+) =>
   Effect.service(ProviderMaintenanceRunner.ProviderMaintenanceRunner).pipe(
     Effect.provide(
-      ProviderMaintenanceRunner.layer.pipe(
+      Layer.effect(
+        ProviderMaintenanceRunner.ProviderMaintenanceRunner,
+        ProviderMaintenanceRunner.make(gate),
+      ).pipe(
         Layer.provide(
           Layer.mergeAll(
             Layer.succeed(ProviderRegistry, registry),
@@ -222,6 +230,56 @@ const makeTestRunner = (registry: ProviderRegistryShape) =>
   );
 
 describe("providerMaintenanceRunner", () => {
+  it.effect("a busy sibling using the same binary prevents installation until a retry", () => {
+    const sibling = ProviderInstanceId.make("codex_personal");
+    let busy = true;
+    let spawned = 0;
+    return Effect.gen(function* () {
+      const { registry } = yield* makeRegistry([
+        baseProvider,
+        { ...baseProvider, instanceId: sibling },
+        baseOpenCodeProvider,
+      ]);
+      const refreshed: ProviderInstanceId[] = [];
+      const runner = yield* makeTestRunner(
+        {
+          ...registry,
+          getProviderMaintenanceCapabilitiesForInstance: (id, driver) =>
+            Effect.succeed({
+              ...lifecycleFor(driver),
+              installPath: "/opt/bin/codex",
+              ...(id === sibling ? { update: null } : {}),
+            }),
+          refreshInstance: (id) =>
+            Effect.sync(() => refreshed.push(id)).pipe(Effect.andThen(registry.getProviders)),
+        },
+        makeProviderInstallationGate((id) => Effect.sync(() => id !== sibling || !busy)),
+      );
+      const pending = yield* runner.updateProvider(CODEX_DRIVER).pipe(Effect.forkScoped);
+      yield* TestClock.adjust("6 seconds");
+      const failed = yield* Fiber.join(pending);
+      assert.strictEqual(failed.providers[0]?.updateState?.status, "failed");
+      assert.include(failed.providers[0]?.updateState?.message ?? "", "still in use");
+      assert.equal(spawned, 0);
+      busy = false;
+      const result = yield* runner.updateProvider(CODEX_DRIVER);
+      assert.strictEqual(result.providers[0]?.updateState?.status, "succeeded");
+      assert.equal(spawned, 1);
+      assert.sameMembers(refreshed, [CODEX_INSTANCE_ID, sibling]);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          NonWindowsPlatform,
+          latestVersionHttpClient("0.0.0"),
+          mockSpawnerLayer(() => {
+            spawned++;
+            return { stdout: "updated" };
+          }),
+        ),
+      ),
+    );
+  });
+
   it.effect("runs the allowlisted provider update command and records success", () => {
     const calls: Array<{ command: string; args: ReadonlyArray<string> }> = [];
     return Effect.gen(function* () {
@@ -363,10 +421,9 @@ describe("providerMaintenanceRunner", () => {
               packageName: "@openai/codex-instance-test",
               updateExecutable: "vp",
               updateArgs: ["i", "-g", "@openai/codex"],
-              updateLockKey: "vite-plus-global",
+              updateLockKey:
+                instanceId === personalInstanceId ? "vite-plus-global" : "other-install",
             }),
-          ).pipe(
-            Effect.tap(() => Effect.sync(() => assert.strictEqual(instanceId, personalInstanceId))),
           ),
         refreshInstance: (instanceId) =>
           registry.refreshInstance(instanceId).pipe(

@@ -7528,6 +7528,21 @@
       "sha": "abedb259b67960b7d64666882e94a2b5fb943548",
       "disposition": "port",
       "notes": "Separate Codex item streams. Withdraw unfinished replies after replacement, including silent retries. Preserve reported, completed and async messages. Withdraw stopped Claude text only after a different message supplies replacement text. Propagate the withdrawal through durable history and live clients."
+    },
+    {
+      "sha": "f77a2bb564ff9af7daa6fbc914f1da1a9be1ed4f",
+      "disposition": "port",
+      "notes": "Wait for idle Codex sessions before an in-app update. Check child turns, approvals and questions. Keep the original native cursor and require a resume after release."
+    },
+    {
+      "sha": "cea5e0fc0d4446c2988d3dae60995e2b72f2c1a9",
+      "disposition": "port",
+      "notes": "Limit the wait for Codex sessions to five seconds. Fail the manual update before launching the installer if work remains. Release locks on timeout and cancellation. Not Codex has no automatic provider updater."
+    },
+    {
+      "sha": "9ce9b1fd419538fa32cd251e9e490a360877259a",
+      "disposition": "defer",
+      "notes": "Gate Codex launches, recovery, rollback, sends and text generation on the same server. Recheck shared installations before running an update. Other providers still need adapter-specific idle checks."
     }
   ]
 }

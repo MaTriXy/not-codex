@@ -51,6 +51,7 @@ import {
 import { type ProviderAdapterError, ProviderValidationError } from "../Errors.ts";
 import type { ProviderAdapterShape } from "../Services/ProviderAdapter.ts";
 import * as ProviderAdapterRegistry from "../Services/ProviderAdapterRegistry.ts";
+import { makeProviderInstallationGate } from "../ProviderInstallationGate.ts";
 import * as ProviderService from "../Services/ProviderService.ts";
 import * as ProviderSessionDirectory from "../Services/ProviderSessionDirectory.ts";
 import { type EventNdjsonLogger } from "./EventNdjsonLogger.ts";
@@ -216,6 +217,12 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
   const canonicalEventLogger = options?.canonicalEventLogger ?? eventLoggers.canonical;
 
   const registry = yield* ProviderAdapterRegistry.ProviderAdapterRegistry;
+  const installationGate = makeProviderInstallationGate((id) =>
+    registry.getByInstance(id).pipe(
+      Effect.flatMap((adapter) => adapter.releaseIdleSessionsForUpdate ?? Effect.succeed(false)),
+      Effect.orElseSucceed(() => false),
+    ),
+  );
   const directory = yield* ProviderSessionDirectory.ProviderSessionDirectory;
   const runtimeEventPubSub = yield* PubSub.unbounded<ProviderRuntimeEvent>();
   const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
@@ -450,6 +457,7 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
     readonly threadId: ThreadId;
     readonly operation: string;
     readonly allowRecovery: boolean;
+    readonly startsWork?: boolean;
   }) {
     const bindingOption = yield* directory.getBinding(input.threadId);
     const binding = Option.getOrUndefined(bindingOption);
@@ -460,6 +468,8 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
       );
     }
     const instanceId = yield* requireBindingInstanceId(input.operation, binding);
+    // Keep approvals, answers and interrupts available while an update waits.
+    if (input.startsWork) yield* installationGate.enter(instanceId);
     const adapter = yield* registry.getByInstance(instanceId);
 
     const hasRequestedSession = yield* adapter.hasSession(input.threadId);
@@ -483,6 +493,7 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
       } as const;
     }
 
+    if (!input.startsWork) yield* installationGate.enter(instanceId);
     const recovered = yield* recoverSessionForThread({
       binding,
       operation: input.operation,
@@ -551,6 +562,7 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
         "provider.runtime_mode": parsed.runtimeMode,
       });
       return yield* Effect.gen(function* () {
+        yield* installationGate.enter(resolvedInstanceId);
         const instanceInfo = yield* registry.getInstanceInfo(resolvedInstanceId);
         const resolvedProvider = instanceInfo.driverKind;
         metricProvider = resolvedProvider;
@@ -681,6 +693,7 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
 
         return nativeForkId ? { ...sessionWithInstance, nativeForkId } : sessionWithInstance;
       }).pipe(
+        Effect.scoped,
         withMetrics({
           counter: providerSessionsTotal,
           attributes: () =>
@@ -759,6 +772,7 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
         const routed = yield* resolveRoutableSession({
           threadId: input.threadId,
           operation: "ProviderService.sendTurn",
+          startsWork: true,
           allowRecovery: !input.steer && !input.nativeResume,
         });
         if (
@@ -820,6 +834,7 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
         });
         return turn;
       }).pipe(
+        Effect.scoped,
         withMetrics({
           counter: providerTurnsTotal,
           timer: providerTurnDuration,
@@ -860,7 +875,7 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
     });
     if (!routed.isActive || !routed.adapter.stopSubagent) return "unavailable" as const;
     return yield* routed.adapter.stopSubagent(input);
-  });
+  }, Effect.scoped);
 
   const interruptTurn: ProviderServiceMethod<"interruptTurn"> = Effect.fn("interruptTurn")(
     function* (rawInput) {
@@ -888,6 +903,7 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
           provider: routed.adapter.provider,
         });
       }).pipe(
+        Effect.scoped,
         withMetrics({
           counter: providerTurnsTotal,
           outcomeAttributes: () =>
@@ -926,6 +942,7 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
           decision: input.decision,
         });
       }).pipe(
+        Effect.scoped,
         withMetrics({
           counter: providerTurnsTotal,
           outcomeAttributes: () =>
@@ -961,6 +978,7 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
       });
       yield* routed.adapter.respondToUserInput(routed.threadId, input.requestId, input.answers);
     }).pipe(
+      Effect.scoped,
       withMetrics({
         counter: providerTurnsTotal,
         outcomeAttributes: () =>
@@ -1008,6 +1026,7 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
           provider: routed.adapter.provider,
         });
       }).pipe(
+        Effect.scoped,
         withMetrics({
           counter: providerSessionsTotal,
           outcomeAttributes: () =>
@@ -1123,6 +1142,7 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
       const routed = yield* resolveRoutableSession({
         threadId: input.threadId,
         operation: "ProviderService.rollbackConversation",
+        startsWork: true,
         allowRecovery: true,
       });
       metricProvider = routed.adapter.provider;
@@ -1154,6 +1174,7 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
         turns: input.numTurns,
       });
     }).pipe(
+      Effect.scoped,
       withMetrics({
         counter: providerTurnsTotal,
         outcomeAttributes: () =>
@@ -1216,6 +1237,7 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
   );
 
   return {
+    installationGate,
     startSession,
     sendTurn,
     applyModelSelection,

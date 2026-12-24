@@ -21,6 +21,8 @@ import * as Schema from "effect/Schema";
 import { HttpClient } from "effect/unstable/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/unstable/process";
 
+import type { ProviderInstallationGate } from "./ProviderInstallationGate.ts";
+import { ProviderService } from "./Services/ProviderService.ts";
 import { ProviderRegistry } from "./Services/ProviderRegistry.ts";
 import { makeProviderMaintenanceCommandCoordinator } from "./providerMaintenanceCommandCoordinator.ts";
 import { enrichProviderSnapshotWithVersionAdvisory } from "./providerMaintenance.ts";
@@ -197,7 +199,9 @@ function makeUpdateState(input: {
   };
 }
 
-export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
+export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* (
+  gate: ProviderInstallationGate | undefined,
+) {
   const providerRegistry = yield* ProviderRegistry;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const httpClient = yield* HttpClient.HttpClient;
@@ -219,29 +223,13 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
     provider: ProviderDriverKind,
     maintenanceCapabilities: ProviderMaintenanceCapabilities,
     instanceId: ProviderInstanceId,
+    affected: readonly ProviderInstanceId[],
   ): Effect.Effect<VerifiedProviderRefresh> =>
-    providerRegistry.getProviders.pipe(
-      Effect.map((providers) => {
-        const instanceIds: Array<ProviderInstanceId> = [];
-        for (const candidate of providers) {
-          if (candidate.driver === provider && candidate.instanceId === instanceId) {
-            instanceIds.push(candidate.instanceId);
-          }
-        }
-        return instanceIds;
-      }),
-      Effect.flatMap((instanceIds) =>
-        instanceIds.length === 0
-          ? providerRegistry.refreshInstance(instanceId)
-          : Effect.forEach(
-              instanceIds,
-              (instanceId) => providerRegistry.refreshInstance(instanceId),
-              {
-                concurrency: "unbounded",
-                discard: true,
-              },
-            ).pipe(Effect.andThen(providerRegistry.getProviders)),
-      ),
+    Effect.forEach(affected, (id) => providerRegistry.refreshInstance(id), {
+      concurrency: "unbounded",
+      discard: true,
+    }).pipe(
+      Effect.andThen(providerRegistry.getProviders),
       Effect.flatMap((providers) => {
         const refreshedProviders = providers.filter(
           (candidate) => candidate.driver === provider && candidate.instanceId === instanceId,
@@ -298,12 +286,33 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
       provider,
     );
     const update = capabilities.update;
-    if (!update) {
+    if (!update || capabilities.provider !== provider) {
       return yield* new ServerProviderUpdateError({
         provider,
         reason: "This provider does not support one-click updates.",
       });
     }
+
+    const affectedInstances = Effect.gen(function* () {
+      const affected = new Set([instanceId]);
+      if (provider === "codex") {
+        for (const sibling of yield* providerRegistry.getProviders) {
+          if (sibling.driver !== provider || sibling.instanceId === instanceId) continue;
+          const other = yield* providerRegistry.getProviderMaintenanceCapabilitiesForInstance(
+            sibling.instanceId,
+            provider,
+          );
+          if (
+            other.update?.lockKey === update.lockKey ||
+            (capabilities.installPath !== undefined &&
+              capabilities.installPath === other.installPath)
+          ) {
+            affected.add(sibling.instanceId);
+          }
+        }
+      }
+      return Array.from(affected).sort();
+    });
 
     const setUpdateState = (state: ServerProviderUpdateState | null) =>
       providerRegistry.setProviderMaintenanceActionState({
@@ -339,7 +348,42 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
               }),
             );
 
-            const result = yield* runMaintenanceCommand(update.executable, update.args);
+            const affected = yield* affectedInstances;
+            const install = Effect.gen(function* () {
+              // Recheck settings after the wait. A new sibling could now own this binary.
+              const current = yield* providerRegistry.getProviderMaintenanceCapabilitiesForInstance(
+                instanceId,
+                provider,
+              );
+              const ids = yield* affectedInstances;
+              if (
+                current.provider !== provider ||
+                current.installPath !== capabilities.installPath ||
+                current.update?.lockKey !== update.lockKey ||
+                current.update.executable !== update.executable ||
+                current.update.args.length !== update.args.length ||
+                current.update.args.some((arg, index) => arg !== update.args[index]) ||
+                ids.length !== affected.length ||
+                ids.some((id, index) => id !== affected[index])
+              ) {
+                return yield* new ProviderMaintenanceCommandError({
+                  message: "Provider settings changed. Retry the update.",
+                });
+              }
+              return yield* runMaintenanceCommand(update.executable, update.args);
+            });
+            const installed =
+              provider !== "codex"
+                ? Option.some(yield* runMaintenanceCommand(update.executable, update.args))
+                : gate
+                  ? yield* gate.update(affected, install)
+                  : Option.none<ProviderMaintenanceCommandResult>();
+            if (Option.isNone(installed)) {
+              return yield* new ProviderMaintenanceCommandError({
+                message: "Codex sessions are still in use. Retry the update when they are idle.",
+              });
+            }
+            const result = installed.value;
             const finishedAt = yield* nowIso;
             if (result.timedOut || result.exitCode !== 0) {
               return yield* finish(
@@ -357,6 +401,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
               provider,
               capabilities,
               instanceId,
+              affected,
             );
             const couldNotVerify = verifiedProviders.length === 0;
             const stillOutdated =
@@ -422,4 +467,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
   });
 });
 
-export const layer = Layer.effect(ProviderMaintenanceRunner, make());
+export const layer = Layer.effect(
+  ProviderMaintenanceRunner,
+  Effect.flatMap(ProviderService, (service) => make(service.installationGate)),
+);

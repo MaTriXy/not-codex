@@ -4,6 +4,8 @@ import * as Layer from "effect/Layer";
 import type { ChatAttachment, ModelSelection, ProviderInstanceId } from "@notcodex/contracts";
 import { TextGenerationError } from "@notcodex/contracts";
 
+import { ProviderService } from "../provider/Services/ProviderService.ts";
+import type { ProviderInstallationGate } from "../provider/ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "../provider/Services/ProviderInstanceRegistry.ts";
 import type { ProviderInstance } from "../provider/ProviderDriver.ts";
 
@@ -147,29 +149,44 @@ const resolveInstance = (
 
 export const makeTextGenerationFromRegistry = (
   registry: ProviderInstanceRegistry.ProviderInstanceRegistry["Service"],
-): TextGeneration["Service"] =>
-  TextGeneration.of({
+  gate?: ProviderInstallationGate,
+): TextGeneration["Service"] => {
+  const generate = <A>(
+    operation: TextGenerationOp,
+    id: ProviderInstanceId,
+    invoke: (service: ProviderInstance["textGeneration"]) => Effect.Effect<A, TextGenerationError>,
+  ) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        if (gate) yield* gate.enter(id);
+        return yield* invoke(yield* resolveInstance(registry, operation, id));
+      }),
+    );
+
+  return TextGeneration.of({
     generateCommitMessage: (input) =>
-      resolveInstance(registry, "generateCommitMessage", input.modelSelection.instanceId).pipe(
-        Effect.flatMap((textGeneration) => textGeneration.generateCommitMessage(input)),
+      generate("generateCommitMessage", input.modelSelection.instanceId, (service) =>
+        service.generateCommitMessage(input),
       ),
     generatePrContent: (input) =>
-      resolveInstance(registry, "generatePrContent", input.modelSelection.instanceId).pipe(
-        Effect.flatMap((textGeneration) => textGeneration.generatePrContent(input)),
+      generate("generatePrContent", input.modelSelection.instanceId, (service) =>
+        service.generatePrContent(input),
       ),
     generateBranchName: (input) =>
-      resolveInstance(registry, "generateBranchName", input.modelSelection.instanceId).pipe(
-        Effect.flatMap((textGeneration) => textGeneration.generateBranchName(input)),
+      generate("generateBranchName", input.modelSelection.instanceId, (service) =>
+        service.generateBranchName(input),
       ),
     generateThreadTitle: (input) =>
-      resolveInstance(registry, "generateThreadTitle", input.modelSelection.instanceId).pipe(
-        Effect.flatMap((textGeneration) => textGeneration.generateThreadTitle(input)),
+      generate("generateThreadTitle", input.modelSelection.instanceId, (service) =>
+        service.generateThreadTitle(input),
       ),
   });
+};
 
 export const make = Effect.gen(function* () {
   const registry = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
-  return makeTextGenerationFromRegistry(registry);
+  const provider = yield* ProviderService;
+  return makeTextGenerationFromRegistry(registry, provider.installationGate);
 });
 
 export const layer = Layer.effect(TextGeneration, make);

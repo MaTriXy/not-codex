@@ -17,6 +17,8 @@ it.layer(NodeServices.layer)("Codex program replacement", (it) => {
       const unknown = yield* watchCodexPath(fs, exe);
       yield* fs.writeFileString(exe, "first");
       expect(yield* unknown).toBe(false);
+      const missing = yield* watchCodexPath(fs, exe + ".missing", true);
+      expect(yield* missing).toBe(true);
       const replaced = yield* watchCodexPath(fs, exe);
       expect(yield* replaced).toBe(false);
       yield* fs.writeFileString(exe + ".new", "other");
