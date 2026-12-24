@@ -24,3 +24,31 @@ const CLAUDE_RESUME_COMPACTION_QUESTION_PATTERN =
 export function isClaudeResumeCompactionQuestion(question: string): boolean {
   return CLAUDE_RESUME_COMPACTION_QUESTION_PATTERN.test(question);
 }
+
+// Keep the older 70-minute threshold for sessions without provider timing.
+export const COMPACTION_SUGGESTION_MIN_TOKENS = 100_000;
+interface ResumeCompactionInput {
+  readonly provider: string | null | undefined;
+  readonly usedTokens: number | null | undefined;
+  readonly updatedAt: string | null | undefined;
+  readonly promptCacheTtlMs?: number | null | undefined;
+}
+export function resumeCompactionAvailableAtMs(input: ResumeCompactionInput): number | null {
+  if (
+    input.provider !== "claudeAgent" ||
+    !Number.isFinite(input.usedTokens) ||
+    (input.usedTokens ?? 0) < COMPACTION_SUGGESTION_MIN_TOKENS
+  )
+    return null;
+  const lifetime = input.promptCacheTtlMs;
+  const delay = lifetime && lifetime > 0 && Number.isFinite(lifetime) ? lifetime : 70 * 60_000;
+  const updatedAt = Date.parse(input.updatedAt ?? "");
+  return Number.isFinite(updatedAt) ? updatedAt + delay : null;
+}
+
+export function shouldOfferResumeCompaction(
+  input: ResumeCompactionInput & { readonly now: string },
+): boolean {
+  const deadline = resumeCompactionAvailableAtMs(input);
+  return deadline !== null && Date.parse(input.now) >= deadline;
+}

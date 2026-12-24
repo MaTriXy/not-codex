@@ -3189,6 +3189,21 @@ The threshold only controls the display. Idle compaction scheduling remains sepa
 Adapt `e632155b3a` to select the last main model pass.
 Keep the aggregate usage for total processed tokens and preserve older SDK reports.
 
+## Claude stream usage and cache timing
+
+Adapt `66cae3d756` and `66ca7cdbb1` to the Claude SDK stream.
+Track each request in the active turn. Ignore child usage and output-only placeholders.
+Merge cumulative counters. Preserve the highest output count when a snapshot supplies missing input.
+Retire the measurement at compaction. A later assistant replay cannot restore that measurement.
+A provider result can supply the final model limit and the total across all calls.
+
+Apply `c727d1219f` to the existing web and desktop suggestion. Read the cache lifetime
+from the same report as the token count. Hide the previous meter during a provider change.
+Record an absolute expiry only when a message start supplied the request time.
+Automatic idle compaction in `5d3875d703` remains open.
+Use the shared clock from `03df289735` and the deadline subscription from `ed405b837c`.
+The separate usage recovery and diff comment changes still need review.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `ce71c04f0a`. The

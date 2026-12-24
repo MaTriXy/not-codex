@@ -6,6 +6,7 @@ import {
   hasAvailableClaudeCompactionProvider,
   hasDismissedResumeCompaction,
   shouldOfferResumeCompaction,
+  resumeCompactionAvailableAtMs,
 } from "./ContextWindowMeter.logic";
 
 function claudeProvider(input: {
@@ -93,6 +94,36 @@ describe("formatContextWindowCompactionMessage", () => {
 
 describe("shouldOfferResumeCompaction", () => {
   const now = "2026-08-24T12:00:00.000Z";
+
+  it("uses an exact deadline and rejects invalid reports", () => {
+    const input = {
+      provider: "claudeAgent",
+      usedTokens: 120000,
+      updatedAt: "2026-08-24T11:54:59.201Z",
+      promptCacheTtlMs: 300000,
+    };
+    expect(resumeCompactionAvailableAtMs(input)).toBe(Date.parse("2026-08-24T11:59:59.201Z"));
+    expect(resumeCompactionAvailableAtMs({ ...input, updatedAt: "bad" })).toBeNull();
+    expect(resumeCompactionAvailableAtMs({ ...input, usedTokens: Number.NaN })).toBeNull();
+  });
+
+  it("uses the measured cache lifetime for a large Claude conversation", () => {
+    const input = {
+      provider: "claudeAgent",
+      usedTokens: 100000,
+      updatedAt: "2026-08-24T11:55:00.000Z",
+      now,
+    };
+    expect(shouldOfferResumeCompaction({ ...input, promptCacheTtlMs: 300000 })).toBe(true);
+    expect(shouldOfferResumeCompaction({ ...input, promptCacheTtlMs: 3600000 })).toBe(false);
+    expect(shouldOfferResumeCompaction({ ...input, promptCacheTtlMs: 0 })).toBe(false);
+    expect(
+      shouldOfferResumeCompaction({ ...input, promptCacheTtlMs: 300000, provider: "codex" }),
+    ).toBe(false);
+    expect(
+      shouldOfferResumeCompaction({ ...input, promptCacheTtlMs: 300000, usedTokens: 99999 }),
+    ).toBe(false);
+  });
 
   it("matches Claude's old-session age and context thresholds", () => {
     expect(

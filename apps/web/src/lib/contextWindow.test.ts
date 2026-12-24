@@ -16,6 +16,22 @@ function makeActivity(id: string, kind: string, payload: unknown): Orchestration
 }
 
 describe("contextWindow", () => {
+  it("keeps cache timing on its own usage report", () => {
+    const first = makeActivity("first", "context-window.updated", {
+      usedTokens: 180000,
+      promptCacheTtlMs: 300000,
+      promptCacheExpiresAt: "2026-03-23T00:05:00.000Z",
+    });
+    expect(deriveLatestContextWindowSnapshot([first])).toMatchObject({
+      promptCacheTtlMs: 300000,
+      promptCacheExpiresAt: "2026-03-23T00:05:00.000Z",
+    });
+    const next = makeActivity("next", "context-window.updated", { usedTokens: 120000 });
+    expect(deriveLatestContextWindowSnapshot([first, next])).toMatchObject({
+      promptCacheTtlMs: null,
+      promptCacheExpiresAt: null,
+    });
+  });
   it.each(["context.fresh-session", "context.handoff"])(
     "stops at %s and accepts its next usage update",
     (kind) => {

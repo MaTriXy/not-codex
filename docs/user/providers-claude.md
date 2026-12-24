@@ -74,8 +74,12 @@ Changing this setting does not change the model limit.
 For calls that use an advisor, the meter shows the most recent main model usage.
 Total processed tokens can include multiple passes.
 
-When you return to an older Claude thread with a large context, Not Codex offers to compact the
-conversation before you continue. You can also select **Compact context** from the context meter,
+On web and desktop, Not Codex offers **Resume with less context** for idle Claude threads with at least 100,000 tokens.
+The wait starts at the latest usage report. It lasts five minutes or one hour, depending on the cache lifetime Claude reports.
+If Claude omits the lifetime, Not Codex waits 70 minutes.
+Select **Compact** to accept the suggestion or **Keep full history** to dismiss it.
+
+You can also select **Compact context** from the context meter,
 or enter `/compact` in the message composer. Claude can additionally show its native compaction
 prompt when you resume an old session.
 

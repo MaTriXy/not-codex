@@ -8343,6 +8343,36 @@
       "sha": "e632155b3a1dcf18121cf730f393245f071fa8c9",
       "disposition": "port",
       "notes": "Use the last main-model iteration for Claude context and cached input. Preserve aggregate processed tokens and support older untyped SDK usage."
+    },
+    {
+      "sha": "c727d1219f4ef10ad2a41f0e67df80ca51924673",
+      "disposition": "port",
+      "notes": "Show the Claude resume compaction suggestion after the measured five-minute or one-hour lifetime. Fall back to 70 minutes for older reports. Ignore the previous provider during a handoff."
+    },
+    {
+      "sha": "66cae3d7565a6cc086672a53349cc5da225189c1",
+      "disposition": "port",
+      "notes": "Track cumulative Claude usage by message and main model. Preserve fields across deltas and fill a missing input count from a matching snapshot. Keep prior messages outside compaction boundaries."
+    },
+    {
+      "sha": "66ca7cdbb14dcd24fd393b3b6eb0fc505d55c4a5",
+      "disposition": "port",
+      "notes": "Ignore empty and partial usage frames without blocking completion. Preserve output until an input reading arrives."
+    },
+    {
+      "sha": "5d3875d703392751600970831e6779b4f357a7ba",
+      "disposition": "defer",
+      "notes": "Record cache expiry from message start in the usage snapshot. Automatic idle compaction still needs scheduling, settings and final checks on the active session and pending work."
+    },
+    {
+      "sha": "03df289735527354a500c8e8cf371c11d4c75d3c",
+      "disposition": "defer",
+      "notes": "Share the minute clock and deadline timers. Long delays and late timers have tests. The usage limit recovery card and Snooze integration remain open."
+    },
+    {
+      "sha": "ed405b837c46625e7451c667b9cc163ab524524d",
+      "disposition": "defer",
+      "notes": "Remove the minute subscription from ChatView. Update the compaction suggestion at its deadline. Diff comment editing and other subscriptions remain open."
     }
   ]
 }

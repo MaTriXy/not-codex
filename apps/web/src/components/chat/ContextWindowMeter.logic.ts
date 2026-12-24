@@ -5,8 +5,10 @@ import {
 } from "@notcodex/shared/claudeCompaction";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 
-export const CLAUDE_RESUME_COMPACTION_MINUTES = 70;
-export const CLAUDE_RESUME_COMPACTION_TOKENS = 100_000;
+export {
+  resumeCompactionAvailableAtMs,
+  shouldOfferResumeCompaction,
+} from "@notcodex/shared/claudeCompaction";
 
 export function hasAvailableClaudeCompactionProvider(input: {
   readonly providers: ReadonlyArray<ProviderInstanceEntry>;
@@ -51,28 +53,6 @@ export function hasDismissedResumeCompaction(
         answer === CLAUDE_RESUME_COMPACTION_NEVER_ANSWER,
     );
   });
-}
-
-export function shouldOfferResumeCompaction(input: {
-  readonly provider: string | null | undefined;
-  readonly usedTokens: number | null | undefined;
-  readonly updatedAt: string | null | undefined;
-  readonly now: string;
-}): boolean {
-  if (
-    input.provider !== "claudeAgent" ||
-    (input.usedTokens ?? 0) < CLAUDE_RESUME_COMPACTION_TOKENS
-  ) {
-    return false;
-  }
-
-  const updatedAt = Date.parse(input.updatedAt ?? "");
-  const now = Date.parse(input.now);
-  return (
-    Number.isFinite(updatedAt) &&
-    Number.isFinite(now) &&
-    now - updatedAt >= CLAUDE_RESUME_COMPACTION_MINUTES * 60_000
-  );
 }
 
 export function formatContextWindowCompactionMessage(

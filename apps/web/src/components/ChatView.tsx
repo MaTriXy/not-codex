@@ -322,7 +322,7 @@ import { type ComposerBannerStackItem } from "./chat/ComposerBannerStack";
 import {
   hasAvailableClaudeCompactionProvider,
   hasDismissedResumeCompaction,
-  shouldOfferResumeCompaction,
+  resumeCompactionAvailableAtMs,
 } from "./chat/ContextWindowMeter.logic";
 import { deriveLatestContextWindowSnapshot, formatContextWindowTokens } from "../lib/contextWindow";
 import { ServerUpdateAction } from "./ServerUpdateAction";
@@ -380,7 +380,7 @@ import { useAtomCommand } from "../state/use-atom-command";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
 import { Button } from "./ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
-import { useNowMinute } from "../hooks/useNowMinute";
+import { useDeadlinePassed } from "../hooks/useDeadline";
 import {
   buildVersionMismatchDismissalKey,
   dismissServerUpdateFailure,
@@ -1407,7 +1407,6 @@ function ChatViewContent(props: ChatViewProps) {
   const timestampFormat = settings.timestampFormat;
   const navigate = useNavigate();
   const { resolvedTheme } = useTheme();
-  const nowMinute = useNowMinute();
   // Granular store selectors — avoid subscribing to prompt changes.
   const composerRuntimeMode = useComposerDraftStore(
     (store) => store.getComposerDraft(composerDraftTarget)?.runtimeMode ?? null,
@@ -2200,10 +2199,6 @@ function ChatViewContent(props: ChatViewProps) {
       : JSON.stringify([id, latestCheckpointCompletedAt]);
   }, [threadActivities, latestCheckpointCompletedAt]);
   const freshArm = useAtomValue(freshSessionArms).get(routeThreadKey);
-  const activeContextWindow = useMemo(
-    () => (freshArm ? null : deriveLatestContextWindowSnapshot(threadActivities)),
-    [freshArm, threadActivities],
-  );
   const agentSessionLive = phase !== "disconnected";
   const delegatedQuery = useEnvironmentQuery(
     isServerThread &&
@@ -2539,6 +2534,15 @@ function ChatViewContent(props: ChatViewProps) {
           (provider) => provider.instanceId === activeThread.providerSwitchTarget,
         )
       : undefined;
+  // A pending handoff still has the previous session's activity history.
+  // Its context size and cache lifetime cannot describe the destination.
+  const changingContext =
+    !!freshArm ||
+    (!!activeThread?.providerSwitchTarget && activeThread.providerSwitchTarget !== currentInstance);
+  const activeContextWindow = useMemo(
+    () => (changingContext ? null : deriveLatestContextWindowSnapshot(threadActivities)),
+    [changingContext, threadActivities],
+  );
   const lockedProvider = switchTarget?.driver ?? sessionProvider;
   const unlockedSelectedProvider = resolveSelectableProvider(
     providerStatuses,
@@ -3107,6 +3111,19 @@ function ChatViewContent(props: ChatViewProps) {
           ? "Enable a Claude provider before compacting"
           : "Compacting is unavailable right now"
     : null;
+  const resumeCompactionAvailable = useDeadlinePassed(
+    activeContextWindow &&
+      phase !== "running" &&
+      !resumeCompactionPermanentlyDismissed &&
+      !nativeResumeCompactionDismissed
+      ? resumeCompactionAvailableAtMs({
+          provider: selectedProvider,
+          usedTokens: activeContextWindow.usedTokens,
+          updatedAt: activeContextWindow.updatedAt,
+          promptCacheTtlMs: activeContextWindow.promptCacheTtlMs,
+        })
+      : null,
+  );
   const resumeCompactionBannerItem = useMemo<ComposerBannerStackItem | null>(() => {
     if (
       !activeThread ||
@@ -3117,12 +3134,7 @@ function ChatViewContent(props: ChatViewProps) {
       nativeResumeCompactionDismissed ||
       pendingUserInputs.length > 0 ||
       phase === "running" ||
-      !shouldOfferResumeCompaction({
-        provider: selectedProvider,
-        usedTokens: activeContextWindow.usedTokens,
-        updatedAt: activeContextWindow.updatedAt,
-        now: `${nowMinute}:00.000Z`,
-      })
+      !resumeCompactionAvailable
     ) {
       return null;
     }
@@ -3167,12 +3179,11 @@ function ChatViewContent(props: ChatViewProps) {
     composerRef,
     dismissedResumeCompactionKeys,
     nativeResumeCompactionDismissed,
-    nowMinute,
+    resumeCompactionAvailable,
     pendingUserInputs.length,
     phase,
     resumeCompactionKey,
     resumeCompactionPermanentlyDismissed,
-    selectedProvider,
   ]);
   const visibleComposerBannerItems = useMemo(
     () =>

@@ -3744,7 +3744,8 @@ describe("ClaudeAdapterLive", () => {
     });
     return Effect.gen(function* () {
       const adapter = yield* ClaudeAdapter;
-      const runtimeEventsFiber = yield* Stream.take(adapter.streamEvents, 7).pipe(
+      const runtimeEventsFiber = yield* adapter.streamEvents.pipe(
+        Stream.takeUntil((e) => e.type === "turn.completed"),
         Stream.runCollect,
         Effect.forkChild,
       );
@@ -3824,7 +3825,12 @@ describe("ClaudeAdapterLive", () => {
 
       const runtimeEvents = Array.from(yield* Fiber.join(runtimeEventsFiber));
       assert.equal(getContextUsageCalls, 0);
-      const usageEvent = runtimeEvents.find((event) => event.type === "thread.token-usage.updated");
+      const reports = runtimeEvents.filter((event) => event.type === "thread.token-usage.updated");
+      assert.deepEqual(
+        reports.map((e) => e.payload.usage.usedTokens),
+        [100, 200, 200],
+      );
+      const usageEvent = reports.at(-1);
       assert.equal(usageEvent?.type, "thread.token-usage.updated");
       if (usageEvent?.type === "thread.token-usage.updated") {
         assert.deepEqual(usageEvent.payload.usage, {
@@ -3850,7 +3856,8 @@ describe("ClaudeAdapterLive", () => {
     const harness = makeHarness();
     return Effect.gen(function* () {
       const adapter = yield* ClaudeAdapter;
-      const runtimeEventsFiber = yield* Stream.take(adapter.streamEvents, 9).pipe(
+      const runtimeEventsFiber = yield* adapter.streamEvents.pipe(
+        Stream.takeUntil((e) => e.type === "turn.completed"),
         Stream.runCollect,
         Effect.forkChild,
       );
@@ -3890,6 +3897,19 @@ describe("ClaudeAdapterLive", () => {
         session_id: "sdk-session-compacted-usage",
         uuid: "compact-boundary-usage",
       } as unknown as SDKMessage);
+      // The SDK may replay the old assistant after the compact boundary.
+      harness.query.emit({
+        type: "assistant",
+        session_id: "sdk-session-compacted-usage",
+        uuid: "late-snapshot",
+        parent_tool_use_id: null,
+        message: {
+          id: "assistant-message-compacted-usage",
+          role: "assistant",
+          content: [],
+          usage: { input_tokens: 180, output_tokens: 20 },
+        },
+      } as unknown as SDKMessage);
       harness.query.emit({
         type: "result",
         subtype: "success",
@@ -3913,6 +3933,12 @@ describe("ClaudeAdapterLive", () => {
       } as unknown as SDKMessage);
 
       const runtimeEvents = Array.from(yield* Fiber.join(runtimeEventsFiber));
+      assert.deepEqual(
+        runtimeEvents
+          .filter((e) => e.type === "thread.token-usage.updated")
+          .map((e) => e.payload.usage.usedTokens),
+        [200, 40, 40],
+      );
       const finalUsageEvent = runtimeEvents.findLast(
         (event) => event.type === "thread.token-usage.updated",
       );
@@ -4910,6 +4936,121 @@ describe("ClaudeAdapterLive", () => {
           configured || variable,
         );
         assert.equal(environment.CLAUDE_CODE_AUTO_COMPACT_WINDOW, variable);
+      }).pipe(
+        Effect.provideService(Random.Random, makeDeterministicRandomService()),
+        Effect.provide(harness.layer),
+      );
+    });
+  }
+
+  for (const [mode, lifetime] of [
+    ["short", 300000],
+    ["long", 3600000],
+    ["unknown", undefined],
+    ["late", 300000],
+    ["snapshot", 300000],
+    ["reset", undefined],
+  ] as const) {
+    it.effect("tracks Claude stream usage and cache timing (" + mode + ")", () => {
+      const harness = makeHarness();
+      return Effect.gen(function* () {
+        const adapter = yield* ClaudeAdapter;
+        const events = yield* adapter.streamEvents.pipe(
+          Stream.takeUntil((event) => event.type === "turn.completed"),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        yield* adapter.startSession({
+          threadId: THREAD_ID,
+          provider: ProviderDriverKind.make("claudeAgent"),
+          runtimeMode: "full-access",
+        });
+        yield* adapter.sendTurn({ threadId: THREAD_ID, input: "continue", attachments: [] });
+        const session_id = "session-cache";
+        const frame = (event: unknown, parent_tool_use_id: string | null = null) =>
+          harness.query.emit({
+            type: "stream_event",
+            session_id,
+            uuid: "stream",
+            parent_tool_use_id,
+            event,
+          } as unknown as SDKMessage);
+        const snapshot = (id: string, usage: unknown) =>
+          harness.query.emit({
+            type: "assistant",
+            session_id,
+            uuid: "snapshot-" + id,
+            parent_tool_use_id: null,
+            message: { id, model: "claude-sonnet-4-6", role: "assistant", content: [], usage },
+          } as unknown as SDKMessage);
+        const counts = {
+          input_tokens: 100,
+          cache_creation_input_tokens: 300,
+          cache_read_input_tokens: 101000,
+          output_tokens: 1,
+          cache_creation: {
+            ephemeral_1h_input_tokens: mode === "long" ? 300 : 0,
+            ephemeral_5m_input_tokens: mode === "unknown" ? 0 : 300,
+          },
+        };
+        const delayed = mode === "late" || mode === "snapshot";
+        frame({ type: "message_start", message: { id: "main", usage: delayed ? null : counts } });
+        frame({ type: "message_delta", usage: null });
+        frame({ type: "message_delta", usage: {} });
+        frame({ type: "message_delta", usage: { input_tokens: 650000 } }, "child");
+        frame({
+          type: "message_delta",
+          usage:
+            mode === "late"
+              ? { ...counts, output_tokens: 19 }
+              : { output_tokens: 19, input_tokens: null },
+        });
+        if (mode === "snapshot") snapshot("main", counts);
+        frame({ type: "message_delta", usage: { output_tokens: 31 } });
+        snapshot("main", { input_tokens: 1, output_tokens: 1 });
+        if (mode === "reset") {
+          frame({ type: "message_start", message: { id: "next", usage: {} } });
+          frame({ type: "message_delta", usage: { output_tokens: 2 } });
+          frame({ type: "message_delta", usage: { input_tokens: 111000, output_tokens: 80 } });
+        }
+        harness.query.emit({
+          type: "result",
+          subtype: "success",
+          session_id,
+          num_turns: 1,
+          result: "done",
+          is_error: false,
+          duration_ms: 1234,
+          duration_api_ms: 1000,
+          stop_reason: "end_turn",
+          usage: { input_tokens: 417000, output_tokens: 3000 },
+          modelUsage: { "claude-sonnet-4-6": { contextWindow: 1000000, maxOutputTokens: 64000 } },
+        } as unknown as SDKMessage);
+        harness.query.finish();
+        const reports = Array.from(yield* Fiber.join(events)).filter(
+          (e) => e.type === "thread.token-usage.updated",
+        );
+        const last = reports.at(-1)?.payload.usage;
+        assert.equal(last?.usedTokens, mode === "reset" ? 111080 : 101431);
+        assert.equal(last?.totalProcessedTokens, 420000);
+        assert.equal(last?.promptCacheTtlMs, lifetime);
+        const live = reports.slice(0, -1);
+        assert.isTrue(live.some((e) => e.payload.usage.usedTokens === 101419));
+        assert.isTrue(
+          live.every(
+            (e) => e.payload.usage.usedTokens >= 101400 && e.payload.usage.usedTokens <= 111080,
+          ),
+        );
+        if (lifetime) {
+          const expiry = Date.parse(last?.promptCacheExpiresAt ?? "");
+          assert.isTrue(Number.isFinite(expiry));
+          const measuredLifetime = expiry - Date.parse(live[0]!.createdAt);
+          assert.isAtMost(measuredLifetime, lifetime);
+          assert.isAbove(measuredLifetime, lifetime - 10000);
+          assert.isTrue(
+            live.every((e) => e.payload.usage.promptCacheExpiresAt === last?.promptCacheExpiresAt),
+          );
+        } else assert.isUndefined(last?.promptCacheExpiresAt);
       }).pipe(
         Effect.provideService(Random.Random, makeDeterministicRandomService()),
         Effect.provide(harness.layer),
