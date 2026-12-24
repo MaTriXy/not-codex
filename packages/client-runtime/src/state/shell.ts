@@ -6,6 +6,7 @@ import {
   type ServerConfig,
 } from "@notcodex/contracts";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -19,6 +20,7 @@ import { connectionProjectionPhase } from "../connection/model.ts";
 import { EnvironmentSupervisor } from "../connection/supervisor.ts";
 import * as ConnectionWakeups from "../connection/wakeups.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
+import type { CachedShellSnapshot, ShellCacheOrigin } from "../platform/orchestrationCache.ts";
 import { EnvironmentCacheStore } from "../platform/persistence.ts";
 import { requireReplayCompletion } from "./replayCompletion.ts";
 import { subscribeDynamic } from "../rpc/client.ts";
@@ -50,23 +52,53 @@ function shellStatusForSnapshot(
 
 const SHELL_SYNCHRONIZATION_ERROR_MESSAGE = "Could not synchronize environment data.";
 
+const CACHE_RESUME_MAX_AGE_MILLIS = 12 * 60 * 60 * 1000;
+
+function shellIdentity(session: RpcSession | null, environmentId: EnvironmentId) {
+  const environment = session?.environment;
+  if (environment?.environmentId !== environmentId || environment.databaseMigration === undefined)
+    return;
+  return {
+    serverVersion: environment.serverVersion,
+    databaseMigration: environment.databaseMigration,
+  };
+}
+
+function canResumeFrom(
+  origin: ShellCacheOrigin | undefined,
+  identity: ReturnType<typeof shellIdentity>,
+  now: number,
+) {
+  if (!origin || !identity) return false;
+  const age = now - origin.snapshotAt;
+  return (
+    age >= 0 &&
+    age < CACHE_RESUME_MAX_AGE_MILLIS &&
+    origin.serverVersion === identity.serverVersion &&
+    origin.databaseMigration === identity.databaseMigration
+  );
+}
+
 export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")(function* () {
   const supervisor = yield* EnvironmentSupervisor;
   const cache = yield* EnvironmentCacheStore;
   const snapshotLoader = yield* ShellSnapshotLoader;
   const wakeups = yield* Effect.serviceOption(ConnectionWakeups.ConnectionWakeups);
   const environmentId = supervisor.target.environmentId;
-  const cachedSnapshot = yield* cache.loadShell(environmentId).pipe(
+  const cached = yield* cache.loadShell(environmentId).pipe(
     Effect.catch((error) =>
       Effect.logWarning("Could not load cached environment shell.").pipe(
         Effect.annotateLogs({
           environmentId,
           ...safeErrorLogAttributes(error),
         }),
-        Effect.as(Option.none<OrchestrationShellSnapshot>()),
+        Effect.as(Option.none<CachedShellSnapshot>()),
       ),
     ),
   );
+  const origin = yield* Ref.make(Option.getOrUndefined(cached)?.origin);
+  const cachedSnapshot = Option.map(cached, ({ origin: _origin, ...snapshot }) => snapshot);
+  const awaitingCompletion = yield* Ref.make(false);
   const state = yield* SubscriptionRef.make<EnvironmentShellState>({
     snapshot: cachedSnapshot,
     status: shellStatusForSnapshot(cachedSnapshot),
@@ -76,12 +108,19 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   const activeSubscriptionSession = yield* Ref.make<RpcSession | null>(null);
   const refresh = yield* Queue.sliding<void>(1);
   const needsSnapshot = yield* Ref.make(false);
-  const persistence = yield* Queue.sliding<OrchestrationShellSnapshot>(1);
-
-  const persist = Effect.fn("EnvironmentShellState.persist")(function* (
-    snapshot: OrchestrationShellSnapshot,
-  ) {
-    yield* cache.saveShell(environmentId, snapshot).pipe(
+  // Queue the origin with its rows. A new connection can change the origin
+  // before the debounced write of the previous session runs.
+  interface PendingSave {
+    readonly snapshot: OrchestrationShellSnapshot;
+    readonly origin: ShellCacheOrigin | undefined;
+  }
+  const persistence = yield* Queue.sliding<PendingSave>(1);
+  const save = (snapshot: OrchestrationShellSnapshot) =>
+    Ref.get(origin).pipe(
+      Effect.flatMap((current) => Queue.offer(persistence, { snapshot, origin: current })),
+    );
+  const persist = Effect.fn("EnvironmentShellState.persist")(function* (pending: PendingSave) {
+    yield* cache.saveShell(environmentId, pending.snapshot, pending.origin).pipe(
       Effect.catch((error) =>
         Effect.logWarning("Could not persist environment shell cache.").pipe(
           Effect.annotateLogs({
@@ -137,6 +176,15 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   ) {
     const current = yield* SubscriptionRef.get(state);
     if (item.kind !== "snapshot" && (yield* Ref.get(needsSnapshot))) return;
+    if (item.kind === "snapshot-required") {
+      // The next attempt must load HTTP. A cursor obtained from that request
+      // never asks for another refusal, even if the log rolls over again.
+      yield* Ref.set(origin, undefined);
+      yield* Ref.set(lastAuthoritativeSession, null);
+      yield* setSynchronizing;
+      yield* Queue.offer(refresh, undefined);
+      return;
+    }
     if (item.kind === "synchronized") {
       if (Option.isNone(current.snapshot)) return;
       const snapshot = {
@@ -149,7 +197,9 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         status: "live",
         error: Option.none(),
       });
-      yield* Queue.offer(persistence, snapshot);
+      yield* Ref.set(awaitingCompletion, false);
+      yield* Ref.set(lastAuthoritativeSession, yield* Ref.get(activeSubscriptionSession));
+      yield* save(snapshot);
       return;
     }
     const nextSnapshot =
@@ -167,6 +217,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
       (nextSnapshot === null || nextSnapshot.snapshotSequence < item.sequence)
     ) {
       yield* Ref.set(needsSnapshot, true);
+      yield* Ref.set(origin, undefined);
       yield* Ref.set(lastAuthoritativeSession, null);
       yield* setSynchronizing;
       yield* Queue.offer(refresh, undefined);
@@ -176,19 +227,29 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
       return;
     }
 
-    yield* SubscriptionRef.set(state, {
-      snapshot: Option.some(nextSnapshot),
-      status: "live",
-      error: Option.none(),
-    });
     if (item.kind === "snapshot") {
       yield* Ref.set(needsSnapshot, false);
       const session = yield* Ref.get(activeSubscriptionSession);
-      if (session !== null) {
-        yield* Ref.set(lastAuthoritativeSession, session);
-      }
+      const identity = shellIdentity(session, environmentId);
+      yield* Ref.set(
+        origin,
+        identity && item.snapshot.eventLogId && item.snapshot.projectIdentities
+          ? { ...identity, snapshotAt: yield* Clock.currentTimeMillis }
+          : undefined,
+      );
+      yield* Ref.set(lastAuthoritativeSession, session);
+    } else if (item.kind === "project-upserted" || item.kind === "project-removed") {
+      // The server's digest describes exactly the original project rows.
+      yield* Ref.set(origin, undefined);
     }
-    yield* Queue.offer(persistence, nextSnapshot);
+
+    const waiting = yield* Ref.get(awaitingCompletion);
+    yield* SubscriptionRef.set(state, {
+      snapshot: Option.some(nextSnapshot),
+      status: waiting ? "synchronizing" : "live",
+      error: Option.none(),
+    });
+    if (!waiting) yield* save(nextSnapshot);
   });
 
   const foregroundResubscriptions = Option.match(wakeups, {
@@ -203,17 +264,22 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
       Effect.fn("EnvironmentShellState.makeSubscribeInput")(function* (session) {
         yield* Ref.set(activeSubscriptionSession, session);
         yield* setSynchronizing;
-        // A patch arrived without its row. Start with an authoritative socket
-        // snapshot and use complete rows until the next normal subscription.
-        if (yield* Ref.get(needsSnapshot)) return {};
+        const identity = shellIdentity(session, environmentId);
+        yield* Ref.set(awaitingCompletion, identity !== undefined);
+        const marker = identity ? { requestCompletionMarker: true } : {};
+        // A patch arrived without its row. Start with a complete socket snapshot.
+        if (yield* Ref.get(needsSnapshot)) return marker;
 
-        // Foreground resubscriptions on the same live session resume from the
-        // in-memory cursor. A replacement session reloads the authoritative
-        // HTTP snapshot so a valid cursor cannot preserve incomplete cache.
-        const hasAuthoritativeSnapshot = (yield* Ref.get(lastAuthoritativeSession)) === session;
-        let canResume = hasAuthoritativeSnapshot;
         let current = yield* SubscriptionRef.get(state);
-        if (!hasAuthoritativeSnapshot || Option.isNone(current.snapshot)) {
+        const held = Option.getOrUndefined(current.snapshot);
+        const reusable =
+          held?.eventLogId !== undefined &&
+          held.projectIdentities !== undefined &&
+          canResumeFrom(yield* Ref.get(origin), identity, yield* Clock.currentTimeMillis);
+        // Older servers can resume in memory on the same connection only.
+        let canResume =
+          reusable || (!identity && (yield* Ref.get(lastAuthoritativeSession)) === session);
+        if (!canResume || Option.isNone(current.snapshot)) {
           const prepared = yield* SubscriptionRef.get(supervisor.prepared).pipe(
             Effect.flatMap(
               Option.match({
@@ -229,8 +295,13 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
             ),
           );
           const httpSnapshot = yield* snapshotLoader.load(prepared);
-          if (Option.isSome(httpSnapshot)) {
-            yield* applyItem({ kind: "snapshot", snapshot: httpSnapshot.value });
+          if (
+            Option.isSome(httpSnapshot) &&
+            (!identity || httpSnapshot.value.eventLogId !== undefined)
+          ) {
+            yield* applyItem({ kind: "snapshot", snapshot: httpSnapshot.value }).pipe(
+              Effect.uninterruptible,
+            );
             canResume = true;
             current = yield* SubscriptionRef.get(state);
           }
@@ -239,7 +310,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         // If the authoritative refresh failed, omit the cached cursor so the
         // socket fallback sends a complete snapshot for this new session.
         if (!canResume || Option.isNone(current.snapshot)) {
-          return { acceptShellDeltas: true, compactShell: true, compactIds: true };
+          return { acceptShellDeltas: true, compactShell: true, compactIds: true, ...marker };
         }
         const { eventLogId } = current.snapshot.value;
         if (eventLogId === undefined)
@@ -253,16 +324,27 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
           compactShell: true,
           compactIds: true,
           afterSequence: current.snapshot.value.snapshotSequence,
+          ...(reusable
+            ? {
+                httpSnapshotFallback: true as const,
+                knownProjectIdentities: held.projectIdentities,
+              }
+            : {}),
           ...(eventLogId === undefined ? {} : { eventLogId, requestCompletionMarker: true }),
         };
       }),
       {
-        prepareStream: requireReplayCompletion,
+        // Apply inside the switched subscription so buffered items from an old
+        // connection cannot mutate a replacement session's snapshot or origin.
+        prepareStream: (stream, input) =>
+          requireReplayCompletion(stream, input).pipe(
+            Stream.tap((item) => applyItem(item).pipe(Effect.uninterruptible)),
+          ),
         onExpectedFailure: (cause) => setStreamError(Cause.squash(cause)),
         retryExpectedFailureAfter: "250 millis",
         resubscribe: Stream.merge(foregroundResubscriptions, Stream.fromQueue(refresh)),
       },
-    ).pipe(Stream.runForEach(applyItem)),
+    ).pipe(Stream.runDrain),
   );
   yield* SubscriptionRef.changes(supervisor.state).pipe(
     Stream.runForEach((connectionState) => {

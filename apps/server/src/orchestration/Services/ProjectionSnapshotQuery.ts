@@ -158,6 +158,12 @@ export interface ProjectionSnapshotQueryShape {
     workspaceRoot: string,
   ) => Effect.Effect<Option.Option<OrchestrationProject>, ProjectionRepositoryError>;
 
+  /** Resolve just the project rows to validate a saved shell without reading threads. */
+  readonly getShellProjects?: () => Effect.Effect<
+    ReadonlyArray<OrchestrationProjectShell>,
+    ProjectionRepositoryError
+  >;
+
   /**
    * Read a single active project shell row by id.
    */

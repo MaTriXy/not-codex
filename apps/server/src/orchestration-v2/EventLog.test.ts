@@ -14,6 +14,11 @@ it.layer(NodeSqliteClient.layerMemory())("V2 event log identity", (it) => {
         (event_id,aggregate_kind,stream_id,stream_version,event_type,occurred_at,actor_kind,payload_json,metadata_json)
         VALUES (${id},'thread',${id},1,'thread.deleted','now','server','{}','{}')`;
       const original = yield* startEventLog;
+      const [migration] = yield* sql<{
+        head: number;
+      }>`SELECT max(migration_id) AS head FROM effect_sql_migrations`;
+      assert.isNumber(original.databaseMigration);
+      assert.equal(original.databaseMigration, migration?.head);
       yield* append("survives");
       const lost = yield* Effect.gen(function* () {
         yield* sql`SAVEPOINT backup`;

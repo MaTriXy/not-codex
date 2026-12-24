@@ -1,4 +1,7 @@
+// @effect-diagnostics nodeBuiltinImport:off
+import * as NodeCrypto from "node:crypto";
 import type {
+  OrchestrationProjectShell,
   OrchestrationShellStreamItem,
   OrchestrationThreadShell,
   OrchestrationThreadShellPatch,
@@ -6,6 +9,16 @@ import type {
 } from "@notcodex/contracts";
 import * as Equal from "effect/Equal";
 import * as Stream from "effect/Stream";
+
+export function projectIdentitiesDigest(
+  projects: ReadonlyArray<Pick<OrchestrationProjectShell, "id" | "repositoryIdentity">>,
+): string {
+  const hash = NodeCrypto.createHash("sha256");
+  for (const project of projects) {
+    hash.update(JSON.stringify([project.id, project.repositoryIdentity ?? null]));
+  }
+  return hash.digest("base64url");
+}
 
 const MAX_PATCH_FIELDS = 12;
 const MAX_TRACKED_THREADS = 2048;

@@ -3,6 +3,7 @@ import * as SqlClient from "effect/unstable/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
 export interface EventLog {
+  readonly databaseMigration?: number;
   readonly id: string;
   readonly holds: (id: string, sequence: number) => boolean;
 }
@@ -11,6 +12,11 @@ export interface EventLog {
 // database can reuse sequence numbers, even beyond the previous head.
 export const startEventLog = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  // Read the applied schema after migrations, including newer compatible
+  // migrations that a previous server may have installed.
+  const [migration] = yield* sql<{
+    head: number | null;
+  }>`SELECT max(migration_id) AS head FROM effect_sql_migrations`;
   const runs = yield* Effect.gen(function* () {
     yield* sql`INSERT INTO orchestration_v2_event_log_runs (id, started_after)
       SELECT lower(hex(randomblob(16))), coalesce(max(sequence), 0) FROM orchestration_events`;
@@ -25,6 +31,7 @@ export const startEventLog = Effect.gen(function* () {
   );
   return {
     id: runs.at(-1)!.id,
+    ...(migration?.head == null ? {} : { databaseMigration: migration.head }),
     holds: (id, sequence) => sequence <= (ends.get(id) ?? -1),
   } satisfies EventLog;
 });

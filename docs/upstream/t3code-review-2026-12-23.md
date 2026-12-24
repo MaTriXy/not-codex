@@ -2953,6 +2953,20 @@ previews for Codex, ACP and Claude. Preserve failure details and task identity.
 Test with large outputs in a copy of the database. Check that clients receive
 short previews and the database retains the original outputs.
 
+## Resuming the project and thread list
+
+The changes from `9557ab46c5` and part of `2482b03a01` let web and mobile
+reuse saved lists. Check the environment ID, server version and database
+migration. Require a full snapshot less than 12 hours old. A replay does
+not extend that limit. Older entries remain available offline.
+
+The server checks the event log and repository identities before replay.
+If it refuses the saved list, the client requests one HTTP snapshot.
+If HTTP fails, the socket sends a complete list. Keep the list in the
+synchronizing state until the server confirms the replay.
+
+Loading threads while the socket connects remains open.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `d35c71d1b9`. The

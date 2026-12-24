@@ -57,6 +57,37 @@ function makeDatabase() {
 }
 
 describe("mobile SQLite environment cache store", () => {
+  it.effect(
+    "keeps the server origin with the saved shell and accepts earlier offline-only rows",
+    () =>
+      Effect.gen(function* () {
+        const memory = makeDatabase();
+        const store = yield* make().pipe(Effect.provideService(MobileDatabase, memory.database));
+        const origin = { serverVersion: "1.2.3", databaseMigration: 86, snapshotAt: 12345 };
+        const shell = {
+          eventLogId: "log",
+          snapshotSequence: 7,
+          projectIdentities: "identities",
+          projects: [],
+          threads: [],
+          updatedAt: "2026-12-01T00:00:00.000Z",
+        };
+        yield* store.saveShell(ENVIRONMENT_ID, shell, origin);
+        expect(yield* store.loadShell(ENVIRONMENT_ID)).toEqual(Option.some({ ...shell, origin }));
+        const key = cacheId(ENVIRONMENT_ID, "shell", "snapshot");
+        memory.values.set(
+          key,
+          JSON.stringify({ environmentId: ENVIRONMENT_ID, schemaVersion: 1, snapshot: shell }),
+        );
+        expect(yield* store.loadShell(ENVIRONMENT_ID)).toEqual(Option.some(shell));
+        memory.values.set(
+          key,
+          JSON.stringify({ environmentId: "another", schemaVersion: 1, snapshot: shell, origin }),
+        );
+        expect(yield* store.loadShell(ENVIRONMENT_ID)).toEqual(Option.none());
+      }),
+  );
+
   it.effect("round-trips schema-validated VCS refs", () =>
     Effect.gen(function* () {
       const memory = makeDatabase();

@@ -31,7 +31,14 @@ export function requireReplayCompletion<A extends { readonly kind: string }, E>(
             ),
         }),
         Effect.map((items) => {
-          if (items.some((item) => item.kind === "synchronized" || item.kind === "thread-missing"))
+          if (
+            items.some(
+              (item) =>
+                item.kind === "synchronized" ||
+                item.kind === "thread-missing" ||
+                item.kind === "snapshot-required",
+            )
+          )
             waiting = false;
           return items;
         }),

@@ -3,7 +3,11 @@ import * as FileSystem from "effect/FileSystem";
 import { workspaceDirectoryStatus } from "./orchestration-v2/WorkspaceActivity.ts";
 import { canReplay, logIdentity, synchronizedStream } from "./orchestration-v2/EventLog.ts";
 import { withLiveTextDeltas } from "./orchestration-v2/ThreadStream.ts";
-import { shellStreamForSubscriber, shellWireMarkers } from "./orchestration-v2/ShellStream.ts";
+import {
+  projectIdentitiesDigest,
+  shellStreamForSubscriber,
+  shellWireMarkers,
+} from "./orchestration-v2/ShellStream.ts";
 import { clientCommandOptions } from "./orchestration/ClientOrigin.ts";
 import * as Cause from "effect/Cause";
 import * as Crypto from "effect/Crypto";
@@ -1053,7 +1057,10 @@ const makeWsRpcLayer = (
         const settings = ServerSettings.redactServerSettingsForClient(
           yield* serverSettings.getSettings,
         );
-        const environment = yield* serverEnvironment.getDescriptor;
+        const descriptor = yield* serverEnvironment.getDescriptor;
+        const databaseMigration = orchestrationEngine.eventLog?.databaseMigration;
+        const environment =
+          databaseMigration === undefined ? descriptor : { ...descriptor, databaseMigration };
         const auth = yield* serverAuth.getDescriptor();
         const availableEditors: ReadonlyArray<EditorId> = yield* resolveAvailableEditorsForConfig(
           externalLauncher.resolveAvailableEditors(),
@@ -1598,6 +1605,20 @@ const makeWsRpcLayer = (
                     ),
                   );
                 if (changes !== undefined) {
+                  // A checkout can change remote identity without an event.
+                  // Never send any replay rows before deciding to refuse it.
+                  if (input.httpSnapshotFallback && input.knownProjectIdentities !== undefined) {
+                    if (!projectionSnapshotQuery.getShellProjects)
+                      return Stream.make({ kind: "snapshot-required" as const });
+                    const projects = yield* projectionSnapshotQuery
+                      .getShellProjects()
+                      .pipe(Effect.orElseSucceed(() => undefined));
+                    if (
+                      !projects ||
+                      projectIdentitiesDigest(projects) !== input.knownProjectIdentities
+                    )
+                      return Stream.make({ kind: "snapshot-required" as const });
+                  }
                   const rows = yield* coalesceShellEvents(changes);
                   return shellStreamForSubscriber(
                     synchronizedStream(
@@ -1611,12 +1632,18 @@ const makeWsRpcLayer = (
                   );
                 }
               }
+              if (input.httpSnapshotFallback && input.afterSequence !== undefined)
+                return Stream.make({ kind: "snapshot-required" as const });
               const snapshot = yield* loadSnapshot;
               return shellStreamForSubscriber(
                 synchronizedStream(
                   Stream.make({
                     kind: "snapshot" as const,
-                    snapshot: { ...snapshot, ...logIdentity(orchestrationEngine.eventLog) },
+                    snapshot: {
+                      ...snapshot,
+                      projectIdentities: projectIdentitiesDigest(snapshot.projects),
+                      ...logIdentity(orchestrationEngine.eventLog),
+                    },
                   }),
                   liveAfter(snapshot.snapshotSequence),
                   orchestrationEngine.eventLog,
