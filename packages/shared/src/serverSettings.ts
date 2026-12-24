@@ -164,6 +164,7 @@ export function applyServerSettingsPatch(
   const selectionPatch = patch.textGenerationModelSelection;
   const {
     automaticGitFetchInterval,
+    defaultModelSelection,
     initializeThreadSettlement,
     mcpServers,
     setProjectMcpServer,
@@ -208,6 +209,7 @@ export function applyServerSettingsPatch(
   }
   const nextWithReplacements = {
     ...next,
+    ...(defaultModelSelection !== undefined ? { defaultModelSelection } : {}),
     disabledSkills,
     projectSettingsOverrides: projects as ServerSettings["projectSettingsOverrides"],
     mcpServers: servers,

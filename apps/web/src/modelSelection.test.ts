@@ -6,6 +6,7 @@ import { deriveEffectiveComposerModelState } from "./composerDraftStore";
 import { getComposerProviderState } from "./components/chat/composerProviderState";
 import { deriveProviderInstanceEntries } from "./providerInstances";
 import {
+  automationModelCatalog,
   implicitDraftModelSelection,
   getAppModelOptionsForInstance,
   getCustomModelOptionsByInstance,
@@ -58,6 +59,46 @@ function settingsWithProviderInstances(): UnifiedSettings {
     },
   };
 }
+
+describe("automation model catalog", () => {
+  const codex = provider({ instanceId: "codex", models: ["one", "two", "three", "old"] });
+  it("removes unavailable, disabled, missing, signed out and removed instances", () => {
+    const entries = automationModelCatalog(DEFAULT_UNIFIED_SETTINGS, [
+      { ...codex, availability: "unavailable" },
+      { ...codex, enabled: false },
+      { ...codex, installed: false },
+      { ...codex, status: "error" },
+      { ...codex, auth: { status: "unauthenticated" } },
+      provider({ instanceId: "removed", models: ["gone"] }),
+    ]);
+    expect(entries).toEqual([]);
+  });
+  it("honors visibility, ordering, legacy flags and custom choices per instance", () => {
+    const catalog = automationModelCatalog(
+      {
+        ...settingsWithProviderInstances(),
+        providerModelPreferences: {
+          [codex.instanceId]: { hiddenModels: ["one"], modelOrder: ["three", "two"] },
+          [ProviderInstanceId.make("claude_openrouter")]: {
+            hiddenModels: ["openai/gpt-5.5"],
+            modelOrder: [],
+          },
+        },
+      },
+      [
+        {
+          ...codex,
+          models: codex.models.map((model) => ({ ...model, isLegacy: model.slug === "old" })),
+        },
+        provider({ instanceId: "claude_openrouter" }),
+      ],
+    );
+    expect(catalog.map((entry) => entry.models.map((model) => model.slug))).toEqual([
+      ["three", "two"],
+      ["openai/gpt-5.5"],
+    ]);
+  });
+});
 
 describe("instance-scoped model selection", () => {
   it("keeps custom models on the provider instance that declared them", () => {

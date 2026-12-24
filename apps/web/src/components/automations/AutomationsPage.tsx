@@ -1,5 +1,7 @@
 import {
   AutomationId,
+  type ModelSelection,
+  type EnvironmentId,
   type AutomationDefinition,
   type AutomationDefinitionDraft,
   type AutomationRun,
@@ -30,6 +32,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
+import { AutomationModelPicker, useAutomationModel } from "./AutomationModelPicker";
 import { ensureLocalApi } from "../../localApi";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { automationEnvironment } from "../../state/automations";
@@ -60,6 +63,7 @@ const TERMINAL_STATUSES = new Set<AutomationRun["status"]>([
 export interface EditorState {
   readonly id: string;
   readonly projectId: string;
+  readonly modelSelection: ModelSelection | null;
   readonly name: string;
   readonly description: string;
   readonly prompt: string;
@@ -104,6 +108,7 @@ export function emptyAutomationEditor(projectId = ""): EditorState {
   return {
     id: "",
     projectId,
+    modelSelection: null,
     name: "",
     description: "",
     prompt: "",
@@ -145,6 +150,7 @@ export function automationEditorFromDefinition(definition: AutomationDefinition)
   return {
     ...emptyAutomationEditor(definition.projectId),
     id: definition.id,
+    modelSelection: definition.modelSelection,
     name: definition.name,
     description: definition.description ?? "",
     prompt: definition.prompt,
@@ -393,6 +399,9 @@ function scheduleLabel(schedule: AutomationSchedule): string {
 function DefinitionEditor({
   editor,
   isExisting,
+  environmentId,
+  savedModel,
+  message,
   projects,
   saving,
   onChange,
@@ -401,15 +410,27 @@ function DefinitionEditor({
 }: {
   editor: EditorState;
   isExisting: boolean;
+  environmentId: EnvironmentId;
+  savedModel: ModelSelection | undefined;
+  message: string | null;
   projects: ReturnType<typeof useProjects>;
   saving: boolean;
   onChange: (next: EditorState) => void;
   onCancel: () => void;
-  onSave: () => void;
+  onSave: (selection: ModelSelection) => void;
 }) {
   const update = <K extends keyof EditorState>(key: K, value: EditorState[K]) =>
     onChange({ ...editor, [key]: value });
   const selectedProject = projects.find((project) => project.id === editor.projectId);
+  const model = useAutomationModel(
+    environmentId,
+    selectedProject?.defaultModelSelection ?? null,
+    editor.modelSelection,
+  );
+  const keepSavedModel =
+    savedModel &&
+    savedModel.instanceId === model.selection?.instanceId &&
+    savedModel.model === model.selection.model;
   const terminalType =
     editor.completionType === "follow-until-complete"
       ? editor.followUntilType
@@ -428,7 +449,8 @@ function DefinitionEditor({
   const valid =
     editor.name.trim().length > 0 &&
     editor.prompt.trim().length > 0 &&
-    selectedProject?.defaultModelSelection != null &&
+    selectedProject != null &&
+    (model.active != null || keepSavedModel === true) &&
     (editor.scheduleType !== "once" || editor.runAt.length > 0) &&
     (editor.scheduleType !== "calendar" || editor.weekdays.length > 0) &&
     (terminalType !== "goal-signal" || editor.goalMarker.trim().length > 0) &&
@@ -503,12 +525,13 @@ function DefinitionEditor({
               onChange={(event) => update("prompt", event.currentTarget.value)}
               placeholder="Describe the outcome, constraints, checks, and definition of done…"
             />
-            <p className="mt-1.5 text-xs text-muted-foreground">
-              Provider:{" "}
-              {selectedProject?.defaultModelSelection
-                ? `${selectedProject.defaultModelSelection.instanceId} · ${selectedProject.defaultModelSelection.model}`
-                : "Configure a default provider on this project first."}
-            </p>
+          </div>
+          <div>
+            <FieldLabel>Model</FieldLabel>
+            <AutomationModelPicker
+              state={model}
+              onChange={(value) => update("modelSelection", value)}
+            />
           </div>
         </section>
 
@@ -861,7 +884,17 @@ function DefinitionEditor({
           <Button variant="ghost" onClick={onCancel}>
             Cancel
           </Button>
-          <Button disabled={!valid || saving} onClick={onSave}>
+          {message ? (
+            <span role="alert" className="text-sm text-destructive">
+              {message}
+            </span>
+          ) : null}
+          <Button
+            disabled={!valid || saving}
+            onClick={() => {
+              if (model.selection) onSave(model.selection);
+            }}
+          >
             {saving ? <LoaderCircleIcon className="size-4 animate-spin" /> : null}
             {isExisting ? "Save changes" : "Create automation"}
           </Button>
@@ -872,8 +905,12 @@ function DefinitionEditor({
 }
 
 export function AutomationsPage() {
-  const navigate = useNavigate();
   const environmentId = useActiveEnvironmentId();
+  return <EnvironmentAutomations key={environmentId} environmentId={environmentId} />;
+}
+
+function EnvironmentAutomations({ environmentId }: { environmentId: EnvironmentId | null }) {
+  const navigate = useNavigate();
   const allProjects = useProjects();
   const projects = useMemo(
     () => allProjects.filter((project) => project.environmentId === environmentId),
@@ -957,10 +994,10 @@ export function AutomationsPage() {
     setMessage(null);
   };
 
-  const save = async () => {
+  const save = async (modelSelection: ModelSelection) => {
     if (!editor || !environmentId) return;
     const project = projects.find((candidate) => candidate.id === editor.projectId);
-    if (!project?.defaultModelSelection) return;
+    if (!project) return;
     setSaving(true);
     setMessage(null);
     const completion = automationCompletionFromEditor(editor);
@@ -971,7 +1008,7 @@ export function AutomationsPage() {
       description: editor.description.trim() || null,
       enabled: editor.enabled,
       prompt: editor.prompt.trim(),
-      modelSelection: project.defaultModelSelection,
+      modelSelection,
       runtimeMode: editor.runtimeMode,
       schedule: automationScheduleFromEditor(editor),
       execution: {
@@ -995,7 +1032,7 @@ export function AutomationsPage() {
         onFailed: editor.notifyFailed,
       },
     };
-    const existing = definitions.some((definition) => definition.id === editor.id);
+    const existing = editor.id.length > 0;
     const result = existing
       ? await updateDefinition({
           environmentId,
@@ -1056,12 +1093,15 @@ export function AutomationsPage() {
     return (
       <DefinitionEditor
         editor={editor}
-        isExisting={definitions.some((definition) => definition.id === editor.id)}
+        environmentId={environmentId}
+        isExisting={editor.id.length > 0}
+        savedModel={definitions.find((definition) => definition.id === editor.id)?.modelSelection}
+        message={message}
         projects={projects}
         saving={saving}
         onChange={setEditor}
         onCancel={() => setEditor(null)}
-        onSave={() => void save()}
+        onSave={(selection) => void save(selection)}
       />
     );
   }
@@ -1247,21 +1287,25 @@ export function AutomationsPage() {
                       <Button
                         size="sm"
                         variant="outline"
-                        onClick={() =>
+                        onClick={() => {
+                          setMessage(null);
                           setEditor({
                             ...automationEditorFromDefinition(selected),
                             id: "",
                             name: `${selected.name} copy`,
                             enabled: false,
-                          })
-                        }
+                          });
+                        }}
                       >
                         Duplicate
                       </Button>
                       <Button
                         size="sm"
                         variant="outline"
-                        onClick={() => setEditor(automationEditorFromDefinition(selected))}
+                        onClick={() => {
+                          setMessage(null);
+                          setEditor(automationEditorFromDefinition(selected));
+                        }}
                       >
                         Edit
                       </Button>

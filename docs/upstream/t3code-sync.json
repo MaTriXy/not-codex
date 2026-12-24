@@ -7683,6 +7683,16 @@
       "sha": "0c320fcdc6670ea7962c8e4fdc0055f0502a759f",
       "disposition": "defer",
       "notes": "Share the on-demand gateway across Codex, Claude, Cursor, Grok and local OpenCode. Mobile controls, additional adapters and port attribution remain open."
+    },
+    {
+      "sha": "0b3711d08d3c9fe7e98ce692a8996a8aa9d579bd",
+      "disposition": "defer",
+      "notes": "Share scheduled task selection across the web and desktop editor. Mobile task controls and provider-specific aliases remain open."
+    },
+    {
+      "sha": "8e7e882638f34d4daa02bd4b64aef903eb761265",
+      "disposition": "port",
+      "notes": "Skip hidden scheduled task defaults, prefer the same instance for fallback and preserve visible custom models and saved choices."
     }
   ]
 }
