@@ -2498,7 +2498,7 @@ Keep an active monitor visible while it produces more output.
 Stop and settlement clear finished work. A queued cancellation leaves the active run alone.
 
 The transport test uses an isolated relay client and a test clock.
-Review pull request watches and routing for side chat questions separately.
+Review pull request watches and browser notifications separately.
 
 ## V2 activity delivery and recovery
 
@@ -2524,6 +2524,26 @@ A snoozed result stays silent if it finished during the snooze interval.
 
 Tests use local HTTP requests, simulated time and isolated server storage.
 Verify delivery to a physical device separately after deployment.
+
+## Child requests on the parent card
+
+Show the parent's own requests first.
+Then show the newest request from a local child.
+Keep the parent title and open the requesting thread when the user selects the request.
+The link uses the existing access checks.
+Keep questions that the parent already manages on the parent.
+
+Verify the project and active assignment at each step.
+Stop at a missing, archived or ambiguous parent.
+Never follow a link to another server for this decision.
+Restore the original request time when a sibling finishes.
+Avoid a second alert for an old parent result.
+
+A side chat can publish its own result.
+Clear that result when work resumes.
+Only a new publish can announce a result that the relay has not seen before.
+Match the server, thread, phase and timestamp before sending the alert.
+Refresh the card when the visible threads or their phases change.
 
 ## Continuing the review
 

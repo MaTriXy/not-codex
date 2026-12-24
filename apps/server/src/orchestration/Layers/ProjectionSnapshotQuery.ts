@@ -2837,6 +2837,30 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
 
   const getBackgroundWait = (id: ThreadId) =>
     backgroundWait(threadBackgroundLiveness.getBackgroundTasks(id));
+  // A side chat belongs to its source. A delegated turn belongs to the
+  // parent of that run only. Never follow an unverified or remote thread ID.
+  const waitAncestors = Effect.fnUntraced(function* (
+    child: OrchestrationThreadShell,
+    parentId: ThreadId | null,
+  ) {
+    const seen = new Set<ThreadId>([child.id]);
+    const path: ThreadId[] = [];
+    while (parentId) {
+      if (seen.has(parentId)) return [];
+      seen.add(parentId);
+      const row = yield* getThreadShellById(parentId);
+      if (Option.isNone(row) || row.value.projectId !== child.projectId || row.value.archivedAt)
+        return [];
+      path.push(parentId);
+      if (row.value.sideChatOf) {
+        parentId = row.value.sideChatOf.threadId;
+      } else {
+        const owner = yield* readAwarenessRun(sql, parentId, false);
+        parentId = owner?.localParent ?? null;
+      }
+    }
+    return path;
+  });
   return {
     getAwarenessThreadById: (threadId) =>
       sql
@@ -2852,18 +2876,45 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
               : null;
             // Reuse the request-card lifecycle, including stale provider responses.
             // Only read pinned activities for threads that actually need user action.
+            if (Option.isNone(thread) || thread.value.archivedAt) return { thread, run };
+            const shell = thread.value;
+            const parent = shell.sideChatOf?.threadId ?? run?.localParent ?? null;
+            const localTask = run?.localParent != null;
             let waitId: string | null = null;
-            if (
-              Option.isSome(thread) &&
-              (thread.value.hasPendingApprovals || thread.value.hasPendingUserInput)
-            ) {
-              const kind = thread.value.hasPendingApprovals
+            let waitAt: string | null = null;
+            let coordinatorQuestion = false;
+            if (shell.hasPendingApprovals || shell.hasPendingUserInput) {
+              const kind = shell.hasPendingApprovals
                 ? "approval.requested"
                 : "user-input.requested";
               const requests = yield* listPinnedThreadActivityRowsByThread({ threadId });
-              waitId = requests.findLast((row) => row.kind === kind)?.activityId ?? null;
+              let cards = requests.filter((row) => row.kind === kind);
+              // A delegated provider question can belong to the coordinator.
+              // Never suppress a simultaneous approval or a user-only card.
+              if (localTask && kind === "user-input.requested" && cards.length > 0) {
+                const managed = yield* sql<{
+                  id: string;
+                }>`SELECT activity_id AS id FROM orchestration_v2_live_task_questions
+                 WHERE child_thread_id=${threadId} AND activity_id IN ${sql.in(cards.map((row) => row.activityId))}`;
+                const ids = new Set(managed.map((row) => row.id));
+                cards = cards.filter((row) => !ids.has(row.activityId));
+                coordinatorQuestion = cards.length === 0;
+              }
+              const card = cards.at(-1);
+              waitId = card?.activityId ?? null;
+              waitAt = card?.createdAt ?? null;
             }
-            return { thread, run, waitId };
+            const background = threadBackgroundLiveness.getInputRequest(threadId);
+            if (!waitId && background) {
+              waitId = background.id;
+              waitAt = background.at;
+              coordinatorQuestion = false;
+            }
+            const waiting =
+              !coordinatorQuestion &&
+              (shell.hasPendingApprovals || shell.hasPendingUserInput || background != null);
+            const ancestors = waiting && parent ? yield* waitAncestors(shell, parent) : [];
+            return { thread, run, waitId, waitAt, coordinatorQuestion, localTask, ancestors };
           }),
         )
         .pipe(

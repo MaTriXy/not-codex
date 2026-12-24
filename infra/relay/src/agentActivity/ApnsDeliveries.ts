@@ -1,4 +1,5 @@
 import type {
+  RelayAgentActivityState,
   RelayAgentActivityAggregateState,
   RelayAgentAwarenessPreferences,
   RelayDeliveryKind,
@@ -174,6 +175,19 @@ function alertAllowedForPhase(
   }
 }
 
+type Row = RelayAgentActivityAggregateState["activities"][number];
+type Published = { readonly published?: RelayAgentActivityState | null | undefined };
+const rowKey = (row: Row) => JSON.stringify([row.environmentId, row.threadId]);
+function isCurrentPublish(row: Row, state: Published["published"]) {
+  return (
+    state != null &&
+    row.environmentId === state.environmentId &&
+    row.threadId === state.threadId &&
+    row.phase === state.phase &&
+    row.updatedAt === state.updatedAt
+  );
+}
+
 // Alert copy for an update whose aggregate contains threads that were NOT in an
 // attention phase in the previously delivered aggregate. A null previous
 // aggregate means there is no known baseline (fresh registration, replay after
@@ -187,14 +201,12 @@ export function alertForAttentionTransition(input: {
     return null;
   }
   const previouslyAttention = new Set(
-    input.previousAggregate.activities
-      .filter((row) => isAttentionPhase(row.phase))
-      .map((row) => row.threadId),
+    input.previousAggregate.activities.filter((row) => isAttentionPhase(row.phase)).map(rowKey),
   );
   const newlyAttention = input.nextAggregate.activities.filter(
     (row) =>
       isAttentionPhase(row.phase) &&
-      !previouslyAttention.has(row.threadId) &&
+      !previouslyAttention.has(rowKey(row)) &&
       alertAllowedForPhase(input.preferences, row.phase),
   );
   const first = newlyAttention[0];
@@ -210,29 +222,25 @@ export function alertForAttentionTransition(input: {
   };
 }
 
-// Alert copy for an update whose aggregate contains threads that finished
-// (Done/Failed) since the previously delivered aggregate — the mid-flight
-// completion buzz while other agents keep the activity alive. Requires the
-// thread to have been present and non-terminal before, so a baseline-less
-// replay or a row that merely fell off the display cap never rings.
+// A side chat first appears when its result arrives. Only the row
+// being published can introduce an unseen result. Registration replays
+// and unrelated rows returning to the display window stay silent.
 function newlyTerminalRows(
   previousAggregate: RelayAgentActivityAggregateState | null,
   nextAggregate: RelayAgentActivityAggregateState,
-): ReadonlyArray<RelayAgentActivityAggregateState["activities"][number]> {
-  if (previousAggregate === null) {
-    return [];
-  }
+  published?: RelayAgentActivityState | null,
+): readonly Row[] {
   const previousPhases = new Map(
-    previousAggregate.activities.map((row) => [row.threadId, row.phase]),
+    previousAggregate?.activities.map((row) => [rowKey(row), row.phase]),
   );
   return nextAggregate.activities.filter((row) => {
     if (row.phase !== "completed" && row.phase !== "failed") {
       return false;
     }
-    const previousPhase = previousPhases.get(row.threadId);
-    return (
-      previousPhase !== undefined && previousPhase !== "completed" && previousPhase !== "failed"
-    );
+    const previousPhase = previousPhases.get(rowKey(row));
+    return previousPhase === undefined
+      ? isCurrentPublish(row, published)
+      : previousPhase !== "completed" && previousPhase !== "failed";
   });
 }
 
@@ -247,13 +255,19 @@ function isFreshTerminalRow(
   return updatedAtMs !== null && nowMs - updatedAtMs <= TERMINAL_NOTIFICATION_FRESHNESS_MS;
 }
 
-export function alertForNewlyTerminal(input: {
-  readonly previousAggregate: RelayAgentActivityAggregateState | null;
-  readonly nextAggregate: RelayAgentActivityAggregateState;
-  readonly preferences: RelayAgentAwarenessPreferences | null;
-  readonly nowMs: number;
-}): ApnsLiveActivityAlert | null {
-  const newlyTerminal = newlyTerminalRows(input.previousAggregate, input.nextAggregate).filter(
+export function alertForNewlyTerminal(
+  input: Published & {
+    readonly previousAggregate: RelayAgentActivityAggregateState | null;
+    readonly nextAggregate: RelayAgentActivityAggregateState;
+    readonly preferences: RelayAgentAwarenessPreferences | null;
+    readonly nowMs: number;
+  },
+): ApnsLiveActivityAlert | null {
+  const newlyTerminal = newlyTerminalRows(
+    input.previousAggregate,
+    input.nextAggregate,
+    input.published,
+  ).filter(
     (row) =>
       alertAllowedForPhase(input.preferences, row.phase) &&
       // Replays of old aggregates (server restarts, redeliveries) repaint
@@ -306,12 +320,13 @@ function shouldUpdateLiveActivity(input: {
   if (aggregateNeedsAttention(input.nextAggregate)) {
     return true;
   }
-  // A thread finishing must never be throttled away: when a completion and a
-  // new start land in the same window, activeCount is unchanged and the Done
-  // transition (and its alert) would otherwise be suppressed.
-  if (newlyTerminalRows(input.previousAggregate, input.nextAggregate).length > 0) {
-    return true;
-  }
+  // Keep the delivered baseline accurate when a result disappears and
+  // another arrives within the throttle window, even at a stable count.
+  const before = input.previousAggregate.activities;
+  const after = input.nextAggregate.activities;
+  if (before.length !== after.length) return true;
+  const phases = new Map(before.map((row) => [rowKey(row), row.phase]));
+  if (after.some((row) => phases.get(rowKey(row)) !== row.phase)) return true;
   const lastDeliveryAtMs =
     input.lastDeliveryAt === null
       ? null
@@ -330,11 +345,13 @@ function shouldUpdateLiveActivity(input: {
 // recently-finished thread) must not ring the device again.
 const TERMINAL_NOTIFICATION_FRESHNESS_MS = 2 * 60 * 1_000;
 
-function notificationForAggregate(input: {
+type ActivityDeliveryInput = Published & {
   readonly target: LiveActivities.TargetRow;
   readonly aggregate: RelayAgentActivityAggregateState | null;
   readonly nowMs: number;
-}): ApnsNotificationPayload | null {
+};
+
+function notificationForAggregate(input: ActivityDeliveryInput): ApnsNotificationPayload | null {
   if (!input.target.push_token || input.aggregate === null) {
     return null;
   }
@@ -342,7 +359,10 @@ function notificationForAggregate(input: {
   if (!preferences?.notificationsEnabled) {
     return null;
   }
-  const activity = input.aggregate.activities[0];
+  const activity =
+    input.published === undefined
+      ? input.aggregate.activities[0]
+      : input.aggregate.activities.find((row) => isCurrentPublish(row, input.published));
   if (!activity) {
     return null;
   }
@@ -377,11 +397,9 @@ function notificationForAggregate(input: {
 // "suppressed" means a Live Activity owns this state but no update is due
 // (unchanged or throttled); callers must not fall back to an alert push, or
 // every republish of a waiting aggregate would ring the device.
-function chooseLiveActivityDelivery(input: {
-  readonly target: LiveActivities.TargetRow;
-  readonly aggregate: RelayAgentActivityAggregateState | null;
-  readonly nowMs: number;
-}): ChosenLiveActivityDelivery | "suppressed" | null {
+function chooseLiveActivityDelivery(
+  input: ActivityDeliveryInput,
+): ChosenLiveActivityDelivery | "suppressed" | null {
   const preferences = parsePreferences(input.target.preferences_json);
   if (preferences?.liveActivitiesEnabled === false) {
     return input.target.activity_push_token
@@ -446,6 +464,7 @@ function chooseLiveActivityDelivery(input: {
             preferences,
           }) ??
           alertForNewlyTerminal({
+            published: input.published,
             previousAggregate,
             nextAggregate,
             preferences,
@@ -455,11 +474,7 @@ function chooseLiveActivityDelivery(input: {
     : "suppressed";
 }
 
-function chooseDelivery(input: {
-  readonly target: LiveActivities.TargetRow;
-  readonly aggregate: RelayAgentActivityAggregateState | null;
-  readonly nowMs: number;
-}): ChosenDelivery | null {
+function chooseDelivery(input: ActivityDeliveryInput): ChosenDelivery | null {
   const liveActivityDelivery = chooseLiveActivityDelivery(input);
   if (liveActivityDelivery === "suppressed") {
     return null;
@@ -668,11 +683,9 @@ function makeLiveActivityDeliveryRequest(
 export class ApnsDeliveries extends Context.Service<
   ApnsDeliveries,
   {
-    readonly sendForTarget: (input: {
-      readonly target: LiveActivities.TargetRow;
-      readonly aggregate: RelayAgentActivityAggregateState | null;
-      readonly nowMs: number;
-    }) => Effect.Effect<RelayDeliveryResult | null, ApnsDeliveryError>;
+    readonly sendForTarget: (
+      input: ActivityDeliveryInput,
+    ) => Effect.Effect<RelayDeliveryResult | null, ApnsDeliveryError>;
     readonly sendPushNotificationForTarget: (input: {
       readonly target: LiveActivities.TargetRow;
       readonly aggregate: RelayAgentActivityAggregateState | null;
@@ -1206,11 +1219,7 @@ export const make = Effect.gen(function* () {
         : Effect.succeed(null);
     }),
     sendForTarget: Effect.fnUntraced(function* (input) {
-      const delivery = chooseDelivery({
-        target: input.target,
-        aggregate: input.aggregate,
-        nowMs: input.nowMs,
-      });
+      const delivery = chooseDelivery(input);
       if (!delivery) {
         return null;
       }
@@ -1225,11 +1234,7 @@ export const make = Effect.gen(function* () {
         });
         return result;
       }
-      const notification = notificationForAggregate({
-        target: input.target,
-        aggregate: input.aggregate,
-        nowMs: input.nowMs,
-      });
+      const notification = notificationForAggregate(input);
       // The end event doubles as the "task finished" moment. When a companion
       // push notification is about to ring the device (below), the activity end
       // stays silent; otherwise the end itself carries the alert so LA-only

@@ -40,7 +40,14 @@ export interface AgentAwarenessRun {
   readonly monitoring: boolean;
 }
 
+export interface AgentAwarenessChildWait {
+  readonly phase: "waiting_for_approval" | "waiting_for_input";
+  readonly updatedAt: string;
+  readonly threadId: ThreadId;
+}
+
 export interface ProjectThreadAwarenessInput {
+  readonly childWait?: AgentAwarenessChildWait | null;
   readonly run?: AgentAwarenessRun | null;
   readonly environmentId: EnvironmentId;
   readonly project: Pick<OrchestrationProjectShell, "title">;
@@ -75,7 +82,9 @@ export function projectThreadAwareness(
   input: ProjectThreadAwarenessInput,
 ): AgentAwarenessState | null {
   const { environmentId, project, thread } = input;
-  const phase = resolveThreadAwarenessPhase(thread, input.run);
+  const own = threadRequestPhase(thread);
+  const child = own ? null : input.childWait;
+  const phase = own ?? child?.phase ?? resolveThreadAwarenessPhase(thread, input.run);
   if (!phase || thread.archivedAt) return null;
   // Compare to completion time. A delayed publish may run after the snooze expires.
   const completedAt = input.run?.completedAt ?? thread.latestTurn?.completedAt;
@@ -106,23 +115,31 @@ export function projectThreadAwareness(
     headline: headlineForPhase(phase),
     ...(detail === undefined ? {} : { detail }),
     modelTitle: thread.modelSelection.model,
-    updatedAt: thread.updatedAt,
-    deepLink: buildAgentAwarenessDeepLink({ environmentId, threadId: thread.id }),
+    updatedAt: child?.updatedAt ?? thread.updatedAt,
+    deepLink: buildAgentAwarenessDeepLink({
+      environmentId,
+      threadId: child?.threadId ?? thread.id,
+    }),
   };
+}
+
+export function threadRequestPhase(
+  thread: Pick<
+    ProjectThreadAwarenessInput["thread"],
+    "hasPendingApprovals" | "hasPendingUserInput" | "backgroundTasks"
+  >,
+): AgentAwarenessChildWait["phase"] | null {
+  if (thread.hasPendingApprovals) return "waiting_for_approval";
+  if (thread.hasPendingUserInput || backgroundWait(thread.backgroundTasks) === "input")
+    return "waiting_for_input";
+  return null;
 }
 
 function resolveThreadAwarenessPhase(
   thread: ProjectThreadAwarenessInput["thread"],
   run: AgentAwarenessRun | null | undefined,
 ): AgentAwarenessPhase | null {
-  if (thread.hasPendingApprovals) {
-    return "waiting_for_approval";
-  }
-  if (thread.hasPendingUserInput) {
-    return "waiting_for_input";
-  }
   const wait = backgroundWait(thread.backgroundTasks);
-  if (wait === "input") return "waiting_for_input";
   if (run?.status === "failed") return "failed";
   if (
     run?.stopRequested ||

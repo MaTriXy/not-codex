@@ -79,6 +79,11 @@ const readLink = (secrets: ServerSecretStore["Service"]) =>
   });
 
 export interface ActivityUpdate {
+  readonly refresh: readonly ThreadId[];
+  readonly hiddenChild: boolean;
+  readonly resumed: boolean;
+  readonly childRequest: boolean;
+  readonly resultKey: string | null;
   readonly state: RelayAgentActivityState | null;
   readonly identity: string;
   readonly settledResult?: {
@@ -99,6 +104,7 @@ export const makeActivityDelivery = Effect.fn("AgentActivityDelivery.make")(func
   ListError,
   SendError,
 >(input: {
+  reset: () => void;
   secrets: ServerSecretStore["Service"];
   read: (id: ThreadId) => Effect.Effect<ActivityUpdate, ReadError>;
   active: Effect.Effect<readonly ThreadId[], ListError>;
@@ -127,8 +133,10 @@ export const makeActivityDelivery = Effect.fn("AgentActivityDelivery.make")(func
       updatedAt: string | null;
     }
   >();
+  // Clearing a child wait must not announce an already finished parent.
+  const previousResults = new Map<ThreadId, string>();
   const due = new Set<ThreadId>();
-  const holds = new Map<ThreadId, { identity: string; until: number }>();
+  const holds = new Map<ThreadId, { identity: string; until: number; unseen?: boolean }>();
   const attempts = new Map<ThreadId, number>();
   // null requests a configuration check, including changes made by the CLI.
   type Job = ThreadId | null;
@@ -182,6 +190,7 @@ export const makeActivityDelivery = Effect.fn("AgentActivityDelivery.make")(func
       // recovery state. A revoked credential cannot silence its replacement.
       if (changedOwner && !initial) {
         linkedAt = yield* Clock.currentTimeMillis;
+        input.reset();
         queued.clear();
         timers.clear();
         paused.clear();
@@ -189,6 +198,7 @@ export const makeActivityDelivery = Effect.fn("AgentActivityDelivery.make")(func
         published.clear();
         attempts.clear();
         holds.clear();
+        previousResults.clear();
         due.clear();
       }
       if (current && changedOwner) {
@@ -230,16 +240,43 @@ export const makeActivityDelivery = Effect.fn("AgentActivityDelivery.make")(func
 
   const deliver = Effect.fnUntraced(function* (current: ActivityLink, id: ThreadId, now: number) {
     const update = yield* input.read(id);
+    for (const next of update.refresh) yield* enqueue(next);
+    const last = published.get(id);
+    // A hidden child normally has no relay row. Do not send a removal
+    // for each of its events. A previous result still needs clearing.
+    if (update.hiddenChild && !update.state && !last && !pending.has(id) && !attempts.has(id))
+      return;
+
     // Settlement can race the hold. Finish the already observed run once,
     // then remove its card. Never revive a different result or a stopped run.
     const held = holds.get(id);
+    // A side chat that resumes inside its first hold never put a card on
+    // the relay. Keep removals for recovered or uncertain deliveries.
+    if (update.resumed && held?.unseen && !attempts.has(id)) {
+      yield* mark(current.key, id, false);
+      holds.delete(id);
+      return;
+    }
     const settled =
       update.settledResult && held?.identity === update.settledResult.identity
         ? update.settledResult
         : null;
-    const { state, identity } = settled ?? update;
+    if (update.resultKey === null || previousResults.get(id) !== update.resultKey)
+      previousResults.delete(id);
+    if (
+      update.childRequest &&
+      update.resultKey &&
+      update.completedAt &&
+      update.state &&
+      Date.parse(update.completedAt) <= Date.parse(update.state.updatedAt)
+    ) {
+      previousResults.set(id, update.resultKey);
+    }
+    const oldResult =
+      previousResults.has(id) &&
+      (update.state?.phase === "completed" || update.state?.phase === "failed");
+    const { state, identity } = oldResult ? { state: null, identity: "null" } : (settled ?? update);
     const { waitId } = update;
-    const last = published.get(id);
     const terminal = state?.phase === "completed" || state?.phase === "failed";
     // A snapshot taken after restart must not announce historical results.
     if (
@@ -255,14 +292,17 @@ export const makeActivityDelivery = Effect.fn("AgentActivityDelivery.make")(func
       yield* mark(current.key, id, false);
       return;
     }
+    const unseen = !last && !pending.has(id) && !attempts.has(id);
     if (terminal || !state) yield* mark(current.key, id, true);
     // A continuation or a transient missing row can arrive immediately after
     // the terminal event. Confirm the same result on a fresh snapshot.
-    if (!state || state.phase === "completed") {
+    // Clear a previous side chat result immediately on resume. Otherwise
+    // two quick runs can appear as one uninterrupted completed state.
+    if ((!state && !update.resumed) || state?.phase === "completed") {
       const prior = holds.get(id);
       const until = prior?.identity === identity ? prior.until : now + 5000;
       if (now < until) {
-        holds.set(id, { identity, until });
+        holds.set(id, { identity, until, unseen: prior?.unseen ?? unseen });
         yield* schedule(id, until - now);
         return;
       }
@@ -274,6 +314,8 @@ export const makeActivityDelivery = Effect.fn("AgentActivityDelivery.make")(func
       : state && waiting && last?.phase === state.phase && last.waitId === waitId && last.updatedAt
         ? { ...state, updatedAt: last.updatedAt }
         : state;
+    // Even if the response is lost, the relay may have received this state.
+    if (held?.unseen) held.unseen = false;
     yield* input.send(current, id, payload).pipe(Effect.timeout("10 seconds"));
     holds.delete(id);
     due.delete(id);

@@ -32,6 +32,7 @@ export type ThreadBackgroundLiveness = "working" | "monitoring" | null;
 interface ThreadLivenessState {
   readonly working: Set<string>;
   readonly tasks: Map<string, BackgroundTaskRef>;
+  readonly inputs: Map<string, { id: EventId; at: string }>;
   readonly watches: Set<string>;
   readonly monitors: Set<string>;
 }
@@ -65,6 +66,7 @@ export class ThreadBackgroundLivenessService extends Context.Service<
       readonly threadId: string;
       readonly taskId: string;
       readonly activityId?: EventId;
+      readonly markedAt?: string;
       readonly wait?: BackgroundTaskWait | null | undefined;
       readonly createdAt?: string;
       readonly taskType: string | undefined;
@@ -73,6 +75,7 @@ export class ThreadBackgroundLivenessService extends Context.Service<
       readonly agentId?: string | undefined;
     }) => void;
 
+    readonly getInputRequest: (threadId: string) => { id: EventId; at: string } | null;
     readonly getBackgroundTasks: (threadId: string) => ReadonlyArray<BackgroundTaskRef> | null;
 
     /** A monitor wake must not announce completion for each output line. */
@@ -102,6 +105,7 @@ export function make(): ThreadBackgroundLivenessService["Service"] {
       watches: new Set(),
       monitors: new Set(),
       tasks: new Map(),
+      inputs: new Map(),
     };
     stateByThreadId.set(threadId, created);
     return created;
@@ -118,6 +122,7 @@ export function make(): ThreadBackgroundLivenessService["Service"] {
     }
     state.watches.delete(taskId);
     state.tasks.delete(taskId);
+    state.inputs.delete(taskId);
     state.working.delete(taskId);
     state.monitors.delete(taskId);
     if (state.working.size === 0 && state.monitors.size === 0) {
@@ -179,10 +184,19 @@ export function make(): ThreadBackgroundLivenessService["Service"] {
         }
         const task = state.tasks.get(input.taskId);
         if (task && input.wait !== undefined) {
+          if (input.wait === "input") {
+            state.inputs.set(input.taskId, {
+              id: input.activityId ?? task.activityId,
+              at: input.markedAt ?? input.createdAt ?? task.startedAt,
+            });
+          } else state.inputs.delete(input.taskId);
           const { wait: _previous, ...ref } = task;
           state.tasks.set(input.taskId, input.wait ? { ...ref, wait: input.wait } : ref);
         }
-      } else state.tasks.delete(input.taskId);
+      } else {
+        state.inputs.delete(input.taskId);
+        state.tasks.delete(input.taskId);
+      }
       const bucket =
         taskType !== undefined &&
         MONITOR_TASK_TYPES.has(taskType) &&
@@ -192,6 +206,16 @@ export function make(): ThreadBackgroundLivenessService["Service"] {
       bucket.add(input.taskId);
     },
 
+    getInputRequest: (threadId) => {
+      const state = stateByThreadId.get(threadId);
+      if (!state) return null;
+      let latest: { id: EventId; at: string } | null = null;
+      for (const mark of state.inputs.values()) {
+        if (!latest || mark.at > latest.at || (mark.at === latest.at && mark.id > latest.id))
+          latest = mark;
+      }
+      return latest;
+    },
     getBackgroundTasks: (threadId) => {
       const tasks = stateByThreadId.get(threadId)?.tasks;
       return tasks?.size ? Array.from(tasks.values()) : null;

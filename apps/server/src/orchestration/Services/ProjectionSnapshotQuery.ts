@@ -60,19 +60,24 @@ export interface ProjectionFullThreadDiffContext {
   readonly toCheckpointRef: CheckpointRef | null;
 }
 
+export interface AwarenessThread {
+  readonly thread: Option.Option<OrchestrationThreadShell>;
+  readonly run: import("@notcodex/shared/agentAwareness").AgentAwarenessRun | null;
+  readonly waitId?: string | null;
+  readonly waitAt?: string | null;
+  readonly ancestors?: readonly ThreadId[];
+  readonly coordinatorQuestion?: boolean;
+  readonly localTask?: boolean;
+}
+
 /**
  * ProjectionSnapshotQueryShape - Service API for read-model snapshots.
  */
 export interface ProjectionSnapshotQueryShape {
   /** Read the notification owner and its shell in the same transaction. */
-  readonly getAwarenessThreadById?: (threadId: ThreadId) => Effect.Effect<
-    {
-      readonly thread: Option.Option<OrchestrationThreadShell>;
-      readonly run: import("@notcodex/shared/agentAwareness").AgentAwarenessRun | null;
-      readonly waitId?: string | null;
-    },
-    ProjectionRepositoryError
-  >;
+  readonly getAwarenessThreadById?: (
+    threadId: ThreadId,
+  ) => Effect.Effect<AwarenessThread, ProjectionRepositoryError>;
   /** Read live background activity without loading shell rows for a whole project. */
   readonly hasBackgroundWork?: (threadId: ThreadId) => boolean;
   readonly getBackgroundWait?: (threadId: ThreadId) => BackgroundTaskWait | null;

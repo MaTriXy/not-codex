@@ -6202,6 +6202,44 @@ describe("ProviderCommandReactor", () => {
     });
   });
 
+  it("routes a marked side chat job through its parent and rejects stale or cyclic links", async () => {
+    const h = await createHarness();
+    await h.runEffect(h.engine.dispatch(sideChat));
+    const threadId = sideChat.threadId;
+    const job = {
+      threadId,
+      taskId: "job",
+      taskType: "local_bash",
+      status: undefined,
+      createdAt: sideChat.createdAt,
+    };
+    h.liveness.recordTaskLiveness({ ...job, kind: "started", activityId: EventId.make("job") });
+    const markedAt = "2026-10-01T10:00:00.000Z";
+    h.liveness.recordTaskLiveness({
+      ...job,
+      kind: "updated",
+      activityId: EventId.make("request"),
+      wait: "input",
+      markedAt,
+    });
+    expect(await h.awareness(threadId)).toMatchObject({
+      ancestors: [sideChat.sourceThreadId],
+      waitId: "request",
+      waitAt: markedAt,
+    });
+    const sql = await h.peerSql();
+    await h.runEffect(
+      sql`UPDATE projection_threads SET project_id='moved' WHERE thread_id=${threadId}`,
+    );
+    expect((await h.awareness(threadId)).ancestors).toEqual([]);
+    await h.runEffect(
+      sql`UPDATE projection_threads SET project_id=(SELECT project_id FROM projection_threads WHERE thread_id=${sideChat.sourceThreadId}) WHERE thread_id=${threadId}`,
+    );
+    await h.runEffect(
+      sql`UPDATE orchestration_v2_thread_forks SET source_json=json_set(source_json,'$.sideChatOf.threadId',${threadId}) WHERE thread_id=${threadId}`,
+    );
+    expect((await h.awareness(threadId)).ancestors).toEqual([]);
+  });
   it("opens a side chat before a stable turn and protects the shared folder", async () => {
     const h = await createHarness();
     const ack = await h.runEffect(h.engine.dispatch(sideChat));
@@ -7597,6 +7635,7 @@ describe("ProviderCommandReactor", () => {
     const turn = { ...turnFor("thread-1"), threadId };
     await makeActiveSessionSetter(h, turn, instance)(turnId);
     expect((await h.awareness(threadId)).run).toMatchObject({ status: "running", delegated: true });
+    expect((await h.awareness(threadId)).localTask).toBe(false);
     if (mode === "independent") {
       await finishTaskTurn(h, threadId, turnId, "Task complete.");
       expect((await h.awareness(threadId)).run).toMatchObject({
@@ -9205,6 +9244,10 @@ describe("ProviderCommandReactor", () => {
         ).rejects.toThrow();
         const active = await h.runEffect(tasks.status(scope, first.taskId));
         expect(active.pendingQuestionRequestIds).toHaveLength(1);
+        expect(await h.awareness(threadId)).toMatchObject({
+          coordinatorQuestion: true,
+          ancestors: [],
+        });
         expect(active.workState).toBe("needs_input");
         const queued = await h.runEffect(tasks.status(scope, second.taskId));
         expect(queued.workState).toBe("working");
@@ -9941,6 +9984,12 @@ describe("ProviderCommandReactor", () => {
       );
       await waitFor(() => seen.at(-1)?.tasks[0]?.needsInput === true, 2500);
       await waitFor(() => edges.at(-1)?.[0]?.status === "input", 2500);
+      expect(await h.awareness(threadId)).toMatchObject({
+        waitId: "panel-ask",
+        ancestors: [scope.threadId],
+        localTask: true,
+        coordinatorQuestion: false,
+      });
       const stop = {
         threadId: scope.threadId,
         taskId: task.taskId,
