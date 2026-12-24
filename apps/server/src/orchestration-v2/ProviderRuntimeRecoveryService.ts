@@ -1,3 +1,4 @@
+import { parkQuestions } from "./RecoveredQuestions.ts";
 import { restartFailureActivity } from "./ActiveRestart.ts";
 import { unconfirmedSteerActivity } from "./ActiveSteering.ts";
 import {
@@ -158,6 +159,7 @@ export const makeProviderRuntimeRecovery = Effect.gen(function* () {
               AND json_extract(payload_json,'$.runId')=${row.run_id} LIMIT 1`).length
           )
             yield* outbox.setQueueHeld(row.thread_id, true);
+          if (!session && (yield* parkQuestions(sql, row.thread_id, now)) === row.run_id) return;
           yield* outbox.runs.settle(row.run_id, "interrupted", now);
           yield* sql`UPDATE orchestration_v2_effect_outbox
           SET status='failed',last_error='Provider disconnected before acknowledging the send. Delivery is unknown.',

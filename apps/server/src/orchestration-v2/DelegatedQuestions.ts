@@ -27,6 +27,7 @@ export const PendingRequestInput = Schema.Struct({
     Schema.Record(TrimmedNonEmptyString, Schema.Union([answer, Schema.NonEmptyArray(answer)])),
   ),
 }).annotate({ parseOptions: { onExcessProperty: "error" } });
+export const decodeQuestionAnswers = Schema.decodeUnknownOption(PendingRequestInput.fields.answers);
 export const QuestionReply = Schema.Union([
   Schema.Struct({ requestId: EventId, questions: Schema.Array(UserInputQuestion) }),
   Schema.Struct({ sequence: Schema.Number }),

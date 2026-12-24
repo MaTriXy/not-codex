@@ -188,7 +188,7 @@ export const makeRunProjection = Effect.gen(function* () {
     }).pipe(Effect.mapError(invalidRun));
     yield* sql`UPDATE orchestration_v2_projection_run_attempts SET status='superseded',
       payload_json=json_set(payload_json,'$.status','superseded','$.completedAt',${at})
-      WHERE run_id=${run.id} AND attempt_id=${run.activeAttemptId} AND status='running'`;
+      WHERE run_id=${run.id} AND attempt_id=${run.activeAttemptId} AND status IN ('running','interrupted')`;
     yield* sql`UPDATE orchestration_v2_projection_runs SET status='queued',provider=${modelSelection.instanceId},provider_instance_id=${modelSelection.instanceId},provider_thread_id=NULL,payload_json=${payload}
       WHERE run_id=${run.id} AND status='running'`;
   });
@@ -212,6 +212,7 @@ export const makeRunProjection = Effect.gen(function* () {
       now,
       nativeThreadId,
       handoffId,
+      event.payload.recoveredAnswer,
     );
   });
 
@@ -223,6 +224,7 @@ export const makeRunProjection = Effect.gen(function* () {
     now: string,
     nativeThreadId: string | undefined,
     handoffId?: ContextHandoffId,
+    recoveredAnswer = false,
   ) {
     const { threadId, providerInstanceId } = run;
     // The existing adapters own one logical session per instance and thread.
@@ -240,7 +242,11 @@ export const makeRunProjection = Effect.gen(function* () {
       providerThreadId,
       providerTurnId: null,
       ...(nativeThreadId === undefined ? {} : { nativeThreadId }),
-      reason: ordinal === 1 ? "initial" : "steering_restart",
+      reason: recoveredAnswer
+        ? "provider_recovery"
+        : ordinal === 1
+          ? "initial"
+          : "steering_restart",
       status: "pending",
       startedAt: now,
       completedAt: null,

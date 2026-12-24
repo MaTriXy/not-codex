@@ -26,7 +26,8 @@ export const delegatedStopCandidates = (sql: SqlClient.SqlClient, scope: StopSco
         AND e.command_id GLOB 'delegate-*' AND ${stillDelegated(sql)}
         ${scope.parent ? sql`AND json_extract(e.metadata_json,'$.delegatedTask.parentThreadId')=${scope.parent}` : sql``}
         ${scope.child ? sql`AND e.aggregate_kind='thread' AND r.thread_id=${scope.child}` : sql``}
-        AND (r.status!='running' OR s.active_turn_id IS NOT NULL)
+        AND (r.status!='running' OR s.active_turn_id IS NOT NULL OR EXISTS(
+        SELECT 1 FROM orchestration_v2_recovered_questions q WHERE q.thread_id=r.thread_id AND q.run_id=r.run_id))
         AND ${parentStopped(sql)}
         AND NOT EXISTS (SELECT 1 FROM orchestration_events stopped WHERE stopped.aggregate_kind='thread'
           AND stopped.stream_id=e.stream_id AND stopped.sequence>e.sequence
