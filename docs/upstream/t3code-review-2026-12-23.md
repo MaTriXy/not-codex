@@ -2201,6 +2201,12 @@ The three-day default and the one-hour wait remain in effect. Users can disable 
 
 Project settlement scripts, a dedicated mobile list for settled threads and PR review watches remain open.
 
+### Draft thread subscriptions
+
+For `e77f42c111`, the web and desktop clients wait for a draft to enter the server thread list.
+The chat, terminal and Git controls use the same rule. Direct links to saved threads continue to work
+while the list loads. The first send keeps the existing Not Codex draft ID and provider selection.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `c50b0b4ef8`. The

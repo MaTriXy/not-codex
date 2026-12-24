@@ -1081,8 +1081,8 @@
     },
     {
       "sha": "e77f42c111dc40e0b208393957ebb23863330e2e",
-      "disposition": "defer",
-      "notes": "Defer to a web product batch so the behavior can be reconciled with Not Codex UI state, Automations, Loopy, and multi-provider flows."
+      "disposition": "port",
+      "notes": "Wait for the server thread entry before reading draft details in chat, terminals, branch controls and Git actions. Direct server links still load immediately."
     },
     {
       "sha": "10bca3f44e1be6a874438fe80badbad45cd00279",
