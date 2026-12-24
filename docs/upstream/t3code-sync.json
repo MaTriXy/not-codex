@@ -6685,6 +6685,16 @@
       "notes": "Bound background PR discovery with the upstream idle branch scheduler. The server settlement scheduler remains open."
     },
     {
+      "sha": "03fcd6265a3753ac955fed3df61a960c58b2ef00",
+      "disposition": "port",
+      "notes": "For an empty Claude provider wake, fork from the immediately preceding completed reply in the same instance and session. Check for persisted assistant output when the user starts a side chat."
+    },
+    {
+      "sha": "771ae9498d38de0f0b46ea019a3a79265be726fb",
+      "disposition": "reject",
+      "notes": "The upstream server checkout omits web source. Not Codex imports web source in apps/server/test/ActivityPayloadProjection.test.ts and installs Electron for its server tests. Keep those dependencies."
+    },
+    {
       "sha": "4e0c6b6833f0b7659bb8149b30b1cad8e57ca8f9",
       "disposition": "port",
       "notes": "Show Type your answer for free-text questions in the Not Codex mobile card. Preserve empty choices from the provider through the shared client parser. Not Codex uses the Expo mobile app."

@@ -146,6 +146,7 @@ interface ClaudeResumeState {
 interface ClaudeTurnState {
   // A subagent can emit the last SDK message. Only the parent reply is a fork boundary.
   forkPoint?: ClaudeForkPoint;
+  sawSubagent?: boolean;
   readonly turnId: TurnId;
   readonly startedAt: string;
   /**
@@ -2318,6 +2319,23 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       return;
     }
 
+    // The SDK can absorb a notification into a restart without producing a reply.
+    // Only an empty provider wake can reuse the preceding assistant UUID.
+    const previous = { sessionId: context.resumeSessionId, messageId: context.lastAssistantUuid };
+    const emptyWake =
+      turnState.synthetic &&
+      !turnState.sawSubagent &&
+      !turnState.items.length &&
+      !turnState.assistantTextBlockOrder.length &&
+      !turnState.compactedSinceLatestAssistantUsage &&
+      !context.inFlightTools.size &&
+      !resultHasActiveUsage &&
+      accumulatedTotalProcessedTokens === undefined &&
+      !Object.keys(result?.modelUsage ?? {}).length &&
+      !(result && "result" in result && result.result);
+    const forkPoint =
+      turnState.forkPoint ?? (emptyWake && isClaudeForkPoint(previous) ? previous : undefined);
+
     for (const [index, tool] of context.inFlightTools.entries()) {
       const toolStamp = yield* makeEventStamp();
       yield* offerRuntimeEvent({
@@ -2380,9 +2398,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       turnId: turnState.turnId,
       payload: {
         state: status,
-        ...(status === "completed" && turnState.forkPoint
-          ? { nativeForkPoint: turnState.forkPoint }
-          : {}),
+        ...(status === "completed" && forkPoint ? { nativeForkPoint: forkPoint } : {}),
         ...(unreadSteerIds?.length ? { unreadSteerIds } : {}),
         ...(result?.stop_reason !== undefined ? { stopReason: result.stop_reason } : {}),
         ...(result?.usage ? { usage: result.usage } : {}),
@@ -3035,6 +3051,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     const assistantParentToolUseId = (message as { parent_tool_use_id?: string | null })
       .parent_tool_use_id;
     if (assistantParentToolUseId !== null && assistantParentToolUseId !== undefined) {
+      if (context.turnState?.synthetic) context.turnState.sawSubagent = true;
       // The snapshot's message.model is the authoritative API model the
       // subagent actually ran on — refine the seeded launch-time value.
       const owningTaskId = agentIdForParentToolUse(context.taskAgents, assistantParentToolUseId);
