@@ -106,7 +106,7 @@ export interface ThreadDetailScreenProps {
   readonly mergeSourceTitle?: string | undefined;
   readonly forkSourceTitle?: string | undefined;
   readonly onNewSideChat?: (() => void) | undefined;
-  readonly onOpenSideChat?: (threadId: ThreadId) => void;
+  readonly onOpenSideChat?: (threadId: ThreadId, environmentId?: EnvironmentId) => void;
   readonly onMergeBack?: (() => void) | undefined;
   readonly onOpenForkSource?: (() => void) | undefined;
   readonly panelAgents: ReadonlyArray<RuntimeSubagent>;

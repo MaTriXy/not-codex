@@ -67,6 +67,7 @@ export const TaskResult = Schema.Struct({
   delivery: Schema.optionalKey(Schema.Literals(["started", "queued", "steered", "restarted"])),
   read: Schema.optionalKey(Schema.Boolean),
   liveOwnerTaskId: Schema.optionalKey(PeerTaskId),
+  model: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(512))),
   runId: RunId,
   status: OrchestrationV2RunStatus,
   workState: Schema.Literals(["working", "needs_input", "result_available"]),

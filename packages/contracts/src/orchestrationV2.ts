@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
 import {
+  EnvironmentId,
   EventId,
   CheckpointId,
   CheckpointRef,
@@ -173,9 +174,20 @@ export const DelegatedTaskSummary = Schema.Struct({
   summary: Schema.NullOr(Schema.String),
 });
 export type DelegatedTaskSummary = typeof DelegatedTaskSummary.Type;
+export const LinkedTaskSummary = Schema.Struct({
+  ...DelegatedTaskSummary.fields,
+  environmentId: EnvironmentId,
+  environmentLabel: Schema.String,
+  childThreadId: Schema.NullOr(ThreadId),
+  offline: Schema.Boolean,
+  stopping: Schema.Boolean,
+});
+export type LinkedTaskSummary = typeof LinkedTaskSummary.Type;
+
 export const DelegatedTaskSnapshot = Schema.Struct({
   threadId: ThreadId,
   tasks: Schema.Array(DelegatedTaskSummary),
+  linkedTasks: Schema.optionalKey(Schema.Array(LinkedTaskSummary)),
 });
 export type DelegatedTaskSnapshot = typeof DelegatedTaskSnapshot.Type;
 

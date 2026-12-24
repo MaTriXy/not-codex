@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   EventId,
   RunId,
+  EnvironmentId,
   ThreadId,
   type DelegatedTaskSnapshot,
   classifyTaskAgentKind,
@@ -971,6 +972,47 @@ describe("delegated task panel", () => {
       { threadId, taskId: "delegate-1", launchId: "launch-1", delegated: true },
     ]);
     expect(delegatedTaskAgents(task.childThreadId, snapshot)).toEqual([]);
+  });
+  it("keeps linked tasks scoped to the destination and stops them through the parent", () => {
+    const linked = {
+      ...task,
+      environmentId: EnvironmentId.make("remote"),
+      environmentLabel: "Workshop",
+      taskId: "remote-1",
+      offline: false,
+      stopping: false,
+    };
+    const agents = delegatedTaskAgents(threadId, { ...snapshot, linkedTasks: [linked] });
+    expect(agents).toHaveLength(2);
+    const remote = agents.find((a) => a.id === linked.taskId)!;
+    expect(remote).toMatchObject({
+      delegatedEnvironmentId: "remote",
+      delegatedEnvironmentLabel: "Workshop",
+      delegatedThreadId: task.childThreadId,
+    });
+    expect(canStopSubagent(remote) && subagentStopInput(threadId, remote)).toEqual({
+      threadId,
+      taskId: linked.taskId,
+      launchId: linked.launchId,
+      delegated: true,
+    });
+    const [offline] = delegatedTaskAgents(threadId, {
+      threadId,
+      tasks: [],
+      linkedTasks: [{ ...linked, childThreadId: null, offline: true, status: "preparing" }],
+    });
+    expect(offline?.delegatedThreadId).toBeUndefined();
+    expect(offline?.progress).toBe("Reconnecting");
+    expect(canStopSubagent(offline!) && subagentStopInput(threadId, offline!)).toMatchObject({
+      delegated: true,
+    });
+    const [stopped] = delegatedTaskAgents(threadId, {
+      threadId,
+      tasks: [],
+      linkedTasks: [{ ...linked, stopping: true }],
+    });
+    expect(stopped?.progress).toBe("Stopping");
+    expect(canStopSubagent(stopped!)).toBe(false);
   });
   it("shows queued delegated tasks with their own Stop handle", () => {
     const [queued] = delegatedTaskAgents(threadId, {

@@ -2415,7 +2415,7 @@ cancellation. The receiving worker also checks for expired and revoked clients.
 
 The remote task starts with the task text and no parent history.
 Review approvals on the receiving server. See [linked questions](#linked-questions) for task questions.
-Remote thread views and mobile link controls remain open.
+The Agents panel can open the child on connected devices. Mobile link management remains open.
 Keep the audit baseline unchanged.
 
 ### Linked follow-ups
@@ -2451,6 +2451,21 @@ The next successful poll reconciles open requests after a disconnection.
 A file-backed test checks restart after notification.
 The two-server test uses isolated databases, a Codex client and a simulated model.
 Keep approval decisions and questions that predate migration 075 on the receiving server.
+
+### Linked tasks in Agents
+
+Migration 076 adds display fields to outgoing tasks. Older tasks keep their existing IDs.
+The parent records when it first sees a running or completed task.
+The displayed model comes from the selected run. The provider can use a different model.
+
+Use one row per receiving environment and child thread.
+Show an active run first, then the oldest queued run, then the latest result.
+A live instruction shares the active row. A stale stop request for that instruction cannot interrupt the active run.
+Keep task status available on the parent while the receiving server reconnects.
+
+Open the child with the device's own connection to the receiving server.
+Send stop requests through the original parent and link.
+Review sidebar relationships, timeline tooltips and notification ownership separately.
 
 ## Continuing the review
 

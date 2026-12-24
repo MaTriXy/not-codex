@@ -2,8 +2,10 @@ import type {
   PendingRequestInput,
   PendingRequestResult,
 } from "../orchestration-v2/DelegatedQuestions.ts";
+import { ProjectionSnapshotQuery } from "../orchestration/Services/ProjectionSnapshotQuery.ts";
 import { remoteQuestions } from "./RemoteQuestions.ts";
 import type { EnvironmentId, ProviderInstanceId, ThreadId, RunId } from "@notcodex/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Clock from "effect/Clock";
 import * as Crypto from "effect/Crypto";
 import * as Effect from "effect/Effect";
@@ -58,6 +60,8 @@ const receipt = (row: Row): RemoteResult => ({
 
 export const makeRemoteDelegation = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  const feed = (yield* ProjectionSnapshotQuery).linkedTaskFeed;
+  const changed = (parent: ThreadId) => feed?.changed(parent) ?? Effect.void;
   const questions = remoteQuestions(sql);
   const links = yield* PeerLinks;
   const crypto = yield* Crypto.Crypto;
@@ -96,6 +100,7 @@ export const makeRemoteDelegation = Effect.gen(function* () {
     ) {
       const delay = Math.min(60000, 1000 * 2 ** Math.min(row.failures, 6));
       yield* sql`UPDATE peer_outgoing_tasks SET lease_until=0,failures=failures+1,next_check=${at + delay} WHERE task_id=${taskId} AND lease_until=${lease}`;
+      if (!row.failures) yield* changed(row.parent);
       return;
     }
     const result: RemoteResult =
@@ -111,19 +116,28 @@ export const makeRemoteDelegation = Effect.gen(function* () {
     // A live instruction shares its active task's notice. If the provider
     // returns it unread, the recovered queue entry has its own run instead.
     const joined = finished && "liveOwnerTaskId" in result && !!result.liveOwnerTaskId;
-    const pending =
-      "pendingQuestionRequestIds" in result ? result.pendingQuestionRequestIds : undefined;
-    const encoded = yield* encodeResult(result);
+    const { pendingQuestionRequestIds: pending, ...stored } =
+      "pendingQuestionRequestIds" in result
+        ? result
+        : { ...result, pendingQuestionRequestIds: undefined };
+    const encoded = yield* encodeResult(stored);
+    const child = "childThreadId" in result ? result.childThreadId : null;
+    const model = "model" in result ? (result.model ?? null) : null;
+    const started = result.status === "running";
+    const timestamp = DateTime.formatIso(DateTime.makeUnsafe(at));
     yield* sql.withTransaction(
       Effect.gen(function* () {
         const [accepted] =
-          yield* sql`UPDATE peer_outgoing_tasks SET deliver_after=CASE WHEN ${Number(joined)} THEN -1 ELSE deliver_after END,lease_until=0,request_json=NULL,result_json=${pending ? sql`json_remove(${encoded},'$.pendingQuestionRequestIds')` : sql`${encoded}`},finished=${Number(finished)},failures=0,
+          yield* sql`UPDATE peer_outgoing_tasks SET child_thread_id=coalesce(${child},child_thread_id),panel_model=coalesce(${model},panel_model),
+ started_at=coalesce(started_at,${started ? timestamp : null}),completed_at=${finished ? timestamp : null},
+ deliver_after=CASE WHEN ${Number(joined)} THEN -1 ELSE deliver_after END,lease_until=0,request_json=NULL,result_json=${encoded},finished=${Number(finished)},failures=0,
  next_check=CASE WHEN cancel_requested=1 THEN ${at} ELSE ${at + 2000} END WHERE task_id=${taskId} AND lease_until=${lease}
     RETURNING cancel_requested,detached`;
         if (accepted && !finished && !accepted.cancel_requested && !accepted.detached)
           yield* questions.reconcile(taskId, pending ?? []);
       }),
     );
+    if (row.failures || row.result !== encoded || row.cancel) yield* changed(row.parent);
   });
   const sweep = Effect.gen(function* () {
     const due = yield* sql<{
@@ -194,14 +208,16 @@ export const makeRemoteDelegation = Effect.gen(function* () {
     secret: string,
     request: PeerSubmission,
     fingerprint: string,
+    panel: { title: string | null; role: string | null; model: string | null },
     delay?: number,
   ) {
     const taskId = request.taskId;
     if (!taskAccess.canAccess(scope)) return yield* unknown();
     const body = yield* encodeRequest(request);
     const now = yield* Clock.currentTimeMillis;
-    yield* sql`INSERT OR IGNORE INTO peer_outgoing_tasks(task_id,environment_id,secret_name,parent_thread_id,parent_run_id,provider_instance_id,fingerprint,request_json,next_check,deliver_after)
- SELECT ${taskId},${environmentId},${secret},${parent.id},${source.runId},${scope.providerInstanceId},${fingerprint},${body},0,${delay === undefined ? 0 : now + delay + 1000}
+    yield* sql`INSERT OR IGNORE INTO peer_outgoing_tasks(task_id,environment_id,secret_name,parent_thread_id,parent_run_id,provider_instance_id,fingerprint,request_json,next_check,deliver_after,panel_title,panel_role,panel_model,requested_at,child_thread_id)
+ SELECT ${taskId},${environmentId},${secret},${parent.id},${source.runId},${scope.providerInstanceId},${fingerprint},${body},0,${delay === undefined ? 0 : now + delay + 1000},
+ ${panel.title},${panel.role},${panel.model},${DateTime.formatIso(DateTime.makeUnsafe(now))},${"threadId" in request ? request.threadId : null}
  FROM peer_links l JOIN orchestration_v2_projection_runs r ON r.run_id=${source.runId} AND r.thread_id=${parent.id} AND r.status='running'
  JOIN projection_threads t ON t.thread_id=r.thread_id AND t.deleted_at IS NULL AND t.archived_at IS NULL
  JOIN projection_thread_sessions s ON s.thread_id=t.thread_id AND s.active_turn_id=${source.turnId}
@@ -213,6 +229,7 @@ export const makeRemoteDelegation = Effect.gen(function* () {
  AND (e.event_type='thread.session-stop-requested' OR (e.event_type='thread.turn-interrupt-requested'
  AND json_extract(e.payload_json,'$.queuedMessageId') IS NULL
  AND coalesce(json_extract(e.payload_json,'$.runId'),r.run_id)=r.run_id)))`;
+    yield* changed(parent.id);
   });
   const send = Effect.fn("RemoteDelegation.send")(function* (
     tasks: Parent,
@@ -246,9 +263,12 @@ export const makeRemoteDelegation = Effect.gen(function* () {
       const rows = yield* sql<{
         environmentId: EnvironmentId;
         secret: string;
+        title: string | null;
+        role: string | null;
+        model: string | null;
         sourceTaskId: string;
         unread: number;
-      }>`SELECT n.environment_id AS environmentId,n.secret_name AS secret,n.task_id AS sourceTaskId,
+      }>`SELECT n.environment_id AS environmentId,n.secret_name AS secret,n.task_id AS sourceTaskId,n.panel_title AS title,n.panel_role AS role,n.panel_model AS model,
       n.finished=1 AND n.deliver_after>=0 AS unread
       FROM peer_outgoing_tasks n JOIN peer_links l ON l.secret_name=n.secret_name AND l.environment_id=n.environment_id
       WHERE n.parent_thread_id=${scope.threadId} AND n.provider_instance_id=${scope.providerInstanceId} AND n.detached=0
@@ -281,6 +301,7 @@ export const makeRemoteDelegation = Effect.gen(function* () {
           senderMode,
         },
         fingerprint,
+        source,
       );
     }
     const accepted = yield* owned(scope, taskId);
@@ -377,6 +398,7 @@ export const makeRemoteDelegation = Effect.gen(function* () {
         link.secret,
         request,
         fingerprint,
+        { title: input.title ?? null, role: input.role ?? null, model: model ?? null },
         waiting ? waitMs : undefined,
       );
     }

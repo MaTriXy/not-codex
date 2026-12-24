@@ -20,6 +20,7 @@
 import { canStopDelegatedTask, isLiveDelegatedTask } from "@notcodex/shared/backgroundTasks";
 import {
   EventId,
+  type EnvironmentId,
   type DelegatedTaskSnapshot,
   type ThreadId,
   type StopSubagentInput,
@@ -66,6 +67,8 @@ export interface SubagentRunHandles {
 }
 
 export interface RuntimeSubagent {
+  readonly delegatedEnvironmentId?: EnvironmentId;
+  readonly delegatedEnvironmentLabel?: string;
   readonly delegatedThreadId?: ThreadId;
   readonly archived?: boolean;
   readonly stopLaunchId?: EventId;
@@ -345,7 +348,7 @@ export function delegatedTaskAgents(
 ): readonly RuntimeSubagent[] {
   if (!snapshot || snapshot.threadId !== parent) return [];
   const agents = new Map<string, MutableAgent>();
-  return snapshot.tasks
+  return [...snapshot.tasks, ...(snapshot.linkedTasks ?? [])]
     .filter((task) => !task.archived || isLiveDelegatedTask(task))
     .map((task) => {
       const base = getOrCreate(
@@ -364,10 +367,17 @@ export function delegatedTaskAgents(
               ? "cancelled"
               : task.status;
       const stoppable = canStopDelegatedTask(task);
+      const remote = "environmentId" in task ? task : null;
       return {
         ...base,
         kind: "subagent" as const,
-        delegatedThreadId: task.childThreadId,
+        ...(task.childThreadId ? { delegatedThreadId: task.childThreadId } : {}),
+        ...(remote
+          ? {
+              delegatedEnvironmentId: remote.environmentId,
+              delegatedEnvironmentLabel: remote.environmentLabel,
+            }
+          : {}),
         archived: task.archived,
         ...(stoppable ? { stopLaunchId: task.launchId } : {}),
         activationCount: 1,
@@ -375,17 +385,21 @@ export function delegatedTaskAgents(
         startedAt: task.startedAt,
         completedAt: task.background ? null : task.completedAt,
         updatedAt: task.completedAt ?? task.startedAt ?? task.requestedAt,
-        progress: task.needsInput
-          ? task.status === "queued"
-            ? "Queue paused"
-            : "Needs input"
-          : task.background
-            ? "Working in background"
-            : task.status === "queued"
-              ? "Queued"
-              : status === "pending"
-                ? "Starting"
-                : null,
+        progress: remote?.stopping
+          ? "Stopping"
+          : remote?.offline
+            ? "Reconnecting"
+            : task.needsInput
+              ? task.status === "queued"
+                ? "Queue paused"
+                : "Needs input"
+              : task.background
+                ? "Working in background"
+                : task.status === "queued"
+                  ? "Queued"
+                  : status === "pending"
+                    ? "Starting"
+                    : null,
         result: task.background ? null : task.summary,
       };
     });
@@ -399,7 +413,9 @@ export function subagentStopInput(
     threadId,
     taskId: agent.id,
     launchId: agent.stopLaunchId,
-    ...(agent.delegatedThreadId ? { delegated: true as const } : {}),
+    ...(agent.delegatedThreadId || agent.delegatedEnvironmentId
+      ? { delegated: true as const }
+      : {}),
   };
 }
 

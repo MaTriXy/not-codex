@@ -6694,12 +6694,21 @@ function ChatViewContent(props: ChatViewProps) {
         />
       ) : activeRightPanelSurface?.kind === "agents" ? (
         <AgentsPanel
-          onOpenTask={(threadId) =>
+          onOpenTask={(threadId, destination) => {
+            if (destination && !environmentById.has(destination)) {
+              toastManager.add({
+                type: "info",
+                title: "Connect to the linked server to open this task",
+                description:
+                  "Add the server in Settings → Connections. You can still check progress here.",
+              });
+              return;
+            }
             void navigate({
               to: "/$environmentId/$threadId",
-              params: { environmentId: activeThreadRef.environmentId, threadId },
-            })
-          }
+              params: { environmentId: destination ?? activeThreadRef.environmentId, threadId },
+            });
+          }}
           model={agentPanelModel}
           environmentId={activeThreadRef.environmentId}
           threadId={activeThreadRef.threadId}

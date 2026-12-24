@@ -2,6 +2,7 @@ import type {
   BackgroundTaskRef,
   BackgroundTaskWait,
   DelegatedTaskSummary,
+  LinkedTaskSummary,
   OrchestrationThreadShell,
 } from "@notcodex/contracts";
 
@@ -31,15 +32,16 @@ export function needsBackgroundInput(
 }
 
 /** Interrupt only the original launch. Background work belongs to its provider. */
-export function canStopDelegatedTask(task: DelegatedTaskSummary): boolean {
+export function canStopDelegatedTask(task: DelegatedTaskSummary | LinkedTaskSummary): boolean {
   return (
+    !("stopping" in task && task.stopping) &&
     !task.archived &&
     !task.background &&
     ["preparing", "queued", "starting", "running"].includes(task.status)
   );
 }
 
-export function isLiveDelegatedTask(task: DelegatedTaskSummary): boolean {
+export function isLiveDelegatedTask(task: DelegatedTaskSummary | LinkedTaskSummary): boolean {
   return (
     task.background ||
     ["preparing", "queued", "starting", "running", "waiting"].includes(task.status)
