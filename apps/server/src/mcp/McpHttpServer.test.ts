@@ -11,6 +11,7 @@ import { HttpBody, HttpClient, HttpRouter, HttpServerResponse } from "effect/uns
 import * as Option from "effect/Option";
 import { ProjectId, type OrchestrationThreadShell } from "@notcodex/contracts";
 import { WorktreeRegistrationLive } from "./toolkits/worktree.ts";
+import { PullRequestService } from "../pullRequest/PullRequestService.ts";
 import { PullRequestRegistrationLive } from "./toolkits/pullRequest.ts";
 import { ProjectionSnapshotQuery } from "../orchestration/Services/ProjectionSnapshotQuery.ts";
 import { OrchestrationEngineService } from "../orchestration/Services/OrchestrationEngine.ts";
@@ -171,6 +172,7 @@ it.effect(
           }),
       }),
       Layer.mock(ProjectSetupScriptRunner)({}),
+      Layer.mock(PullRequestService)({}),
       Layer.mock(OrchestrationEngineService)({}),
       Layer.mock(VcsStatusBroadcaster)({}),
       SqlitePersistenceMemory,
@@ -200,6 +202,16 @@ it.effect(
             Effect.provideService(McpInvocationContext.McpInvocationContext, current),
             Effect.provideService(McpSchema.McpServerClient, client),
           );
+      const listPrs = (
+        args: Record<string, unknown>,
+        current: McpInvocationContext.McpInvocationScope = scope,
+      ) =>
+        server
+          .callTool({ name: "notcodex_list_thread_pull_requests", arguments: args })
+          .pipe(
+            Effect.provideService(McpInvocationContext.McpInvocationContext, current),
+            Effect.provideService(McpSchema.McpServerClient, client),
+          );
       const url = "https://github.com/owner/project/pull/42";
       const config = {
         ...scope,
@@ -214,6 +226,7 @@ it.effect(
       ]) {
         expect((yield* call("list", {}, unauthorized)).isError).toBe(true);
         expect((yield* link({ url }, unauthorized)).isError).toBe(true);
+        expect((yield* listPrs({}, unauthorized)).isError).toBe(true);
       }
       for (const invalid of [
         { url, threadId: "other" },
@@ -228,6 +241,21 @@ it.effect(
         { branch: "feature", threadId: "other" },
       ])
         expect((yield* call("handoff", invalid)).isError).toBe(true);
+      expect((yield* listPrs({ threadId: "other" })).isError).toBe(true);
+      for (const args of [
+        {},
+        { states: [] },
+        { states: ["invalid"] },
+        { urls: [url], states: ["closed"] },
+      ]) {
+        const response = yield* server
+          .callTool({ name: "notcodex_unlink_pull_requests", arguments: args })
+          .pipe(
+            Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+            Effect.provideService(McpSchema.McpServerClient, client),
+          );
+        expect(response.isError).toBe(true);
+      }
       expect(reads).toEqual([]);
       expect((yield* call("list", { cwd: "/other" })).structuredContent).toMatchObject({
         isRepo: true,
@@ -242,6 +270,7 @@ it.effect(
       expect((yield* call("list", {})).isError).toBe(true);
       expect((yield* link({ url })).isError).toBe(true);
       expect(reads).toEqual([threadId, "/repo", threadId]);
+      expect((yield* listPrs({})).isError).toBe(true);
     }).pipe(
       Effect.provide(
         Layer.merge(WorktreeRegistrationLive, PullRequestRegistrationLive).pipe(

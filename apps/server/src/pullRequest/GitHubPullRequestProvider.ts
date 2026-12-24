@@ -257,7 +257,7 @@ export const make = Effect.gen(function* () {
           }),
           // A small permissions query replaces the deeply paginated review-thread walk on the
           // core path. Writes ask again immediately before mutating, so this is presentation.
-          cli.getViewerAccess(input),
+          cli.getViewerAccess({ ...input, includeStack: true }),
         ],
         { concurrency: 3 },
       ).pipe(
@@ -265,6 +265,10 @@ export const make = Effect.gen(function* () {
         Effect.map(
           ([detail, repository, viewerAccess]): ProviderChangeRequestDetail => ({
             ...detail.pullRequest,
+            ...(viewerAccess.stack ? { stack: viewerAccess.stack } : {}),
+            ...(viewerAccess.isCrossRepository !== undefined
+              ? { isCrossRepository: viewerAccess.isCrossRepository }
+              : {}),
             reviewers: detail.pullRequest.reviewRequestLogins.map((login) => ({
               login,
               name: null,

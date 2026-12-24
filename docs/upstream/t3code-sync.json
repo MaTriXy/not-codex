@@ -6642,7 +6642,27 @@
     {
       "sha": "afb84898be3bf9b83bd4cb98c608b79c433579cc",
       "disposition": "defer",
-      "notes": "Multiple explicit links, targeted removal and aggregate settlement are available. Automatic discovery, stack relationships and inherited ownership remain open."
+      "notes": "Multiple links, targeted removal, stack relationships and aggregate settlement are available. Automatic discovery and persistent provider snapshots remain open."
+    },
+    {
+      "sha": "1ea4d11ca036d2ebbd9f4183dd486504459b7e06",
+      "disposition": "port",
+      "notes": "Exclude PRs that finished before the parent link existed when deriving branch stacks."
+    },
+    {
+      "sha": "869357d157f8d3fef2373649517b6e6e67ac6b92",
+      "disposition": "port",
+      "notes": "Match a reused head branch to the only open parent. Leave ambiguous parents separate."
+    },
+    {
+      "sha": "58579bf2bd29d43c47bf861cb9664be347149ae1",
+      "disposition": "port",
+      "notes": "Apply the latest outcome only to stacks with a manual or branch-owned PR. Preserve local Not Codex settlement preferences."
+    },
+    {
+      "sha": "78aa0d5ca511ef617bd1b1dea7df8213254286af",
+      "disposition": "port",
+      "notes": "Allow an active V2 caller to unlink agent-owned PRs by known state. Preserve the URL form and all user links."
     },
     {
       "sha": "01bd0a270253e8045053b564669ff1908bf82205",

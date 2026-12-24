@@ -1,16 +1,27 @@
-import { matchesLinkedPullRequestUrl, threadPullRequests } from "@notcodex/shared/sourceControl";
+import { threadPullRequests } from "@notcodex/shared/sourceControl";
+import {
+  matchesThreadPullRequest as samePullRequest,
+  resolveThreadPullRequestChains,
+  type ThreadPullRequestStatus as SettlementPr,
+} from "@notcodex/shared/threadPullRequests";
 import { backgroundWait } from "@notcodex/shared/backgroundTasks";
-import type { OrchestrationThreadShell, VcsStatusResult } from "@notcodex/contracts";
+import type { OrchestrationThreadShell, ThreadLinkedPullRequest } from "@notcodex/contracts";
 
 export type ChangeRequestStateLike = "open" | "closed" | "merged";
 
-type SettlementPr = Pick<
-  NonNullable<VcsStatusResult["pr"]>,
-  "number" | "url" | "state" | "terminalAt" | "explicitlyLinked"
->;
-
-function samePullRequest(a: Pick<SettlementPr, "number" | "url">, b: SettlementPr) {
-  return a.number === b.number && matchesLinkedPullRequestUrl(a, b.url);
+function terminalResult(detail: SettlementPr, shared: SettlementPr | null): SettlementPr {
+  if (shared && shared.state !== "open") {
+    if (shared.state === "merged" && (detail.state !== "merged" || !detail.terminalAt))
+      return shared;
+    if (
+      shared.state === "closed" &&
+      detail.state === "closed" &&
+      shared.terminalAt &&
+      (!detail.terminalAt || Date.parse(shared.terminalAt) > Date.parse(detail.terminalAt))
+    )
+      return shared;
+  }
+  return detail;
 }
 
 // Branch status is shared across rows. A linked PR must have its own resolved
@@ -24,65 +35,68 @@ export function settlementPullRequestState(
   detail: SettlementPr | null,
   additional: readonly SettlementPr[] = [],
 ): ChangeRequestStateLike | null {
-  if (thread.additionalPullRequests?.length) {
-    let latest = -Infinity;
-    let state: ChangeRequestStateLike | null = null;
-    for (const link of threadPullRequests(thread)) {
-      const resolved =
-        link === thread.linkedPullRequest
-          ? detail
-          : additional.find((pr) => samePullRequest(link, pr));
-      if (!resolved || !samePullRequest(link, resolved)) return null;
-      if (resolved.state === "open") return "open";
-      const shared = branch && samePullRequest(link, branch) ? branch : null;
-      const owned = settlementPullRequestState(
-        { ...thread, linkedPullRequest: link, additionalPullRequests: null },
-        shared,
-        resolved,
-      );
-      if (!owned) continue;
-      const timestamp = Math.max(
-        resolved.state === owned && resolved.terminalAt ? Date.parse(resolved.terminalAt) : 0,
-        shared?.state === owned && shared.terminalAt ? Date.parse(shared.terminalAt) : 0,
-      );
-      if (timestamp > latest) {
-        latest = timestamp;
-        state = owned;
-      }
-    }
-    return state;
-  }
-  const link = thread.linkedPullRequest;
-  if (!link && branch?.explicitlyLinked) return null;
-  let result = branch;
-  if (link) {
-    if (!detail || !samePullRequest(link, detail)) return null;
-    if (detail.state === "open") return "open";
-    const shared = branch && samePullRequest(link, branch) ? branch : null;
-    if (link.source === "agent" && (!shared || shared.state === "open")) return null;
-    result = detail;
-    if (shared && shared.state !== "open") {
-      if (shared.state === "merged" && (detail.state !== "merged" || !detail.terminalAt))
-        result = shared;
-      if (
-        shared.state === "closed" &&
-        detail.state === "closed" &&
-        shared.terminalAt &&
-        (!detail.terminalAt || Date.parse(shared.terminalAt) > Date.parse(detail.terminalAt))
-      )
-        result = shared;
-    }
-  }
-  if (!result || result.state === "open") return result?.state ?? null;
-  // Old servers sent state alone. Preserve the idle guard for these links.
-  if (!result.terminalAt) return link?.linkedAt ? null : result.state;
-  const ended = Date.parse(result.terminalAt);
+  const links = threadPullRequests(thread);
   const anchor = Math.max(
     Date.parse(thread.createdAt),
-    Date.parse(link?.linkedAt ?? thread.createdAt),
     Date.parse(thread.latestUserMessageAt ?? thread.createdAt),
   );
-  return ended >= anchor ? result.state : null;
+  if (!links.length) {
+    if (!branch || branch.explicitlyLinked) return null;
+    if (branch.state === "open" || !branch.terminalAt) return branch.state;
+    return Date.parse(branch.terminalAt) >= anchor ? branch.state : null;
+  }
+  const eligible: ThreadLinkedPullRequest[] = [];
+  const statuses: SettlementPr[] = [];
+  const owners = new Set<ThreadLinkedPullRequest>();
+  for (const link of links) {
+    const resolved =
+      link === thread.linkedPullRequest
+        ? detail
+        : additional.find((pr) => samePullRequest(link, pr));
+    if (!resolved || !samePullRequest(link, resolved)) return null;
+    if (resolved.state === "open") return "open";
+    const shared = branch && samePullRequest(link, branch) ? branch : null;
+    if (shared?.state === "open" && link.source === "agent") return null;
+    const result = terminalResult(resolved, shared);
+    // A link added after completion cannot connect two otherwise unrelated stacks.
+    if (
+      link.linkedAt &&
+      (!result.terminalAt || Date.parse(result.terminalAt) < Date.parse(link.linkedAt))
+    ) {
+      if (shared) return null;
+      continue;
+    }
+    if (link.source !== "agent" || shared) owners.add(link);
+    eligible.push(link);
+    statuses.push(
+      result === resolved
+        ? resolved
+        : {
+            ...resolved,
+            state: result.state,
+            ...(result.terminalAt ? { terminalAt: result.terminalAt } : {}),
+          },
+    );
+  }
+  if (!owners.size) return null;
+  let latest = -Infinity;
+  let state: ChangeRequestStateLike | null = null;
+  const candidates =
+    owners.size === eligible.length
+      ? statuses
+      : resolveThreadPullRequestChains(eligible, statuses).flatMap(({ layers }) =>
+          layers.some(({ link }) => owners.has(link)) ? layers.map(({ status }) => status) : [],
+        );
+  for (const result of candidates) {
+    if (!result) continue;
+    // Old servers supplied state alone. Preserve the idle guard for those links.
+    const ended = result.terminalAt ? Date.parse(result.terminalAt) : anchor;
+    if (ended >= anchor && ended > latest) {
+      latest = ended;
+      state = result.state;
+    }
+  }
+  return state;
 }
 
 const DAY_MS = 24 * 60 * 60 * 1_000;

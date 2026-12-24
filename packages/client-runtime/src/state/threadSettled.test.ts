@@ -60,6 +60,53 @@ describe("settlementPullRequestState", () => {
     ).toBeNull();
   });
 
+  it("shares the latest outcome only within a stack the thread owns", () => {
+    const target = { ...link, number: 43, url: url.replace("42", "43"), source: "agent" as const };
+    const multiple = {
+      ...thread,
+      linkedPullRequest: { ...link, source: "agent" as const },
+      additionalPullRequests: [target],
+    };
+    const bottom = { ...merged, headRef: "feature", baseRef: "main" };
+    const upper = {
+      ...target,
+      headRef: "next",
+      baseRef: "feature",
+      state: "closed" as const,
+      terminalAt: NOW,
+    };
+    expect(settlementPullRequestState(multiple, null, bottom, [upper])).toBeNull();
+    expect(settlementPullRequestState(multiple, bottom, bottom, [upper])).toBe("closed");
+    expect(
+      settlementPullRequestState(multiple, bottom, bottom, [{ ...upper, baseRef: "other" }]),
+    ).toBe("merged");
+    expect(
+      settlementPullRequestState(multiple, bottom, bottom, [{ ...upper, state: "open" }]),
+    ).toBe("open");
+    const native = { number: 11, position: 1, size: 2, base: "main" };
+    expect(
+      settlementPullRequestState(multiple, bottom, { ...bottom, stack: native }, [
+        { ...upper, baseRef: "other", stack: { ...native, position: 2 } },
+      ]),
+    ).toBe("closed");
+    expect(
+      settlementPullRequestState(
+        { ...multiple, latestUserMessageAt: "2026-04-09T15:00:00Z" },
+        bottom,
+        bottom,
+        [upper],
+      ),
+    ).toBe("closed");
+    expect(
+      settlementPullRequestState(
+        { ...multiple, additionalPullRequests: [{ ...target, linkedAt: "2026-04-11T00:00:00Z" }] },
+        bottom,
+        bottom,
+        [upper],
+      ),
+    ).toBe("merged");
+  });
+
   it("shares branch evidence only with threads linked before the merge", () => {
     expect(settlementPullRequestState(thread, merged, closed)).toBe("merged");
     const agent = { ...thread, linkedPullRequest: { ...link, source: "agent" as const } };

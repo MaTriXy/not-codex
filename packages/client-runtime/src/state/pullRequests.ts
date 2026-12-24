@@ -1,9 +1,4 @@
-import {
-  WS_METHODS,
-  type PullRequestDetail,
-  type PullRequestDiffInput,
-  type VcsStatusResult,
-} from "@notcodex/contracts";
+import { WS_METHODS, type PullRequestDiffInput } from "@notcodex/contracts";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -38,25 +33,7 @@ export function createLinkedPullRequestDetailAtomFamily<R, E>(
   });
 }
 
-export function pullRequestDetailToVcsStatus(
-  detail: PullRequestDetail,
-): NonNullable<VcsStatusResult["pr"]> {
-  const terminalAt =
-    detail.state === "merged"
-      ? detail.mergedAt
-      : detail.state === "closed"
-        ? detail.closedAt
-        : null;
-  return {
-    number: detail.number,
-    title: detail.title,
-    url: detail.url,
-    baseRef: detail.baseBranch,
-    headRef: detail.headBranch,
-    ...(terminalAt ? { terminalAt } : {}),
-    state: detail.state,
-  };
-}
+export { pullRequestDetailToVcsStatus } from "@notcodex/shared/threadPullRequests";
 
 /**
  * Every read shells out to the GitHub CLI, so results are reused for a short while and

@@ -1070,6 +1070,10 @@ export const make = Effect.gen(function* () {
               deletions: changeRequest.deletions,
               changedFiles: changeRequest.changedFiles,
               headBranch: changeRequest.headBranch,
+              ...(changeRequest.stack ? { stack: changeRequest.stack } : {}),
+              ...(changeRequest.isCrossRepository !== undefined
+                ? { isCrossRepository: changeRequest.isCrossRepository }
+                : {}),
               baseBranch: changeRequest.baseBranch,
               createdAt: changeRequest.createdAt,
               updatedAt: changeRequest.updatedAt,

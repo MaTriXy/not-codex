@@ -2025,7 +2025,7 @@ A manual link stays under user control.
   The server includes archived links in its ownership lookup.
 - `ca2afd8aea` keeps a late link from settling the thread.
   A new user message also prevents an older merge from settling the thread.
-- `afb84898be` remains open for PR stacks and automatic discovery.
+- `afb84898be` remains open for automatic discovery.
 
 Web and desktop still use the local idle and inactivity settings.
 Server scheduling, settlement scripts and mobile list parity remain open.
@@ -2057,8 +2057,24 @@ Migration 65 preserves the primary link for older clients.
 It adds an index for extra links, including those on archived threads.
 Both web sidebar layouts support individual removal.
 An unfinished link blocks settlement from a PR.
-A finished agent link needs evidence from the branch before it can settle the thread.
-Automatic discovery and ownership across PR stacks remain open.
+A finished agent link needs branch or stack evidence before it can settle the thread.
+Automatic discovery remains open.
+
+### PR stacks and V2 ownership
+
+- `1ea4d11ca0` excludes a child that finished before the parent link existed.
+- `869357d157` uses the only open PR when a branch has multiple candidates.
+- `58579bf2bd` limits settlement to stacks containing a manual link or the matching branch PR.
+  Not Codex still applies idle time and user preferences on the client.
+- `78aa0d5ca5` adds removal by state. It skips user links and unknown results.
+  The existing URL form remains available.
+
+The web sidebar and current-session MCP tool use the same order.
+GitHub.com can supply native positions with the existing detail lookup.
+If GitHub rejects the extended query, the service retries the original permission read.
+Branch matching stays within a host and repository. Conflicting positions and cycles stay separate.
+The agent can list the active thread's PRs in its own project.
+The 25-link limit fits one page. Arbitrary thread queries and repository discovery remain separate work.
 
 ## Continuing the review
 

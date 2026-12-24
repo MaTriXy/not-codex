@@ -24,10 +24,21 @@ Agents can pass a list of URLs to `notcodex_link_pull_requests` or `notcodex_unl
 If a URL is invalid or the agent lacks permission, the entire request fails.
 All four tools require an active turn outside Plan mode. They leave remote pull requests unchanged.
 
+The PR menu groups linked PRs into stacks. It shows the bottom PR first.
+Not Codex uses GitHub stack positions when available.
+Otherwise, it matches each base branch to a head branch in the same repository.
+If more than one PR uses that head branch, only a single open PR can be the parent.
+
+Agents can use `notcodex_list_thread_pull_requests` to inspect the current project's links and stack order.
+The optional `states` filter accepts `open`, `merged` and `closed`. An unknown status appears with open PRs.
+The result includes the full stack for each match.
+To remove agent links by status, pass `states` instead of `urls` to `notcodex_unlink_pull_requests`.
+This keeps user links and links with unknown status.
+
 An open PR or a missing status blocks automatic settlement from a PR.
 When all PRs have finished, the latest eligible result controls settlement.
 
-An agent link can settle a thread only when the branch and linked pull request match.
+An agent link can settle a thread when it matches the branch or shares a stack with a matching or manual link.
 A link added after a merge or close does not settle the thread.
 Sending another message after the merge or close keeps that result from settling the thread again.
 Other threads on the branch do not inherit a linked pull request's settlement.
