@@ -626,7 +626,10 @@ const buildAppUnderTest = (options?: {
       }),
     );
     const servedRoutesBaseLayer = HttpRouter.serve(
-      makeRoutesLayer.pipe(Layer.provide(ServiceLauncherClient.layer)),
+      makeRoutesLayer.pipe(
+        Layer.provide(ServiceLauncherClient.layer),
+        Layer.provide(SqlitePersistenceMemory),
+      ),
       {
         disableListenLog: true,
         routerConfig: HTTP_ROUTER_CONFIG,

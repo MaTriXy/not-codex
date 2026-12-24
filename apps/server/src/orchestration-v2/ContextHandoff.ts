@@ -239,6 +239,7 @@ export const makeContextHandoffs = Effect.gen(function* () {
     through: number | null,
     includeInherited = true,
     live = false,
+    handoffTurnId?: TurnId,
   ) {
     // Read from the visible projection after any rollback, and bound each
     // column in SQLite. Never include tool payloads, attachments or queued text.
@@ -261,7 +262,8 @@ export const makeContextHandoffs = Effect.gen(function* () {
         AND m.message_id=json_extract(e.payload_json,'$.messageId') AND m.role='user'
         AND m.turn_id=json_extract(e.payload_json,'$.turnId')
       WHERE e.thread_id=${threadId} AND e.status='succeeded' AND e.effect_type='provider-turn.steer'
-        AND (r.status='completed' OR prior.run_id IS NOT NULL)
+        AND (r.status='completed' OR prior.run_id IS NOT NULL OR
+          m.turn_id=${handoffTurnId ?? null})
         AND json_extract(e.payload_json,'$.unread') IS NULL
         AND m.text <> ''
         AND (${through} IS NULL OR EXISTS (SELECT 1 FROM projection_turns visible
@@ -377,10 +379,25 @@ export const makeContextHandoffs = Effect.gen(function* () {
     threadId: ThreadId,
     input: string,
     restart?: { runId: string; ordinal: number },
+    handoffTurnId?: TurnId,
   ) {
     const intent = yield* pending(threadId);
     if (!intent) return undefined;
-    const exchanges = yield* readExchanges(threadId, restart?.runId ?? null, null);
+    // A handoff often interrupts the first turn before it produces a reply.
+    // Only its own continuation can read that unfinished user request.
+    const [sourceTurn] =
+      handoffTurnId && isWorkspaceHandoff(intent)
+        ? yield* sql<{ position: number }>`SELECT row_id AS position FROM projection_turns
+        WHERE thread_id=${threadId} AND turn_id=${handoffTurnId} AND state IN ('completed','interrupted')`
+        : [];
+    const exchanges = yield* readExchanges(
+      threadId,
+      restart?.runId ?? null,
+      sourceTurn?.position ?? null,
+      true,
+      !!sourceTurn,
+      sourceTurn ? handoffTurnId : undefined,
+    );
     const history = selectHistory(input, exchanges);
     const consume = history !== undefined || exchanges.length === 0;
     const freshWorkspace = isWorkspaceHandoff(intent);

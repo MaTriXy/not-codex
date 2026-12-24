@@ -10,6 +10,7 @@
  *
  * @module OrchestrationEngineService
  */
+import type { WorktreeHandoff } from "../../orchestration-v2/WorktreeHandoff.ts";
 import type { SubscriptionReplay } from "../../persistence/Services/OrchestrationEventStore.ts";
 import type {
   OrchestrationClientOrigin,
@@ -28,6 +29,7 @@ import type { OrchestrationEventStoreError } from "../../persistence/Errors.ts";
 export interface CommandDispatchResult {
   readonly sequence: number;
   readonly replayed?: true;
+  readonly worktreeContinuation?: boolean;
 }
 
 /**
@@ -67,7 +69,10 @@ export interface OrchestrationEngineShape extends SubscriptionReplay {
    */
   readonly dispatch: (
     command: OrchestrationCommand,
-    options?: { readonly origin?: OrchestrationClientOrigin },
+    options?: {
+      readonly origin?: OrchestrationClientOrigin;
+      readonly worktreeHandoff?: WorktreeHandoff;
+    },
   ) => Effect.Effect<CommandDispatchResult, OrchestrationDispatchError, never>;
 
   /**

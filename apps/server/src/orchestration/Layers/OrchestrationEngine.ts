@@ -51,6 +51,11 @@ import {
 } from "../Errors.ts";
 import { decideOrchestrationCommand } from "../decider.ts";
 import { createEmptyReadModel, projectEvent } from "../projector.ts";
+import {
+  makeWorktreeCaller,
+  worktreeContinuationText,
+  type WorktreeHandoff,
+} from "../../orchestration-v2/WorktreeHandoff.ts";
 import { makeEventSink } from "../../orchestration-v2/EventSink.ts";
 import * as WorkspaceIdentity from "../workspaceIdentity.ts";
 import { OrchestrationProjectionPipeline } from "../Services/ProjectionPipeline.ts";
@@ -85,6 +90,7 @@ const isOrchestrationCommandIdConflictError = Schema.is(OrchestrationCommandIdCo
 const isOrchestrationCommandInvariantError = Schema.is(OrchestrationCommandInvariantError);
 
 interface CommandEnvelope {
+  worktreeHandoff: WorktreeHandoff | undefined;
   origin: OrchestrationClientOrigin | undefined;
   command: OrchestrationCommand;
   result: Deferred.Deferred<CommandDispatchResult, OrchestrationDispatchError>;
@@ -119,6 +125,7 @@ const makeOrchestrationEngine = Effect.gen(function* () {
   const commandReceiptRepository = yield* OrchestrationCommandReceiptRepository;
   const projectionPipeline = yield* OrchestrationProjectionPipeline;
   const projectionSnapshotQuery = yield* ProjectionSnapshotQuery;
+  const worktreeCaller = yield* makeWorktreeCaller;
   const crypto = yield* Crypto.Crypto;
   const path = yield* Path.Path;
   const fs = yield* FileSystem.FileSystem;
@@ -147,6 +154,7 @@ const makeOrchestrationEngine = Effect.gen(function* () {
 
   const replayCommand = Effect.fn("OrchestrationEngine.replayCommand")(function* (
     command: OrchestrationCommand,
+    handoff?: WorktreeHandoff,
   ) {
     const aggregateRef = commandToAggregateRef(command);
     const existingReceipt = yield* commandReceiptRepository.getByCommandId({
@@ -344,13 +352,39 @@ const makeOrchestrationEngine = Effect.gen(function* () {
               commandAggregateId: command.sourceTurnId,
             });
         }
+        let worktreeContinuation: boolean | undefined;
         if (command.type === "thread.workspace.move") {
           const original = yield* originalEvent();
+          let metadata = Option.getOrUndefined(original);
+          if (handoff) {
+            worktreeContinuation = false;
+            if (
+              metadata?.type === "thread.turn-start-requested" &&
+              metadata.payload.worktreeHandoffTurnId === handoff.turnId &&
+              metadata.payload.messageId === handoff.messageId
+            ) {
+              // Between the move and the start are at most the two lifecycle
+              // resets and the user message. Keep replay bounded to this commit.
+              const batch = yield* Stream.runCollect(
+                eventStore.readFromSequence(Math.max(0, metadata.sequence - 5), 5),
+              );
+              const message = batch.find(
+                (e) => e.commandId === command.commandId && e.type === "thread.message-sent",
+              );
+              metadata = batch.find(
+                (e) => e.commandId === command.commandId && e.type === "thread.meta-updated",
+              );
+              worktreeContinuation =
+                message?.type === "thread.message-sent" &&
+                message.payload.text === worktreeContinuationText(handoff);
+              if (!worktreeContinuation) metadata = undefined;
+            }
+          }
           const move =
-            Option.isSome(original) &&
-            original.value.type === "thread.meta-updated" &&
-            original.value.commandId === command.commandId
-              ? original.value.payload.workspaceMove
+            metadata?.type === "thread.meta-updated" &&
+            metadata.commandId === command.commandId &&
+            (!handoff || metadata.payload.branch === handoff.branch)
+              ? metadata.payload.workspaceMove
               : undefined;
           if (
             !move ||
@@ -538,6 +572,7 @@ const makeOrchestrationEngine = Effect.gen(function* () {
         return {
           sequence: existingReceipt.value.resultSequence,
           replayed: true as const,
+          ...(worktreeContinuation === undefined ? {} : { worktreeContinuation }),
         };
       }
       return yield* new OrchestrationCommandPreviouslyRejectedError({
@@ -593,7 +628,7 @@ const makeOrchestrationEngine = Effect.gen(function* () {
             requested.dispatchMode.type === "restart_active")
             ? { ...requested, dispatchMode: { type: "queue_after_active" as const } }
             : requested;
-        const replay = yield* replayCommand(effective);
+        const replay = yield* replayCommand(effective, envelope.worktreeHandoff);
         if (replay) return replay;
 
         const canonicalCommand = yield* workspaceIdentity.canonicalizeCommand(effective);
@@ -711,7 +746,42 @@ const makeOrchestrationEngine = Effect.gen(function* () {
             commandType: canonicalCommand.type,
             detail: "Choose a finished turn that is still in the source thread.",
           });
+        const handoff = envelope.worktreeHandoff;
+        let worktreeContinuation: boolean | undefined;
+        if (handoff) {
+          const changed = new OrchestrationCommandInvariantError({
+            commandType: canonicalCommand.type,
+            detail: "The worktree caller, run or project changed while creating the checkout.",
+          });
+          if (
+            canonicalCommand.type !== "thread.workspace.move" ||
+            !movePath ||
+            canonicalCommand.projectId !== canonicalCommand.expectedProjectId ||
+            canonicalCommand.expectedWorktreePath !== null ||
+            canonicalCommand.worktreePath !== movePath ||
+            !commandReadModel.projects.some(
+              (p) => p.id === canonicalCommand.projectId && p.workspaceRoot === handoff.projectRoot,
+            )
+          )
+            return yield* changed;
+          const caller = yield* worktreeCaller(canonicalCommand.threadId).pipe(
+            Effect.mapError(() => changed),
+          );
+          if (
+            !caller ||
+            caller.runId !== handoff.runId ||
+            caller.turnId !== handoff.turnId ||
+            caller.instanceId !== handoff.instanceId ||
+            !["running", "completed", "interrupted"].includes(caller.status)
+          )
+            return yield* changed;
+          worktreeContinuation =
+            !caller.stopped &&
+            (caller.status === "running" ||
+              (caller.status === "completed" && handoff.prompt !== undefined));
+        }
         const eventBase = yield* decideOrchestrationCommand({
+          handoff: handoff ? { ...handoff, resume: !!worktreeContinuation } : undefined,
           sideChatTurnId: source?.turnId,
           sideChatControls,
           // A new checkout gets a private destination, independent of any
@@ -850,7 +920,10 @@ const makeOrchestrationEngine = Effect.gen(function* () {
             );
           }
         }
-        return { sequence: committedCommand.lastSequence };
+        return {
+          sequence: committedCommand.lastSequence,
+          ...(worktreeContinuation === undefined ? {} : { worktreeContinuation }),
+        };
       }).pipe(Effect.withSpan(`orchestration.command.${envelope.command.type}`)),
     ).pipe(
       Effect.flatMap((exit) =>
@@ -942,6 +1015,7 @@ const makeOrchestrationEngine = Effect.gen(function* () {
       const result = yield* Deferred.make<CommandDispatchResult, OrchestrationDispatchError>();
       yield* Queue.offer(commandQueue, {
         origin: options?.origin,
+        worktreeHandoff: options?.worktreeHandoff,
         command,
         result,
         startedAtMs: yield* Clock.currentTimeMillis,

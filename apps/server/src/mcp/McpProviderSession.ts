@@ -1,6 +1,8 @@
 import type { EnvironmentId, ProviderInstanceId, ThreadId } from "@notcodex/contracts";
 
-import type * as Effect from "effect/Effect";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Deferred from "effect/Deferred";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
 
 export interface BackgroundWaitRequest {
@@ -29,6 +31,7 @@ export interface McpProviderSessionConfig {
 interface ProviderBinding {
   readonly config: McpProviderSessionConfig;
   wait?: BackgroundWait;
+  handoff?: Deferred.Deferred<void>;
 }
 
 const sessionsByThread = new Map<ThreadId, ProviderBinding>();
@@ -43,7 +46,7 @@ export function bindBackgroundWait(config: McpProviderSessionConfig, wait: Backg
   };
 }
 
-export function backgroundWaitFor(scope: McpInvocationScope): BackgroundWait | undefined {
+function currentBinding(scope: McpInvocationScope) {
   const binding = sessionsByThread.get(scope.threadId);
   if (
     !binding ||
@@ -52,10 +55,42 @@ export function backgroundWaitFor(scope: McpInvocationScope): BackgroundWait | u
     binding.config.providerInstanceId !== scope.providerInstanceId
   )
     return undefined;
-  return binding.wait;
+  return binding;
+}
+export function isCurrentMcpSession(scope: McpInvocationScope) {
+  return currentBinding(scope) !== undefined;
+}
+export function backgroundWaitFor(scope: McpInvocationScope): BackgroundWait | undefined {
+  return currentBinding(scope)?.wait;
+}
+
+// Do not return a tool result to the outgoing process while it can still
+// ask the model for more work. Wait outside the orchestration command queue.
+export const awaitWorktreeDetach =
+  (scope: McpInvocationScope) =>
+  <A, E, R>(commit: Effect.Effect<A, E, R>) =>
+    Effect.suspend(() => {
+      const binding = currentBinding(scope);
+      if (!binding) return commit;
+      const detached = Deferred.makeUnsafe<void>();
+      binding.handoff = detached;
+      return commit.pipe(
+        Effect.tap(() => Deferred.await(detached).pipe(Effect.timeoutOption("3 seconds"))),
+        Effect.ensuring(
+          Effect.sync(() => {
+            if (binding.handoff === detached) delete binding.handoff;
+          }),
+        ),
+      );
+    });
+
+export function handingOffWorktree(config: McpProviderSessionConfig) {
+  const binding = sessionsByThread.get(config.threadId);
+  return binding?.config === config && binding.handoff !== undefined;
 }
 
 export function setMcpProviderSession(config: McpProviderSessionConfig): void {
+  clearMcpProviderSession(config.threadId);
   sessionsByThread.set(config.threadId, { config });
 }
 
@@ -64,9 +99,11 @@ export function readMcpProviderSession(threadId: ThreadId): McpProviderSessionCo
 }
 
 export function clearMcpProviderSession(threadId: ThreadId): void {
+  const pending = sessionsByThread.get(threadId)?.handoff;
+  if (pending) Deferred.doneUnsafe(pending, Exit.void);
   sessionsByThread.delete(threadId);
 }
 
 export function clearAllMcpProviderSessions(): void {
-  sessionsByThread.clear();
+  for (const threadId of sessionsByThread.keys()) clearMcpProviderSession(threadId);
 }

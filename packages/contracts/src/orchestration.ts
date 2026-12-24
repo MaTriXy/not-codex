@@ -1402,6 +1402,8 @@ export const ClientOrchestrationCommand = Schema.Union([
 export type ClientOrchestrationCommand = typeof ClientOrchestrationCommand.Type;
 
 export const ThreadTurnStartRequestedPayload = Schema.Struct({
+  // Only a server-created worktree continuation may include the unfinished caller.
+  worktreeHandoffTurnId: Schema.optionalKey(TurnId),
   freshContext: Schema.optionalKey(Schema.Boolean),
   // A command may have to wait even when the client requested immediate
   // delivery. Retain its original identity for retries after queue release.

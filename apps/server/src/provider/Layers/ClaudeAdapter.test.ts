@@ -65,6 +65,7 @@ class FakeClaudeQuery implements AsyncIterable<SDKMessage> {
   public readonly setMaxThinkingTokensCalls: Array<number | null> = [];
   backgroundTasks?: (id: string) => Promise<boolean>;
   public closeCalls = 0;
+  interrupt?: () => Promise<void>;
   public closeError: unknown | undefined;
 
   emit(message: SDKMessage): void {
@@ -2861,6 +2862,53 @@ describe("ClaudeAdapterLive", () => {
       },
     );
   }
+
+  it.effect("interrupts the outgoing Claude query before releasing a worktree tool result", () => {
+    const harness = makeHarness();
+    const scope = {
+      threadId: THREAD_ID,
+      environmentId: EnvironmentId.make("local"),
+      providerInstanceId: ProviderInstanceId.make("custom-claude"),
+      providerSessionId: "move-session",
+      capabilities: new Set(["worktree"] as const),
+      issuedAt: 1,
+    };
+    return Effect.gen(function* () {
+      const config = {
+        ...scope,
+        endpoint: "http://localhost/mcp",
+        authorizationHeader: "Bearer test",
+      };
+      McpProviderSession.setMcpProviderSession(config);
+      const adapter = yield* ClaudeAdapter;
+      yield* adapter.startSession({
+        threadId: THREAD_ID,
+        provider: ProviderDriverKind.make("claudeAgent"),
+        runtimeMode: "full-access",
+      });
+      yield* adapter.sendTurn({ threadId: THREAD_ID, input: "Move to branch", attachments: [] });
+      const calls: string[] = [];
+      harness.query.interrupt = () => {
+        calls.push("interrupt:" + harness.query.closeCalls);
+        return Promise.resolve();
+      };
+      const response = yield* Effect.void.pipe(
+        McpProviderSession.awaitWorktreeDetach(scope),
+        Effect.tap(() => Effect.sync(() => calls.push("response"))),
+        Effect.forkChild({ startImmediately: true }),
+      );
+      assert.isTrue(McpProviderSession.handingOffWorktree(config));
+      yield* adapter.stopSession(THREAD_ID);
+      assert.deepEqual(calls, ["interrupt:0"]);
+      assert.equal(harness.query.closeCalls, 1);
+      McpProviderSession.clearMcpProviderSession(THREAD_ID);
+      yield* Fiber.join(response);
+      assert.deepEqual(calls, ["interrupt:0", "response"]);
+    }).pipe(
+      Effect.provide(harness.layer),
+      Effect.ensuring(Effect.sync(() => McpProviderSession.clearMcpProviderSession(THREAD_ID))),
+    );
+  });
 
   it.effect("binds background waits to live top-level work through native session changes", () => {
     const harness = makeHarness();

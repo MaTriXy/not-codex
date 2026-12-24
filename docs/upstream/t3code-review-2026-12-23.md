@@ -1981,6 +1981,25 @@ A parent error stays visible while child requests finish.
 A failed child stop permits another attempt.
 Shutdown also attempts cleanup with a shorter timeout.
 
+### Worktree handoffs from an active agent
+
+The Not Codex MCP tools operate on the calling thread only.
+The server checks the provider credential, project root, run and turn again after Git finishes.
+It commits session retirement, the folder change, and any continuation together.
+The follow-up receives bounded text history through the calling turn.
+No other interrupted prompt enters its history.
+
+- `b7c5f86c07` continues an active caller without requiring a second prompt.
+- `98572a51e2` cancels either continuation when Stop reaches the caller.
+  An explicit prompt can still run after normal completion.
+- `b2b382bec7` limits repository hooks during supervised moves.
+  Not Codex also skips filters, setup and submodules for these moves.
+- `6f05e8a8f3` falls back to project refs after checkout removal.
+
+The first implementation covers one Git repository.
+It keeps the existing manual move restrictions and project repair path.
+Multi-repository task folders, shared branch updates and general terminal permission checks remain open.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `c50b0b4ef8`. The

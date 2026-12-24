@@ -1,3 +1,7 @@
+import {
+  worktreeContinuationText,
+  type WorktreeHandoff,
+} from "../orchestration-v2/WorktreeHandoff.ts";
 import type { ThreadControlState } from "../orchestration-v2/RunProjection.ts";
 import { withEventBase } from "./eventBase.ts";
 import { dispatchMessage, threadActivityEvents } from "../orchestration-v2/ThreadMessageIntake.ts";
@@ -292,6 +296,7 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
   launchPath,
   movePath,
   sideChatTurnId,
+  handoff,
   inSequence,
   sideChatControls,
 }: {
@@ -300,6 +305,7 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
   readonly sideChatTurnId?: TurnId | null | undefined;
   readonly parkSteer?: boolean | undefined;
   readonly movePath?: string | undefined;
+  readonly handoff?: (WorktreeHandoff & { resume: boolean }) | undefined;
   readonly launchPath?: string | undefined;
   readonly preparationRequest?:
     | Extract<OrchestrationEvent, { type: "thread.turn-start-requested" }>["payload"]
@@ -1323,6 +1329,62 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
         thread.worktreePath !== command.expectedWorktreePath
       )
         return yield* reject("The thread's workspace changed. Refresh and try again.");
+      if (handoff) {
+        // Only the server can supply this option. The move, session retirement
+        // and optional new run are projected in one event-store transaction.
+        const session = thread.session;
+        if (
+          !movePath ||
+          !session ||
+          thread.modelSelection.instanceId !== handoff.instanceId ||
+          !handoff.isCurrent(thread) ||
+          session.providerInstanceId !== handoff.instanceId ||
+          (session.activeTurnId !== null && session.activeTurnId !== handoff.turnId) ||
+          session.status === "starting" ||
+          control?.hasMaintenanceTurn ||
+          control?.hasWaitingRun ||
+          control?.hasQueuedRun ||
+          control?.hasOpenRequest ||
+          thread.providerSwitchTarget
+        )
+          return yield* reject(
+            "Finish other work and pending requests before handing off this thread.",
+          );
+        const createdAt = yield* nowIso;
+        const commands: OrchestrationCommand[] = [];
+        if (session.activeTurnId !== null)
+          commands.push({
+            type: "thread.session.set",
+            commandId: command.commandId,
+            threadId: thread.id,
+            createdAt,
+            session: { ...session, status: "stopped", activeTurnId: null, updatedAt: createdAt },
+          });
+        commands.push({ ...command, worktreePath: movePath });
+        if (handoff.resume)
+          commands.push({
+            type: "thread.turn.start",
+            commandId: command.commandId,
+            threadId: thread.id,
+            message: {
+              messageId: handoff.messageId,
+              role: "user",
+              attachments: [],
+              text: worktreeContinuationText(handoff),
+            },
+            interactionMode: thread.interactionMode,
+            runtimeMode: thread.runtimeMode,
+            createdAt,
+          });
+        const planned = yield* decideCommandSequence({ commands, readModel });
+        return planned.map((event) =>
+          event.type === "thread.meta-updated"
+            ? { ...event, payload: { ...event.payload, branch: handoff.branch } }
+            : event.type === "thread.turn-start-requested"
+              ? { ...event, payload: { ...event.payload, worktreeHandoffTurnId: handoff.turnId } }
+              : event,
+        );
+      }
       if (workspaceIsBusy(thread, control))
         return yield* reject(
           "Finish active work, queued runs and pending requests before changing workspace.",
