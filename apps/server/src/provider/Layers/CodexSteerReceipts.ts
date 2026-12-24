@@ -6,7 +6,7 @@ import * as Exit from "effect/Exit";
 // The RPC accepts a steer. Only a matching userMessage proves Codex read it.
 // Keep this state local to one root session, after child notification routing.
 export function makeCodexSteerReceipts() {
-  const pending = new Map<string, Map<string, Deferred.Deferred<boolean>>>();
+  const pending = new Map<string, Map<string, Deferred.Deferred<boolean> | "read">>();
   let supported = false;
   function initialize(userAgent: string) {
     supported = supportsCodexVersion(userAgent, 166);
@@ -39,7 +39,9 @@ export function makeCodexSteerReceipts() {
     turnId: string,
     item: { readonly type: string; readonly clientId?: string | null },
   ) {
-    if (item.type === "userMessage" && item.clientId) pending.get(turnId)?.delete(item.clientId);
+    const messages = pending.get(turnId);
+    if (item.type === "userMessage" && item.clientId && messages?.has(item.clientId))
+      messages.set(item.clientId, "read");
   }
 
   const complete = Effect.fn("CodexSteerReceipts.complete")(function* (turn: {
@@ -54,8 +56,13 @@ export function makeCodexSteerReceipts() {
     if (!["completed", "interrupted", "failed"].includes(turn.status)) return;
     // The RPC reader runs independently of notification delivery. If the
     // reply is lost, leave delivery uncertain instead of retrying blindly.
+    const read: string[] = [];
     const unread: string[] = [];
     for (const [id, accepted] of messages) {
+      if (accepted === "read") {
+        read.push(id);
+        continue;
+      }
       if (
         yield* Deferred.await(accepted).pipe(
           Effect.timeoutOrElse({ duration: "5 seconds", orElse: () => Effect.succeed(false) }),
@@ -63,7 +70,11 @@ export function makeCodexSteerReceipts() {
       )
         unread.push(id);
     }
-    return unread.length ? unread : undefined;
+    if (read.length || unread.length)
+      return {
+        ...(read.length ? { readSteerIds: read } : {}),
+        ...(unread.length ? { unreadSteerIds: unread } : {}),
+      };
   });
   return { initialize, track, record, complete };
 }

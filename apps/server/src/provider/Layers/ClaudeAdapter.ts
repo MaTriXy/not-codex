@@ -2234,7 +2234,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     errorMessage?: string,
     result?: SDKResultMessage,
   ) {
-    const unreadSteerIds = context.turnState?.steering?.close(status === "completed");
+    const steerResult = context.turnState?.steering?.close(status === "completed");
     const resultContextWindow = maxClaudeContextWindowFromModelUsage(result?.modelUsage);
     if (resultContextWindow !== undefined) {
       context.lastKnownContextWindow = resultContextWindow;
@@ -2418,7 +2418,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       payload: {
         state: status,
         ...(status === "completed" && forkPoint ? { nativeForkPoint: forkPoint } : {}),
-        ...(unreadSteerIds?.length ? { unreadSteerIds } : {}),
+        ...steerResult,
         ...(result?.stop_reason !== undefined ? { stopReason: result.stop_reason } : {}),
         ...(result?.usage ? { usage: result.usage } : {}),
         ...(result?.modelUsage ? { modelUsage: result.modelUsage } : {}),

@@ -26,9 +26,10 @@ it.effect(
       yield* r.track("turn", "missing", ack);
       r.record("other", { ...item, clientId: "missing" });
       r.record("turn", { type: "agentMessage", clientId: "missing" });
-      expect(yield* r.complete({ ...completed, items: [{ ...item, clientId: "final" }] })).toEqual([
-        "missing",
-      ]);
+      expect(yield* r.complete({ ...completed, items: [{ ...item, clientId: "final" }] })).toEqual({
+        readSteerIds: ["early", "final"],
+        unreadSteerIds: ["missing"],
+      });
       expect(yield* r.complete(completed)).toBeUndefined();
     }),
 );
@@ -49,7 +50,7 @@ it.effect(
       expect(yield* r.complete(completed)).toBeUndefined();
       for (const status of ["interrupted", "failed"]) {
         yield* r.track("turn", "stop", ack);
-        expect(yield* r.complete({ ...completed, status })).toEqual(["stop"]);
+        expect(yield* r.complete({ ...completed, status })).toEqual({ unreadSteerIds: ["stop"] });
         expect(yield* r.complete(completed)).toBeUndefined();
       }
     }),

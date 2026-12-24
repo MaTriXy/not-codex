@@ -1641,7 +1641,7 @@ export const makeCodexSessionRuntime = (
         ) {
           steerReceipts.record(notification.params.turnId, notification.params.item);
         }
-        const unreadSteerIds =
+        const steerResult =
           notification.method === "turn/completed" &&
           notification.params.threadId === suppressRootId
             ? yield* steerReceipts.complete(notification.params.turn)
@@ -1678,7 +1678,7 @@ export const makeCodexSessionRuntime = (
           kind: "notification",
           threadId: options.threadId,
           method: notification.method,
-          ...(unreadSteerIds ? { unreadSteerIds } : {}),
+          ...steerResult,
           ...(turnId ? { turnId } : {}),
           ...(itemId ? { itemId } : {}),
           ...(requestId ? { requestId } : {}),

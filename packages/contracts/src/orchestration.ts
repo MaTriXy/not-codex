@@ -1518,6 +1518,7 @@ const ThreadSessionSetCommand = Schema.Struct({
   backgroundWake: Schema.optionalKey(ProviderBackgroundWake),
   nativeForkPoint: Schema.optionalKey(NativeForkPoint),
   completedTurnId: Schema.optionalKey(TurnId),
+  readSteerIds: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
   unreadSteers: Schema.optionalKey(
     Schema.Struct({
       turnId: TurnId,

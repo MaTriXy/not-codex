@@ -896,7 +896,9 @@ const makeOrchestrationEngine = Effect.gen(function* () {
               canonicalCommand.creationSource !== "delegation" ||
               (delegation.followUpTo
                 ? canonicalCommand.dispatchMode.type !== "start_immediately" &&
-                  canonicalCommand.dispatchMode.type !== "queue_after_active"
+                  canonicalCommand.dispatchMode.type !== "queue_after_active" &&
+                  canonicalCommand.dispatchMode.type !== "steer_active" &&
+                  canonicalCommand.dispatchMode.type !== "restart_active"
                 : canonicalCommand.dispatchMode.type !== "defer_start" ||
                   canonicalCommand.dispatchMode.runSetupScript) ||
               delegation.origin.parentRunId !== agent.runId ||
@@ -946,15 +948,21 @@ const makeOrchestrationEngine = Effect.gen(function* () {
           if (delegation?.followUpTo) {
             // The child may have been claimed by a user, moved or changed
             // permissions while this send waited in the command queue.
-            const queue =
-              canonicalCommand.type === "message.dispatch" &&
-              canonicalCommand.dispatchMode.type === "queue_after_active";
+            if (canonicalCommand.type !== "message.dispatch") return yield* changed;
+            const mode = canonicalCommand.dispatchMode;
+            const live = mode.type === "steer_active" || mode.type === "restart_active";
+            const idle = mode.type === "start_immediately";
             const id = canonicalCommand.threadId;
             const child = commandReadModel.threads.find((t) => t.id === id);
             const previous = yield* followUpSource(sql, id, owner, agent.instanceId).pipe(
               Effect.mapError(() => changed),
             );
-            const state = yield* sink.threadControl(id);
+            const target = live
+              ? yield* followUpSource(sql, id, owner, agent.instanceId, true).pipe(
+                  Effect.mapError(() => changed),
+                )
+              : previous;
+            const state = control ?? (yield* sink.threadControl(id));
             const modes = allowedModes(thread.runtimeMode, thread.session.runtimeMode);
             if (
               !child ||
@@ -962,21 +970,31 @@ const makeOrchestrationEngine = Effect.gen(function* () {
               child.archivedAt ||
               child.projectId !== thread.projectId ||
               !previous ||
-              !!previous.busy !== queue ||
-              (!queue && previous.unread) ||
+              !target ||
+              Boolean(previous.busy) !== !idle ||
+              (idle && previous.unread) ||
               previous.runId !== delegation.followUpTo ||
-              previous.role !== delegation.origin.role ||
-              previous.childInstance !== child.modelSelection.instanceId ||
+              target.role !== delegation.origin.role ||
+              target.childInstance !== child.modelSelection.instanceId ||
+              (live &&
+                (!("targetRunId" in mode) ||
+                  mode.targetRunId !== target.runId ||
+                  !target.turnId ||
+                  target.turnId !== delegation.followUpTurn ||
+                  child.session?.activeTurnId !== target.turnId ||
+                  child.session.status !== "running" ||
+                  !state?.hasActiveRun ||
+                  state.hasMaintenanceTurn)) ||
               !modes.includes(child.runtimeMode) ||
               (child.session &&
                 (!modes.includes(child.session.runtimeMode) ||
-                  child.session.providerInstanceId !== previous.childInstance ||
-                  (!queue &&
+                  child.session.providerInstanceId !== target.childInstance ||
+                  (idle &&
                     (child.session.activeTurnId ||
                       child.session.status === "running" ||
                       child.session.status === "starting")))) ||
               !state ||
-              (!queue && (state.hasActiveRun || state.hasQueuedRun || state.hasWaitingRun)) ||
+              (idle && (state.hasActiveRun || state.hasQueuedRun || state.hasWaitingRun)) ||
               state.hasOpenRequest ||
               projectionSnapshotQuery.getBackgroundWait?.(id)
             )
@@ -1086,7 +1104,9 @@ const makeOrchestrationEngine = Effect.gen(function* () {
                   };
                 if (
                   delegation &&
-                  (event.type === "thread.turn-start-requested" || event.type === "thread.created")
+                  (event.type === "thread.turn-start-requested" ||
+                    event.type === "thread.created" ||
+                    (delegation.followUpTurn && event.type === "thread.message-sent"))
                 )
                   return {
                     ...event,

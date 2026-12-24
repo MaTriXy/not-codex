@@ -2348,7 +2348,7 @@ represents the child in both clients. Older task IDs still return their reports.
 
 The tests cover duplicate and competing requests, later user messages,
 permission changes, parent Stop, pending background work and restart.
-Remote follow-ups and steering into busy children need further work.
+Remote follow-ups need further work.
 Keep human follow-ups independent of agent notifications.
 
 ### Queue follow-ups in a busy local child
@@ -2367,6 +2367,24 @@ A user edit transfers the run to the user. Remove its notice and exclude it
 from lookup, cancellation and recovery by the parent. The release transaction
 checks committed parent stops before sending. Tests cover a restart after
 Stop, a late cancellation after an edit and a held queue.
+
+### Send live instructions to a delegated child
+
+An automatic send can steer the running child past an explicit queue.
+Check the latest run for ownership first. Check the running attempt again
+inside the command queue. A parent cannot retarget a user turn, bypass a
+pending question or resume a stopped attempt. A fresh context requires
+a separate turn. A restart waits for the old attempt to finish.
+
+A live instruction keeps the active task ID. Replaying its request ID
+returns the same message and task after completion. Codex confirms a
+read with a matching root user message. Claude confirms it with a command
+start or a matching prompt echo. Record these confirmations at turn end.
+An acknowledgement of the RPC alone does not prove a read.
+
+When a provider reports an instruction unread, move its receipt to the
+recovered queued task. Preserve the parent and notification. A committed
+parent Stop prevents recovery from starting another turn.
 
 ## Continuing the review
 

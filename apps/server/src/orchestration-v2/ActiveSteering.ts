@@ -1,6 +1,9 @@
+import { parentStopped } from "./DelegatedFollowUp.ts";
 import { hasOpenQuestion } from "./DelegatedQuestions.ts";
 import {
   ChatAttachment,
+  type CommandId,
+  DelegatedTaskOrigin,
   ModelSelection,
   type MessageId,
   EventId,
@@ -24,6 +27,7 @@ import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 import type { makeRunProjection } from "./RunProjection.ts";
 
+const decodeDelegation = Schema.decodeUnknownEffect(Schema.fromJsonString(DelegatedTaskOrigin));
 const decodeAttachments = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Array(ChatAttachment)),
 );
@@ -203,6 +207,20 @@ export const makeActiveSteering = Effect.fn("ActiveSteering.make")(function* (
   ) {
     const events: Array<Omit<OrchestrationEvent, "sequence">> = [];
     const { threadId, session } = command;
+    // Persist only explicit provider acknowledgements for this attempt.
+    // RPC acceptance or an older CLI omitting unread IDs proves nothing.
+    if (
+      command.readSteerIds?.length &&
+      command.completedTurnId &&
+      thread.session?.activeTurnId === command.completedTurnId &&
+      thread.session.providerName === session.providerName &&
+      thread.session.providerInstanceId === session.providerInstanceId
+    ) {
+      yield* sql`UPDATE orchestration_v2_effect_outbox SET payload_json=json_set(payload_json,'$.read',1)
+        WHERE thread_id=${threadId} AND effect_type='provider-turn.steer' AND status IN ('running','succeeded')
+          AND json_extract(payload_json,'$.turnId')=${command.completedTurnId}
+          AND json_extract(payload_json,'$.messageId') IN (SELECT value FROM json_each(${encodeIds(command.readSteerIds)}))`;
+    }
     // Completion can commit before an offered notification reaches the adapter.
     // Only pending rows are known to be unsent without a provider receipt.
     const unreadSteers =
@@ -229,7 +247,7 @@ export const makeActiveSteering = Effect.fn("ActiveSteering.make")(function* (
       if (!unreadSteers.completed) return events;
       const [pending] = yield* sql`SELECT 1 FROM orchestration_v2_effect_outbox
         WHERE thread_id=${threadId} AND status='pending' AND effect_type='provider-turn.steer'
-          AND (${recoverPending ? 1 : 0}=1 OR json_extract(payload_json,'$.creationSource')='delegated_completion') LIMIT 1`;
+          AND (${recoverPending ? 1 : 0}=1 OR json_extract(payload_json,'$.creationSource') IN ('delegated_completion','delegation')) LIMIT 1`;
       if (!pending) return events;
     }
     const active =
@@ -245,11 +263,18 @@ export const makeActiveSteering = Effect.fn("ActiveSteering.make")(function* (
       text: string;
       attachments: string | null;
       selection: string | null;
-      creationSource: "web" | "mobile" | "delegated_completion" | null;
+      creationSource: "web" | "mobile" | "delegated_completion" | "delegation" | null;
+      commandId: CommandId;
+      delegation: string | null;
+      stopped: number;
       beforeRunId: RunId | null;
       questionIds: string | null;
     }>`WITH unread AS (
       SELECT e.effect_id AS id, m.message_id AS "messageId",m.created_at AS "createdAt",m.text,m.attachments_json AS attachments,
+        delivery.command_id AS commandId,
+        json_extract(delivery.metadata_json,'$.delegatedTask') AS delegation,
+        CASE WHEN json_extract(delivery.metadata_json,'$.delegatedTask') IS NOT NULL THEN
+          EXISTS(SELECT 1 FROM orchestration_events e WHERE e.event_id=delivery.event_id AND ${parentStopped(sql)}) ELSE 0 END AS stopped,
         json_extract(delivery.payload_json,'$.steerModelSelection') AS selection,
         json_extract(delivery.metadata_json,'$.delegatedCompletion.questionIds') AS "questionIds",
         COALESCE(json_extract(e.payload_json,'$.creationSource'),json_extract(original.payload_json,'$.creationSource')) AS "creationSource",
@@ -263,7 +288,7 @@ export const makeActiveSteering = Effect.fn("ActiveSteering.make")(function* (
         AND json_extract(e.payload_json,'$.runId')=${runId} AND json_extract(e.payload_json,'$.turnId')=${turnId}
         AND m.role='user' AND m.turn_id=${turnId} AND (
           (e.status='pending' AND (${recoverPending ? 1 : 0}=1 OR
-            (${unreadSteers.completed ? 1 : 0}=1 AND json_extract(e.payload_json,'$.creationSource')='delegated_completion')))
+            (${unreadSteers.completed ? 1 : 0}=1 AND json_extract(e.payload_json,'$.creationSource') IN ('delegated_completion','delegation'))))
           OR (e.status!='pending' AND m.message_id IN (SELECT value FROM json_each(${encodeIds(messageIds)})))
         )
     )
@@ -297,7 +322,7 @@ export const makeActiveSteering = Effect.fn("ActiveSteering.make")(function* (
       }
       // Stop wins even if the provider races it with a normal completion. A
       // changed destination or a failed turn also needs a user decision.
-      if (!active) {
+      if (!active || row.stopped) {
         const notice = event("notice");
         events.push({
           ...notice,
@@ -319,6 +344,13 @@ export const makeActiveSteering = Effect.fn("ActiveSteering.make")(function* (
         Effect.mapError(toPersistenceDecodeError("ActiveSteering.recoverUnread")),
       );
       const request = event("request");
+      // Reuse the send receipt when the provider returns the instruction
+      // unread. The new run now owns its own result, Stop and notification.
+      const delegatedTask = row.delegation
+        ? yield* decodeDelegation(row.delegation).pipe(
+            Effect.mapError(toPersistenceDecodeError("ActiveSteering.delegation")),
+          )
+        : undefined;
       const shared = {
         threadId,
         messageId: row.messageId,
@@ -341,6 +373,9 @@ export const makeActiveSteering = Effect.fn("ActiveSteering.make")(function* (
         },
         {
           ...request,
+          ...(delegatedTask
+            ? { commandId: row.commandId, metadata: { ...request.metadata, delegatedTask } }
+            : {}),
           type: "thread.turn-start-requested",
           payload: {
             ...shared,

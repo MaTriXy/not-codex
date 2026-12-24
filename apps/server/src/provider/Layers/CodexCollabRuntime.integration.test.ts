@@ -751,6 +751,7 @@ describe("CodexSessionRuntime collab integration", () => {
           });
           const terminal = Array.from(yield* Fiber.join(events)).at(-1);
           assert.equal(terminal?.method, "turn/completed");
+          assert.deepEqual(terminal?.readSteerIds, source === ROOT ? ["follow"] : undefined);
           assert.deepEqual(terminal?.unreadSteerIds, source === ROOT ? undefined : ["follow"]);
           yield* runtime.close;
         }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),

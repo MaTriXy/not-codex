@@ -1667,6 +1667,9 @@ const make = Effect.gen(function* () {
               ...(wake ? { backgroundWake: wake } : {}),
               ...(event.type === "turn.completed" && eventTurnId
                 ? {
+                    ...(event.payload.readSteerIds?.length
+                      ? { readSteerIds: event.payload.readSteerIds }
+                      : {}),
                     completedTurnId: eventTurnId,
                     ...(event.payload.state === "completed" && event.payload.nativeForkPoint
                       ? { nativeForkPoint: event.payload.nativeForkPoint }

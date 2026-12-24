@@ -1896,6 +1896,10 @@ describe("ClaudeAdapterLive", () => {
           outcome === "discarded" || outcome === "legacy" ? "first" : "second",
         );
         assert.deepEqual(
+          ended?.payload.readSteerIds,
+          outcome === "started" || outcome === "echoed" ? ["follow"] : undefined,
+        );
+        assert.deepEqual(
           ended?.payload.unreadSteerIds,
           outcome === "discarded" ? ["follow"] : undefined,
         );

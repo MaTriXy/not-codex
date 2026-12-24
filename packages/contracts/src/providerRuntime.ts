@@ -390,6 +390,7 @@ export type NativeForkPoint = typeof NativeForkPoint.Type;
 
 const TurnCompletedPayload = Schema.Struct({
   nativeForkPoint: Schema.optionalKey(NativeForkPoint),
+  readSteerIds: Schema.optionalKey(Schema.Array(TrimmedNonEmptyStringSchema)),
   unreadSteerIds: Schema.optionalKey(Schema.Array(TrimmedNonEmptyStringSchema)),
   state: RuntimeTurnState,
   stopReason: Schema.optional(Schema.NullOr(TrimmedNonEmptyStringSchema)),

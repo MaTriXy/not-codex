@@ -52,7 +52,8 @@ export const ThreadSendInput = Schema.Struct({
   threadId: ThreadId,
   message: TrimmedNonEmptyString.check(Schema.isMaxLength(32000)),
   clientRequestId: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(128))),
-  mode: Schema.optional(Schema.Literals(["auto", "queue"])),
+  mode: Schema.optional(Schema.Literals(["auto", "queue", "steer", "restart"])),
+  freshContext: Schema.optionalKey(Schema.Boolean),
 }).annotate(strict);
 
 export const DelegateInput = Schema.Struct({
@@ -81,6 +82,12 @@ export const TaskResult = Schema.Struct({
   waitTimedOut: Schema.optionalKey(Schema.Boolean),
   pendingQuestionRequestIds: Schema.optionalKey(Schema.Array(EventId)),
   summary: Schema.optionalKey(Schema.String),
+});
+export const ThreadSendResult = Schema.Struct({
+  ...TaskResult.fields,
+  messageId: MessageId,
+  read: Schema.optionalKey(Schema.Boolean),
+  delivery: Schema.Literals(["started", "queued", "steered", "restarted"]),
 });
 export class DelegatedTaskError extends Schema.TaggedErrorClass<DelegatedTaskError>()(
   "DelegatedTaskError",
@@ -324,6 +331,7 @@ export const makeDelegatedTasks = Effect.gen(function* () {
         appOwnedSubagents: true,
         delegatedFollowUps: true,
         queuedFollowUps: true,
+        activeFollowUps: true,
         asyncPolling: true,
         cancellation: true,
         batchThreadCreation: false,
@@ -351,6 +359,56 @@ export const makeDelegatedTasks = Effect.gen(function* () {
       modelSelectionsEqual(current.modelSelection, parent.modelSelection),
   });
 
+  // A live instruction belongs to the existing task. Resolve its receipt
+  // before choosing a new target, even if the original attempt has ended.
+  // An unread steer can subsequently become its own queued task.
+  const sendReceipt = Effect.fn("DelegatedTasks.sendReceipt")(function* (
+    scope: McpInvocationScope,
+    commandId: string,
+    fingerprint: string,
+  ) {
+    const [row] = yield* sql<{
+      taskId: string;
+      messageId: MessageId;
+      fingerprint: string;
+      delivery: (typeof ThreadSendResult.Type)["delivery"];
+      read: number | null;
+      failed: number;
+    }>`SELECT launch.command_id AS taskId,
+       json_extract(e.payload_json,'$.messageId') AS messageId,
+       json_extract(e.metadata_json,'$.delegatedTask.fingerprint') AS fingerprint,
+       CASE WHEN e.event_type='thread.turn-start-requested' THEN
+         CASE WHEN json_extract(e.payload_json,'$.queueAfterActive') THEN 'queued' ELSE 'started' END
+         WHEN json_extract(e.payload_json,'$.restart') IS NOT NULL THEN 'restarted' ELSE 'steered' END AS delivery,
+       json_extract(outbox.payload_json,'$.read') AS read,
+       outbox.status='failed' AS failed
+     FROM orchestration_events e
+     JOIN orchestration_events launch ON launch.stream_id=e.stream_id
+       AND launch.event_type='thread.turn-start-requested'
+       AND launch.event_id=CASE WHEN e.event_type='thread.turn-start-requested' THEN e.event_id
+         ELSE COALESCE(json_extract(e.payload_json,'$.steerTargetRunId'),json_extract(e.payload_json,'$.restart.targetRunId')) END
+     LEFT JOIN orchestration_v2_effect_outbox outbox ON outbox.effect_id=e.event_id
+     WHERE e.command_id=${commandId} AND e.event_type IN ('thread.turn-start-requested','thread.message-sent')
+       AND json_extract(e.metadata_json,'$.delegatedTask.parentThreadId')=${scope.threadId}
+       AND json_extract(e.metadata_json,'$.delegatedTask.providerInstanceId')=${scope.providerInstanceId}
+     ORDER BY e.sequence DESC LIMIT 1`;
+    if (!row) return;
+    if (row.fingerprint !== fingerprint)
+      return yield* fail("This request ID already belongs to a different message.");
+    const task = yield* lookup(scope, row.taskId);
+    if (!task || !taskAccess.canAccess(scope)) return yield* fail("The follow-up is unavailable.");
+    if (row.failed && (row.delivery === "steered" || row.delivery === "restarted"))
+      return yield* fail(
+        "The provider could not deliver the instruction. Check the child before sending again.",
+      );
+    return {
+      ...task.result,
+      messageId: row.messageId,
+      delivery: row.delivery,
+      ...(row.delivery === "steered" ? { read: row.read === 1 } : {}),
+    };
+  });
+
   const send = Effect.fn("DelegatedTasks.send")(function* (
     scope: McpInvocationScope,
     input: typeof ThreadSendInput.Type,
@@ -366,62 +424,78 @@ export const makeDelegatedTasks = Effect.gen(function* () {
       request,
     ]);
     const taskId = "delegate-" + key;
-    const fingerprint = yield* digest([input.threadId, input.message, input.mode ?? "auto"]);
+    const fingerprint = yield* digest([
+      input.threadId,
+      input.message,
+      input.mode ?? "auto",
+      ...(input.freshContext ? [true] : []),
+    ]);
     // Check the receipt after reading the child. A simultaneous retry
     // may already have changed its latest run to the one we requested.
     const origin = yield* followUpSource(sql, input.threadId, parent.id, scope.providerInstanceId);
-    const previous = yield* lookup(scope, taskId);
-    if (!previous) {
-      if (!origin || (yield* isChild(parent.id)))
-        return yield* fail("Send only to a child whose last task belongs to this thread.");
-      if (origin.busy && input.mode !== "queue")
-        return yield* fail("The child is busy. Set mode to queue to send a separate follow-up.");
-      if (!origin.busy && origin.unread)
-        return yield* fail("Read the previous result with task_status before sending a follow-up.");
-      const project = yield* query.getProjectShellById(parent.projectId);
-      if (Option.isNone(project)) return yield* fail("The parent project is unavailable.");
-      yield* engine
-        .dispatch(
-          {
-            type: "message.dispatch",
-            threadId: input.threadId,
-            commandId: CommandId.make(taskId),
-            messageId: MessageId.make("instruction-" + key),
-            text: input.message,
-            createdBy: "agent",
-            creationSource: "delegation",
-            attachments: [],
-            dispatchMode: origin.busy
+    const previous = yield* sendReceipt(scope, taskId, fingerprint);
+    if (previous) return previous;
+    if (!origin || (yield* isChild(parent.id)))
+      return yield* fail("Send only to a child whose last task belongs to this thread.");
+    const live =
+      !input.freshContext &&
+      input.mode !== "queue" &&
+      (origin.busy || input.mode === "steer" || input.mode === "restart");
+    const target = live
+      ? yield* followUpSource(sql, input.threadId, parent.id, scope.providerInstanceId, true)
+      : origin;
+    if (!target || (live && !target.turnId))
+      return yield* fail(
+        "No active child turn can receive the instruction. Use queue for a separate turn.",
+      );
+    if (!origin.busy && origin.unread)
+      return yield* fail("Read the previous result with task_status before sending a follow-up.");
+    const project = yield* query.getProjectShellById(parent.projectId);
+    if (Option.isNone(project)) return yield* fail("The parent project is unavailable.");
+    yield* engine
+      .dispatch(
+        {
+          type: "message.dispatch",
+          threadId: input.threadId,
+          commandId: CommandId.make(taskId),
+          messageId: MessageId.make("instruction-" + key),
+          text: input.message,
+          createdBy: "agent",
+          creationSource: "delegation",
+          attachments: [],
+          ...(input.freshContext ? { freshContext: true } : {}),
+          dispatchMode: live
+            ? input.mode === "restart"
+              ? { type: "restart_active", targetRunId: target.runId }
+              : { type: "steer_active", targetRunId: target.runId }
+            : origin.busy
               ? { type: "queue_after_active" }
               : { type: "start_immediately" },
-          },
-          {
-            delegation: {
-              followUpTo: origin.runId,
-              origin: {
-                parentThreadId: parent.id,
-                parentRunId: source.runId,
-                providerInstanceId: scope.providerInstanceId,
-                role: origin.role,
-                notifyAfter: 0,
-                fingerprint,
-              },
-              caller: delegationCaller(scope, current, project.value.workspaceRoot),
+        },
+        {
+          delegation: {
+            followUpTo: origin.runId,
+            ...(live && target.turnId ? { followUpTurn: target.turnId } : {}),
+            origin: {
+              parentThreadId: parent.id,
+              parentRunId: source.runId,
+              providerInstanceId: scope.providerInstanceId,
+              role: target.role,
+              notifyAfter: 0,
+              fingerprint,
             },
+            caller: delegationCaller(scope, current, project.value.workspaceRoot),
           },
-        )
-        .pipe(
-          Effect.catchTag("OrchestrationCommandInvariantError", () =>
-            fail("The child is busy, unavailable or outside the parent’s permissions."),
-          ),
-        );
-    }
-    const accepted = previous ?? (yield* lookup(scope, taskId));
-    if (!accepted || !taskAccess.canAccess(scope))
-      return yield* fail("The follow-up is unavailable.");
-    if (accepted.fingerprint !== fingerprint)
-      return yield* fail("This request ID already belongs to a different message.");
-    return accepted.result;
+        },
+      )
+      .pipe(
+        Effect.catchTag("OrchestrationCommandInvariantError", () =>
+          fail("The child is busy, unavailable or outside the parent’s permissions."),
+        ),
+      );
+    const accepted = yield* sendReceipt(scope, taskId, fingerprint);
+    if (!accepted) return yield* fail("The follow-up is unavailable.");
+    return accepted;
   });
 
   const delegate = Effect.fn("DelegatedTasks.delegate")(function* (

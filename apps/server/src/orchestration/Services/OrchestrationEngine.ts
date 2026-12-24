@@ -14,6 +14,7 @@ import type {
   DelegatedAnswer,
   DelegatedCompletion,
   DelegatedTaskOrigin,
+  TurnId,
   RunId,
 } from "@notcodex/contracts";
 import type { ProviderCaller, WorktreeHandoff } from "../../orchestration-v2/WorktreeHandoff.ts";
@@ -91,6 +92,7 @@ export interface OrchestrationEngineShape extends SubscriptionReplay {
       readonly delegation?: {
         readonly origin: DelegatedTaskOrigin;
         readonly followUpTo?: RunId;
+        readonly followUpTurn?: TurnId;
         readonly caller: ProviderCaller;
       };
     },
