@@ -13,6 +13,17 @@ function order(files: ReadonlyArray<FileDiffMetadata>): Array<string> {
 }
 
 describe("diffFileTier", () => {
+  it.each([
+    ["Shop.Api.IntegrationTests/Cart.cs", "test"],
+    ["Shop.Tests/Cart.g.cs", "generated"],
+    ["build/tests/Cart.cs", "generated"],
+    ["src/androidTest/AndroidManifest.xml", "test"],
+    ["src/MockTransport.ts", "test"],
+    ["cart.verified.json", "test"],
+    ["src/Mockup.ts", "source"],
+    ["lib/item_pb.rb", "generated"],
+  ] as const)("orders %s as %s", (path, tier) => expect(diffFileTier(path)).toBe(tier));
+
   it("puts lockfiles, snapshots and build output last", () => {
     expect(diffFileTier("pnpm-lock.yaml")).toBe("generated");
     expect(diffFileTier("apps/web/package-lock.json")).toBe("generated");

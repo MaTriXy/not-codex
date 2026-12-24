@@ -21,6 +21,14 @@ const full = {
   days: true,
 };
 describe("settings search", () => {
+  it.each(["12-hour", "24-hour", "System default", "locale clock", "12 hour"])(
+    "finds Time format by %s",
+    (term) => {
+      expect(searchSettings(term, SETTINGS_SEARCH_ITEMS).map((item) => item.id)).toContain(
+        "time-format",
+      );
+    },
+  );
   it("finds controls by detail, accents and section name", () => {
     for (const [query, id] of [
       ["  ", ""],

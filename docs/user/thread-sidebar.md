@@ -57,6 +57,10 @@ It also checks branches in the background. Your explicit links take priority.
 On web and desktop, click an automatically detected PR number in the sidebar and select **Unlink** to hide it.
 The PR stays hidden in that thread after you reload. Link it again to restore it.
 
+In the **Code** tab on web or desktop, select the line totals to see changes by file type.
+The counts cover code, tests, mocks and fixtures, generated files, and documentation.
+A note identifies partial counts while more changes load or when the host omits content.
+
 Right-click a pull request link in a thread and choose **Link to thread** to show that pull request
 in the sidebar. Right-click the same link and choose **Unlink from thread** to remove it.
 

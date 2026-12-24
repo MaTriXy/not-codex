@@ -5341,8 +5341,8 @@
     },
     {
       "sha": "38ca15979313b1e4369a968dd1b8f9e88276ad22",
-      "disposition": "defer",
-      "notes": "Include Gradle test source sets and testFixtures in the pending diff category breakdown. The local diff has no file kind aggregation yet."
+      "disposition": "port",
+      "notes": "Count Gradle test source sets and testFixtures folders as test files in diffs. Use the shared classification in the PR Code tab."
     },
     {
       "sha": "c66d3f8aa7aff2b8a07141145a6cc8bf22ec3c88",
@@ -5351,8 +5351,8 @@
     },
     {
       "sha": "6ca8d4d0e56331854e82d71a8cf21f27d9824096",
-      "disposition": "defer",
-      "notes": "Include case-insensitive Pester .Tests.ps1 names with the pending diff category breakdown."
+      "disposition": "port",
+      "notes": "Count PowerShell Pester files as tests in diffs. Use the shared classification in the PR Code tab."
     },
     {
       "sha": "70a416e5bf0bdd6c0919b326bffa50f78869a8cb",
@@ -5361,8 +5361,8 @@
     },
     {
       "sha": "719a641eda87658a0775f12934f82979340f8ecf",
-      "disposition": "defer",
-      "notes": "Include case-sensitive Verify and ApprovalTests snapshots as mocks with the pending diff category breakdown."
+      "disposition": "port",
+      "notes": "Count Verify and ApprovalTests snapshots as mocks in diffs. Use the shared classification in the PR Code tab."
     },
     {
       "sha": "3033cb57e195102937b10ce6160ce59404cfbfe3",
@@ -8133,6 +8133,161 @@
       "sha": "2e1e30f6921974b399b1bfde6409f7244b14c83a",
       "disposition": "port",
       "notes": "Center the handoff summary and disclosure control between divider lines. Keep details in their own centered row."
+    },
+    {
+      "sha": "6e72f540f6327451e908d042231186566f227a49",
+      "disposition": "port",
+      "notes": "Classify generated files and evals correctly. Use the shared classification in the PR Code tab."
+    },
+    {
+      "sha": "348009de22cabbaa84fb379f2a26d653841d5e91",
+      "disposition": "port",
+      "notes": "Classify Storybook files as tests. Use the shared classification in the PR Code tab."
+    },
+    {
+      "sha": "0ea0db39e272a472f26b97e9bfc3a6c7805112f2",
+      "disposition": "port",
+      "notes": "PascalCase test doubles like MockTransport.ts count as mocks. Use the shared classification in the PR Code tab."
+    },
+    {
+      "sha": "c689f42017db92309f5c7fe8e04817a7525ba2b2",
+      "disposition": "port",
+      "notes": "Generated files with uppercase suffixes classify as generated. Use the shared classification in the PR Code tab."
+    },
+    {
+      "sha": "ea2437d5a8e3092a0cacddc467ef7b94eb94e27f",
+      "disposition": "port",
+      "notes": "Files ending _tests count as tests in the diff panel. Use the shared classification in the PR Code tab."
+    },
+    {
+      "sha": "71d21e7f09fc3f1b6a698a0c052caf4fc364ddeb",
+      "disposition": "port",
+      "notes": "A backslash in a Git filename no longer makes it a test file. Use the shared classification in the PR Code tab."
+    },
+    {
+      "sha": "41a10792f491222e5c18fb629785f7f4d72db720",
+      "disposition": "port",
+      "notes": "Count Vitest type-test files as tests in diffs. Use the shared classification in the PR Code tab."
+    },
+    {
+      "sha": "364693baa4d24bd0b87434058b94413c6cf2c79a",
+      "disposition": "port",
+      "notes": "Count Cypress cy files as tests in diffs. Use the shared classification in the PR Code tab."
+    },
+    {
+      "sha": "12cc7e684369dad24a962d4f58b694a5f2701034",
+      "disposition": "port",
+      "notes": "Count emitted JavaScript and declaration maps as generated changes. Use the shared classification in the PR Code tab."
+    },
+    {
+      "sha": "39af53b99c680eb406445facf0b5e2eec7b86976",
+      "disposition": "port",
+      "notes": "Count Django and unittest tests.py modules as tests in diffs. Use the shared classification in the PR Code tab."
+    },
+    {
+      "sha": "0dc4875d3860f80c3b84357cb23a0effd87516d1",
+      "disposition": "port",
+      "notes": "Count pdm.lock, Package.resolved, .terraform.lock.hcl and protobuf-es outputs as generated in diffs. Use the shared classification in the PR Code tab."
+    },
+    {
+      "sha": "490dbe454f8b584091e3d1fb6ad7bd7c517ef873",
+      "disposition": "port",
+      "notes": "Count protobuf Python type stubs as generated in diffs. Use the shared classification in the PR Code tab."
+    },
+    {
+      "sha": "2a3f8deed63c181bae50f035162c652f59c87240",
+      "disposition": "port",
+      "notes": "Count Dart freezed outputs as generated in diffs. Use the shared classification in the PR Code tab."
+    },
+    {
+      "sha": "622d5846111e77af82d50c1f08d627d4235beb96",
+      "disposition": "port",
+      "notes": "Count Swift, Dart and grpc-gateway protobuf outputs as generated in diffs. Use the shared classification in the PR Code tab."
+    },
+    {
+      "sha": "aae46274e17f9cc465f73c640f87b2de3cc1c420",
+      "disposition": "port",
+      "notes": "Count Kubernetes zz_generated Go files as generated in diffs. Use the shared classification in the PR Code tab."
+    },
+    {
+      "sha": "4330d1e7b61a06431192868b901a84e49bc991bd",
+      "disposition": "port",
+      "notes": "Count .NET designer and .g.cs files as generated. Use the shared classification in the PR Code tab."
+    },
+    {
+      "sha": "b065fd8c2581a5b1ef8ddd115e4a334a0cdd90a6",
+      "disposition": "port",
+      "notes": "Count go.work.sum, MODULE.bazel.lock and pixi.lock as generated in diffs. Use the shared classification in the PR Code tab."
+    },
+    {
+      "sha": "9171489b5430a164ceac4e51411ddb4bf90b02ce",
+      "disposition": "port",
+      "notes": "Count pip requirements/*.txt and dev/test-requirements.txt as code. Use the shared classification in the PR Code tab."
+    },
+    {
+      "sha": "cb329cae480dfe696313f2afe600b3d5ef69f74c",
+      "disposition": "port",
+      "notes": "Count README, LICENSE and other extensionless docs as prose. Use the shared classification in the PR Code tab."
+    },
+    {
+      "sha": "73cfeaa6d59afc7fd9d2eb82b65f8df523428893",
+      "disposition": "port",
+      "notes": "Classify standalone test.js and spec.ts files as tests. Use the shared classification in the PR Code tab."
+    },
+    {
+      "sha": "c8b2dae88a696f37ce72a8442de6c949ea54e01b",
+      "disposition": "port",
+      "notes": "Count Rust tests.rs modules as tests in diffs. Use the shared classification in the PR Code tab."
+    },
+    {
+      "sha": "880b44e7178efee02dcde5811f9969718ef9570b",
+      "disposition": "port",
+      "notes": "Count LICENSE-MIT and LICENSE-APACHE as docs in diffs. Use the shared classification in the PR Code tab."
+    },
+    {
+      "sha": "5a5ad06c03454861a4fe83ec2bc1c0bd45ad9de3",
+      "disposition": "port",
+      "notes": "Classify Bats suites as tests. Use the shared classification in the PR Code tab."
+    },
+    {
+      "sha": "87e66f0750b60336ea648b89aef2917b8cd7601e",
+      "disposition": "port",
+      "notes": "Count protobuf-c output as generated in diffs. Use the shared classification in the PR Code tab."
+    },
+    {
+      "sha": "bd1710e610e390878f5907642b2b41f5eb13f8e6",
+      "disposition": "port",
+      "notes": "Count Terraform test files as tests in diffs. Use the shared classification in the PR Code tab."
+    },
+    {
+      "sha": "9bacffdf8cbb57dc9e1e0d5ebe598212b1830f46",
+      "disposition": "port",
+      "notes": "Count .story.ts suites as tests in PR diffs. Use the shared classification in the PR Code tab."
+    },
+    {
+      "sha": "86e6d23929a64ed179e04e89c204a5d87387f15a",
+      "disposition": "port",
+      "notes": "Count C++ unit tests as tests in diffs. Use the shared classification in the PR Code tab."
+    },
+    {
+      "sha": "d34c4f9d58cbbc63ec01ad7998e56172b5ae3594",
+      "disposition": "port",
+      "notes": "Count Android instrumentation manifests as tests in diffs. Use the shared classification in the PR Code tab."
+    },
+    {
+      "sha": "0c3fffa211b3a78a7479246bef0c39adf184b565",
+      "disposition": "port",
+      "notes": "Count Ruby protobuf output as generated in diffs. Use the shared classification in the PR Code tab."
+    },
+    {
+      "sha": "02a5c35af3c2c3493350e41559ea26fe59037130",
+      "disposition": "port",
+      "notes": "Count .NET test projects as tests in diffs. Use the shared classification in the PR Code tab."
+    },
+    {
+      "sha": "650d3a8ba249620d207e408407e06dc4896b0aea",
+      "disposition": "port",
+      "notes": "Find Time format by the three visible clock choices in settings search and the command palette."
     }
   ]
 }

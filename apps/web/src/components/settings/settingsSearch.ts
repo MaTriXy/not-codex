@@ -68,7 +68,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     "/settings/general",
     "navigation side panel tab main view thread",
   ),
-  setting("time-format", "Time format", "/settings/general", "clock timestamp 12 24 hours"),
+  setting(
+    "time-format",
+    "Time format",
+    "/settings/general",
+    "timestamp clock locale browser os hours System default 12-hour 24-hour",
+  ),
   setting("word-wrap", "Word wrap", "/settings/general", "diff code long lines"),
   setting("whitespace", "Hide whitespace changes", "/settings/general", "diff ignore spaces"),
   setting(

@@ -1,3 +1,5 @@
+import type { DiffLineStat } from "~/lib/diffRendering";
+import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
 import type {
   PullRequestActor,
   PullRequestCheck,
@@ -242,6 +244,56 @@ export function PullRequestActorLabel({
 }
 
 /** Added and removed lines, coloured the way every host colours them. */
+const changeLabels = {
+  code: "Code",
+  tests: "Tests",
+  mocks: "Mocks and fixtures",
+  generated: "Generated files",
+  docs: "Documentation",
+} as const;
+
+export function PullRequestDiffBreakdown({
+  stat,
+  partial,
+}: {
+  stat: DiffLineStat;
+  partial: boolean;
+}) {
+  if (!stat.additions && !stat.deletions) return null;
+  return (
+    <Popover>
+      <PopoverTrigger
+        className="mr-1 cursor-pointer rounded-sm hover:bg-muted focus-visible:outline-ring"
+        aria-label={`Show line changes by file type, ${stat.additions} additions and ${stat.deletions} deletions`}
+      >
+        <PullRequestDiffStat additions={stat.additions} deletions={stat.deletions} />
+      </PopoverTrigger>
+      <PopoverPopup align="end" side="bottom" className="w-64 max-w-full">
+        <PopoverTitle className="text-sm">Line changes by file type</PopoverTitle>
+        {partial && (
+          <p className="mt-1 text-xs text-muted-foreground">
+            Counts include only the loaded changes.
+          </p>
+        )}
+        <dl className="mt-2 space-y-1 text-xs">
+          {(Object.keys(changeLabels) as Array<keyof typeof changeLabels>).map((kind) => {
+            const count = stat.breakdown[kind];
+            if (!count.additions && !count.deletions) return null;
+            return (
+              <div key={kind} className="flex justify-between gap-3">
+                <dt>{changeLabels[kind]}</dt>
+                <dd>
+                  <PullRequestDiffStat {...count} />
+                </dd>
+              </div>
+            );
+          })}
+        </dl>
+      </PopoverPopup>
+    </Popover>
+  );
+}
+
 export function PullRequestDiffStat({
   additions,
   deletions,

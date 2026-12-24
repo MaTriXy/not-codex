@@ -3135,6 +3135,15 @@ For `8d75232489` and `2e1e30f692`, center the web divider and wrap long names.
 Keep the entry separate from tool groups. The entry contains no message text.
 Publish it once when the provider reports the receiving turn, even if completion arrives before the start acknowledgement.
 
+## Review file types and time settings
+
+Use the shared file classification rules through `02a5c35af3` in the PR Code tab.
+Retain the dependency order within each page, compound test suffixes, and the final pass for build output and snapshots.
+Count loaded hunks only. Flag incomplete counts when another page exists or some changes are unavailable.
+The totals use local data. Opening the breakdown does not request a second diff.
+This covers the classification changes. Other clients, host totals and test visibility filters still need separate review.
+For `650d3a8ba2`, include all three clock choices in the existing settings search.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `d35c71d1b9`. The

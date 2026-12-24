@@ -1,5 +1,27 @@
 import { describe, expect, it } from "vite-plus/test";
-import { buildPatchCacheKey, getRenderablePatch } from "./diffRendering";
+import { buildPatchCacheKey, getDiffLineStat, getRenderablePatch } from "./diffRendering";
+
+it("counts each loaded hunk once by file kind", () => {
+  const patch = ["cart.ts", "Shop.Tests/Cart.cs", "Order.verified.txt", "item_pb.rb", "README"]
+    .map(
+      (path) =>
+        `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1 +1,2 @@\n-before\n+after\n+second\n`,
+    )
+    .join("");
+  const parsed = getRenderablePatch(patch);
+  if (parsed?.kind !== "files") throw new Error("Expected structured changes");
+  const stat = getDiffLineStat(parsed.files);
+  expect(stat.additions).toBe(10);
+  expect(stat.deletions).toBe(5);
+  expect(Object.values(stat.breakdown)).toHaveLength(5);
+  for (const bucket of Object.values(stat.breakdown))
+    expect(bucket).toEqual({ additions: 2, deletions: 1 });
+  expect(getDiffLineStat([])).toMatchObject({
+    additions: 0,
+    deletions: 0,
+    breakdown: { code: { additions: 0, deletions: 0 } },
+  });
+});
 
 describe("buildPatchCacheKey", () => {
   it("returns a stable cache key for identical content", () => {

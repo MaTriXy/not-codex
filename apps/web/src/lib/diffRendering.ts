@@ -1,3 +1,9 @@
+import {
+  classifyChangedFile,
+  emptyChangeBreakdown,
+  type ChangeCount,
+  type ChangeBreakdown,
+} from "@notcodex/shared/changedFileKind";
 import { parsePatchFiles } from "@pierre/diffs/utils/parsePatchFiles";
 import type { FileDiffMetadata } from "@pierre/diffs/types";
 
@@ -52,23 +58,31 @@ export type RenderablePatch =
       reason: string;
     };
 
-export interface DiffLineStat {
-  additions: number;
-  deletions: number;
+export interface DiffLineStat extends ChangeCount {
+  breakdown: ChangeBreakdown;
+}
+
+export function countFileChanges(file: FileDiffMetadata): ChangeCount {
+  let additions = 0;
+  let deletions = 0;
+  for (const hunk of file.hunks) {
+    additions += hunk.additionLines;
+    deletions += hunk.deletionLines;
+  }
+  return { additions, deletions };
 }
 
 export function getDiffLineStat(files: ReadonlyArray<FileDiffMetadata>): DiffLineStat {
-  return files.reduce<DiffLineStat>(
-    (total, file) => {
-      for (const hunk of file.hunks) {
-        total.additions += hunk.additionLines;
-        total.deletions += hunk.deletionLines;
-      }
-
-      return total;
-    },
-    { additions: 0, deletions: 0 },
-  );
+  const total = { additions: 0, deletions: 0, breakdown: emptyChangeBreakdown() };
+  for (const file of files) {
+    const bucket = total.breakdown[classifyChangedFile(resolveFileDiffPath(file))];
+    const { additions, deletions } = countFileChanges(file);
+    total.additions += additions;
+    total.deletions += deletions;
+    bucket.additions += additions;
+    bucket.deletions += deletions;
+  }
+  return total;
 }
 
 interface RenderablePatchOptions {
