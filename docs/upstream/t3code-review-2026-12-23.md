@@ -2835,6 +2835,16 @@ See [automatic CLI updates](../architecture/providers.md#automatic-cli-updates).
 
 ## Idle provider connections
 
+Read saved session details for the threads that adapters still report.
+Use a single query for all providers. Keep stopped bindings available for resume.
+The idle sweep skips stopped rows before decoding session data.
+Measure inactivity from the later of the binding update and the latest session update.
+A long turn gets a full idle period after it finishes.
+
+The relay checks for a credential first. Without a link it doubles the delay
+from five seconds to one minute. Linking requests an immediate update.
+Linked servers check every five seconds so the CLI can enable publishing.
+
 Port `28f2c2db5c` to the per-thread Codex and Claude adapters.
 Use the existing idle restart checks and preserve the native conversation.
 Check for listening descendants after a route change.

@@ -8048,6 +8048,26 @@
       "sha": "3d77c2a00a4a1494936a79619b89ef588855872f",
       "disposition": "port",
       "notes": "Start a turn when a delegated steer reaches an idle child. Recheck the original attempt at dispatch. Keep local and linked retries on the same receipt."
+    },
+    {
+      "sha": "9a7b1e21e51609266adf657bcab0b43b6bcd445c",
+      "disposition": "port",
+      "notes": "Read saved bindings for distinct live adapter threads in one query. Keep owner selection when a stale adapter reports the same thread."
+    },
+    {
+      "sha": "430fbd1ffc98378f6a6a41027ddc6004a79b2e7b",
+      "disposition": "port",
+      "notes": "Start the idle timeout from the later of the saved binding update and the turn completion. Preserve active turns and background work."
+    },
+    {
+      "sha": "8872666957802b37c9fdd212e01f0024bcc102c6",
+      "disposition": "port",
+      "notes": "Skip stopped sessions in the idle query. Back off relay checks to one minute without a link. Keep immediate catch-up after linking and five-second checks for linked servers."
+    },
+    {
+      "sha": "e4d2548aee927c32fc662cd77d22a8889e27c7a2",
+      "disposition": "already-present",
+      "notes": "The recovered question table holds only the pending batch for the thread. Cancellation joins those activity IDs and the active attempt. Settling the run removes its batch through close_recovered_questions."
     }
   ]
 }
