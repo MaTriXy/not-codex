@@ -7,7 +7,12 @@ import {
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 
-export type McpCapability = "preview" | "worktree" | "pullRequest" | "delegation";
+export type McpCapability =
+  | "preview"
+  | "worktree"
+  | "pullRequest"
+  | "delegation"
+  | "threadOrganization";
 
 export interface McpInvocationScope {
   readonly environmentId: EnvironmentId;

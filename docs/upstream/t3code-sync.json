@@ -4941,8 +4941,8 @@
     },
     {
       "sha": "9e8ab045144fc409044c2f32c5ffc3a1fcc0fc32",
-      "disposition": "defer",
-      "notes": "Port self-archive after active run completion with the thread management MCP toolkit and V2 thread service. Preserve the existing user-initiated archive and provider cleanup."
+      "disposition": "port",
+      "notes": "Archive the calling thread after successful completion. Preserve the final reply. Check the archive before stopping its provider. Keep the normal active thread lookup private to active threads."
     },
     {
       "sha": "45282bb54998b6aca186b6bfab556c5d3a7b3fb8",
@@ -8073,6 +8073,26 @@
       "sha": "0bfb6df34b26dfe0162db6c09dca00bc8c5a5ec4",
       "disposition": "port",
       "notes": "Limit duplicate ACP notifications and transient logs. Preserve public summaries and reply withdrawals. Cache Git roots with explicit refresh. Codex already limits raw messages and stops request handlers on shutdown. Not Codex has no native resource monitor."
+    },
+    {
+      "sha": "37eaf5d293ef83ce86d2ce9a1583792696c82bbc",
+      "disposition": "port",
+      "notes": "Let a running agent request settlement of its own thread. Recheck the attempt, pending work and caller ownership. Recover pending requests from SQLite on restart."
+    },
+    {
+      "sha": "ba657bf140dfa8a58e1a8057de48db62939cb5ba",
+      "disposition": "port",
+      "notes": "Cancel a settlement request when the user or agent returns the thread to the active list during the turn."
+    },
+    {
+      "sha": "2cc8e73014d4059752efe717aea960dd5fac8368",
+      "disposition": "port",
+      "notes": "Check the event sequence and keep the thread open after a new user message, including a steer into the active run."
+    },
+    {
+      "sha": "d1780257c8af8722c7f0f689433792b6261d859e",
+      "disposition": "port",
+      "notes": "Keep only the latest close request for a thread. Wake the worker on relevant thread changes. Retry after background work ends without rejecting the command ID permanently."
     }
   ]
 }

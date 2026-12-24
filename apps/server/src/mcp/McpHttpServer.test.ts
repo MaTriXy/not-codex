@@ -18,6 +18,8 @@ import { HttpBody, HttpClient, HttpRouter, HttpServerResponse } from "effect/uns
 
 import * as Option from "effect/Option";
 import { ProjectId, type OrchestrationThreadShell } from "@notcodex/contracts";
+import { ThreadOrganizationRegistrationLive } from "./toolkits/orchestrator/organize.ts";
+import { ThreadSettlementService } from "../orchestration-v2/ThreadSettlementService.ts";
 import { DelegatedTaskRegistrationLive } from "./toolkits/orchestrator/tasks.ts";
 import { makeProviderRegistryLayer } from "../provider/testUtils/providerRegistryMock.ts";
 import { ProviderService } from "../provider/Services/ProviderService.ts";
@@ -187,6 +189,12 @@ it.effect(
       Layer.mock(ProviderService)({}),
       Layer.mock(PullRequestService)({}),
       Layer.mock(OrchestrationEngineService)({}),
+      Layer.mock(ThreadSettlementService)({
+        organize: (_, input) =>
+          input.action === "archive"
+            ? Effect.succeed({ archivesWhenTurnEnds: true as const })
+            : Effect.fail("unsupported"),
+      }),
       Layer.mock(VcsStatusBroadcaster)({}),
       SqlitePersistenceMemory,
     );
@@ -246,6 +254,17 @@ it.effect(
           );
       expect((yield* delegate({ task: "Check" }, scope)).isError).toBe(true);
       const enabledScope = { ...scope, capabilities: new Set(["delegation"] as const) };
+      const organize = (args: Record<string, unknown>) =>
+        delegate(
+          args,
+          { ...scope, capabilities: new Set(["threadOrganization"] as const) },
+          "notcodex_thread_organize",
+        );
+      expect((yield* organize({ action: "archive" })).structuredContent).toEqual({
+        archivesWhenTurnEnds: true,
+      });
+      expect((yield* organize({ action: "delete" })).isError).toBe(true);
+      expect((yield* organize({ action: "archive", force: true })).isError).toBe(true);
       expect(
         (yield* delegate({ threadId, message: "Follow up" }, scope, "notcodex_thread_send"))
           .isError,
@@ -406,6 +425,7 @@ it.effect(
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
+          ThreadOrganizationRegistrationLive,
           WorktreeRegistrationLive,
           PullRequestRegistrationLive,
           DelegatedTaskRegistrationLive.pipe(
