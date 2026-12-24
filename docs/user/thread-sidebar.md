@@ -45,6 +45,11 @@ A snooze without a wake time lasts until you wake the thread.
 If you ask the agent to settle or archive its thread, Not Codex waits for a successful reply.
 Only the latest request applies. A new message, a pin, **Stop** or a failed turn cancels the request.
 Pending requests expire after 24 hours.
+
+After **Steer** sends a queued message to the running agent, you can ask it to organize the thread.
+If another message remains in the queue, the agent must wait.
+If the provider returns a message as unread, the thread stays open.
+
 Find archived conversations in **Settings → Archived threads**.
 
 Not Codex checks the project branch for a pull request when an agent finishes a turn.
