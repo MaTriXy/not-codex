@@ -1,12 +1,8 @@
-import { EnvironmentId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { RuntimeMode } from "./orchestration.ts";
+import { ProjectId, EnvironmentId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import * as Schema from "effect/Schema";
 
-export const PeerAccess = Schema.Literals([
-  "read-only",
-  "approval-required",
-  "auto-accept-edits",
-  "full-access",
-]);
+export const PeerAccess = Schema.Literals(["read-only", ...RuntimeMode.literals]);
 export type PeerAccess = typeof PeerAccess.Type;
 export const PeerLink = Schema.Struct({
   environmentId: EnvironmentId,
@@ -60,15 +56,25 @@ export class PeerLinkError extends Schema.TaggedErrorClass<PeerLinkError>()(
   },
   { httpApiStatus: 400 },
 ) {}
+export const PeerGrantInput = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  projectId: ProjectId,
+  access: RuntimeMode,
+});
 export const PeerClient = Schema.Struct({
   id: TrimmedNonEmptyString,
   name: Schema.String,
   access: PeerAccess,
+  taskProjectId: Schema.optionalKey(Schema.NullOr(ProjectId)),
+  taskAccess: Schema.optionalKey(Schema.NullOr(RuntimeMode)),
   issuedAt: Schema.Number,
   expiresAt: Schema.Number,
 });
 export const PeerConnections = Schema.Struct({
   links: Schema.Array(PeerLinkSummary),
   clients: Schema.Array(PeerClient),
+  projects: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ projectId: ProjectId, title: Schema.String })),
+  ),
 });
 export type PeerConnections = typeof PeerConnections.Type;

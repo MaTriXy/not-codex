@@ -1,3 +1,4 @@
+import type { PeerTaskOperation } from "./TaskProtocol.ts";
 import {
   PeerAccess,
   PeerLink,
@@ -250,7 +251,21 @@ const make = Effect.gen(function* () {
       { concurrency: 4 },
     );
   });
-  return { link, list, inspect, names, unlink };
+  const task = Effect.fn("PeerLinks.task")(function* (
+    id: EnvironmentId,
+    secretName: string,
+    operation: PeerTaskOperation,
+  ) {
+    const row = yield* get(id);
+    if (!row || row.secret !== secretName) return yield* unknown();
+    if (row.access === "read-only")
+      return yield* failure("disabled", "The environment link is read-only.");
+    const { result } = yield* contact(row, (origin, token) =>
+      client.task(origin, token, operation),
+    );
+    return result;
+  });
+  return { link, list, inspect, names, unlink, task };
 });
 export class PeerLinks extends Context.Service<PeerLinks, Effect.Success<typeof make>>()(
   "notcodex/peer/PeerLinks",

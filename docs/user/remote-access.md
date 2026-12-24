@@ -212,16 +212,18 @@ help identify the failed request. Keep pairing links and tokens private.
 ## Link two Not Codex servers
 
 A link lets agents on one server see the projects and providers on another server.
-The link does not let agents start remote tasks or sign in to the web app.
+By default, agents can only inspect the catalog. A link cannot sign in to the web app.
 
 1. Run `notcodex auth pairing create` on the server that will share its catalog.
 2. On the other server, open **Settings** → **Connections** as an administrator.
 3. Select **Link environment**.
 4. Verify the server address before you enter the one-time code.
-5. Enter the base URL and the code. Select **Link server**.
+5. Enter the base URL and the code.
+6. Keep **Requested access** at **read-only** for discovery. For remote tasks, select **approval-required**.
+7. Select **Link server**.
 
 Use HTTPS between machines. The server also accepts HTTP for loopback, Tailscale DNS names and Tailscale IPv6 addresses.
-Connections creates read-only links. Linking the same server again replaces its previous link.
+Linking the same server again replaces its previous link. Grant task access again after replacement.
 
 For the CLI, run `notcodex environment link https://server.example --pairing-code - --access read-only`.
 Enter the code on standard input. End input with Ctrl+D on Linux or macOS.
@@ -236,6 +238,35 @@ Select **Refresh links** to see changes from the CLI.
 Select **Unlink** to remove a link. If the other server is offline, revoke the incoming client there when it returns.
 Use **Revoke** in Connections or run `notcodex environment clients` and then `notcodex environment revoke <client-id>`.
 The server expires the link after 30 days.
+
+### Allow remote tasks
+
+Request a task access level when you link the servers.
+For the CLI, use `--access approval-required` with `notcodex environment link`.
+The receiving server must approve the request before an agent can start work.
+
+1. On the sending server, run `notcodex environment inspect <environment-id>`.
+2. On the receiving server, open **Settings** → **Connections**.
+3. Compare the incoming client ID with the ID from the first step.
+4. Select **Allow tasks** for the matching client.
+5. Select a project and the maximum access level.
+6. Select **Grant task access**.
+
+Alternatively, run `notcodex environment allow <client-id> <project-id> --access approval-required` on the receiving server.
+The parent and both servers limit the task permissions.
+The project sets the starting directory. It does not restrict file access.
+Full access can run commands without approval.
+
+Use `orchestrator_capabilities` to check `remoteDelegation` and `taskProjectId`.
+Pass `target.environmentId` and `target.projectId` to `delegate_task`.
+Use a unique `clientRequestId`. Reuse it only when retrying the same request.
+Shared tasks use the project root. Worktree tasks start at the receiving project's committed HEAD.
+The agent gets the task text without the parent conversation.
+
+Use `task_status` to check progress or `task_cancel` to request cancellation.
+If the task needs input, open the receiving server to answer questions or review approvals.
+The parent gets a completion notice unless it already read the result or stopped.
+An offline server can delay cancellation. Revoke the incoming client on the receiving server to stop its active tasks.
 
 ## Managing Access Later
 

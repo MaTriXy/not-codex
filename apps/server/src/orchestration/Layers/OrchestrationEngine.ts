@@ -98,6 +98,7 @@ const isOrchestrationCommandInvariantError = Schema.is(OrchestrationCommandInvar
 interface CommandEnvelope {
   parentTaskStop: ThreadId | undefined;
   taskAnswer: NonNullable<Parameters<OrchestrationEngineShape["dispatch"]>[1]>["taskAnswer"];
+  peerStart: NonNullable<Parameters<OrchestrationEngineShape["dispatch"]>[1]>["peerStart"];
   taskNotice: NonNullable<Parameters<OrchestrationEngineShape["dispatch"]>[1]>["taskNotice"];
   taskCancellation: NonNullable<
     Parameters<OrchestrationEngineShape["dispatch"]>[1]
@@ -649,6 +650,7 @@ const makeOrchestrationEngine = Effect.gen(function* () {
           (effective.creationSource === "delegation" ||
             effective.creationSource === "delegated_completion" ||
             effective.createdBy === "agent") &&
+          !envelope.peerStart &&
           !envelope.delegation &&
           !envelope.taskNotice
         )
@@ -820,6 +822,25 @@ const makeOrchestrationEngine = Effect.gen(function* () {
           return yield* new OrchestrationCommandInvariantError({
             commandType: canonicalCommand.type,
             detail: "Choose a finished turn that is still in the source thread.",
+          });
+        const peerStart = envelope.peerStart;
+        if (
+          peerStart &&
+          (canonicalCommand.type !== "message.dispatch" ||
+            canonicalCommand.createdBy !== "agent" ||
+            canonicalCommand.creationSource !== "delegation" ||
+            canonicalCommand.dispatchMode.type !== "defer_start" ||
+            canonicalCommand.dispatchMode.runSetupScript ||
+            canonicalCommand.dispatchMode.createThread?.projectId !== peerStart.projectId ||
+            canonicalCommand.dispatchMode.createThread.runtimeMode !== peerStart.runtimeMode ||
+            !commandReadModel.projects.some(
+              (p) =>
+                p.id === peerStart.projectId && p.workspaceRoot === peerStart.root && !p.deletedAt,
+            ))
+        )
+          return yield* new OrchestrationCommandInvariantError({
+            commandType: canonicalCommand.type,
+            detail: "The linked task no longer matches the project grant.",
           });
         const notice = envelope.taskNotice;
         if (notice) {
@@ -1139,6 +1160,7 @@ const makeOrchestrationEngine = Effect.gen(function* () {
             envelope.origin,
             source?.history,
             stopOwner,
+            envelope.peerStart,
           );
         });
         const commitMove = (target: ThreadId | readonly ThreadId[]) =>
@@ -1304,6 +1326,7 @@ const makeOrchestrationEngine = Effect.gen(function* () {
         worktreeHandoff: options?.worktreeHandoff,
         pullRequestCaller: options?.pullRequestCaller,
         taskAnswer: options?.taskAnswer,
+        peerStart: options?.peerStart,
         taskNotice: options?.taskNotice,
         taskCancellation: options?.taskCancellation,
         parentTaskStop: options?.parentTaskStop,

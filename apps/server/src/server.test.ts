@@ -3688,6 +3688,20 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
           clients.map((client) => client.name),
           ["test peer"],
         );
+        const grant = Effect.fn("test.grant")(function* (cookie: string) {
+          return yield* HttpClient.post("/api/auth/peer-clients/allow", {
+            headers: { cookie },
+            body: yield* HttpBody.json({
+              id: clients[0]!.id,
+              projectId: "not-found",
+              access: "approval-required",
+            }),
+          });
+        });
+        assert.equal((yield* grant(basic)).status, 403);
+        const denied = yield* grant(cookie);
+        assert.equal(denied.status, 200);
+        assert.isFalse(yield* denied.json);
         const revoke = yield* HttpClient.post("/api/auth/peer-clients/revoke", {
           headers: { cookie },
           body: yield* HttpBody.json({ id: clients[0]!.id }),

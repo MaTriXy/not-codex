@@ -59,17 +59,29 @@ export const makeTaskNoticeStore = Effect.gen(function* () {
          WHERE run_id=orchestration_v2_pending_task_notices.run_id
          AND status IN ('completed','failed','cancelled','interrupted'))
        RETURNING task_id`;
-      if (claimed.length !== notice.taskIds.length)
+      const remote = yield* sql`UPDATE peer_outgoing_tasks SET deliver_after=-1
+      WHERE finished=1 AND deliver_after BETWEEN 0 AND ${yield* Clock.currentTimeMillis}
+      AND parent_thread_id=${event.payload.threadId} AND parent_run_id=${notice.parentRunId}
+      AND provider_instance_id=${notice.providerInstanceId} AND task_id IN ${sql.in(notice.taskIds)}
+      RETURNING task_id`;
+      if (claimed.length + remote.length !== notice.taskIds.length)
         return yield* new OrchestrationCommandInvariantError({
           commandType: "message.dispatch",
           detail: "The task result was read, cancelled or changed before delivery.",
         });
     }
+    const stopRemote = (
+      id: ThreadId,
+      detach = false,
+    ) => sql`UPDATE peer_outgoing_tasks SET deliver_after=-1,cancel_requested=1,detached=max(detached,${Number(detach)}),
+      next_check=0
+      WHERE parent_thread_id=${id} AND (${Number(detach)} OR finished=0 OR deliver_after>=0)`;
     if (
       event.type === "thread.deleted" ||
       event.type === "thread.reverted" ||
       (event.type === "thread.meta-updated" && event.payload.workspaceMove)
     ) {
+      yield* stopRemote(event.payload.threadId, true);
       yield* sql`DELETE FROM orchestration_v2_pending_task_notices
        WHERE parent_thread_id=${event.payload.threadId} OR child_thread_id=${event.payload.threadId}`;
     } else if (
@@ -85,9 +97,17 @@ export const makeTaskNoticeStore = Effect.gen(function* () {
       (event.type === "thread.turn-interrupt-requested" &&
         event.payload.queuedMessageId === undefined)
     ) {
+      yield* stopRemote(event.payload.threadId);
       yield* sql`DELETE FROM orchestration_v2_pending_task_notices WHERE parent_thread_id=${event.payload.threadId}`;
     }
   });
+  const parentReady = sql`parent.status IN ('running','completed')
+      AND p.deleted_at IS NULL AND p.archived_at IS NULL
+      AND p.pending_approval_count=0 AND p.pending_user_input_count=0
+      AND NOT EXISTS (SELECT 1 FROM orchestration_v2_pending_merge_backs WHERE thread_id=p.thread_id)
+      AND NOT EXISTS (SELECT 1 FROM orchestration_v2_pending_context_handoffs WHERE thread_id=p.thread_id)
+      AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs q
+        WHERE q.thread_id=p.thread_id AND q.status IN ('queued','preparing','starting','waiting'))`;
   // SQLite otherwise starts with all non-deleted threads, even when there
   // are no pending notices. Keep the small pending table first in the join.
   const ready = (now: number) => sql<{
@@ -104,7 +124,7 @@ export const makeTaskNoticeStore = Effect.gen(function* () {
     n.provider_instance_id AS instanceId,n.child_thread_id AS childId,r.status,parent.status AS parentStatus,
     ${taskReport(sql)} AS report,
     NOT EXISTS(SELECT 1 FROM orchestration_v2_projection_runs later
-       WHERE later.thread_id=r.thread_id AND later.ordinal>r.ordinal) AS latest
+       WHERE later.thread_id=r.thread_id AND later.ordinal>r.ordinal) AS latest,n.rowid AS ordinal
     FROM orchestration_v2_pending_task_notices n
     CROSS JOIN orchestration_v2_projection_runs r ON r.run_id=n.run_id AND r.thread_id=n.child_thread_id
     CROSS JOIN orchestration_v2_projection_runs parent ON parent.run_id=n.parent_run_id AND parent.thread_id=n.parent_thread_id
@@ -116,13 +136,16 @@ export const makeTaskNoticeStore = Effect.gen(function* () {
       OR (r.status='running' AND c.pending_user_input_count>0 AND EXISTS
        (SELECT 1 FROM orchestration_v2_task_questions q WHERE q.task_id=n.task_id AND q.answer_event_id IS NULL
         AND (q.delivery='pending' OR (q.delivery='wait' AND parent.status='completed')))))
-      AND parent.status IN ('running','completed')
-      AND p.deleted_at IS NULL AND p.archived_at IS NULL AND c.deleted_at IS NULL
-      AND p.pending_approval_count=0 AND p.pending_user_input_count=0
-      AND NOT EXISTS (SELECT 1 FROM orchestration_v2_pending_merge_backs WHERE thread_id=p.thread_id)
-      AND NOT EXISTS (SELECT 1 FROM orchestration_v2_pending_context_handoffs WHERE thread_id=p.thread_id)
-      AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs q
-        WHERE q.thread_id=p.thread_id AND q.status IN ('queued','preparing','starting','waiting'))
-    ORDER BY n.parent_thread_id, n.parent_run_id, n.rowid`;
+      AND c.deleted_at IS NULL AND ${parentReady}
+    UNION ALL
+    SELECT n.task_id,n.parent_thread_id,n.parent_run_id,n.provider_instance_id,
+     coalesce(json_extract(n.result_json,'$.childThreadId'),n.task_id),
+     json_extract(n.result_json,'$.status'),parent.status,json_extract(n.result_json,'$.summary'),0,n.rowid
+    FROM peer_outgoing_tasks n
+    JOIN orchestration_v2_projection_runs parent ON parent.run_id=n.parent_run_id AND parent.thread_id=n.parent_thread_id
+    JOIN projection_threads p ON p.thread_id=n.parent_thread_id
+    WHERE n.finished=1 AND n.deliver_after BETWEEN 0 AND ${now}
+      AND ${parentReady}
+    ORDER BY parentId,parentRunId,ordinal`;
   return { record, ready, questions };
 });

@@ -1,3 +1,4 @@
+import { makeTaskGrant, type PeerTaskStart } from "../peer/TaskGrant.ts";
 import { stillDelegated } from "./DelegatedFollowUp.ts";
 import { workspaceBaseRef } from "../checkpointing/Utils.ts";
 import { EventId } from "@notcodex/contracts";
@@ -40,6 +41,7 @@ export const makeEventSink = Effect.gen(function* () {
   const projectionPipeline = yield* OrchestrationProjectionPipeline;
   const commandReceiptRepository = yield* OrchestrationCommandReceiptRepository;
   const notices = yield* makeTaskNoticeStore;
+  const grants = yield* makeTaskGrant;
   const outbox = yield* makeEffectOutbox;
 
   // A restarted command model need not contain older messages. Resolve the
@@ -115,10 +117,20 @@ export const makeEventSink = Effect.gen(function* () {
     origin: OrchestrationClientOrigin | undefined,
     forkHistory?: ReadonlyArray<ProviderHistoryExchange>,
     parentTaskStop?: ThreadId,
+    peerStart?: PeerTaskStart,
   ) {
     return yield* sql
       .withTransaction(
         Effect.gen(function* () {
+          if (peerStart) {
+            const event = eventBases.find((e) => e.type === "thread.turn-start-requested");
+            if (!event || command.type !== "message.dispatch")
+              return yield* new OrchestrationCommandInvariantError({
+                commandType: command.type,
+                detail: "The linked task requires an initial run.",
+              });
+            yield* grants.claim(peerStart, command.threadId, event.eventId);
+          }
           const committedEvents: OrchestrationEvent[] = [];
           const attachmentCleanups: Effect.Effect<void>[] = [];
           let nextCommandReadModel = commandReadModel;

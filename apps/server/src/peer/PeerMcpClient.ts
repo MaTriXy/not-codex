@@ -1,3 +1,4 @@
+import { TaskResult, type PeerTaskOperation } from "./TaskProtocol.ts";
 import {
   ExecutionEnvironmentDescriptor,
   PeerLinkError,
@@ -67,6 +68,12 @@ const decodeExecutionEnvironmentDescriptor = decode(ExecutionEnvironmentDescript
 const decodeRegistered = decode(registered);
 const decodeDecision = decode(decision);
 const decodeIssued = decode(issued);
+const decodeTask = decode(
+  Schema.Union([
+    Schema.Struct({ result: Schema.Struct({ structuredContent: TaskResult }) }),
+    Schema.Struct({ error: Schema.Struct({ code: Schema.Number }) }),
+  ]),
+);
 const decodeCapabilities = decode(capabilities);
 
 export const makePeerClient = Effect.gen(function* () {
@@ -201,5 +208,30 @@ export const makePeerClient = Effect.gen(function* () {
     }).pipe(Effect.flatMap(decodeCapabilities));
     return response.result.structuredContent;
   });
-  return { probe, pair, revoke, inspect, open };
+  const task = Effect.fn("PeerClient.task")(function* (
+    origin: string,
+    token: Redacted.Redacted<string>,
+    operation: PeerTaskOperation,
+  ) {
+    const post = yield* open(origin, token);
+    const response = yield* post({ id: 2, method: "tools/call", params: operation }).pipe(
+      Effect.flatMap(decodeTask),
+    );
+    if ("error" in response)
+      return yield* failure(
+        "disabled",
+        "The other server refused this task. Check the project, provider and link grant.",
+      );
+    const value = response.result.structuredContent;
+    if (
+      value.taskId !== operation.arguments.taskId ||
+      !/^peer-task-[A-Za-z0-9_-]{43}$/.test(value.childThreadId) ||
+      value.pendingQuestionRequestIds ||
+      value.environmentId ||
+      (value.summary?.length ?? 0) > 32000
+    )
+      return yield* incompatible;
+    return value;
+  });
+  return { probe, pair, revoke, inspect, open, task };
 }).pipe(Effect.provide(FetchHttpClient.layer));

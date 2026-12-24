@@ -1,4 +1,4 @@
-import { PeerLinkError, type PeerConnections } from "@notcodex/contracts";
+import { PeerAccess, RuntimeMode, PeerLinkError, type PeerConnections } from "@notcodex/contracts";
 import * as Schema from "effect/Schema";
 import { useEffect, useState } from "react";
 import { PrimaryEnvironmentHttpClient } from "../../environments/primary/httpClient";
@@ -16,6 +16,9 @@ import {
 import { Input } from "../ui/input";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 
+const isPeerAccess = Schema.is(PeerAccess);
+const isRuntimeMode = Schema.is(RuntimeMode);
+const selectStyle = "h-9 w-full rounded-md border bg-background px-2 text-sm";
 const isPeerLinkError = Schema.is(PeerLinkError);
 
 function listConnections() {
@@ -31,6 +34,7 @@ export function LinkedEnvironments() {
   const [busy, setBusy] = useState(true);
   const [notice, setNotice] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
+  const [approval, setApproval] = useState<PeerConnections["clients"][number] | null>(null);
   const [removal, setRemoval] = useState<Removal | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -60,12 +64,13 @@ export function LinkedEnvironments() {
       const message = await action?.();
       setRemoval(null);
       setOpen(false);
+      setApproval(null);
       setNotice(message ?? null);
     } catch (cause) {
       const message = isPeerLinkError(cause)
         ? cause.message
         : "Could not update the environment link.";
-      if (open) setError(message);
+      if (open || approval) setError(message);
       else setNotice(message);
       setBusy(false);
       return;
@@ -169,23 +174,153 @@ export function LinkedEnvironments() {
           title={client.name}
           description={
             <span className="break-all">
-              Incoming access · {client.access} · {client.id}
+              {client.taskAccess
+                ? `Task access · ${data.projects?.find((project) => project.projectId === client.taskProjectId)?.title ?? client.taskProjectId} · ${client.taskAccess}`
+                : "Incoming access · Discovery only"}{" "}
+              · {client.id}
             </span>
           }
-          control={controls({
-            key: client.id,
-            label: "Revoke",
-            remove: async () => {
-              await runPrimaryHttp(
-                PrimaryEnvironmentHttpClient.use((api) =>
-                  api.auth.revokePeer({ headers: {}, payload: { id: client.id } }),
-                ),
-              );
-              return null;
-            },
-          })}
+          control={
+            <div className="flex flex-wrap gap-2">
+              {!client.taskProjectId &&
+              client.access !== "read-only" &&
+              !!data.projects?.length &&
+              removal?.key !== client.id ? (
+                <Button
+                  variant="outline"
+                  size="xs"
+                  disabled={busy}
+                  onClick={() => {
+                    setError(null);
+                    setRemoval(null);
+                    setApproval(client);
+                  }}
+                >
+                  Allow tasks
+                </Button>
+              ) : null}
+              {controls({
+                key: client.id,
+                label: "Revoke",
+                remove: async () => {
+                  await runPrimaryHttp(
+                    PrimaryEnvironmentHttpClient.use((api) =>
+                      api.auth.revokePeer({ headers: {}, payload: { id: client.id } }),
+                    ),
+                  );
+                  return null;
+                },
+              })}
+            </div>
+          }
         />
       ))}
+      <Dialog
+        open={!!approval}
+        onOpenChange={(value) => {
+          if (!value && !busy) setApproval(null);
+        }}
+      >
+        <DialogPopup className="max-w-md">
+          {approval ? (
+            <form
+              className="flex min-h-0 flex-col"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (busy) return;
+                const values = new FormData(event.currentTarget);
+                const project = data?.projects?.find(
+                  (item) => item.projectId === values.get("project"),
+                );
+                const access = values.get("access");
+                if (!project || !isRuntimeMode(access)) return;
+                void refresh(async () => {
+                  const granted = await runPrimaryHttp(
+                    PrimaryEnvironmentHttpClient.use((api) =>
+                      api.auth.grantPeer({
+                        headers: {},
+                        payload: { id: approval.id, projectId: project.projectId, access },
+                      }),
+                    ),
+                  );
+                  return granted
+                    ? null
+                    : "Could not grant task access. Check the client and project.";
+                });
+              }}
+            >
+              <DialogHeader>
+                <DialogTitle>Allow linked tasks</DialogTitle>
+                <DialogDescription>
+                  Allow {approval.name} to start tasks in one project and read their results. Verify
+                  the client ID before granting access. Revoke the link to remove access.
+                </DialogDescription>
+              </DialogHeader>
+              <DialogPanel className="space-y-4">
+                <p className="break-all text-xs text-muted-foreground">Client ID · {approval.id}</p>
+                <label className="block space-y-1 text-sm">
+                  Project
+                  <select
+                    required
+                    name="project"
+                    className={selectStyle}
+                    defaultValue=""
+                    disabled={busy}
+                  >
+                    <option value="" disabled>
+                      Select a project
+                    </option>
+                    {data?.projects?.map((project) => (
+                      <option key={project.projectId} value={project.projectId}>
+                        {project.title} · {project.projectId}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="block space-y-1 text-sm">
+                  Maximum task access
+                  <select
+                    name="access"
+                    className={selectStyle}
+                    defaultValue="approval-required"
+                    disabled={busy}
+                  >
+                    {RuntimeMode.literals
+                      .slice(0, PeerAccess.literals.indexOf(approval.access))
+                      .map((mode) => (
+                        <option key={mode} value={mode}>
+                          {mode}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+                <p className="text-xs text-muted-foreground">
+                  Full access can run commands without approval. A project selection sets the
+                  starting folder. It does not restrict file access.
+                </p>
+                {error ? (
+                  <p role="alert" className="text-sm text-destructive">
+                    {error}
+                  </p>
+                ) : null}
+              </DialogPanel>
+              <DialogFooter>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => setApproval(null)}
+                >
+                  Cancel
+                </Button>
+                <Button type="submit" disabled={busy}>
+                  Grant task access
+                </Button>
+              </DialogFooter>
+            </form>
+          ) : null}
+        </DialogPopup>
+      </Dialog>
       <Dialog
         open={open}
         onOpenChange={(value) => {
@@ -199,6 +334,8 @@ export function LinkedEnvironments() {
               event.preventDefault();
               if (busy) return;
               const values = new FormData(event.currentTarget);
+              const access = values.get("access");
+              if (!isPeerAccess(access)) return;
               const url = String(values.get("url")).trim();
               const pairingCode = String(values.get("code")).trim();
               void refresh(async () => {
@@ -206,7 +343,7 @@ export function LinkedEnvironments() {
                   PrimaryEnvironmentHttpClient.use((client) =>
                     client.auth.linkPeer({
                       headers: {},
-                      payload: { url, pairingCode, access: "read-only" },
+                      payload: { url, pairingCode, access },
                     }),
                   ),
                 );
@@ -217,8 +354,9 @@ export function LinkedEnvironments() {
             <DialogHeader>
               <DialogTitle>Link environment</DialogTitle>
               <DialogDescription>
-                Use a one-time code from the other Not Codex server. This gives agents read-only
-                access to its project and provider lists. Linking again replaces the existing link.
+                Use a one-time code from the other Not Codex server. Agents can see its projects and
+                providers. Its administrator must approve task access separately. Linking again
+                replaces the existing link.
               </DialogDescription>
             </DialogHeader>
             <DialogPanel className="space-y-4">
@@ -236,6 +374,21 @@ export function LinkedEnvironments() {
               <label className="block space-y-1 text-sm">
                 Pairing code
                 <Input name="code" type="password" required autoComplete="off" disabled={busy} />
+              </label>
+              <label className="block space-y-1 text-sm">
+                Requested access
+                <select
+                  className={selectStyle}
+                  name="access"
+                  defaultValue="read-only"
+                  disabled={busy}
+                >
+                  {PeerAccess.literals.map((mode) => (
+                    <option key={mode} value={mode}>
+                      {mode}
+                    </option>
+                  ))}
+                </select>
               </label>
               {error ? (
                 <p role="alert" className="text-sm text-destructive">

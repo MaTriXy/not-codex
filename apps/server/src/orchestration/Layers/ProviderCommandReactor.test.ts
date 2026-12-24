@@ -77,6 +77,13 @@ import {
   subscribeDelegatedTasks,
   stopDelegatedTask,
 } from "../../orchestration-v2/DelegatedTaskFeed.ts";
+import { makeRemoteDelegation } from "../../peer/RemoteDelegation.ts";
+import { PeerLinks } from "../../peer/PeerLinks.ts";
+import { makeIncomingStops } from "../../peer/TaskWorker.ts";
+import { PeerLinkError } from "@notcodex/contracts";
+import { makeIncomingTasks } from "../../peer/IncomingTasks.ts";
+import { type PeerTaskRequest } from "../../peer/TaskProtocol.ts";
+import * as SqlClient from "effect/unstable/sql/SqlClient";
 import { makeDelegatedTasks } from "../../orchestration-v2/DelegatedTasks.ts";
 import * as McpProviderSession from "../../mcp/McpProviderSession.ts";
 import { EnvironmentId as McpEnvironmentId } from "@notcodex/contracts";
@@ -690,6 +697,13 @@ describe("ProviderCommandReactor", () => {
             snapshotQuery,
           ),
         ),
+      remote: (mock: Partial<PeerLinks["Service"]>) =>
+        testRuntime.runPromise(
+          makeRemoteDelegation.pipe(Effect.provide(Layer.mock(PeerLinks)(mock))),
+        ),
+      incomingStops: () => testRuntime.runPromise(makeIncomingStops.pipe(Effect.flatten)),
+      incoming: () => testRuntime.runPromise(makeIncomingTasks),
+      peerSql: () => testRuntime.runPromise(SqlClient.SqlClient),
       delegated: () => testRuntime.runPromise(makeDelegatedTasks),
       sweepNotices: () =>
         testRuntime.runPromise(makeDelegatedTaskNotifications.pipe(Effect.flatMap((s) => s.sweep))),
@@ -7357,6 +7371,271 @@ describe("ProviderCommandReactor", () => {
     ).rejects.toThrow(/links changed/);
     expect((await restarted.detail())?.linkedPullRequest).toBeUndefined();
   });
+
+  it("binds a linked task to its project, client, request and original run", async () => {
+    const h = await createHarness();
+    const sql = await h.peerSql();
+    const incoming = await h.incoming();
+    const projectId = asProjectId("project-1");
+    for (const id of ["peer", "other", "basic"]) {
+      await h.runEffect(
+        sql`INSERT INTO peer_clients(id,token_hash,name,access,issued_at,expires_at) VALUES(${id},${id},${id},${id === "basic" ? "read-only" : "approval-required"},0,4102444800000)`,
+      );
+    }
+    const instance = ProviderInstanceId.make("codex");
+    const taskId = "remote-" + "a".repeat(64);
+    const request: PeerTaskRequest = {
+      taskId,
+      projectId,
+      task: "Inspect the project",
+      target: { providerInstanceId: instance, model: "gpt-5-codex" },
+      runtimeMode: "approval-required",
+      interactionMode: "default",
+      isolation: "shared",
+    };
+    const start = (input: Partial<PeerTaskRequest> = {}) =>
+      h.runEffect(
+        incoming.handle("peer", { name: "delegate_task", arguments: { ...request, ...input } }),
+      );
+    const status = (id = "peer", cancel = false) =>
+      h.runEffect(
+        incoming.handle(id, {
+          name: cancel ? "task_cancel" : "task_status",
+          arguments: { taskId },
+        }),
+      );
+    await expect(start()).rejects.toThrow();
+    expect(await h.runEffect(incoming.grants.allow("basic", projectId, "approval-required"))).toBe(
+      false,
+    );
+    expect(await h.runEffect(incoming.grants.allow("peer", projectId, "full-access"))).toBe(false);
+    for (const id of ["peer", "other"])
+      expect(await h.runEffect(incoming.grants.allow(id, projectId, "approval-required"))).toBe(
+        true,
+      );
+    await expect(start({ runtimeMode: "full-access" })).rejects.toThrow();
+    await expect(start({ projectId: asProjectId("other") })).rejects.toThrow();
+    const task = await start();
+    expect((await start()).runId).toBe(task.runId);
+    await expect(start({ task: "Something else" })).rejects.toThrow();
+    await expect(status("other")).rejects.toThrow();
+    await expect(status("other", true)).rejects.toThrow();
+    await waitFor(async () => (await status()).status === "running", 3000);
+    expect(h.sendTurn).toHaveBeenCalledTimes(1);
+    const turnId = asTurnId("turn-1");
+    await makeActiveSessionSetter(
+      h,
+      { ...turnFor("thread-1"), threadId: task.childThreadId },
+      instance,
+    )(turnId);
+    await finishTaskTurn(h, task.childThreadId, turnId, "Remote report");
+    await waitFor(async () => (await status()).status === "completed");
+    expect(await status("peer", true)).toMatchObject({
+      runId: task.runId,
+      summary: "Remote report",
+      workState: "result_available",
+    });
+    const grant = await h.runEffect(incoming.grants.read("peer"));
+    await h.runEffect(sql`DELETE FROM peer_clients WHERE id='peer'`);
+    await expect(status()).rejects.toThrow();
+    await expect(
+      h.runEffect(
+        incoming.grants.claim(
+          {
+            clientId: "peer",
+            taskId: "stale",
+            fingerprint: "f",
+            root: grant!.root,
+            projectId,
+            runtimeMode: "approval-required",
+          },
+          "late",
+          "late",
+        ),
+      ),
+    ).rejects.toThrow(/permissions changed/);
+  });
+
+  it.each(["revoke", "cancel"] as const)(
+    "stops the original linked task exactly once on %s",
+    async (reason) => {
+      const h = await createHarness();
+      const sql = await h.peerSql();
+      const incoming = await h.incoming();
+      const projectId = asProjectId("project-1");
+      await h.runEffect(
+        sql`INSERT INTO peer_clients(id,token_hash,name,access,issued_at,expires_at) VALUES('worker','hash','other','full-access',0,4102444800000)`,
+      );
+      expect(
+        await h.runEffect(incoming.grants.allow("worker", projectId, "approval-required")),
+      ).toBe(true);
+      const instance = ProviderInstanceId.make("codex");
+      const taskId = "remote-" + "2".repeat(64);
+      const request: PeerTaskRequest = {
+        taskId,
+        projectId,
+        task: "Check",
+        target: { providerInstanceId: instance, model: "gpt-5-codex" },
+        runtimeMode: "approval-required",
+        interactionMode: "default",
+        isolation: "shared",
+      };
+      const task = await h.runEffect(
+        incoming.handle("worker", { name: "delegate_task", arguments: request }),
+      );
+      await waitFor(
+        async () => (await h.history(0, task.childThreadId)).runs[0]?.status === "running",
+        3000,
+      );
+      const turnId = asTurnId("turn-1");
+      await makeActiveSessionSetter(
+        h,
+        { ...turnFor("thread-1"), threadId: task.childThreadId },
+        instance,
+      )(turnId);
+      await h.incomingStops();
+      expect(h.interruptTurn).not.toHaveBeenCalled();
+      if (reason === "revoke") await h.runEffect(sql`DELETE FROM peer_clients WHERE id='worker'`);
+      else
+        await h.runEffect(
+          incoming.handle("worker", { name: "task_cancel", arguments: { taskId } }),
+        );
+      await h.incomingStops();
+      await h.incomingStops();
+      await waitFor(() => h.interruptTurn.mock.calls.length === 1);
+      expect(h.interruptTurn).toHaveBeenCalledWith({ threadId: task.childThreadId, turnId });
+    },
+  );
+
+  it.each(["read", "notify", "stop", "restart"] as const)(
+    "recovers a remote task after losing the first response for %s",
+    async (action) => {
+      const options =
+        action === "restart"
+          ? {
+              fileBacked: true,
+              baseDir: NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-peer-restart-")),
+            }
+          : {};
+      const h = await createHarness(options);
+      const sql = await h.peerSql();
+      const tasks = await h.delegated();
+      const turn = turnFor("thread-1");
+      const instance = ProviderInstanceId.make("codex");
+      const { scope, input } = delegationFixture(turn, instance);
+      try {
+        await h.runEffect(h.engine.dispatch(turn));
+        await waitFor(async () => (await h.history()).runs[0]?.status === "running");
+        await makeActiveSessionSetter(h, turn, instance)("turn-1");
+        const environmentId = McpEnvironmentId.make("remote");
+        const projectId = asProjectId("remote-project");
+        await h.runEffect(
+          sql`INSERT INTO peer_links(environment_id,label,urls_json,access,secret_name,linked_at,expires_at) VALUES('remote','server','[]','full-access','pinned',0,4102444800000)`,
+        );
+        const calls: string[] = [];
+        const mock: Partial<PeerLinks["Service"]> = {
+          inspect: () =>
+            Effect.succeed({
+              environmentId,
+              label: "remote",
+              access: "full-access",
+              projects: [{ title: "remote", projectId }],
+              taskProjectId: projectId,
+              remoteDelegation: true,
+              providers: [
+                {
+                  providerInstanceId: instance,
+                  driverKind: ProviderDriverKind.make("codex"),
+                  displayName: null,
+                  models: [],
+                  runtimeModes: ["approval-required", "full-access"],
+                  canRunChildTask: true,
+                  canRunCrossProviderChildTask: true,
+                  constraints: [],
+                },
+              ],
+            }),
+          task: (id, secret, operation) => {
+            expect(id).toBe(environmentId);
+            expect(secret).toBe("pinned");
+            if (operation.name === "delegate_task")
+              expect(operation.arguments.runtimeMode).toBe("approval-required");
+            calls.push(operation.name);
+            if (calls.length === 1)
+              return Effect.fail(
+                new PeerLinkError({ reason: "unreachable", message: "Lost reply" }),
+              );
+            return Effect.succeed({
+              taskId: operation.arguments.taskId,
+              childThreadId: ThreadId.make("remote-child"),
+              runId: RunId.make("remote-run"),
+              status: operation.name === "task_cancel" ? "cancelled" : "completed",
+              summary: "Remote finished.",
+              workState: "result_available",
+            });
+          },
+        };
+        const remote = await h.remote(mock);
+        const request = { ...input, target: { environmentId, projectId } };
+        await expect(
+          h.runEffect(remote.delegate(tasks, scope, { ...request, runtimeMode: "full-access" })),
+        ).rejects.toThrow();
+        const initial = await h.runEffect(remote.delegate(tasks, scope, request));
+        expect(initial.status).toBe("submitting");
+        await expect(
+          h.runEffect(remote.delegate(tasks, scope, { ...request, task: "Different" })),
+        ).rejects.toThrow();
+        await expect(
+          h.runEffect(
+            remote.control(tasks, { ...scope, providerSessionId: "old" }, initial.taskId, true),
+          ),
+        ).rejects.toThrow();
+        if (action === "stop")
+          await h.runEffect(
+            h.engine.dispatch({
+              type: "run.interrupt",
+              threadId: scope.threadId,
+              runId: (await h.history()).runs[0]!.id,
+              commandId: CommandId.make("stop-parent"),
+            }),
+          );
+        else await h.runEffect(sql`UPDATE peer_outgoing_tasks SET next_check=0`);
+        if (action === "restart") {
+          await closeHarness();
+          const recovered = await createHarness(options);
+          const resumed = await recovered.remote(mock);
+          await recovered.runEffect(resumed.sweep);
+          const resumedSql = await recovered.peerSql();
+          const [result] = await recovered.runEffect(
+            resumedSql`SELECT finished,request_json,json_extract(result_json,'$.summary') AS summary FROM peer_outgoing_tasks WHERE task_id=${initial.taskId}`,
+          );
+          expect(result).toMatchObject({
+            finished: 1,
+            request_json: null,
+            summary: "Remote finished.",
+          });
+          expect(calls).toEqual(["delegate_task", "delegate_task"]);
+          return;
+        }
+        const resumed = await h.remote(mock);
+        await h.runEffect(resumed.sweep);
+        expect(calls).toEqual([
+          "delegate_task",
+          action === "stop" ? "task_cancel" : "delegate_task",
+        ]);
+        if (action === "read")
+          expect(await h.runEffect(resumed.control(tasks, scope, initial.taskId))).toMatchObject({
+            summary: "Remote finished.",
+          });
+        await h.sweepNotices();
+        await h.sweepNotices();
+        if (action === "notify") await waitFor(() => h.sendTurn.mock.calls.length === 2);
+        expect(h.sendTurn.mock.calls).toHaveLength(action === "notify" ? 2 : 1);
+      } finally {
+        McpProviderSession.clearMcpProviderSession(scope.threadId);
+      }
+    },
+  );
 
   function delegationFixture(turn: ReturnType<typeof turnFor>, instanceId: ProviderInstanceId) {
     const scope = {

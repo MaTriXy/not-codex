@@ -1,4 +1,12 @@
-import { EnvironmentId, PeerAccess, PeerLinkCreateInput } from "@notcodex/contracts";
+import { makeTaskGrant } from "../peer/TaskGrant.ts";
+import {
+  PeerLinkError,
+  ProjectId,
+  RuntimeMode,
+  EnvironmentId,
+  PeerAccess,
+  PeerLinkCreateInput,
+} from "@notcodex/contracts";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -109,6 +117,8 @@ const inspect = Command.make("inspect", {
       (row) =>
         [
           row.label + " (" + row.access + ")",
+          ...(row.clientId ? ["Client ID: " + row.clientId] : []),
+          row.taskProjectId ? "Task project: " + row.taskProjectId : "Discovery only",
           ...row.projects.map((p) => p.projectId + "\t" + p.title),
           ...row.providers.map(
             (p) => p.providerInstanceId + "\t" + p.models.map((m) => m.id).join(", "),
@@ -139,7 +149,41 @@ const clients = Command.make("clients", flags).pipe(
       input,
       clientAdmin.pipe(Effect.flatMap((admin) => admin.list)),
       (rows) =>
-        rows.map((r) => [r.id, r.access, r.name].join("\t")).join("\n") || "No linked clients.",
+        rows
+          .map((r) =>
+            [r.id, r.access, r.name, r.taskProjectId ?? "-", r.taskAccess ?? "discovery only"].join(
+              "\t",
+            ),
+          )
+          .join("\n") || "No linked clients.",
+    ),
+  ),
+);
+const allow = Command.make("allow", {
+  ...flags,
+  id: Argument.string("client-id"),
+  project: Argument.string("project-id").pipe(Argument.withSchema(ProjectId)),
+  access: Flag.choice("access", RuntimeMode.literals),
+}).pipe(
+  Command.withDescription(
+    "Allow one incoming client to start tasks in one project. Revoke and pair again to change this grant.",
+  ),
+  Command.withHandler((input) =>
+    run(
+      input,
+      makeTaskGrant.pipe(
+        Effect.flatMap((g) => g.allow(input.id, input.project, input.access)),
+        Effect.filterOrFail(
+          Boolean,
+          () =>
+            new PeerLinkError({
+              reason: "disabled",
+              message:
+                "Check the client, project and access level. Existing grants cannot be replaced.",
+            }),
+        ),
+      ),
+      () => "Task access granted.",
     ),
   ),
 );
@@ -153,5 +197,5 @@ const revoke = Command.make("revoke", { ...flags, id: Argument.string("client-id
 );
 export const environmentCommand = Command.make("environment").pipe(
   Command.withDescription("Manage linked Not Codex environments."),
-  Command.withSubcommands([link, list, inspect, unlink, clients, revoke]),
+  Command.withSubcommands([link, list, inspect, unlink, clients, allow, revoke]),
 );
