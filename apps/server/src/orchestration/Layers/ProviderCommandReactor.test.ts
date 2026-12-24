@@ -44,7 +44,7 @@ import { dispatchWithAttachmentCleanup, normalizeOrReplayDispatch } from "../Nor
 import { ProjectSetupScriptRunner } from "../../project/ProjectSetupScriptRunner.ts";
 import { ThreadDeletionReactor } from "../Services/ThreadDeletionReactor.ts";
 import { deriveServerPaths, ServerConfig } from "../../config.ts";
-import { ProviderAdapterRequestError } from "../../provider/Errors.ts";
+import { ProviderAdapterRequestError, ProviderValidationError } from "../../provider/Errors.ts";
 import { OrchestrationEventStoreLive } from "../../persistence/Layers/OrchestrationEventStore.ts";
 import { OrchestrationCommandReceiptRepositoryLive } from "../../persistence/Layers/OrchestrationCommandReceipts.ts";
 import {
@@ -260,7 +260,10 @@ describe("ProviderCommandReactor", () => {
     const sendTurn = vi.fn(
       (
         _: unknown,
-      ): Effect.Effect<{ threadId: ThreadId; turnId: TurnId }, ProviderAdapterRequestError> =>
+      ): Effect.Effect<
+        { threadId: ThreadId; turnId: TurnId },
+        ProviderAdapterRequestError | ProviderValidationError
+      > =>
         Effect.succeed({
           threadId: ThreadId.make("thread-1"),
           turnId: asTurnId("turn-1"),
@@ -7502,6 +7505,80 @@ describe("ProviderCommandReactor", () => {
     expect(harness.startSession).not.toHaveBeenCalled();
   });
 
+  function seedClaudeResume(stateDir: string, threadId: ThreadId, createdAt: string) {
+    const instanceId = switchProvider.modelSelection.instanceId;
+    const resume = "550e8400-e29b-41d4-a716-446655440000";
+    const db = new NodeSqlite.DatabaseSync(NodePath.join(stateDir, "state.sqlite"));
+    try {
+      db.prepare(
+        "INSERT INTO provider_session_runtime(thread_id,provider_name,provider_instance_id,adapter_key,status,last_seen_at,resume_cursor_json) VALUES (?,?,?,?,?,?,?)",
+      ).run(
+        threadId,
+        "claudeAgent",
+        instanceId,
+        "claudeAgent",
+        "ready",
+        createdAt,
+        JSON.stringify({ resume }),
+      );
+    } finally {
+      db.close();
+    }
+    return resume;
+  }
+
+  it("keeps the missing Claude conversation error when sendTurn finds the retired resume", async () => {
+    const h = await createHarness({
+      threadModelSelection: switchProvider.modelSelection,
+      baseDir: NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-claude-race-")),
+      fileBacked: true,
+    });
+    const turn = turnFor("thread-1");
+    const { threadId, createdAt } = turn;
+    const resume = seedClaudeResume(h.stateDir, threadId, createdAt);
+    const detail = "Claude could not find this conversation.";
+    h.sendTurn.mockImplementationOnce(() =>
+      Effect.gen(function* () {
+        yield* h.engine
+          .dispatch({
+            type: "thread.session.set",
+            threadId,
+            createdAt,
+            commandId: CommandId.make("claude-exited-before-send"),
+            missingClaudeSessionId: resume,
+            session: {
+              threadId,
+              providerName: "claudeAgent",
+              providerInstanceId: switchProvider.modelSelection.instanceId,
+              status: "error",
+              runtimeMode: turn.runtimeMode,
+              updatedAt: createdAt,
+              activeTurnId: null,
+              lastError: detail,
+            },
+          })
+          .pipe(Effect.orDie);
+        return yield* new ProviderValidationError({
+          operation: "ProviderService.sendTurn",
+          issue: "No resume state",
+          missingResumeState: true,
+        });
+      }),
+    );
+    await h.runEffect(h.engine.dispatch(turn));
+    await waitFor(async () => (await h.history()).runs[0]?.status === "failed");
+    await waitFor(
+      async () =>
+        !!(await h.detail())?.activities.some((a) => a.kind === "provider.turn.start.failed"),
+    );
+    const thread = await h.detail();
+    expect(thread?.session?.lastError).toBe(detail);
+    expect(thread?.activities.find((a) => a.kind === "provider.turn.start.failed")).toMatchObject({
+      payload: { detail },
+    });
+    expect(h.sendTurn).toHaveBeenCalledTimes(1);
+  });
+
   it("retires only a missing Claude resume and transfers completed history once after restart", async () => {
     const options = {
       threadModelSelection: switchProvider.modelSelection,
@@ -7534,20 +7611,9 @@ describe("ProviderCommandReactor", () => {
           session: { ...session, status, activeTurnId: status === "running" ? turnId : null },
         }),
       );
-    const resume = "550e8400-e29b-41d4-a716-446655440000";
+    const resume = seedClaudeResume(h.stateDir, threadId, createdAt);
     const db = new NodeSqlite.DatabaseSync(NodePath.join(h.stateDir, "state.sqlite"));
     try {
-      db.prepare(
-        "INSERT INTO provider_session_runtime(thread_id,provider_name,provider_instance_id,adapter_key,status,last_seen_at,resume_cursor_json) VALUES (?,?,?,?,?,?,?)",
-      ).run(
-        threadId,
-        "claudeAgent",
-        instanceId,
-        "claudeAgent",
-        "ready",
-        createdAt,
-        JSON.stringify({ resume }),
-      );
       const missing = {
         type: "thread.session.set",
         threadId,

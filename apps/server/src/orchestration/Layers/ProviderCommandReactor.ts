@@ -61,7 +61,7 @@ import { makeDrainableWorker } from "@notcodex/shared/DrainableWorker";
 
 import { resolveThreadWorkspaceCwd } from "../../checkpointing/Utils.ts";
 import { increment, orchestrationEventsProcessedTotal } from "../../observability/Metrics.ts";
-import { ProviderAdapterRequestError } from "../../provider/Errors.ts";
+import { ProviderAdapterRequestError, ProviderValidationError } from "../../provider/Errors.ts";
 import type { ProviderServiceError } from "../../provider/Errors.ts";
 import { TextGeneration } from "../../textGeneration/TextGeneration.ts";
 import { ProviderService } from "../../provider/Services/ProviderService.ts";
@@ -80,6 +80,7 @@ import { forkParked, ServerActivation } from "../../serverActivation.ts";
 const isGitCommandError = Schema.is(GitCommandError);
 const isTurnWorkspaceChanged = Schema.is(TurnWorkspaceChanged);
 const isProviderAdapterRequestError = Schema.is(ProviderAdapterRequestError);
+const isProviderValidationError = Schema.is(ProviderValidationError);
 const isProviderDriverKind = Schema.is(ProviderDriverKind);
 
 type ProviderIntentEvent = Extract<
@@ -1420,18 +1421,30 @@ const make = Effect.gen(function* () {
       return yield* finishStart(event, "failed");
     }
 
-    const handleTurnStartFailure = (cause: Cause.Cause<unknown>, worktreeFailed = false) => {
+    const handleTurnStartFailure = Effect.fnUntraced(function* (
+      cause: Cause.Cause<unknown>,
+      worktreeFailed = false,
+    ) {
       if (Cause.hasInterruptsOnly(cause)) {
-        return Effect.void;
+        return;
       }
       const failure = Cause.squash(cause);
+      const missingConversation =
+        isProviderValidationError(failure) &&
+        failure.missingResumeState &&
+        failure.operation === "ProviderService.sendTurn"
+          ? yield* outbox.handoffs
+              .missingClaudeFailure(thread.id, event.sequence)
+              .pipe(Effect.catch(() => Effect.succeed(undefined)))
+          : undefined;
       const detail =
-        worktreeFailed && failure instanceof Error
+        missingConversation ??
+        (worktreeFailed && failure instanceof Error
           ? isGitCommandError(failure)
             ? failure.detail
             : failure.message
-          : formatFailureDetail(cause);
-      return setThreadSessionErrorOnTurnStartFailure({
+          : formatFailureDetail(cause));
+      yield* setThreadSessionErrorOnTurnStartFailure({
         ...(!event.payload.nativeContinuation &&
         !worktreeFailed &&
         findProviderAdapterRequestError(cause)?.workspaceMissing
@@ -1456,7 +1469,7 @@ const make = Effect.gen(function* () {
         ),
         Effect.asVoid,
       );
-    };
+    });
 
     const recoverTurnStartFailure = (cause: Cause.Cause<unknown>, worktreeFailed = false) =>
       handleTurnStartFailure(cause, worktreeFailed).pipe(

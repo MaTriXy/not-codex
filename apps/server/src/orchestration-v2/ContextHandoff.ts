@@ -119,6 +119,25 @@ export const makeContextHandoffs = Effect.gen(function* () {
       return true;
     },
   );
+  // Claude can reject a resume during startup, before sendTurn checks the
+  // binding. Only the handoff staged by this request owns that diagnosis.
+  const missingClaudeFailure = Effect.fn("ContextHandoff.missingClaudeFailure")(function* (
+    threadId: ThreadId,
+    afterSequence: number,
+  ) {
+    const [row] = yield* sql<{
+      detail: string;
+    }>`SELECT json_extract(e.payload_json,'$.session.lastError') AS detail
+        FROM orchestration_v2_pending_context_handoffs h
+        JOIN orchestration_events e ON e.event_id=substr(h.handoff_id,${workspacePrefix.length + 1})
+        WHERE h.thread_id=${threadId} AND substr(h.handoff_id,1,${workspacePrefix.length})=${workspacePrefix}
+          AND e.aggregate_kind='thread' AND e.stream_id=h.thread_id AND e.sequence>${afterSequence}
+          AND e.event_type='thread.session-set' AND json_extract(e.payload_json,'$.session.status')='error'
+          AND json_extract(e.payload_json,'$.session.providerName')='claudeAgent'
+          AND json_extract(e.payload_json,'$.session.providerInstanceId')=h.provider_instance_id
+          AND json_type(e.payload_json,'$.session.lastError')='text'`;
+    return row?.detail;
+  });
   const schedule = Effect.fn("ContextHandoff.schedule")(function* (
     threadId: ThreadId,
     id: string,
@@ -464,6 +483,7 @@ export const makeContextHandoffs = Effect.gen(function* () {
     pendingWorkspace: (threadId: ThreadId) =>
       pending(threadId).pipe(Effect.map(isWorkspaceHandoff)),
     retireMissingClaudeSession,
+    missingClaudeFailure,
     schedule,
     switchForRestart,
     returnOwner,

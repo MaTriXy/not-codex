@@ -396,10 +396,11 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
       }
 
       if (!hasResumeCursor) {
-        return yield* toValidationError(
-          input.operation,
-          `Cannot recover thread '${input.binding.threadId}' because no provider resume state is persisted.`,
-        );
+        return yield* new ProviderValidationError({
+          operation: input.operation,
+          issue: `Cannot recover thread '${input.binding.threadId}' because no provider resume state is persisted.`,
+          missingResumeState: true,
+        });
       }
 
       const persistedCwd = readPersistedCwd(input.binding.runtimePayload);

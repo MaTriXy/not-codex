@@ -6623,6 +6623,11 @@
       "sha": "9f28d61c0d7ea990f6b174238d1c312e2d8cf059",
       "disposition": "defer",
       "notes": "The agent worktree move rechecks the destination and Full access before starting setup. General setup terminal permission enforcement still needs a separate review."
+    },
+    {
+      "sha": "9f08738fcb7693c4ffd6df54cefee1812582ca4d",
+      "disposition": "port",
+      "notes": "Keep completed Claude background replies through process exit. Not Codex drains the stream in order. Reject sends to ended queries during prompt claims and retain the missing conversation error for the same request."
     }
   ]
 }
