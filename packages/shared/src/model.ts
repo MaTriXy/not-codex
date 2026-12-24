@@ -421,6 +421,29 @@ export function needsProviderHandoff(
   );
 }
 
+// The saved destination survives reload. A draft choice alone never authorizes a transfer.
+export function pendingHandoffLabel(
+  thread:
+    | {
+        readonly session: { readonly providerInstanceId?: string | null | undefined } | null;
+        readonly providerSwitchTarget?: string | null | undefined;
+        readonly latestTurn: { readonly state: string } | null;
+      }
+    | null
+    | undefined,
+  providers: ReadonlyArray<Pick<ServerProvider, "instanceId" | "displayName">>,
+): string | null {
+  const source = thread?.session?.providerInstanceId;
+  const target = thread?.providerSwitchTarget;
+  if (!source || !target || source === target || thread.latestTurn?.state !== "completed")
+    return null;
+  const destination = providers.find((entry) => entry.instanceId === target);
+  if (!destination) return null;
+  const from = providers.find((entry) => entry.instanceId === source)?.displayName || source;
+  const to = destination.displayName || target;
+  return "Context handoff pending · " + (from === to ? source + " → " + target : from + " → " + to);
+}
+
 export function providerHandoffPrompt(
   target: Pick<ServerProvider, "instanceId" | "displayName">,
   returning: boolean,

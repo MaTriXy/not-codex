@@ -3120,6 +3120,21 @@ Skip obsolete values, instructions inserted into prompts and saved agent modes.
 A linked server reads its own settings after checking the project grant.
 A retry keeps the original selection even if the saved options change.
 
+## Provider handoff history
+
+For `26efd6577c`, record each attempt’s model before a restart can change the run.
+Use the exchange positions from the bounded history that the provider receives.
+Keep each model and instance pair once, in order of last use.
+Migration 089 indexes lookups by thread and provider turn.
+When a fork has no source attempt, keep the count and destination without guessing the source.
+For `b7a9cb0125`, skip empty transfers after a rewind.
+
+Adapt `c616e16c8f` and `6c84239d6d` to confirmed switches on web and mobile.
+A draft selection alone does not authorize a transfer.
+For `8d75232489` and `2e1e30f692`, center the web divider and wrap long names.
+Keep the entry separate from tool groups. The entry contains no message text.
+Publish it once when the provider reports the receiving turn, even if completion arrives before the start acknowledgement.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `d35c71d1b9`. The

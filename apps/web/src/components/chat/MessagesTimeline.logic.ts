@@ -534,6 +534,11 @@ function timelineEntryTurnId(entry: TimelineEntry): TurnId | null {
 
 const LIVE_ACTIVITY_ROW_ID = "live-activity-row";
 
+// Controls and context boundaries must stay visible after the turn folds.
+function standaloneWork(entry: WorkLogEntry) {
+  return entry.agentSpawn !== undefined || entry.sourceActivityKind === "context.handoff";
+}
+
 function workEntryIsActiveTurnActivity(entry: WorkLogEntry): boolean {
   return (
     entry.toolLifecycleStatus === "inProgress" ||
@@ -623,7 +628,7 @@ function deriveTurnFolds(input: {
       // Agent-spawn CTA rows never fold: workflows outlive their launching
       // turn (dynamic spawns, background execution), and folding the CTA
       // when the turn settles makes a still-running fleet invisible.
-      if (entry.kind === "work" && entry.entry.agentSpawn !== undefined) {
+      if (entry.kind === "work" && standaloneWork(entry.entry)) {
         continue;
       }
       hiddenEntryIds.add(entry.id);
@@ -801,7 +806,7 @@ export function deriveMessagesTimelineRows(input: {
     if (
       !entryBelongsToActiveTurn(entry, index) ||
       entry.kind !== "work" ||
-      entry.entry.agentSpawn !== undefined ||
+      standaloneWork(entry.entry) ||
       entry.entry.tone === "error"
     ) {
       break;
@@ -911,7 +916,7 @@ export function deriveMessagesTimelineRows(input: {
     }
 
     if (timelineEntry.kind === "work") {
-      if (timelineEntry.entry.agentSpawn !== undefined || timelineEntry.entry.tone === "error") {
+      if (standaloneWork(timelineEntry.entry) || timelineEntry.entry.tone === "error") {
         nextRows.push({
           kind: "work",
           id: timelineEntry.id,
@@ -929,7 +934,7 @@ export function deriveMessagesTimelineRows(input: {
         if (
           !nextEntry ||
           nextEntry.kind !== "work" ||
-          nextEntry.entry.agentSpawn !== undefined ||
+          standaloneWork(nextEntry.entry) ||
           nextEntry.entry.tone === "error" ||
           activeWorkEntryIds.has(nextEntry.id) ||
           collapsedEntryIds.has(nextEntry.id) ||

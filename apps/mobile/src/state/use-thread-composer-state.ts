@@ -12,6 +12,7 @@ import { Alert } from "react-native";
 import {
   canUpdateLiveClaudeModel,
   needsProviderHandoff,
+  pendingHandoffLabel,
   type RestartProviderOption,
   providerHandoffPrompt,
   modelSelectionsEqual,
@@ -571,6 +572,10 @@ export function useThreadComposerState(
   return {
     selectedThreadFeed,
     canQueueMessage,
+    pendingHandoff:
+      !armed && !activeWorkStartedAt && config?.environment.capabilities.providerSwitch
+        ? pendingHandoffLabel(selectedThreadDetail, config.providers)
+        : null,
     cancelFreshSession:
       armed && selectedThreadKey
         ? () => disarmFreshSession(appAtomRegistry, selectedThreadKey, armed)

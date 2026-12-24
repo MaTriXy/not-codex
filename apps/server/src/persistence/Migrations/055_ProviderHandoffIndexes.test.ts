@@ -1,9 +1,10 @@
 import { assert, it } from "@effect/vitest";
-import { PROVIDER_HISTORY_EXCHANGE_LIMIT, ThreadId } from "@notcodex/contracts";
+import { PROVIDER_HISTORY_EXCHANGE_LIMIT, ProviderInstanceId, ThreadId } from "@notcodex/contracts";
 import * as Effect from "effect/Effect";
 import * as Tracer from "effect/Tracer";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 import { makeContextHandoffs } from "../../orchestration-v2/ContextHandoff.ts";
+import { describeHandoff } from "../../orchestration-v2/HandoffDisplay.ts";
 import { runMigrations } from "../Migrations.ts";
 import * as NodeSqliteClient from "../NodeSqliteClient.ts";
 import createContextBoundaries from "./062_ContextBoundaries.ts";
@@ -68,6 +69,28 @@ it.layer(NodeSqliteClient.layerMemory())("055_ProviderHandoffIndexes", (it) => {
       assert.include(plan, "orchestration_v2_superseded_turn_idx");
       assert.include(plan, "orchestration_v2_delivered_steer_idx");
       assert.notInclude(plan, "USE TEMP B-TREE FOR ORDER BY");
+
+      // Source attribution must start from the selected positions, even when
+      // the thread has many more attempts than fit in one handoff.
+      assert.isDefined(after);
+      const target = { instanceId: ProviderInstanceId.make("claudeAgent"), model: "sonnet" };
+      spans.length = 0;
+      const handoff = yield* describeHandoff(sql, threadId, target, after.positions).pipe(
+        Effect.withTracer(tracer),
+      );
+      assert.strictEqual(handoff.exchangeCount, PROVIDER_HISTORY_EXCHANGE_LIMIT);
+      const lookup = spans
+        .map((span) => span.attributes.get("db.query.text"))
+        .find(
+          (text): text is string =>
+            typeof text === "string" && text.includes("orchestration_v2_projection_run_attempts"),
+        );
+      assert.isDefined(lookup);
+      const sourcePlan = (yield* sql.unsafe<{ detail: string }>(`EXPLAIN QUERY PLAN ${lookup}`))
+        .map((row) => row.detail)
+        .join("\n");
+      assert.include(sourcePlan, "idx_handoff_source_turn (thread_id=? AND provider_turn_id=?)");
+      assert.include(sourcePlan, "rowid=?");
     }),
   );
 });

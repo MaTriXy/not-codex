@@ -84,6 +84,7 @@ import Migration0080 from "./Migrations/080_EventLog.ts";
 import Migration0081 from "./Migrations/081_RecoveredQuestions.ts";
 import Migration0084 from "./Migrations/084_AwarenessCatchUp.ts";
 import Migration0085 from "./Migrations/085_TaskStopLookups.ts";
+import Migration0089 from "./Migrations/089_HandoffSourceTurns.ts";
 import Migration0088 from "./Migrations/088_PendingThreadCloses.ts";
 import Migration0087 from "./Migrations/087_LinkedHistory.ts";
 import Migration0086 from "./Migrations/086_ThreadSearch.ts";
@@ -201,6 +202,7 @@ export const migrationEntries = [
   [86, "ThreadSearch", Migration0086],
   [87, "LinkedHistory", Migration0087],
   [88, "PendingThreadCloses", Migration0088],
+  [89, "HandoffSourceTurns", Migration0089],
 ] as const;
 
 export const makeMigrationLoader = (throughId?: number) =>

@@ -1151,6 +1151,7 @@ const make = Effect.gen(function* () {
       session,
       nativeThreadId,
       previousRunId: resumed?.runId,
+      exchangeCount: history?.length ?? 0,
       request: {
         threadId: input.threadId,
         ...(input.nativeContinuation && resumed
@@ -1684,6 +1685,9 @@ const make = Effect.gen(function* () {
                 : undefined,
               sendTurnRequest.previousRunId,
               transfer?.id,
+              handoff?.consume && sendTurnRequest.exchangeCount
+                ? handoff.positions.slice(0, sendTurnRequest.exchangeCount)
+                : undefined,
             ),
           ))
         ) {

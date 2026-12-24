@@ -8103,6 +8103,36 @@
       "sha": "09a843f172321a8bcab71b7899a2610b8a9cf4e6",
       "disposition": "port",
       "notes": "Use saved model options on delegated tasks. Not Codex matches the project default then the server default. Keep inherited selections, explicit overrides and clearing. Apply only advertised model controls. Preserve supervised link permissions and exclude saved agent modes."
+    },
+    {
+      "sha": "26efd6577cc8956a424545e56483e2196e65fa8c",
+      "disposition": "port",
+      "notes": "Keep source models in order of last use for the exchanges sent to the next provider. Preserve each attempt across restarts. A native resume excludes exchanges the provider already has."
+    },
+    {
+      "sha": "c616e16c8fd1da1953fd5d0039fffa9e9b146560",
+      "disposition": "port",
+      "notes": "Preview the pending handoff on web and mobile after a confirmed provider switch. Not Codex keeps draft choices separate from authorization. Show the actual models when the receiving turn starts."
+    },
+    {
+      "sha": "6c84239d6de6f48b78ee704a1216d508a62bba5d",
+      "disposition": "port",
+      "notes": "Suppress the preview without a completed turn. Use the thread summary so paging does not affect the result."
+    },
+    {
+      "sha": "b7a9cb01256f54fea3690735cb697f4d62e9c260",
+      "disposition": "port",
+      "notes": "Do not create handoff details or a timeline row after a rewind removes all exchanges. Test the empty request and attempt after reverting to zero turns."
+    },
+    {
+      "sha": "8d7523248964ec7b37cc08f91e15122def171821",
+      "disposition": "port",
+      "notes": "Use the available timeline width for the expandable handoff details. Let long model and instance names wrap."
+    },
+    {
+      "sha": "2e1e30f6921974b399b1bfde6409f7244b14c83a",
+      "disposition": "port",
+      "notes": "Center the handoff summary and disclosure control between divider lines. Keep details in their own centered row."
     }
   ]
 }

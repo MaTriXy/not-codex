@@ -12148,6 +12148,130 @@ describe("ProviderCommandReactor", () => {
     },
   } as const;
 
+  it.each(["running", "ready", "rejected"] as const)(
+    "publishes a handoff only on provider evidence before acknowledgement (%s)",
+    async (outcome) => {
+      const h = await createHarness({ fileBacked: true });
+      const { threadId, complete } = conversationFixture(h);
+      await complete(1, ProviderInstanceId.make("codex"));
+      await h.runEffect(h.engine.dispatch(switchProvider));
+      const gate = Deferred.makeUnsafe<void>();
+      const turnId = asTurnId("early-turn");
+      h.sendTurn.mockImplementationOnce(() =>
+        Deferred.await(gate).pipe(
+          Effect.andThen(
+            outcome === "rejected"
+              ? Effect.fail(
+                  new ProviderAdapterRequestError({
+                    provider: "claudeAgent",
+                    method: "turn/start",
+                    detail: "Rejected before starting",
+                  }),
+                )
+              : Effect.succeed({ threadId, turnId }),
+          ),
+        ),
+      );
+      await h.runEffect(
+        h.engine.dispatch({
+          ...queueAfterActive("early"),
+          dispatchMode: { type: "start_immediately" },
+        }),
+      );
+      await waitFor(() => h.sendTurn.mock.calls.length === 2);
+      const entries = async () =>
+        (await h.detail())?.activities.filter((row) => row.kind === "context.handoff");
+      try {
+        expect(await entries()).toEqual([]);
+        if (outcome !== "rejected") {
+          const createdAt = turnFor("thread-1").createdAt;
+          await h.runEffect(
+            h.engine.dispatch({
+              type: "thread.session.set",
+              threadId,
+              commandId: CommandId.make("early-session"),
+              createdAt,
+              ...(outcome === "ready" ? { completedTurnId: turnId } : {}),
+              session: {
+                threadId,
+                providerName: "claudeAgent",
+                providerInstanceId: switchProvider.modelSelection.instanceId,
+                status: outcome,
+                runtimeMode: "approval-required",
+                activeTurnId: outcome === "running" ? turnId : null,
+                lastError: null,
+                updatedAt: createdAt,
+              },
+            }),
+          );
+          expect(await entries()).toMatchObject([{ turnId }]);
+        }
+      } finally {
+        await h.runEffect(Deferred.succeed(gate, undefined));
+      }
+      await h.drain();
+      expect(await entries()).toHaveLength(outcome === "rejected" ? 0 : 1);
+    },
+  );
+
+  it.each(["normal", "fresh", "legacy"] as const)(
+    "records only delivered handoff models in last-use order (%s)",
+    async (mode) => {
+      const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-divider-"));
+      const config = { baseDir, fileBacked: true };
+      const h = await createHarness(config);
+      const { threadId, complete } = conversationFixture(h);
+      const codex = ProviderInstanceId.make("codex");
+      const a = { instanceId: codex, model: "gpt-5-codex" };
+      const b = { ...a, model: "other-model" };
+      await complete(1, codex);
+      for (const [index, modelSelection] of [
+        [2, b],
+        [3, a],
+      ] as const) {
+        await h.runEffect(
+          h.engine.dispatch({
+            type: "thread.model-selection.set",
+            threadId,
+            commandId: CommandId.make("pick-" + index),
+            modelSelection,
+          }),
+        );
+        await complete(index, codex, undefined, undefined, mode === "fresh" && index === 3);
+      }
+      if (mode === "legacy") {
+        const sql = await h.peerSql();
+        await h.runEffect(
+          sql`UPDATE orchestration_v2_projection_run_attempts SET payload_json=json_remove(payload_json,'$.model')`,
+        );
+      }
+      await h.runEffect(h.engine.dispatch(switchProvider));
+      const entries = async (harness: typeof h) =>
+        (await harness.detail())?.activities.filter((row) => row.kind === "context.handoff");
+      expect(await entries(h)).toEqual([]);
+      await complete(4, switchProvider.modelSelection.instanceId);
+      const handoff = {
+        from: mode === "fresh" ? [a] : [b, a],
+        to: switchProvider.modelSelection,
+        exchangeCount: mode === "fresh" ? 1 : 3,
+      };
+      expect((await h.history()).attempts.at(-1)?.handoff).toEqual(handoff);
+      const rows = await entries(h);
+      expect(rows).toMatchObject([
+        {
+          summary: "Context handoff · gpt-5-codex → claude-sonnet-4-6",
+          turnId: "turn-4",
+          payload: handoff,
+        },
+      ]);
+      expect(JSON.stringify(rows)).not.toContain("answer ");
+      await complete(5, switchProvider.modelSelection.instanceId);
+      expect(await entries(h)).toEqual(rows);
+      await closeHarness();
+      const restored = await createHarness(config);
+      expect(await entries(restored)).toEqual(rows);
+    },
+  );
   it("routes the current V2 picker to the live Claude instance without sending another turn", async () => {
     const h = await createHarness({ threadModelSelection: wakeSelection });
     const start = backgroundWake();
@@ -12687,6 +12811,16 @@ later retry`,
       await waitFor(() => target.sendTurn.mock.calls.length === offset + 1);
       const start = target.startSession.mock.calls[offset]?.[1];
       const request = target.sendTurn.mock.calls[offset]?.[0];
+      const delivery = (await target.history()).attempts.at(-1)?.handoff;
+      if (variant !== "revert") {
+        const full =
+          variant === "compaction" || variant === "different home" || variant === "fresh fallback";
+        expect(delivery).toEqual({
+          from: full ? [source, other] : [other],
+          to: source,
+          exchangeCount: full ? 2 : 1,
+        });
+      } else expect(delivery).toBeUndefined();
       if (variant === "revert") {
         expect(start).not.toHaveProperty("resumeCursor");
         expect(request).not.toHaveProperty("history");
@@ -14034,7 +14168,17 @@ later retry`,
     ]);
     expect(history.attempts).toMatchObject([
       { runId, status: "superseded", providerInstanceId: "codex" },
-      { runId, status: "running", providerInstanceId: "claudeAgent", providerTurnId: next },
+      {
+        runId,
+        status: "running",
+        providerInstanceId: "claudeAgent",
+        providerTurnId: next,
+        handoff: {
+          from: [{ instanceId: "codex", model: "gpt-5-codex" }],
+          to: { instanceId: selection.instanceId, model: selection.model },
+          exchangeCount: 1,
+        },
+      },
     ]);
     expect(await h.runEffect(h.engine.dispatch(request))).toMatchObject({
       sequence: accepted.sequence,

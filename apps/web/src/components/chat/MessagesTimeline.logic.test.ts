@@ -1895,12 +1895,12 @@ it("keeps the collapsed minimap out of message text when the side panel opens", 
   expect(resolveTimelineMinimapInteractiveWidth(4, false)).toBe(4);
   expect(resolveTimelineMinimapInteractiveWidth(4, true)).toBe("22rem");
 });
-it("keeps subagent controls and errors between adjacent activity groups", () => {
+it("keeps subagent controls, handoffs and errors between adjacent activity groups", () => {
   const createdAt = "2026-08-31T06:42:00Z";
   const rows = deriveMessagesTimelineRows({
     isWorking: false,
     activeTurnStartedAt: null,
-    timelineEntries: ["read", "spawn", "status", "failure", "done"].map((id) => ({
+    timelineEntries: ["read", "spawn", "status", "handoff", "failure", "done"].map((id) => ({
       kind: "work" as const,
       id,
       createdAt,
@@ -1909,6 +1909,7 @@ it("keeps subagent controls and errors between adjacent activity groups", () => 
         createdAt,
         label: id,
         tone: id === "failure" ? ("error" as const) : ("info" as const),
+        ...(id === "handoff" ? { sourceActivityKind: "context.handoff" } : {}),
         ...(id === "spawn" ? { agentSpawn: { workflowId: null, agentTaskIds: ["agent-a"] } } : {}),
       },
     })),
@@ -1919,6 +1920,7 @@ it("keeps subagent controls and errors between adjacent activity groups", () => 
     "work-toggle:read",
     "spawn",
     "work-toggle:status",
+    "handoff",
     "failure",
     "work-toggle:done",
   ]);

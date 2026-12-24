@@ -76,6 +76,7 @@ import {
   modelSelectionsEqual,
   canUpdateLiveClaudeModel,
   needsProviderHandoff,
+  pendingHandoffLabel,
   providerHandoffPrompt,
   restartProviderPrompt,
   restartProviderOptions,
@@ -2655,6 +2656,10 @@ function ChatViewContent(props: ChatViewProps) {
   });
   const isWorking =
     phase === "running" || phase === "connecting" || isSendBusy || isRevertingCheckpoint;
+  const pendingHandoff =
+    !freshArm && !isWorking && switchTarget
+      ? pendingHandoffLabel(serverThread, providerStatuses)
+      : null;
   const activeWorkStartedAt = deriveActiveWorkStartedAt(
     activeLatestTurn,
     activeThread?.session ?? null,
@@ -7102,6 +7107,14 @@ function ChatViewContent(props: ChatViewProps) {
                       ref={attachDraftHeroComposerAnchorRef}
                       className="relative z-10 mx-auto w-full max-w-3xl"
                     >
+                      {pendingHandoff && (
+                        <div
+                          role="status"
+                          className="px-3 py-1 text-xs text-muted-foreground wrap-anywhere"
+                        >
+                          {pendingHandoff}
+                        </div>
+                      )}
                       {freshArm && (
                         <div
                           role="status"

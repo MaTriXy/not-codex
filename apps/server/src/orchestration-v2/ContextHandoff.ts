@@ -477,7 +477,12 @@ export const makeContextHandoffs = Effect.gen(function* () {
           ...(storedFork.sessionFile ? { sessionFile: storedFork.sessionFile } : {}),
         }
       : undefined;
-    return { ...intent, history, consume, returnTo, source, freshWorkspace, nativeFork };
+    // Both the full and incremental history use a prefix of these rows,
+    // newest first. Keep positions separate from the provider's text input.
+    const positions = exchanges
+      .filter((row) => row.prompt || row.answer)
+      .map((row) => row.position);
+    return { ...intent, positions, history, consume, returnTo, source, freshWorkspace, nativeFork };
   });
   const consume = Effect.fn("ContextHandoff.consume")(function* (
     threadId: ThreadId,
