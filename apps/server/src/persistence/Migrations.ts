@@ -70,6 +70,7 @@ import Migration0060 from "./Migrations/060_OpenProviderWork.ts";
 import Migration0061 from "./Migrations/061_PendingMergeBacks.ts";
 import Migration0062 from "./Migrations/062_ContextBoundaries.ts";
 import Migration0063 from "./Migrations/063_ThreadTaskLists.ts";
+import Migration0067 from "./Migrations/067_ThreadTaskTitles.ts";
 import Migration0066 from "./Migrations/066_ThreadPullRequestDiscovery.ts";
 import Migration0065 from "./Migrations/065_AdditionalPullRequests.ts";
 import Migration0064 from "./Migrations/064_PullRequestOwners.ts";
@@ -157,6 +158,7 @@ export const migrationEntries = [
   [64, "PullRequestOwners", Migration0064],
   [65, "AdditionalPullRequests", Migration0065],
   [66, "ThreadPullRequestDiscovery", Migration0066],
+  [67, "ThreadTaskTitles", Migration0067],
 ] as const;
 
 export const makeMigrationLoader = (throughId?: number) =>

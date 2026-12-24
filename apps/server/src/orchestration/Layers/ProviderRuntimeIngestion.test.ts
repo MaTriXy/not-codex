@@ -32,7 +32,7 @@ import * as PubSub from "effect/PubSub";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { it as effectIt } from "@effect/vitest";
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { OrchestrationEventStoreLive } from "../../persistence/Layers/OrchestrationEventStore.ts";
 import { OrchestrationCommandReceiptRepositoryLive } from "../../persistence/Layers/OrchestrationCommandReceipts.ts";
@@ -334,6 +334,7 @@ describe("ProviderRuntimeIngestion", () => {
       engine,
       dispatch,
       readModel: () => Effect.runPromise(snapshotQuery.getSnapshot()),
+      watchDetails: () => vi.spyOn(snapshotQuery, "getThreadDetailById"),
       emit: provider.emit,
       setProviderSession: provider.setSession,
       drain,
@@ -3532,7 +3533,7 @@ describe("ProviderRuntimeIngestion", () => {
     expect(completedPayload?.title).toBe("wait for codex review to finish");
   });
 
-  it("titles task completion from persisted activities after the description cache is swept", async () => {
+  it("titles task completion after the original session exits", async () => {
     const harness = await createHarness();
     const now = "2026-01-01T00:00:00.000Z";
 
@@ -3557,8 +3558,6 @@ describe("ProviderRuntimeIngestion", () => {
       ),
     );
 
-    // session.exited sweeps the in-memory description cache; the completion
-    // that follows must recover the name from persisted activities.
     harness.emit({
       type: "session.exited",
       eventId: asEventId("evt-swept-task-session-exited"),
@@ -3596,6 +3595,66 @@ describe("ProviderRuntimeIngestion", () => {
         ? (completed.payload as Record<string, unknown>)
         : undefined;
 
+    expect(completedPayload?.title).toBe("Watch round-3 CI and bots");
+  });
+
+  it("titles task completion from persisted activities without reading full thread history", async () => {
+    const harness = await createHarness();
+    const now = "2026-01-01T00:00:00.000Z";
+
+    // Seed the projection without priming the runtime's in-memory cache.
+    for (const [id, kind, payload] of [
+      ["launch", "task.started", { taskId: "swept-task-1", detail: "Original title" }],
+      ["update", "task.progress", { taskId: "swept-task-1", title: "Watch round-3 CI and bots" }],
+      ["blank", "task.progress", { taskId: "swept-task-1", title: "  ", detail: "Progress" }],
+      ["other", "task.started", { taskId: "swept-task-2", title: "Unrelated" }],
+    ] as const) {
+      await harness.dispatch({
+        type: "thread.activity.append",
+        threadId: asThreadId("thread-1"),
+        commandId: CommandId.make(id),
+        createdAt: now,
+        activity: {
+          id: asEventId(id),
+          kind,
+          tone: "info",
+          summary: id,
+          turnId: null,
+          payload,
+          createdAt: now,
+        },
+      });
+    }
+    const details = harness.watchDetails();
+    harness.emit({
+      type: "task.completed",
+      eventId: asEventId("evt-swept-task-completed"),
+      provider: ProviderDriverKind.make("claudeAgent"),
+      createdAt: now,
+      threadId: asThreadId("thread-1"),
+      turnId: asTurnId("turn-swept-task"),
+      payload: {
+        taskId: "swept-task-1",
+        status: "completed",
+        summary: "CI is green.",
+      },
+    });
+
+    const thread = await waitForThread(harness.readModel, (entry) =>
+      entry.activities.some(
+        (activity: ProviderRuntimeTestActivity) => activity.id === "evt-swept-task-completed",
+      ),
+    );
+
+    const completed = thread.activities.find(
+      (activity: ProviderRuntimeTestActivity) => activity.id === "evt-swept-task-completed",
+    );
+    const completedPayload =
+      completed?.payload && typeof completed.payload === "object"
+        ? (completed.payload as Record<string, unknown>)
+        : undefined;
+
+    expect(details).not.toHaveBeenCalled();
     expect(completedPayload?.title).toBe("Watch round-3 CI and bots");
   });
 
