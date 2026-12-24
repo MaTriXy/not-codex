@@ -53,6 +53,19 @@ Automatic updates support compatible global npm, pnpm, Bun and Vite+ packages fo
 OpenCode interactive sessions still require version 1.x.
 Manual installations and installers without a version argument need a manual update.
 
+## Provider recovery after network changes
+
+Before a normal turn, Codex and Claude check the local IPv4 route.
+The server keeps the address in memory. The UDP route check sends no data.
+Windows skips this check. Claude also skips automatic recovery when SDK debugging controls its process.
+
+The server keeps the session if both physical network cards still have their addresses.
+If an address disappears or a tunnel takes over, the server checks for work and listening TCP servers.
+An unavailable route or failed process check keeps the session open.
+
+The adapter checks the native conversation and idle state again before replacing the process.
+Only then can the server replace the tool credentials and resume the same conversation.
+
 ## Client transport
 
 `wsTransport.ts` manages connection state: `connecting` → `open` → `reconnecting` → `closed` → `disposed`. Outbound requests are queued while disconnected and flushed on reconnect. Inbound pushes are decoded and validated at the boundary, then cached per channel. Subscribers can opt into `replayLatest` to receive the last push on subscribe.

@@ -952,12 +952,13 @@ const make = Effect.gen(function* () {
               : "The provider continuation identity changed. Start a new thread to keep this session intact.",
         });
       }
-      const refreshProgram =
+      const refreshIdleSession =
         transition.type !== "restart_and_resume" &&
         !shouldRestartForModelChange &&
         options?.pendingTurnStart === true &&
         !options.nativeContinuation &&
-        activeSession.provider === "codex" &&
+        (activeSession.provider === "codex" || activeSession.provider === "claudeAgent") &&
+        !thread.backgroundLiveness &&
         currentInstanceId === desiredInstanceId &&
         activeSession.status === "ready" &&
         !activeSession.activeTurnId &&
@@ -969,7 +970,7 @@ const make = Effect.gen(function* () {
       if (
         transition.type !== "restart_and_resume" &&
         !shouldRestartForModelChange &&
-        !refreshProgram
+        !refreshIdleSession
       ) {
         return targetSession;
       }
@@ -990,13 +991,13 @@ const make = Effect.gen(function* () {
         previousCwd: activeSession?.cwd,
         desiredCwd: effectiveCwd,
         modelChanged,
-        refreshProgram,
+        refreshIdleSession,
         shouldRestartForModelChange,
         hasResumeCursor: resumeCursor !== undefined,
       });
       const restartedSession = yield* startProviderSession({
         ...(resumeCursor !== undefined ? { resumeCursor } : {}),
-        ...(refreshProgram ? { refreshIdleProgramAt: activeSession.updatedAt } : {}),
+        ...(refreshIdleSession ? { refreshIdleProgramAt: activeSession.updatedAt } : {}),
       });
       yield* Effect.logInfo("provider command reactor restarted provider session", {
         threadId,
