@@ -1,3 +1,4 @@
+import { classifyChangedFile } from "@notcodex/shared/changedFileKind";
 import type { FileDiffMetadata } from "@pierre/diffs";
 
 import { resolveFileDiffPath } from "~/lib/diffRendering";
@@ -11,46 +12,14 @@ import { resolveFileDiffPath } from "~/lib/diffRendering";
  */
 export type DiffFileTier = "source" | "test" | "generated";
 
-const GENERATED_FILE_NAMES = new Set([
-  "pnpm-lock.yaml",
-  "yarn.lock",
-  "package-lock.json",
-  "bun.lockb",
-  "Cargo.lock",
-  "go.sum",
-  "composer.lock",
-  "Gemfile.lock",
-]);
-const GENERATED_DIRECTORIES = new Set([
-  "__snapshots__",
-  "__generated__",
-  "dist",
-  "build",
-  "vendor",
-]);
-const TEST_DIRECTORIES = new Set(["__tests__", "tests", "test"]);
 const MODULE_EXTENSIONS = [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"];
 
 export function diffFileTier(path: string): DiffFileTier {
-  const segments = path.split("/");
-  const name = segments.at(-1) ?? "";
-  if (
-    GENERATED_FILE_NAMES.has(name) ||
-    name.endsWith(".snap") ||
-    name.endsWith(".min.js") ||
-    name.endsWith(".min.css") ||
-    /\.generated\./.test(name) ||
-    segments.slice(0, -1).some((segment) => GENERATED_DIRECTORIES.has(segment))
-  ) {
-    return "generated";
-  }
-  if (
-    /\.(?:test|spec)\./.test(name) ||
-    segments.slice(0, -1).some((segment) => TEST_DIRECTORIES.has(segment))
-  ) {
-    return "test";
-  }
-  return "source";
+  // Preserve the last review pass for build output and snapshots.
+  if (/(?:^|\/)(?:__snapshots__|dist|build|vendor)\/|\.snap$/u.test(path)) return "generated";
+  const kind = classifyChangedFile(path);
+  if (kind === "generated") return "generated";
+  return kind === "tests" || kind === "mocks" ? "test" : "source";
 }
 
 function stripExtension(path: string): string {

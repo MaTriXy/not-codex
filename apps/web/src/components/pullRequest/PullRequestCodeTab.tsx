@@ -34,6 +34,7 @@ import { orderDiffFiles } from "./pullRequestFileOrder.logic";
 import {
   buildFileDiffRenderKey,
   fnv1a32,
+  countFileChanges,
   getDiffLineStat,
   getRenderablePatch,
   resolveDiffThemeName,
@@ -70,7 +71,11 @@ import {
   isLineInFileDiff,
   type DiffFoldOverride,
 } from "./pullRequestDiff.logic";
-import { PullRequestDiffStat, PullRequestMetaLine } from "./pullRequestPresentation";
+import {
+  PullRequestDiffBreakdown,
+  PullRequestDiffStat,
+  PullRequestMetaLine,
+} from "./pullRequestPresentation";
 import {
   nextPendingReviewCommentId,
   pullRequestReviewKey,
@@ -694,12 +699,7 @@ export function PullRequestCodeTab({
   const renderHeaderMetadata = useCallback(
     (item: CodeViewItem<ReviewAnnotationGroup>) => {
       if (item.type !== "diff") return null;
-      let additions = 0;
-      let deletions = 0;
-      for (const hunk of item.fileDiff.hunks) {
-        additions += hunk.additionLines;
-        deletions += hunk.deletionLines;
-      }
+      let { additions, deletions } = countFileChanges(item.fileDiff);
       if (additions === 0 && deletions === 0) {
         const withheld = omittedFileStats.get(resolveFileDiffPath(item.fileDiff));
         if (withheld) ({ additions, deletions } = withheld);
@@ -1047,10 +1047,9 @@ export function PullRequestCodeTab({
         </PullRequestMetaLine>
       </div>
       <div className="flex shrink-0 items-center gap-1">
-        <PullRequestDiffStat
-          additions={lineStat.additions}
-          deletions={lineStat.deletions}
-          className="mr-1"
+        <PullRequestDiffBreakdown
+          stat={lineStat}
+          partial={withheldContent || nextCursor !== null || omittedFileStats.size > 0}
         />
         {fileKeys.length > 0 ? (
           <Tooltip>
