@@ -93,7 +93,7 @@ export const DelegatedTaskToolkit = Toolkit.make(
   Tool.make("notcodex_thread_send", {
     ...common,
     description:
-      "Send new instructions to your own child. Pass childThreadId as threadId. Include environmentId for a linked child. Auto steers an active child or starts a new turn after you read the last result. Use queue for a separate turn, steer to require an active turn or restart to interrupt and replace its attempt. Steered and restarted sends keep the current taskId. Set freshContext to start a separate session without prior context. It always uses a new turn. For steers, read is true only after provider confirmation. Retry with the same ID to check. Check task_status for results. Reuse clientRequestId only to retry the same message. Keep secrets out.",
+      "Send new instructions to your own child. Pass childThreadId as threadId. Include environmentId for a linked child. Auto and steer guide a running turn when possible. Both queue during startup or start a new turn after you read the last result. Use queue for a separate turn. Restart requires a running turn and replaces its attempt. Steered and restarted sends keep the current taskId. Set freshContext to start a separate session without prior context. It always uses a new turn. For steers, read is true only after provider confirmation. Retry with the same ID to check. Check task_status for results. Reuse clientRequestId only to retry the same message. Keep secrets out.",
     parameters: ThreadSendInput,
   })
     .annotate(Tool.Title, "Follow up on a delegated task")

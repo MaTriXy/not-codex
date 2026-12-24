@@ -5,6 +5,7 @@ import type {
   ThreadId,
   TurnId,
 } from "@notcodex/contracts";
+import { canSteerMessage } from "@notcodex/shared/waitingRuns";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/unstable/sql/SqlClient";
 
@@ -36,7 +37,8 @@ export const followUpSource = Effect.fn("DelegatedFollowUp.source")(function* (
     childInstance: ProviderInstanceId;
     unread: number;
     busy: number;
-  }>`SELECT r.run_id AS runId, a.provider_turn_id AS turnId,
+    provider: string;
+  }>`SELECT r.provider, r.run_id AS runId, a.provider_turn_id AS turnId,
        json_extract(e.metadata_json,'$.delegatedTask.role') AS role,
        json_extract(r.payload_json,'$.providerInstanceId') AS childInstance,
        EXISTS(SELECT 1 FROM orchestration_v2_projection_runs work
@@ -70,4 +72,89 @@ export const followUpSource = Effect.fn("DelegatedFollowUp.source")(function* (
            AND newer.sequence>e.sequence AND (newer.event_type IN ('thread.deleted','thread.created','thread.reverted')
              OR (newer.event_type='thread.meta-updated' AND json_extract(newer.payload_json,'$.workspaceMove') IS NOT NULL)))`;
   return row;
+});
+
+type Instruction = {
+  readonly threadId: ThreadId;
+  readonly mode?: "auto" | "queue" | "steer" | "restart" | undefined;
+  readonly freshContext?: boolean;
+  readonly message: string;
+};
+
+type Delivery = "started" | "queued" | "steered" | "restarted";
+
+// Read the newest owner and the active attempt in one snapshot. A queued
+// instruction may be newer than the live turn. Never fall back to a queue
+// when a running turn exists but the caller cannot control it.
+export function planFollowUp<
+  S extends { busy: number; provider: string; turnId: TurnId | null },
+  E,
+>(
+  sql: SqlClient.SqlClient,
+  input: Instruction,
+  read: (running: boolean) => Effect.Effect<S | undefined, E>,
+) {
+  return sql.withTransaction(
+    Effect.gen(function* () {
+      const origin = yield* read(false);
+      if (!origin) return;
+      let delivery: Delivery = origin.busy ? "queued" : "started";
+      let active: S | undefined;
+      if (!input.freshContext && input.mode !== "queue") {
+        if (input.mode === "restart") {
+          delivery = "restarted";
+          active = yield* read(true);
+        } else if (origin.busy && canSteerMessage(origin.provider, input.message)) {
+          active = yield* read(true);
+          if (active?.turnId) delivery = "steered";
+          else {
+            const [running] = yield* sql`SELECT 1 FROM orchestration_v2_projection_runs r
+            JOIN orchestration_v2_projection_run_attempts a
+              ON a.attempt_id=json_extract(r.payload_json,'$.activeAttemptId')
+              AND a.run_id=r.run_id AND a.status='running'
+            WHERE r.thread_id=${input.threadId} AND r.status='running'
+              AND a.provider_turn_id IS NOT NULL LIMIT 1`;
+            if (running) return;
+            active = undefined;
+          }
+        }
+      }
+      return { origin, active, delivery };
+    }),
+  );
+}
+
+export function followUpDispatch(delivery: Delivery, runId: RunId) {
+  switch (delivery) {
+    case "steered":
+      return { type: "steer_active", targetRunId: runId } as const;
+    case "restarted":
+      return { type: "restart_active", targetRunId: runId } as const;
+    case "queued":
+      return { type: "queue_after_active" } as const;
+    case "started":
+      return { type: "start_immediately" } as const;
+  }
+}
+
+// A send can wait in the engine queue while the child finishes. Only a
+// normal completion of the exact original turn permits starting new work.
+// The engine still verifies ownership, unread notices and permissions.
+export const finishedSteerTarget = Effect.fn("DelegatedFollowUp.finishedSteerTarget")(function* (
+  sql: SqlClient.SqlClient,
+  threadId: ThreadId,
+  runId: RunId,
+  turn: TurnId,
+) {
+  const [row] = yield* sql`SELECT 1 FROM orchestration_v2_projection_runs r
+    JOIN orchestration_events e ON e.event_id=r.run_id
+    JOIN orchestration_v2_projection_run_attempts a ON a.run_id=r.run_id AND a.thread_id=r.thread_id
+    WHERE r.run_id=${runId} AND r.thread_id=${threadId} AND r.status='completed'
+      AND a.provider_turn_id=${turn}
+      AND a.attempt_ordinal=(SELECT MAX(attempt_ordinal) FROM orchestration_v2_projection_run_attempts WHERE run_id=r.run_id)
+      AND NOT EXISTS(SELECT 1 FROM orchestration_events stop WHERE stop.aggregate_kind='thread'
+        AND stop.stream_id=r.thread_id AND stop.sequence>e.sequence
+        AND (stop.event_type='thread.session-stop-requested' OR (stop.event_type='thread.turn-interrupt-requested'
+          AND json_extract(stop.payload_json,'$.queuedMessageId') IS NULL)))`;
+  return !!row;
 });

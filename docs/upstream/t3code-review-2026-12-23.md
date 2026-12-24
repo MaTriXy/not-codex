@@ -2404,6 +2404,12 @@ Stop, a late cancellation after an edit and a held queue.
 
 ### Send live instructions to a delegated child
 
+Change `3d77c2a00a` lets `steer` start a turn in an idle child.
+Local and linked sends queue during provider startup. Commands that require a separate turn also wait.
+If the original turn ends before dispatch, verify that the same attempt completed normally.
+Check ownership and unread results before starting a new turn.
+A retry must match the original caller and message, even if the delivery method changed.
+
 An automatic send can steer the running child past an explicit queue.
 Check the latest run for ownership first. Check the running attempt again
 inside the command queue. A parent cannot retarget a user turn, bypass a
