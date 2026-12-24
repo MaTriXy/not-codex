@@ -5378,6 +5378,41 @@ describe("ProviderCommandReactor", () => {
     expect(thread?.session?.providerInstanceId).toBe(ProviderInstanceId.make("codex_work"));
   });
 
+  it("keeps thread MCP switches across unrelated changes and clears them on reset", async () => {
+    const h = await createHarness();
+    const threadId = ThreadId.make("thread-1");
+    for (const [id, setMcpServer, toolOverrides] of [
+      ["remote", { name: "remote", enabled: false }, { mcpServers: { remote: false } }],
+      ["local", { name: "local", enabled: true }, { mcpServers: { remote: false, local: true } }],
+      ["inherit", { name: "remote", enabled: null }, { mcpServers: { local: true } }],
+      ["clear", { name: "local", enabled: null }, { mcpServers: {} }],
+    ] as const) {
+      await h.runEffect(
+        h.engine.dispatch({
+          type: "thread.meta.update",
+          commandId: CommandId.make("tools-" + id),
+          threadId,
+          setMcpServer,
+        }),
+      );
+      await h.runEffect(
+        h.engine.dispatch({
+          type: "thread.meta.update",
+          commandId: CommandId.make("title-" + id),
+          threadId,
+          title: "After " + id,
+        }),
+      );
+      expect((await h.detail())?.toolOverrides).toEqual(toolOverrides);
+      expect((await h.shell()).threads.find((t) => t.id === threadId)?.toolOverrides).toEqual(
+        toolOverrides,
+      );
+      expect((await h.readModel()).threads.find((t) => t.id === threadId)?.toolOverrides).toEqual(
+        toolOverrides,
+      );
+    }
+  });
+
   it("restarts the provider session when the thread workspace changes", async () => {
     const harness = await createHarness({
       threadModelSelection: {

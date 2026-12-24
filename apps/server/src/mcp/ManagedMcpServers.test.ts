@@ -1,3 +1,5 @@
+import { resolveMcpSettings, applyServerSettingsPatch } from "@notcodex/shared/serverSettings";
+import { DEFAULT_SERVER_SETTINGS, ProjectId } from "@notcodex/contracts";
 import { expect, it } from "@effect/vitest";
 import { McpServers, ThreadId } from "@notcodex/contracts";
 import * as Schema from "effect/Schema";
@@ -93,4 +95,34 @@ it("expands references once, skips missing credentials and keeps built-in tools"
     },
   });
   expect(acpMcpServers(config).map((s) => s.name)).toEqual(["notcodex", "local"]);
+});
+
+it("applies project switches and definitions, then only known thread switches", () => {
+  const projectId = ProjectId.make("alpha");
+  const other = ProjectId.make("beta");
+  const initial = { ...DEFAULT_SERVER_SETTINGS, mcpServers: decode({ local: command, remote }) };
+  const change = (
+    name: string,
+    server: import("@notcodex/contracts").McpServerProjectOverride | null,
+  ) => ({ setProjectMcpServer: { projectId, name, server } });
+  let settings = applyServerSettingsPatch(initial, change("local", { enabled: false }));
+  settings = applyServerSettingsPatch(settings, change("private", initial.mcpServers.local!));
+  settings = applyServerSettingsPatch(settings, change("remote", initial.mcpServers.local!));
+  expect(resolveMcpSettings(settings, other)).toEqual(initial.mcpServers);
+  const scoped = resolveMcpSettings(settings, projectId);
+  expect(scoped.local?.enabled).toBe(false);
+  expect(scoped.remote?.transport.type).toBe("stdio");
+  expect(scoped.private?.enabled).toBe(true);
+  expect(
+    resolveMcpSettings(settings, projectId, {
+      mcpServers: { local: true, private: false, unknown: true },
+    }),
+  ).toEqual({
+    ...scoped,
+    local: initial.mcpServers.local,
+    private: { ...scoped.private, enabled: false },
+  });
+  settings = applyServerSettingsPatch(settings, change("remote", null));
+  expect(resolveMcpSettings(settings, projectId).remote?.transport.type).toBe("http");
+  expect(resolveMcpSettings(settings, other).private).toBeUndefined();
 });

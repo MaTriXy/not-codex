@@ -50,3 +50,20 @@ export const McpServerConfig = Schema.Struct({
 export type McpServerConfig = typeof McpServerConfig.Type;
 export const McpServers = Schema.Record(McpServerName, McpServerConfig);
 export type McpServers = typeof McpServers.Type;
+
+// Without a transport, a project can only switch an existing device server.
+export const McpServerProjectOverride = Schema.Struct({
+  enabled: McpServerConfig.fields.enabled,
+  transport: Schema.optionalKey(McpServerTransport),
+});
+export type McpServerProjectOverride = typeof McpServerProjectOverride.Type;
+export const ProjectSettingsOverrides = Schema.Struct({
+  mcpServers: Schema.optionalKey(Schema.Record(McpServerName, McpServerProjectOverride)),
+});
+export type ProjectSettingsOverrides = typeof ProjectSettingsOverrides.Type;
+
+// This value travels in thread history. Never put transports or credentials here.
+export const ThreadToolOverrides = Schema.Struct({
+  mcpServers: Schema.optionalKey(Schema.Record(McpServerName, Schema.Boolean)),
+});
+export type ThreadToolOverrides = typeof ThreadToolOverrides.Type;

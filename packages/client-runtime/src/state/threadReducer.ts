@@ -375,6 +375,9 @@ function reduceThreadDetailEvent(
                   moveWaitingRun(thread.waitingRuns, event.payload.queueMove) ?? thread.waitingRuns,
               }
             : {}),
+          ...(event.payload.toolOverrides !== undefined
+            ? { toolOverrides: event.payload.toolOverrides }
+            : {}),
           ...(event.payload.title !== undefined ? { title: event.payload.title } : {}),
           ...(event.payload.titleRegeneration !== undefined
             ? { titleRegeneration: event.payload.titleRegeneration }

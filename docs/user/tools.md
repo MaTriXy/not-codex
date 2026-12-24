@@ -11,7 +11,7 @@ Choose the device that runs the agent. You need permission to operate that devic
 4. For a command, enter the executable and put each argument on a separate line. Use only trusted commands.
 5. For HTTP, enter the server URL. Use a header for credentials.
 6. Add required variables or headers. Keep **Secret** selected for credentials.
-7. Select **Save server**. Start a new agent session on the device.
+7. Select **Save server**.
 
 Not Codex stores marked values separately from `settings.json`.
 Keep credentials out of the command, arguments and URL. These fields remain visible.
@@ -25,11 +25,21 @@ Use `${NAME:-default}` to supply a default when the variable is missing or empty
 A missing variable without a default prevents that server from starting.
 Command servers also receive `NOT_CODEX_THREAD_ID` and `NOT_CODEX_MCP_SERVER=1`.
 
+## Choose where a server applies
+
+- Leave **Project** at **Device defaults** to configure all projects on the device.
+- Select a project to add a server or change a switch for that project.
+- Select **Customize** to use a different command or URL in that project. Enter the project credentials separately.
+- Select a thread to change its switches. The thread uses the project commands, URLs and credentials.
+- Select **Reset** to use the parent settings again. Confirm the reset to remove a custom project configuration.
+
 ## Manage sessions
 
 Use the switch to disable a server without deleting its settings.
 Use **Edit** to change it or **Remove** to delete it.
-These changes apply to new sessions. Existing sessions can retain their tools.
+Codex and Claude apply changes when you send a new message after the session becomes idle.
+Wait for active tasks and approval requests to finish.
+Start a new session for other agents.
 
 Codex, Claude, Cursor, Grok and locally managed OpenCode sessions support these settings.
 External OpenCode servers and Pi keep their own configuration.

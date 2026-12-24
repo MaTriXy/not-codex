@@ -2,8 +2,14 @@ import * as Effect from "effect/Effect";
 import * as Duration from "effect/Duration";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
-import { TrimmedNonEmptyString, TrimmedString } from "./baseSchemas.ts";
-import { McpServers, McpServerName, McpServerConfig } from "./agentTools.ts";
+import { ProjectId, TrimmedNonEmptyString, TrimmedString } from "./baseSchemas.ts";
+import {
+  ProjectSettingsOverrides,
+  McpServerProjectOverride,
+  McpServers,
+  McpServerName,
+  McpServerConfig,
+} from "./agentTools.ts";
 import { ThreadEnvMode } from "./environment.ts";
 import {
   DEFAULT_GIT_TEXT_GENERATION_MODEL,
@@ -552,6 +558,9 @@ export const ThreadSettlementSettings = Schema.Struct({
 export type ThreadSettlementSettings = typeof ThreadSettlementSettings.Type;
 
 export const ServerSettings = Schema.Struct({
+  projectSettingsOverrides: Schema.Record(ProjectId, ProjectSettingsOverrides).pipe(
+    Schema.withDecodingDefault(Effect.succeed({})),
+  ),
   mcpServers: McpServers.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   // Unconfigured servers keep client classification until the first preference migration.
   threadSettlement: Schema.optionalKey(ThreadSettlementSettings),
@@ -657,6 +666,7 @@ export const ServerSettingsOperation = Schema.Literals([
   "check-exists",
   "read-file",
   "read-provider-history",
+  "read-thread-tools",
   "read-secret",
   "remove-secret",
   "remove-stale-secret",
@@ -754,6 +764,13 @@ const PiSettingsPatch = Schema.Struct({
 });
 
 export const ServerSettingsPatch = Schema.Struct({
+  setProjectMcpServer: Schema.optionalKey(
+    Schema.Struct({
+      projectId: ProjectId,
+      name: McpServerName,
+      server: Schema.NullOr(McpServerProjectOverride),
+    }),
+  ),
   mcpServers: Schema.optionalKey(Schema.Record(McpServerName, Schema.NullOr(McpServerConfig))),
   threadSettlement: Schema.optionalKey(ThreadSettlementSettings),
   initializeThreadSettlement: Schema.optionalKey(ThreadSettlementSettings),

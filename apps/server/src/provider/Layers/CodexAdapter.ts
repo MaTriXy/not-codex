@@ -1774,6 +1774,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     "",
                   ),
                 },
+                ...(mcpSession.serversChanged ? { serversChanged: mcpSession.serversChanged } : {}),
                 mcpSession: {
                   endpoint: mcpSession.endpoint,
                   ...(mcpSession.servers ? { servers: mcpSession.servers } : {}),

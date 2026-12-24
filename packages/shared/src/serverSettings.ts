@@ -1,5 +1,8 @@
 import {
   type McpServerTransport,
+  type McpServers,
+  type ProjectId,
+  type ThreadToolOverrides,
   ServerSettings,
   type ServerSettingsPatch,
 } from "@notcodex/contracts";
@@ -33,6 +36,24 @@ export function canKeepMcpSecrets(
       (old) => old.name === v.name && old.sensitive && (old.valueRedacted || old.value.length > 0),
     ),
   );
+}
+
+export function resolveMcpSettings(
+  settings: Pick<ServerSettings, "mcpServers" | "projectSettingsOverrides">,
+  projectId: ProjectId | null,
+  thread?: ThreadToolOverrides,
+): McpServers {
+  const result = { ...settings.mcpServers };
+  const project = projectId === null ? undefined : settings.projectSettingsOverrides[projectId];
+  for (const [name, override] of Object.entries(project?.mcpServers ?? {})) {
+    const transport = override.transport ?? result[name]?.transport;
+    if (transport) result[name] = { enabled: override.enabled, transport };
+  }
+  for (const [name, enabled] of Object.entries(thread?.mcpServers ?? {})) {
+    const server = result[name];
+    if (server) result[name] = { ...server, enabled };
+  }
+  return result;
 }
 
 const ServerSettingsJson = fromLenientJson(ServerSettings);
@@ -106,16 +127,33 @@ export function applyServerSettingsPatch(
   patch: ServerSettingsPatch,
 ): ServerSettings {
   const selectionPatch = patch.textGenerationModelSelection;
-  const { automaticGitFetchInterval, initializeThreadSettlement, mcpServers, ...patchForMerge } =
-    patch;
+  const {
+    automaticGitFetchInterval,
+    initializeThreadSettlement,
+    mcpServers,
+    setProjectMcpServer,
+    ...patchForMerge
+  } = patch;
   const servers = { ...current.mcpServers };
   for (const [name, server] of Object.entries(mcpServers ?? {})) {
     if (server === null) delete servers[name];
     else servers[name] = server;
   }
   const next = deepMerge(current, patchForMerge);
+  const projects = { ...current.projectSettingsOverrides };
+  if (setProjectMcpServer) {
+    const { projectId, name, server } = setProjectMcpServer;
+    const { mcpServers: existing, ...rest } = projects[projectId] ?? {};
+    const entries = { ...existing };
+    if (server === null) delete entries[name];
+    else entries[name] = server;
+    if (Object.keys(entries).length) projects[projectId] = { ...rest, mcpServers: entries };
+    else if (Object.keys(rest).length) projects[projectId] = rest;
+    else delete projects[projectId];
+  }
   const nextWithReplacements = {
     ...next,
+    projectSettingsOverrides: projects as ServerSettings["projectSettingsOverrides"],
     mcpServers: servers,
     // A second client can finish hydrating after another client saved a new policy.
     ...(!next.threadSettlement && initializeThreadSettlement

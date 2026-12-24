@@ -1,3 +1,4 @@
+import { ThreadToolOverrides } from "@notcodex/contracts";
 import { backgroundWait } from "@notcodex/shared/backgroundTasks";
 import { StoredForkSource } from "../../orchestration-v2/ContextHandoff.ts";
 import { threadDetailPredicate } from "../../persistence/ThreadDetailPredicate.ts";
@@ -109,6 +110,7 @@ function threadLineage(row: typeof ProjectionThreadDbRowSchema.Type, shell = fal
 const ProjectionThreadDbRowSchema = ProjectionThread.mapFields(
   Struct.assign({
     modelSelection: Schema.fromJsonString(ModelSelection),
+    toolOverrides: Schema.NullOr(Schema.fromJsonString(ThreadToolOverrides)),
     pendingMergeBackFrom: Schema.optional(Schema.NullOr(ThreadId)),
     forkSource: Schema.NullOr(Schema.fromJsonString(StoredForkSource)),
     linkedPullRequest: Schema.NullOr(Schema.fromJsonString(ThreadLinkedPullRequest)),
@@ -409,6 +411,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           project_id AS "projectId",
           title,
           model_selection_json AS "modelSelection",
+          tool_overrides_json AS "toolOverrides",
           runtime_mode AS "runtimeMode",
           interaction_mode AS "interactionMode",
           branch,
@@ -451,6 +454,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           project_id AS "projectId",
           title,
           model_selection_json AS "modelSelection",
+          tool_overrides_json AS "toolOverrides",
           runtime_mode AS "runtimeMode",
           interaction_mode AS "interactionMode",
           branch,
@@ -494,6 +498,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           project_id AS "projectId",
           title,
           model_selection_json AS "modelSelection",
+          tool_overrides_json AS "toolOverrides",
           runtime_mode AS "runtimeMode",
           interaction_mode AS "interactionMode",
           branch,
@@ -933,6 +938,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           project_id AS "projectId",
           title,
           model_selection_json AS "modelSelection",
+          tool_overrides_json AS "toolOverrides",
           runtime_mode AS "runtimeMode",
           interaction_mode AS "interactionMode",
           branch,
@@ -1686,6 +1692,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
                 settledOverride: row.settledOverride,
                 settledAt: row.settledAt,
                 unsettledAt: row.unsettledAt,
+                ...(row.toolOverrides ? { toolOverrides: row.toolOverrides } : {}),
                 snoozedUntil: row.snoozedUntil,
                 snoozedAt: row.snoozedAt,
                 pinnedAt: row.pinnedAt,
@@ -1911,6 +1918,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
                   settledOverride: row.settledOverride,
                   settledAt: row.settledAt,
                   unsettledAt: row.unsettledAt,
+                  ...(row.toolOverrides ? { toolOverrides: row.toolOverrides } : {}),
                   snoozedUntil: row.snoozedUntil,
                   snoozedAt: row.snoozedAt,
                   pinnedAt: row.pinnedAt,
@@ -2058,6 +2066,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
                       settledOverride: row.settledOverride,
                       settledAt: row.settledAt,
                       unsettledAt: row.unsettledAt,
+                      ...(row.toolOverrides ? { toolOverrides: row.toolOverrides } : {}),
                       snoozedUntil: row.snoozedUntil,
                       snoozedAt: row.snoozedAt,
                       pinnedAt: row.pinnedAt,
@@ -2215,6 +2224,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
                   settledOverride: row.settledOverride,
                   settledAt: row.settledAt,
                   unsettledAt: row.unsettledAt,
+                  ...(row.toolOverrides ? { toolOverrides: row.toolOverrides } : {}),
                   snoozedUntil: row.snoozedUntil,
                   snoozedAt: row.snoozedAt,
                   pinnedAt: row.pinnedAt,
@@ -2483,6 +2493,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
         settledOverride: threadRow.value.settledOverride,
         settledAt: threadRow.value.settledAt,
         unsettledAt: threadRow.value.unsettledAt,
+        ...(threadRow.value.toolOverrides ? { toolOverrides: threadRow.value.toolOverrides } : {}),
         snoozedUntil: threadRow.value.snoozedUntil,
         snoozedAt: threadRow.value.snoozedAt,
         pinnedAt: threadRow.value.pinnedAt,
@@ -2641,6 +2652,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
         settledOverride: threadRow.value.settledOverride,
         settledAt: threadRow.value.settledAt,
         unsettledAt: threadRow.value.unsettledAt,
+        ...(threadRow.value.toolOverrides ? { toolOverrides: threadRow.value.toolOverrides } : {}),
         snoozedUntil: threadRow.value.snoozedUntil,
         snoozedAt: threadRow.value.snoozedAt,
         pinnedAt: threadRow.value.pinnedAt,

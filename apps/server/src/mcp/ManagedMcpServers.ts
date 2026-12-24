@@ -61,7 +61,7 @@ export function resolveMcpServers(
     }
     result.push(server);
   }
-  return result;
+  return result.sort((a, b) => a.name.localeCompare(b.name));
 }
 
 function allServers(session: Session): ManagedMcpServers {

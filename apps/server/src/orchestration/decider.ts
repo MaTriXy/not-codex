@@ -1270,6 +1270,15 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
       const moved =
         (branch !== undefined && branch !== thread.branch) ||
         (command.worktreePath !== undefined && command.worktreePath !== thread.worktreePath);
+      // Merge against the latest committed switches, including changes from other clients.
+      let toolOverrides;
+      if (command.setMcpServer) {
+        const { name, enabled } = command.setMcpServer;
+        const mcpServers = { ...thread.toolOverrides?.mcpServers };
+        if (enabled === null) delete mcpServers[name];
+        else mcpServers[name] = enabled;
+        toolOverrides = { ...thread.toolOverrides, mcpServers };
+      }
       const discoveryChanged =
         (moved && discovered) ||
         dismissed.length !== (thread.pullRequestDiscovery?.dismissed.length ?? 0);
@@ -1283,6 +1292,7 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
         type: "thread.meta-updated",
         payload: {
           threadId: command.threadId,
+          ...(toolOverrides ? { toolOverrides } : {}),
           ...(command.title !== undefined ? { title: command.title } : {}),
           ...(command.regenerateTitle === true
             ? {

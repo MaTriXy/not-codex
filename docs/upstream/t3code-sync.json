@@ -7587,7 +7587,7 @@
     {
       "sha": "5f6bbfe579ba52d90e189a71be03928c951f2633",
       "disposition": "defer",
-      "notes": "Device MCP settings, secrets and provider session configuration are in place. Project and thread overrides, skill switches and changes to running sessions remain open."
+      "notes": "Device and project MCP settings, thread switches and idle Codex and Claude session refresh are in place. Skill switches and live changes for other providers remain open."
     },
     {
       "sha": "87e1ca752b6f9efbc8773ddb2652c6d1ee1e63aa",

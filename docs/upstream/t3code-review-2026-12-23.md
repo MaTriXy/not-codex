@@ -2781,8 +2781,13 @@ Keep the native entry when merging a URL and a command would break startup.
 Choose a free name for the built-in server when needed.
 
 The device settings cover part of `5f6bbfe579`, `87e1ca752b` and `be12c40832`.
-Keep those entries open for the remaining overrides, skill controls, agent editing and imports.
-Review command relay and live changes separately.
+Project settings can replace a device server or change its switch.
+Thread events contain only switches. Apply each change to the latest thread state.
+Compare the resolved servers before the next idle Codex or Claude turn.
+Resume the same provider conversation if its servers changed.
+
+Keep the entries open for skill controls, agent editing and imports.
+Review command relay and live changes for other providers separately.
 
 ## Continuing the review
 

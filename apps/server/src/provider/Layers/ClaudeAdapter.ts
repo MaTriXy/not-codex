@@ -368,7 +368,7 @@ function watchClaudeResume(sessionId: string) {
 }
 
 interface ClaudeSessionContext {
-  readonly networkChanged: Effect.Effect<boolean>;
+  readonly refreshNeeded: Effect.Effect<boolean>;
   readonly resumeCheck: ReturnType<typeof watchClaudeResume> | undefined;
   missingConversation?: true;
   session: ProviderSession;
@@ -4315,7 +4315,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     expected: ProviderSession,
   ) {
     const context = sessions.get(expected.threadId);
-    if (!context || hasClaudeWork(context) || !(yield* context.networkChanged)) return false;
+    if (!context || hasClaudeWork(context) || !(yield* context.refreshNeeded)) return false;
     const cursor = readClaudeResumeState(expected.resumeCursor);
     return (
       sessions.get(expected.threadId) === context &&
@@ -4407,7 +4407,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             provider: PROVIDER,
             operation: "startSession",
             issue:
-              "The Claude session changed during the network check. Retry when the thread is idle.",
+              "The Claude session changed during the idle check. Retry when the thread is idle.",
           });
         }
       } else if (existingContext) {
@@ -5047,7 +5047,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       };
 
       const context: ClaudeSessionContext = {
-        networkChanged,
+        refreshNeeded: Effect.flatMap(networkChanged, (changed) =>
+          changed ? Effect.succeed(true) : (mcpSession?.serversChanged ?? Effect.succeed(false)),
+        ),
         resumeCheck,
         session,
         promptQueue,
