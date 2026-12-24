@@ -2850,6 +2850,19 @@ The device setting applies to automations only.
 Interactive drafts and Git text generation retain their current preferences.
 The mobile task editor and provider-specific aliases remain open.
 
+## Stopping delegated tasks
+
+The task panel now checks the selected child’s open runs when you stop a local task.
+It verifies the original launch, parent, project and thread lifetime.
+Queued follow-ups have their own run IDs.
+Live instructions share a target run and do not create a separate task.
+Results still use the existing run completion process.
+
+A linked stop checks the original connection and selected receipt in one database write.
+Only the active task or the first eligible queued task can receive the stop.
+The server keeps completed results, background work and other queued tasks intact.
+Migration 85 indexes open linked tasks and thread creation and deletion events.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `c50b0b4ef8`. The

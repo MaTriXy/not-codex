@@ -73,11 +73,13 @@ import {
   providerErrorLabelFromInstanceHint,
   ProviderCommandReactorLive,
 } from "./ProviderCommandReactor.ts";
+import { requestLinkedStop } from "../../peer/LinkedTaskFeed.ts";
 import { delegatedStopCandidates } from "../../orchestration-v2/DelegatedTaskStops.ts";
 import { makeDelegatedTaskNotifications } from "../../orchestration-v2/DelegatedTaskNotifications.ts";
 import { subscribeTaskRelationships } from "../../orchestration-v2/TaskRelationships.ts";
 import {
   subscribeDelegatedTasks,
+  delegatedStopTarget,
   stopDelegatedTask,
 } from "../../orchestration-v2/DelegatedTaskFeed.ts";
 import { makeRemoteDelegation } from "../../peer/RemoteDelegation.ts";
@@ -9727,6 +9729,14 @@ describe("ProviderCommandReactor", () => {
       expect((await h.taskPanel(scope.threadId)).tasks).toMatchObject([
         { taskId: first.taskId, status: "running" },
       ]);
+      expect(
+        await h.stopTask({
+          threadId: scope.threadId,
+          taskId: second.taskId,
+          launchId: EventId.make(second.runId),
+          delegated: true,
+        }),
+      ).toBe("unavailable");
       expect(h.sendTurn).toHaveBeenCalledTimes(2);
       if (scenario === "question") {
         await h.runEffect(
@@ -10643,6 +10653,77 @@ describe("ProviderCommandReactor", () => {
     } finally {
       McpProviderSession.clearMcpProviderSession(scope.threadId);
     }
+  });
+
+  it("limits a linked stop to the panel owner and preserves queued receipts", async () => {
+    const h = await createHarness();
+    const sql = await h.peerSql();
+    const turn = turnFor("thread-1");
+    await h.runEffect(h.engine.dispatch(turn));
+    const parent = (await h.history()).runs[0]!;
+    await h.runEffect(sql`INSERT INTO peer_links(environment_id,label,urls_json,access,secret_name,linked_at,expires_at)
+      VALUES('remote','server','[]','full-access','pinned',0,4102444800000)`);
+    const add = (id: string, status: string, owner?: string) =>
+      h.runEffect(sql`INSERT INTO peer_outgoing_tasks(
+      task_id,environment_id,secret_name,parent_thread_id,parent_run_id,provider_instance_id,
+      fingerprint,result_json,next_check,deliver_after,child_thread_id)
+      VALUES(${id},'remote','pinned',${turn.threadId},${parent.id},'codex','test',
+        ${JSON.stringify({ status, runId: id, liveOwnerTaskId: owner })},0,-1,'child')`);
+    const stop = (id: string) =>
+      h.stopTask({
+        threadId: turn.threadId,
+        taskId: id,
+        launchId: EventId.make(id),
+        delegated: true,
+      });
+    await add("remote-background", "completed");
+    expect(await stop("remote-background")).toBe("unavailable");
+    await h.runEffect(
+      sql`UPDATE peer_outgoing_tasks SET finished=1 WHERE task_id='remote-background'`,
+    );
+    await add("remote-first", "queued");
+    await add("remote-second", "queued");
+    await add("remote-steer", "running", "remote-active");
+    await add("remote-active", "running");
+    for (const id of ["remote-steer", "remote-first", "remote-second"])
+      expect(await stop(id)).toBe("unavailable");
+    expect(await stop("remote-active")).toBe("pending");
+    expect(await stop("remote-active")).toBe("unavailable");
+    expect(await stop("remote-first")).toBe("unavailable");
+    await h.runEffect(sql`UPDATE peer_outgoing_tasks SET finished=1 WHERE task_id='remote-active'`);
+    expect(await stop("remote-second")).toBe("unavailable");
+    expect(await stop("remote-first")).toBe("pending");
+    const rows = await h.runEffect(
+      sql<{
+        id: string;
+      }>`SELECT task_id AS id FROM peer_outgoing_tasks WHERE cancel_requested=1 ORDER BY task_id`,
+    );
+    expect(rows.map((row) => row.id)).toEqual(["remote-active", "remote-first"]);
+  });
+
+  it("uses indexed lookups for a single local or linked task stop", async () => {
+    const h = await createHarness();
+    const sql = await h.peerSql();
+    const input = {
+      threadId: turnFor("thread-1").threadId,
+      taskId: "delegate-one",
+      launchId: EventId.make("launch"),
+    };
+    const explain = (
+      query: ReturnType<typeof delegatedStopTarget> | ReturnType<typeof requestLinkedStop>,
+    ) =>
+      h
+        .runEffect(sql<{ detail: string }>`EXPLAIN QUERY PLAN ${query}`)
+        .then((rows) => rows.map((row) => row.detail).join("\n"));
+    const local = await explain(delegatedStopTarget(sql, input));
+    expect(local).toContain(
+      "orchestration_v2_projection_runs_thread_status_idx (thread_id=? AND status=?)",
+    );
+    expect(local).toContain("idx_task_thread_lifetime");
+    expect(local).not.toMatch(/SCAN (e|r|newer)\b/);
+    const remote = await explain(requestLinkedStop(sql, input));
+    expect(remote).toContain("peer_open_panel_tasks");
+    expect(remote).not.toMatch(/SCAN (n|peer_outgoing_tasks)\b/);
   });
 
   it("checks only open runs before looking up delegated stop events", async () => {
