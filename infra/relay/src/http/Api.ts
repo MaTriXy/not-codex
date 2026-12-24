@@ -25,6 +25,7 @@ import { httpHeaderRedactionLayer } from "@notcodex/shared/httpObservability";
 
 import {
   RelayApi,
+  RelayAgentActivityPublishRateLimitedError,
   RelayAgentActivityPublishProofExpiredError,
   RelayAgentActivityPublishProofInvalidError,
   RelayClientAuth,
@@ -778,11 +779,17 @@ export const dpopClientApi = HttpApiBuilder.group(
   }),
 );
 
+class ActivityPublishThrottled extends Schema.TaggedErrorClass<ActivityPublishThrottled>()(
+  "ActivityPublishThrottled",
+  {},
+) {}
+
 export const serverApi = HttpApiBuilder.group(
   RelayApi,
   "server",
   Effect.fnUntraced(function* (handlers) {
     const publisher = yield* AgentActivityPublisher.AgentActivityPublisher;
+    const limiter = yield* AgentActivityPublisher.PublishRateLimiter;
     const publishSignatures = yield* EnvironmentPublishSignatures.EnvironmentPublishSignatures;
     return handlers.handle(
       "publishAgentActivity",
@@ -792,6 +799,15 @@ export const serverApi = HttpApiBuilder.group(
           const principal = yield* RelayEnvironmentPrincipal;
           if (principal.environmentId !== params.environmentId) {
             return yield* new HttpApiError.Unauthorized({});
+          }
+          if (!(yield* limiter.allow(principal.environmentId))) {
+            const retryAfterSeconds = AgentActivityPublisher.publishLimit.period;
+            yield* HttpEffect.appendPreResponseHandler((_request, response) =>
+              Effect.succeed(
+                HttpServerResponse.setHeader(response, "retry-after", String(retryAfterSeconds)),
+              ),
+            );
+            return yield* new ActivityPublishThrottled({});
           }
           yield* publishSignatures.verify({
             environmentId: params.environmentId,
@@ -807,6 +823,12 @@ export const serverApi = HttpApiBuilder.group(
           });
         },
         mapErrorTags({
+          ActivityPublishThrottled: (_error, traceId) =>
+            new RelayAgentActivityPublishRateLimitedError({
+              code: "agent_activity_publish_rate_limited",
+              retryAfterSeconds: AgentActivityPublisher.publishLimit.period,
+              traceId,
+            }),
           EnvironmentPublishPublicKeyMissing: (_error, traceId) =>
             new RelayAuthInvalidError({
               code: "auth_invalid",

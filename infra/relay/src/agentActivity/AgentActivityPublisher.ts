@@ -8,7 +8,6 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 
 import {
   isExpiredAgentActivityState,
@@ -17,7 +16,10 @@ import {
   sanitizeAgentActivityAggregateState,
 } from "./agentActivityPayloads.ts";
 
-export { isExpiredAgentActivityState } from "./agentActivityPayloads.ts";
+export {
+  isExpiredAgentActivityState,
+  TERMINAL_AGENT_ACTIVITY_DISPLAY_TTL_MS,
+} from "./agentActivityPayloads.ts";
 import * as AgentActivityRows from "./AgentActivityRows.ts";
 import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
 import * as LiveActivities from "./LiveActivities.ts";
@@ -30,6 +32,14 @@ export type AgentActivityPublishError =
   | EnvironmentLinks.EnvironmentLinkUserListPersistenceError
   | LiveActivities.LiveActivityTargetListPersistenceError
   | ApnsDeliveries.ApnsDeliveryError;
+
+export const publishLimit = { limit: 120, period: 60 } as const;
+export class PublishRateLimiter extends Context.Service<
+  PublishRateLimiter,
+  {
+    readonly allow: (environmentId: string) => Effect.Effect<boolean>;
+  }
+>()("notcodex-relay/agentActivity/AgentActivityPublisher/PublishRateLimiter") {}
 
 export class AgentActivityPublisher extends Context.Service<
   AgentActivityPublisher,
@@ -226,23 +236,11 @@ function terminalAggregateState(state: RelayAgentActivityState): RelayAgentActiv
   });
 }
 
-// How long a finished thread keeps its Done/Failed row in the aggregate while
-// other agents are still active. Long enough to be seen on the lock screen,
-// short enough that the activity list stays about live work.
-export const TERMINAL_AGENT_ACTIVITY_DISPLAY_TTL_MS = 15 * 60 * 1_000;
-
 function isRecentTerminalState(state: RelayAgentActivityState, nowMs: number): boolean {
   if (!isTerminalPhase(state)) {
     return false;
   }
-  const updatedAtMs = Option.match(DateTime.make(state.updatedAt), {
-    onNone: () => Number.NaN,
-    onSome: (dt) => dt.epochMilliseconds,
-  });
-  if (Number.isNaN(updatedAtMs)) {
-    return false;
-  }
-  return nowMs - updatedAtMs <= TERMINAL_AGENT_ACTIVITY_DISPLAY_TTL_MS;
+  return !isExpiredAgentActivityState(state, nowMs);
 }
 
 export function makeAggregateState(input: {

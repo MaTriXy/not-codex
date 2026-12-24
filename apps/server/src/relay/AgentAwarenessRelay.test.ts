@@ -45,6 +45,8 @@ import {
 import {
   RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
   RELAY_ISSUER_SECRET,
+  ACTIVITY_LINK_ID,
+  PENDING_ACTIVITY,
   RELAY_URL_SECRET,
   PUBLISH_AGENT_ACTIVITY_SECRET,
 } from "../cloud/config.ts";
@@ -572,111 +574,458 @@ describe.sequential("signRelayAgentActivityPublishProof", () => {
     ),
   );
 
+  const fixture = Effect.gen(function* () {
+    const secrets = makeMemorySecretStore();
+    yield* secrets.setString(RELAY_URL_SECRET, "https://transport.example.test");
+    yield* secrets.setString(RELAY_ISSUER_SECRET, "https://issuer.example.test");
+    yield* secrets.setString(RELAY_ENVIRONMENT_CREDENTIAL_SECRET, "relay-credential");
+    yield* secrets.setString(PUBLISH_AGENT_ACTIVITY_SECRET, "true");
+    const environmentId = "env" as EnvironmentId;
+    const id = "child" as ThreadId;
+    const projectId = "project" as ProjectId;
+    const updatedAt = "2026-05-25T00:00:00.000Z";
+    const thread: OrchestrationThreadShell = {
+      id,
+      projectId,
+      title: "Child",
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+      runtimeMode: "approval-required",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      latestTurn: null,
+      session: null,
+      createdAt: updatedAt,
+      updatedAt,
+      archivedAt: null,
+      settledOverride: null,
+      settledAt: null,
+      latestUserMessageAt: null,
+      hasPendingApprovals: false,
+      hasPendingUserInput: false,
+      hasActionableProposedPlan: false,
+    };
+    let run: AgentAwarenessRun = {
+      status: "running",
+      delegated: true,
+      stopRequested: false,
+      monitoring: false,
+    };
+    let approval = false;
+    let missing = false;
+    let settled = false;
+    let projectTitle = "Project";
+    let waitId = "first";
+    let time = updatedAt;
+
+    const sent: (RelayAgentActivityState | null)[] = [];
+    const replies: Array<() => Response | Promise<Response>> = [];
+    const alternate = "sibling" as ThreadId;
+    const requests: (string | null)[] = [];
+    const transport = (async (_input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      const body = (await new Response(init?.body).json()) as {
+        state: RelayAgentActivityState | null;
+      };
+      requests.push(body.state?.phase ?? null);
+      sent.push(body.state);
+      return replies.shift()?.() ?? Response.json({ ok: true, deliveries: [] });
+    }) as typeof fetch;
+    const layer = Layer.mergeAll(
+      Layer.succeed(ServerSecretStore.ServerSecretStore, secrets.store),
+      Layer.mock(ServerEnvironment.ServerEnvironment)({
+        getEnvironmentId: Effect.succeed(environmentId),
+      }),
+      Layer.mock(OrchestrationEngineService)({ streamDomainEvents: Stream.empty }),
+      Layer.mock(ProjectionSnapshotQuery)({
+        getShellSnapshot: () =>
+          Effect.succeed({
+            snapshotSequence: 1,
+            projects: [],
+            threads: [],
+            updatedAt,
+          }),
+        getAwarenessThreadById: (selectedId) =>
+          Effect.succeed({
+            thread: missing
+              ? Option.none()
+              : Option.some({
+                  ...thread,
+                  id: selectedId,
+                  updatedAt: time,
+                  hasPendingApprovals: approval,
+                  settledOverride: settled ? ("settled" as const) : null,
+                }),
+            waitId: approval ? waitId : null,
+            run,
+          }),
+        getProjectShellById: () =>
+          Effect.succeed(
+            Option.some({
+              id: projectId,
+              title: projectTitle,
+              workspaceRoot: "/repo",
+              repositoryIdentity: null,
+              defaultModelSelection: null,
+              scripts: [],
+              createdAt: updatedAt,
+              updatedAt,
+            }),
+          ),
+      }),
+      NodeServices.layer,
+    );
+
+    const make = AgentAwarenessRelay.make.pipe(
+      Effect.provide(layer),
+      Effect.provideService(FetchHttpClient.Fetch, transport),
+      Effect.provideService(RelayClientTracer, Option.none()),
+    );
+    return {
+      secrets,
+      make,
+      id,
+      alternate,
+      requests,
+      replies,
+      sent,
+      setRun: (change: Partial<AgentAwarenessRun>) => {
+        run = { ...run, ...change };
+      },
+      setApproval: (value: boolean, request = "first") => {
+        approval = value;
+        waitId = request;
+      },
+      update: (title: string, updated: string) => {
+        projectTitle = title;
+        time = updated;
+      },
+      settle: () => {
+        settled = true;
+      },
+      remove: () => {
+        missing = true;
+      },
+    };
+  });
+
   it.effect("clears a finished linked activity and alerts again for independent work", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const secrets = makeMemorySecretStore();
-        yield* secrets.setString(RELAY_URL_SECRET, "https://transport.example.test");
-        yield* secrets.setString(RELAY_ISSUER_SECRET, "https://issuer.example.test");
-        yield* secrets.setString(RELAY_ENVIRONMENT_CREDENTIAL_SECRET, "relay-credential");
-        yield* secrets.setString(PUBLISH_AGENT_ACTIVITY_SECRET, "true");
-        const environmentId = "env" as EnvironmentId;
-        const id = "child" as ThreadId;
-        const projectId = "project" as ProjectId;
-        const updatedAt = "2026-05-25T00:00:00.000Z";
-        const thread: OrchestrationThreadShell = {
-          id,
-          projectId,
-          title: "Child",
-          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
-          runtimeMode: "approval-required",
-          interactionMode: "default",
-          branch: null,
-          worktreePath: null,
-          latestTurn: null,
-          session: null,
-          createdAt: updatedAt,
-          updatedAt,
-          archivedAt: null,
-          settledOverride: null,
-          settledAt: null,
-          latestUserMessageAt: null,
-          hasPendingApprovals: false,
-          hasPendingUserInput: false,
-          hasActionableProposedPlan: false,
-        };
-        let run: AgentAwarenessRun = {
-          status: "running",
-          delegated: true,
-          stopRequested: false,
-          monitoring: false,
-        };
-        let approval = false;
-        const requests: (string | null)[] = [];
-        const transport = (async (_input: Parameters<typeof fetch>[0], init?: RequestInit) => {
-          const body = (await new Response(init?.body).json()) as {
-            state: RelayAgentActivityState | null;
-          };
-          requests.push(body.state?.phase ?? null);
-          return Response.json({ ok: true, deliveries: [] });
-        }) as typeof fetch;
-        const layer = Layer.mergeAll(
-          Layer.succeed(ServerSecretStore.ServerSecretStore, secrets.store),
-          Layer.mock(ServerEnvironment.ServerEnvironment)({
-            getEnvironmentId: Effect.succeed(environmentId),
-          }),
-          Layer.mock(OrchestrationEngineService)({ streamDomainEvents: Stream.empty }),
-          Layer.mock(ProjectionSnapshotQuery)({
-            getAwarenessThreadById: () =>
-              Effect.succeed({
-                thread: Option.some({ ...thread, hasPendingApprovals: approval }),
-                run,
-              }),
-            getProjectShellById: () =>
-              Effect.succeed(
-                Option.some({
-                  id: projectId,
-                  title: "Project",
-                  workspaceRoot: "/repo",
-                  repositoryIdentity: null,
-                  defaultModelSelection: null,
-                  scripts: [],
-                  createdAt: updatedAt,
-                  updatedAt,
-                }),
-              ),
-          }),
-          NodeServices.layer,
-        );
-        yield* Effect.gen(function* () {
-          const relay = yield* AgentAwarenessRelay.make.pipe(Effect.provide(layer));
-          const publish = () => relay.publishThread(id);
-          yield* publish();
-          approval = true;
-          yield* publish();
-          approval = false;
-          run = { ...run, status: "completed" };
-          yield* publish();
-          expect(requests).toEqual(["running", "waiting_for_approval"]);
-          yield* TestClock.adjust("6 seconds");
+        const { make, id, requests, setRun, setApproval } = yield* fixture;
+        const relay = yield* make;
+        const publish = () => relay.publishThread(id);
+        yield* publish();
+        setApproval(true);
+        yield* publish();
+        setApproval(false);
+        setRun({ status: "completed" });
+        yield* publish();
+        expect(requests).toEqual(["running", "waiting_for_approval"]);
+        yield* TestClock.adjust("6 seconds");
+        yield* relay.drain;
+        setRun({ status: "failed" });
+        yield* publish();
+        expect(requests).toEqual(["running", "waiting_for_approval", null]);
+        setRun({ status: "running", delegated: false });
+        yield* publish();
+        setRun({ status: "completed" });
+        yield* publish();
+        yield* TestClock.adjust("6 seconds");
+        yield* relay.drain;
+        yield* publish();
+        expect(requests).toEqual(["running", "waiting_for_approval", null, "running", "completed"]);
+      }),
+    ),
+  );
+
+  it.effect("retries after the fast budget and re-reads the projection before each attempt", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const h = yield* fixture;
+        const relay = yield* h.make;
+        for (let i = 0; i < 6; i++)
+          h.replies.push(() => {
+            throw new Error("offline");
+          });
+        yield* relay.publishThread(h.id);
+        for (const seconds of [1, 2, 4, 8, 16]) {
+          yield* TestClock.adjust(seconds * 1000);
           yield* relay.drain;
-          run = { ...run, status: "failed" };
-          yield* publish();
-          expect(requests).toEqual(["running", "waiting_for_approval", null]);
-          run = { ...run, status: "running", delegated: false };
-          yield* publish();
-          run = { ...run, status: "completed" };
-          yield* publish();
-          yield* publish();
-          expect(requests).toEqual([
-            "running",
-            "waiting_for_approval",
-            null,
-            "running",
-            "completed",
-          ]);
-        }).pipe(Effect.provideService(FetchHttpClient.Fetch, transport));
-      }).pipe(Effect.provideService(RelayClientTracer, Option.none())),
+        }
+        expect(h.sent).toHaveLength(6);
+        h.setApproval(true);
+        yield* TestClock.adjust(59999);
+        yield* relay.drain;
+        expect(h.sent).toHaveLength(6);
+        yield* TestClock.adjust(1);
+        yield* relay.drain;
+        expect(h.requests.at(-1)).toBe("waiting_for_approval");
+        yield* TestClock.adjust(60000);
+        yield* relay.drain;
+        expect(h.sent).toHaveLength(7);
+      }),
+    ),
+  );
+
+  it.effect("honors a relay pause for all threads and publishes the latest run on resume", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const h = yield* fixture;
+        const relay = yield* h.make;
+        h.setRun({ delegated: false, runId: "first" });
+        yield* relay.publishThread(h.id);
+        h.setRun({ status: "completed" });
+        yield* relay.publishThread(h.id);
+        yield* TestClock.adjust(5000);
+        yield* relay.drain;
+        h.replies.push(() =>
+          Response.json(
+            {
+              _tag: "RelayAgentActivityPublishRateLimitedError",
+              code: "agent_activity_publish_rate_limited",
+              traceId: "trace",
+              retryAfterSeconds: 30,
+            },
+            { status: 429 },
+          ),
+        );
+        h.setRun({ status: "running", runId: "second" });
+        yield* relay.publishThread(h.id);
+        yield* relay.publishThread(h.alternate);
+        h.setRun({ status: "completed", completedAt: "2026-05-25T00:00:05.000Z" });
+        yield* relay.publishThread(h.id);
+        yield* TestClock.adjust(29999);
+        yield* relay.drain;
+        expect(h.requests).toEqual(["running", "completed", "running"]);
+        yield* TestClock.adjust(1);
+        yield* relay.drain;
+        yield* TestClock.adjust(5000);
+        yield* relay.drain;
+        expect(h.requests).toEqual(["running", "completed", "running", "completed", "completed"]);
+        expect(
+          h.sent
+            .slice(-2)
+            .map((row) => row?.threadId)
+            .sort(),
+        ).toEqual([h.id, h.alternate]);
+      }),
+    ),
+  );
+
+  it.effect("stops on a revoked credential and accepts its replacement", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const h = yield* fixture;
+        const relay = yield* h.make;
+        h.replies.push(() =>
+          Response.json(
+            {
+              _tag: "RelayAuthInvalidError",
+              code: "auth_invalid",
+              reason: "not_authorized",
+              traceId: "trace",
+            },
+            { status: 401 },
+          ),
+        );
+        yield* relay.publishThread(h.id);
+        yield* relay.publishThread(h.alternate);
+        yield* TestClock.adjust(60000);
+        yield* relay.drain;
+        expect(h.requests).toEqual(["running"]);
+        yield* h.secrets.setString(RELAY_ENVIRONMENT_CREDENTIAL_SECRET, "renewed");
+        yield* relay.publishThread(h.alternate);
+        expect(h.requests).toEqual(["running", "running"]);
+      }),
+    ),
+  );
+
+  it.effect("renews live work and retains the original wait time through a project rename", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const h = yield* fixture;
+        const relay = yield* h.make;
+        yield* relay.catchUp;
+        yield* relay.publishThread(h.id);
+        yield* TestClock.adjust(240000);
+        yield* relay.catchUp;
+        h.setApproval(true);
+        yield* relay.publishThread(h.id);
+        h.update("Renamed", "2026-05-25T00:02:00.000Z");
+        yield* TestClock.adjust(240000);
+        yield* relay.catchUp;
+        expect(h.requests).toEqual([
+          "running",
+          "running",
+          "waiting_for_approval",
+          "waiting_for_approval",
+        ]);
+        expect(h.sent.at(-1)?.projectTitle).toBe("Renamed");
+        expect(h.sent[1]?.updatedAt).toBe("1970-01-01T00:04:00.000Z");
+        expect(h.sent.at(-1)?.updatedAt).toBe(h.sent.at(-2)?.updatedAt);
+        h.setApproval(true, "replacement");
+        yield* relay.publishThread(h.id);
+        expect(h.sent).toHaveLength(5);
+        expect(h.sent.at(-1)?.updatedAt).toBe("2026-05-25T00:02:00.000Z");
+      }),
+    ),
+  );
+
+  for (const final of ["completed", "failed", "deleted", "relinked"] as const) {
+    it.effect("recovers pending activity across restart for " + final, () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const h = yield* fixture;
+          const pending = h.secrets.store.get(PENDING_ACTIVITY);
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const first = yield* h.make;
+              yield* first.publishThread(h.id);
+              if (final === "deleted" || final === "relinked") h.remove();
+              else h.setRun({ delegated: false, status: final });
+              if (final === "failed")
+                h.replies.push(() => {
+                  throw new Error("offline");
+                });
+              yield* first.publishThread(h.id);
+              expect(Option.isSome(yield* pending)).toBe(true);
+            }),
+          );
+          if (final === "relinked") yield* h.secrets.setString(ACTIVITY_LINK_ID, "other-link");
+          const restarted = yield* h.make;
+          yield* restarted.catchUp;
+          yield* TestClock.adjust(5500);
+          yield* restarted.drain;
+          if (final === "relinked") {
+            expect(h.requests).toEqual(["running"]);
+            return;
+          }
+          expect(h.requests).toEqual(
+            final === "failed"
+              ? ["running", "failed", "failed"]
+              : ["running", final === "deleted" ? null : "completed"],
+          );
+          expect(Option.isNone(yield* pending)).toBe(true);
+        }),
+      ),
+    );
+  }
+
+  it.effect("does not replay an old result or a completion superseded by a continuation", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const h = yield* fixture;
+        const relay = yield* h.make;
+        h.setRun({
+          status: "completed",
+          delegated: false,
+          completedAt: "1970-01-01T00:00:00.000Z",
+        });
+        yield* relay.publishThread(h.id);
+        yield* TestClock.adjust(5100);
+        yield* relay.drain;
+        expect(h.requests).toEqual([]);
+        h.setRun({ status: "running" });
+        yield* relay.publishThread(h.id);
+        h.setRun({ status: "completed" });
+        yield* relay.publishThread(h.id);
+        h.setRun({ status: "running", runId: "later" });
+        yield* relay.publishThread(h.id);
+        yield* TestClock.adjust(5500);
+        yield* relay.drain;
+        expect(h.requests).toEqual(["running"]);
+        expect(Option.isNone(yield* h.secrets.store.get(PENDING_ACTIVITY))).toBe(true);
+      }),
+    ),
+  );
+
+  it.effect("recovers the removal after a thread settles during its completion hold", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const h = yield* fixture;
+        const pending = h.secrets.store.get(PENDING_ACTIVITY);
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const relay = yield* h.make;
+            yield* relay.publishThread(h.id);
+            h.setRun({ status: "completed", delegated: false, runId: "original" });
+            yield* relay.publishThread(h.id);
+            h.settle();
+            yield* relay.publishThread(h.id);
+            yield* TestClock.adjust(5000);
+            yield* relay.drain;
+            expect(h.requests).toEqual(["running", "completed"]);
+            expect(Option.isSome(yield* pending)).toBe(true);
+          }),
+        );
+        const restart = yield* h.make;
+        yield* restart.catchUp;
+        yield* TestClock.adjust(5000);
+        yield* restart.drain;
+        expect(h.requests).toEqual(["running", "completed", null]);
+        expect(Option.isNone(yield* pending)).toBe(true);
+      }),
+    ),
+  );
+
+  it.effect("repairs the live row if the relay accepted a result but lost its response", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const h = yield* fixture;
+        const relay = yield* h.make;
+        yield* relay.publishThread(h.id);
+        h.setRun({ delegated: false, status: "failed" });
+        h.replies.push(() => {
+          throw new Error("response lost");
+        });
+        yield* relay.publishThread(h.id);
+        h.setRun({ status: "running" });
+        yield* relay.publishThread(h.id);
+        yield* TestClock.adjust(1100);
+        yield* relay.drain;
+        expect(h.requests).toEqual(["running", "failed", "running"]);
+        expect(Option.isNone(yield* h.secrets.store.get(PENDING_ACTIVITY))).toBe(true);
+      }),
+    ),
+  );
+
+  it.effect("drops a scheduled removal if the same account makes a new link", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const h = yield* fixture;
+        const relay = yield* h.make;
+        yield* relay.publishThread(h.id);
+        h.remove();
+        yield* relay.publishThread(h.id);
+        yield* h.secrets.setString(ACTIVITY_LINK_ID, "relinked");
+        yield* h.secrets.setString(RELAY_ENVIRONMENT_CREDENTIAL_SECRET, "replacement");
+        yield* TestClock.adjust(5500);
+        yield* relay.drain;
+        expect(h.requests).toEqual(["running"]);
+      }),
+    ),
+  );
+
+  it.effect("bounds a hung request and drains the next thread before retrying", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const h = yield* fixture;
+        const relay = yield* h.make;
+        const started = Promise.withResolvers<void>();
+        h.replies.push(() => {
+          started.resolve();
+          return new Promise<Response>(() => {});
+        });
+        yield* relay.publishThread(h.id).pipe(Effect.forkScoped);
+        yield* Effect.promise(() => started.promise);
+        yield* relay.publishThread(h.alternate).pipe(Effect.forkScoped);
+        yield* TestClock.adjust(10000);
+        yield* relay.drain;
+        expect(h.sent.map((row) => row?.threadId)).toEqual([h.id, h.alternate]);
+        yield* TestClock.adjust(1000);
+        yield* relay.drain;
+        expect(h.sent.map((row) => row?.threadId)).toEqual([h.id, h.alternate, h.id]);
+      }),
     ),
   );
 

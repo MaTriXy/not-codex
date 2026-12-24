@@ -462,6 +462,20 @@ export class RelayAgentActivityPublishProofExpiredError extends Schema.TaggedErr
   }
 }
 
+export class RelayAgentActivityPublishRateLimitedError extends Schema.TaggedErrorClass<RelayAgentActivityPublishRateLimitedError>()(
+  "RelayAgentActivityPublishRateLimitedError",
+  {
+    code: Schema.Literal("agent_activity_publish_rate_limited"),
+    retryAfterSeconds: Schema.Int.check(Schema.isGreaterThan(0)),
+    traceId: TrimmedNonEmptyString,
+  },
+  { httpApiStatus: 429 },
+) {
+  override get message(): string {
+    return "Too many activity updates for this environment.";
+  }
+}
+
 export class RelayAgentActivityPublishProofInvalidError extends Schema.TaggedErrorClass<RelayAgentActivityPublishProofInvalidError>()(
   "RelayAgentActivityPublishProofInvalidError",
   {
@@ -501,6 +515,7 @@ export const RelayProtectedError = Schema.Union([
   RelayEnvironmentLinkUnavailableError,
   RelayAgentActivityPublishProofExpiredError,
   RelayAgentActivityPublishProofInvalidError,
+  RelayAgentActivityPublishRateLimitedError,
   RelayInternalError,
 ]);
 export type RelayProtectedError = typeof RelayProtectedError.Type;
@@ -528,6 +543,7 @@ const RelayAgentActivityPublishErrors = [
   RelayAuthInvalidError,
   RelayAgentActivityPublishProofExpiredError,
   RelayAgentActivityPublishProofInvalidError,
+  RelayAgentActivityPublishRateLimitedError,
   RelayInternalError,
 ] as const;
 

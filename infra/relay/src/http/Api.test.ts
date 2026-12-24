@@ -14,9 +14,18 @@ import * as Tracer from "effect/Tracer";
 import * as HttpRouter from "effect/unstable/http/HttpRouter";
 import * as HttpServerRequest from "effect/unstable/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/unstable/http/HttpServerResponse";
-import { RelayEnvironmentAuth } from "@notcodex/contracts/relay";
+import * as HttpApi from "effect/unstable/httpapi/HttpApi";
+import * as HttpApiBuilder from "effect/unstable/httpapi/HttpApiBuilder";
+import * as Etag from "effect/unstable/http/Etag";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import * as HttpPlatform from "effect/unstable/http/HttpPlatform";
+import * as Publisher from "../agentActivity/AgentActivityPublisher.ts";
+import { EnvironmentPublishSignatures } from "../environments/EnvironmentPublishSignatures.ts";
+import { RelayEnvironmentAuth, RelayServerGroup } from "@notcodex/contracts/relay";
 
 import {
+  serverApi,
   RELAY_REQUEST_DEADLINE_MS,
   relayCors,
   relayDocsRedirectRoute,
@@ -266,5 +275,88 @@ describe("relay routing fallback", () => {
       expect(response.status).toBe(404);
       expect(response.headers["access-control-allow-origin"]).toBe("*");
     }).pipe(Effect.scoped),
+  );
+});
+
+describe("Activity publish limits", () => {
+  it.effect("limits the authenticated environment before writing an activity", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const keys: string[] = [];
+        const api = HttpApi.make("RelayApi").add(RelayServerGroup);
+        const layer = HttpApiBuilder.layer(api).pipe(
+          Layer.provide(
+            serverApi.pipe(
+              Layer.provide(
+                Layer.succeed(Publisher.PublishRateLimiter, {
+                  allow: (key) =>
+                    Effect.sync(() => {
+                      keys.push(key);
+                      return false;
+                    }),
+                }),
+              ),
+              Layer.provide(Layer.mock(Publisher.AgentActivityPublisher)({})),
+              Layer.provide(Layer.mock(EnvironmentPublishSignatures)({})),
+              Layer.provide(
+                relayEnvironmentAuthLayer.pipe(
+                  Layer.provide(
+                    Layer.mock(EnvironmentCredentials.EnvironmentCredentials)({
+                      authenticate: () =>
+                        Effect.succeed(
+                          Option.some({
+                            credentialId: "id",
+                            environmentId: "env",
+                            environmentPublicKey: "public-key",
+                          }),
+                        ),
+                    }),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Layer.provide([
+            Etag.layerWeak,
+            Layer.mock(HttpPlatform.HttpPlatform)({}),
+            FileSystem.layerNoop({}),
+            Path.layer,
+          ]),
+        );
+        const app = yield* HttpRouter.toHttpEffect(layer);
+        const request = (id: string) =>
+          app.pipe(
+            Effect.provideService(
+              HttpServerRequest.HttpServerRequest,
+              HttpServerRequest.fromWeb(
+                new Request(
+                  "https://relay.test/v1/environments/" + id + "/threads/a/agent-activity",
+                  {
+                    method: "POST",
+                    headers: {
+                      "content-type": "application/json",
+                      authorization: "Bearer credential",
+                    },
+                    body: '{"state":null,"proof":"test"}',
+                  },
+                ),
+              ),
+            ),
+          );
+        const wrong = yield* request("other");
+        expect(wrong.status).toBe(401);
+        expect(keys).toEqual([]);
+        const response = yield* request("env");
+        expect(keys).toEqual(["env"]);
+        expect(response.status).toBe(429);
+        expect(
+          yield* Effect.promise(() => HttpServerResponse.toWeb(response).json()),
+        ).toMatchObject({
+          _tag: "RelayAgentActivityPublishRateLimitedError",
+          code: "agent_activity_publish_rate_limited",
+          retryAfterSeconds: 60,
+        });
+      }),
+    ),
   );
 });

@@ -22,22 +22,33 @@ export function isTerminalPhase(state: RelayAgentActivityState): boolean {
 const RUNNING_AGENT_ACTIVITY_ROW_TTL_MS = 2 * 60 * 60 * 1_000;
 const WAITING_AGENT_ACTIVITY_ROW_TTL_MS = 24 * 60 * 60 * 1_000;
 
+// How long a finished thread keeps its Done/Failed row in the aggregate while
+// other agents are still active. Long enough to be seen on the lock screen,
+// short enough that the activity list stays about live work.
+export const TERMINAL_AGENT_ACTIVITY_DISPLAY_TTL_MS = 15 * 60 * 1_000;
+
+export function activityExpiresAt(
+  row: Pick<RelayAgentActivityState, "phase" | "updatedAt">,
+): number {
+  const time = Option.match(DateTime.make(row.updatedAt), {
+    onNone: () => Number.NaN,
+    onSome: (dt) => dt.epochMilliseconds,
+  });
+  const lifetime =
+    row.phase === "running" || row.phase === "starting"
+      ? RUNNING_AGENT_ACTIVITY_ROW_TTL_MS
+      : row.phase === "completed" || row.phase === "failed"
+        ? TERMINAL_AGENT_ACTIVITY_DISPLAY_TTL_MS
+        : WAITING_AGENT_ACTIVITY_ROW_TTL_MS;
+  return time + lifetime;
+}
+
 export function isExpiredAgentActivityState(
   state: RelayAgentActivityState,
   nowMs: number,
 ): boolean {
-  const updatedAtMs = Option.match(DateTime.make(state.updatedAt), {
-    onNone: () => Number.NaN,
-    onSome: (dt) => dt.epochMilliseconds,
-  });
-  if (Number.isNaN(updatedAtMs)) {
-    return true;
-  }
-  const ttlMs =
-    state.phase === "running" || state.phase === "starting"
-      ? RUNNING_AGENT_ACTIVITY_ROW_TTL_MS
-      : WAITING_AGENT_ACTIVITY_ROW_TTL_MS;
-  return nowMs - updatedAtMs > ttlMs;
+  const expiry = activityExpiresAt(state);
+  return !Number.isFinite(expiry) || nowMs > expiry;
 }
 
 const MAX_SUMMARY_TEXT_LENGTH = 120;

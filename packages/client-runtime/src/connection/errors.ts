@@ -57,6 +57,7 @@ function relayProtectedError(error: RelayProtectedError): ConnectionAttemptError
         detail: relayProtectedErrorMessage(error),
         traceId: error.traceId,
       });
+    case "RelayAgentActivityPublishRateLimitedError":
     case "RelayEnvironmentEndpointUnavailableError":
     case "RelayEnvironmentLinkUnavailableError":
       return new ConnectionTransientError({

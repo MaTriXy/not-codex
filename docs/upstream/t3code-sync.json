@@ -7393,6 +7393,71 @@
       "sha": "20723d6d9bd23adddc4c1a92eea496c0af32c3dc",
       "disposition": "defer",
       "notes": "Keep live Claude monitors running through background updates. Review the separate pull request watch behavior and desktop badge policy."
+    },
+    {
+      "sha": "cb391b5b5741553ef136d93486a3f6cf89d0c026",
+      "disposition": "port",
+      "notes": "Retry network failures using a scoped timer and the current thread projection. Continue once per minute after the fast retries."
+    },
+    {
+      "sha": "1526a5e8292d6ebe1f1d57af4e9d37747aa30d93",
+      "disposition": "port",
+      "notes": "Read independent link settings concurrently after the explicit publish preference check."
+    },
+    {
+      "sha": "f9b79214f0a89caa440497386a19451ce88c9661",
+      "disposition": "port",
+      "notes": "Block rejected host credentials until replacement. Limit repeated missing credential lookups in the worker without retaining bearer tokens."
+    },
+    {
+      "sha": "4cf87ce0301690abd41fdefb705551e7c18912cb",
+      "disposition": "port",
+      "notes": "Limit authenticated activity updates per environment. Return a typed 429 with a retry interval. Pause the host queue and process current state when it resumes."
+    },
+    {
+      "sha": "b6d672fdde8a527b1b95c5905f5fb0d5b9e3cc76",
+      "disposition": "port",
+      "notes": "Refresh working rows every four minutes. Keep waiting cards current through their display lifetime without repeated approval alerts."
+    },
+    {
+      "sha": "241e553367aea18bb070ab1e2aea7ebd3a36db51",
+      "disposition": "port",
+      "notes": "Include the pinned request activity or background task in the local wait identity. A replacement request can alert in the same phase."
+    },
+    {
+      "sha": "2ac334412a0b27565e2cd5e6658e404a9dc55ce7",
+      "disposition": "port",
+      "notes": "Refresh waiting project titles on the activity sweep. Retain the original request time through renames."
+    },
+    {
+      "sha": "a580c0957805a138ad32e9e5d55495ed72406770",
+      "disposition": "port",
+      "notes": "Include the V2 run ID in the delivery identity. Distinguish results even if a relay pause hid the intervening work."
+    },
+    {
+      "sha": "f3e166da56432bd13a2cbf7a0bc66d8ad9079a3d",
+      "disposition": "port",
+      "notes": "Remember pending removals through restart. Recheck the latest projection before clearing a thread."
+    },
+    {
+      "sha": "a4c706d6547f42a04548a2a209058758c159e56c",
+      "disposition": "port",
+      "notes": "Recover an unconfirmed terminal publish across a restart and avoid replaying historical results."
+    },
+    {
+      "sha": "5fbbe32474adcbaa13ee0f051a8e316137e79d0d",
+      "disposition": "port",
+      "notes": "Keep the pending removal until the relay confirms the clear after settlement during the completion hold."
+    },
+    {
+      "sha": "7fc5165c6d9dee7085c6fb10ef2936986cba8310",
+      "disposition": "port",
+      "notes": "Scope recovery records to the account and link. Invalidate queued work on relink. Clear activity records through both HTTP and CLI unlink."
+    },
+    {
+      "sha": "4954322f02f7b569bd0369caa4e1552393635a1c",
+      "disposition": "defer",
+      "notes": "Compare the run completion time to the snooze interval before publishing to the relay. Review the separate browser notification path."
     }
   ]
 }

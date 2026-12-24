@@ -67,6 +67,8 @@ import {
   serviceStateHasPendingUpdate,
 } from "./serviceProtocol.ts";
 import {
+  ACTIVITY_LINK_ID,
+  PENDING_ACTIVITY,
   CLOUD_ENDPOINT_RUNTIME_CONFIG,
   CLOUD_LINKED_USER_ID,
   CLOUD_MINT_PUBLIC_KEY,
@@ -472,6 +474,9 @@ const applyCloudRelayConfig = Effect.fn("environment.cloud.applyRelayConfig")(fu
     });
   }
 
+  // A credential refresh keeps the same link. Unlinking, even for the same
+  // account, must invalidate outstanding activity deliveries.
+  yield* dependencies.secrets.getOrCreateRandom(ACTIVITY_LINK_ID, 16);
   yield* dependencies.secrets.set(RELAY_URL_SECRET, stringToBytes(payload.relayUrl));
   yield* dependencies.secrets.set(
     RELAY_ISSUER_SECRET,
@@ -755,6 +760,8 @@ const cloudUnlinkHandler = Effect.fn("environment.cloud.unlink")(
     const endpointRuntimeStatus = yield* dependencies.endpointRuntime.applyConfig(null);
     yield* Effect.all(
       [
+        dependencies.secrets.remove(ACTIVITY_LINK_ID),
+        dependencies.secrets.remove(PENDING_ACTIVITY),
         dependencies.secrets.remove(CLOUD_LINKED_USER_ID),
         dependencies.secrets.remove(RELAY_URL_SECRET),
         dependencies.secrets.remove(RELAY_ISSUER_SECRET),

@@ -8,6 +8,8 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { ServerConfig } from "../config.ts";
 import * as CliState from "./CliState.ts";
 import {
+  ACTIVITY_LINK_ID,
+  PENDING_ACTIVITY,
   CLOUD_ENDPOINT_RUNTIME_CONFIG,
   CLOUD_LINKED_USER_ID,
   CLOUD_MINT_PUBLIC_KEY,
@@ -18,6 +20,8 @@ import {
 } from "./config.ts";
 
 const persistedCloudLinkSecrets = [
+  ACTIVITY_LINK_ID,
+  PENDING_ACTIVITY,
   CLOUD_LINKED_USER_ID,
   RELAY_URL_SECRET,
   RELAY_ISSUER_SECRET,

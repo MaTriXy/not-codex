@@ -128,6 +128,11 @@ export default class Api extends Cloudflare.Worker<Api>()(
     const apnsBundleId = yield* Config.string("APNS_BUNDLE_ID");
     const apnsPrivateKey = yield* Config.redacted("APNS_PRIVATE_KEY");
     const apnsDeliveryJobSigningSecret = yield* randomApnsDeliveryJobSigningSecret;
+    const activityLimit = yield* Cloudflare.RateLimit({
+      name: "AGENT_ACTIVITY_PUBLISH_RATE_LIMIT",
+      namespaceId: 1005,
+      simple: AgentActivityPublisher.publishLimit,
+    });
     const apnsDeliveryQueueSender = yield* Cloudflare.QueueBinding.bind(apnsDeliveryQueue);
 
     const axiomDatasetName = yield* observability.traces.name;
@@ -215,6 +220,24 @@ export default class Api extends Cloudflare.Worker<Api>()(
     );
 
     const appLayer = relayApiLayer.pipe(
+      Layer.provide(
+        Layer.effect(
+          AgentActivityPublisher.PublishRateLimiter,
+          Effect.gen(function* () {
+            const environment = yield* Cloudflare.WorkerEnvironment;
+            return AgentActivityPublisher.PublishRateLimiter.of({
+              allow: (key) =>
+                activityLimit.limit({ key }).pipe(
+                  Effect.provideService(Cloudflare.WorkerEnvironment, environment),
+                  Effect.map((result) => result.success),
+                  Effect.catch(() =>
+                    Effect.logWarning("Activity rate limiter unavailable").pipe(Effect.as(true)),
+                  ),
+                ),
+            });
+          }),
+        ),
+      ),
       Layer.provideMerge(relayClientAuthLayer),
       Layer.provideMerge(relayDpopClientAuthLayer),
       Layer.provideMerge(relayEnvironmentAuthLayer),

@@ -2500,6 +2500,31 @@ Stop and settlement clear finished work. A queued cancellation leaves the active
 The transport test uses an isolated relay client and a test clock.
 Review pull request watches and routing for side chat questions separately.
 
+## V2 activity delivery and recovery
+
+The Not Codex server serializes updates per environment.
+It reads the latest projection before each attempt.
+A five-second hold lets a continuation replace a completion.
+The server keeps pending thread IDs in the secret store until the relay confirms delivery.
+A restart rechecks those threads, including deleted threads.
+An unlink clears recovery records and the link identifier.
+A credential refresh keeps the same identifier.
+
+A stalled request times out after ten seconds.
+Network retries wait one, two, four, eight and sixteen seconds, then one minute.
+An authorization rejection stops delivery for that credential.
+The relay limits each authenticated environment to 120 updates per minute.
+A 429 response pauses all threads in that environment for the specified interval.
+
+The server refreshes working rows every four minutes.
+A project rename preserves the time of a waiting request.
+A replacement question has its own activity ID.
+The iPhone card uses the row expiry time when no agent is working.
+A snoozed result stays silent if it finished during the snooze interval.
+
+Tests use local HTTP requests, simulated time and isolated server storage.
+Verify delivery to a physical device separately after deployment.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `c50b0b4ef8`. The
