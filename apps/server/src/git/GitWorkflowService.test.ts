@@ -117,6 +117,7 @@ describe("GitWorkflowService", () => {
   it.effect("returns an empty ref list when no VCS repository is detected", () =>
     Effect.gen(function* () {
       const workflow = yield* GitWorkflowService.GitWorkflowService;
+      assert.strictEqual(yield* workflow.repositoryRoot("/not-a-repo"), null);
       const refs = yield* workflow.listRefs({ cwd: "/not-a-repo" });
 
       assert.deepStrictEqual(refs, {
@@ -171,6 +172,9 @@ describe("GitWorkflowService", () => {
 
     return Effect.gen(function* () {
       const workflow = yield* GitWorkflowService.GitWorkflowService;
+      const lookup = yield* workflow.repositoryRoot("/repo").pipe(Effect.flip);
+      expect(lookup.operation).toBe("GitWorkflowService.repositoryRoot");
+      expect(lookup.message).not.toContain(cause.detail);
       const error = yield* workflow.listRefs({ cwd: "/repo" }).pipe(Effect.flip);
 
       expect(error).toMatchObject({

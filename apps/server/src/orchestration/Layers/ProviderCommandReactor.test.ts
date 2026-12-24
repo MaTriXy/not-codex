@@ -9226,8 +9226,10 @@ describe("ProviderCommandReactor", () => {
         return;
       }
       if (mode === "idle-closed") {
-        await finishTaskTurn(h, scope.threadId, asTurnId("turn-1"), "Waiting.");
+        // Finishing the parent can start delivery before dispatch returns.
+        // Block preparation first so the test can resolve the question in flight.
         hold = true;
+        await finishTaskTurn(h, scope.threadId, asTurnId("turn-1"), "Waiting.");
         // The worker retries pending notices as the parent becomes idle.
         await waitFor(async () => {
           if (!preparing) await h.sweepNotices();

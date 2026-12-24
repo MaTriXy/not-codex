@@ -104,6 +104,23 @@ export const WorktreeToolkit = Toolkit.make(
 );
 
 const detail = (error: unknown) => (error instanceof Error ? error.message : String(error));
+// A cached status can name the previous branch after a checkout. Resolve
+// the branch at handoff time without scanning the workspace for changes.
+export const resolveWorktreeBase = Effect.fn("WorktreeMcp.resolveBase")(function* (
+  git: Pick<GitWorkflowService["Service"], "repositoryRoot" | "currentBranch">,
+  cwd: string,
+  explicit: string | undefined,
+) {
+  const root = yield* git
+    .repositoryRoot(cwd)
+    .pipe(Effect.provideService(SuppressRepositoryCommands, true));
+  if (root === null) return yield* Effect.fail("The project is not a Git repository.");
+  const baseRef = explicit ?? (yield* git.currentBranch(cwd));
+  if (!baseRef || !Schema.is(ref)(baseRef))
+    return yield* Effect.fail("Specify a base branch for this checkout.");
+  return baseRef;
+});
+
 export const makeWorktreeHandlers = Effect.gen(function* () {
   const query = yield* ProjectionSnapshotQuery;
   const git = yield* GitWorkflowService;
@@ -156,13 +173,7 @@ export const makeWorktreeHandlers = Effect.gen(function* () {
       return yield* Effect.fail(
         "A worktree handoff requires the calling turn to be active without background work.",
       );
-    const status = yield* git
-      .localStatus({ cwd: root })
-      .pipe(Effect.provideService(SuppressRepositoryCommands, true));
-    if (!status.isRepo) return yield* Effect.fail("The project is not a Git repository.");
-    const baseRef = input.baseRef ?? status.refName;
-    if (!baseRef || !Schema.is(ref)(baseRef))
-      return yield* Effect.fail("Specify a base branch for this checkout.");
+    const baseRef = yield* resolveWorktreeBase(git, root, input.baseRef);
     const id = yield* crypto.randomUUIDv4;
     const dest = path.join(worktreesDir, "launch", id);
     const branch = input.branch;

@@ -8403,6 +8403,11 @@
       "sha": "e37e111bf5bc0019fe82c9b7a42a38128f6fda55",
       "disposition": "defer",
       "notes": "The local usage view shows measured activity. The upstream pace marker requires per-account quota windows and a reset time."
+    },
+    {
+      "sha": "cad5430283aed3961947f6747de476514599640b",
+      "disposition": "defer",
+      "notes": "Ported repository detection and direct current branch lookup. Handoff no longer scans local changes or reuses a stale status. The separate fast checkout cache and preparation path remain open."
     }
   ]
 }

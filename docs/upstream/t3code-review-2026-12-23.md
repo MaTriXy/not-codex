@@ -3224,6 +3224,15 @@ Keep the local test naming rules. Count each file in only one category.
 The browser mini player in `780205d0c7` and usage pace marker in `e37e111bf5` remain open.
 The current browser tab and historical usage charts serve different purposes.
 
+## Worktree handoff base
+
+Apply the branch lookup from `cad5430283`. A local status snapshot can still name the branch that was active before a checkout.
+Detect the Git repository through the existing driver registry.
+Read the current branch directly only when the caller omits the base.
+Require an explicit base if the checkout has a detached HEAD.
+Keep the caller checks, hook restrictions and Stop behavior.
+The separate checkout cache and preparation changes still need review.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `ce71c04f0a`. The
