@@ -1,3 +1,4 @@
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Crypto from "effect/Crypto";
 import * as DateTime from "effect/DateTime";
@@ -79,6 +80,12 @@ export class EnvironmentCredentials extends Context.Service<
     }) => Effect.Effect<boolean, EnvironmentCredentialRevokePersistenceError>;
   }
 >()("notcodex-relay/environments/EnvironmentCredentials") {}
+
+// A relink issues a new credential. Bound negative lookups across requests
+// in this worker. Never retain a token, a successful grant or a database error.
+const rejectedUntil = new Map<string, number>();
+const rejectedLimit = 10_000;
+const rejectedLifetime = 10 * 60_000;
 
 const make = Effect.gen(function* () {
   const db = yield* RelayDb.RelayDb;
@@ -185,6 +192,12 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
+      const now = yield* Clock.currentTimeMillis;
+      const until = rejectedUntil.get(credentialHash);
+      if (until !== undefined) {
+        if (until > now) return Option.none();
+        rejectedUntil.delete(credentialHash);
+      }
       const rows = yield* db
         .select({
           credentialId: relayEnvironmentCredentials.credentialId,
@@ -211,6 +224,12 @@ const make = Effect.gen(function* () {
       const row = rows[0];
       if (row) {
         yield* Effect.annotateCurrentSpan({ "relay.environment_id": row.environmentId });
+      } else {
+        if (rejectedUntil.size >= rejectedLimit) {
+          const first = rejectedUntil.keys().next();
+          if (!first.done) rejectedUntil.delete(first.value);
+        }
+        rejectedUntil.set(credentialHash, now + rejectedLifetime);
       }
       return row
         ? Option.some({

@@ -154,6 +154,7 @@ import * as VcsProvisioningService from "./vcs/VcsProvisioningService.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import * as ReviewService from "./review/ReviewService.ts";
 import * as SourceControlRepositoryService from "./sourceControl/SourceControlRepositoryService.ts";
+import { ACTIVITY_LINK_ID, PENDING_ACTIVITY } from "./cloud/config.ts";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as CloudManagedEndpointRuntime from "./cloud/ManagedEndpointRuntime.ts";
@@ -2532,7 +2533,7 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
   it.effect("unlinks local cloud state and disables the managed endpoint runtime", () =>
     Effect.gen(function* () {
       const appliedRuntimeConfigs: Array<unknown> = [];
-      yield* buildAppUnderTest({
+      const config = yield* buildAppUnderTest({
         layers: {
           cloudManagedEndpointRuntime: {
             applyConfig: (config) => {
@@ -2583,6 +2584,11 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
       });
       assert.equal(relayConfigResponse.status, 200);
 
+      const secrets = yield* ServerSecretStore.ServerSecretStore.pipe(
+        Effect.provide(ServerSecretStore.layer.pipe(Layer.provide(ServerConfig.layer(config)))),
+      );
+      assert.isTrue(Option.isSome(yield* secrets.get(ACTIVITY_LINK_ID)));
+      yield* secrets.set(PENDING_ACTIVITY, new TextEncoder().encode("pending"));
       const unlinkResponse = yield* fetchEffect(unlinkUrl, {
         method: "POST",
         headers: {
@@ -2596,6 +2602,8 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
       assert.equal(unlinkResponse.status, 200);
       assert.equal(unlinkBody.ok, true);
       assert.equal(unlinkBody.endpointRuntimeStatus?.status, "disabled");
+      assert.isTrue(Option.isNone(yield* secrets.get(ACTIVITY_LINK_ID)));
+      assert.isTrue(Option.isNone(yield* secrets.get(PENDING_ACTIVITY)));
 
       const linkStateResponse = yield* fetchEffect(linkStateUrl, {
         headers: {

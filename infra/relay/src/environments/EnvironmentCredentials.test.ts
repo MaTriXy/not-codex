@@ -2,6 +2,8 @@ import * as NodeCryptoLayer from "@effect/platform-node/NodeCrypto";
 import { describe, expect, it } from "@effect/vitest";
 import { PgDialect, QueryBuilder } from "drizzle-orm/pg-core";
 import * as Effect from "effect/Effect";
+import * as TestClock from "effect/testing/TestClock";
+import * as Option from "effect/Option";
 import * as Layer from "effect/Layer";
 
 import * as RelayDb from "../db.ts";
@@ -50,6 +52,46 @@ describe("EnvironmentCredentials", () => {
         EnvironmentCredentials.layer.pipe(
           Layer.provide(NodeCryptoLayer.layer),
           Layer.provide(Layer.succeed(RelayDb.RelayDb, fakeDb)),
+        ),
+      ),
+    );
+  });
+
+  it.effect("remembers only rejected credentials and rechecks after ten minutes", () => {
+    let reads = 0;
+    const grant = { credentialId: "credential", environmentId: "env", environmentPublicKey: "key" };
+    const db = {
+      select: () => ({
+        from: () => ({
+          where: () => ({
+            limit: () =>
+              Effect.suspend(() => {
+                reads++;
+                if (reads === 1) return Effect.fail({ _tag: "Unavailable" as const });
+                return Effect.succeed(reads === 2 ? [] : [grant]);
+              }),
+          }),
+        }),
+      }),
+    } as unknown as RelayDb.RelayDb["Service"];
+    return Effect.gen(function* () {
+      const credentials = yield* EnvironmentCredentials.EnvironmentCredentials;
+      const check = () => credentials.authenticate("closed-test-link");
+      yield* Effect.flip(check());
+      expect(Option.isNone(yield* check())).toBe(true);
+      expect(Option.isNone(yield* check())).toBe(true);
+      expect(reads).toBe(2);
+      expect(Option.isSome(yield* credentials.authenticate("new-test-link"))).toBe(true);
+      expect(Option.isSome(yield* credentials.authenticate("new-test-link"))).toBe(true);
+      expect(reads).toBe(4);
+      yield* TestClock.adjust("10 minutes");
+      expect(Option.isSome(yield* check())).toBe(true);
+      expect(reads).toBe(5);
+    }).pipe(
+      Effect.provide(
+        EnvironmentCredentials.layer.pipe(
+          Layer.provide(NodeCryptoLayer.layer),
+          Layer.provide(Layer.succeed(RelayDb.RelayDb, db)),
         ),
       ),
     );

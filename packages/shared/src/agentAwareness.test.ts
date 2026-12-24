@@ -74,6 +74,18 @@ describe("projectThreadAwareness", () => {
       expect(projectRun({ status })?.phase).toBe(status);
     },
   );
+  it("silences only results completed inside the snooze interval", () => {
+    const snooze = { snoozedAt: NOW, snoozedUntil: "2026-05-22T12:05:00.000Z" };
+    expect(projectRun({ completedAt: NOW }, snooze)).toBeNull();
+    expect(projectRun({ completedAt: "2026-05-22T11:59:59.000Z" }, snooze)?.phase).toBe(
+      "completed",
+    );
+    expect(projectRun({ completedAt: snooze.snoozedUntil }, snooze)?.phase).toBe("completed");
+    expect(projectRun({ completedAt: NOW, status: "failed" }, snooze)?.phase).toBe("failed");
+    expect(projectRun({ completedAt: NOW }, { ...snooze, hasPendingUserInput: true })?.phase).toBe(
+      "waiting_for_input",
+    );
+  });
   it("keeps live work visible and clears stopped results", () => {
     expect(projectRun({ stopRequested: true })).toBeNull();
     expect(projectRun({ status: "cancelled" })).toBeNull();

@@ -2850,7 +2850,20 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
                   threadBackgroundLiveness.hasMonitor(threadId),
                 )
               : null;
-            return { thread, run };
+            // Reuse the request-card lifecycle, including stale provider responses.
+            // Only read pinned activities for threads that actually need user action.
+            let waitId: string | null = null;
+            if (
+              Option.isSome(thread) &&
+              (thread.value.hasPendingApprovals || thread.value.hasPendingUserInput)
+            ) {
+              const kind = thread.value.hasPendingApprovals
+                ? "approval.requested"
+                : "user-input.requested";
+              const requests = yield* listPinnedThreadActivityRowsByThread({ threadId });
+              waitId = requests.findLast((row) => row.kind === kind)?.activityId ?? null;
+            }
+            return { thread, run, waitId };
           }),
         )
         .pipe(

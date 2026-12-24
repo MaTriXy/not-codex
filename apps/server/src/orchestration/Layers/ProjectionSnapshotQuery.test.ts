@@ -1920,6 +1920,16 @@ projectionSnapshotLayer("ProjectionSnapshotQuery paginated thread detail", (it) 
         assert.isFalse(
           cleared.value.thread.activities.some((row) => row.kind === "turn.plan.updated"),
         );
+
+      // The notification key must follow actionable requests across paging.
+      const waitId = () =>
+        snapshotQuery.getAwarenessThreadById!(threadId).pipe(Effect.map((row) => row.waitId));
+      assert.equal(yield* waitId(), "approval-old");
+      yield* sql`UPDATE projection_threads SET pending_approval_count=0 WHERE thread_id='thread-page'`;
+      yield* sql`DELETE FROM projection_pending_approvals WHERE thread_id='thread-page'`;
+      assert.equal(yield* waitId(), "user-input-old");
+      yield* sql`UPDATE projection_threads SET pending_user_input_count=0 WHERE thread_id='thread-page'`;
+      assert.isNull(yield* waitId());
     }),
   );
 });

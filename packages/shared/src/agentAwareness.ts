@@ -32,6 +32,8 @@ export interface AgentAwarenessState {
 // Server-only context. Neither the assignment nor the remote identifiers
 // belong in a notification or a public thread snapshot.
 export interface AgentAwarenessRun {
+  readonly runId?: string;
+  readonly completedAt?: string | null;
   readonly status: OrchestrationV2RunStatus;
   readonly delegated: boolean;
   readonly stopRequested: boolean;
@@ -54,7 +56,12 @@ export interface ProjectThreadAwarenessInput {
     | "hasPendingUserInput"
     | "backgroundTasks"
   > &
-    Partial<Pick<OrchestrationThreadShell, "settledOverride" | "archivedAt">>;
+    Partial<
+      Pick<
+        OrchestrationThreadShell,
+        "settledOverride" | "archivedAt" | "snoozedAt" | "snoozedUntil"
+      >
+    >;
 }
 
 export function buildAgentAwarenessDeepLink(input: {
@@ -70,6 +77,16 @@ export function projectThreadAwareness(
   const { environmentId, project, thread } = input;
   const phase = resolveThreadAwarenessPhase(thread, input.run);
   if (!phase || thread.archivedAt) return null;
+  // Compare to completion time. A delayed publish may run after the snooze expires.
+  const completedAt = input.run?.completedAt ?? thread.latestTurn?.completedAt;
+  if (
+    phase === "completed" &&
+    completedAt &&
+    thread.snoozedUntil &&
+    (!thread.snoozedAt || Date.parse(completedAt) >= Date.parse(thread.snoozedAt)) &&
+    Date.parse(completedAt) < Date.parse(thread.snoozedUntil)
+  )
+    return null;
   // Side chats report their own results. A delegated result is already
   // delivered through its parent. Approvals still open on the child.
   if (

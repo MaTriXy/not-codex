@@ -69,6 +69,7 @@ export interface ProjectionSnapshotQueryShape {
     {
       readonly thread: Option.Option<OrchestrationThreadShell>;
       readonly run: import("@notcodex/shared/agentAwareness").AgentAwarenessRun | null;
+      readonly waitId?: string | null;
     },
     ProjectionRepositoryError
   >;

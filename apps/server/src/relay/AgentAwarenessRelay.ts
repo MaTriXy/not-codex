@@ -11,21 +11,19 @@ import {
   type RelayAgentActivityState,
 } from "@notcodex/contracts/relay";
 import { projectThreadAwareness, type AgentAwarenessRun } from "@notcodex/shared/agentAwareness";
-import { makeDrainableWorker } from "@notcodex/shared/DrainableWorker";
+import { makeActivityDelivery, type ActivityLink } from "./AgentActivityDelivery.ts";
 import { withRelayClientTracing } from "@notcodex/shared/relayTracing";
 import {
   normalizeRelayIssuer,
   RELAY_ACTIVITY_PUBLISH_TYP,
   signRelayJwt,
 } from "@notcodex/shared/relayJwt";
-import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Crypto from "effect/Crypto";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Ref from "effect/Ref";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as FetchHttpClient from "effect/unstable/http/FetchHttpClient";
@@ -34,13 +32,7 @@ import * as HttpClientRequest from "effect/unstable/http/HttpClientRequest";
 import * as HttpApiClient from "effect/unstable/httpapi/HttpApiClient";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
-import {
-  isAgentActivityPublishingEnabledValue,
-  PUBLISH_AGENT_ACTIVITY_SECRET,
-  RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
-  RELAY_ISSUER_SECRET,
-  RELAY_URL_SECRET,
-} from "../cloud/config.ts";
+import { isAgentActivityPublishingEnabledValue } from "../cloud/config.ts";
 import { getOrCreateEnvironmentKeyPairFromSecretStore } from "../cloud/environmentKeys.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as OrchestrationEngine from "../orchestration/Services/OrchestrationEngine.ts";
@@ -101,12 +93,15 @@ export function shouldPublishAgentAwarenessEvent(event: OrchestrationEvent): boo
   }
 }
 
-export function agentAwarenessPublishIdentity(state: RelayAgentActivityState | null): string {
+export function agentAwarenessPublishIdentity(
+  state: RelayAgentActivityState | null,
+  key?: string | null,
+): string {
   if (state === null) {
     return "null";
   }
   const { updatedAt: _updatedAt, ...meaningfulState } = state;
-  return JSON.stringify(meaningfulState);
+  return JSON.stringify([meaningfulState, key]);
 }
 
 export function isAgentActivityPublishingEnabled(value: string | null): boolean {
@@ -289,13 +284,12 @@ export function resolveAgentAwarenessRelayActiveThreadIds(input: {
       if (!project) {
         return false;
       }
-      return (
-        projectThreadAwareness({
-          environmentId: input.environmentId,
-          project,
-          thread,
-        }) !== null
-      );
+      const phase = projectThreadAwareness({
+        environmentId: input.environmentId,
+        project,
+        thread,
+      })?.phase;
+      return phase !== undefined && phase !== "completed" && phase !== "failed";
     })
     .map((thread) => thread.id);
 }
@@ -307,116 +301,23 @@ export const make = Effect.gen(function* () {
   const orchestrationEngine = yield* OrchestrationEngine.OrchestrationEngineService;
   const crypto = yield* Crypto.Crypto;
   const cloudLinkKeyPair = yield* getOrCreateEnvironmentKeyPairFromSecretStore(secrets);
-  const activeSnapshotPublishedRef = yield* Ref.make(false);
-  const publishedStateByThreadRef = yield* Ref.make(new Map<ThreadId, string>());
-
-  const readSecretString = (name: string) =>
-    secrets
-      .get(name)
-      .pipe(
-        Effect.map((bytes) =>
-          Option.isSome(bytes) ? new TextDecoder().decode(bytes.value) : null,
-        ),
-      );
-
-  const readRelayConfig = Effect.gen(function* () {
-    const [url, issuer, environmentCredential] = yield* Effect.all([
-      readSecretString(RELAY_URL_SECRET),
-      readSecretString(RELAY_ISSUER_SECRET),
-      readSecretString(RELAY_ENVIRONMENT_CREDENTIAL_SECRET),
-    ]);
-    return url && environmentCredential
-      ? { url, issuer: issuer ?? url, environmentCredential }
-      : null;
+  const environmentId = yield* serverEnvironment.getEnvironmentId;
+  const active = Effect.gen(function* () {
+    const snapshot = yield* snapshotQuery.getShellSnapshot();
+    return resolveAgentAwarenessRelayActiveThreadIds({
+      environmentId,
+      projects: snapshot.projects,
+      threads: snapshot.threads,
+    });
   });
-
-  const readPublishAgentActivityEnabled = readSecretString(PUBLISH_AGENT_ACTIVITY_SECRET).pipe(
-    Effect.map(isAgentActivityPublishingEnabled),
-  );
-
-  const makeRelayClient = (relayConfig: {
-    readonly url: string;
-    readonly environmentCredential: string;
-  }) =>
-    HttpApiClient.make(RelayApi, {
-      baseUrl: relayConfig.url,
-      transformClient: relayEnvironmentClient(relayConfig.environmentCredential),
-    }).pipe(Effect.provide(FetchHttpClient.layer));
-
-  // Deadlines for publishes that need confirmation (tombstones and
-  // first-state completions). The confirming publish is re-enqueued through
-  // the same drainable worker as every other publish, so a confirmed
-  // tombstone can never race an in-flight live update; a recovered state
-  // clears the deadline. Assigned after the worker exists.
-  const publishConfirmDeadlines = new Map<ThreadId, number>();
-  let schedulePublishConfirm: (threadId: ThreadId) => Effect.Effect<void> = () => Effect.void;
-
-  const publishThreadUnsafe = Effect.fn("publishThreadUnsafe")(function* (threadId: ThreadId) {
-    const publishAgentActivity = yield* readPublishAgentActivityEnabled.pipe(
-      Effect.orElseSucceed(() => false),
-    );
-    if (!publishAgentActivity) {
-      yield* Effect.logDebug("agent activity publish skipped; publication disabled", {
-        threadId,
-      });
-      return;
-    }
-    const relayConfig = yield* readRelayConfig.pipe(Effect.orElseSucceed(() => null));
-    if (!relayConfig) {
-      yield* Effect.logDebug("agent activity publish skipped; relay link credentials unavailable", {
-        threadId,
-      });
-      return;
-    }
-    const relayClient = yield* makeRelayClient(relayConfig);
-    const environmentId = yield* serverEnvironment.getEnvironmentId;
-
-    const publishState = (input: {
-      readonly projectId: string | null;
-      readonly state: RelayAgentActivityState | null;
-      readonly reason: string;
-    }) =>
-      Effect.gen(function* () {
-        const proof = yield* makePublishProof({
-          privateKey: cloudLinkKeyPair.privateKey,
-          relayIssuer: relayConfig.issuer,
-          environmentId,
-          threadId,
-          state: input.state,
-          jti: yield* crypto.randomUUIDv4,
-        });
-
-        yield* Effect.logInfo("publishing agent activity for thread", {
-          environmentId,
-          threadId,
-          projectId: input.projectId,
-          statePhase: input.state?.phase ?? null,
-          hasState: input.state !== null,
-          reason: input.reason,
-        });
-
-        const response = yield* relayClient.server.publishAgentActivity({
-          params: {
-            environmentId,
-            threadId,
-          },
-          payload: {
-            state: input.state,
-            proof,
-          },
-        });
-
-        yield* Effect.logInfo("agent activity publish completed", {
-          environmentId,
-          threadId,
-          ok: response.ok,
-          deliveries: deliveryStats(response.deliveries),
-        });
-      });
-
-    const { thread, run } = snapshotQuery.getAwarenessThreadById
+  const read = Effect.fn("AgentAwarenessRelay.read")(function* (threadId: ThreadId) {
+    const {
+      thread,
+      run,
+      waitId = null,
+    } = snapshotQuery.getAwarenessThreadById
       ? yield* snapshotQuery.getAwarenessThreadById(threadId)
-      : { thread: yield* snapshotQuery.getThreadShellById(threadId), run: null };
+      : { thread: yield* snapshotQuery.getThreadShellById(threadId), run: null, waitId: null };
     const project = Option.isSome(thread)
       ? yield* snapshotQuery.getProjectShellById(thread.value.projectId)
       : Option.none<OrchestrationProjectShell>();
@@ -427,199 +328,74 @@ export const make = Effect.gen(function* () {
       thread,
       project,
     });
-    const publishIdentity = agentAwarenessPublishIdentity(snapshot.state);
-    const publishedStateByThread = yield* Ref.get(publishedStateByThreadRef);
-    if (publishedStateByThread.get(threadId) === publishIdentity) {
-      // The projection is back at (or never left) the last published state, so
-      // any pending deferred confirmation is moot. Leaving the deadline in
-      // place would let a much later transient null find it already expired
-      // and publish a tombstone immediately, skipping the deferral window.
-      publishConfirmDeadlines.delete(threadId);
-      yield* Effect.logDebug("agent activity publish skipped; projected state unchanged", {
-        environmentId,
-        threadId,
-        reason: snapshot.reason,
-      });
-      return;
-    }
-
-    // Two projections need confirmation before publishing, because both can
-    // appear transiently while the projector is mid-write and publishing them
-    // immediately is destructive or noisy:
-    // - null (tombstone) while the previous published state was live: deletes
-    //   the thread from every armed card mid-conversation.
-    // - completed as the thread's FIRST published state: sessions boot at
-    //   "ready" before their first turn, which projects as completed for an
-    //   instant and sends a spurious Done notification at thread birth.
-    // Defer, schedule a re-publish through the ordinary worker queue, and
-    // only publish if the projection still holds when it drains.
-    const requiresConfirmation =
-      (snapshot.state === null &&
-        publishedStateByThread.get(threadId) !== agentAwarenessPublishIdentity(null)) ||
-      (snapshot.state?.phase === "completed" && !publishedStateByThread.has(threadId));
-    if (requiresConfirmation) {
-      const nowMs = (yield* DateTime.now).epochMilliseconds;
-      const deadline = publishConfirmDeadlines.get(threadId);
-      if (deadline === undefined) {
-        publishConfirmDeadlines.set(threadId, nowMs + 5_000);
-        yield* Effect.logInfo("agent activity publish deferred pending confirmation", {
-          environmentId,
-          threadId,
-          reason: snapshot.reason,
-          statePhase: snapshot.state?.phase ?? null,
-          shell: describeThreadShellForAwareness(thread),
-        });
-        yield* schedulePublishConfirm(threadId);
-        return;
-      }
-      if (nowMs < deadline) {
-        return;
-      }
-      publishConfirmDeadlines.delete(threadId);
-      yield* Effect.logInfo("agent activity deferred publish confirmed", {
-        environmentId,
-        threadId,
-        reason: snapshot.reason,
-        statePhase: snapshot.state?.phase ?? null,
-        shell: describeThreadShellForAwareness(thread),
-      });
-    } else {
-      publishConfirmDeadlines.delete(threadId);
-    }
-
-    if (snapshot.reason === "thread-not-found") {
-      yield* Effect.logDebug("publishing agent activity tombstone; thread not found", {
-        environmentId,
-        threadId,
-      });
-    } else if (snapshot.reason === "project-not-found") {
-      yield* Effect.logDebug("publishing agent activity tombstone; project not found", {
-        environmentId,
-        threadId,
-        projectId: snapshot.projectId,
-      });
-    }
-
-    yield* publishState({
-      projectId: snapshot.projectId,
-      state: snapshot.state,
-      reason: snapshot.reason,
-    });
-    yield* Ref.update(publishedStateByThreadRef, (publishedStates) => {
-      const nextPublishedStates = new Map(publishedStates);
-      nextPublishedStates.set(threadId, publishIdentity);
-      return nextPublishedStates;
-    });
-  });
-
-  const publishThread: AgentAwarenessRelay["Service"]["publishThread"] = (threadId) =>
-    publishThreadUnsafe(threadId).pipe(
-      Effect.catchCause((cause) => {
-        return Effect.logWarning("agent activity publish failed", {
-          threadId,
-          cause: Cause.pretty(cause),
-        });
-      }),
-      Effect.withSpan("AgentAwarenessRelay.publishThread"),
-      withRelayClientTracing,
-    );
-
-  const publishActiveThreadsUnsafe = Effect.gen(function* () {
-    const publishAgentActivity = yield* readPublishAgentActivityEnabled.pipe(
-      Effect.orElseSucceed(() => false),
-    );
-    if (!publishAgentActivity) {
-      yield* Effect.logDebug("agent activity snapshot skipped; publication disabled");
-      return false;
-    }
-    const relayConfig = yield* readRelayConfig.pipe(Effect.orElseSucceed(() => null));
-    if (!relayConfig) {
-      yield* Effect.logDebug("agent activity snapshot skipped; relay link credentials unavailable");
-      return false;
-    }
-    const environmentId = yield* serverEnvironment.getEnvironmentId;
-    const snapshot = yield* snapshotQuery.getShellSnapshot();
-    const activeThreadIds = resolveAgentAwarenessRelayActiveThreadIds({
-      environmentId,
-      projects: snapshot.projects,
-      threads: snapshot.threads,
-    });
-    if (activeThreadIds.length === 0) {
-      yield* Effect.logDebug("agent activity snapshot has no publishable threads");
-      return true;
-    }
-    yield* Effect.logInfo("publishing active agent activity snapshot", {
-      count: activeThreadIds.length,
-    });
-    yield* Effect.forEach(activeThreadIds, publishThread, { concurrency: 4, discard: true });
-    return true;
-  });
-
-  const publishActiveThreadsOnceWhenConfigured = (logEnabledWhenReady: boolean) =>
-    Effect.gen(function* () {
-      while (!(yield* Ref.get(activeSnapshotPublishedRef))) {
-        const published = yield* publishActiveThreadsUnsafe.pipe(Effect.orElseSucceed(() => false));
-        if (published) {
-          yield* Ref.set(activeSnapshotPublishedRef, true);
-          if (logEnabledWhenReady) {
-            const relayConfig = yield* readRelayConfig.pipe(Effect.orElseSucceed(() => null));
-            yield* Effect.logInfo("agent activity publishing enabled after link reconciliation", {
-              relayUrl: relayConfig?.url,
-            });
-          }
-          return;
-        }
-        yield* Effect.sleep("5 seconds");
-      }
-    });
-
-  const worker = yield* makeDrainableWorker(publishThread);
-
-  schedulePublishConfirm = (threadId) =>
-    Effect.forkDetach(
-      Effect.sleep("5 seconds").pipe(
-        Effect.andThen(worker.enqueue(threadId)),
-        Effect.catchCause((cause) =>
-          Effect.logWarning("deferred agent activity confirmation failed", {
+    const shell = Option.getOrNull(thread);
+    const completedAt = run?.completedAt ?? shell?.latestTurn?.completedAt ?? null;
+    const state = snapshot.state;
+    const settled =
+      state === null && shell?.settledOverride === "settled"
+        ? resolveAgentAwarenessRelayPublishSnapshot({
+            run,
+            environmentId,
             threadId,
-            cause: Cause.pretty(cause),
-          }),
-        ),
-      ),
-    ).pipe(Effect.asVoid);
+            thread: Option.some({ ...shell, settledOverride: null }),
+            project,
+          }).state
+        : null;
+    const runKey = run?.runId ?? shell?.latestTurn?.turnId;
+    const requestId =
+      waitId ??
+      shell?.backgroundTasks?.findLast((task) => task.wait === "input")?.activityId ??
+      null;
+    const result = state?.phase === "completed" || state?.phase === "failed";
+    const key = result
+      ? runKey
+      : state?.phase === "waiting_for_input" || state?.phase === "waiting_for_approval"
+        ? requestId
+        : null;
+    return {
+      state,
+      completedAt,
+      waitId: requestId,
+      identity: agentAwarenessPublishIdentity(state, key),
+      settledResult:
+        settled?.phase === "completed"
+          ? { state: settled, identity: agentAwarenessPublishIdentity(settled, runKey) }
+          : null,
+    };
+  });
 
+  const send = Effect.fn("AgentAwarenessRelay.send")(function* (
+    link: ActivityLink,
+    threadId: ThreadId,
+    state: RelayAgentActivityState | null,
+  ) {
+    const relayClient = yield* HttpApiClient.make(RelayApi, {
+      baseUrl: link.url,
+      transformClient: relayEnvironmentClient(link.environmentCredential),
+    }).pipe(Effect.provide(FetchHttpClient.layer));
+    const proof = yield* makePublishProof({
+      privateKey: cloudLinkKeyPair.privateKey,
+      relayIssuer: link.issuer,
+      environmentId,
+      threadId,
+      state,
+      jti: yield* crypto.randomUUIDv4,
+    });
+    const response = yield* relayClient.server.publishAgentActivity({
+      params: { environmentId, threadId },
+      payload: { state, proof },
+    });
+    yield* Effect.logDebug("Agent activity publish completed", {
+      threadId,
+      ok: response.ok,
+      deliveries: deliveryStats(response.deliveries),
+    });
+  }, withRelayClientTracing);
+  const delivery = yield* makeActivityDelivery({ secrets, active, read, send });
+  const publishThread = (id: ThreadId) => delivery.publish(id);
   const start: AgentAwarenessRelay["Service"]["start"] = Effect.fn("AgentAwarenessRelay.start")(
     function* () {
-      const [relayConfig, publishEnabled] = yield* Effect.all([
-        readRelayConfig.pipe(Effect.orElseSucceed(() => null)),
-        readPublishAgentActivityEnabled.pipe(Effect.orElseSucceed(() => false)),
-      ]);
-      const startupState = resolveAgentActivityPublishingStartupState({
-        relayConfigured: relayConfig !== null,
-        publishEnabled,
-      });
-      switch (startupState) {
-        case "waiting-for-link":
-          yield* Effect.logInfo(
-            "agent activity publishing standby; waiting for Not Codex Connect link reconciliation",
-          );
-          break;
-        case "disabled":
-          yield* Effect.logInfo(
-            "agent activity publishing disabled by Not Codex Connect configuration",
-          );
-          break;
-        case "enabled":
-          yield* Effect.logInfo("agent activity publishing enabled", {
-            relayUrl: relayConfig?.url,
-          });
-          break;
-      }
-      yield* forkParked(
-        Effect.sleep("1 second").pipe(
-          Effect.andThen(publishActiveThreadsOnceWhenConfigured(startupState !== "enabled")),
-        ),
-      );
+      yield* forkParked(delivery.watch);
       yield* forkParked(
         Stream.runForEach(orchestrationEngine.streamDomainEvents, (event) => {
           const threadId = eventThreadId(event);
@@ -640,13 +416,17 @@ export const make = Effect.gen(function* () {
           return Effect.logDebug("agent activity publishing queued thread publish", {
             eventType: event.type,
             threadId,
-          }).pipe(Effect.andThen(worker.enqueue(threadId)));
+          }).pipe(Effect.andThen(delivery.enqueue(threadId)));
         }),
       );
     },
   );
 
-  return { ...AgentAwarenessRelay.of({ publishThread, start }), drain: worker.drain };
+  return {
+    ...AgentAwarenessRelay.of({ publishThread, start }),
+    drain: delivery.drain,
+    catchUp: delivery.publish(null),
+  };
 });
 
 export const layer = Layer.effect(AgentAwarenessRelay, make);

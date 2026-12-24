@@ -51,6 +51,32 @@ describe("ApnsClient", () => {
     ],
   };
 
+  it.effect("keeps waiting rows current without extending silent running rows", () =>
+    Effect.gen(function* () {
+      const client = yield* ApnsClient.ApnsClient;
+      const running = state.activities[0]!;
+      const waiting = { ...running, phase: "waiting_for_approval" as const };
+      const expired = { ...waiting, updatedAt: "invalid" };
+      const check = (activities: typeof state.activities, seconds: number) => {
+        for (const event of ["start", "update"] as const) {
+          const request = client.makeLiveActivityRequest({
+            event,
+            token: "token",
+            state: { ...state, activities },
+            nowEpochSeconds: 0,
+            nowIso: DateTime.formatIso(now),
+          });
+          expect(request.payload).toMatchObject({ aps: { "stale-date": seconds } });
+        }
+      };
+      check([waiting], 86400);
+      check([waiting, running], 600);
+      check([{ ...running, phase: "failed" }], 900);
+      check([expired], 600);
+      check([], 600);
+    }).pipe(Effect.provide(TestLayer)),
+  );
+
   it.effect("requests an update push token when remotely starting a Live Activity", () =>
     Effect.gen(function* () {
       const apns = yield* ApnsClient.ApnsClient;

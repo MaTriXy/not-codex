@@ -13,13 +13,15 @@ export const readAwarenessRun = Effect.fn("RunAwareness.read")(function* (
   monitorActive: boolean,
 ) {
   const [row] = yield* sql<{
+    runId: string;
+    completedAt: string | null;
     status: OrchestrationV2RunStatus;
     delegated: number | null;
     stopped: number;
     wake: number;
   }>`
     WITH chosen AS (
-      SELECT run_id,thread_id,status,provider_instance_id,requested_at,
+      SELECT run_id,thread_id,status,provider_instance_id,requested_at,completed_at,
         json_extract(payload_json,'$.backgroundWake.taskIds') AS tasks
       FROM orchestration_v2_projection_runs r
       WHERE thread_id=${threadId} AND status NOT IN ('queued','preparing','rolled_back')
@@ -40,7 +42,7 @@ export const readAwarenessRun = Effect.fn("RunAwareness.read")(function* (
         ORDER BY a.rowid DESC LIMIT 1)
       FROM chosen r,json_each(r.tasks) job
     )
-    SELECT r.status,r.tasks IS NOT NULL AS wake,
+    SELECT r.run_id AS runId,r.completed_at AS completedAt,r.status,r.tasks IS NOT NULL AS wake,
       (SELECT min(CASE WHEN i.run_id IS NOT NULL OR
           (e.command_id GLOB 'delegate-*' AND json_valid(e.metadata_json)
             AND json_type(e.metadata_json,'$.delegatedTask')='object' AND ${stillDelegated(sql)})
@@ -56,6 +58,8 @@ export const readAwarenessRun = Effect.fn("RunAwareness.read")(function* (
     FROM chosen r LEFT JOIN orchestration_events start ON start.event_id=r.run_id AND start.stream_id=r.thread_id`;
   if (!row) return null;
   return {
+    runId: row.runId,
+    completedAt: row.completedAt,
     status: row.status,
     delegated: !!row.delegated,
     stopRequested: !!row.stopped,

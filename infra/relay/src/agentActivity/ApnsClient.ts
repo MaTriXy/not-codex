@@ -1,3 +1,4 @@
+import { activityExpiresAt } from "./agentActivityPayloads.ts";
 import type { RelayAgentActivityAggregateState } from "@notcodex/contracts/relay";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -19,6 +20,7 @@ const LIVE_ACTIVITY_NAME = "AgentActivity";
 // minutes (long tool calls, pending approvals). Two minutes made iOS dim
 // perfectly healthy activities; ten minutes still bounds how long a dead
 // environment can look alive.
+
 const STALE_AFTER_SECONDS = 10 * 60;
 const DISMISS_AFTER_SECONDS = 5 * 60;
 // An end without a final content-state leaves whatever the card last showed
@@ -121,6 +123,19 @@ function liveActivityAlertPayload(alert: ApnsLiveActivityAlert) {
   };
 }
 
+// A working host refreshes the card every four minutes. A wait receives
+// no new timestamp until the user acts, so honor its full display lifetime.
+function staleDateSeconds(state: RelayAgentActivityAggregateState, now: number) {
+  const fallback = now + STALE_AFTER_SECONDS;
+  let expiry = fallback;
+  for (const row of state.activities) {
+    if (row.phase === "running" || row.phase === "starting") return fallback;
+    const expiresAt = activityExpiresAt(row);
+    if (Number.isFinite(expiresAt)) expiry = Math.max(expiry, Math.floor(expiresAt / 1000));
+  }
+  return expiry;
+}
+
 function makeLiveActivityRequest(input: MakeLiveActivityRequestInput): ApnsLiveActivityRequest {
   const timestamp = input.nowEpochSeconds;
   if (input.event === "end") {
@@ -165,7 +180,7 @@ function makeLiveActivityRequest(input: MakeLiveActivityRequestInput): ApnsLiveA
           : {}),
         ...(input.event === "update" && input.alert ? liveActivityAlertPayload(input.alert) : {}),
         "content-state": contentState(state),
-        "stale-date": timestamp + STALE_AFTER_SECONDS,
+        "stale-date": staleDateSeconds(state, timestamp),
       },
     },
   };
