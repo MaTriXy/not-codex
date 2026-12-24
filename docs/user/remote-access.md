@@ -268,6 +268,17 @@ Review permission requests on the receiving server.
 The parent gets a completion notice unless it already read the result or stopped.
 An offline server can delay cancellation. Revoke the incoming client on the receiving server to stop its active tasks.
 
+### Track a remote task
+
+Open **Agents** in the parent thread to see the server name and task status.
+On mobile, use the task controls above the message box.
+Select the title to open the task after the receiving server creates its thread.
+Your device needs its own connection to that server to open the thread.
+A link between servers does not give your device access.
+
+Select **Stop** to cancel the displayed task from the parent thread.
+The parent keeps running. If the receiving server is offline, the parent retries the request.
+
 ### Answer a remote task question
 
 Update both servers to handle questions from the parent thread.

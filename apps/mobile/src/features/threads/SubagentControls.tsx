@@ -56,13 +56,28 @@ function StopButton({ agent, threadId, environmentId }: Target & { agent: Stoppa
   );
 }
 
+function TaskLabel({ agent }: { agent: RuntimeSubagent }) {
+  return (
+    <>
+      {" "}
+      <Text numberOfLines={1} className="text-xs font-medium text-foreground">
+        {agent.title}
+      </Text>
+      <Text numberOfLines={1} className="text-xs text-muted-foreground">
+        {agent.delegatedEnvironmentLabel ? agent.delegatedEnvironmentLabel + " · " : ""}
+        {agent.progress ?? agent.status}
+      </Text>
+    </>
+  );
+}
+
 export function SubagentControls({
   agents,
   onOpenTask,
   ...target
 }: Target & {
   agents: ReadonlyArray<RuntimeSubagent>;
-  onOpenTask?: ((id: ThreadId) => void) | undefined;
+  onOpenTask?: ((id: ThreadId, environmentId?: EnvironmentId) => void) | undefined;
 }) {
   return (
     <ScrollView
@@ -73,19 +88,22 @@ export function SubagentControls({
     >
       {agents.map((agent) => (
         <View key={agent.id} className="flex-row items-center">
-          {agent.delegatedThreadId && onOpenTask && !agent.archived ? (
+          {agent.delegatedEnvironmentId && !agent.delegatedThreadId ? (
+            <View className="mr-2 min-h-11 max-w-60 justify-center rounded-xl bg-card px-3">
+              <TaskLabel agent={agent} />
+            </View>
+          ) : agent.delegatedThreadId && onOpenTask && !agent.archived ? (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={"Open task " + agent.title}
-              onPress={() => onOpenTask(agent.delegatedThreadId!)}
+              accessibilityLabel={
+                "Open task " +
+                agent.title +
+                (agent.delegatedEnvironmentLabel ? " on " + agent.delegatedEnvironmentLabel : "")
+              }
+              onPress={() => onOpenTask(agent.delegatedThreadId!, agent.delegatedEnvironmentId)}
               className="mr-2 min-h-11 max-w-60 justify-center rounded-xl bg-card px-3"
             >
-              <Text numberOfLines={1} className="text-xs font-medium text-foreground">
-                {agent.title}
-              </Text>
-              <Text numberOfLines={1} className="text-xs text-muted-foreground">
-                {agent.progress ?? agent.status}
-              </Text>
+              <TaskLabel agent={agent} />
             </Pressable>
           ) : null}
           {canStopSubagent(agent) ? (

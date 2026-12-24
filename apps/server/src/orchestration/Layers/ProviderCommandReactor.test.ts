@@ -7467,6 +7467,7 @@ describe("ProviderCommandReactor", () => {
     "unread",
     "unread-revoked",
     "promote",
+    "promote-cancel",
     "promote-unread",
     "manual-steer",
     "edit",
@@ -7599,6 +7600,13 @@ describe("ProviderCommandReactor", () => {
         }),
       );
       await waitFor(() => h.sendTurn.mock.calls.length === 2);
+      if (mode === "promote-cancel") {
+        await check(taskId, true);
+        await h.incomingStops();
+        expect(h.interruptTurn).not.toHaveBeenCalled();
+        expect((await check(sourceTaskId)).status).toBe("running");
+        return;
+      }
       if (mode === "promote-unread") {
         h.sendTurn.mockImplementationOnce(() => Effect.succeed({ threadId, turnId: nextTurn }));
         await finishTaskTurn(h, threadId, turnId, "Only the first.", [sent.messageId!]);
@@ -7786,6 +7794,7 @@ describe("ProviderCommandReactor", () => {
     "idle-closed",
     "wait-ended",
     "other-link",
+    "panel-stop",
     "human",
   ] as const)("routes a linked question for %s", async (mode) => {
     const options =
@@ -7867,6 +7876,8 @@ describe("ProviderCommandReactor", () => {
             ),
       };
       const remote = await h.remote(mock);
+      const seen: DelegatedTaskSnapshot[] = [];
+      if (mode === "panel-stop") await h.watchTasks(scope.threadId, seen);
       const turnId = asTurnId("remote-turn");
       h.sendTurn.mockImplementationOnce((req) =>
         Effect.succeed({ threadId: (req as { threadId: ThreadId }).threadId, turnId }),
@@ -7904,6 +7915,42 @@ describe("ProviderCommandReactor", () => {
       const read = { action: "read", requestId, threadId, environmentId } as const;
       const respond = { ...read, action: "respond", answers: { color: "Blue" } } as const;
       const answer = () => h.runEffect(remote.pendingRequest(tasks, scope, respond));
+      if (mode === "panel-stop") {
+        await waitFor(() => seen.some((s) => s.linkedTasks?.[0]?.needsInput === true), 1800);
+        const panel = await h.taskPanel(scope.threadId);
+        expect(panel.tasks).toEqual([]);
+        expect(panel.linkedTasks).toMatchObject([
+          {
+            taskId: task.taskId,
+            childThreadId: threadId,
+            environmentId,
+            environmentLabel: "server",
+            title: input.title,
+            status: "running",
+            needsInput: true,
+            model: (await h.history(0, threadId)).runs[0]!.modelSelection.model,
+          },
+        ]);
+        expect(panel.linkedTasks![0]).not.toHaveProperty("secret_name");
+        const stop = {
+          threadId: scope.threadId,
+          taskId: task.taskId,
+          launchId: panel.linkedTasks![0]!.launchId,
+          delegated: true,
+        } as const;
+        expect(await h.stopTask({ ...stop, threadId })).toBe("unavailable");
+        expect(await h.stopTask({ ...stop, launchId: EventId.make("old") })).toBe("unavailable");
+        expect(await h.stopTask(stop)).toBe("pending");
+        expect(await h.stopTask(stop)).toBe("unavailable");
+        expect((await h.taskPanel(scope.threadId)).linkedTasks![0]).toMatchObject({
+          stopping: true,
+        });
+        await h.runEffect(remote.sweep);
+        await waitFor(() => h.interruptTurn.mock.calls.length === 1);
+        expect(h.interruptTurn).toHaveBeenCalledWith({ threadId, turnId });
+        expect(await ids()).toEqual([]);
+        return;
+      }
       if (mode === "other-link") {
         await h.runEffect(
           sql`INSERT INTO peer_clients(id,token_hash,name,access,issued_at,expires_at) VALUES('other','other-hash','other','approval-required',0,4102444800000)`,
@@ -7955,8 +8002,11 @@ describe("ProviderCommandReactor", () => {
       if (mode === "idle-closed") {
         await finishTaskTurn(h, scope.threadId, asTurnId("turn-1"), "Waiting.");
         hold = true;
-        await h.sweepNotices();
-        await waitFor(() => preparing, 2500);
+        // The worker retries pending notices as the parent becomes idle.
+        await waitFor(async () => {
+          if (!preparing) await h.sweepNotices();
+          return preparing;
+        }, 2500);
         await activity(2, "user-input.resolved");
         await poll();
         await h.runEffect(Deferred.succeed(release, undefined));
@@ -8176,6 +8226,15 @@ describe("ProviderCommandReactor", () => {
         ).rejects.toThrow();
         const initial = await h.runEffect(remote.delegate(tasks, scope, request));
         expect(initial.status).toBe("submitting");
+        expect((await h.taskPanel(scope.threadId)).linkedTasks).toMatchObject([
+          {
+            taskId: initial.taskId,
+            environmentId,
+            childThreadId: null,
+            offline: true,
+            status: "preparing",
+          },
+        ]);
         await expect(
           h.runEffect(remote.delegate(tasks, scope, { ...request, task: "Different" })),
         ).rejects.toThrow();
@@ -8209,6 +8268,15 @@ describe("ProviderCommandReactor", () => {
             summary: "Remote finished.",
           });
           expect(calls).toEqual(["delegate_task", "delegate_task"]);
+          expect((await recovered.taskPanel(scope.threadId)).linkedTasks).toMatchObject([
+            {
+              taskId: initial.taskId,
+              title: input.title,
+              status: "completed",
+              offline: false,
+              summary: "Remote finished.",
+            },
+          ]);
           return;
         }
         const resumed = await h.remote(mock);
@@ -8238,6 +8306,9 @@ describe("ProviderCommandReactor", () => {
           const sent = await h.runEffect(resumed.send(tasks, scope, send));
           expect(sent).toMatchObject({ delivery: "started", summary: "Second." });
           expect(sent.taskId).not.toBe(initial.taskId);
+          expect((await h.taskPanel(scope.threadId)).linkedTasks).toMatchObject([
+            { taskId: sent.taskId, title: input.title, summary: "Second." },
+          ]);
           expect(await h.runEffect(resumed.send(tasks, scope, send))).toEqual(sent);
           await expect(
             h.runEffect(resumed.send(tasks, scope, { ...send, message: "Different" })),

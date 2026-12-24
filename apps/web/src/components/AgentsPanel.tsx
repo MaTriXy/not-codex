@@ -188,7 +188,7 @@ function AgentRow({
 }: {
   agent: RuntimeSubagent;
   stopControl?: ReactNode;
-  onOpenTask?: ((id: ThreadId) => void) | undefined;
+  onOpenTask?: ((id: ThreadId, environmentId?: EnvironmentId) => void) | undefined;
 }) {
   const visuals = STATUS_VISUALS[agent.status];
   const activity = agentActivityText(agent);
@@ -198,12 +198,15 @@ function AgentRow({
       ? null
       : agent.role;
   const metadata = [
+    agent.delegatedEnvironmentLabel,
     modelLabel,
     agent.usage
       ? `${formatSubagentTokenCount(agent.usage.totalTokens)} tok`
-      : agent.delegatedThreadId
-        ? "Delegated task"
-        : "— tok",
+      : agent.delegatedEnvironmentId
+        ? "Linked task"
+        : agent.delegatedThreadId
+          ? "Delegated task"
+          : "— tok",
     agent.usage?.toolUses !== undefined ? `${agent.usage.toolUses} tools` : null,
     agent.activationCount > 1 ? `run ${agent.activationCount}` : null,
   ].filter((value): value is string => value !== null);
@@ -218,9 +221,13 @@ function AgentRow({
           <button
             type="button"
             dir="auto"
-            aria-label={"Open task " + agent.title}
+            aria-label={
+              "Open task " +
+              agent.title +
+              (agent.delegatedEnvironmentLabel ? " on " + agent.delegatedEnvironmentLabel : "")
+            }
             className="min-w-0 truncate text-start text-sm font-medium hover:underline focus-visible:underline"
-            onClick={() => onOpenTask(agent.delegatedThreadId!)}
+            onClick={() => onOpenTask(agent.delegatedThreadId!, agent.delegatedEnvironmentId)}
           >
             {agent.title}
           </button>
@@ -602,7 +609,7 @@ export function AgentsPanel({
   threadId = null,
 }: {
   model: AgentPanelModel;
-  onOpenTask?: (threadId: ThreadId) => void;
+  onOpenTask?: (threadId: ThreadId, environmentId?: EnvironmentId) => void;
   environmentId?: EnvironmentId | null;
   threadId?: ThreadId | null;
 }) {

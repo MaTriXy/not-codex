@@ -164,6 +164,9 @@ export interface ProjectionSnapshotQueryShape {
     threadId: ThreadId,
   ) => Effect.Effect<Option.Option<OrchestrationThreadShell>, ProjectionRepositoryError>;
 
+  readonly linkedTaskFeed?: ReturnType<
+    typeof import("../../peer/LinkedTaskFeed.ts").makeLinkedTaskFeed
+  >;
   readonly getDelegatedTasks?: (
     threadId: ThreadId,
   ) => Effect.Effect<DelegatedTaskSnapshot, ProjectionRepositoryError>;

@@ -198,7 +198,7 @@ function ThreadRouteContent(
     togglePrimarySidebar,
   } = useAdaptiveWorkspaceLayout();
   const { connectionState } = useRemoteConnectionStatus();
-  const { onReconnectEnvironment } = useRemoteConnections();
+  const { onReconnectEnvironment, connectedEnvironments } = useRemoteConnections();
   const { selectedThread, selectedThreadProject, selectedEnvironmentConnection } =
     useThreadSelection();
   const selectedThreadDetailState = props.selectedThreadDetailState;
@@ -902,14 +902,19 @@ function ThreadRouteContent(
               ? () => void composer.onNewSideChat()
               : undefined
           }
-          onOpenSideChat={(threadId) =>
-            navigation.dispatch(
-              StackActions.push("Thread", {
-                environmentId: selectedThread.environmentId,
-                threadId,
-              }),
-            )
-          }
+          onOpenSideChat={(threadId, destination) => {
+            if (
+              destination &&
+              !connectedEnvironments.some((e) => e.environmentId === destination)
+            ) {
+              Alert.alert(
+                "Connect to the linked server",
+                "Add the server in Settings → Environments to open this task. You can still check progress here.",
+              );
+              return;
+            }
+            onOpenSideChat(destination ?? selectedThread.environmentId, threadId);
+          }}
           onMergeBack={
             serverConfig?.environment.capabilities.threadMergeBack &&
             selectedThreadDetail?.forkedFrom &&

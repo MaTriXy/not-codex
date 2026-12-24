@@ -1,3 +1,4 @@
+import { readLinkedTasks } from "../peer/LinkedTaskFeed.ts";
 import { stillDelegated } from "./DelegatedFollowUp.ts";
 import {
   type BackgroundTaskWait,
@@ -84,10 +85,15 @@ export const readDelegatedTasks = (
         background: !!background,
       };
     });
-    return { threadId, tasks } satisfies DelegatedTaskSnapshot;
+    const linkedTasks = yield* readLinkedTasks(sql, threadId);
+    return {
+      threadId,
+      tasks,
+      ...(linkedTasks.length ? { linkedTasks } : {}),
+    } satisfies DelegatedTaskSnapshot;
   });
 
-type FeedQuery = Pick<ProjectionSnapshotQueryShape, "getDelegatedTasks">;
+type FeedQuery = Pick<ProjectionSnapshotQueryShape, "getDelegatedTasks" | "linkedTaskFeed">;
 export const subscribeDelegatedTasks = Effect.fn("DelegatedTaskFeed.subscribe")(function* (
   threadId: ThreadId,
   engine: Pick<OrchestrationEngineShape, "subscribeDomainEvents">,
@@ -101,6 +107,7 @@ export const subscribeDelegatedTasks = Effect.fn("DelegatedTaskFeed.subscribe")(
   // one snapshot. Token deltas never issue a database query.
   const events = yield* engine.subscribeDomainEvents;
   const pending = yield* Queue.dropping<void>(1);
+  if (query.linkedTaskFeed) yield* query.linkedTaskFeed.watch(threadId, pending);
   let children = new Set<ThreadId>();
   let active = false;
   yield* events.pipe(
@@ -160,7 +167,8 @@ export const subscribeDelegatedTasks = Effect.fn("DelegatedTaskFeed.subscribe")(
     Effect.tap((value) =>
       Effect.sync(() => {
         children = new Set(value.tasks.map((task) => task.childThreadId));
-        active = value.tasks.some(isLiveDelegatedTask);
+        active =
+          value.tasks.some(isLiveDelegatedTask) || !!value.linkedTasks?.some(isLiveDelegatedTask);
       }),
     ),
   );
@@ -185,7 +193,15 @@ export const stopDelegatedTask = Effect.fn("DelegatedTaskFeed.stop")(function* (
   query: FeedQuery,
 ) {
   if (!query.getDelegatedTasks) return "unavailable" as const;
-  const { tasks } = yield* query.getDelegatedTasks(input.threadId);
+  const { tasks, linkedTasks } = yield* query.getDelegatedTasks(input.threadId);
+  if (input.taskId.startsWith("remote-")) {
+    const linked = linkedTasks?.find(
+      (t) => t.taskId === input.taskId && t.launchId === input.launchId,
+    );
+    if (!linked || !query.linkedTaskFeed || !canStopDelegatedTask(linked))
+      return "unavailable" as const;
+    return yield* query.linkedTaskFeed.stop(input);
+  }
   const task = tasks.find((t) => t.taskId === input.taskId && t.launchId === input.launchId);
   if (!task || !canStopDelegatedTask(task)) return "unavailable" as const;
   yield* engine.dispatch(

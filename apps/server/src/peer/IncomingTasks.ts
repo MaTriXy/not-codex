@@ -55,6 +55,7 @@ export const makeIncomingTasks = Effect.gen(function* () {
     const [row] = yield* sql<{
       childThreadId: ThreadId;
       runId: RunId;
+      model: string | null;
       fingerprint: string;
       messageId: MessageId | null;
       delivery: TaskResult["delivery"] | null;
@@ -67,6 +68,7 @@ export const makeIncomingTasks = Effect.gen(function* () {
       latest: number;
     }>`
  SELECT i.thread_id AS childThreadId,i.run_id AS runId,i.fingerprint,r.status,
+ json_extract(r.payload_json,'$.modelSelection.model') AS model,
  i.message_id AS messageId,i.delivery,i.live_owner_task AS liveOwnerTaskId,
  json_extract(o.payload_json,'$.read') AS read,o.status='failed' AS failed,
  ${taskNeedsInput(sql)} AS needsInput,${taskReport(sql)} AS summary,
@@ -91,6 +93,7 @@ export const makeIncomingTasks = Effect.gen(function* () {
         ? yield* questions.list(clientId, taskId)
         : [];
     const result: TaskResult = {
+      ...(row.model ? { model: row.model } : {}),
       ...(ids.length ? { pendingQuestionRequestIds: ids } : {}),
       taskId,
       childThreadId: row.childThreadId,
@@ -270,7 +273,10 @@ export const makeIncomingTasks = Effect.gen(function* () {
     const row = yield* lookup(clientId, taskId);
     if (!row) return yield* refuse("Unknown task for this link.");
     const task = row.result;
-    if (operation.name === "task_status" || taskFinished(task.status)) return task;
+    // A queued message can join another run while cancellation is in flight.
+    // Its old receipt must never stop the turn that accepted the message.
+    if (operation.name === "task_status" || task.liveOwnerTaskId || taskFinished(task.status))
+      return task;
     yield* stopIncoming(engine, task.childThreadId, task.runId, task.status === "queued").pipe(
       Effect.catchTag("OrchestrationCommandInvariantError", () => Effect.void),
     );
