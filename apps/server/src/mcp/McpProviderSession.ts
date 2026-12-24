@@ -1,3 +1,4 @@
+import type { ManagedMcpServers } from "./ManagedMcpServers.ts";
 import type { EnvironmentId, ProviderInstanceId, ThreadId } from "@notcodex/contracts";
 
 import * as Effect from "effect/Effect";
@@ -26,6 +27,7 @@ type BackgroundWait = (request: BackgroundWaitRequest) => Effect.Effect<
 >;
 
 export interface McpProviderSessionConfig {
+  readonly servers?: ManagedMcpServers;
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly providerSessionId: string;

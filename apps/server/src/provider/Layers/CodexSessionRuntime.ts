@@ -1,4 +1,5 @@
 import type { WatchCodexProgram } from "./CodexProgram.ts";
+import { codexMcpConfig } from "../../mcp/ManagedMcpServers.ts";
 import { watchProviderNetwork } from "../ProviderNetwork.ts";
 import { codexSharingErrorMessage } from "../CodexSharingError.ts";
 import { supportsCodexVersion } from "./CodexVersion.ts";
@@ -110,6 +111,7 @@ type CodexThreadItem =
   | EffectCodexSchema.V2ThreadRollbackResponse["thread"]["turns"][number]["items"][number];
 
 export interface CodexSessionRuntimeOptions {
+  readonly mcpSession?: Parameters<typeof codexMcpConfig>[0];
   readonly requireResume?: boolean;
   readonly watchProgram?: WatchCodexProgram;
   readonly fork?: NativeForkPoint;
@@ -320,6 +322,7 @@ function runtimeModeToThreadConfig(input: RuntimeMode): {
 }
 
 function buildThreadStartParams(input: {
+  readonly mcpConfig?: Record<string, unknown> | undefined;
   readonly cwd: string;
   readonly runtimeMode: RuntimeMode;
   readonly model: string | undefined;
@@ -327,6 +330,7 @@ function buildThreadStartParams(input: {
 }): EffectCodexSchema.V2ThreadStartParams {
   const config = runtimeModeToThreadConfig(input.runtimeMode);
   return {
+    ...(input.mcpConfig ? { config: input.mcpConfig } : {}),
     cwd: input.cwd,
     approvalPolicy: config.approvalPolicy,
     sandbox: config.sandbox,
@@ -335,8 +339,13 @@ function buildThreadStartParams(input: {
   };
 }
 
-function codexEffortConfig(reasoningEffort: string | undefined) {
-  return reasoningEffort ? { config: { model_reasoning_effort: reasoningEffort } } : {};
+function codexEffortConfig(
+  reasoningEffort: string | undefined,
+  base: EffectCodexSchema.V2ThreadStartParams,
+) {
+  return reasoningEffort
+    ? { config: { ...base.config, model_reasoning_effort: reasoningEffort } }
+    : {};
 }
 
 // The generated client predates lastTurnId. An older server could silently
@@ -362,7 +371,7 @@ export function tryForkCodexThread<E>(
     threadId: point.sessionId,
     lastTurnId: point.messageId,
     excludeTurns: true,
-    ...codexEffortConfig(reasoningEffort),
+    ...codexEffortConfig(reasoningEffort, params),
   }).pipe(
     Effect.map((result) =>
       isForkResponse(result) && result.thread.id !== point.sessionId ? result : undefined,
@@ -392,6 +401,7 @@ function runtimeModeToTurnSandboxPolicy(
 }
 
 function buildCodexCollaborationMode(input: {
+  readonly mcpServerName?: string | undefined;
   readonly interactionMode?: ProviderInteractionMode;
   readonly model?: string;
   readonly effort?: EffectCodexSchema.V2TurnStartParams__ReasoningEffort;
@@ -407,6 +417,7 @@ function buildCodexCollaborationMode(input: {
       model,
       reasoning_effort: reasoningEffort,
       developer_instructions: buildCodexDeveloperInstructions(input.interactionMode, {
+        mcpServerName: input.mcpServerName,
         model,
         reasoningEffort,
       }),
@@ -422,6 +433,7 @@ function codexTurnInput(
 }
 
 export function buildTurnStartParams(input: {
+  readonly mcpServerName?: string;
   readonly threadId: string;
   readonly runtimeMode: RuntimeMode;
   readonly prompt?: string;
@@ -441,6 +453,7 @@ export function buildTurnStartParams(input: {
   const config = runtimeModeToThreadConfig(input.runtimeMode);
 
   const collaborationMode = buildCodexCollaborationMode({
+    mcpServerName: input.mcpServerName,
     ...(input.interactionMode ? { interactionMode: input.interactionMode } : {}),
     ...(input.model ? { model: input.model } : {}),
     ...(input.effort ? { effort: input.effort } : {}),
@@ -508,6 +521,7 @@ interface CodexThreadOpenClient {
 }
 
 export const openCodexThread = (input: {
+  readonly mcpConfig?: Record<string, unknown> | undefined;
   readonly requireResume?: boolean;
   readonly client: CodexThreadOpenClient;
   readonly threadId: ThreadId;
@@ -520,6 +534,7 @@ export const openCodexThread = (input: {
 }): Effect.Effect<CodexThreadOpenResponse, CodexErrors.CodexAppServerError> => {
   const resumeThreadId = input.resumeThreadId;
   const startParams = buildThreadStartParams({
+    mcpConfig: input.mcpConfig,
     cwd: input.cwd,
     runtimeMode: input.runtimeMode,
     model: input.requestedModel,
@@ -534,7 +549,7 @@ export const openCodexThread = (input: {
     .request("thread/resume", {
       threadId: resumeThreadId,
       ...startParams,
-      ...codexEffortConfig(input.reasoningEffort),
+      ...codexEffortConfig(input.reasoningEffort, startParams),
     })
     .pipe(
       Effect.catchIf(
@@ -2042,12 +2057,28 @@ export const makeCodexSessionRuntime = (
       Effect.forkIn(runtimeScope),
     );
 
+    let mcpServerName = "notcodex";
     const start = Effect.fn("CodexSessionRuntime.start")(function* () {
       yield* emitSessionEvent("session/connecting", "Starting Codex App Server session.");
       const { userAgent } = yield* client.request("initialize", buildCodexInitializeParams());
       steerReceipts.initialize(userAgent);
       yield* client.notify("initialized", undefined);
 
+      // Read the effective workspace config after initialization. Command-line
+      // overrides would merge incompatible transports before we can inspect it.
+      let mcpConfig: Record<string, unknown> | undefined;
+      if (options.mcpSession) {
+        const existing = yield* client
+          .request("config/read", { cwd: options.cwd, includeLayers: false })
+          .pipe(
+            Effect.map((response) => response.config.mcp_servers),
+            Effect.timeout("5 seconds"),
+            Effect.orElseSucceed(() => undefined),
+          );
+        const resolved = codexMcpConfig(options.mcpSession, existing);
+        mcpConfig = resolved.config;
+        mcpServerName = resolved.name;
+      }
       const requestedModel = normalizeCodexModelSlug(options.model);
 
       const forked =
@@ -2056,6 +2087,7 @@ export const makeCodexSessionRuntime = (
               userAgent,
               options.fork,
               buildThreadStartParams({
+                mcpConfig,
                 cwd: options.cwd,
                 runtimeMode: options.runtimeMode,
                 model: requestedModel,
@@ -2068,6 +2100,7 @@ export const makeCodexSessionRuntime = (
       const opened =
         forked ??
         (yield* openCodexThread({
+          mcpConfig,
           client,
           threadId: options.threadId,
           runtimeMode: options.runtimeMode,
@@ -2217,7 +2250,7 @@ export const makeCodexSessionRuntime = (
               });
             return { threadId: options.threadId, turnId: expected };
           }
-          if (hasConfiguredMcpServer(options.appServerArgs)) {
+          if (options.mcpSession || hasConfiguredMcpServer(options.appServerArgs)) {
             yield* client.request("config/mcpServer/reload", undefined).pipe(
               Effect.catch((cause) =>
                 Effect.logWarning("Failed to refresh Codex MCP tool catalog before turn.", {
@@ -2251,6 +2284,7 @@ export const makeCodexSessionRuntime = (
             if (!injected) prompt = renderInlineHistory(prompt ?? "", input.history);
           }
           const params = yield* buildTurnStartParams({
+            mcpServerName,
             threadId: providerThreadId,
             runtimeMode: options.runtimeMode,
             ...(prompt ? { prompt } : {}),

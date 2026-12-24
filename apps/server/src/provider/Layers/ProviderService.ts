@@ -37,6 +37,9 @@ import * as SchemaIssue from "effect/SchemaIssue";
 import * as Stream from "effect/Stream";
 
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
+import { ServerSettingsService } from "../../serverSettings.ts";
+import { HostProcessEnvironment } from "@notcodex/shared/hostProcess";
+import { resolveMcpServers } from "../../mcp/ManagedMcpServers.ts";
 import * as ServerConfig from "../../config.ts";
 import {
   increment,
@@ -256,14 +259,27 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
   const directory = yield* ProviderSessionDirectory.ProviderSessionDirectory;
   const runtimeEventPubSub = yield* PubSub.unbounded<ProviderRuntimeEvent>();
   const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
-  const prepareMcpSession = (threadId: ThreadId, providerInstanceId: ProviderInstanceId) =>
-    McpSessionRegistry.issueActiveMcpCredential({ threadId, providerInstanceId }).pipe(
-      Effect.tap((credential) =>
-        credential
-          ? Effect.sync(() => McpProviderSession.setMcpProviderSession(credential.config))
-          : Effect.void,
+  const settingsService = yield* ServerSettingsService;
+  const hostEnvironment = yield* HostProcessEnvironment;
+  const prepareMcpSession = Effect.fn("ProviderService.prepareMcpSession")(function* (
+    threadId: ThreadId,
+    providerInstanceId: ProviderInstanceId,
+  ) {
+    const servers = yield* settingsService.getSettings.pipe(
+      Effect.map((settings) => resolveMcpServers(settings.mcpServers, threadId, hostEnvironment)),
+      Effect.catch(() =>
+        Effect.logWarning("Could not read MCP settings. Using built-in tools only.").pipe(
+          Effect.as([]),
+        ),
       ),
     );
+    const credential = yield* McpSessionRegistry.issueActiveMcpCredential({
+      threadId,
+      providerInstanceId,
+    });
+    if (credential) McpProviderSession.setMcpProviderSession({ ...credential.config, servers });
+    return credential;
+  });
   const clearMcpSession = (threadId: ThreadId) =>
     McpSessionRegistry.revokeActiveMcpThread(threadId).pipe(
       Effect.tap(() => Effect.sync(() => McpProviderSession.clearMcpProviderSession(threadId))),

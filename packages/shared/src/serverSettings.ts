@@ -1,9 +1,39 @@
-import { ServerSettings, type ServerSettingsPatch } from "@notcodex/contracts";
+import {
+  type McpServerTransport,
+  ServerSettings,
+  type ServerSettingsPatch,
+} from "@notcodex/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { deepMerge } from "./Struct.ts";
 import { fromLenientJson } from "./schemaJson.ts";
 import { createModelSelection } from "./model.ts";
+
+// A redacted value is a reference to an existing secret. Never send one to
+// another destination just because a client reused the same server name.
+export function canKeepMcpSecrets(
+  previous: McpServerTransport | undefined,
+  next: McpServerTransport,
+) {
+  const vars = next.type === "http" ? next.headers : next.env;
+  const kept = vars.filter((v) => v.sensitive && v.valueRedacted);
+  if (!kept.length) return true;
+  if (next.type === "http") {
+    if (previous?.type !== "http" || previous.url !== next.url) return false;
+  } else if (
+    previous?.type !== "stdio" ||
+    previous.command !== next.command ||
+    previous.args.length !== next.args.length ||
+    previous.args.some((arg, index) => arg !== next.args[index])
+  )
+    return false;
+  const stored = previous.type === "http" ? previous.headers : previous.env;
+  return kept.every((v) =>
+    stored.some(
+      (old) => old.name === v.name && old.sensitive && (old.valueRedacted || old.value.length > 0),
+    ),
+  );
+}
 
 const ServerSettingsJson = fromLenientJson(ServerSettings);
 const decodeServerSettingsJson = Schema.decodeUnknownOption(ServerSettingsJson);
@@ -76,10 +106,17 @@ export function applyServerSettingsPatch(
   patch: ServerSettingsPatch,
 ): ServerSettings {
   const selectionPatch = patch.textGenerationModelSelection;
-  const { automaticGitFetchInterval, initializeThreadSettlement, ...patchForMerge } = patch;
+  const { automaticGitFetchInterval, initializeThreadSettlement, mcpServers, ...patchForMerge } =
+    patch;
+  const servers = { ...current.mcpServers };
+  for (const [name, server] of Object.entries(mcpServers ?? {})) {
+    if (server === null) delete servers[name];
+    else servers[name] = server;
+  }
   const next = deepMerge(current, patchForMerge);
   const nextWithReplacements = {
     ...next,
+    mcpServers: servers,
     // A second client can finish hydrating after another client saved a new policy.
     ...(!next.threadSettlement && initializeThreadSettlement
       ? { threadSettlement: initializeThreadSettlement }

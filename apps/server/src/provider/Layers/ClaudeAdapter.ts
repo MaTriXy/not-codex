@@ -87,6 +87,7 @@ import * as Stream from "effect/Stream";
 
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import { ServerConfig } from "../../config.ts";
+import { claudeMcpServers } from "../../mcp/ManagedMcpServers.ts";
 import * as McpProviderSession from "../../mcp/McpProviderSession.ts";
 import { resolveClaudeSdkExecutablePath } from "../Drivers/ClaudeExecutable.ts";
 import {
@@ -4979,15 +4980,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         ...(mcpSession
           ? {
               allowedTools: ["mcp__notcodex__background_wait"],
-              mcpServers: {
-                notcodex: {
-                  type: "http",
-                  url: mcpSession.endpoint,
-                  headers: {
-                    Authorization: mcpSession.authorizationHeader,
-                  },
-                },
-              },
+              mcpServers: claudeMcpServers(mcpSession),
             }
           : {}),
       };

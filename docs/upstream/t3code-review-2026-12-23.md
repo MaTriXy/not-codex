@@ -2773,6 +2773,17 @@ Check for listening descendants after a route change.
 Keep the process if a scan fails or the session owns pending work.
 See [network recovery](../architecture/providers.md#provider-recovery-after-network-changes).
 
+## Provider MCP configuration
+
+Add [device MCP settings](../user/tools.md) and keep the built-in tools.
+Read the Codex workspace configuration before starting, resuming or forking a thread.
+Keep the native entry when merging a URL and a command would break startup.
+Choose a free name for the built-in server when needed.
+
+The device settings cover part of `5f6bbfe579`, `87e1ca752b` and `be12c40832`.
+Keep those entries open for the remaining overrides, skill controls, agent editing and imports.
+Review command relay and live changes separately.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `c50b0b4ef8`. The

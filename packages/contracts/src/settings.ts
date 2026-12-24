@@ -3,6 +3,7 @@ import * as Duration from "effect/Duration";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import { TrimmedNonEmptyString, TrimmedString } from "./baseSchemas.ts";
+import { McpServers, McpServerName, McpServerConfig } from "./agentTools.ts";
 import { ThreadEnvMode } from "./environment.ts";
 import {
   DEFAULT_GIT_TEXT_GENERATION_MODEL,
@@ -551,6 +552,7 @@ export const ThreadSettlementSettings = Schema.Struct({
 export type ThreadSettlementSettings = typeof ThreadSettlementSettings.Type;
 
 export const ServerSettings = Schema.Struct({
+  mcpServers: McpServers.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   // Unconfigured servers keep client classification until the first preference migration.
   threadSettlement: Schema.optionalKey(ThreadSettlementSettings),
   // Deliberately a fresh key: prior streaming opt-ins reset to the faster buffered default.
@@ -752,6 +754,7 @@ const PiSettingsPatch = Schema.Struct({
 });
 
 export const ServerSettingsPatch = Schema.Struct({
+  mcpServers: Schema.optionalKey(Schema.Record(McpServerName, Schema.NullOr(McpServerConfig))),
   threadSettlement: Schema.optionalKey(ThreadSettlementSettings),
   initializeThreadSettlement: Schema.optionalKey(ThreadSettlementSettings),
   // Server settings

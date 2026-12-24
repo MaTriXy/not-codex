@@ -40,6 +40,7 @@ import type * as EffectAcpSchema from "effect-acp/schema";
 
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import { ServerConfig } from "../../config.ts";
+import { acpMcpServers } from "../../mcp/ManagedMcpServers.ts";
 import * as McpProviderSession from "../../mcp/McpProviderSession.ts";
 import {
   ProviderAdapterProcessError,
@@ -989,19 +990,7 @@ export function makeGrokAdapter(grokSettings: GrokSettings, options?: GrokAdapte
             clientInfo: { name: "notcodex", version: "0.0.0" },
             ...(mcpSession
               ? {
-                  mcpServers: [
-                    {
-                      type: "http" as const,
-                      name: "notcodex",
-                      url: mcpSession.endpoint,
-                      headers: [
-                        {
-                          name: "Authorization",
-                          value: mcpSession.authorizationHeader,
-                        },
-                      ],
-                    },
-                  ],
+                  mcpServers: acpMcpServers(mcpSession),
                 }
               : {}),
             ...acpNativeLoggers,
