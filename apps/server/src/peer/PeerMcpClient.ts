@@ -225,6 +225,10 @@ export const makePeerClient = Effect.gen(function* () {
     const value = response.result.structuredContent;
     if (
       value.taskId !== operation.arguments.taskId ||
+      (operation.name === "notcodex_thread_send" &&
+        (value.childThreadId !== operation.arguments.threadId ||
+          !value.delivery ||
+          !value.messageId)) ||
       !/^peer-task-[A-Za-z0-9_-]{43}$/.test(value.childThreadId) ||
       value.pendingQuestionRequestIds ||
       value.environmentId ||

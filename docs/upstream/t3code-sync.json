@@ -7131,8 +7131,8 @@
     },
     {
       "sha": "ed57b9b5ec7e7bbe9a25da1d8883f218eaee1b75",
-      "disposition": "defer",
-      "notes": "Remote initial tasks have linked ownership and completion delivery. Follow-up messages to a remote child still require the receiving server."
+      "disposition": "port",
+      "notes": "After the parent reads a completed result, a linked follow-up gets its own task ID, run and completion notice in the same thread."
     },
     {
       "sha": "13ddcf369cbe803dc5032ffa91c3dc1bbaf1f9f6",
@@ -7227,12 +7227,12 @@
     {
       "sha": "6918c35a367a63739baa74d056f06ba40e5ede25",
       "disposition": "defer",
-      "notes": "A link can start work only in its approved project. Bind each result and cancellation to the client and original run. Other forwarded tools remain deferred."
+      "notes": "Allow initial tasks and follow-ups within the approved project. Bind status and cancellation to the link and run. Other forwarded tools remain open."
     },
     {
       "sha": "594f1ce2eb3f1a2f41e71476a83b1522c5b65dd9",
       "disposition": "defer",
-      "notes": "Ported durable remote dispatch, status, cancellation, recovery and parent notices. Remote sidebar relationships and live thread views remain open."
+      "notes": "Ported durable remote dispatch, follow-ups, status, cancellation, recovery and parent notices. Remote sidebar relationships and live thread views remain open."
     },
     {
       "sha": "a6676f9a13a6363787cfba80edd7f696e6e9ae7e",
@@ -7293,6 +7293,51 @@
       "sha": "2ba6274be69f56ed2bedaf3ce005ea4dcb9bb724",
       "disposition": "defer",
       "notes": "The receiver validates options. Reporting the options used by the actual provider attempt remains open."
+    },
+    {
+      "sha": "27c4aad697f98c0fcda026e2167ac6966a3c1c15",
+      "disposition": "port",
+      "notes": "Cancel a queued follow-up by run ID. Leave the active attempt alone."
+    },
+    {
+      "sha": "9001fe92f1905380244a6adcdcfa51a9b57f1a79",
+      "disposition": "port",
+      "notes": "Track each queued linked message by a separate receipt. Read status from the selected V2 run."
+    },
+    {
+      "sha": "70088d8ba4602517e0e128cd67ab48437745e58e",
+      "disposition": "defer",
+      "notes": "Later queued messages do not hold earlier replies. Background work still uses thread liveness. Review the source of each notification wake separately."
+    },
+    {
+      "sha": "41ce01dba3e76f2806dbd04b36c68dfdaaf30199",
+      "disposition": "port",
+      "notes": "Return the final assistant message for the selected provider attempt even while another message waits."
+    },
+    {
+      "sha": "414889631b8b0c4069f7352e1d9b2aa2af8d0ede",
+      "disposition": "port",
+      "notes": "Send now joins a queued task to the active run on the same link. Share its answer and notification."
+    },
+    {
+      "sha": "325f4f0337ccd5ca71722f2a1b2cc957782c0cc1",
+      "disposition": "port",
+      "notes": "Select the answer by run and provider turn when the next linked follow-up is already queued."
+    },
+    {
+      "sha": "5a366da7201b6d5f933927530cd8a8f33bd70b68",
+      "disposition": "port",
+      "notes": "Cancel an older queued task without interrupting the active turn or the newer queued task."
+    },
+    {
+      "sha": "3ee59b29edd27f459e5ba1741a9f7ea6c0a2fd6d",
+      "disposition": "port",
+      "notes": "When the provider returns Send now unread, move its receipt to the recovered queue entry and wait for that answer."
+    },
+    {
+      "sha": "c81ca3970c535a6b8903e6208c80fe91e62e78c2",
+      "disposition": "port",
+      "notes": "Return queued status for waiting remote instructions. Report held work separately from active approvals."
     }
   ]
 }

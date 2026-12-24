@@ -15,16 +15,16 @@ export const makeIncomingStops = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   return Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
-    const stops = yield* sql<{ threadId: ThreadId; runId: RunId }>`
- SELECT i.thread_id AS threadId,i.run_id AS runId FROM peer_received_tasks i
+    const stops = yield* sql<{ threadId: ThreadId; runId: RunId; status: string }>`
+ SELECT DISTINCT i.thread_id AS threadId,i.run_id AS runId,r.status FROM peer_received_tasks i
  CROSS JOIN orchestration_v2_projection_runs r ON r.thread_id=i.thread_id AND r.run_id=i.run_id
  LEFT JOIN projection_thread_sessions s ON s.thread_id=i.thread_id
- WHERE (r.status='preparing' OR (r.status='running' AND s.active_turn_id IS NOT NULL))
+ WHERE i.detached=0 AND (r.status IN ('preparing','queued') OR (r.status='running' AND s.active_turn_id IS NOT NULL))
  AND (EXISTS(SELECT 1 FROM peer_task_stops x WHERE x.client_id=i.client_id AND x.task_id=i.task_id)
  OR NOT EXISTS(SELECT 1 ${eligibleGrant(sql, now)} AND c.id=i.client_id))
- AND NOT EXISTS(SELECT 1 FROM orchestration_events e WHERE e.command_id='peer-cancel-'||i.run_id)`;
+ AND NOT EXISTS(SELECT 1 FROM orchestration_events e WHERE e.command_id='peer-cancel-'||i.run_id) ORDER BY r.status='queued' DESC`;
     for (const row of stops)
-      yield* stopIncoming(engine, row.threadId, row.runId).pipe(
+      yield* stopIncoming(engine, row.threadId, row.runId, row.status === "queued").pipe(
         Effect.catchTag("OrchestrationCommandInvariantError", () => Effect.void),
       );
   });

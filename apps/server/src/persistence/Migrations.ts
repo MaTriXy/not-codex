@@ -74,6 +74,7 @@ import Migration0070 from "./Migrations/070_DelegatedQuestions.ts";
 import Migration0071 from "./Migrations/071_DelegatedQueue.ts";
 import Migration0072 from "./Migrations/072_PeerLinks.ts";
 import Migration0073 from "./Migrations/073_PeerTasks.ts";
+import Migration0074 from "./Migrations/074_PeerFollowUps.ts";
 import Migration0069 from "./Migrations/069_PendingTaskNotices.ts";
 import Migration0068 from "./Migrations/068_DelegatedTasks.ts";
 import Migration0067 from "./Migrations/067_ThreadTaskTitles.ts";
@@ -171,6 +172,7 @@ export const migrationEntries = [
   [71, "DelegatedQueue", Migration0071],
   [72, "PeerLinks", Migration0072],
   [73, "PeerTasks", Migration0073],
+  [74, "PeerFollowUps", Migration0074],
 ] as const;
 
 export const makeMigrationLoader = (throughId?: number) =>

@@ -268,6 +268,24 @@ If the task needs input, open the receiving server to answer questions or review
 The parent gets a completion notice unless it already read the result or stopped.
 An offline server can delay cancellation. Revoke the incoming client on the receiving server to stop its active tasks.
 
+### Continue a remote task
+
+Use `notcodex_thread_send` from the parent thread.
+Pass the original `environmentId` and use `childThreadId` as `threadId`.
+Supply the new `message` and a new `clientRequestId`.
+Read a completed result with `task_status` before sending the next message.
+
+- Use `auto` to instruct an active agent or start a new turn in an idle thread.
+- Use `queue` for a separate turn. Save its `taskId` to check or cancel that turn.
+- Use `steer` to require an active turn. Check `read` for provider confirmation.
+- Use `restart` to replace the active attempt.
+- Set `freshContext` to start a separate session without the previous conversation.
+
+Retry the same message with the same request ID to check delivery.
+A live instruction shares the active task ID.
+If the provider returns it unread, retry to get the new queued task ID.
+After a user takes over the thread, start a new task.
+
 ## Managing Access Later
 
 Use `notcodex auth` to manage access after the initial pairing flow.

@@ -123,7 +123,11 @@ export const makeEventSink = Effect.gen(function* () {
       .withTransaction(
         Effect.gen(function* () {
           if (peerStart) {
-            const event = eventBases.find((e) => e.type === "thread.turn-start-requested");
+            const event = eventBases.find(
+              (e) =>
+                e.type ===
+                (peerStart.followUp?.live ? "thread.message-sent" : "thread.turn-start-requested"),
+            );
             if (!event || command.type !== "message.dispatch")
               return yield* new OrchestrationCommandInvariantError({
                 commandType: command.type,

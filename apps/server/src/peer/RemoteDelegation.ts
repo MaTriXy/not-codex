@@ -6,12 +6,18 @@ import * as Encoding from "effect/Encoding";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 import { PeerLinks } from "./PeerLinks.ts";
-import { PeerTaskRequest, RemoteResult, type PeerTaskOperation } from "./TaskProtocol.ts";
+import {
+  type PeerTaskRequest,
+  PeerSubmission,
+  RemoteResult,
+  type PeerTaskOperation,
+} from "./TaskProtocol.ts";
 import { allowedModes } from "../orchestration-v2/DelegationCatalog.ts";
 import {
   DelegatedTaskError,
   taskAccess,
   type DelegateInput,
+  type ThreadSendInput,
   type makeDelegatedTasks,
 } from "../orchestration-v2/DelegatedTasks.ts";
 import type { McpInvocationScope } from "../mcp/McpInvocationContext.ts";
@@ -31,8 +37,8 @@ type Row = {
   finished: number;
   failures: number;
 };
-const encodeRequest = Schema.encodeEffect(Schema.fromJsonString(PeerTaskRequest));
-const decodeRequest = Schema.decodeUnknownEffect(Schema.fromJsonString(PeerTaskRequest));
+const encodeRequest = Schema.encodeEffect(Schema.fromJsonString(PeerSubmission));
+const decodeRequest = Schema.decodeUnknownEffect(Schema.fromJsonString(PeerSubmission));
 const encodeResult = Schema.encodeEffect(Schema.fromJsonString(RemoteResult));
 const decodeResult = Schema.decodeUnknownEffect(Schema.fromJsonString(RemoteResult));
 const encodeFingerprint = Schema.encodeEffect(Schema.UnknownFromJsonString);
@@ -66,11 +72,14 @@ export const makeRemoteDelegation = Effect.gen(function* () {
     const [row] = yield* sql<Row>`UPDATE peer_outgoing_tasks SET lease_until=${lease}
  WHERE task_id=${taskId} AND finished=0 AND next_check<=${now} AND lease_until<=${now} RETURNING ${fields}`;
     if (!row) return;
+    const request = row.request && !row.cancel ? yield* decodeRequest(row.request) : undefined;
     const operation: PeerTaskOperation = row.cancel
       ? { name: "task_cancel", arguments: { taskId } }
-      : row.request
-        ? { name: "delegate_task", arguments: yield* decodeRequest(row.request) }
-        : { name: "task_status", arguments: { taskId } };
+      : !request
+        ? { name: "task_status", arguments: { taskId } }
+        : "message" in request
+          ? { name: "notcodex_thread_send", arguments: request }
+          : { name: "delegate_task", arguments: request };
     const response = yield* links
       .task(row.environmentId, row.secret, operation)
       .pipe(Effect.result);
@@ -93,7 +102,10 @@ export const makeRemoteDelegation = Effect.gen(function* () {
             summary: response.failure.message,
           };
     const finished = result.workState === "result_available";
-    yield* sql`UPDATE peer_outgoing_tasks SET lease_until=0,request_json=NULL,result_json=${yield* encodeResult(result)},finished=${Number(finished)},failures=0,
+    // A live instruction shares its active task's notice. If the provider
+    // returns it unread, the recovered queue entry has its own run instead.
+    const joined = finished && "liveOwnerTaskId" in result && !!result.liveOwnerTaskId;
+    yield* sql`UPDATE peer_outgoing_tasks SET deliver_after=CASE WHEN ${Number(joined)} THEN -1 ELSE deliver_after END,lease_until=0,request_json=NULL,result_json=${yield* encodeResult(result)},finished=${Number(finished)},failures=0,
  next_check=CASE WHEN cancel_requested=1 THEN ${at} ELSE ${at + 2000} END WHERE task_id=${taskId} AND lease_until=${lease}`;
   });
   const sweep = Effect.gen(function* () {
@@ -149,6 +161,114 @@ export const makeRemoteDelegation = Effect.gen(function* () {
     }
     yield* parent.discoveryParent(scope);
     return yield* result(scope, id, true);
+  });
+  const persist = Effect.fn("RemoteDelegation.persist")(function* (
+    scope: McpInvocationScope,
+    { parent, source }: Effect.Success<ReturnType<Parent["remoteParent"]>>,
+    environmentId: EnvironmentId,
+    secret: string,
+    request: PeerSubmission,
+    fingerprint: string,
+    delay?: number,
+  ) {
+    const taskId = request.taskId;
+    if (!taskAccess.canAccess(scope)) return yield* unknown();
+    const body = yield* encodeRequest(request);
+    const now = yield* Clock.currentTimeMillis;
+    yield* sql`INSERT OR IGNORE INTO peer_outgoing_tasks(task_id,environment_id,secret_name,parent_thread_id,parent_run_id,provider_instance_id,fingerprint,request_json,next_check,deliver_after)
+ SELECT ${taskId},${environmentId},${secret},${parent.id},${source.runId},${scope.providerInstanceId},${fingerprint},${body},0,${delay === undefined ? 0 : now + delay + 1000}
+ FROM peer_links l JOIN orchestration_v2_projection_runs r ON r.run_id=${source.runId} AND r.thread_id=${parent.id} AND r.status='running'
+ JOIN projection_threads t ON t.thread_id=r.thread_id AND t.deleted_at IS NULL AND t.archived_at IS NULL
+ JOIN projection_thread_sessions s ON s.thread_id=t.thread_id AND s.active_turn_id=${source.turnId}
+ WHERE l.secret_name=${secret} AND t.runtime_mode=${parent.runtimeMode}
+ AND s.runtime_mode=${parent.session!.runtimeMode} AND t.interaction_mode<>'plan'
+ AND s.provider_instance_id=${scope.providerInstanceId}
+ AND NOT EXISTS (SELECT 1 FROM orchestration_events e JOIN orchestration_events start ON start.event_id=r.run_id
+ WHERE e.aggregate_kind='thread' AND e.stream_id=t.thread_id AND e.sequence>start.sequence
+ AND (e.event_type='thread.session-stop-requested' OR (e.event_type='thread.turn-interrupt-requested'
+ AND json_extract(e.payload_json,'$.queuedMessageId') IS NULL
+ AND coalesce(json_extract(e.payload_json,'$.runId'),r.run_id)=r.run_id)))`;
+  });
+  const send = Effect.fn("RemoteDelegation.send")(function* (
+    tasks: Parent,
+    scope: McpInvocationScope,
+    input: typeof ThreadSendInput.Type,
+  ) {
+    const current = yield* tasks.remoteParent(scope);
+    const requestId = input.clientRequestId ?? (yield* crypto.randomUUIDv4);
+    const taskId =
+      "remote-" +
+      (yield* hash([
+        scope.environmentId,
+        scope.threadId,
+        scope.providerInstanceId,
+        "send",
+        requestId,
+      ]));
+    const mode = input.mode ?? "auto";
+    const freshContext = !!input.freshContext;
+    const fingerprint = yield* hash([
+      input.environmentId,
+      input.threadId,
+      input.message,
+      mode,
+      freshContext,
+    ]);
+    const previous = yield* read(taskId);
+    if (!previous) {
+      // SQLite selects the row with MAX(rowid) per environment. A second
+      // match makes a thread-only address ambiguous.
+      const rows = yield* sql<{
+        environmentId: EnvironmentId;
+        secret: string;
+        sourceTaskId: string;
+        unread: number;
+      }>`SELECT n.environment_id AS environmentId,n.secret_name AS secret,n.task_id AS sourceTaskId,
+      n.finished=1 AND n.deliver_after>=0 AS unread
+      FROM peer_outgoing_tasks n JOIN peer_links l ON l.secret_name=n.secret_name AND l.environment_id=n.environment_id
+      WHERE n.parent_thread_id=${scope.threadId} AND n.provider_instance_id=${scope.providerInstanceId} AND n.detached=0
+      AND json_extract(n.result_json,'$.childThreadId')=${input.threadId}
+      ${input.environmentId ? sql`AND n.environment_id=${input.environmentId}` : sql``}
+      AND json_extract(n.result_json,'$.liveOwnerTaskId') IS NULL
+      GROUP BY n.environment_id ORDER BY MAX(n.rowid) DESC LIMIT 2`;
+      const source = rows[0];
+      if (!source || rows.some((r) => r.environmentId !== source.environmentId))
+        return yield* unknown();
+      if (source.unread)
+        return yield* fail(
+          "Read the previous remote result with task_status before sending a follow-up.",
+        );
+      const modes = allowedModes(current.parent.runtimeMode, current.parent.session!.runtimeMode);
+      const senderMode = modes.at(-1);
+      if (!senderMode) return yield* unknown();
+      yield* persist(
+        scope,
+        current,
+        source.environmentId,
+        source.secret,
+        {
+          taskId,
+          sourceTaskId: source.sourceTaskId,
+          threadId: input.threadId,
+          message: input.message,
+          mode,
+          freshContext,
+          senderMode,
+        },
+        fingerprint,
+      );
+    }
+    const accepted = yield* owned(scope, taskId);
+    if (accepted.fingerprint !== fingerprint)
+      return yield* fail("This request ID belongs to another message.");
+    yield* follow(taskId);
+    yield* tasks.discoveryParent(scope);
+    const sent = yield* result(scope, taskId, false);
+    if ("liveOwnerTaskId" in sent && sent.liveOwnerTaskId) {
+      yield* owned(scope, sent.liveOwnerTaskId);
+      return { ...sent, taskId: sent.liveOwnerTaskId };
+    }
+    return sent;
   });
   const delegate = Effect.fn("RemoteDelegation.delegate")(function* (
     tasks: Parent,
@@ -225,21 +345,15 @@ export const makeRemoteDelegation = Effect.gen(function* () {
           ...(model ? { model } : {}),
         },
       };
-      const body = yield* encodeRequest(request);
-      const now = yield* Clock.currentTimeMillis;
-      yield* sql`INSERT OR IGNORE INTO peer_outgoing_tasks(task_id,environment_id,secret_name,parent_thread_id,parent_run_id,provider_instance_id,fingerprint,request_json,next_check,deliver_after)
- SELECT ${taskId},${environmentId},${link.secret},${parent.id},${source.runId},${scope.providerInstanceId},${fingerprint},${body},0,${waiting ? now + waitMs + 1000 : 0}
- FROM peer_links l JOIN orchestration_v2_projection_runs r ON r.run_id=${source.runId} AND r.thread_id=${parent.id} AND r.status='running'
- JOIN projection_threads t ON t.thread_id=r.thread_id AND t.deleted_at IS NULL AND t.archived_at IS NULL
- JOIN projection_thread_sessions s ON s.thread_id=t.thread_id AND s.active_turn_id=${source.turnId}
- WHERE l.secret_name=${link.secret} AND t.runtime_mode=${parent.runtimeMode}
- AND s.runtime_mode=${parent.session!.runtimeMode} AND t.interaction_mode<>'plan'
- AND s.provider_instance_id=${scope.providerInstanceId}
- AND NOT EXISTS (SELECT 1 FROM orchestration_events e JOIN orchestration_events start ON start.event_id=r.run_id
- WHERE e.aggregate_kind='thread' AND e.stream_id=t.thread_id AND e.sequence>start.sequence
- AND (e.event_type='thread.session-stop-requested' OR (e.event_type='thread.turn-interrupt-requested'
- AND json_extract(e.payload_json,'$.queuedMessageId') IS NULL
- AND coalesce(json_extract(e.payload_json,'$.runId'),r.run_id)=r.run_id)))`;
+      yield* persist(
+        scope,
+        { parent, source },
+        environmentId,
+        link.secret,
+        request,
+        fingerprint,
+        waiting ? waitMs : undefined,
+      );
     }
     const accepted = yield* owned(scope, taskId);
     if (accepted.fingerprint !== fingerprint)
@@ -270,5 +384,5 @@ export const makeRemoteDelegation = Effect.gen(function* () {
       ),
     );
   });
-  return { delegate, control, sweep };
+  return { delegate, send, control, sweep };
 });

@@ -1,4 +1,5 @@
 import {
+  EnvironmentId,
   CommandId,
   MessageId,
   ThreadId,
@@ -51,6 +52,7 @@ import { makeProviderCaller, type ProviderCaller } from "./WorktreeHandoff.ts";
 export const taskAccess = currentSessionAccess("delegation");
 const strict = { parseOptions: { onExcessProperty: "error" as const } };
 export const ThreadSendInput = Schema.Struct({
+  environmentId: Schema.optionalKey(EnvironmentId),
   threadId: ThreadId,
   message: TrimmedNonEmptyString.check(Schema.isMaxLength(32000)),
   clientRequestId: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(128))),

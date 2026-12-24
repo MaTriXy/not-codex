@@ -1,3 +1,4 @@
+import type { FollowUp } from "./FollowUp.ts";
 import { type ProjectId, RuntimeMode } from "@notcodex/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -6,6 +7,7 @@ import { allowedModes } from "../orchestration-v2/DelegationCatalog.ts";
 import { OrchestrationCommandInvariantError } from "../orchestration/Errors.ts";
 
 export type PeerTaskStart = {
+  readonly followUp?: FollowUp & { sourceTaskId: string };
   readonly clientId: string;
   readonly taskId: string;
   readonly fingerprint: string;
@@ -48,7 +50,7 @@ export const makeTaskGrant = Effect.gen(function* () {
   const claim = Effect.fn("PeerTask.claim")(function* (
     start: PeerTaskStart,
     threadId: string,
-    runId: string,
+    eventId: string,
   ) {
     const grant = yield* read(start.clientId);
     if (
@@ -63,8 +65,9 @@ export const makeTaskGrant = Effect.gen(function* () {
         commandType: "message.dispatch",
         detail: "The linked project or its permissions changed.",
       });
-    yield* sql`INSERT INTO peer_received_tasks(client_id,task_id,fingerprint,thread_id,run_id)
- VALUES(${start.clientId},${start.taskId},${start.fingerprint},${threadId},${runId})`;
+    const send = start.followUp;
+    yield* sql`INSERT INTO peer_received_tasks(client_id,task_id,fingerprint,thread_id,run_id,message_id,delivery,receipt_event_id,live_owner_task)
+ VALUES(${start.clientId},${start.taskId},${start.fingerprint},${threadId},${send?.live?.runId ?? eventId},${send?.messageId ?? null},${send?.delivery ?? null},${eventId},${send?.live?.taskId ?? null})`;
   });
   const projects = sql<{
     projectId: ProjectId;

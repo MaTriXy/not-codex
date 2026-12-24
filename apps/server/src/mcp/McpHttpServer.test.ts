@@ -251,7 +251,7 @@ it.effect(
       ).toBe(true);
       for (const extra of [
         { runtimeMode: "full-access" },
-        { environmentId: "remote" },
+        { environmentId: 42 },
         { mode: "invalid" },
       ])
         expect(
@@ -287,6 +287,17 @@ it.effect(
         (yield* delegate({ task: "Check", target: '{"model":"gpt-5"}' }, enabledScope)).isError,
       ).toBe(true);
       expect(reads.splice(0)).toEqual([threadId]);
+      // A linked address is valid. It still requires a live parent session.
+      for (const current of [scope, enabledScope]) {
+        expect(
+          (yield* delegate(
+            { threadId: "peer-task-child", environmentId: "remote", message: "Check again" },
+            current,
+            "notcodex_thread_send",
+          )).isError,
+        ).toBe(true);
+        expect(reads.splice(0)).toEqual(current === enabledScope ? [threadId] : []);
+      }
       expect(
         (yield* delegate(
           { threadId, message: "Check again" },

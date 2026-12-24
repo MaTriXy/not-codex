@@ -1,3 +1,4 @@
+import { peerSource } from "../../peer/FollowUp.ts";
 import { followUpSource, stillDelegated } from "../../orchestration-v2/DelegatedFollowUp.ts";
 import { allowedModes } from "../../orchestration-v2/DelegationCatalog.ts";
 import { makeManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
@@ -824,24 +825,90 @@ const makeOrchestrationEngine = Effect.gen(function* () {
             detail: "Choose a finished turn that is still in the source thread.",
           });
         const peerStart = envelope.peerStart;
-        if (
-          peerStart &&
-          (canonicalCommand.type !== "message.dispatch" ||
+        if (peerStart) {
+          const changed = new OrchestrationCommandInvariantError({
+            commandType: canonicalCommand.type,
+            detail: "The linked task no longer matches the project grant or original thread.",
+          });
+          if (
+            canonicalCommand.type !== "message.dispatch" ||
             canonicalCommand.createdBy !== "agent" ||
             canonicalCommand.creationSource !== "delegation" ||
-            canonicalCommand.dispatchMode.type !== "defer_start" ||
-            canonicalCommand.dispatchMode.runSetupScript ||
-            canonicalCommand.dispatchMode.createThread?.projectId !== peerStart.projectId ||
-            canonicalCommand.dispatchMode.createThread.runtimeMode !== peerStart.runtimeMode ||
             !commandReadModel.projects.some(
               (p) =>
                 p.id === peerStart.projectId && p.workspaceRoot === peerStart.root && !p.deletedAt,
-            ))
-        )
-          return yield* new OrchestrationCommandInvariantError({
-            commandType: canonicalCommand.type,
-            detail: "The linked task no longer matches the project grant.",
-          });
+            )
+          )
+            return yield* changed;
+          const mode = canonicalCommand.dispatchMode;
+          const follow = peerStart.followUp;
+          if (!follow) {
+            if (
+              mode.type !== "defer_start" ||
+              mode.runSetupScript ||
+              mode.createThread?.projectId !== peerStart.projectId ||
+              mode.createThread.runtimeMode !== peerStart.runtimeMode
+            )
+              return yield* changed;
+          } else {
+            const id = canonicalCommand.threadId;
+            const child = commandReadModel.threads.find((t) => t.id === id);
+            const previous = yield* peerSource(
+              sql,
+              peerStart.clientId,
+              id,
+              follow.sourceTaskId,
+            ).pipe(Effect.mapError(() => changed));
+            const target = follow.live
+              ? yield* peerSource(sql, peerStart.clientId, id, follow.sourceTaskId, true).pipe(
+                  Effect.mapError(() => changed),
+                )
+              : previous;
+            const state = control ?? (yield* sink.threadControl(id));
+            const idle = mode.type === "start_immediately";
+            const modes = allowedModes(peerStart.runtimeMode, follow.senderMode);
+            if (
+              !child ||
+              child.deletedAt ||
+              child.archivedAt ||
+              child.projectId !== peerStart.projectId ||
+              child.runtimeMode !== peerStart.runtimeMode ||
+              !modes.includes(child.runtimeMode) ||
+              !previous ||
+              previous.runId !== follow.previousRunId ||
+              !target ||
+              target.instance !== child.modelSelection.instanceId ||
+              canonicalCommand.messageId !== follow.messageId ||
+              Boolean(previous.busy) === idle ||
+              !state ||
+              state.hasOpenRequest ||
+              state.hasMaintenanceTurn ||
+              projectionSnapshotQuery.getBackgroundWait?.(id) ||
+              (child.session &&
+                (!modes.includes(child.session.runtimeMode) ||
+                  child.session.providerInstanceId !== target.instance)) ||
+              (idle &&
+                (state.hasActiveRun ||
+                  state.hasQueuedRun ||
+                  state.hasWaitingRun ||
+                  child.session?.activeTurnId ||
+                  child.session?.status === "running" ||
+                  child.session?.status === "starting")) ||
+              (follow.live
+                ? (mode.type !== "restart_active" && mode.type !== "steer_active") ||
+                  !("targetRunId" in mode) ||
+                  mode.targetRunId !== target.runId ||
+                  follow.live.runId !== target.runId ||
+                  follow.live.turnId !== target.turnId ||
+                  follow.live.taskId !== target.taskId ||
+                  !state.hasActiveRun ||
+                  child.session?.activeTurnId !== target.turnId ||
+                  child.session.status !== "running"
+                : !idle && mode.type !== "queue_after_active")
+            )
+              return yield* changed;
+          }
+        }
         const notice = envelope.taskNotice;
         if (notice) {
           const changed = new OrchestrationCommandInvariantError({

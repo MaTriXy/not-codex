@@ -82,7 +82,7 @@ import { PeerLinks } from "../../peer/PeerLinks.ts";
 import { makeIncomingStops } from "../../peer/TaskWorker.ts";
 import { PeerLinkError } from "@notcodex/contracts";
 import { makeIncomingTasks } from "../../peer/IncomingTasks.ts";
-import { type PeerTaskRequest } from "../../peer/TaskProtocol.ts";
+import { type PeerSend, type PeerTaskRequest } from "../../peer/TaskProtocol.ts";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 import { makeDelegatedTasks } from "../../orchestration-v2/DelegatedTasks.ts";
 import * as McpProviderSession from "../../mcp/McpProviderSession.ts";
@@ -7456,6 +7456,231 @@ describe("ProviderCommandReactor", () => {
     ).rejects.toThrow(/permissions changed/);
   });
 
+  it.each([
+    "idle",
+    "queue",
+    "cancel",
+    "user",
+    "steer",
+    "restart",
+    "fresh",
+    "unread",
+    "unread-revoked",
+    "promote",
+    "promote-unread",
+    "manual-steer",
+    "edit",
+    "revoke",
+  ] as const)("sends a linked follow-up with %s", async (mode) => {
+    const h = await createHarness();
+    const sql = await h.peerSql();
+    const incoming = await h.incoming();
+    const projectId = asProjectId("project-1");
+    for (const client of ["worker", "other"]) {
+      await h.runEffect(
+        sql`INSERT INTO peer_clients(id,token_hash,name,access,issued_at,expires_at) VALUES(${client},${client},'other','approval-required',0,4102444800000)`,
+      );
+      expect(await h.runEffect(incoming.grants.allow(client, projectId, "approval-required"))).toBe(
+        true,
+      );
+    }
+    const instance = ProviderInstanceId.make("codex");
+    const sourceTaskId = "remote-" + "1".repeat(64);
+    const taskId = "remote-" + "2".repeat(64);
+    const first = await h.runEffect(
+      incoming.handle("worker", {
+        name: "delegate_task",
+        arguments: {
+          taskId: sourceTaskId,
+          projectId,
+          task: "Inspect",
+          target: { providerInstanceId: instance, model: "gpt-5-codex" },
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          isolation: "shared",
+        },
+      }),
+    );
+    const threadId = first.childThreadId;
+    const turnId = asTurnId("turn-1");
+    const nextTurn = asTurnId("linked-second");
+    await waitFor(async () => (await h.history(0, threadId)).runs[0]?.status === "running");
+    const turn = { ...turnFor("thread-1"), threadId };
+    await makeActiveSessionSetter(h, turn, instance)(turnId);
+    const follow: PeerSend = {
+      taskId,
+      sourceTaskId,
+      threadId,
+      message: "Recheck",
+      mode:
+        mode === "restart" || mode === "steer"
+          ? mode
+          : mode === "idle" || mode.startsWith("unread")
+            ? "auto"
+            : "queue",
+      freshContext: mode === "fresh",
+      senderMode: "approval-required",
+    };
+    const send = (client = "worker", overrides: Partial<PeerSend> = {}) =>
+      h.runEffect(
+        incoming.handle(client, {
+          name: "notcodex_thread_send",
+          arguments: { ...follow, ...overrides },
+        }),
+      );
+    const check = (id: string, cancel = false) =>
+      h.runEffect(
+        incoming.handle("worker", {
+          name: cancel ? "task_cancel" : "task_status",
+          arguments: { taskId: id },
+        }),
+      );
+    await expect(send("other")).rejects.toThrow();
+    await expect(send("worker", { threadId: ThreadId.make("thread-1") })).rejects.toThrow();
+    if (mode === "user") {
+      await h.runEffect(h.engine.dispatch({ ...queueAfterActive("mine"), threadId }));
+      await expect(send()).rejects.toThrow();
+      return;
+    }
+    if (mode === "idle") await finishTaskTurn(h, threadId, turnId, "Initial.");
+    if (mode === "restart") {
+      const idx = h.runtimeSessions.findIndex((s) => s.threadId === threadId);
+      h.runtimeSessions[idx] = {
+        ...h.runtimeSessions[idx]!,
+        status: "running",
+        activeTurnId: turnId,
+      };
+    }
+    const live = mode === "steer" || mode === "restart" || mode.startsWith("unread");
+    h.sendTurn.mockImplementationOnce(() =>
+      Effect.succeed({ threadId, turnId: live || mode.startsWith("promote") ? turnId : nextTurn }),
+    );
+    const [sent, replay] = await Promise.all([send(), send()]);
+    expect(sent.messageId).toBeTruthy();
+    expect(replay.messageId).toBe(sent.messageId);
+    expect(replay.runId).toBe(sent.runId);
+    expect(sent.childThreadId).toBe(threadId);
+    await expect(send("worker", { message: "Conflicting replay" })).rejects.toThrow();
+    if (mode === "edit") {
+      await h.runEffect(
+        h.engine.dispatch({
+          type: "queued-run.edit",
+          commandId: CommandId.make("edit-linked"),
+          threadId,
+          runId: sent.runId,
+          text: "Personal notes",
+        }),
+      );
+      await expect(check(taskId)).rejects.toThrow();
+      await expect(send("worker", { taskId: "remote-" + "4".repeat(64) })).rejects.toThrow();
+      return;
+    }
+    if (mode === "manual-steer") {
+      await h.runEffect(
+        h.engine.dispatch({
+          ...queueAfterActive("personal"),
+          threadId,
+          dispatchMode: { type: "steer_active", targetRunId: first.runId },
+        }),
+      );
+      await expect(check(sourceTaskId)).rejects.toThrow();
+      await expect(check(taskId)).rejects.toThrow();
+      await expect(send("worker", { taskId: "remote-" + "4".repeat(64) })).rejects.toThrow();
+      return;
+    }
+    if (mode.startsWith("promote")) {
+      await h.runEffect(
+        h.engine.dispatch({
+          type: "queued-message.promote-to-steer",
+          commandId: CommandId.make("send-now-linked"),
+          threadId,
+          queuedRunId: sent.runId,
+          targetRunId: first.runId,
+        }),
+      );
+      await waitFor(() => h.sendTurn.mock.calls.length === 2);
+      if (mode === "promote-unread") {
+        h.sendTurn.mockImplementationOnce(() => Effect.succeed({ threadId, turnId: nextTurn }));
+        await finishTaskTurn(h, threadId, turnId, "Only the first.", [sent.messageId!]);
+        await waitFor(async () => (await check(taskId)).status === "running", 3000);
+        await makeActiveSessionSetter(h, turn, instance)(nextTurn);
+        await finishTaskTurn(h, threadId, nextTurn, "Separate answer.");
+        expect(await check(taskId)).toMatchObject({
+          delivery: "queued",
+          summary: "Separate answer.",
+        });
+        return;
+      }
+      await finishTaskTurn(h, threadId, turnId, "Promoted.", [], [sent.messageId!]);
+      expect(await check(taskId)).toMatchObject({
+        delivery: "steered",
+        liveOwnerTaskId: sourceTaskId,
+        summary: "Promoted.",
+        read: true,
+      });
+      return;
+    }
+    if (live) {
+      expect(sent).toMatchObject({
+        liveOwnerTaskId: sourceTaskId,
+        runId: first.runId,
+        delivery: mode === "restart" ? "restarted" : "steered",
+      });
+      if (mode === "restart") return;
+      await waitFor(() => h.sendTurn.mock.calls.length === 2);
+      if (mode === "steer") {
+        await finishTaskTurn(h, threadId, turnId, "Steered.", [], [sent.messageId!]);
+        expect(await send()).toMatchObject({ read: true, summary: "Steered." });
+        return;
+      }
+      h.sendTurn.mockImplementationOnce(() => Effect.succeed({ threadId, turnId: nextTurn }));
+      if (mode === "unread-revoked")
+        await h.runEffect(sql`DELETE FROM peer_clients WHERE id='worker'`);
+      await finishTaskTurn(h, threadId, turnId, "Initial.", [sent.messageId!]);
+      if (mode === "unread-revoked") {
+        expect((await h.history(0, threadId)).runs).toHaveLength(1);
+        return;
+      }
+      const recovered = await send();
+      expect(recovered.delivery).toBe("queued");
+      expect(recovered.runId).not.toBe(first.runId);
+    } else {
+      expect(sent.delivery).toBe(mode === "idle" ? "started" : "queued");
+      expect(sent.runId).not.toBe(first.runId);
+      if (mode === "cancel" || mode === "revoke") {
+        const newer = await send("worker", {
+          taskId: "remote-" + "3".repeat(64),
+          message: "Later",
+        });
+        if (mode === "revoke") {
+          await h.runEffect(sql`DELETE FROM peer_clients WHERE id='worker'`);
+          await h.incomingStops();
+          expect((await h.history(0, threadId)).runs.slice(1).map((r) => r.status)).toEqual([
+            "cancelled",
+            "cancelled",
+          ]);
+        } else {
+          expect((await check(taskId, true)).status).toBe("cancelled");
+          expect((await check(newer.taskId)).status).toBe("queued");
+          expect((await check(sourceTaskId)).status).toBe("running");
+          expect(h.interruptTurn).not.toHaveBeenCalled();
+        }
+        return;
+      }
+      if (mode !== "idle") await finishTaskTurn(h, threadId, turnId, "Initial.");
+    }
+    await waitFor(async () => (await check(taskId)).status === "running", 3000);
+    await makeActiveSessionSetter(h, turn, instance)(nextTurn);
+    await finishTaskTurn(h, threadId, nextTurn, "Second.");
+    expect(await check(taskId)).toMatchObject({
+      summary: "Second.",
+      workState: "result_available",
+    });
+    expect(await check(sourceTaskId)).toMatchObject({
+      summary: "Initial.",
+      workState: "result_available",
+    });
+  });
   it.each(["revoke", "cancel"] as const)(
     "stops the original linked task exactly once on %s",
     async (reason) => {
@@ -7507,7 +7732,7 @@ describe("ProviderCommandReactor", () => {
     },
   );
 
-  it.each(["read", "notify", "stop", "restart"] as const)(
+  it.each(["send", "read", "notify", "stop", "restart"] as const)(
     "recovers a remote task after losing the first response for %s",
     async (action) => {
       const options =
@@ -7560,6 +7785,25 @@ describe("ProviderCommandReactor", () => {
             expect(secret).toBe("pinned");
             if (operation.name === "delegate_task")
               expect(operation.arguments.runtimeMode).toBe("approval-required");
+            if (operation.name === "notcodex_thread_send") {
+              expect(operation.arguments).toMatchObject({
+                threadId: "remote-child",
+                message: "Recheck",
+                senderMode: "approval-required",
+              });
+              expect(operation.arguments.sourceTaskId).not.toBe(operation.arguments.taskId);
+              calls.push(operation.name);
+              return Effect.succeed({
+                taskId: operation.arguments.taskId,
+                childThreadId: ThreadId.make("remote-child"),
+                messageId: MessageId.make("second"),
+                runId: RunId.make("second-run"),
+                delivery: "started",
+                status: "completed",
+                summary: "Second.",
+                workState: "result_available",
+              });
+            }
             calls.push(operation.name);
             if (calls.length === 1)
               return Effect.fail(
@@ -7623,6 +7867,34 @@ describe("ProviderCommandReactor", () => {
           "delegate_task",
           action === "stop" ? "task_cancel" : "delegate_task",
         ]);
+        if (action === "send") {
+          const send = {
+            threadId: ThreadId.make("remote-child"),
+            message: "Recheck",
+            clientRequestId: "more",
+          };
+          await expect(h.runEffect(resumed.send(tasks, scope, send))).rejects.toThrow(
+            /previous remote result/,
+          );
+          await h.runEffect(resumed.control(tasks, scope, initial.taskId));
+          await expect(
+            h.runEffect(
+              resumed.send(tasks, scope, {
+                ...send,
+                environmentId: McpEnvironmentId.make("other"),
+              }),
+            ),
+          ).rejects.toThrow();
+          const sent = await h.runEffect(resumed.send(tasks, scope, send));
+          expect(sent).toMatchObject({ delivery: "started", summary: "Second." });
+          expect(sent.taskId).not.toBe(initial.taskId);
+          expect(await h.runEffect(resumed.send(tasks, scope, send))).toEqual(sent);
+          await expect(
+            h.runEffect(resumed.send(tasks, scope, { ...send, message: "Different" })),
+          ).rejects.toThrow();
+          expect(calls.filter((c) => c === "notcodex_thread_send")).toHaveLength(1);
+          await h.runEffect(resumed.control(tasks, scope, sent.taskId));
+        }
         if (action === "read")
           expect(await h.runEffect(resumed.control(tasks, scope, initial.taskId))).toMatchObject({
             summary: "Remote finished.",
