@@ -27,7 +27,7 @@ import {
   isProviderInstancePickerVisible,
   type ProviderInstanceEntry,
 } from "../../providerInstances";
-import { providerModelKey, sortProviderModelItems } from "../../modelOrdering";
+import { providerModelKey, sortProviderModelItems } from "@notcodex/shared/modelOrdering";
 
 type ModelPickerItem = {
   slug: string;

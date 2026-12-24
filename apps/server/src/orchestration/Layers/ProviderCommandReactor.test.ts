@@ -20,6 +20,7 @@ import {
   ProjectId,
   RunId,
   RuntimeTaskId,
+  type ServerProvider,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderRuntimeEvent,
@@ -161,6 +162,7 @@ describe("ProviderCommandReactor", () => {
     readonly baseDir?: string;
     readonly projectRoot?: string;
     readonly threadModelSelection?: ModelSelection;
+    readonly delegationProviders?: readonly ServerProvider[];
     readonly sessionModelSwitch?: "unsupported" | "in-session";
     readonly requiresNewThreadForModelChange?: boolean;
     readonly titleRegenerationCompletionDispatchFailures?: number;
@@ -361,13 +363,19 @@ describe("ProviderCommandReactor", () => {
       ),
     );
     const ready = {
+      driver: ProviderDriverKind.make("codex"),
+      models: [],
       enabled: true,
       installed: true,
       auth: { status: "authenticated" },
       status: "ready",
     };
     const providerSnapshots = [
-      { ...ready, instanceId: ProviderInstanceId.make("claudeAgent") },
+      {
+        ...ready,
+        driver: ProviderDriverKind.make("claudeAgent"),
+        instanceId: ProviderInstanceId.make("claudeAgent"),
+      },
       { ...ready, instanceId: ProviderInstanceId.make("codex-work") },
       { ...ready, instanceId: ProviderInstanceId.make("offline"), status: "error" },
       {
@@ -516,7 +524,9 @@ describe("ProviderCommandReactor", () => {
       Layer.provideMerge(reactorOrchestrationLayer),
       Layer.provideMerge(projectionSnapshotLayer),
       Layer.provideMerge(Layer.succeed(ProviderService, service)),
-      Layer.provideMerge(makeProviderRegistryLayer(providerSnapshots as never)),
+      Layer.provideMerge(
+        makeProviderRegistryLayer(input?.delegationProviders ?? (providerSnapshots as never)),
+      ),
       Layer.provideMerge(
         Layer.mock(GitWorkflowService.GitWorkflowService)({
           remoteExists,
@@ -7865,6 +7875,135 @@ describe("ProviderCommandReactor", () => {
         endpoint: "test",
       });
       expect(await restored.runEffect(next.status(scope, task.taskId))).toMatchObject(expected);
+    } finally {
+      McpProviderSession.clearMcpProviderSession(scope.threadId);
+    }
+  });
+
+  it("uses the delegation catalog for launch and replays a retry after the provider disappears", async () => {
+    const instanceId = ProviderInstanceId.make("codex");
+    const other = ProviderInstanceId.make("codex-work");
+    const ready: ServerProvider = {
+      instanceId,
+      driver: ProviderDriverKind.make("codex"),
+      status: "ready",
+      enabled: true,
+      installed: true,
+      version: null,
+      auth: { status: "authenticated" },
+      checkedAt: "2026-01-01T00:00:00.000Z",
+      models: [{ slug: "gpt-5-codex", name: "Codex", isCustom: false, capabilities: null }],
+      skills: [],
+      slashCommands: [],
+    };
+    const snapshots: ServerProvider[] = [
+      ready,
+      {
+        ...ready,
+        instanceId: other,
+        models: [
+          {
+            slug: "work-model",
+            name: "Work",
+            isCustom: false,
+            capabilities: {
+              optionDescriptors: [
+                { id: "fast", type: "boolean", label: "Fast" },
+                {
+                  id: "effort",
+                  type: "select",
+                  label: "Effort",
+                  options: [{ id: "low", label: "Low" }],
+                },
+              ],
+            },
+          },
+        ],
+      },
+      {
+        ...ready,
+        instanceId: ProviderInstanceId.make("codex-disabled"),
+        enabled: false,
+        message: "private output",
+      },
+    ];
+    const h = await createHarness({ delegationProviders: snapshots });
+    const tasks = await h.delegated();
+    const turn = turnFor("thread-1");
+    const { scope, input } = delegationFixture(turn, instanceId);
+    try {
+      await h.runEffect(h.engine.dispatch(turn));
+      await waitFor(async () => (await h.history()).runs[0]?.status === "running");
+      await makeActiveSessionSetter(h, turn, instanceId)("turn-1");
+      const result = await h.runEffect(
+        tasks.capabilities(scope, { refresh: true, search: "work-model" }),
+      );
+      expect(result).toMatchObject({
+        parentThreadId: turn.threadId,
+        inheritedProviderInstanceId: instanceId,
+        runtimeMode: "approval-required",
+        features: { appOwnedSubagents: true, scheduledTasks: false },
+      });
+      expect(result.providers[1]).toMatchObject({
+        providerInstanceId: other,
+        canRunChildTask: true,
+        runtimeModes: ["approval-required"],
+        models: [{ id: "work-model" }],
+      });
+      expect(result.providers[2]).toMatchObject({
+        canRunChildTask: false,
+        constraints: ["Provider instance is disabled."],
+      });
+      await expect(
+        h.runEffect(tasks.capabilities({ ...scope, providerSessionId: "old" }, {})),
+      ).rejects.toThrow(/session/);
+      const target = { providerInstanceId: other, options: { fast: false, effort: "low" } };
+      for (const invalid of [
+        { ...target, model: "unlisted" },
+        { ...target, options: { fast: "yes" } },
+        { providerInstanceId: ProviderInstanceId.make("codex-disabled") },
+      ]) {
+        await expect(
+          h.runEffect(tasks.delegate(scope, { ...input, target: invalid })),
+        ).rejects.toThrow();
+      }
+      expect(h.sendTurn).toHaveBeenCalledTimes(1);
+      h.sendTurn.mockImplementationOnce((request) =>
+        Effect.succeed({
+          threadId: (request as { threadId: ThreadId }).threadId,
+          turnId: asTurnId("work-turn"),
+        }),
+      );
+      const child = await h.runEffect(tasks.delegate(scope, { ...input, target }));
+      await waitFor(() => h.sendTurn.mock.calls.length === 2, 3000);
+      expect((await h.detail(child.childThreadId))?.modelSelection).toEqual({
+        instanceId: other,
+        model: "work-model",
+        options: [
+          { id: "fast", value: false },
+          { id: "effort", value: "low" },
+        ],
+      });
+      snapshots.splice(1, 1);
+      const again = await h.runEffect(
+        tasks.delegate(scope, {
+          ...input,
+          target: {
+            providerInstanceId: other,
+            options: [
+              { id: "effort", value: "low" },
+              { id: "fast", value: false },
+            ],
+          },
+        }),
+      );
+      expect(again.taskId).toBe(child.taskId);
+      await expect(
+        h.runEffect(
+          tasks.delegate(scope, { ...input, target: { ...target, options: { fast: true } } }),
+        ),
+      ).rejects.toThrow(/different task/);
+      expect(h.sendTurn).toHaveBeenCalledTimes(2);
     } finally {
       McpProviderSession.clearMcpProviderSession(scope.threadId);
     }

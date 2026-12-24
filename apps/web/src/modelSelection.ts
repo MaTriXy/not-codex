@@ -27,7 +27,7 @@ import {
   deriveProviderInstanceEntries,
   resolveSelectableProviderInstance,
 } from "./providerInstances";
-import { sortModelsForProviderInstance } from "./modelOrdering";
+import { applyInstanceModelPreferences } from "@notcodex/shared/modelOrdering";
 
 const MAX_CUSTOM_MODEL_COUNT = 32;
 export const MAX_CUSTOM_MODEL_LENGTH = 256;
@@ -122,20 +122,6 @@ function readInstanceModelPreferences(
       hiddenModels: [],
       modelOrder: [],
     }
-  );
-}
-
-function applyInstanceModelPreferences(
-  options: ReadonlyArray<AppModelOption>,
-  preferences: {
-    readonly hiddenModels: ReadonlyArray<string>;
-    readonly modelOrder: ReadonlyArray<string>;
-  },
-): AppModelOption[] {
-  const hiddenModels = new Set(preferences.hiddenModels);
-  return sortModelsForProviderInstance(
-    options.filter((option) => option.isCustom || !hiddenModels.has(option.slug)),
-    { modelOrder: preferences.modelOrder },
   );
 }
 

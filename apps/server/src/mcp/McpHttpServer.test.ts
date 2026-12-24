@@ -11,6 +11,7 @@ import { HttpBody, HttpClient, HttpRouter, HttpServerResponse } from "effect/uns
 import * as Option from "effect/Option";
 import { ProjectId, type OrchestrationThreadShell } from "@notcodex/contracts";
 import { DelegatedTaskRegistrationLive } from "./toolkits/orchestrator/tasks.ts";
+import { makeProviderRegistryLayer } from "../provider/testUtils/providerRegistryMock.ts";
 import { ProviderService } from "../provider/Services/ProviderService.ts";
 import { WorktreeRegistrationLive } from "./toolkits/worktree.ts";
 import { PullRequestService } from "../pullRequest/PullRequestService.ts";
@@ -117,7 +118,7 @@ it.effect(
     const scope = { ...invocation, capabilities: new Set(["worktree", "pullRequest"] as const) };
     const now = "2026-01-01T00:00:00.000Z";
     const projectId = ProjectId.make("project");
-    const shell: OrchestrationThreadShell = {
+    let shell: OrchestrationThreadShell = {
       id: threadId,
       projectId,
       title: "Current thread",
@@ -174,6 +175,7 @@ it.effect(
           }),
       }),
       Layer.mock(ProjectSetupScriptRunner)({}),
+      makeProviderRegistryLayer(),
       Layer.mock(ProviderService)({}),
       Layer.mock(PullRequestService)({}),
       Layer.mock(OrchestrationEngineService)({}),
@@ -235,6 +237,15 @@ it.effect(
           );
       expect((yield* delegate({ task: "Check" }, scope)).isError).toBe(true);
       const enabledScope = { ...scope, capabilities: new Set(["delegation"] as const) };
+      expect((yield* delegate({}, scope, "orchestrator_capabilities")).isError).toBe(true);
+      expect(
+        (yield* delegate({ environmentId: "remote" }, enabledScope, "orchestrator_capabilities"))
+          .isError,
+      ).toBe(true);
+      expect(
+        (yield* delegate({ task: "Check", target: { options: { fast: 42 } } }, enabledScope))
+          .isError,
+      ).toBe(true);
       expect(
         (yield* delegate({ action: "list", threadId }, scope, "notcodex_pending_request")).isError,
       ).toBe(true);
@@ -301,10 +312,36 @@ it.effect(
       expect(denied.content).toContainEqual(
         expect.objectContaining({ type: "text", text: expect.stringContaining("Full access") }),
       );
+      expect(reads.splice(0)).toEqual([threadId, "/repo", threadId]);
+      shell = {
+        ...shell,
+        session: {
+          threadId,
+          providerInstanceId: scope.providerInstanceId,
+          providerName: "codex",
+          activeTurnId: null,
+          status: "ready",
+          runtimeMode: "approval-required",
+          lastError: null,
+          updatedAt: now,
+        },
+      };
+      const catalog = yield* delegate(
+        { search: "codex" },
+        enabledScope,
+        "orchestrator_capabilities",
+      );
+      expect(catalog.isError).not.toBe(true);
+      expect(catalog.structuredContent).toMatchObject({
+        parentThreadId: threadId,
+        inheritedModel: "gpt-5",
+        providers: [],
+      });
+      expect(reads.splice(0)).toEqual([threadId, threadId]);
       McpProviderSession.setMcpProviderSession({ ...config, providerSessionId: "next" });
       expect((yield* call("list", {})).isError).toBe(true);
       expect((yield* link({ url })).isError).toBe(true);
-      expect(reads).toEqual([threadId, "/repo", threadId]);
+      expect(reads).toEqual([]);
       expect((yield* listPrs({})).isError).toBe(true);
     }).pipe(
       Effect.provide(

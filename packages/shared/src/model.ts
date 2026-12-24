@@ -439,34 +439,43 @@ export interface RestartProviderOption {
   readonly label: string;
 }
 
-type RestartProviderStatus = Pick<
+type ProviderStatus = Pick<
   ServerProvider,
   "enabled" | "installed" | "availability" | "auth" | "status"
 >;
 
-export function isRestartProviderAvailable(provider: RestartProviderStatus): boolean {
+// Keep provider diagnostics independent of private paths, account details
+// and raw CLI output in the snapshot.
+export function providerAvailabilityIssue(provider: ProviderStatus): string | undefined {
+  if (provider.availability === "unavailable") return "Provider driver is unavailable.";
+  if (!provider.enabled || provider.status === "disabled") return "Provider instance is disabled.";
+  if (!provider.installed) return "Provider executable is not installed.";
+  if (provider.auth.status === "unauthenticated") return "Provider is not authenticated.";
+  if (provider.status === "error") return "Provider health check failed.";
+  return undefined;
+}
+
+export function isRestartProviderAvailable(provider: ProviderStatus): boolean {
+  return providerAvailabilityIssue(provider) === undefined;
+}
+
+export function defaultProviderModel(provider: Pick<ServerProvider, "models">) {
   return (
-    provider.enabled &&
-    provider.installed &&
-    provider.availability !== "unavailable" &&
-    provider.auth.status !== "unauthenticated" &&
-    provider.status !== "error" &&
-    provider.status !== "disabled"
+    provider.models.find((m) => m.isDefault) ??
+    provider.models.find((m) => !m.isLegacy) ??
+    provider.models[0]
   );
 }
 
 export function restartProviderOptions(
   providers: ReadonlyArray<
-    RestartProviderStatus & Pick<ServerProvider, "instanceId" | "models" | "displayName">
+    ProviderStatus & Pick<ServerProvider, "instanceId" | "models" | "displayName">
   >,
   source: ProviderInstanceId,
 ): RestartProviderOption[] {
   return providers.flatMap((provider) => {
     if (provider.instanceId === source || !isRestartProviderAvailable(provider)) return [];
-    const model =
-      provider.models.find((m) => m.isDefault) ??
-      provider.models.find((m) => !m.isLegacy) ??
-      provider.models[0];
+    const model = defaultProviderModel(provider);
     if (!model) return [];
     const name =
       provider.displayName && provider.displayName !== provider.instanceId

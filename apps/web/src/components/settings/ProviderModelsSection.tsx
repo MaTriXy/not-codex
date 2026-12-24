@@ -19,7 +19,7 @@ import {
 import { normalizeModelSlug } from "@notcodex/shared/model";
 
 import { cn } from "../../lib/utils";
-import { sortModelsForProviderInstance } from "../../modelOrdering";
+import { sortModelsForProviderInstance } from "@notcodex/shared/modelOrdering";
 import { MAX_CUSTOM_MODEL_LENGTH } from "../../modelSelection";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";

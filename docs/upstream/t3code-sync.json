@@ -6161,8 +6161,8 @@
     },
     {
       "sha": "df9299278d236d51c2e900a0e8da0ce95351ab03",
-      "disposition": "defer",
-      "notes": "Mobile already excludes prompt-injected choices in thread-settings-options.ts. Preserve the explicit web Ultrathink control. The upstream delegation capability list still needs the same filter when the orchestrator MCP service lands."
+      "disposition": "port",
+      "notes": "Exclude prompt-injected choices such as Ultrathink from the delegation catalog and inherited model options. Preserve the direct web control and mobile filter."
     },
     {
       "sha": "86703780497f0eb727b1879ef19681271f621f61",
@@ -7028,6 +7028,56 @@
       "sha": "c814e51af2ba962c9291c9459ee64b4f57e0b5ce",
       "disposition": "port",
       "notes": "Drop cancelled requests. Recheck active and idle notifications when the provider accepts the prompt. Recover only unanswered questions from unread steering."
+    },
+    {
+      "sha": "f84362177b265f03f1152b9421e0ff40a58e1f60",
+      "disposition": "port",
+      "notes": "Fold accents and combining marks in model IDs, labels and provider names before searching."
+    },
+    {
+      "sha": "49f6cbacc4ef426383187836392868fbc9103f59",
+      "disposition": "port",
+      "notes": "Keep partial provider terms that match a model. Whole provider words can select the provider."
+    },
+    {
+      "sha": "c280e640c1191d056ca45bd4d20917770a21ec60",
+      "disposition": "port",
+      "notes": "Keep legacy models out of the default list unless pinned. Explicit searches include matching legacy models."
+    },
+    {
+      "sha": "4c9189275aef34290df831b5596aa3c9fff1498c",
+      "disposition": "port",
+      "notes": "Filter inherited options by descriptor. A provider without descriptors can accept the same options it reports. Reject duplicate IDs and unknown overrides."
+    },
+    {
+      "sha": "35b88636d431dafdc84820621f4073aaa178ca0b",
+      "disposition": "port",
+      "notes": "Suggest up to eight provider model IDs when a requested model is unavailable. Prefer matches for the final path component."
+    },
+    {
+      "sha": "cbb731beb36db2330c9a2632b11354315658ea21",
+      "disposition": "port",
+      "notes": "Check unhealthy installed providers again during discovery and task launch. The health check works without a foreground client."
+    },
+    {
+      "sha": "f04a9e14c7eba918c424375e2ee36637631a9dd8",
+      "disposition": "port",
+      "notes": "Refresh a target instance once on a missing model before rejecting the request. Retried task IDs use the recorded run."
+    },
+    {
+      "sha": "8bc6a06a120355eb3b17a6d9a2a4877682fd1a70",
+      "disposition": "defer",
+      "notes": "Desktop discovery honors favorites, model order and hidden models. Browser-only preferences stay in the browser until environment-scoped preferences are available."
+    },
+    {
+      "sha": "aeaf3633b53b0a6faab4e5f20d83a03483c04141",
+      "disposition": "defer",
+      "notes": "Check local registry enablement and the adapter. Per-project provider overrides still require project-scoped settings."
+    },
+    {
+      "sha": "9c1dfbb5aaf3aab1a64a6bb4a98e06ad87fbdb81",
+      "disposition": "defer",
+      "notes": "Model errors list working alternatives. The local snapshots do not yet include updateRequiredModels with minimum CLI versions."
     }
   ]
 }

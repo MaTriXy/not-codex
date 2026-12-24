@@ -2252,7 +2252,7 @@ keep retries, status and cancellation tied to the first run across restarts. A l
 message in the same thread belongs to a separate run. A parent with an active task cannot
 move, settle or archive. Tests cover competing retries, approval waits, restart and a later send.
 
-Continue with remote targets and provider capability discovery.
+Continue with remote targets and per-project provider settings.
 Keep the continuous audit checkpoint unchanged.
 
 ### Stop delegated work
@@ -2300,6 +2300,23 @@ Tests cover simultaneous answers, Stop, closed requests, restart and permission 
 Open records survive a database restart. A disconnected provider can lose its callback.
 Check for open requests before an idle or active provider accepts delivery.
 Review held answers after a provider disconnect separately.
+
+### Discover local delegation targets
+
+The scoped `orchestrator_capabilities` tool reports local instances, available models,
+options and the maximum runtime mode for a child. It checks the live adapter and
+returns short eligibility messages. Keep authentication details and raw probe output
+out of model context. Load desktop preferences through the same decoder as the app.
+Browser profiles remain local.
+
+The launcher validates instance and driver together. It refreshes a stale model
+list before rejecting a name. A provider without a catalog can still accept an
+explicit ID. Reuse options on the same model. Apply explicit changes by option ID.
+Empty options clear inherited choices. A retry uses the stored task even if the
+provider disappeared. Preserve the original fingerprint for old requests.
+
+Remote targets, project-specific provider enablement and minimum CLI version
+diagnostics still need work. Batch and scheduling flags remain off.
 
 ## Continuing the review
 
