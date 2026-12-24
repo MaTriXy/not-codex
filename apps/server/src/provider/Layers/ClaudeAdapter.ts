@@ -5609,6 +5609,19 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     respondToRequest,
     respondToUserInput,
     stopSession,
+    // A background task can still need the SDK after the foreground turn ended.
+    releaseIdleSessionsForUpdate: Effect.sync(() =>
+      Array.from(sessions.values()).every(
+        (context) =>
+          !context.turnState &&
+          !context.session.activeTurnId &&
+          !context.background.hasWork() &&
+          context.liveTaskIds.size === 0 &&
+          context.pendingWakeTasks.size === 0 &&
+          context.pendingApprovals.size === 0 &&
+          context.pendingUserInputs.size === 0,
+      ),
+    ),
     listSessions,
     hasSession,
     stopAll,

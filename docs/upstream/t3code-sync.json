@@ -7541,8 +7541,18 @@
     },
     {
       "sha": "9ce9b1fd419538fa32cd251e9e490a360877259a",
-      "disposition": "defer",
-      "notes": "Gate Codex launches, recovery, rollback, sends and text generation on the same server. Recheck shared installations before running an update. Other providers still need adapter-specific idle checks."
+      "disposition": "port",
+      "notes": "Gate launches, recovery, rollback, sends and text generation across providers. Wait for active sessions, including Claude background agents and pending approvals. Preserve the local Claude session and require native resume for released Codex sessions."
+    },
+    {
+      "sha": "6fd14f46d667ff4db712478e8c877a1de80a80fe",
+      "disposition": "port",
+      "notes": "Serialize provider commands that share a package manager across local servers. Renew filesystem locks and release them when work exits. Keep the existing per-instance duplicate checks."
+    },
+    {
+      "sha": "c267843e39ee657ac6c9c327cdf9c38d8852f7a0",
+      "disposition": "port",
+      "notes": "Wait for the same installation on another local server before starting work. Match resolved executables across version changes. Keep separate npm prefixes independent. If the executable is missing, wait for any active replacement of that driver."
     }
   ]
 }

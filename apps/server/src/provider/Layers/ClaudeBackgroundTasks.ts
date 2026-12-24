@@ -102,6 +102,7 @@ export function makeClaudeBackgroundTasks() {
     launch: (id: string | undefined) => (id ? launches.get(id) : undefined),
     ended: (id: string) => ended.has(id),
     active: (id: string) => active.has(id),
+    hasWork: () => active.size > 0 || waits.size > 0,
     waitFor: (id: string) => waits.get(id),
     setWait: (id: string, wait: BackgroundTaskWait | null) => {
       if (wait) waits.set(id, wait);

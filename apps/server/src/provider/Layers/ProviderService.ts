@@ -51,6 +51,7 @@ import {
 import { type ProviderAdapterError, ProviderValidationError } from "../Errors.ts";
 import type { ProviderAdapterShape } from "../Services/ProviderAdapter.ts";
 import * as ProviderAdapterRegistry from "../Services/ProviderAdapterRegistry.ts";
+import { providerInstallationLocks } from "../ProviderInstallationLocks.ts";
 import { makeProviderInstallationGate } from "../ProviderInstallationGate.ts";
 import * as ProviderService from "../Services/ProviderService.ts";
 import * as ProviderSessionDirectory from "../Services/ProviderSessionDirectory.ts";
@@ -217,11 +218,34 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
   const canonicalEventLogger = options?.canonicalEventLogger ?? eventLoggers.canonical;
 
   const registry = yield* ProviderAdapterRegistry.ProviderAdapterRegistry;
-  const installationGate = makeProviderInstallationGate((id) =>
-    registry.getByInstance(id).pipe(
-      Effect.flatMap((adapter) => adapter.releaseIdleSessionsForUpdate ?? Effect.succeed(false)),
-      Effect.orElseSucceed(() => false),
-    ),
+  const installationGate = makeProviderInstallationGate(
+    (id) =>
+      registry.getByInstance(id).pipe(
+        Effect.flatMap(
+          (adapter) =>
+            adapter.releaseIdleSessionsForUpdate ??
+            adapter
+              .listSessions()
+              .pipe(
+                Effect.map((sessions) =>
+                  sessions.every(
+                    (session) =>
+                      !session.activeTurnId &&
+                      (session.status === "ready" || session.status === "closed"),
+                  ),
+                ),
+              ),
+        ),
+        Effect.orElseSucceed(() => false),
+      ),
+    (id) =>
+      registry.getInstallation
+        ? registry
+            .getInstallation(id)
+            .pipe(
+              Effect.flatMap((item) => (item ? providerInstallationLocks.wait(item) : Effect.void)),
+            )
+        : Effect.void,
   );
   const directory = yield* ProviderSessionDirectory.ProviderSessionDirectory;
   const runtimeEventPubSub = yield* PubSub.unbounded<ProviderRuntimeEvent>();

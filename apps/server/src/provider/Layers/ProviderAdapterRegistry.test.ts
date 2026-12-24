@@ -162,6 +162,9 @@ it.layer(layer)("ProviderAdapterRegistryLive", (it) => {
 
       const adapter = yield* registry.getByInstance(claudeInstanceId);
       assert.strictEqual(adapter, fakeClaudeAdapter);
+      assert.isDefined(registry.getInstallation);
+      const installation = yield* registry.getInstallation(claudeInstanceId);
+      assert.strictEqual(installation?.provider, CLAUDE_AGENT_DRIVER);
 
       const info = yield* registry.getInstanceInfo(claudeInstanceId);
       assert.deepStrictEqual(info, {

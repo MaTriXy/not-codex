@@ -91,6 +91,10 @@ const makeProviderAdapterRegistry = Effect.fn("makeProviderAdapterRegistry")(fun
   return {
     getByInstance,
     getInstanceInfo,
+    getInstallation: (id) =>
+      registry
+        .getInstance(id)
+        .pipe(Effect.map((instance) => instance?.snapshot.maintenanceCapabilities)),
     listInstances,
     listProviders,
     // Proxy directly — the facade has no state of its own; the instance

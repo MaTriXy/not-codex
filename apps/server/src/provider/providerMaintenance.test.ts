@@ -83,6 +83,26 @@ const installedPackageToolProvider: ServerProvider = {
 };
 
 it.layer(NodeServices.layer)("providerMaintenance", (it) => {
+  it.effect("does not give a missing launcher a different installation identity", () =>
+    Effect.gen(function* () {
+      const root = yield* makeTempDir("notcodex-missing-installation");
+      const capabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(packageToolUpdate, {
+        binaryPath: NodePath.join(
+          root,
+          "lib",
+          "node_modules",
+          "@example",
+          "package-tool",
+          "bin",
+          "package-tool",
+        ),
+        env: { PATH: "" },
+      });
+      expect(capabilities.installPath).toBeUndefined();
+      expect(capabilities.update?.lockKey).toBe("npm-global");
+    }),
+  );
+
   it.effect("reads cached versions through the injectable cache reference", () =>
     resolveLatestProviderVersion(packageToolUpdate.resolve()).pipe(
       Effect.provideService(

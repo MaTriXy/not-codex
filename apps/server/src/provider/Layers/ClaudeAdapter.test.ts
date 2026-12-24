@@ -5669,6 +5669,9 @@ describe("ClaudeAdapterLive", () => {
         provider: ProviderDriverKind.make("claudeAgent"),
         runtimeMode: "approval-required",
       });
+      const idle = adapter.releaseIdleSessionsForUpdate;
+      assert.isDefined(idle);
+      assert.equal(yield* idle, true);
       const turn = yield* adapter.sendTurn({
         threadId: THREAD_ID,
         input: "Review",
@@ -5739,6 +5742,7 @@ describe("ClaudeAdapterLive", () => {
       if (when === "after reply" || when === "later turn") {
         emit({ type: "result", subtype: "success", is_error: false, errors: [] });
         yield* next("turn.completed");
+        assert.equal(yield* idle, false);
       }
       const later = () =>
         adapter.sendTurn({ threadId: THREAD_ID, input: "Another turn", attachments: [] });
@@ -5753,6 +5757,7 @@ describe("ClaudeAdapterLive", () => {
       if (opened.type !== "request.opened" || !opened.requestId)
         return assert.fail("Missing approval");
       const foreground = when === "foreground" || when === "moved back";
+      assert.equal(yield* idle, false);
       assert.equal(opened.threadId, THREAD_ID);
       assert.equal(opened.turnId, foreground ? turn.turnId : undefined);
       assert.deepEqual(
