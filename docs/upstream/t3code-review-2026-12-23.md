@@ -2545,6 +2545,16 @@ Only a new publish can announce a result that the relay has not seen before.
 Match the server, thread, phase and timestamp before sending the alert.
 Refresh the card when the visible threads or their phases change.
 
+## Stop on long threads
+
+Migration 079 indexes preparing, queued and running V2 runs.
+Use this index first for a parent stop, a provider turn attachment or restart recovery.
+Then check the launch event, parent, detachment and any earlier stop.
+A running task still needs an active provider turn.
+A starting attempt becomes eligible when the provider attaches its turn.
+A completed task never needs a stop.
+The query plan test checks all three entry points.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `c50b0b4ef8`. The

@@ -73,6 +73,7 @@ import {
   providerErrorLabelFromInstanceHint,
   ProviderCommandReactorLive,
 } from "./ProviderCommandReactor.ts";
+import { delegatedStopCandidates } from "../../orchestration-v2/DelegatedTaskStops.ts";
 import { makeDelegatedTaskNotifications } from "../../orchestration-v2/DelegatedTaskNotifications.ts";
 import { subscribeTaskRelationships } from "../../orchestration-v2/TaskRelationships.ts";
 import {
@@ -10124,6 +10125,19 @@ describe("ProviderCommandReactor", () => {
       expect(h.interruptTurn.mock.calls[0]?.[0]).toMatchObject({ threadId: a.childThreadId });
     } finally {
       McpProviderSession.clearMcpProviderSession(scope.threadId);
+    }
+  });
+
+  it("checks only open runs before looking up delegated stop events", async () => {
+    const h = await createHarness();
+    const sql = await h.peerSql();
+    const threadId = turnFor("thread-1").threadId;
+    for (const scope of [{}, { parent: threadId }, { child: threadId }]) {
+      const plan = await h.runEffect(
+        sql<{ detail: string }>`EXPLAIN QUERY PLAN ${delegatedStopCandidates(sql, scope)}`,
+      );
+      expect(plan[0]?.detail).toContain("idx_stoppable_runs");
+      expect(plan.some(({ detail }) => detail.startsWith("SCAN e "))).toBe(false);
     }
   });
 

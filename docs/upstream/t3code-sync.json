@@ -7478,6 +7478,11 @@
       "sha": "2f6755b7e32d74f120de4b19b21ed9e4b43fcf34",
       "disposition": "port",
       "notes": "Refresh Live Activities after settlement and changes to row membership or phase inside the throttle window."
+    },
+    {
+      "sha": "a9b02023079ac70fa4301b0df25f6207e643dea9",
+      "disposition": "port",
+      "notes": "Start Stop and restart recovery from the partial index of eligible V2 runs. Check ownership and stop events only for those candidates."
     }
   ]
 }
