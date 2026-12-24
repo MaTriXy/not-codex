@@ -65,9 +65,14 @@ you still want Claude to act on it.
 ## Reduce Context Usage
 
 In Settings, open a Claude provider and set **Auto-compact after** to a token count between
-`100000` and `1000000`. For example, `300000` compacts the conversation into a summary once it
-reaches about 300,000 tokens, without changing the model's context window. Leave the field empty
-to keep Claude Code's default behavior.
+`100000` and `1000000`. Leave the field empty to use Claude Code settings.
+Claude reserves 33,000 tokens for compaction. For example, a `300000` setting on a model
+with a larger context window shows a threshold of 267,000 tokens.
+The meter hides this threshold if automatic compaction is off or the setting reaches the model limit.
+Changing this setting does not change the model limit.
+
+For calls that use an advisor, the meter shows the most recent main model usage.
+Total processed tokens can include multiple passes.
 
 When you return to an older Claude thread with a large context, Not Codex offers to compact the
 conversation before you continue. You can also select **Compact context** from the context meter,

@@ -8313,6 +8313,36 @@
       "sha": "dfdd898df9598db4b6c36df849372f3d81cbe939",
       "disposition": "port",
       "notes": "Avoid the run history walk after queue removal. The Not Codex shell receives the restored pending start at cancellation. Read only open run statuses for that thread and keep the existing wait and assigned turn exclusions."
+    },
+    {
+      "sha": "15c927899db272365623aa06b4635606156bf8e2",
+      "disposition": "port",
+      "notes": "Send the configured Claude threshold through the existing usage snapshot to the Not Codex meter."
+    },
+    {
+      "sha": "159a914d6b99e6844f2796da44a6dee101f35d59",
+      "disposition": "port",
+      "notes": "Reserve 33,000 tokens before the configured window. Suppress the threshold if the model context is at or below the window."
+    },
+    {
+      "sha": "82839de0942fbcdd94cc25241e47698bdc82f8e5",
+      "disposition": "port",
+      "notes": "Use the effective environment window before model and file defaults. Honor an explicit Not Codex window in both launch settings and the Claude process."
+    },
+    {
+      "sha": "5f95653f25ae0f5655145fa83d94d618c2951432",
+      "disposition": "port",
+      "notes": "Hide the threshold when settings or environment flags disable compaction. Refresh file settings on new turns."
+    },
+    {
+      "sha": "d01bf6e2ae7e71ff0ba0de1d0b5b721d78e83f9f",
+      "disposition": "port",
+      "notes": "Accept bounded token counts with k or m suffixes in the Claude window environment variable."
+    },
+    {
+      "sha": "e632155b3a1dcf18121cf730f393245f071fa8c9",
+      "disposition": "port",
+      "notes": "Use the last main-model iteration for Claude context and cached input. Preserve aggregate processed tokens and support older untyped SDK usage."
     }
   ]
 }

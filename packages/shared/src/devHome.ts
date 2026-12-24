@@ -13,6 +13,14 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
+export const parseGitfileTarget = (gitFileContents: string) =>
+  gitFileContents
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .find((line) => line.startsWith("gitdir:"))
+    ?.slice("gitdir:".length)
+    .trim();
+
 /**
  * A `.git` file points at the real git directory. A linked worktree's lives at
  * `<common-dir>/worktrees/<name>`; a submodule's at
@@ -25,12 +33,7 @@ import * as Path from "effect/Path";
  * rather than on the name of the directory containing it.
  */
 const pointsAtLinkedWorktree = (gitFileContents: string, path: Path.Path): boolean => {
-  const gitdir = gitFileContents
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .find((line) => line.startsWith("gitdir:"))
-    ?.slice("gitdir:".length)
-    .trim();
+  const gitdir = parseGitfileTarget(gitFileContents);
   if (gitdir === undefined || gitdir.length === 0) {
     return false;
   }

@@ -11,7 +11,6 @@
  *
  * @module provider/Drivers/ClaudeSkills
  */
-import * as NodeOS from "node:os";
 
 import type { ClaudeSettings, ServerProviderSkill } from "@notcodex/contracts";
 import { HostProcessEnvironment, HostProcessPlatform } from "@notcodex/shared/hostProcess";
@@ -22,7 +21,7 @@ import { parse as parseYamlDocument } from "yaml";
 
 import { collectComposerInlineTokens } from "@notcodex/shared/composerInlineTokens";
 import { type ClaudeSkillRoot, discoverClaudePluginRoots } from "./ClaudeSkillPlugins.ts";
-import { expandHomePath } from "../../pathExpansion.ts";
+import { resolveClaudeConfigDirPath } from "./ClaudeHome.ts";
 
 const FRONTMATTER_PATTERN = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
 
@@ -56,34 +55,6 @@ function parseSkillFrontmatter(contents: string): SkillFrontmatter {
     ...(description ? { description } : {}),
   };
 }
-
-/**
- * Resolve the Claude config directory the CLI would use, matching the
- * precedence the spawned CLI sees: the instance's `homePath` (exported as
- * `CLAUDE_CONFIG_DIR` by `makeClaudeEnvironment`), then a `CLAUDE_CONFIG_DIR`
- * already present in the process environment, then `~/.claude`.
- */
-const resolveClaudeConfigDirPath = Effect.fn("resolveClaudeConfigDirPath")(function* (
-  config: Pick<ClaudeSettings, "homePath">,
-  environment: NodeJS.ProcessEnv,
-  cwd?: string,
-): Effect.fn.Return<string, never, Path.Path> {
-  const path = yield* Path.Path;
-  const homePath = config.homePath.trim();
-  if (homePath.length > 0) {
-    return path.resolve(expandHomePath(homePath));
-  }
-  // No tilde expansion here: the spawned CLI receives this env var verbatim
-  // (env vars are never shell-expanded), so a literal `~` must stay literal
-  // for discovery to scan the same directory the runtime would. A relative
-  // value is resolved against the workspace cwd — the subprocess's own cwd —
-  // for the same reason.
-  const environmentConfigDir = environment.CLAUDE_CONFIG_DIR?.trim() ?? "";
-  if (environmentConfigDir.length > 0) {
-    return cwd ? path.resolve(cwd, environmentConfigDir) : path.resolve(environmentConfigDir);
-  }
-  return path.join(NodeOS.homedir(), ".claude");
-});
 
 /**
  * Enumerate Claude Code skills from the user config dir, workspace
