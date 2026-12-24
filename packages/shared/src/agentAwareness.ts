@@ -1,6 +1,8 @@
+import { backgroundWait } from "./backgroundTasks.ts";
 import type {
   EnvironmentId,
   OrchestrationProjectShell,
+  OrchestrationV2RunStatus,
   OrchestrationThreadShell,
   ThreadId,
 } from "@notcodex/contracts";
@@ -27,7 +29,17 @@ export interface AgentAwarenessState {
   readonly deepLink: string;
 }
 
+// Server-only context. Neither the assignment nor the remote identifiers
+// belong in a notification or a public thread snapshot.
+export interface AgentAwarenessRun {
+  readonly status: OrchestrationV2RunStatus;
+  readonly delegated: boolean;
+  readonly stopRequested: boolean;
+  readonly monitoring: boolean;
+}
+
 export interface ProjectThreadAwarenessInput {
+  readonly run?: AgentAwarenessRun | null;
   readonly environmentId: EnvironmentId;
   readonly project: Pick<OrchestrationProjectShell, "title">;
   readonly thread: Pick<
@@ -40,7 +52,9 @@ export interface ProjectThreadAwarenessInput {
     | "updatedAt"
     | "hasPendingApprovals"
     | "hasPendingUserInput"
-  >;
+    | "backgroundTasks"
+  > &
+    Partial<Pick<OrchestrationThreadShell, "settledOverride" | "archivedAt">>;
 }
 
 export function buildAgentAwarenessDeepLink(input: {
@@ -54,8 +68,14 @@ export function projectThreadAwareness(
   input: ProjectThreadAwarenessInput,
 ): AgentAwarenessState | null {
   const { environmentId, project, thread } = input;
-  const phase = resolveThreadAwarenessPhase(thread);
-  if (!phase) {
+  const phase = resolveThreadAwarenessPhase(thread, input.run);
+  if (!phase || thread.archivedAt) return null;
+  // Side chats report their own results. A delegated result is already
+  // delivered through its parent. Approvals still open on the child.
+  if (
+    (phase === "completed" || phase === "failed") &&
+    (input.run?.delegated || thread.settledOverride === "settled")
+  ) {
     return null;
   }
 
@@ -76,12 +96,30 @@ export function projectThreadAwareness(
 
 function resolveThreadAwarenessPhase(
   thread: ProjectThreadAwarenessInput["thread"],
+  run: AgentAwarenessRun | null | undefined,
 ): AgentAwarenessPhase | null {
   if (thread.hasPendingApprovals) {
     return "waiting_for_approval";
   }
   if (thread.hasPendingUserInput) {
     return "waiting_for_input";
+  }
+  const wait = backgroundWait(thread.backgroundTasks);
+  if (wait === "input") return "waiting_for_input";
+  if (run?.status === "failed") return "failed";
+  if (
+    run?.stopRequested ||
+    run?.status === "interrupted" ||
+    run?.status === "cancelled" ||
+    run?.status === "rolled_back"
+  )
+    return null;
+  if (run?.status === "running" || run?.status === "waiting") return "running";
+  if (run?.status === "starting" || run?.status === "preparing") return "starting";
+  if (run?.status === "completed") {
+    if (wait === "working") return "running";
+    if (run.monitoring) return thread.settledOverride === "settled" ? null : "running";
+    return "completed";
   }
   if (thread.session?.status === "error" || thread.latestTurn?.state === "error") {
     return "failed";
@@ -92,6 +130,7 @@ function resolveThreadAwarenessPhase(
   if (thread.session?.status === "running" || thread.latestTurn?.state === "running") {
     return "running";
   }
+  if (wait === "working") return "running";
   if (thread.latestTurn?.state === "completed") {
     return "completed";
   }

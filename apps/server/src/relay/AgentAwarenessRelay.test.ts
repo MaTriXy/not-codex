@@ -27,6 +27,9 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
+import * as FetchHttpClient from "effect/unstable/http/FetchHttpClient";
+import * as TestClock from "effect/testing/TestClock";
+import type { AgentAwarenessRun } from "@notcodex/shared/agentAwareness";
 import * as Tracer from "effect/Tracer";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -138,6 +141,19 @@ describe.sequential("signRelayAgentActivityPublishProof", () => {
     expect(AgentAwarenessRelay.eventThreadId(event)).toBe(threadId);
   });
 
+  it("refreshes waits and settlement without replaying a dismissed completion", () => {
+    const publish = (type: string, kind?: string) =>
+      AgentAwarenessRelay.shouldPublishAgentAwarenessEvent({
+        aggregateKind: "thread",
+        type,
+        payload: { activity: { kind } },
+      } as unknown as OrchestrationEvent);
+    for (const kind of ["task.started", "task.updated", "task.completed"])
+      expect(publish("thread.activity-appended", kind)).toBe(true);
+    expect(publish("thread.settled")).toBe(true);
+    for (const type of ["thread.unsettled", "thread.snoozed", "thread.unsnoozed"])
+      expect(publish(type)).toBe(false);
+  });
   it("does not publish start intents, streaming content, or non-awareness activity events", () => {
     const now = "2026-05-25T00:00:00.000Z";
     const base = {
@@ -556,10 +572,117 @@ describe.sequential("signRelayAgentActivityPublishProof", () => {
     ),
   );
 
+  it.effect("clears a finished linked activity and alerts again for independent work", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const secrets = makeMemorySecretStore();
+        yield* secrets.setString(RELAY_URL_SECRET, "https://transport.example.test");
+        yield* secrets.setString(RELAY_ISSUER_SECRET, "https://issuer.example.test");
+        yield* secrets.setString(RELAY_ENVIRONMENT_CREDENTIAL_SECRET, "relay-credential");
+        yield* secrets.setString(PUBLISH_AGENT_ACTIVITY_SECRET, "true");
+        const environmentId = "env" as EnvironmentId;
+        const id = "child" as ThreadId;
+        const projectId = "project" as ProjectId;
+        const updatedAt = "2026-05-25T00:00:00.000Z";
+        const thread: OrchestrationThreadShell = {
+          id,
+          projectId,
+          title: "Child",
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          latestTurn: null,
+          session: null,
+          createdAt: updatedAt,
+          updatedAt,
+          archivedAt: null,
+          settledOverride: null,
+          settledAt: null,
+          latestUserMessageAt: null,
+          hasPendingApprovals: false,
+          hasPendingUserInput: false,
+          hasActionableProposedPlan: false,
+        };
+        let run: AgentAwarenessRun = {
+          status: "running",
+          delegated: true,
+          stopRequested: false,
+          monitoring: false,
+        };
+        let approval = false;
+        const requests: (string | null)[] = [];
+        const transport = (async (_input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+          const body = (await new Response(init?.body).json()) as {
+            state: RelayAgentActivityState | null;
+          };
+          requests.push(body.state?.phase ?? null);
+          return Response.json({ ok: true, deliveries: [] });
+        }) as typeof fetch;
+        const layer = Layer.mergeAll(
+          Layer.succeed(ServerSecretStore.ServerSecretStore, secrets.store),
+          Layer.mock(ServerEnvironment.ServerEnvironment)({
+            getEnvironmentId: Effect.succeed(environmentId),
+          }),
+          Layer.mock(OrchestrationEngineService)({ streamDomainEvents: Stream.empty }),
+          Layer.mock(ProjectionSnapshotQuery)({
+            getAwarenessThreadById: () =>
+              Effect.succeed({
+                thread: Option.some({ ...thread, hasPendingApprovals: approval }),
+                run,
+              }),
+            getProjectShellById: () =>
+              Effect.succeed(
+                Option.some({
+                  id: projectId,
+                  title: "Project",
+                  workspaceRoot: "/repo",
+                  repositoryIdentity: null,
+                  defaultModelSelection: null,
+                  scripts: [],
+                  createdAt: updatedAt,
+                  updatedAt,
+                }),
+              ),
+          }),
+          NodeServices.layer,
+        );
+        yield* Effect.gen(function* () {
+          const relay = yield* AgentAwarenessRelay.make.pipe(Effect.provide(layer));
+          const publish = () => relay.publishThread(id);
+          yield* publish();
+          approval = true;
+          yield* publish();
+          approval = false;
+          run = { ...run, status: "completed" };
+          yield* publish();
+          expect(requests).toEqual(["running", "waiting_for_approval"]);
+          yield* TestClock.adjust("6 seconds");
+          yield* relay.drain;
+          run = { ...run, status: "failed" };
+          yield* publish();
+          expect(requests).toEqual(["running", "waiting_for_approval", null]);
+          run = { ...run, status: "running", delegated: false };
+          yield* publish();
+          run = { ...run, status: "completed" };
+          yield* publish();
+          yield* publish();
+          expect(requests).toEqual([
+            "running",
+            "waiting_for_approval",
+            null,
+            "running",
+            "completed",
+          ]);
+        }).pipe(Effect.provideService(FetchHttpClient.Fetch, transport));
+      }).pipe(Effect.provideService(RelayClientTracer, Option.none())),
+    ),
+  );
+
   it.effect("publishes agent activity to the relay transport URL, not the relay issuer", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const originalFetch = globalThis.fetch;
         const context = yield* Effect.context<never>();
         const runFork = Effect.runForkWith(context);
         const events = yield* Queue.unbounded<OrchestrationEvent>();
@@ -645,7 +768,7 @@ describe.sequential("signRelayAgentActivityPublishProof", () => {
           },
         } satisfies ExecutionEnvironmentDescriptor;
 
-        globalThis.fetch = ((input: Parameters<typeof fetch>[0]) => {
+        const transport = ((input: Parameters<typeof fetch>[0]) => {
           const url = new URL(
             typeof input === "string" || input instanceof URL
               ? input
@@ -654,11 +777,6 @@ describe.sequential("signRelayAgentActivityPublishProof", () => {
           runFork(Deferred.succeed(fetchSeen, url));
           return Promise.resolve(Response.json({ ok: true, deliveries: [] }));
         }) as unknown as typeof fetch;
-        yield* Effect.addFinalizer(() =>
-          Effect.sync(() => {
-            globalThis.fetch = originalFetch;
-          }),
-        );
 
         const layer = Layer.mergeAll(
           Layer.succeed(ServerSecretStore.ServerSecretStore, secrets.store),
@@ -723,6 +841,7 @@ describe.sequential("signRelayAgentActivityPublishProof", () => {
               Layer.provideMerge(NodeServices.layer),
             ),
           ),
+          Effect.provideService(FetchHttpClient.Fetch, transport),
           Effect.provideService(RelayClientTracer, Option.some(collectingTracer(productSpans))),
           Effect.withTracer(collectingTracer(userSpans)),
         );

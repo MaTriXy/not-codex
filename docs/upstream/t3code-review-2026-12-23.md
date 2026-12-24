@@ -2431,7 +2431,7 @@ If the provider returns the instruction unread, transfer its receipt to the new 
 Check the grant again before recovery. Keep a revoked instruction out of the queue.
 
 The receiver reports the answer from the selected provider turn.
-Tracking the source of each background notification still needs review.
+The relay checks each background job against its original provider turn.
 
 ### Linked questions
 
@@ -2465,7 +2465,7 @@ Keep task status available on the parent while the receiving server reconnects.
 
 Open the child with the device's own connection to the receiving server.
 Send stop requests through the original parent and link.
-Review sidebar grouping, timeline tooltips and notification ownership separately.
+Review sidebar grouping and timeline tooltips separately.
 
 ### Parent and child navigation
 
@@ -2482,7 +2482,23 @@ Keep the new turn separate from the old result and its stop controls.
 
 Show a parent link only when the device can resolve one unambiguous parent.
 Recheck the parent title when it changes. Avoid refreshing the child on unrelated parent edits.
-Review notification ownership and automatic settlement before grouping children under parents by default.
+Review automatic settlement before grouping children under parents by default.
+
+## Relay notifications for delegated runs
+
+The opt-in relay reads the thread and current V2 run in one transaction.
+Migration 078 indexes run selection, stop events and provider turns.
+A child can request approval or input. Its parent reports the final result.
+Detached work and independent turns on the same thread can report their own results.
+The relay sends no task or peer identifiers in the notification.
+
+For background updates, match each job to its original provider and thread.
+Suppress the final alert only when every job belongs to a delegated run.
+Keep an active monitor visible while it produces more output.
+Stop and settlement clear finished work. A queued cancellation leaves the active run alone.
+
+The transport test uses an isolated relay client and a test clock.
+Review pull request watches and routing for side chat questions separately.
 
 ## Continuing the review
 

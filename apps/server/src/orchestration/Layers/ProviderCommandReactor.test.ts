@@ -678,6 +678,7 @@ describe("ProviderCommandReactor", () => {
       engine,
       taskPanel: (parent: ThreadId) => runEffect(snapshotQuery.getDelegatedTasks!(parent)),
       relationships: () => runEffect(snapshotQuery.getTaskRelationships!()),
+      awareness: (id: ThreadId) => runEffect(snapshotQuery.getAwarenessThreadById!(id)),
       watchRelationships: (seen: (readonly TaskRelationship[])[]) =>
         runEffect(
           subscribeTaskRelationships(engine, snapshotQuery).pipe(
@@ -1197,6 +1198,55 @@ describe("ProviderCommandReactor", () => {
 
   const wakeSelection = { instanceId: ProviderInstanceId.make("team-claude"), model: "original" };
 
+  it.each(["owned", "mixed", "detached"] as const)(
+    "resolves the task owner of a %s background wake",
+    async (mode) => {
+      const h = await createHarness({ threadModelSelection: wakeSelection });
+      const first = backgroundWake("prior");
+      await h.runEffect(h.engine.dispatch(first));
+      const prior = (await h.history()).runs[0]!;
+      const sql = await h.peerSql();
+      // Seed the receiving server's durable receipt for the previous turn.
+      await h.runEffect(sql`INSERT INTO peer_received_tasks(client_id,task_id,thread_id,run_id,fingerprint,detached)
+      VALUES('client','source',${first.threadId},${prior.id},'fingerprint',${Number(mode === "detached")})`);
+      await h.runEffect(
+        h.engine.dispatch({
+          type: "thread.activity.append",
+          threadId: first.threadId,
+          commandId: CommandId.make("start-build"),
+          createdAt: first.createdAt,
+          activity: {
+            id: EventId.make("start-build"),
+            createdAt: first.createdAt,
+            turnId: first.session.activeTurnId,
+            kind: "task.started",
+            tone: "info",
+            summary: "build",
+            payload: { taskId: "build", taskType: "local_bash" },
+          },
+        }),
+      );
+      await h.runEffect(h.engine.dispatch(finishWake(first)));
+      const next = backgroundWake("next");
+      await h.runEffect(
+        h.engine.dispatch({
+          ...next,
+          backgroundWake: {
+            ...next.backgroundWake,
+            taskIds:
+              mode === "mixed"
+                ? [...next.backgroundWake.taskIds, RuntimeTaskId.make("unknown")]
+                : next.backgroundWake.taskIds,
+          },
+        }),
+      );
+      await h.runEffect(h.engine.dispatch(finishWake(next)));
+      expect((await h.awareness(next.threadId)).run).toMatchObject({
+        status: "completed",
+        delegated: mode === "owned",
+      });
+    },
+  );
   it("records one provider wake without a prompt or delivery and settles its own attempt", async () => {
     const h = await createHarness({ threadModelSelection: wakeSelection });
     const start = backgroundWake();
@@ -1226,6 +1276,19 @@ describe("ProviderCommandReactor", () => {
       runs: [{ status: "completed", activeAttemptId: null }],
       attempts: [{ status: "completed" }],
     });
+    const monitor = {
+      threadId: start.threadId,
+      taskId: "monitor",
+      taskType: "monitor",
+      status: undefined,
+    };
+    h.liveness.recordTaskLiveness({ ...monitor, kind: "started" });
+    expect((await h.awareness(start.threadId)).run).toMatchObject({
+      monitoring: true,
+      status: "completed",
+    });
+    h.liveness.recordTaskLiveness({ ...monitor, kind: "completed" });
+    expect((await h.awareness(start.threadId)).run?.monitoring).toBe(false);
     expect((await h.detail())?.messages).toEqual([]);
     expect(h.sendTurn).not.toHaveBeenCalled();
     expect(h.startSession).not.toHaveBeenCalled();
@@ -1283,7 +1346,15 @@ describe("ProviderCommandReactor", () => {
     expect(h.sendTurn).not.toHaveBeenCalled();
 
     await h.runEffect(h.engine.dispatch(finishWake(start)));
+    expect((await h.awareness(start.threadId)).run).toMatchObject({
+      stopRequested: true,
+      status: "interrupted",
+    });
     await h.runEffect(h.engine.dispatch(backgroundWake("wake-2")));
+    expect((await h.awareness(start.threadId)).run).toMatchObject({
+      stopRequested: false,
+      status: "running",
+    });
     await h.drain();
     expect((await h.history()).runs.slice(1)).toMatchObject([
       { status: "queued", queueHeld: true },
@@ -7483,6 +7554,7 @@ describe("ProviderCommandReactor", () => {
     "unread",
     "unread-revoked",
     "promote",
+    "independent",
     "promote-cancel",
     "promote-unread",
     "manual-steer",
@@ -7524,6 +7596,30 @@ describe("ProviderCommandReactor", () => {
     await waitFor(async () => (await h.history(0, threadId)).runs[0]?.status === "running");
     const turn = { ...turnFor("thread-1"), threadId };
     await makeActiveSessionSetter(h, turn, instance)(turnId);
+    expect((await h.awareness(threadId)).run).toMatchObject({ status: "running", delegated: true });
+    if (mode === "independent") {
+      await finishTaskTurn(h, threadId, turnId, "Task complete.");
+      expect((await h.awareness(threadId)).run).toMatchObject({
+        status: "completed",
+        delegated: true,
+      });
+      h.sendTurn.mockImplementationOnce(() => Effect.succeed({ threadId, turnId: nextTurn }));
+      await h.runEffect(
+        h.engine.dispatch({
+          ...queueAfterActive("mine"),
+          threadId,
+          dispatchMode: { type: "start_immediately" },
+        }),
+      );
+      await waitFor(async () => (await h.history(0, threadId)).runs[1]?.status === "running");
+      await makeActiveSessionSetter(h, turn, instance)(nextTurn);
+      await finishTaskTurn(h, threadId, nextTurn, "Personal turn.");
+      expect((await h.awareness(threadId)).run).toMatchObject({
+        status: "completed",
+        delegated: false,
+      });
+      return;
+    }
     const follow: PeerSend = {
       taskId,
       sourceTaskId,
@@ -7600,6 +7696,7 @@ describe("ProviderCommandReactor", () => {
           dispatchMode: { type: "steer_active", targetRunId: first.runId },
         }),
       );
+      expect((await h.awareness(threadId)).run?.delegated).toBe(false);
       await expect(check(sourceTaskId)).rejects.toThrow();
       await expect(check(taskId)).rejects.toThrow();
       await expect(send("worker", { taskId: "remote-" + "4".repeat(64) })).rejects.toThrow();
@@ -7696,6 +7793,10 @@ describe("ProviderCommandReactor", () => {
     await waitFor(async () => (await check(taskId)).status === "running", 3000);
     await makeActiveSessionSetter(h, turn, instance)(nextTurn);
     await finishTaskTurn(h, threadId, nextTurn, "Second.");
+    expect((await h.awareness(threadId)).run).toMatchObject({
+      status: "completed",
+      delegated: true,
+    });
     expect(await check(taskId)).toMatchObject({
       summary: "Second.",
       workState: "result_available",
@@ -9336,6 +9437,10 @@ describe("ProviderCommandReactor", () => {
             createdAt: turn.createdAt,
           });
           h.liveness.recordTaskLiveness({ ...task, kind: "updated", wait: "working" });
+          expect((await h.awareness(threadId)).run).toMatchObject({
+            delegated: true,
+            status: "completed",
+          });
           expect(await h.relationships()).toMatchObject([
             { childThreadId: threadId, status: "working" },
           ]);
@@ -9778,6 +9883,7 @@ describe("ProviderCommandReactor", () => {
       await waitFor(async () => (await h.history()).runs[0]?.status === "running");
       await makeActiveSessionSetter(h, turn, instanceId)("turn-1");
       const seen: DelegatedTaskSnapshot[] = [];
+      expect((await h.awareness(scope.threadId)).run?.delegated).toBe(false);
       const edges: (readonly TaskRelationship[])[] = [];
       await h.watchRelationships(edges);
       await h.watchTasks(scope.threadId, seen);
@@ -9812,6 +9918,10 @@ describe("ProviderCommandReactor", () => {
         },
       ]);
       expect((await h.taskPanel(threadId)).tasks).toEqual([]);
+      expect((await h.awareness(threadId)).run).toMatchObject({
+        delegated: true,
+        status: "running",
+      });
       await h.runEffect(
         h.engine.dispatch({
           type: "thread.activity.append",

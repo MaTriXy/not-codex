@@ -32,6 +32,7 @@ export type ThreadBackgroundLiveness = "working" | "monitoring" | null;
 interface ThreadLivenessState {
   readonly working: Set<string>;
   readonly tasks: Map<string, BackgroundTaskRef>;
+  readonly watches: Set<string>;
   readonly monitors: Set<string>;
 }
 
@@ -74,6 +75,9 @@ export class ThreadBackgroundLivenessService extends Context.Service<
 
     readonly getBackgroundTasks: (threadId: string) => ReadonlyArray<BackgroundTaskRef> | null;
 
+    /** A monitor wake must not announce completion for each output line. */
+    readonly hasMonitor: (threadId: string) => boolean;
+
     /** Session death orphans all of a thread's background work. */
     readonly clearThreadLiveness: (threadId: string) => void;
 
@@ -95,6 +99,7 @@ export function make(): ThreadBackgroundLivenessService["Service"] {
     }
     const created: ThreadLivenessState = {
       working: new Set(),
+      watches: new Set(),
       monitors: new Set(),
       tasks: new Map(),
     };
@@ -111,6 +116,7 @@ export function make(): ThreadBackgroundLivenessService["Service"] {
     if (!state) {
       return;
     }
+    state.watches.delete(taskId);
     state.tasks.delete(taskId);
     state.working.delete(taskId);
     state.monitors.delete(taskId);
@@ -158,6 +164,8 @@ export function make(): ThreadBackgroundLivenessService["Service"] {
       }
 
       const state = stateFor(input.threadId);
+      if (taskType === "monitor" || taskType === "monitor_mcp") state.watches.add(input.taskId);
+      else if (taskType !== undefined) state.watches.delete(input.taskId);
       state.working.delete(input.taskId);
       state.monitors.delete(input.taskId);
       if (taskType === "local_bash" || taskType === "mcp_task") {
@@ -192,6 +200,7 @@ export function make(): ThreadBackgroundLivenessService["Service"] {
       stateByThreadId.delete(threadId);
     },
 
+    hasMonitor: (id) => (stateByThreadId.get(id)?.watches.size ?? 0) > 0,
     getThreadBackgroundLiveness: (threadId) => {
       const state = stateByThreadId.get(threadId);
       if (!state) {
