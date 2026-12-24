@@ -2138,6 +2138,13 @@ A thread without an explicit link still needs live ownership information before 
 The desktop and web clients retain the existing three-day inactivity default.
 Server-wide automatic settlement, review watches and automatic stack expansion remain open.
 
+### Release notes before restart
+
+For `1ec560eed9`, both Not Codex sidebars and Settings show release notes before a restart.
+The renderer keeps the notes with their confirmation until the dialog closes.
+The app displays the existing warning if the release has no notes.
+The existing nightly tooltip uses the same list. The desktop bridge still receives plain data.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `c50b0b4ef8`. The

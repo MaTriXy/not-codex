@@ -1,3 +1,12 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { confirmDesktopUpdate } from "./DesktopUpdateConfirmation";
+import {
+  completeConfirmDialogClose,
+  readConfirmDialogState,
+  registerConfirmDialogHost,
+  requestConfirmDialog,
+  respondToConfirmDialog,
+} from "../confirmDialog";
 import { describe, expect, it } from "vite-plus/test";
 import type { DesktopUpdateActionResult, DesktopUpdateState } from "@notcodex/contracts";
 
@@ -31,6 +40,58 @@ const baseState: DesktopUpdateState = {
   errorContext: null,
   canRetry: false,
 };
+
+describe("desktop restart confirmation", () => {
+  it("shows release notes as text only while the matching confirmation is active", async () => {
+    const unregister = registerConfirmDialogHost();
+    try {
+      const earlier = requestConfirmDialog("Delete this thread?", { variant: "destructive" });
+      const confirmed = confirmDesktopUpdate({
+        ...baseState,
+        status: "downloaded",
+        downloadedVersion: "1.2.0",
+        releaseNotes: [
+          { version: "1.2.0", items: ["Fix reconnects", "<b>plain text</b>"] },
+          { version: "1.1.0", items: ["Keep threads active"] },
+        ],
+      });
+      const later = confirmDesktopUpdate({
+        ...baseState,
+        status: "downloaded",
+        downloadedVersion: "1.3.0",
+      });
+      const content = () => {
+        const state = readConfirmDialogState();
+        return state.status === "idle" ? "" : renderToStaticMarkup(state.details);
+      };
+      expect(content()).toBe("");
+      respondToConfirmDialog(false);
+      expect(await earlier).toBe(false);
+      completeConfirmDialogClose();
+      expect(readConfirmDialogState()).toMatchObject({
+        message: expect.stringContaining("1.2.0 and restart Not Codex?"),
+      });
+      const notes = content();
+      expect(notes).toContain("Update release notes");
+      expect(notes).toContain("Fix reconnects");
+      expect(notes).toContain("Changes in 1.1.0");
+      expect(notes).toContain("&lt;b&gt;plain text&lt;/b&gt;");
+      respondToConfirmDialog(false);
+      expect(await confirmed).toBe(false);
+      expect(content()).toBe(notes);
+      completeConfirmDialogClose();
+      expect(content()).toBe("");
+      respondToConfirmDialog(true);
+      expect(await later).toBe(true);
+      completeConfirmDialogClose();
+    } finally {
+      unregister();
+    }
+  });
+  it("does not authorize a restart without a confirmation host", async () => {
+    expect(await confirmDesktopUpdate(baseState)).toBe(false);
+  });
+});
 
 describe("desktop update button state", () => {
   it("shows a download action when an update is available", () => {

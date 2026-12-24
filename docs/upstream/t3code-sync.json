@@ -6755,6 +6755,11 @@
       "notes": "Pause queued reads by project and host. Respect a busy retry interval. The GitHub CLI reports quota exhaustion without a reset timestamp, so that pause currently lasts fifteen minutes."
     },
     {
+      "sha": "1ec560eed91f1a839d88492f4991eb3fa99239ad",
+      "disposition": "port",
+      "notes": "Show the downloaded release notes in the restart confirmation for both Not Codex sidebar layouts and the Settings page. Keep the task interruption warning and require an explicit confirmation."
+    },
+    {
       "sha": "4e0c6b6833f0b7659bb8149b30b1cad8e57ca8f9",
       "disposition": "port",
       "notes": "Show Type your answer for free-text questions in the Not Codex mobile card. Preserve empty choices from the provider through the shared client parser. Not Codex uses the Expo mobile app."

@@ -1,21 +1,19 @@
+import type { ReactNode } from "react";
 import type { ConfirmDialogOptions, ConfirmDialogVariant } from "@notcodex/contracts";
+
+type DialogDetails = {
+  readonly details?: ReactNode;
+};
+type ConfirmationContent = DialogDetails & {
+  readonly message: string;
+  readonly variant: ConfirmDialogVariant;
+};
 
 export type ConfirmDialogState =
   | { readonly status: "idle" }
-  | {
-      readonly status: "confirming";
-      readonly message: string;
-      readonly variant: ConfirmDialogVariant;
-    }
-  | {
-      readonly status: "closing";
-      readonly message: string;
-      readonly variant: ConfirmDialogVariant;
-    };
+  | (ConfirmationContent & { readonly status: "confirming" | "closing" });
 
-type PendingConfirmation = {
-  readonly message: string;
-  readonly variant: ConfirmDialogVariant;
+type PendingConfirmation = ConfirmationContent & {
   readonly resolve: (confirmed: boolean) => void;
 };
 
@@ -65,7 +63,7 @@ export function registerConfirmDialogHost(): () => void {
 /** Returns undefined when no themed host is mounted so callers can fail closed. */
 export function requestConfirmDialog(
   message: string,
-  options?: ConfirmDialogOptions,
+  options?: ConfirmDialogOptions & DialogDetails,
 ): Promise<boolean> | undefined {
   if (registeredHostCount === 0) return undefined;
 
@@ -73,6 +71,7 @@ export function requestConfirmDialog(
     const pending = {
       message,
       variant: options?.variant ?? "default",
+      details: options?.details,
       resolve,
     } satisfies PendingConfirmation;
 
@@ -82,7 +81,7 @@ export function requestConfirmDialog(
     }
 
     activeConfirmation = pending;
-    publish({ status: "confirming", message, variant: pending.variant });
+    publish({ status: "confirming", message, variant: pending.variant, details: pending.details });
   });
 }
 
@@ -92,7 +91,7 @@ export function respondToConfirmDialog(confirmed: boolean): void {
   const confirmation = activeConfirmation;
   activeConfirmation = null;
   confirmation.resolve(confirmed);
-  publish({ status: "closing", message: state.message, variant: state.variant });
+  publish({ ...state, status: "closing" });
 }
 
 export function completeConfirmDialogClose(): void {
@@ -105,7 +104,12 @@ export function completeConfirmDialogClose(): void {
   }
 
   activeConfirmation = next;
-  publish({ status: "confirming", message: next.message, variant: next.variant });
+  publish({
+    status: "confirming",
+    message: next.message,
+    variant: next.variant,
+    details: next.details,
+  });
 }
 
 export function resetConfirmDialogForTests(): void {
