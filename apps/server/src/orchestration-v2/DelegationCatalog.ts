@@ -264,11 +264,45 @@ export function describeProviderList(
   });
 }
 
+// A saved option can affect approvals. Only copy model controls that the
+// selected provider advertises, never agent modes or prompt-injected values.
+const savedModelControls = new Set([
+  "reasoningEffort",
+  "effort",
+  "thinking",
+  "variant",
+  "serviceTier",
+  "fast",
+  "fastMode",
+  "contextWindow",
+]);
+function savedOptions(
+  selections: readonly (ModelSelection | null)[],
+  provider: ServerProvider,
+  model: ServerProviderModel | undefined,
+) {
+  if (!model) return;
+  const saved = selections.find(
+    (item) =>
+      item?.instanceId === provider.instanceId &&
+      item.options !== undefined &&
+      resolveSelectableModel(provider.driver, item.model, provider.models) === model.slug,
+  );
+  const descriptors = model.capabilities?.optionDescriptors;
+  const options = saved?.options?.filter(({ id, value }) => {
+    if (!savedModelControls.has(id)) return false;
+    const descriptor = descriptors?.find((d) => d.id === id);
+    return descriptor && optionInfo(descriptor).values.includes(value);
+  });
+  return options?.length ? options : undefined;
+}
+
 export function resolveChildSelection(
   entries: readonly Entry[],
   inherited: ModelSelection | undefined,
   target?: Target,
   preferences?: Preferences,
+  defaults: readonly (ModelSelection | null)[] = [],
 ): ModelSelection | string {
   const same = entries.find((e) => e.provider.instanceId === inherited?.instanceId);
   const entry = target?.providerInstanceId
@@ -319,10 +353,15 @@ export function resolveChildSelection(
       "Select a model from orchestrator_capabilities. Available models include " + choices + "."
     );
   }
-  const advertised = provider.models.find((m) => m.slug === model);
+  const slug = resolveSelectableModel(provider.driver, model, provider.models) ?? model;
+  const advertised = provider.models.find((m) => m.slug === slug);
   const overrides = requestedOptions(target);
   const held =
-    inheritProvider && model === inherited.model ? knownOptions(inherited, advertised) : undefined;
+    inheritProvider &&
+    (resolveSelectableModel(provider.driver, inherited.model, provider.models) ??
+      inherited.model) === slug
+      ? knownOptions(inherited, advertised)
+      : savedOptions(defaults, provider, advertised);
   if (!overrides) return { instanceId, model, ...(held ? { options: held } : {}) };
   const options = new Map((overrides.length ? (held ?? []) : []).map((o) => [o.id, o]));
   const seen = new Set<string>();

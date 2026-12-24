@@ -387,6 +387,14 @@ export const makeRemoteDelegation = Effect.gen(function* () {
         isolation: input.isolation ?? "shared",
         target: {
           ...selection,
+          // Keep an inherited selection with no options clear on the receiver.
+          // Never forward private local options to another environment.
+          ...(selection.options === undefined &&
+          provider.providerInstanceId === inherited.instanceId &&
+          model === inherited.model &&
+          !inherited.options?.length
+            ? { options: [] }
+            : {}),
           providerInstanceId: provider.providerInstanceId,
           ...(model ? { model } : {}),
         },

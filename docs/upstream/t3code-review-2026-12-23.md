@@ -3108,6 +3108,18 @@ Delegation, worktree moves and pull request updates retain their original owners
 Review delegated notifications and pull request watches separately.
 Keep peer access and user read state separate from the current session tool.
 
+## Model settings for delegated tasks
+
+For `09a843f172`, use the existing Not Codex project default and server default as the two sources of saved options.
+Not Codex has no separate fallback model setting.
+Match the provider instance and model before applying saved effort, speed or context settings.
+A matching local parent takes priority, including a parent with no options.
+Send the options with the provider turn. Codex can reset effort when it applies the interaction mode.
+Explicit overrides take priority over saved values. An empty options map clears them.
+Skip obsolete values, instructions inserted into prompts and saved agent modes.
+A linked server reads its own settings after checking the project grant.
+A retry keeps the original selection even if the saved options change.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `d35c71d1b9`. The

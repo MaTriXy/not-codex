@@ -1,3 +1,4 @@
+import { ServerSettingsService } from "../serverSettings.ts";
 import { receivedQuestions } from "./ReceivedQuestions.ts";
 import { decodeQuestion, matchAnswers } from "../orchestration-v2/DelegatedQuestions.ts";
 import type { PeerQuestion } from "./TaskProtocol.ts";
@@ -28,6 +29,7 @@ import {
   makeDelegationCatalog,
   makeDelegationModelPreferences,
   resolveChildSelection,
+  requestedOptions,
 } from "../orchestration-v2/DelegationCatalog.ts";
 import { peerCrypto } from "./PeerAuth.ts";
 import { makeTaskGrant } from "./TaskGrant.ts";
@@ -49,6 +51,7 @@ export const makeIncomingTasks = Effect.gen(function* () {
   const engine = yield* OrchestrationEngineService;
   const query = yield* ProjectionSnapshotQuery;
   const catalog = yield* makeDelegationCatalog;
+  const settings = yield* ServerSettingsService;
   const preferences = yield* makeDelegationModelPreferences;
   const { digest } = yield* peerCrypto;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -133,12 +136,23 @@ export const makeIncomingTasks = Effect.gen(function* () {
     const fingerprint = yield* digest(yield* encode(request));
     const existing = yield* lookup(clientId, taskId);
     if (!existing) {
-      const candidates = yield* catalog(false, target);
-      const selected = resolveChildSelection(candidates, undefined, target, yield* preferences());
-      if (typeof selected === "string") return yield* refuse(selected);
-      // Agent-specific mode selections can bypass a supervised provider's defaults.
-      if (runtimeMode !== "full-access" && selected.options?.length)
+      // A supervised caller cannot supply options. The receiving server
+      // can still apply its own saved model controls within the grant.
+      if (runtimeMode !== "full-access" && requestedOptions(target)?.length)
         return yield* refuse("Use the default model options for supervised remote tasks.");
+      const candidates = yield* catalog(false, target);
+      const project = yield* query
+        .getProjectShellById(projectId)
+        .pipe(Effect.mapError(() => refuse("Could not read the granted project.")));
+      if (Option.isNone(project)) return yield* refuse("The granted project is unavailable.");
+      const defaults = yield* settings.getSettings.pipe(
+        Effect.mapError(() => refuse("Could not read the default model.")),
+      );
+      const selected = resolveChildSelection(candidates, undefined, target, yield* preferences(), [
+        project.value.defaultModelSelection,
+        defaults.defaultModelSelection,
+      ]);
+      if (typeof selected === "string") return yield* refuse(selected);
       const key = yield* digest(clientId + ":" + taskId);
       const workspaceStrategy =
         request.isolation === "worktree"
