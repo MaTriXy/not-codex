@@ -6,7 +6,10 @@ import { failedDeliveries } from "../../orchestration-v2/PreparedRun.ts";
 import { makeLinkedTaskFeed } from "../../peer/LinkedTaskFeed.ts";
 import { readAwarenessRun } from "../../orchestration-v2/RunAwareness.ts";
 import { readTaskRelationships } from "../../orchestration-v2/TaskRelationships.ts";
-import { readDelegatedTasks } from "../../orchestration-v2/DelegatedTaskFeed.ts";
+import {
+  delegatedStopTarget,
+  readDelegatedTasks,
+} from "../../orchestration-v2/DelegatedTaskFeed.ts";
 import { makeRunProjection } from "../../orchestration-v2/RunProjection.ts";
 import {
   ChatAttachment,
@@ -3011,6 +3014,11 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
     getTaskRelationships: () =>
       readTaskRelationships(sql, getBackgroundWait).pipe(
         Effect.mapError(toPersistenceSqlError("ProjectionSnapshotQuery.getTaskRelationships")),
+      ),
+    getDelegatedStopTarget: (input) =>
+      delegatedStopTarget(sql, input).pipe(
+        Effect.map(([task]) => task),
+        Effect.mapError(toPersistenceSqlError("ProjectionSnapshotQuery.getDelegatedStopTarget")),
       ),
     getDelegatedTasks: (threadId) =>
       readDelegatedTasks(sql, threadId, getBackgroundWait).pipe(

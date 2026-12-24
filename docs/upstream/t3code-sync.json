@@ -6821,8 +6821,8 @@
     },
     {
       "sha": "e9a4ca6e829de5b0e38f3851ed28dc782e9cfbaa",
-      "disposition": "defer",
-      "notes": "Claude stops use the active thread binding and launch ID without reading run history. Review app-owned delegated tasks separately. They must distinguish an orphaned follow-up from a child run that can still deliver a result."
+      "disposition": "port",
+      "notes": "Stop one local launch through its indexed child and open runs. Match remote receipts in one guarded write. Local follow-ups bind to a run at dispatch. Live instructions share their owner. Preserve result delivery and native Claude launch checks."
     },
     {
       "sha": "8c777fbfade340f2092c011483c7fb0cde44c675",

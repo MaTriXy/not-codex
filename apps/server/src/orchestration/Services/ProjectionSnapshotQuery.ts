@@ -20,6 +20,8 @@ import type {
   OrchestrationThreadDetailWindow,
   OrchestrationThreadShell,
   DelegatedTaskSnapshot,
+  DelegatedTaskSummary,
+  StopSubagentInput,
   OrchestrationV2RunHistory,
   OrchestrationV2RunHistoryInput,
   ProjectId,
@@ -187,6 +189,12 @@ export interface ProjectionSnapshotQueryShape {
   >;
   readonly getTaskRelationships?: () => Effect.Effect<
     readonly import("@notcodex/contracts").TaskRelationship[],
+    ProjectionRepositoryError
+  >;
+  readonly getDelegatedStopTarget?: (
+    input: StopSubagentInput,
+  ) => Effect.Effect<
+    Pick<DelegatedTaskSummary, "childThreadId" | "status"> | undefined,
     ProjectionRepositoryError
   >;
   readonly getDelegatedTasks?: (

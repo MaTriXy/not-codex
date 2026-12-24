@@ -33,13 +33,20 @@ export function needsBackgroundInput(
   );
 }
 
+export const STOPPABLE_TASK_STATUSES: readonly string[] = [
+  "preparing",
+  "queued",
+  "starting",
+  "running",
+];
+
 /** Interrupt only the original launch. Background work belongs to its provider. */
 export function canStopDelegatedTask(task: DelegatedTaskSummary | LinkedTaskSummary): boolean {
   return (
     !("stopping" in task && task.stopping) &&
     !task.archived &&
     !task.background &&
-    ["preparing", "queued", "starting", "running"].includes(task.status)
+    STOPPABLE_TASK_STATUSES.includes(task.status)
   );
 }
 
