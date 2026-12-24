@@ -46,6 +46,8 @@ import {
   failEnvironmentInternal,
 } from "./auth/http.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
+import { OrchestrationEngineService } from "./orchestration/Services/OrchestrationEngine.ts";
+import { withEventLogDescriptor } from "./orchestration-v2/EventLog.ts";
 import { browserApiCorsAllowedHeaders, browserApiCorsAllowedMethods } from "./httpCors.ts";
 import { buildTimeClerkPublishableKey } from "./cloud/publicConfig.ts";
 
@@ -326,11 +328,12 @@ export const serverEnvironmentHttpApiLayer = HttpApiBuilder.group(
   "metadata",
   Effect.fnUntraced(function* (handlers) {
     const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
+    const engine = yield* OrchestrationEngineService;
     return handlers.handle(
       "descriptor",
       Effect.fn("environment.metadata.descriptor")(function* (args) {
         yield* annotateEnvironmentRequest(args.endpoint.name);
-        return yield* serverEnvironment.getDescriptor;
+        return withEventLogDescriptor(yield* serverEnvironment.getDescriptor, engine.eventLog);
       }, traceRelayRequest),
     );
   }),

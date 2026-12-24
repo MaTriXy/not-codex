@@ -7143,12 +7143,17 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
             },
           },
         });
+        const url = yield* getHttpServerUrl("/.well-known/notcodex/environment");
+        const descriptor = yield* responseJsonEffect<{ databaseMigration: number }>(
+          yield* fetchEffect(url),
+        );
+        assert.equal(descriptor.databaseMigration, 81);
         const wsUrl = yield* getWsServerUrl("/ws");
         yield* Effect.scoped(
           withWsRpcClient(wsUrl, (client) =>
             Effect.gen(function* () {
               const config = yield* client[WS_METHODS.serverGetConfig]({});
-              assert.equal(config.environment.databaseMigration, 81);
+              assert.equal(config.environment.databaseMigration, descriptor.databaseMigration);
               const subscribe = client[ORCHESTRATION_WS_METHODS.subscribeShell];
               const held = {
                 afterSequence: 6,
@@ -7193,6 +7198,62 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
           ),
         );
       }).pipe(Effect.provide(NodeHttpServer.layerTest), TestClock.withLive),
+  );
+
+  it.effect("answers resumable HTTP list requests only for known and replayable cursors", () =>
+    Effect.gen(function* () {
+      let snapshots = 0;
+      yield* buildAppUnderTest({
+        layers: {
+          orchestrationEngine: {
+            eventLog: { id: "current", holds: (id) => id === "current" },
+            latestSequence: Effect.succeed(9),
+            replayShell: (after) => Effect.succeed(after < 3 ? undefined : []),
+          },
+          projectionSnapshotQuery: {
+            getShellSnapshot: () =>
+              Effect.sync(() => {
+                snapshots++;
+                return {
+                  snapshotSequence: 9,
+                  projects: [],
+                  threads: [],
+                  updatedAt: "2026-02-01T00:00:00.000Z",
+                };
+              }),
+          },
+        },
+      });
+      const cookie = yield* getAuthenticatedSessionCookieHeader();
+      const read = (resumeFrom: string, eventLogId: string) =>
+        Effect.gen(function* () {
+          const url = yield* getHttpServerUrl(
+            `/api/orchestration/shell?compactShell=1&compactIds=1&resumeFrom=${resumeFrom}&eventLogId=${eventLogId}`,
+          );
+          const response = yield* fetchEffect(url, { headers: { cookie } });
+          assert.equal(response.status, 200);
+          return yield* responseJsonEffect<{
+            resumable?: boolean;
+            eventLogId?: string;
+            snapshotSequence?: number;
+          }>(response);
+        });
+      assert.deepEqual(yield* read("6", "current"), { resumable: true });
+      assert.equal(snapshots, 0);
+      for (const [cursor, id] of [
+        ["2", "current"],
+        ["3", "lost"],
+        ["10", "current"],
+        ["bad", "current"],
+        ["-1", "current"],
+      ] as const) {
+        const body = yield* read(cursor, id);
+        assert.equal(body.resumable, undefined);
+        assert.equal(body.eventLogId, "current");
+        assert.equal(body.snapshotSequence, 9);
+      }
+      assert.equal(snapshots, 5);
+    }).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
 
   it.effect(

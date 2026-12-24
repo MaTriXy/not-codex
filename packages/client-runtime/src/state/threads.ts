@@ -32,6 +32,7 @@ import { EnvironmentRegistry } from "../connection/registry.ts";
 import { connectionProjectionPhase } from "../connection/model.ts";
 import { EnvironmentSupervisor } from "../connection/supervisor.ts";
 import { EnvironmentCacheStore } from "../platform/persistence.ts";
+import { makePreparedSnapshot } from "./preparedSnapshot.ts";
 import { requireReplayCompletion } from "./replayCompletion.ts";
 import { subscribeDynamic } from "../rpc/client.ts";
 import { ThreadSnapshotLoader, type ThreadSnapshotWindow } from "./threadSnapshotHttp.ts";
@@ -238,7 +239,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     // Active threads can update many times per second and retain large tool
     // payloads. The server remains the source of truth while a turn is active;
     // persist once it settles so cache encoding stays off the streaming path.
-    if (shouldPersistThread(thread)) {
+    if (!awaitingReplay && shouldPersistThread(thread)) {
       const snapshotSequence = yield* SubscriptionRef.get(lastSequence);
       const currentPage = yield* SubscriptionRef.get(state).pipe(Effect.map((value) => value.page));
       yield* Queue.offer(persistence, {
@@ -471,6 +472,15 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     Effect.forkScoped,
   );
 
+  const initialWindow = { turnLimit: INITIAL_THREAD_USER_TURN_LIMIT };
+  const claimEarlyThread = yield* makePreparedSnapshot(
+    supervisor,
+    () =>
+      SubscriptionRef.get(state).pipe(
+        Effect.map((current) => Option.isNone(current.data) && current.status !== "deleted"),
+      ),
+    (prepared) => snapshotLoader.load(prepared, threadId, initialWindow),
+  );
   yield* setSynchronizing;
   yield* Effect.forkScoped(
     subscribeDynamic(
@@ -503,12 +513,21 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         if (Option.isNone(current.data) && current.status !== "deleted") {
           const prepared = Option.getOrNull(yield* SubscriptionRef.get(supervisor.prepared));
           if (prepared !== null) {
-            const httpSnapshot = yield* snapshotLoader.load(
-              prepared,
-              threadId,
-              supportsPagination ? { turnLimit: INITIAL_THREAD_USER_TURN_LIMIT } : undefined,
-            );
-            if (Option.isSome(httpSnapshot)) {
+            const early = yield* claimEarlyThread(prepared, session);
+            const httpSnapshot =
+              (supportsPagination && awaitingReplay ? early : undefined) ??
+              (yield* snapshotLoader.load(
+                prepared,
+                threadId,
+                supportsPagination ? initialWindow : undefined,
+              ));
+            if (
+              Option.isSome(httpSnapshot) &&
+              httpSnapshot.value.thread.id === threadId &&
+              (!awaitingReplay || httpSnapshot.value.eventLogId !== undefined) &&
+              Option.getOrNull(yield* SubscriptionRef.get(supervisor.session)) === session &&
+              Option.getOrNull(yield* SubscriptionRef.get(supervisor.prepared)) === prepared
+            ) {
               yield* applyItem({ kind: "snapshot", snapshot: httpSnapshot.value });
               current = yield* SubscriptionRef.get(state);
             }
@@ -558,11 +577,19 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       }),
       {
         resubscribe: Stream.fromQueue(reload),
-        prepareStream: requireReplayCompletion,
+        prepareStream: (stream, input, session) =>
+          requireReplayCompletion(stream, input).pipe(
+            Stream.tap((item) =>
+              Effect.gen(function* () {
+                if (Option.getOrNull(yield* SubscriptionRef.get(supervisor.session)) === session)
+                  yield* applyItem(item);
+              }),
+            ),
+          ),
         onExpectedFailure: setStreamError,
         retryExpectedFailureAfter: "250 millis",
       },
-    ).pipe(Stream.runForEach(applyItem)),
+    ).pipe(Stream.runDrain),
   );
 
   const olderTurnRequestRegistry = yield* ThreadOlderTurnRequests;

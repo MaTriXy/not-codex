@@ -1,4 +1,4 @@
-import { logIdentity } from "../orchestration-v2/EventLog.ts";
+import { canReplay, logIdentity } from "../orchestration-v2/EventLog.ts";
 import { projectIdentitiesDigest, shellWireMarkers } from "../orchestration-v2/ShellStream.ts";
 import {
   AuthOrchestrationOperateScope,
@@ -52,6 +52,24 @@ export const orchestrationHttpApiLayer = HttpApiBuilder.group(
         Effect.fn("environment.orchestration.shellSnapshot")(function* (args) {
           yield* annotateEnvironmentRequest(args.endpoint.name);
           yield* requireEnvironmentScope(AuthOrchestrationReadScope);
+          const { resumeFrom, eventLogId } = args.payload;
+          // This is only a hint for the relay. The socket rechecks its own
+          // cursor and project identities before applying any changes.
+          if (resumeFrom && eventLogId && /^\d+$/.test(resumeFrom)) {
+            const afterSequence = Number(resumeFrom);
+            if (
+              Number.isSafeInteger(afterSequence) &&
+              canReplay(orchestrationEngine.eventLog, { afterSequence, eventLogId })
+            ) {
+              const head = yield* orchestrationEngine.latestSequence;
+              if (afterSequence <= head) {
+                const changes = yield* orchestrationEngine
+                  .replayShell(afterSequence, head)
+                  .pipe(Effect.orElseSucceed(() => undefined));
+                if (changes !== undefined) return { resumable: true as const };
+              }
+            }
+          }
           return yield* projectionSnapshotQuery.getShellSnapshot().pipe(
             Effect.map((snapshot) => ({
               ...snapshot,

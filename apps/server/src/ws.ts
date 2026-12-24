@@ -6,7 +6,12 @@ import {
   serverConfigSnapshotUnchangedEvent,
 } from "@notcodex/shared/serverConfig";
 import { workspaceDirectoryStatus } from "./orchestration-v2/WorkspaceActivity.ts";
-import { canReplay, logIdentity, synchronizedStream } from "./orchestration-v2/EventLog.ts";
+import {
+  canReplay,
+  logIdentity,
+  synchronizedStream,
+  withEventLogDescriptor,
+} from "./orchestration-v2/EventLog.ts";
 import { withLiveTextDeltas } from "./orchestration-v2/ThreadStream.ts";
 import {
   projectIdentitiesDigest,
@@ -1063,9 +1068,7 @@ const makeWsRpcLayer = (
           yield* serverSettings.getSettings,
         );
         const descriptor = yield* serverEnvironment.getDescriptor;
-        const databaseMigration = orchestrationEngine.eventLog?.databaseMigration;
-        const environment =
-          databaseMigration === undefined ? descriptor : { ...descriptor, databaseMigration };
+        const environment = withEventLogDescriptor(descriptor, orchestrationEngine.eventLog);
         const auth = yield* serverAuth.getDescriptor();
         const availableEditors: ReadonlyArray<EditorId> = yield* resolveAvailableEditorsForConfig(
           externalLauncher.resolveAvailableEditors(),

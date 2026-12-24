@@ -715,6 +715,9 @@ const ShellWireMarkers = {
   compactShell: Schema.optionalKey(Schema.Literal(true)),
   idTable: Schema.optionalKey(Schema.Literal(true)),
 };
+export const OrchestrationShellResumable = Schema.Struct({ resumable: Schema.Literal(true) });
+export type OrchestrationShellResumable = typeof OrchestrationShellResumable.Type;
+
 export const OrchestrationShellWireSnapshot = withShellWire(
   Schema.Struct({
     ...OrchestrationShellSnapshot.fields,

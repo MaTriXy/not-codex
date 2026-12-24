@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@notcodex/contracts";
+import { EnvironmentId, type ExecutionEnvironmentDescriptor } from "@notcodex/contracts";
 import type { RelayManagedEndpoint } from "@notcodex/contracts/relay";
 import {
   exchangeRemoteDpopAccessToken,
@@ -35,6 +35,7 @@ export interface RelayEnvironmentAuthorization {
 }
 
 export interface AuthorizedRemoteEnvironment {
+  readonly descriptor?: ExecutionEnvironmentDescriptor;
   readonly environmentId: EnvironmentId;
   readonly label: string;
   readonly httpBaseUrl: string;
@@ -130,6 +131,7 @@ export const make = Effect.gen(function* () {
         Effect.provideService(HttpClient.HttpClient, httpClient),
       );
       return {
+        descriptor,
         environmentId: descriptor.environmentId,
         label: descriptor.label,
         httpBaseUrl: input.httpBaseUrl,
@@ -204,6 +206,7 @@ export const make = Effect.gen(function* () {
         if (Result.isSuccess(cachedSocket)) {
           yield* resetCachedEndpointFailures(input.expectedEnvironmentId);
           return {
+            ...(cached.value.descriptor ? { descriptor: cached.value.descriptor } : {}),
             environmentId: cached.value.environmentId,
             label: cached.value.label,
             httpBaseUrl: cached.value.endpoint.httpBaseUrl,
@@ -272,6 +275,7 @@ export const make = Effect.gen(function* () {
       );
       const issuedAt = yield* Clock.currentTimeMillis;
       const token = new TokenStore.RemoteDpopAccessToken({
+        descriptor,
         environmentId: descriptor.environmentId,
         label: descriptor.label,
         endpoint: bootstrap.endpoint,
@@ -284,6 +288,7 @@ export const make = Effect.gen(function* () {
         .put(token)
         .pipe(Effect.withSpan("environment.authorization.accessToken.persist"));
       return {
+        descriptor,
         environmentId: descriptor.environmentId,
         label: descriptor.label,
         httpBaseUrl: bootstrap.endpoint.httpBaseUrl,

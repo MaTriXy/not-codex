@@ -171,7 +171,7 @@ const makeHarness = Effect.fn("TestConnectionHarness.make")(function* (options?:
       () => Ref.update(releaseCount, (count) => count + 1),
     );
 
-    yield* reportProgress({ stage: "synchronizing", prepared });
+    yield* reportProgress({ stage: "synchronizing", prepared, session });
     yield* session.ready;
     return { prepared, session } satisfies ConnectionDriver.EnvironmentConnectionLease;
   });
@@ -217,6 +217,48 @@ const makeHarness = Effect.fn("TestConnectionHarness.make")(function* (options?:
 });
 
 describe("EnvironmentSupervisor", () => {
+  for (const route of ["direct", "legacy", "relay"] as const) {
+    it.effect(`keeps commands gated while opening a ${route} socket`, () =>
+      Effect.gen(function* () {
+        const gate = yield* Deferred.make<void>();
+        const harness = yield* makeHarness({
+          prepare: (_, target) =>
+            Effect.succeed({
+              ...PREPARED_CONNECTION,
+              target,
+              descriptor: {
+                environmentId: target.environmentId,
+                label: target.label,
+                serverVersion: "1.0",
+                platform: { os: "linux", arch: "x64" },
+                capabilities: { repositoryIdentity: true },
+                ...(route === "legacy" ? {} : { databaseMigration: 86 }),
+              },
+            }),
+          ready: () => Deferred.await(gate),
+        });
+        const supervisor = yield* EnvironmentSupervisor.make(
+          route === "relay" ? RELAY_ENTRY : TARGET_ENTRY,
+          { initiallyDesired: true },
+        ).pipe(Effect.provide(harness.dependencies));
+        yield* awaitState(supervisor.state, (state) => state.stage === "synchronizing");
+        expect(Option.isNone(yield* SubscriptionRef.get(supervisor.session))).toBe(true);
+        const opening = yield* SubscriptionRef.get(supervisor.shellSession!);
+        expect(Option.isSome(opening)).toBe(route === "direct");
+        yield* Deferred.succeed(gate, undefined);
+        yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+        const active = Option.getOrThrow(yield* SubscriptionRef.get(supervisor.session));
+        expect(Option.getOrThrow(yield* SubscriptionRef.get(supervisor.shellSession!))).toBe(
+          active,
+        );
+        if (Option.isSome(opening)) expect(opening.value).toBe(active);
+        yield* harness.closeLatestSession();
+        yield* awaitState(supervisor.state, (state) => state.phase === "backoff");
+        expect(Option.isNone(yield* SubscriptionRef.get(supervisor.shellSession!))).toBe(true);
+      }),
+    );
+  }
+
   it.effect("exports each relay setup as a standalone linked trace that ends at readiness", () =>
     Effect.gen(function* () {
       const spans: Array<Tracer.NativeSpan> = [];
