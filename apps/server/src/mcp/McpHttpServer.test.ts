@@ -1,3 +1,4 @@
+import { ServerSettingsService } from "../serverSettings.ts";
 import { expect, it } from "@effect/vitest";
 import { NodeHttpServer } from "@effect/platform-node";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -196,6 +197,7 @@ it.effect(
             : Effect.fail("unsupported"),
       }),
       Layer.mock(VcsStatusBroadcaster)({}),
+      ServerSettingsService.layerTest(),
       SqlitePersistenceMemory,
     );
     return Effect.gen(function* () {

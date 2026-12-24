@@ -1,3 +1,4 @@
+import { ServerSettingsService } from "../serverSettings.ts";
 import {
   EnvironmentId,
   CommandId,
@@ -100,6 +101,7 @@ export const makeDelegatedTasks = Effect.gen(function* () {
   const query = yield* ProjectionSnapshotQuery;
   const caller = yield* makeProviderCaller;
   const catalog = yield* makeDelegationCatalog;
+  const settings = yield* ServerSettingsService;
   const delegationModelPreferences = yield* makeDelegationModelPreferences;
   const crypto = yield* Crypto.Crypto;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -551,11 +553,24 @@ export const makeDelegatedTasks = Effect.gen(function* () {
         !target?.model && (target?.driverKind || target?.providerInstanceId)
           ? yield* delegationModelPreferences()
           : undefined;
+      const inheritsModel =
+        (!target?.providerInstanceId ||
+          target.providerInstanceId === parent.modelSelection.instanceId) &&
+        !target?.driverKind &&
+        (!target?.model || target.model === parent.modelSelection.model);
+      const defaults = inheritsModel
+        ? undefined
+        : yield* settings.getSettings.pipe(
+            Effect.mapError(
+              () => new DelegatedTaskError({ message: "Could not read the default model." }),
+            ),
+          );
       const modelSelection = resolveChildSelection(
         candidates,
         parent.modelSelection,
         target,
         preferences,
+        [project.value.defaultModelSelection, defaults?.defaultModelSelection ?? null],
       );
       if (typeof modelSelection === "string") return yield* fail(modelSelection);
       let workspaceStrategy: ThreadLaunchWorkspaceStrategy;

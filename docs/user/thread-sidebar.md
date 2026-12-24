@@ -375,7 +375,10 @@ The child gets only that task. It starts in a new thread under the same project.
 
 Ask the agent to check `orchestrator_capabilities` for available providers and models.
 Specify a provider instance if you have several accounts for one provider.
-The same model keeps the parent’s options unless you override or clear them.
+A local child using the same provider instance and model keeps the parent’s options.
+For a different model, Not Codex first checks for matching options in the project default.
+It then checks the server default. Saved options can include reasoning effort.
+Use `target.options` to override individual values. Use an empty map to clear them.
 The desktop app uses your favorites and model order when it selects a different provider’s default model.
 
 Open **Agents** in the right panel to see the tasks and their status.

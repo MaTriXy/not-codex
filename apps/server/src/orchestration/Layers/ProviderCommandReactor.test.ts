@@ -728,6 +728,12 @@ describe("ProviderCommandReactor", () => {
       delegated: () => testRuntime.runPromise(makeDelegatedTasks),
       sweepNotices: () =>
         testRuntime.runPromise(makeDelegatedTaskNotifications.pipe(Effect.flatMap((s) => s.sweep))),
+      saveModelDefaults: () =>
+        testRuntime.runPromise(
+          ServerSettingsService.use((service) =>
+            service.updateSettings({ defaultModelSelection: savedEffort }),
+          ),
+        ),
       organization: () => testRuntime.runPromise(makeThreadSettlementService),
       sweep: (afterDays: number | null) =>
         testRuntime.runPromise(
@@ -7926,8 +7932,74 @@ describe("ProviderCommandReactor", () => {
     expect((await restarted.detail())?.linkedPullRequest).toBeUndefined();
   });
 
+  const effortProvider: ServerProvider = {
+    instanceId: ProviderInstanceId.make("codex"),
+    driver: ProviderDriverKind.make("codex"),
+    installed: true,
+    enabled: true,
+    status: "ready",
+    version: null,
+    auth: { status: "authenticated" },
+    checkedAt: "2026-01-01T00:00:00.000Z",
+    skills: [],
+    slashCommands: [],
+    models: [
+      {
+        slug: "gpt-5-codex",
+        name: "Codex",
+        isCustom: false,
+        capabilities: {
+          optionDescriptors: [
+            {
+              id: "reasoningEffort",
+              type: "select",
+              label: "Effort",
+              options: [{ id: "high", label: "High" }],
+            },
+            { id: "agent", type: "boolean", label: "Agent" },
+          ],
+        },
+      },
+    ],
+  };
+  const savedEffort = {
+    instanceId: effortProvider.instanceId,
+    model: "gpt-5-codex",
+    options: [
+      { id: "reasoningEffort", value: "high" },
+      { id: "agent", value: true },
+    ],
+  };
+  it("applies the saved server effort on a different local model", async () => {
+    const h = await createHarness({
+      delegationProviders: [effortProvider],
+      threadModelSelection: { instanceId: effortProvider.instanceId, model: "local-other" },
+    });
+    const tasks = await h.delegated();
+    const turn = turnFor("thread-1");
+    const { scope, input } = delegationFixture(turn, effortProvider.instanceId);
+    try {
+      await h.saveModelDefaults();
+      await h.runEffect(h.engine.dispatch(turn));
+      await waitFor(async () => (await h.history()).runs[0]?.status === "running");
+      await makeActiveSessionSetter(h, turn, effortProvider.instanceId)("turn-1");
+      const child = await h.runEffect(
+        tasks.delegate(scope, { ...input, target: { model: "gpt-5-codex" } }),
+      );
+      await waitFor(() => h.sendTurn.mock.calls.length === 2);
+      expect(h.sendTurn.mock.calls[1]?.[0]).toMatchObject({
+        modelSelection: { ...savedEffort, options: savedEffort.options.slice(0, 1) },
+      });
+      expect((await h.detail(child.childThreadId))?.modelSelection).toEqual({
+        ...savedEffort,
+        options: savedEffort.options.slice(0, 1),
+      });
+    } finally {
+      McpProviderSession.clearMcpProviderSession(scope.threadId);
+    }
+  });
   it("binds a linked task to its project, client, request and original run", async () => {
-    const h = await createHarness();
+    const h = await createHarness({ delegationProviders: [effortProvider] });
     const sql = await h.peerSql();
     const incoming = await h.incoming();
     const projectId = asProjectId("project-1");
@@ -7969,7 +8041,34 @@ describe("ProviderCommandReactor", () => {
       );
     await expect(start({ runtimeMode: "full-access" })).rejects.toThrow();
     await expect(start({ projectId: asProjectId("other") })).rejects.toThrow();
+    await h.runEffect(
+      h.engine.dispatch({
+        type: "project.meta.update",
+        commandId: CommandId.make("project-model"),
+        projectId,
+        defaultModelSelection: savedEffort,
+      }),
+    );
+    await expect(
+      start({ target: { ...request.target, options: { agent: true } } }),
+    ).rejects.toThrow(/supervised/);
     const task = await start();
+    await waitFor(() => h.sendTurn.mock.calls.length === 1);
+    expect(h.sendTurn.mock.calls[0]?.[0]).toMatchObject({
+      modelSelection: { ...savedEffort, options: savedEffort.options.slice(0, 1) },
+    });
+    expect((await h.detail(task.childThreadId))?.modelSelection).toEqual({
+      ...savedEffort,
+      options: savedEffort.options.slice(0, 1),
+    });
+    await h.runEffect(
+      h.engine.dispatch({
+        type: "project.meta.update",
+        commandId: CommandId.make("clear-model"),
+        projectId,
+        defaultModelSelection: null,
+      }),
+    );
     expect((await start()).runId).toBe(task.runId);
     await expect(start({ task: "Something else" })).rejects.toThrow();
     await expect(status("other")).rejects.toThrow();
@@ -9245,8 +9344,10 @@ describe("ProviderCommandReactor", () => {
           task: (id, secret, operation) => {
             expect(id).toBe(environmentId);
             expect(secret).toBe("pinned");
-            if (operation.name === "delegate_task")
+            if (operation.name === "delegate_task") {
               expect(operation.arguments.runtimeMode).toBe("approval-required");
+              expect(operation.arguments.target.options).toEqual([]);
+            }
             if (operation.name === "notcodex_thread_send") {
               expect(operation.arguments).toMatchObject({
                 threadId: "remote-child",

@@ -189,6 +189,81 @@ describe("delegation catalog", () => {
     expect(models.find((m) => m.id === "model-10")?.favorite).toBe(true);
     expect(models.some((m) => m.id === "model-11")).toBe(true);
   });
+  it("matches saved defaults by instance and model and lets explicit options win", () => {
+    const target = { model: "Model 2" };
+    const project = { ...inherited, model: "model-2" };
+    const fallback = { ...project, model: "Model 2", options: [{ id: "effort", value: "low" }] };
+    const defaults = [project, fallback];
+    expect(resolveChildSelection(entries, inherited, target, undefined, defaults)).toEqual({
+      instanceId,
+      model: "model-2",
+      options: project.options.slice(0, 2),
+    });
+    expect(
+      resolveChildSelection(
+        entries,
+        inherited,
+        { ...target, options: { effort: "low" } },
+        undefined,
+        defaults,
+      ),
+    ).toMatchObject({
+      options: [...fallback.options, { id: "fast", value: true }],
+    });
+    expect(
+      resolveChildSelection(entries, inherited, { ...target, options: {} }, undefined, defaults),
+    ).toMatchObject({ options: [] });
+    expect(
+      resolveChildSelection(entries, inherited, target, undefined, [null, fallback]),
+    ).toMatchObject({ options: fallback.options });
+    expect(
+      resolveChildSelection(entries, inherited, target, undefined, [
+        { ...project, instanceId: ProviderInstanceId.make("elsewhere") },
+      ]),
+    ).not.toHaveProperty("options");
+    expect(
+      resolveChildSelection(entries, { instanceId, model: "model-2" }, target, undefined, defaults),
+    ).not.toHaveProperty("options");
+    expect(
+      resolveChildSelection(entries, inherited, { model: "model-3" }, undefined, defaults),
+    ).not.toHaveProperty("options");
+  });
+  it("excludes saved agent modes, prompt values and invalid controls", () => {
+    const descriptors = model(2).capabilities!.optionDescriptors!;
+    const models = [
+      {
+        ...model(2),
+        capabilities: {
+          optionDescriptors: [
+            ...descriptors,
+            { id: "mode", type: "boolean" as const, label: "Mode" },
+            { id: "agent", type: "boolean" as const, label: "Agent" },
+          ],
+        },
+      },
+    ];
+    for (const value of ["ultrathink", "no-longer-available"]) {
+      const saved = {
+        instanceId,
+        model: "model-2",
+        options: [
+          { id: "effort", value },
+          { id: "mode", value: true },
+          { id: "agent", value: true },
+          { id: "fast", value: "yes" },
+        ],
+      };
+      expect(
+        resolveChildSelection(
+          [{ provider: { ...provider, models }, issue: undefined }],
+          undefined,
+          { providerInstanceId: instanceId, model: "model-2" },
+          undefined,
+          [saved],
+        ),
+      ).not.toHaveProperty("options");
+    }
+  });
   it("merges or clears declared options without carrying them across models", () => {
     expect(select({ fast: false })).toEqual({
       instanceId,

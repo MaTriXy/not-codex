@@ -262,6 +262,9 @@ Pass `target.environmentId` and `target.projectId` to `delegate_task`.
 Use a unique `clientRequestId`. Reuse it only when retrying the same request.
 Shared tasks use the project root. Worktree tasks start at the receiving project's committed HEAD.
 The agent gets the task text without the parent conversation.
+The receiving server checks its own project and server defaults for matching model options.
+A supervised caller cannot supply option values.
+The receiving server ignores saved agent modes and keeps the access level of the task.
 
 Use `task_status` to check progress or `task_cancel` to request cancellation.
 Review permission requests on the receiving server.

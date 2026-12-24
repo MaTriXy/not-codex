@@ -8098,6 +8098,11 @@
       "sha": "74178f471260b79ae968504909b01ee20e9ba870",
       "disposition": "port",
       "notes": "Allow the current agent to organize a thread after Steer delivers a queued message to this attempt. Require a successful delivery for each later cancelled run. Preserve newer instructions and unread recovery."
+    },
+    {
+      "sha": "09a843f172321a8bcab71b7899a2610b8a9cf4e6",
+      "disposition": "port",
+      "notes": "Use saved model options on delegated tasks. Not Codex matches the project default then the server default. Keep inherited selections, explicit overrides and clearing. Apply only advertised model controls. Preserve supervised link permissions and exclude saved agent modes."
     }
   ]
 }

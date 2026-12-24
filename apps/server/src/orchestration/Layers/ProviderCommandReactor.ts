@@ -1645,7 +1645,15 @@ const make = Effect.gen(function* () {
         ...(!source && message.attachments !== undefined
           ? { attachments: message.attachments }
           : {}),
-        ...(source || handoff || selected ? { modelSelection: selection } : {}),
+        // Delegated launches carry their selection on the child thread.
+        // Send its options with the turn too. A provider can reset session
+        // defaults when applying the turn's interaction mode.
+        ...(source ||
+        handoff ||
+        selected ||
+        (event.payload.creationSource === "delegation" && selection.options?.length)
+          ? { modelSelection: selection }
+          : {}),
         interactionMode: event.payload.interactionMode,
         createdAt: event.payload.createdAt,
       }),
