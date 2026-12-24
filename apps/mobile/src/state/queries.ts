@@ -1,3 +1,4 @@
+import { environmentPresentations } from "./presentation";
 import type { VcsRefTarget } from "@notcodex/client-runtime/state/vcs";
 import type {
   EnvironmentId,
@@ -251,4 +252,20 @@ export function useCheckpointDiff(target: CheckpointDiffTarget) {
     targets.turn === null ? null : orchestrationEnvironment.turnDiff(targets.turn),
   );
   return targets.fullThread === null ? turn : fullThread;
+}
+
+export function useThreadMessageSearch(query: string, scope?: EnvironmentId | null) {
+  const debounced = useDebouncedValue(query, 160);
+  const active = debounced === query ? query : "";
+  return useAtomValue(
+    useMemo(
+      () =>
+        orchestrationEnvironment.searchMessages(
+          environmentPresentations.presentationsAtom,
+          active,
+          scope,
+        ),
+      [active, scope],
+    ),
+  );
 }

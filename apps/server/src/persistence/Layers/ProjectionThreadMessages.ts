@@ -1,3 +1,4 @@
+import { cjkSearchPairs, storedSearchText } from "../../orchestration-v2/messageSearchIndex.ts";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 import * as SqlSchema from "effect/unstable/sql/SqlSchema";
 import * as Effect from "effect/Effect";
@@ -46,6 +47,8 @@ const makeProjectionThreadMessageRepository = Effect.gen(function* () {
   const upsertProjectionThreadMessageRow = SqlSchema.void({
     Request: ProjectionThreadMessage,
     execute: (row) => {
+      const finished = !row.isStreaming && row.role !== "system";
+      const readable = finished ? storedSearchText(row.text) : null;
       const nextAttachmentsJson =
         row.attachments !== undefined ? JSON.stringify(row.attachments) : null;
       return sql`
@@ -55,6 +58,8 @@ const makeProjectionThreadMessageRepository = Effect.gen(function* () {
           turn_id,
           role,
           text,
+          search_text,
+          search_pairs,
           attachments_json,
           is_streaming,
           created_at,
@@ -66,6 +71,8 @@ const makeProjectionThreadMessageRepository = Effect.gen(function* () {
           ${row.turnId},
           ${row.role},
           ${row.text},
+          ${readable},
+          ${finished ? cjkSearchPairs(readable ?? row.text) : null},
           COALESCE(
             ${nextAttachmentsJson},
             (
@@ -84,6 +91,8 @@ const makeProjectionThreadMessageRepository = Effect.gen(function* () {
           turn_id = excluded.turn_id,
           role = excluded.role,
           text = excluded.text,
+          search_text=excluded.search_text,
+          search_pairs=excluded.search_pairs,
           attachments_json = COALESCE(
             excluded.attachments_json,
             projection_thread_messages.attachments_json

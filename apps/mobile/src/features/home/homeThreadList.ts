@@ -21,7 +21,7 @@ import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 
-import { scopedProjectKey } from "../../lib/scopedEntities";
+import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
 import { threadShelf, type ThreadShelf } from "./threadLifecycle";
 
@@ -99,6 +99,7 @@ export function buildHomeThreadGroups(input: {
   readonly pendingTasks?: ReadonlyArray<PendingNewTask>;
   readonly environmentId: EnvironmentId | null;
   readonly searchQuery: string;
+  readonly messageHits?: ReadonlyMap<string, { readonly snippet: string }>;
   readonly projectSortOrder: HomeProjectSortOrder;
   readonly threadSortOrder: SidebarThreadSortOrder;
   readonly projectGroupingMode: SidebarProjectGroupingMode;
@@ -192,6 +193,7 @@ export function buildHomeThreadGroups(input: {
     if (
       !query ||
       shelf.includes(query) ||
+      input.messageHits?.has(scopedThreadKey(thread.environmentId, thread.id)) ||
       thread.title.toLocaleLowerCase().includes(query) ||
       projectByKey.get(physicalKey)?.title.toLocaleLowerCase().includes(query)
     ) {
@@ -239,7 +241,11 @@ export function buildHomeThreadGroups(input: {
       group.projects.some((project) => project.title.toLocaleLowerCase().includes(query));
     const matchingThreads = groupMatches
       ? group.threads
-      : group.threads.filter((thread) => thread.title.toLocaleLowerCase().includes(query));
+      : group.threads.filter(
+          (thread) =>
+            input.messageHits?.has(scopedThreadKey(thread.environmentId, thread.id)) ||
+            thread.title.toLocaleLowerCase().includes(query),
+        );
     const matchingPendingTasks = groupMatches
       ? group.pendingTasks
       : group.pendingTasks.filter((pendingTask) =>

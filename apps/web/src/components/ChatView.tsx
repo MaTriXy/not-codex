@@ -4,7 +4,10 @@ import {
   disarmFreshSession,
   freshSessionArms,
 } from "@notcodex/client-runtime/state/threads";
-import { isClearComposerCommand } from "@notcodex/shared/composerTrigger";
+import {
+  ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+  isClearComposerCommand,
+} from "@notcodex/shared/composerTrigger";
 import { useStartSideChat } from "../hooks/useStartSideChat";
 import { parseSideChatCommand, quoteSideChatReply } from "../lib/sideChat";
 import { MergeBackButton } from "./chat/MergeBackButton";
@@ -387,8 +390,6 @@ import {
 } from "../versionSkew";
 import { resolveAssetUrl, useAssetUrls } from "../assets/assetUrls";
 
-const ATTACHMENT_ONLY_BOOTSTRAP_PROMPT =
-  "[User attached one or more files without additional text. Respond using the conversation context and the attached files.]";
 const EMPTY_ACTIVITIES: OrchestrationThreadActivity[] = [];
 const EMPTY_PROVIDERS: ServerProvider[] = [];
 const EMPTY_PROVIDER_SKILLS: ServerProvider["skills"] = [];
@@ -541,6 +542,7 @@ type ChatViewProps =
       reserveTitleBarControlInset?: boolean;
       forceExpandedMobileComposer?: boolean;
       routeKind: "server";
+      searchMessageTarget?: string | null;
       panelParent?: ScopedThreadRef;
       threadSyncPhase?: ThreadSyncPhase | null;
       draftId?: never;
@@ -1369,6 +1371,10 @@ function ChatViewContent(props: ChatViewProps) {
   const loadEarlierTurns = useMemo(() => {
     if (routeKind !== "server" || !threadHasOlderTurns(routeThreadState)) return null;
     return {
+      cursor:
+        routeThreadState.status === "live" && routeThreadState.page._tag === "Some"
+          ? routeThreadState.page.value.beforeCursor
+          : null,
       loading: routeThreadState.page._tag === "Some" && routeThreadState.page.value.loadingOlder,
       onLoadEarlier: () => {
         requestOlderThreadTurns(routeThreadRef.environmentId, routeThreadRef.threadId);
@@ -7006,6 +7012,9 @@ function ChatViewContent(props: ChatViewProps) {
                 timestampFormat={timestampFormat}
                 workspaceRoot={activeWorkspaceRoot}
                 skills={activeProviderStatus?.skills ?? EMPTY_PROVIDER_SKILLS}
+                searchMessageTarget={
+                  props.routeKind === "server" ? props.searchMessageTarget : null
+                }
                 anchorMessageId={timelineAnchorMessageId}
                 onAnchorReady={onTimelineAnchorReady}
                 contentInsetEndAdjustment={composerOverlayHeight}

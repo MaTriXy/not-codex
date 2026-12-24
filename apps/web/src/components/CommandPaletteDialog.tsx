@@ -1,6 +1,10 @@
 "use client";
 
-import { scopeProjectRef, scopeThreadRef } from "@notcodex/client-runtime/environment";
+import {
+  scopeProjectRef,
+  scopeThreadRef,
+  scopedThreadKey,
+} from "@notcodex/client-runtime/environment";
 import {
   isAtomCommandInterrupted,
   settlePromise,
@@ -55,6 +59,8 @@ import { readLocalApi } from "../localApi";
 import { desktopLocalBackendId } from "../connection/desktopLocal";
 import { filesystemEnvironment } from "../state/filesystem";
 import { projectEnvironment } from "../state/projects";
+import { compareMessageMatches } from "@notcodex/shared/messageSearch";
+import { useThreadMessageSearch } from "../state/queries";
 import { useEnvironmentQuery } from "../state/query";
 import { sourceControlEnvironment } from "../state/sourceControl";
 import { useAtomCommand } from "../state/use-atom-command";
@@ -1129,6 +1135,9 @@ function OpenCommandPaletteDialog(props: {
         )
       : (currentView?.groups ?? rootGroups);
 
+  const messageHits = useThreadMessageSearch(
+    paletteMode === "root" && !isRemoteProjectCloneFlow && !isActionsOnly ? deferredQuery : "",
+  );
   const filteredGroups = filterCommandPaletteGroups({
     activeGroups,
     query: deferredQuery,
@@ -1137,6 +1146,38 @@ function OpenCommandPaletteDialog(props: {
     threadSearchItems: allThreadItems,
   });
 
+  if (messageHits.size) {
+    const items = allThreadItems
+      .flatMap((item) => {
+        const ref = scopeThreadRef(item.thread.environmentId, item.thread.id);
+        const match = messageHits.get(scopedThreadKey(ref));
+        if (!match) return [];
+        return [
+          {
+            ...item,
+            value: "message:" + item.value,
+            run: async () => {
+              await navigate({
+                to: "/$environmentId/$threadId",
+                params: buildThreadRouteParams(ref),
+                hash: match.messageId ? "message-" + encodeURIComponent(match.messageId) : "",
+              });
+            },
+            description: (
+              <span className="block truncate" title={match.snippet}>
+                <span className="text-muted-foreground">
+                  {match.source === "user" ? "You" : "Agent"} ·{" "}
+                </span>
+                {match.snippet}
+              </span>
+            ),
+            match,
+          },
+        ];
+      })
+      .sort((a, b) => compareMessageMatches(a.match, b.match));
+    if (items.length) filteredGroups.push({ value: "messages-search", label: "Messages", items });
+  }
   const handleAddProjectForEnvironment = useCallback(
     async (input: {
       readonly environmentId: EnvironmentId;

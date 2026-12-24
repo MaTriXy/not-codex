@@ -31,6 +31,10 @@
       "types": "./src/modelOrdering.ts",
       "import": "./src/modelOrdering.ts"
     },
+    "./messageSearch": {
+      "types": "./src/messageSearch.ts",
+      "default": "./src/messageSearch.ts"
+    },
     "./model": {
       "types": "./src/model.ts",
       "import": "./src/model.ts"

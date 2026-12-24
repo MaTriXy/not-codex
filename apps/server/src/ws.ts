@@ -44,6 +44,7 @@ import {
   type OrchestrationThreadStreamItem,
   type OrchestrationShellStreamEvent,
   OrchestrationGetFullThreadDiffError,
+  OrchestrationSearchThreadsError,
   OrchestrationGetRunHistoryError,
   OrchestrationGetSnapshotError,
   OrchestrationGetTurnDiffError,
@@ -385,6 +386,7 @@ const RPC_REQUIRED_SCOPE = new Map<string, AuthEnvironmentScope>([
   [INTEGRATION_WS_METHODS.retryRun, AuthOrchestrationOperateScope],
   [ORCHESTRATION_WS_METHODS.dispatchCommand, AuthOrchestrationOperateScope],
   [ORCHESTRATION_WS_METHODS.getWorkspaceStatus, AuthOrchestrationReadScope],
+  [ORCHESTRATION_WS_METHODS.searchThreads, AuthOrchestrationReadScope],
   [ORCHESTRATION_WS_METHODS.getRunHistory, AuthOrchestrationReadScope],
   [ORCHESTRATION_WS_METHODS.subscribeTaskRelationships, AuthOrchestrationReadScope],
   [ORCHESTRATION_WS_METHODS.subscribeDelegatedTasks, AuthOrchestrationReadScope],
@@ -1456,6 +1458,19 @@ const makeWsRpcLayer = (
               return { path, status: yield* workspaceDirectoryStatus(fileSystem, path) };
             }).pipe(Effect.orElseSucceed(() => null)),
             { "rpc.aggregate": "workspace" },
+          ),
+        [ORCHESTRATION_WS_METHODS.searchThreads]: (input) =>
+          observeRpcEffect(
+            ORCHESTRATION_WS_METHODS.searchThreads,
+            projectionSnapshotQuery
+              .searchThreads(input)
+              .pipe(
+                Effect.mapError(
+                  () =>
+                    new OrchestrationSearchThreadsError({ message: "Could not search messages." }),
+                ),
+              ),
+            { "rpc.aggregate": "orchestration" },
           ),
         [ORCHESTRATION_WS_METHODS.getRunHistory]: (input) =>
           observeRpcEffect(

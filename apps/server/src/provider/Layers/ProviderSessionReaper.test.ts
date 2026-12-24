@@ -221,6 +221,7 @@ describe("ProviderSessionReaper", () => {
                 : Option.none(),
             ),
           getThreadDetailById: () => Effect.die("unused"),
+          searchThreads: () => Effect.succeed({ matches: [] }),
           getRunHistory: () => Effect.succeed({ runs: [], attempts: [], nextAfterOrdinal: null }),
           getThreadDetailSnapshot: () => Effect.die("unused"),
         }),

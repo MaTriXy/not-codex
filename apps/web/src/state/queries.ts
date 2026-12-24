@@ -1,3 +1,4 @@
+import { environmentPresentations } from "./presentation";
 import { useAtomValue } from "@effect/atom-react";
 import {
   type CheckpointDiffTarget,
@@ -254,4 +255,20 @@ export function useCheckpointDiff(
     turnTarget === null ? null : orchestrationEnvironment.turnDiff(turnTarget),
   );
   return fullThreadTarget === null ? turn : fullThread;
+}
+
+export function useThreadMessageSearch(query: string, scope?: EnvironmentId | null) {
+  const debounced = useDebouncedValue(query, 160);
+  const active = debounced === query ? query : "";
+  return useAtomValue(
+    useMemo(
+      () =>
+        orchestrationEnvironment.searchMessages(
+          environmentPresentations.presentationsAtom,
+          active,
+          scope,
+        ),
+      [active, scope],
+    ),
+  );
 }

@@ -1,5 +1,24 @@
 # Organizing threads
 
+## Search messages
+
+Open the command palette with **Ctrl+K** on Windows and Linux or **Command+K** on macOS.
+Enter a word with at least three characters.
+Chinese, Japanese and Korean searches also accept two adjacent characters.
+Use double quotes for an exact phrase.
+Select a result under **Messages** to open the matching conversation.
+On web and desktop, the conversation scrolls to the matching message.
+The app loads up to five earlier pages automatically.
+Use **Load earlier turns** for older messages.
+Use **Search threads** on mobile to see matching threads and excerpts.
+
+The search includes finished messages from connected devices that support message search.
+It skips archived threads, deleted projects, side chats and delegated tasks.
+Search results show one excerpt per matching thread.
+The server limits large searches, so common words can omit older matches.
+
+## Organize the sidebar
+
 Pin a thread from its context menu to keep it in the pinned section above your active work.
 On web and desktop, press `mod+shift+p` to pin or unpin the open thread.
 Pinned threads are shown independently of their project, including when you connect to more than

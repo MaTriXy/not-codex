@@ -20,6 +20,7 @@ import { AppText as Text } from "../../components/AppText";
 import { ControlPillMenu } from "../../components/ControlPill";
 import { SymbolView } from "../../components/AppSymbol";
 import { NativeStackScreenOptions } from "../../native/StackHeader";
+import { useThreadMessageSearch } from "../../state/queries";
 import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
 import { useThemeColor } from "../../lib/useThemeColor";
 import { useProjects, useThreadShells } from "../../state/entities";
@@ -204,6 +205,7 @@ function ThreadNavigationSidebarPane(
     setProjectSortOrder,
     setThreadSortOrder,
   } = useHomeListOptions(availableEnvironmentIds);
+  const messageHits = useThreadMessageSearch(props.searchQuery, options.selectedEnvironmentId);
   const groups = useMemo(
     () =>
       buildHomeThreadGroups({
@@ -213,11 +215,12 @@ function ThreadNavigationSidebarPane(
         pendingTasks,
         environmentId: options.selectedEnvironmentId,
         searchQuery: props.searchQuery,
+        messageHits,
         projectSortOrder: options.projectSortOrder,
         threadSortOrder: options.threadSortOrder,
         projectGroupingMode: options.projectGroupingMode,
       }),
-    [controls.now, options, pendingTasks, projects, props.searchQuery, threads],
+    [messageHits, controls.now, options, pendingTasks, projects, props.searchQuery, threads],
   );
   const [groupDisplayStates, setGroupDisplayStates] = useState<
     ReadonlyMap<string, HomeGroupDisplayState>
@@ -394,8 +397,8 @@ function ThreadNavigationSidebarPane(
     onScrollBeginDrag: handleScrollBeginDrag,
   });
   const listExtraData = useMemo(
-    () => ({ controls, selected: props.selectedThreadKey }),
-    [controls, props.selectedThreadKey],
+    () => ({ controls, messageHits, selected: props.selectedThreadKey }),
+    [controls, messageHits, props.selectedThreadKey],
   );
   const focusSearch = useCallback(() => {
     const focus = () => {
@@ -456,6 +459,9 @@ function ThreadNavigationSidebarPane(
             <ThreadListRow
               variant="sidebar"
               thread={thread}
+              searchSnippet={
+                messageHits.get(scopedThreadKey(thread.environmentId, thread.id))?.snippet
+              }
               environmentLabel={
                 savedConnectionsById[thread.environmentId]?.environmentLabel ?? null
               }
@@ -515,6 +521,7 @@ function ThreadNavigationSidebarPane(
       pinThread,
       unpinThread,
       openPendingTask,
+      messageHits,
       projectCwdByKey,
       props.onNewThreadInProject,
       props.selectedThreadKey,

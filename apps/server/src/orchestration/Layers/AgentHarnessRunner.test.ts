@@ -130,6 +130,7 @@ function makeHarnessLayer(input: {
       getFullThreadDiffContext: () => Effect.succeed(Option.none()),
       getThreadShellById: (threadId) => Effect.succeed(Option.some(input.shell(threadId))),
       getThreadDetailById: (threadId) => Effect.succeed(Option.some(makeDetail(threadId))),
+      searchThreads: () => Effect.succeed({ matches: [] }),
       getRunHistory: () => Effect.succeed({ runs: [], attempts: [], nextAfterOrdinal: null }),
       getThreadDetailSnapshot: () => Effect.succeed(Option.none()),
     }),

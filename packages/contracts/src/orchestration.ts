@@ -34,6 +34,7 @@ import { ProviderInstanceId } from "./providerInstance.ts";
 export const ORCHESTRATION_WS_METHODS = {
   dispatchCommand: "orchestration.dispatchCommand",
   getWorkspaceStatus: "orchestration.getWorkspaceStatus",
+  searchThreads: "orchestration.searchThreads",
   getRunHistory: "orchestration.getRunHistory",
   subscribeTaskRelationships: "orchestration.subscribeTaskRelationships",
   subscribeDelegatedTasks: "orchestration.subscribeDelegatedTasks",
