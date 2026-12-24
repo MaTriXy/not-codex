@@ -1,3 +1,4 @@
+import { useComposerUploadDisposition } from "../../state/composer-attachment-uploads";
 import { isScratchProjectId } from "@notcodex/shared/path";
 import { LiveWorkLabel } from "./LiveWorkLabel";
 import { selectIncomingShareAttachmentsForServer } from "../sharing/incoming-share-model";
@@ -149,6 +150,13 @@ export function NewTaskDraftScreen(props: {
     connectedEnvironments.find(
       (environment) => environment.environmentId === selectedProject.environmentId,
     )?.connectionState === "connected";
+  const uploadDisposition = useComposerUploadDisposition(
+    selectedProject?.environmentId,
+    flow.attachments,
+    serverConfig,
+    environmentConnected,
+  );
+  const queueTask = !environmentConnected || uploadDisposition === "uploading";
   const promptInputRef = useRef<ComposerEditorHandle>(null);
   const loadedBranchesProjectKeyRef = useRef<string | null>(null);
   const [isComposerFocused, setIsComposerFocused] = useState(false);
@@ -729,7 +737,7 @@ export function NewTaskDraftScreen(props: {
   async function handleStart(): Promise<void> {
     const selectedProject = flow.selectedProject;
     const draftKey = flow.draftKey;
-    if (!selectedProject || !draftKey) {
+    if (!selectedProject || !draftKey || uploadDisposition === "failed") {
       return;
     }
     const draft = getComposerDraftSnapshot(draftKey);
@@ -772,9 +780,9 @@ export function NewTaskDraftScreen(props: {
 
     const editingPendingTask = flow.editingPendingTask;
 
-    if (!environmentConnected) {
-      // Offline: park the task in the outbox; the drain sends it when the
-      // environment reconnects. Editing an existing pending task re-queues it
+    if (queueTask) {
+      // The outbox retains ongoing transfers across navigation and reconnects.
+      // Editing an existing pending task re-queues it
       // under its original identifiers.
       const metadata = editingPendingTask
         ? {
@@ -891,6 +899,7 @@ export function NewTaskDraftScreen(props: {
   const isAndroid = Platform.OS === "android";
   const isDarkMode = colorScheme === "dark";
   const canStart =
+    uploadDisposition !== "failed" &&
     Boolean(flow.selectedProject) &&
     Boolean(flow.selectedModel) &&
     flow.prompt.trim().length > 0 &&
@@ -1096,6 +1105,7 @@ export function NewTaskDraftScreen(props: {
         {flow.attachments.length > 0 ? (
           <View className="pb-2.5">
             <ComposerAttachmentStrip
+              environmentId={selectedProject.environmentId}
               attachments={flow.attachments}
               imageBorderRadius={16}
               imageSize={72}
@@ -1153,10 +1163,10 @@ export function NewTaskDraftScreen(props: {
           </ComposerToolbarScroller>
           <ComposerToolbarButton
             accessibilityLabel={
-              flow.submitting ? "Starting task" : environmentConnected ? "Start task" : "Queue task"
+              flow.submitting ? "Starting task" : queueTask ? "Queue task" : "Start task"
             }
             disabled={!canStart}
-            icon={environmentConnected ? "arrow.up" : "tray.and.arrow.up"}
+            icon={queueTask ? "tray.and.arrow.up" : "arrow.up"}
             onPress={() => void handleStart()}
             showChevron={false}
             variant="primary"

@@ -1,6 +1,7 @@
 import { prepareTurnAttachments, validateDraftFileAttachments } from "../../lib/attachmentUpload";
 import {
   getComposerDraftSnapshot,
+  sameDraftAttachmentIds,
   replaceComposerDraftAttachments,
   flushComposerDrafts,
 } from "../../state/use-composer-drafts";
@@ -74,10 +75,16 @@ export function useCreateProjectThread() {
         });
         if (reason) throw new Error(reason);
         prepared = await prepareTurnAttachments({
+          supportsImageUploads: capabilities?.attachmentUploads === true,
           environmentId,
           attachments: input.initialAttachments,
           persistUploadedReferences: async (attachments) => {
-            if (getComposerDraftSnapshot(input.draftKey).attachments !== input.initialAttachments)
+            if (
+              !sameDraftAttachmentIds(
+                getComposerDraftSnapshot(input.draftKey).attachments,
+                input.initialAttachments,
+              )
+            )
               return "abandon";
             replaceComposerDraftAttachments(input.draftKey, attachments);
             await flushComposerDrafts();
@@ -86,7 +93,10 @@ export function useCreateProjectThread() {
         });
         if (
           prepared.status === "abandoned" ||
-          getComposerDraftSnapshot(input.draftKey).attachments !== prepared.draftAttachments
+          !sameDraftAttachmentIds(
+            getComposerDraftSnapshot(input.draftKey).attachments,
+            prepared.draftAttachments,
+          )
         )
           throw new Error("Attachments changed. Check the draft before sending.");
       } catch (error) {

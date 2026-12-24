@@ -218,6 +218,7 @@ export function useThreadComposerState(
                 text: question,
                 modelSelection: resolveDraftModel(draft.modelSelection, source.modelSelection),
                 messageDispatch: supportsMessageDispatch,
+                supportsImageUploads: capabilities?.attachmentUploads,
               },
         );
         onOpenSideChat(environmentId, result.threadId, result.title);
@@ -232,6 +233,7 @@ export function useThreadComposerState(
     },
     [
       capabilities?.sideChats,
+      capabilities?.attachmentUploads,
       selectedThreadShell,
       startSideChat,
       onOpenSideChat,

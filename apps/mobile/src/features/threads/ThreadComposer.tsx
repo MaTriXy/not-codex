@@ -1,3 +1,4 @@
+import { useComposerUploadDisposition } from "../../state/composer-attachment-uploads";
 import { providerForSkillMenu } from "@notcodex/client-runtime/providerSkills";
 import { parseSideChatCommand } from "@notcodex/shared/sideChat";
 import {
@@ -319,8 +320,17 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
     !props.selectedThread.sideChatOf &&
     !props.selectedThread.archivedAt;
   const sendingSideChat = sideChatsAvailable && parseSideChatCommand(props.draftMessage) !== null;
+  const uploadDisposition = useComposerUploadDisposition(
+    props.environmentId,
+    props.draftAttachments,
+    props.serverConfig,
+    props.connectionState === "connected",
+  );
   const canSend =
-    hasContent && !workspaceMissing && (!sendingSideChat || props.connectionState === "connected");
+    uploadDisposition !== "failed" &&
+    hasContent &&
+    !workspaceMissing &&
+    (!sendingSideChat || props.connectionState === "connected");
 
   // Notify the parent from the derived value, not focus events: the parent
   // sizes the feed inset from this, and blur-during-sheet would otherwise
@@ -367,7 +377,9 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
   );
   const sendLabel = sendingSideChat
     ? "Ask in side chat"
-    : props.connectionState !== "connected" || props.queueCount > 0
+    : props.connectionState !== "connected" ||
+        props.queueCount > 0 ||
+        uploadDisposition === "uploading"
       ? "Queue"
       : "Send";
   const currentModelSelection = props.selectedThread.modelSelection;
@@ -727,6 +739,7 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
               exiting={FadeOut.duration(120)}
             >
               <ComposerAttachmentStrip
+                environmentId={props.environmentId}
                 attachments={props.draftAttachments}
                 onRemove={props.onRemoveDraftImage}
                 onPressImage={onPressImage}

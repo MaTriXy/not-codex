@@ -1,3 +1,8 @@
+import type { EnvironmentId } from "@notcodex/contracts";
+import {
+  useComposerAttachmentUploadState,
+  retryComposerAttachmentUpload,
+} from "../state/composer-attachment-uploads";
 import { AppText as Text } from "./AppText";
 import { SymbolView } from "../components/AppSymbol";
 import { Image, Pressable, ScrollView, View } from "react-native";
@@ -5,7 +10,38 @@ import { useThemeColor } from "../lib/useThemeColor";
 
 import type { DraftComposerAttachment } from "../lib/composerImages";
 
+function UploadBadge({
+  environmentId,
+  attachment,
+}: {
+  environmentId: EnvironmentId;
+  attachment: DraftComposerAttachment;
+}) {
+  const upload = useComposerAttachmentUploadState(environmentId, attachment.id);
+  if (!upload || upload.status === "ready") return null;
+  const failed = upload.status === "failed";
+  const label = failed ? "Retry" : Math.floor(upload.progress * 100) + "%";
+  return (
+    <Pressable
+      accessibilityRole={failed ? "button" : "text"}
+      accessibilityLabel={
+        failed
+          ? "Retry uploading " + attachment.name
+          : "Uploading " + attachment.name + ", " + label
+      }
+      accessibilityHint={failed ? upload.reason : undefined}
+      disabled={!failed}
+      hitSlop={5}
+      onPress={() => retryComposerAttachmentUpload(environmentId, attachment.id)}
+      className="absolute bottom-0.5 left-0.5 rounded-full bg-black/70 px-1.5 py-0.5"
+    >
+      <Text className="text-xs font-medium text-white">{label}</Text>
+    </Pressable>
+  );
+}
+
 export interface ComposerAttachmentStripProps {
+  readonly environmentId?: EnvironmentId | undefined;
   /** Attachment images to display. */
   readonly attachments: ReadonlyArray<DraftComposerAttachment>;
   /** Called when the user taps the remove button on an image. */
@@ -89,6 +125,9 @@ export function ComposerAttachmentStrip(props: ComposerAttachmentStripProps) {
                   />
                 </Pressable>
               )}
+              {props.environmentId ? (
+                <UploadBadge environmentId={props.environmentId} attachment={image} />
+              ) : null}
               <Pressable
                 accessibilityLabel={`Remove ${image.name}`}
                 className="absolute h-[22px] w-[22px] items-center justify-center rounded-[11px] bg-black/55"

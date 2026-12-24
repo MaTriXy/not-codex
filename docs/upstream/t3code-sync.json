@@ -12,7 +12,7 @@
     "sha": "e0806d726e7d0143f59094036b5ced62ea2ec069"
   },
   "lastAudited": {
-    "sha": "85b656ff300f71060ad6305c7e1e29a72b442ce9"
+    "sha": "9bc7a56848eb7c7546605e54ff02c6abea176f96"
   },
   "lastIntegrated": {
     "sha": "1a6599437b6ad77330923819613cc28be3b33945"
@@ -6091,8 +6091,8 @@
     },
     {
       "sha": "ce782207ee97b789903db074d9c873f1fcac8732",
-      "disposition": "defer",
-      "notes": "Web already limits uploads to three per environment. Mobile serializes draft upload receipts and abandonment cleanup. Bring the shared concurrency limit over with the composer registry in 9bc7a56848 so out-of-order completions cannot overwrite receipts."
+      "disposition": "port",
+      "notes": "Share the three-transfer limit across web and the Not Codex Expo mobile client. The separate upstream Nitro app is outside this port."
     },
     {
       "sha": "b9f5a86e161c6312c041cec38e19dd19c904264e",
@@ -7823,6 +7823,26 @@
       "sha": "149510af9776336f5c67757489eca5c9bb756a2f",
       "disposition": "port",
       "notes": "Compute depth once per path before keeping the nearest folders in bounded storage."
+    },
+    {
+      "sha": "9bc7a56848eb7c7546605e54ff02c6abea176f96",
+      "disposition": "port",
+      "notes": "Start mobile uploads while composing. Preserve owned local files, side chats, queued V2 sends and same-account relay drafts. Verify server references before reuse."
+    },
+    {
+      "sha": "927a2c60505a7e0d780b46ec26d29ddde7398c0d",
+      "disposition": "port",
+      "notes": "Resolve the longest known device prefix for drafts with colons in thread or environment identifiers."
+    },
+    {
+      "sha": "44a5883ed63018b542c311d021788c1f95cf128c",
+      "disposition": "port",
+      "notes": "Keep a successful transfer available when saving a background draft reference fails. Delivery still requires a durable outbox update."
+    },
+    {
+      "sha": "66a24d6c1a008430eebd855cd5640607d5aef38c",
+      "disposition": "port",
+      "notes": "Queue new tasks and messages during uploads and keep the active transfer when the draft clears."
     }
   ]
 }

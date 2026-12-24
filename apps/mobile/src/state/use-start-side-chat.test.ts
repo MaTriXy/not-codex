@@ -74,6 +74,8 @@ vi.mock("./thread-outbox", async () => ({
 }));
 vi.mock("./use-composer-drafts", () => ({
   composerDraftsAtom: "drafts",
+  sameDraftAttachmentIds: (a: ComposerDraft["attachments"], b: ComposerDraft["attachments"]) =>
+    a.length === b.length && a.every((item, index) => item.id === b[index]?.id),
   getComposerDraftSnapshot: () => fixture.draft,
   flushComposerDrafts: fixture.flush,
   clearComposerDraftContent: () => {
@@ -312,7 +314,9 @@ describe("mobile side chats", () => {
     expect(fixture.deliver.mock.calls[0]![0].input.turn.message.attachments).toMatchObject([
       { type: "file", id: "asset" },
     ]);
-    expect(fixture.release).toHaveBeenCalledWith("env", ["asset"]);
+    expect(fixture.draft).toBeUndefined();
+    // Only draft cleanup can check whether another send still owns this asset.
+    expect(fixture.release).not.toHaveBeenCalled();
   });
 });
 

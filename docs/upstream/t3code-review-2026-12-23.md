@@ -2888,9 +2888,21 @@ The Files panel operates on the current workspace listing. It keeps the full ope
 during refresh and saves a bounded selection locally. Review lazy directory listing separately.
 Keep the repository review settings unchanged, consistent with the decision for `4e8e64fc06`.
 
+## Mobile attachment uploads
+
+Reviewed through `9bc7a56848`. Mobile uploads run while a draft is open and continue
+when the outbox takes ownership. Each device can receive three uploads at a time.
+The existing web queue uses the same limit. Not Codex keeps its Expo client and
+checks local file ownership before reading a saved file.
+
+A send can reuse a completed upload after the server confirms its reference.
+The draft and outbox retain their local copies for retries. Account changes archive
+relay drafts and queued messages before the app removes the connections.
+The audit also records the fixes for thread identifiers, queueing and failed draft writes.
+
 ## Continuing the review
 
-Resume the [bounded audit](./t3code-sync.md#local-audit) at `9bc7a56848`. The
+Resume the [bounded audit](./t3code-sync.md#local-audit) at `9ecfc07a8b`. The
 orchestration replacement in `de34391427` touches 1,907 files and changes provider
 ownership. Test migration and reconnects using isolated copies of older databases.
 Review hosted services, analytics and product identity separately.
