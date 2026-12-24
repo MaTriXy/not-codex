@@ -121,7 +121,7 @@ import { usePreparedConnection } from "../state/session";
 import { previewEnvironment } from "../state/preview";
 import { useAtomCommand } from "../state/use-atom-command";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
-import { threadPullRequests } from "@notcodex/shared/sourceControl";
+import { visibleThreadPullRequests } from "@notcodex/shared/sourceControl";
 import { threadEnvironment } from "../state/threads";
 import {
   findProjectForChangeRequest,
@@ -1778,7 +1778,7 @@ function ChatMarkdown({
       if (threadRef === undefined) return;
       const target = linked
         ? resolveThreadPullRequest(href)
-        : threadPullRequests(readThreadShell(threadRef)).find((link) =>
+        : visibleThreadPullRequests(readThreadShell(threadRef)).find((link) =>
             matchesLinkedPullRequestUrl(link, href),
           );
       if (!target) {
@@ -1970,7 +1970,7 @@ function ChatMarkdown({
                 const pullRequest = resolveThreadPullRequest(href);
                 const threadLinkAction =
                   threadRef !== undefined &&
-                  threadPullRequests(readThreadShell(threadRef)).some((link) =>
+                  visibleThreadPullRequests(readThreadShell(threadRef)).some((link) =>
                     matchesLinkedPullRequestUrl(link, href),
                   )
                     ? "unlink-from-thread"

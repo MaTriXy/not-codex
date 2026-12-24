@@ -6642,7 +6642,47 @@
     {
       "sha": "afb84898be3bf9b83bd4cb98c608b79c433579cc",
       "disposition": "defer",
-      "notes": "Multiple links, targeted removal, stack relationships and aggregate settlement are available. Automatic discovery and persistent provider snapshots remain open."
+      "notes": "Multiple links, targeted removal, stack relationships and aggregate settlement are available. Project branch discovery is available. Discovery in additional tracked repositories and persistent provider snapshots remain open."
+    },
+    {
+      "sha": "6a555d11337aebcfaef3919fb0b82742db943a87",
+      "disposition": "port",
+      "notes": "Refresh branch PRs on terminal provider session events. Bypass cached misses and ignore unrelated metadata updates."
+    },
+    {
+      "sha": "6061e69512c9ca1fe98eca09ced21b88ad9f56c0",
+      "disposition": "port",
+      "notes": "Use Git refs and the provider lookup cache. Skip status and working tree scans for background branch discovery."
+    },
+    {
+      "sha": "074a0d35be9ff1e55355bbc2e12715b12d7b56d3",
+      "disposition": "port",
+      "notes": "Group startup candidates by repository checkout and branch. Verify new associations once for the group."
+    },
+    {
+      "sha": "ad21b76b17eb8d7d95c7da9d5196d32460cf9e17",
+      "disposition": "port",
+      "notes": "Skip settled threads on regular sweeps. Include up to 64 recent settled threads at startup."
+    },
+    {
+      "sha": "f9d13c18876182b75f222fa2b672eeb7ce415a7e",
+      "disposition": "port",
+      "notes": "Select only required project and thread metadata for branch lookups. Skip messages and agent payloads."
+    },
+    {
+      "sha": "dad11991316523c2f467a832c92d285217a17963",
+      "disposition": "port",
+      "notes": "Store dismissed PRs per thread. Hide them from the branch toolbar, thread rows and automatic settlement until the user links them again."
+    },
+    {
+      "sha": "b720a66cc73e570fc70ad9016adf0d362e6ddbd5",
+      "disposition": "defer",
+      "notes": "The discovery and unlink commands preserve removals across refreshes. Additional tracked repositories and their separate worktree checks remain open."
+    },
+    {
+      "sha": "2a468acfed5fb1c5ea9ca5b9ea0ae4bc38399086",
+      "disposition": "defer",
+      "notes": "Bound background PR discovery with the upstream idle branch scheduler. The server settlement scheduler remains open."
     },
     {
       "sha": "4e0c6b6833f0b7659bb8149b30b1cad8e57ca8f9",

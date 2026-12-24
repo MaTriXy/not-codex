@@ -122,6 +122,9 @@ function reduceThreadDetailEvent(
           worktreePath: event.payload.worktreePath,
           ...(event.payload.sideChatOf ? { sideChatOf: event.payload.sideChatOf } : {}),
           ...(event.payload.forkedFrom ? { forkedFrom: event.payload.forkedFrom } : {}),
+          ...(event.payload.pullRequestDiscovery !== undefined
+            ? { pullRequestDiscovery: event.payload.pullRequestDiscovery }
+            : {}),
           ...(event.payload.linkedPullRequest
             ? {
                 linkedPullRequest: event.payload.linkedPullRequest,
@@ -297,6 +300,9 @@ function reduceThreadDetailEvent(
           ...(event.payload.branch !== undefined ? { branch: event.payload.branch } : {}),
           ...(event.payload.worktreePath !== undefined
             ? { worktreePath: event.payload.worktreePath }
+            : {}),
+          ...(event.payload.pullRequestDiscovery !== undefined
+            ? { pullRequestDiscovery: event.payload.pullRequestDiscovery }
             : {}),
           ...(event.payload.linkedPullRequest !== undefined
             ? {

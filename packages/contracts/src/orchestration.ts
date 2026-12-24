@@ -441,6 +441,12 @@ export const ThreadLinkedPullRequest = Schema.Struct({
 });
 export type ThreadLinkedPullRequest = typeof ThreadLinkedPullRequest.Type;
 
+export const ThreadPullRequestDiscovery = Schema.Struct({
+  branchPullRequest: Schema.NullOr(ThreadPullRequestTarget),
+  dismissed: Schema.Array(TrimmedNonEmptyString),
+});
+export type ThreadPullRequestDiscovery = typeof ThreadPullRequestDiscovery.Type;
+
 export const ThreadForkSource = Schema.Struct({
   threadId: ThreadId,
   turnId: TurnId,
@@ -471,6 +477,7 @@ export const OrchestrationThread = Schema.Struct({
   worktreePath: Schema.NullOr(TrimmedNonEmptyString),
   linkedPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
   additionalPullRequests: Schema.optional(Schema.NullOr(Schema.Array(ThreadLinkedPullRequest))),
+  pullRequestDiscovery: Schema.optional(Schema.NullOr(ThreadPullRequestDiscovery)),
   latestTurn: Schema.NullOr(OrchestrationLatestTurn),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
@@ -568,6 +575,7 @@ export const OrchestrationThreadShell = Schema.Struct({
   worktreePath: Schema.NullOr(TrimmedNonEmptyString),
   linkedPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
   additionalPullRequests: Schema.optional(Schema.NullOr(Schema.Array(ThreadLinkedPullRequest))),
+  pullRequestDiscovery: Schema.optional(Schema.NullOr(ThreadPullRequestDiscovery)),
   latestTurn: Schema.NullOr(OrchestrationLatestTurn),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
@@ -631,6 +639,7 @@ export const OrchestrationThreadShellPatch = Schema.Struct({
   worktreePath: Schema.optionalKey(OrchestrationThreadShell.fields.worktreePath),
   linkedPullRequest: OrchestrationThreadShell.fields.linkedPullRequest,
   additionalPullRequests: OrchestrationThreadShell.fields.additionalPullRequests,
+  pullRequestDiscovery: OrchestrationThreadShell.fields.pullRequestDiscovery,
   latestTurn: Schema.optionalKey(OrchestrationThreadShell.fields.latestTurn),
   createdAt: Schema.optionalKey(OrchestrationThreadShell.fields.createdAt),
   updatedAt: Schema.optionalKey(OrchestrationThreadShell.fields.updatedAt),
@@ -1605,6 +1614,17 @@ export const ThreadMessageSentPayload = Schema.Struct({
 });
 
 const InternalOrchestrationCommand = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("thread.pull-request.sync"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    projectId: ProjectId,
+    workspaceRoot: TrimmedNonEmptyString,
+    worktreePath: Schema.NullOr(TrimmedNonEmptyString),
+    branch: TrimmedNonEmptyString,
+    expectedUrl: Schema.NullOr(TrimmedNonEmptyString),
+    branchPullRequest: Schema.NullOr(ThreadPullRequestTarget),
+  }),
   PreparedRunFailCommand,
   ReleaseQueuedTurnCommand,
   ThreadSessionSetCommand,
@@ -1696,6 +1716,7 @@ export const ThreadCreatedPayload = Schema.Struct({
   forkedFrom: Schema.optional(ThreadForkSource),
   linkedPullRequest: Schema.optional(ThreadLinkedPullRequest),
   additionalPullRequests: Schema.optional(Schema.NullOr(Schema.Array(ThreadLinkedPullRequest))),
+  pullRequestDiscovery: Schema.optional(Schema.NullOr(ThreadPullRequestDiscovery)),
   threadId: ThreadId,
   projectId: ProjectId,
   title: TrimmedNonEmptyString,
@@ -1795,6 +1816,7 @@ export const ThreadMetaUpdatedPayload = Schema.Struct({
   worktreePath: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   linkedPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
   additionalPullRequests: Schema.optional(Schema.NullOr(Schema.Array(ThreadLinkedPullRequest))),
+  pullRequestDiscovery: Schema.optional(Schema.NullOr(ThreadPullRequestDiscovery)),
   updatedAt: IsoDateTime,
 });
 

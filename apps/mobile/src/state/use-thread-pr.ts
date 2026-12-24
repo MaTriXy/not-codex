@@ -1,3 +1,4 @@
+import { visibleThreadPullRequest, visibleBranchStatus } from "@notcodex/shared/sourceControl";
 import type { EnvironmentThreadShell } from "@notcodex/client-runtime/state/shell";
 import {
   createLinkedPullRequestDetailAtomFamily,
@@ -27,9 +28,10 @@ export function useThreadPr(
   thread: EnvironmentThreadShell,
   projectCwd: string | null,
 ): ThreadPrPresentation | null {
+  const prTarget = visibleThreadPullRequest(thread);
   const cwd = thread.worktreePath ?? projectCwd;
   const gitStatus = useEnvironmentQuery(
-    thread.linkedPullRequest == null && thread.branch !== null && cwd !== null
+    prTarget == null && thread.branch !== null && cwd !== null
       ? vcsEnvironment.status({
           environmentId: thread.environmentId,
           input: { cwd },
@@ -37,19 +39,19 @@ export function useThreadPr(
       : null,
   );
   const linkedPullRequest = useEnvironmentQuery(
-    thread.linkedPullRequest == null
+    prTarget == null
       ? null
       : linkedPullRequestDetailAtom({
           environmentId: thread.environmentId,
           input: {
-            projectId: thread.linkedPullRequest.projectId,
-            repository: thread.linkedPullRequest.repository,
-            number: thread.linkedPullRequest.number,
+            projectId: prTarget.projectId,
+            repository: prTarget.repository,
+            number: prTarget.number,
           },
         }),
   );
 
-  if (thread.linkedPullRequest != null) {
+  if (prTarget != null) {
     const detail = linkedPullRequest.data;
     return detail === null
       ? null
@@ -64,8 +66,9 @@ export function useThreadPr(
   if (status === null || thread.branch === null || status.refName !== thread.branch) {
     return null;
   }
-  if (!status.pr) {
+  const branchPr = visibleBranchStatus(thread, status.pr);
+  if (!branchPr) {
     return null;
   }
-  return presentThreadPr(status.pr, status.sourceControlProvider);
+  return presentThreadPr(branchPr, status.sourceControlProvider);
 }

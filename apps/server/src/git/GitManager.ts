@@ -77,6 +77,11 @@ export class GitManager extends Context.Service<
       input: VcsStatusInput,
       options?: GitVcsDriver.GitRemoteStatusOptions,
     ) => Effect.Effect<VcsStatusRemoteResult | null, GitManagerServiceError>;
+    readonly branchPullRequest: (input: {
+      readonly cwd: string;
+      readonly branch: string;
+      readonly refresh?: boolean;
+    }) => Effect.Effect<VcsStatusResult["pr"], GitManagerServiceError>;
     readonly invalidateLocalStatus: (cwd: string) => Effect.Effect<void, never>;
     readonly invalidateRemoteStatus: (cwd: string) => Effect.Effect<void, never>;
     readonly invalidateStatus: (cwd: string) => Effect.Effect<void, never>;
@@ -1222,6 +1227,47 @@ export const make = Effect.gen(function* () {
     return parsed[0] ?? null;
   });
 
+  // Look up the thread's branch even when another thread has switched the
+  // shared checkout. Reading refs never scans a large or dirty working tree.
+  const branchPullRequest: GitManager["Service"]["branchPullRequest"] = Effect.fn(
+    "GitManager.branchPullRequest",
+  )(function* ({ cwd, branch, refresh }) {
+    const local = "refs/heads/" + branch;
+    const { stdout } = yield* gitCore.execute({
+      cwd,
+      operation: "GitManager.branchPullRequest",
+      args: [
+        "for-each-ref",
+        "--format=%(refname)%00%(upstream:short)",
+        local,
+        "refs/remotes/*/" + branch,
+      ],
+      timeoutMs: 5000,
+    });
+    const refs = stdout.split("\n").map((line) => line.trim().split("\u0000"));
+    const found = refs.find(([name]) => name === local);
+    const remotes = refs.filter(
+      ([name]) => name?.startsWith("refs/remotes/") && name.endsWith("/" + branch),
+    );
+    if (!found && remotes.length !== 1) return null;
+    const upstreamRef =
+      found?.[1] || (!found ? remotes[0]?.[0]?.slice("refs/remotes/".length) : null) || null;
+    const key = prLookupCacheKey(cwd, { branch, upstreamRef });
+    if (refresh) yield* Cache.invalidate(prLookupCache, key);
+    const { latest } = yield* Cache.get(prLookupCache, key);
+    if (!latest) return null;
+    if (latest.state !== "open") {
+      const remote = yield* gitCore.resolvePrimaryRemoteName(cwd);
+      const defaultBranch = yield* gitCore.resolveDefaultBranchName(cwd, remote);
+      if (
+        defaultBranch === branch ||
+        (!defaultBranch && (branch === "main" || branch === "master"))
+      )
+        return null;
+    }
+    return toStatusPr(latest);
+  });
+
   const buildCompletionToast = Effect.fn("buildCompletionToast")(function* (
     cwd: string,
     result: Pick<GitRunStackedActionResult, "action" | "branch" | "commit" | "push" | "pr">,
@@ -2161,6 +2207,7 @@ export const make = Effect.gen(function* () {
   );
 
   return GitManager.of({
+    branchPullRequest,
     localStatus,
     remoteStatus,
     status,

@@ -1,3 +1,4 @@
+import { visibleThreadPullRequest, visibleBranchStatus } from "@notcodex/shared/sourceControl";
 import { threadWorkspaceMenuItems } from "./threadActionMenu.logic";
 import { openWorkspaceMove } from "~/state/threadWorkspace";
 import { useForkThread } from "../hooks/useForkThread";
@@ -418,10 +419,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       [thread.environmentId, thread.projectId],
     ),
   );
+  const prTarget = visibleThreadPullRequest(thread);
   const threadProjectCwd = threadProject?.workspaceRoot ?? null;
   const gitCwd = thread.worktreePath ?? threadProjectCwd ?? props.projectCwd;
   const gitStatus = useEnvironmentQuery(
-    thread.linkedPullRequest == null && thread.branch != null && gitCwd !== null
+    prTarget == null && thread.branch != null && gitCwd !== null
       ? vcsEnvironment.status({
           environmentId: thread.environmentId,
           input: { cwd: gitCwd },
@@ -462,17 +464,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       lastVisitedAt,
     },
   });
-  const linkedPullRequestStatus = useLinkedThreadPullRequest(
-    thread.environmentId,
-    thread.linkedPullRequest,
-  );
+  const linkedPullRequestStatus = useLinkedThreadPullRequest(thread.environmentId, prTarget);
   const additionalPrs = useAdditionalPullRequests(
     thread.environmentId,
     thread.additionalPullRequests,
   );
   const pr =
-    thread.linkedPullRequest == null
-      ? resolveThreadPr(thread.branch, gitStatus.data)
+    prTarget == null
+      ? visibleBranchStatus(thread, resolveThreadPr(thread.branch, gitStatus.data))
       : (linkedPullRequestStatus?.pr ?? null);
   const prStatus = prStatusIndicator(
     pr,
@@ -702,7 +701,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         onContextMenu={handleRowContextMenu}
       >
         <div className="flex min-w-0 flex-1 items-center gap-1.5 text-left">
-          {thread.additionalPullRequests?.length ? (
+          {thread.additionalPullRequests?.length || (!thread.linkedPullRequest && prTarget) ? (
             <ThreadPullRequestMenu thread={thread} primary={pr} additional={additionalPrs} />
           ) : (
             prStatus && (

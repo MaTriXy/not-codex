@@ -1,4 +1,8 @@
-import { matchesLinkedPullRequestUrl, threadPullRequests } from "@notcodex/shared/sourceControl";
+import {
+  matchesLinkedPullRequestUrl,
+  threadPullRequests,
+  visibleThreadPullRequest,
+} from "@notcodex/shared/sourceControl";
 import {
   worktreeContinuationText,
   type WorktreeHandoff,
@@ -209,6 +213,7 @@ const workspaceChange = Effect.fn("workspaceChange")(function* (
       worktreePath: worktreePath === null ? null : (movePath ?? worktreePath),
       branch: null,
       linkedPullRequest: null,
+      pullRequestDiscovery: null,
       updatedAt,
     },
   };
@@ -599,6 +604,9 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
         ...created,
         payload: {
           ...created.payload,
+          ...(source.pullRequestDiscovery
+            ? { pullRequestDiscovery: source.pullRequestDiscovery }
+            : {}),
           ...(source.linkedPullRequest
             ? {
                 linkedPullRequest: source.linkedPullRequest,
@@ -1050,6 +1058,44 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
       };
     }
 
+    case "thread.pull-request.sync": {
+      const thread = yield* requireThread({ readModel, command, threadId: command.threadId });
+      const project = readModel.projects.find((p) => p.id === thread.projectId);
+      const previous = thread.pullRequestDiscovery;
+      if (
+        thread.archivedAt ||
+        thread.projectId !== command.projectId ||
+        !project ||
+        project.deletedAt ||
+        project.workspaceRoot !== command.workspaceRoot ||
+        thread.worktreePath !== command.worktreePath ||
+        thread.branch !== command.branch ||
+        (previous?.branchPullRequest?.url ?? null) !== command.expectedUrl ||
+        (command.branchPullRequest && command.branchPullRequest.projectId !== thread.projectId)
+      ) {
+        return yield* new OrchestrationCommandInvariantError({
+          commandType: command.type,
+          detail: "The branch, project or checkout changed during pull request discovery.",
+        });
+      }
+      return {
+        ...(yield* withEventBase({
+          aggregateKind: "thread",
+          aggregateId: thread.id,
+          occurredAt: yield* nowIso,
+          commandId: command.commandId,
+        })),
+        type: "thread.meta-updated",
+        payload: {
+          threadId: thread.id,
+          updatedAt: thread.updatedAt,
+          pullRequestDiscovery: {
+            branchPullRequest: command.branchPullRequest,
+            dismissed: previous?.dismissed ?? [],
+          },
+        },
+      };
+    }
     case "thread.meta.update": {
       const thread = yield* requireThread({
         readModel,
@@ -1069,12 +1115,28 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
       const legacy = command.linkedPullRequest;
       const occurredAt = yield* nowIso;
       const links = [...threadPullRequests(thread)];
+      let dismissed = [...(thread.pullRequestDiscovery?.dismissed ?? [])];
+      const discovered = thread.pullRequestDiscovery?.branchPullRequest ?? null;
+
       if (batch && legacy !== undefined)
         return yield* new OrchestrationCommandInvariantError({
           commandType: command.type,
           detail: "Supply only one pull request update.",
         });
       const remove = batch ? batch.action === "unlink" : legacy === null;
+      // Preserve the branch PR when a user starts a collection on this thread.
+      if (
+        batch &&
+        !remove &&
+        !agentPullRequest &&
+        !links.length &&
+        discovered &&
+        visibleThreadPullRequest(thread) &&
+        !batch.targets.some((target) => matchesLinkedPullRequestUrl(discovered, target.url))
+      ) {
+        links.push({ ...discovered, linkedAt: occurredAt });
+      }
+
       const targets =
         batch?.targets ?? (legacy === null ? links.slice(0, 1) : legacy ? [legacy] : []);
       for (const target of targets) {
@@ -1097,9 +1159,17 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
           });
         if (remove) {
           if (previous) links.splice(index, 1);
+          const hidden =
+            previous ??
+            (discovered && matchesLinkedPullRequestUrl(discovered, target.url) ? discovered : null);
+          if (hidden && !dismissed.some((url) => matchesLinkedPullRequestUrl(hidden, url)))
+            dismissed.push(hidden.url);
           continue;
         }
         if (previous && agentPullRequest) continue;
+        dismissed = dismissed.filter(
+          (url) => url !== target.url && !matchesLinkedPullRequestUrl(target, url),
+        );
         const link = {
           projectId: target.projectId,
           repository: target.repository,
@@ -1123,6 +1193,12 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
         thread.branch !== command.expectedBranch
           ? thread.branch
           : command.branch;
+      const moved =
+        (branch !== undefined && branch !== thread.branch) ||
+        (command.worktreePath !== undefined && command.worktreePath !== thread.worktreePath);
+      const discoveryChanged =
+        (moved && discovered) ||
+        dismissed.length !== (thread.pullRequestDiscovery?.dismissed.length ?? 0);
       return {
         ...(yield* withEventBase({
           aggregateKind: "thread",
@@ -1152,6 +1228,9 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
             : {}),
           ...(branch !== undefined ? { branch } : {}),
           ...(command.worktreePath !== undefined ? { worktreePath: command.worktreePath } : {}),
+          ...(discoveryChanged
+            ? { pullRequestDiscovery: { branchPullRequest: moved ? null : discovered, dismissed } }
+            : {}),
           ...(batch || legacy !== undefined
             ? {
                 linkedPullRequest: links[0] ?? null,

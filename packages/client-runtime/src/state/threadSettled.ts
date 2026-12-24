@@ -1,4 +1,4 @@
-import { threadPullRequests } from "@notcodex/shared/sourceControl";
+import { threadPullRequests, visibleBranchStatus } from "@notcodex/shared/sourceControl";
 import {
   matchesThreadPullRequest as samePullRequest,
   resolveThreadPullRequestChains,
@@ -29,12 +29,17 @@ function terminalResult(detail: SettlementPr, shared: SettlementPr | null): Sett
 export function settlementPullRequestState(
   thread: Pick<
     OrchestrationThreadShell,
-    "createdAt" | "latestUserMessageAt" | "linkedPullRequest" | "additionalPullRequests"
+    | "createdAt"
+    | "latestUserMessageAt"
+    | "linkedPullRequest"
+    | "additionalPullRequests"
+    | "pullRequestDiscovery"
   >,
   branch: SettlementPr | null,
   detail: SettlementPr | null,
   additional: readonly SettlementPr[] = [],
 ): ChangeRequestStateLike | null {
+  branch = visibleBranchStatus(thread, branch);
   const links = threadPullRequests(thread);
   const anchor = Math.max(
     Date.parse(thread.createdAt),
