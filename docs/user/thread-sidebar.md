@@ -329,3 +329,5 @@ Finish or cancel the task before you archive, settle or move the parent thread.
 The agent can wait up to 45 seconds. A timeout leaves the child running.
 The parent must use `task_status` with the returned task ID to read a later result.
 Cancellation leaves later user messages in the child thread alone.
+Use **Stop** in the parent thread to stop its active delegated runs.
+Removing a queued message does not stop a delegated run.

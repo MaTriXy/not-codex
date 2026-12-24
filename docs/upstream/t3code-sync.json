@@ -6963,6 +6963,21 @@
       "sha": "e2f1a2126293cb0348def61ad5582d5f1d60e251",
       "disposition": "defer",
       "notes": "Read a failed child's last complete assistant message for its original run. Combining a provider error with the message by event order still requires the provider item projection."
+    },
+    {
+      "sha": "f32c23cf1aa9ff177224e93c239165adc67798c0",
+      "disposition": "defer",
+      "notes": "Propagate committed parent stops to the original local delegated runs, including outstanding launches on restart. Review pull request watch cancellation and remote tasks when those services arrive."
+    },
+    {
+      "sha": "ccf6ef5501ceb45f630a9cb4635b5c0051a71cf7",
+      "disposition": "port",
+      "notes": "Select only pending or running tasks owned by the parent. Ignore an idle child and its later independent user turns. Recheck starting work at attachment."
+    },
+    {
+      "sha": "7dc50dc099dcb112dcc296f530a186c8053a759a",
+      "disposition": "port",
+      "notes": "Look up the original run by its accepted delegation using the parent index. Match stops with stream sequences and return only active IDs. Do not load conversation or tool history."
     }
   ]
 }
