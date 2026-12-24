@@ -2256,6 +2256,17 @@ Continue with parent notifications, question handoff, remote targets and provide
 discovery. The current caller can read results with `task_status`. It receives no automatic
 follow-up. Keep the continuous audit checkpoint unchanged.
 
+### Stop delegated work
+
+Use committed Stop events to cancel only earlier tasks from the same parent thread.
+A queued message removal leaves active work alone. Match the original delegated run
+before sending an interrupt. Never follow a later user message in the child.
+
+Check again when the provider session and turn ID become available in either order.
+Reconcile saved stops before replaying pending launches after restart. Tests use a
+blocked adapter and a file-backed database. Remote tasks and pull request watches
+still require separate integration.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `c50b0b4ef8`. The

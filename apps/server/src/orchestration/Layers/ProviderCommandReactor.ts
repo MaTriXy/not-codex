@@ -45,6 +45,7 @@ import {
 } from "../../orchestration-v2/ProviderAttemptIdentity.ts";
 import { makeDeferredLaunch } from "../../orchestration-v2/DeferredLaunch.ts";
 import { runIdForTurn } from "../../orchestration-v2/QueuedRunOrder.ts";
+import { makeDelegatedTaskStops } from "../../orchestration-v2/DelegatedTaskStops.ts";
 import { makeProviderRuntimeRecovery } from "../../orchestration-v2/ProviderRuntimeRecoveryService.ts";
 import { makeThreadCommandExecutor } from "../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as Cause from "effect/Cause";
@@ -333,6 +334,7 @@ const make = Effect.gen(function* () {
   const outbox = yield* makeEffectOutbox;
   const prepareLaunch = yield* makeDeferredLaunch(outbox);
   const recovery = yield* makeProviderRuntimeRecovery;
+  const taskStops = yield* makeDelegatedTaskStops;
   const advanceQueue = Effect.fn("ProviderCommandReactor.advanceQueue")(function* (
     threadId: ThreadId,
   ) {
@@ -382,6 +384,9 @@ const make = Effect.gen(function* () {
     expected: "running" | "pending" = "pending",
   ) =>
     outbox.finish(event, status, expected).pipe(
+      Effect.tap(() =>
+        typeof status === "object" ? taskStops.onTurn(event.payload.threadId) : Effect.void,
+      ),
       Effect.tap(() => Effect.interruptible(advanceQueue(event.payload.threadId))),
       Effect.catchCause((cause) =>
         Effect.logError("Could not finish provider effect", {
@@ -2227,6 +2232,7 @@ const make = Effect.gen(function* () {
       }),
     );
     const processEvent = Effect.fn("processEvent")(function* (event: OrchestrationEvent) {
+      yield* taskStops.onEvent(event);
       if (
         event.type === "thread.turn-interrupt-requested" ||
         event.type === "thread.session-stop-requested" ||
@@ -2269,7 +2275,7 @@ const make = Effect.gen(function* () {
     const through = yield* orchestrationEngine.latestSequence;
     yield* forkParked(
       Effect.andThen(
-        recovery.recover(through, processEvent),
+        Effect.andThen(taskStops.recover, recovery.recover(through, processEvent)),
         Stream.runForEach(domainEvents, processEvent),
       ),
     );
