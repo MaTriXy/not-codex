@@ -2318,6 +2318,21 @@ provider disappeared. Preserve the original fingerprint for old requests.
 Remote targets, project-specific provider enablement and minimum CLI version
 diagnostics still need work. Batch and scheduling flags remain off.
 
+### Show local tasks in the Agents panel
+
+The server looks up launches with `idx_delegated_tasks_parent`.
+Match each launch to its original run and final attempt. A later user message
+in the child must never replace a report or receive a stale Stop.
+Check the parent, task and launch before dispatch. The engine checks the run again.
+
+Subscribe before the first read. Combine bursts of events and skip token updates.
+Retain active tasks, pending notices and the latest 40 finished runs.
+Limit report previews to 512 characters. Read access does not grant Stop access.
+
+The web panel and mobile controls keep native agent actions separate.
+Only subscribe when the server advertises `delegatedTasks`.
+Check inspector navigation, remote tasks and follow-up grouping separately.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `c50b0b4ef8`. The

@@ -328,6 +328,12 @@ Specify a provider instance if you have several accounts for one provider.
 The same model keeps the parent’s options unless you override or clear them.
 The desktop app uses your favorites and model order when it selects a different provider’s default model.
 
+Open **Agents** in the right panel to see the tasks and their status.
+Select a task title to open the child thread. On mobile, tap the task name.
+Use **Stop** next to a running task to stop that task only.
+The panel shows a short result. Open the child thread for the full report.
+Archived tasks leave the list when they finish.
+
 The child cannot have more access than the parent. A child cannot delegate another task.
 Finish or cancel the task before you archive, settle or move the parent thread.
 

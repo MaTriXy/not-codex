@@ -17,8 +17,12 @@
  * folding (completion can create an agent; a late start only fills
  * metadata).
  */
+import { canStopDelegatedTask, isLiveDelegatedTask } from "@notcodex/shared/backgroundTasks";
 import {
   EventId,
+  type DelegatedTaskSnapshot,
+  type ThreadId,
+  type StopSubagentInput,
   CLAUDE_MCP_TASK_TYPE,
   type OrchestrationThreadActivity,
   type StopSubagentResult,
@@ -62,6 +66,8 @@ export interface SubagentRunHandles {
 }
 
 export interface RuntimeSubagent {
+  readonly delegatedThreadId?: ThreadId;
+  readonly archived?: boolean;
   readonly stopLaunchId?: EventId;
   readonly id: string;
   readonly kind: "subagent" | "workflow" | "workflow_agent";
@@ -329,6 +335,68 @@ function getOrCreate(
   };
   agents.set(id, created);
   return created;
+}
+
+// Native launches and application-owned tasks have distinct identities.
+// Always preserve the native workflow membership, usage and stop handles.
+export function delegatedTaskAgents(
+  parent: ThreadId | undefined,
+  snapshot: DelegatedTaskSnapshot | null | undefined,
+): readonly RuntimeSubagent[] {
+  if (!snapshot || snapshot.threadId !== parent) return [];
+  const agents = new Map<string, MutableAgent>();
+  return snapshot.tasks
+    .filter((task) => !task.archived || isLiveDelegatedTask(task))
+    .map((task) => {
+      const base = getOrCreate(
+        agents,
+        task.taskId,
+        { title: task.title, role: task.role, model: task.model },
+        task.requestedAt,
+      );
+      const status: RuntimeSubagentStatus = task.needsInput
+        ? "waiting"
+        : task.background
+          ? "running"
+          : task.status === "starting" || task.status === "queued" || task.status === "preparing"
+            ? "pending"
+            : task.status === "rolled_back"
+              ? "cancelled"
+              : task.status;
+      const stoppable = canStopDelegatedTask(task);
+      return {
+        ...base,
+        kind: "subagent" as const,
+        delegatedThreadId: task.childThreadId,
+        archived: task.archived,
+        ...(stoppable ? { stopLaunchId: task.launchId } : {}),
+        activationCount: 1,
+        status,
+        startedAt: task.startedAt,
+        completedAt: task.background ? null : task.completedAt,
+        updatedAt: task.completedAt ?? task.startedAt ?? task.requestedAt,
+        progress: task.needsInput
+          ? "Needs input"
+          : task.background
+            ? "Working in background"
+            : status === "pending"
+              ? "Starting"
+              : null,
+        result: task.background ? null : task.summary,
+      };
+    });
+}
+
+export function subagentStopInput(
+  threadId: ThreadId,
+  agent: RuntimeSubagent & { readonly stopLaunchId: EventId },
+): StopSubagentInput {
+  return {
+    threadId,
+    taskId: agent.id,
+    launchId: agent.stopLaunchId,
+    ...(agent.delegatedThreadId ? { delegated: true as const } : {}),
+  };
 }
 
 /** Metadata fill from any payload: never downgrades known values to null. */

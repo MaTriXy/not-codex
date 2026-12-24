@@ -1,7 +1,11 @@
 import { ORCHESTRATION_WS_METHODS } from "@notcodex/contracts";
 import { Atom } from "effect/unstable/reactivity";
 
-import { createEnvironmentRpcCommand, createEnvironmentRpcQueryAtomFamily } from "./runtime.ts";
+import {
+  createEnvironmentRpcCommand,
+  createEnvironmentRpcQueryAtomFamily,
+  createEnvironmentRpcSubscriptionAtomFamily,
+} from "./runtime.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 
 export function createOrchestrationEnvironmentAtoms<R, E>(
@@ -11,6 +15,11 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
     turnDiff: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:orchestration:turn-diff",
       tag: ORCHESTRATION_WS_METHODS.getTurnDiff,
+    }),
+    delegatedTasks: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:orchestration:delegated-tasks",
+      tag: ORCHESTRATION_WS_METHODS.subscribeDelegatedTasks,
+      idleTtlMs: 0,
     }),
     runHistory: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:orchestration:run-history",

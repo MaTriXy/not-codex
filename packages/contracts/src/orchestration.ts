@@ -34,6 +34,7 @@ export const ORCHESTRATION_WS_METHODS = {
   dispatchCommand: "orchestration.dispatchCommand",
   getWorkspaceStatus: "orchestration.getWorkspaceStatus",
   getRunHistory: "orchestration.getRunHistory",
+  subscribeDelegatedTasks: "orchestration.subscribeDelegatedTasks",
   stopSubagent: "orchestration.stopSubagent",
   getWorkflowScript: "orchestration.getWorkflowScript",
   getTurnDiff: "orchestration.getTurnDiff",
@@ -2314,6 +2315,7 @@ export class OrchestrationGetWorkflowScriptError extends Schema.TaggedErrorClass
 // Live provider controls bind to one task launch. Never replay a stop
 // against a replacement SDK process that reused the same task ID.
 export const StopSubagentInput = Schema.Struct({
+  delegated: Schema.optionalKey(Schema.Literal(true)),
   threadId: ThreadId,
   taskId: TrimmedNonEmptyString,
   launchId: EventId,

@@ -20,6 +20,7 @@ import type {
 import {
   canStopSubagent,
   subagentStopNotice,
+  subagentStopInput,
   formatSubagentModelLabel,
   formatSubagentTokenCount,
 } from "@notcodex/client-runtime/state/subagentRuntime";
@@ -152,13 +153,13 @@ function AgentStop({
   const stop = useAtomCommand(orchestrationEnvironment.stopSubagent, { reportFailure: false });
   const [pending, setPending] = useState(false);
   if (!environmentId || !threadId || !canStopSubagent(agent)) return null;
-  const launchId = agent.stopLaunchId;
+  const input = subagentStopInput(threadId, agent);
   const label = "Stop " + (agent.workflowName ?? agent.title);
   const onStop = async () => {
     if (pending) return;
     setPending(true);
     try {
-      const result = await stop({ environmentId, input: { threadId, taskId: agent.id, launchId } });
+      const result = await stop({ environmentId, input });
       const notice = subagentStopNotice(result._tag === "Success" ? result.value : undefined);
       if (notice) toastManager.add({ type: "error", title: notice });
     } finally {
@@ -180,7 +181,15 @@ function AgentStop({
   );
 }
 
-function AgentRow({ agent, stopControl }: { agent: RuntimeSubagent; stopControl?: ReactNode }) {
+function AgentRow({
+  agent,
+  stopControl,
+  onOpenTask,
+}: {
+  agent: RuntimeSubagent;
+  stopControl?: ReactNode;
+  onOpenTask?: ((id: ThreadId) => void) | undefined;
+}) {
   const visuals = STATUS_VISUALS[agent.status];
   const activity = agentActivityText(agent);
   const modelLabel = formatSubagentModelLabel(agent.model, agent.effort);
@@ -190,7 +199,11 @@ function AgentRow({ agent, stopControl }: { agent: RuntimeSubagent; stopControl?
       : agent.role;
   const metadata = [
     modelLabel,
-    agent.usage ? `${formatSubagentTokenCount(agent.usage.totalTokens)} tok` : "— tok",
+    agent.usage
+      ? `${formatSubagentTokenCount(agent.usage.totalTokens)} tok`
+      : agent.delegatedThreadId
+        ? "Delegated task"
+        : "— tok",
     agent.usage?.toolUses !== undefined ? `${agent.usage.toolUses} tools` : null,
     agent.activationCount > 1 ? `run ${agent.activationCount}` : null,
   ].filter((value): value is string => value !== null);
@@ -201,7 +214,21 @@ function AgentRow({ agent, stopControl }: { agent: RuntimeSubagent; stopControl?
         <StatusDot status={agent.status} />
       </span>
       <span className="col-start-2 row-start-1 flex min-w-0 items-baseline gap-2">
-        <span className="min-w-0 truncate text-sm font-medium">{agent.title}</span>
+        {agent.delegatedThreadId && onOpenTask && !agent.archived ? (
+          <button
+            type="button"
+            dir="auto"
+            aria-label={"Open task " + agent.title}
+            className="min-w-0 truncate text-start text-sm font-medium hover:underline focus-visible:underline"
+            onClick={() => onOpenTask(agent.delegatedThreadId!)}
+          >
+            {agent.title}
+          </button>
+        ) : (
+          <span dir="auto" className="min-w-0 truncate text-sm font-medium">
+            {agent.title}
+          </span>
+        )}
         {role ? (
           <span className="max-w-28 shrink-0 truncate rounded-sm border border-border/60 px-1 font-mono text-[.65rem] text-muted-foreground">
             {role}
@@ -569,11 +596,13 @@ function WorkflowSection({
 }
 
 export function AgentsPanel({
+  onOpenTask,
   model,
   environmentId = null,
   threadId = null,
 }: {
   model: AgentPanelModel;
+  onOpenTask?: (threadId: ThreadId) => void;
   environmentId?: EnvironmentId | null;
   threadId?: ThreadId | null;
 }) {
@@ -609,6 +638,7 @@ export function AgentsPanel({
               </div>
               {model.directAgents.map((agent) => (
                 <AgentRow
+                  onOpenTask={onOpenTask}
                   key={agent.id}
                   agent={agent}
                   stopControl={

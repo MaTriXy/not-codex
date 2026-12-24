@@ -18,11 +18,13 @@ import {
 import {
   canStopSubagent,
   foldSubagentActivities,
+  delegatedTaskAgents,
 } from "@notcodex/client-runtime/state/subagentRuntime";
 import { projectScriptCwd, projectScriptRuntimeEnv } from "@notcodex/shared/projectScripts";
 import { Alert, Platform, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useWorkspaceState } from "../../state/workspace";
+import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
 import { dismissGitActionResult, useGitActionProgress } from "../../state/use-vcs-action-state";
 import { vcsEnvironment } from "../../state/vcs";
@@ -844,6 +846,25 @@ function ThreadRouteContent(
     [navigation],
   );
 
+  const serverConfig = routeEnvironmentRuntime?.serverConfig ?? null;
+  const delegatedQuery = useEnvironmentQuery(
+    selectedThread && serverConfig?.environment.capabilities.delegatedTasks === true
+      ? orchestrationEnvironment.delegatedTasks({
+          environmentId: selectedThread.environmentId,
+          input: { threadId: selectedThread.id },
+        })
+      : null,
+  );
+  const panelAgents = useMemo(
+    () => [
+      ...(selectedThread?.session && selectedThread.session.status !== "stopped"
+        ? stoppableAgents
+        : []),
+      ...delegatedTaskAgents(selectedThread?.id, delegatedQuery.data).filter((a) => !a.archived),
+    ],
+    [selectedThread?.id, selectedThread?.session?.status, stoppableAgents, delegatedQuery.data],
+  );
+
   if (!environmentId || !threadId) {
     return <OpeningThreadLoadingScreen />;
   }
@@ -858,7 +879,6 @@ function ThreadRouteContent(
     detailDeleted: selectedThreadDetailState.status === "deleted",
     connectionState: routeConnectionState,
   });
-  const serverConfig = routeEnvironmentRuntime?.serverConfig ?? null;
   const renderThreadRouteBody = (showActionControls: boolean) => (
     <>
       <ThreadGitControls {...threadGitControlProps} showActionControls={showActionControls} />
@@ -910,7 +930,7 @@ function ThreadRouteContent(
                   )
               : undefined
           }
-          stoppableAgents={stoppableAgents}
+          panelAgents={panelAgents}
           selectedThreadFeed={composer.selectedThreadFeed}
           activeWorkStartedAt={composer.activeWorkStartedAt}
           activePendingApproval={requests.activePendingApproval}

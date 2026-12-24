@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
 import {
+  EventId,
   CheckpointId,
   CheckpointRef,
   CheckpointScopeId,
@@ -153,6 +154,30 @@ export const OrchestrationV2Checkpoint = Schema.Struct({
   capturedAt: IsoDateTime,
 });
 export type OrchestrationV2Checkpoint = typeof OrchestrationV2Checkpoint.Type;
+
+export const DelegatedTaskSummary = Schema.Struct({
+  taskId: Schema.String,
+  launchId: EventId,
+  childThreadId: ThreadId,
+  parentRunId: RunId,
+  title: Schema.String,
+  role: Schema.String,
+  model: Schema.String,
+  status: OrchestrationV2RunStatus,
+  needsInput: Schema.Boolean,
+  background: Schema.Boolean,
+  archived: Schema.Boolean,
+  requestedAt: IsoDateTime,
+  startedAt: Schema.NullOr(IsoDateTime),
+  completedAt: Schema.NullOr(IsoDateTime),
+  summary: Schema.NullOr(Schema.String),
+});
+export type DelegatedTaskSummary = typeof DelegatedTaskSummary.Type;
+export const DelegatedTaskSnapshot = Schema.Struct({
+  threadId: ThreadId,
+  tasks: Schema.Array(DelegatedTaskSummary),
+});
+export type DelegatedTaskSnapshot = typeof DelegatedTaskSnapshot.Type;
 
 export const OrchestrationV2RunHistoryInput = Schema.Struct({
   threadId: ThreadId,

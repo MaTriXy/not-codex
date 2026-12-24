@@ -21,6 +21,8 @@ import {
   RunId,
   RuntimeTaskId,
   type ServerProvider,
+  type DelegatedTaskSnapshot,
+  type StopSubagentInput,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderRuntimeEvent,
@@ -70,6 +72,10 @@ import {
   ProviderCommandReactorLive,
 } from "./ProviderCommandReactor.ts";
 import { makeDelegatedTaskNotifications } from "../../orchestration-v2/DelegatedTaskNotifications.ts";
+import {
+  subscribeDelegatedTasks,
+  stopDelegatedTask,
+} from "../../orchestration-v2/DelegatedTaskFeed.ts";
 import { makeDelegatedTasks } from "../../orchestration-v2/DelegatedTasks.ts";
 import * as McpProviderSession from "../../mcp/McpProviderSession.ts";
 import { EnvironmentId as McpEnvironmentId } from "@notcodex/contracts";
@@ -660,6 +666,29 @@ describe("ProviderCommandReactor", () => {
 
     return {
       engine,
+      taskPanel: (parent: ThreadId) => runEffect(snapshotQuery.getDelegatedTasks!(parent)),
+      watchTasks: (parent: ThreadId, seen: DelegatedTaskSnapshot[]) =>
+        runEffect(
+          subscribeDelegatedTasks(parent, engine, snapshotQuery).pipe(
+            Effect.flatMap((events) =>
+              Stream.runForEach(events, (item) =>
+                Effect.sync(() => {
+                  seen.push(item);
+                }),
+              ).pipe(Effect.forkScoped),
+            ),
+            Scope.provide(scope!),
+          ),
+        ),
+      stopTask: (input: StopSubagentInput) =>
+        runEffect(
+          stopDelegatedTask(
+            input,
+            CommandId.make("stop-panel-" + input.threadId + "-" + input.launchId),
+            engine,
+            snapshotQuery,
+          ),
+        ),
       delegated: () => testRuntime.runPromise(makeDelegatedTasks),
       sweepNotices: () =>
         testRuntime.runPromise(makeDelegatedTaskNotifications.pipe(Effect.flatMap((s) => s.sweep))),
@@ -7875,6 +7904,26 @@ describe("ProviderCommandReactor", () => {
         endpoint: "test",
       });
       expect(await restored.runEffect(next.status(scope, task.taskId))).toMatchObject(expected);
+      expect(await restored.taskPanel(scope.threadId)).toMatchObject({
+        tasks: [
+          {
+            taskId: task.taskId,
+            launchId: task.runId,
+            status: "completed",
+            summary: "Tests pass.",
+            childThreadId: threadId,
+          },
+        ],
+      });
+      expect(
+        await restored.stopTask({
+          threadId: scope.threadId,
+          taskId: task.taskId,
+          launchId: EventId.make(task.runId),
+          delegated: true,
+        }),
+      ).toBe("unavailable");
+      expect(restored.interruptTurn).not.toHaveBeenCalled();
     } finally {
       McpProviderSession.clearMcpProviderSession(scope.threadId);
     }
@@ -8009,6 +8058,80 @@ describe("ProviderCommandReactor", () => {
     }
   });
 
+  it("streams the delegated panel from launch to approval and stops only the matching run", async () => {
+    const h = await createHarness();
+    const turn = turnFor("thread-1");
+    const instanceId = ProviderInstanceId.make("codex");
+    const { scope, input } = delegationFixture(turn, instanceId);
+    try {
+      const tasks = await h.delegated();
+      await h.runEffect(h.engine.dispatch(turn));
+      await waitFor(async () => (await h.history()).runs[0]?.status === "running");
+      await makeActiveSessionSetter(h, turn, instanceId)("turn-1");
+      const seen: DelegatedTaskSnapshot[] = [];
+      await h.watchTasks(scope.threadId, seen);
+      await waitFor(() => seen.length === 1);
+      expect(seen[0]).toEqual({ threadId: scope.threadId, tasks: [] });
+      const turnId = asTurnId("panel-test");
+      h.sendTurn.mockImplementationOnce((request) =>
+        Effect.succeed({ threadId: (request as { threadId: ThreadId }).threadId, turnId }),
+      );
+      const task = await h.runEffect(tasks.delegate(scope, { ...input, role: "review" }));
+      const threadId = task.childThreadId;
+      await waitFor(async () => (await h.history(0, threadId)).runs[0]?.status === "running", 3000);
+      await makeActiveSessionSetter(h, { ...turn, threadId }, instanceId)(turnId);
+      await waitFor(() => seen.at(-1)?.tasks[0]?.status === "running", 2500);
+      expect(seen.at(-1)?.tasks).toMatchObject([
+        {
+          childThreadId: threadId,
+          role: "review",
+          taskId: task.taskId,
+          launchId: task.runId,
+          title: input.title,
+          needsInput: false,
+        },
+      ]);
+      expect((await h.taskPanel(threadId)).tasks).toEqual([]);
+      await h.runEffect(
+        h.engine.dispatch({
+          type: "thread.activity.append",
+          threadId,
+          commandId: CommandId.make("panel-approval"),
+          createdAt: turn.createdAt,
+          activity: {
+            id: EventId.make("panel-ask"),
+            tone: "approval",
+            kind: "approval.requested",
+            turnId,
+            summary: "Permission request",
+            createdAt: turn.createdAt,
+            payload: { requestId: "panel-ask", requestKind: "command" },
+          },
+        }),
+      );
+      await waitFor(() => seen.at(-1)?.tasks[0]?.needsInput === true, 2500);
+      const stop = {
+        threadId: scope.threadId,
+        taskId: task.taskId,
+        launchId: EventId.make(task.runId),
+        delegated: true,
+      } as const;
+      for (const invalid of [
+        { ...stop, threadId },
+        { ...stop, taskId: "unknown" },
+        { ...stop, launchId: EventId.make("stale") },
+      ])
+        expect(await h.stopTask(invalid)).toBe("unavailable");
+      expect(h.interruptTurn).not.toHaveBeenCalled();
+      expect(await h.stopTask(stop)).toBe("pending");
+      await waitFor(() => h.interruptTurn.mock.calls.length === 1, 3000);
+      expect(h.interruptTurn.mock.calls[0]![0]).toMatchObject({ threadId });
+      expect(h.respondToRequest).not.toHaveBeenCalled();
+      expect((await h.history()).runs[0]?.status).toBe("running");
+    } finally {
+      McpProviderSession.clearMcpProviderSession(scope.threadId);
+    }
+  });
   it("launches a scoped delegated task once and keeps the original run through retries", async () => {
     const h = await createHarness();
     const tasks = await h.delegated();

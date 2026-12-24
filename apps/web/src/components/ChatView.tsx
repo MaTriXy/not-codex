@@ -194,6 +194,7 @@ import { RightPanelTabs, type PullRequestTabStatus } from "./RightPanelTabs";
 import { AgentsPanel } from "./AgentsPanel";
 import {
   deriveAgentPanelModel,
+  delegatedTaskAgents,
   foldSubagentActivities,
 } from "@notcodex/client-runtime/state/subagentRuntime";
 import { DiffWorkerPoolProvider } from "./DiffWorkerPoolProvider";
@@ -257,6 +258,7 @@ import { environmentCatalog } from "../connection/catalog";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
 import { useKnownTerminalSessions, useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { projectEnvironment } from "../state/projects";
+import { orchestrationEnvironment } from "../state/orchestration";
 import { useEnvironmentQuery } from "../state/query";
 import {
   environmentServerConfigsAtom,
@@ -2160,12 +2162,29 @@ function ChatViewContent(props: ChatViewProps) {
     [freshArm, threadActivities],
   );
   const agentSessionLive = phase !== "disconnected";
+  const delegatedQuery = useEnvironmentQuery(
+    isServerThread &&
+      activeThreadRef &&
+      serverConfig?.environment.capabilities.delegatedTasks === true
+      ? orchestrationEnvironment.delegatedTasks({
+          environmentId: activeThreadRef.environmentId,
+          input: { threadId: activeThreadRef.threadId },
+        })
+      : null,
+  );
+  const nativeAgents = useMemo(
+    () => foldSubagentActivities(threadActivities, { sessionLive: agentSessionLive }),
+    [agentSessionLive, threadActivities],
+  );
   const agentPanelModel = useMemo(
     () =>
       deriveAgentPanelModel({
-        agents: foldSubagentActivities(threadActivities, { sessionLive: agentSessionLive }),
+        agents: [
+          ...nativeAgents,
+          ...delegatedTaskAgents(activeThreadRef?.threadId, delegatedQuery.data),
+        ],
       }),
-    [agentSessionLive, threadActivities],
+    [nativeAgents, activeThreadRef?.threadId, delegatedQuery.data],
   );
   const activeThreadShell = useThreadShell(isServerThread ? activeThreadRef : null);
   const supportsPinning = serverConfig?.environment.capabilities.threadPinning === true;
@@ -6675,6 +6694,12 @@ function ChatViewContent(props: ChatViewProps) {
         />
       ) : activeRightPanelSurface?.kind === "agents" ? (
         <AgentsPanel
+          onOpenTask={(threadId) =>
+            void navigate({
+              to: "/$environmentId/$threadId",
+              params: { environmentId: activeThreadRef.environmentId, threadId },
+            })
+          }
           model={agentPanelModel}
           environmentId={activeThreadRef.environmentId}
           threadId={activeThreadRef.threadId}
