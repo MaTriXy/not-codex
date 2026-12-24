@@ -3,6 +3,7 @@ import { ProviderDriverKind, ThreadId } from "@notcodex/contracts";
 import { assert, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as References from "effect/References";
 import * as Exit from "effect/Exit";
 import * as Logger from "effect/Logger";
 import * as Schema from "effect/Schema";
@@ -23,7 +24,9 @@ nodeServicesIt("ACP native logging", (it) => {
         write: (event) => Effect.sync(() => void records.push(event)),
         close: () => Effect.void,
       };
-      const makeLogger = yield* makeAcpNativeLoggerFactory();
+      const makeLogger = yield* makeAcpNativeLoggerFactory().pipe(
+        Effect.provideService(References.MinimumLogLevel, "Debug"),
+      );
       const logger = makeLogger({
         nativeEventLogger,
         provider: ProviderDriverKind.make("cursor"),
@@ -64,6 +67,177 @@ nodeServicesIt("ACP native logging", (it) => {
       assert.include(serialized, '"reasonCount":1');
       assert.include(serialized, '"valueType":"string"');
       assert.include(serialized, '"messageTag":"Request"');
+    }),
+  );
+
+  it.effect("keeps request diagnostics without enabling full protocol logging", () =>
+    Effect.gen(function* () {
+      const records: Array<unknown> = [];
+      const makeLogger = yield* makeAcpNativeLoggerFactory();
+      const logger = makeLogger({
+        nativeEventLogger: {
+          filePath: "/tmp/provider-native.ndjson",
+          write: (event) => Effect.sync(() => void records.push(event)),
+          close: () => Effect.void,
+        },
+        provider: ProviderDriverKind.make("grok"),
+        threadId: ThreadId.make("thread-1"),
+      });
+
+      assert.isUndefined(logger.protocolLogging);
+      const requestLogger = logger.requestLogger;
+      assert.exists(requestLogger);
+      if (!requestLogger) return;
+      yield* requestLogger({
+        method: "session/prompt",
+        payload: {},
+        status: "started",
+      });
+      assert.lengthOf(records, 1);
+    }),
+  );
+
+  it.effect("drops transient ACP chunks before formatting verbose protocol logs", () =>
+    Effect.gen(function* () {
+      const records: Array<unknown> = [];
+      const makeLogger = yield* makeAcpNativeLoggerFactory().pipe(
+        Effect.provideService(References.MinimumLogLevel, "Debug"),
+      );
+      const logger = makeLogger({
+        nativeEventLogger: {
+          filePath: "/tmp/provider-native.ndjson",
+          write: (event) => Effect.sync(() => void records.push(event)),
+          close: () => Effect.void,
+        },
+        provider: ProviderDriverKind.make("cursor"),
+        threadId: ThreadId.make("thread-1"),
+      });
+      const protocolLogger = logger.protocolLogging?.logger;
+      assert.exists(protocolLogger);
+      if (!protocolLogger) return;
+
+      for (const updateType of ["agent_message_chunk", "agent_thought_chunk"] as const) {
+        yield* protocolLogger({
+          direction: "incoming",
+          stage: "raw",
+          payload: `${encodeUnknownJson({
+            method: "session/update",
+            params: { update: { sessionUpdate: updateType } },
+          })}\n`,
+        });
+        yield* protocolLogger({
+          direction: "incoming",
+          stage: "decoded",
+          payload: [
+            {
+              _tag: "Request",
+              tag: "session/update",
+              payload: { update: { sessionUpdate: updateType } },
+            },
+          ],
+        });
+      }
+
+      assert.lengthOf(records, 0);
+
+      yield* protocolLogger({
+        direction: "incoming",
+        stage: "decoded",
+        payload: [
+          {
+            _tag: "Request",
+            tag: "session/update",
+            payload: { update: { sessionUpdate: "tool_call" } },
+          },
+        ],
+      });
+      assert.lengthOf(records, 1);
+    }),
+  );
+
+  it.effect("keeps mixed and incomplete raw diagnostics", () =>
+    Effect.gen(function* () {
+      const records: Array<unknown> = [];
+      const makeLogger = yield* makeAcpNativeLoggerFactory().pipe(
+        Effect.provideService(References.MinimumLogLevel, "Debug"),
+      );
+      const logger = makeLogger({
+        nativeEventLogger: {
+          filePath: "/tmp/provider-native.ndjson",
+          write: (event) => Effect.sync(() => void records.push(event)),
+          close: () => Effect.void,
+        },
+        provider: ProviderDriverKind.make("cursor"),
+        threadId: ThreadId.make("thread-1"),
+      });
+      const protocolLogger = logger.protocolLogging?.logger;
+      assert.exists(protocolLogger);
+      if (!protocolLogger) return;
+
+      const transient = encodeUnknownJson({
+        method: "session/update",
+        params: { update: { sessionUpdate: "agent_message_chunk" } },
+      });
+      const lifecycle = encodeUnknownJson({ method: "session/new", params: {} });
+
+      yield* protocolLogger({
+        direction: "incoming",
+        stage: "raw",
+        payload: `${transient}\n${lifecycle}\n`,
+      });
+      yield* protocolLogger({
+        direction: "incoming",
+        stage: "raw",
+        payload: transient,
+      });
+      yield* protocolLogger({
+        direction: "incoming",
+        stage: "raw",
+        payload: `${transient}\n{malformed}\n`,
+      });
+
+      assert.lengthOf(records, 3);
+    }),
+  );
+
+  it.effect("filters transient entries from mixed decoded batches", () =>
+    Effect.gen(function* () {
+      const records: Array<unknown> = [];
+      const makeLogger = yield* makeAcpNativeLoggerFactory().pipe(
+        Effect.provideService(References.MinimumLogLevel, "Debug"),
+      );
+      const logger = makeLogger({
+        nativeEventLogger: {
+          filePath: "/tmp/provider-native.ndjson",
+          write: (event) => Effect.sync(() => void records.push(event)),
+          close: () => Effect.void,
+        },
+        provider: ProviderDriverKind.make("grok"),
+        threadId: ThreadId.make("thread-1"),
+      });
+      const protocolLogger = logger.protocolLogging?.logger;
+      assert.exists(protocolLogger);
+      if (!protocolLogger) return;
+
+      yield* protocolLogger({
+        direction: "incoming",
+        stage: "decoded",
+        payload: [
+          {
+            _tag: "Request",
+            tag: "session/update",
+            payload: { update: { sessionUpdate: "agent_thought_chunk" } },
+          },
+          {
+            _tag: "Request",
+            tag: "session/new",
+            payload: {},
+          },
+        ],
+      });
+
+      assert.lengthOf(records, 1);
+      assert.include(encodeUnknownJson(records), '"itemCount":1');
     }),
   );
 

@@ -2833,6 +2833,20 @@ Keep native and Homebrew installers without an exact version argument manual.
 Keep OpenCode below 2.0 until interactive sessions support the new protocol.
 See [automatic CLI updates](../architecture/providers.md#automatic-cli-updates).
 
+## Provider events and Git lookups
+
+Change `0bfb6df34b` limits the raw ACP stream to the last 32 notifications.
+Each callback still receives every notification. Enable `Debug` or `Trace`
+for detailed ACP protocol diagnostics. Request diagnostics remain available by default.
+Native and canonical logs skip transient events. The orchestration log keeps its events.
+
+Only lifecycle events query the pending turn start. Skip unused output before
+loading a thread. Keep assistant text, public reasoning summaries and withdrawals
+of abandoned replies. OpenCode still accepts corrections to earlier text.
+
+Cache successful Git root lookups. Retry a failed lookup on the next request.
+An explicit refresh checks both the root and the remote again.
+
 ## Idle provider connections
 
 Read saved session details for the threads that adapters still report.

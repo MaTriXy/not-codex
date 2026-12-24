@@ -1555,6 +1555,15 @@ const make = Effect.gen(function* () {
         incoming.payload.interruptedByUser
           ? { ...incoming, type: "turn.completed", payload: { state: "interrupted" } }
           : incoming;
+      // Public summaries and withdrawn replies can change the thread even
+      // when this chunk carries no assistant text.
+      if (
+        event.type === "content.delta" &&
+        event.payload.streamKind !== "assistant_text" &&
+        event.payload.streamKind !== "reasoning_summary_text" &&
+        !event.payload.supersededAssistantItemIds?.length
+      )
+        return;
       const thread = yield* resolveThreadShell(event.threadId);
       if (!thread || isRetiredProviderEvent(thread.session, event)) return;
       // A delayed notification from the detached session must not bind it
@@ -1600,9 +1609,18 @@ const make = Effect.gen(function* () {
         (yield* isSuperseded(thread.id, eventTurnId))
       )
         return;
-      const pendingTurnStart = yield* projectionTurnRepository.getPendingTurnStartByThreadId({
-        threadId: thread.id,
-      });
+      const lifecycleEvent =
+        event.type === "session.started" ||
+        event.type === "session.state.changed" ||
+        event.type === "session.exited" ||
+        event.type === "thread.started" ||
+        event.type === "turn.started" ||
+        event.type === "turn.completed";
+      const pendingTurnStart = lifecycleEvent
+        ? yield* projectionTurnRepository.getPendingTurnStartByThreadId({
+            threadId: thread.id,
+          })
+        : Option.none();
       const hasPendingTurnStart =
         Option.isSome(pendingTurnStart) && thread.session?.status === "starting";
 
@@ -1686,14 +1704,7 @@ const make = Effect.gen(function* () {
           ? yield* getSourceProposedPlanReferenceForAcceptedTurnStart(thread.id, eventTurnId)
           : null;
 
-      if (
-        event.type === "session.started" ||
-        event.type === "session.state.changed" ||
-        event.type === "session.exited" ||
-        event.type === "thread.started" ||
-        event.type === "turn.started" ||
-        event.type === "turn.completed"
-      ) {
+      if (lifecycleEvent) {
         const status = (() => {
           switch (event.type) {
             case "session.state.changed": {
