@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it } from "@effect/vitest";
-import { EnvironmentId, ProviderInstanceId } from "@notcodex/contracts";
+import {
+  EnvironmentId,
+  ProviderInstanceId,
+  MessageId,
+  ThreadId,
+  CommandId,
+} from "@notcodex/contracts";
 import { vi } from "vite-plus/test";
 
 const composerDraftFileMocks = vi.hoisted(() => {
@@ -67,8 +73,16 @@ vi.mock("../lib/uuid", () => ({
   uuidv4: () => "test-uuid",
 }));
 
+import { threadOutboxManager } from "./thread-outbox";
 import { appAtomRegistry } from "./atom-registry";
 import {
+  appendComposerDraftAttachments,
+  archiveCloudComposerDrafts,
+  composerCloudDraftsAtom,
+  restoreCloudComposerDrafts,
+  decodePersistedComposerState,
+  removeDeliveredCloudQueuedMessage,
+  setComposerDraftAttachmentUpload,
   clearComposerDraftContentState,
   ComposerDraftPersistenceError,
   composerDraftsAtom,
@@ -90,6 +104,8 @@ const DRAFT: ComposerDraft = {
 };
 
 afterEach(() => {
+  appAtomRegistry.set(composerCloudDraftsAtom, { accountId: null, signedOut: {} });
+  appAtomRegistry.set(threadOutboxManager.queuedMessagesByThreadKeyAtom, {});
   appAtomRegistry.set(composerDraftsAtom, {});
 });
 
@@ -491,4 +507,93 @@ describe("mobile composer drafts", () => {
       composerDraftFileMocks.setWriteError(null);
     }
   });
+});
+
+it("preserves edits, local bytes and later attachments after background upload", async () => {
+  const key = "one:fork:thread";
+  const photo = {
+    id: "image",
+    type: "image" as const,
+    name: "file.png",
+    mimeType: "image/png",
+    sizeBytes: 3,
+    dataUrl: "data:image/png;base64,YWJj",
+  };
+  const uploaded = {
+    ...photo,
+    uploadEnvironmentId: EnvironmentId.make("one"),
+    uploadedAttachmentId: "pending-photo",
+  };
+  appendComposerDraftAttachments(key, [photo]);
+  setComposerDraftText(key, "new text");
+  const other = { ...photo, id: "other" };
+  appendComposerDraftAttachments(key, [other]);
+  expect(setComposerDraftAttachmentUpload(key, uploaded)).toBe(true);
+  expect(setComposerDraftAttachmentUpload(key, uploaded)).toBe(false);
+  expect(setComposerDraftAttachmentUpload(key, { ...uploaded, id: "missing" })).toBe(false);
+  await flushComposerDrafts();
+  expect(
+    decodePersistedComposerDrafts(JSON.parse(composerDraftFileMocks.getDocument()))[key],
+  ).toMatchObject({ text: "new text", attachments: [uploaded, other] });
+});
+
+it("archives relay work before removal and restores only its owner without replaying a delivered turn", async () => {
+  const environmentId = EnvironmentId.make("relay:one");
+  const key = environmentId + ":fork:thread";
+  const queued = {
+    environmentId,
+    threadId: ThreadId.make("thread"),
+    messageId: MessageId.make("queued"),
+    commandId: CommandId.make("command"),
+    text: "send",
+    attachments: [],
+    createdAt: "2026-12-24T00:00:00.000Z",
+  };
+  const load = vi.spyOn(threadOutboxManager, "load").mockResolvedValue(true);
+  try {
+    appAtomRegistry.set(composerDraftsAtom, { [key]: DRAFT, "direct:thread": DRAFT });
+    appAtomRegistry.set(threadOutboxManager.queuedMessagesByThreadKeyAtom, { [key]: [queued] });
+    await archiveCloudComposerDrafts("one", new Set([environmentId]));
+    expect(appAtomRegistry.get(composerDraftsAtom)).toEqual({ "direct:thread": DRAFT });
+    const saved = decodePersistedComposerState(JSON.parse(composerDraftFileMocks.getDocument()));
+    expect(saved.cloudDrafts.signedOut.one?.queuedMessages).toHaveLength(1);
+    appAtomRegistry.set(threadOutboxManager.queuedMessagesByThreadKeyAtom, {});
+    appAtomRegistry.set(composerCloudDraftsAtom, saved.cloudDrafts);
+    await restoreCloudComposerDrafts("two");
+    expect(appAtomRegistry.get(composerDraftsAtom)[key]).toBeUndefined();
+    await removeDeliveredCloudQueuedMessage({ ...queued, text: "earlier" });
+    expect(appAtomRegistry.get(composerCloudDraftsAtom).signedOut.one?.queuedMessages).toHaveLength(
+      1,
+    );
+    await removeDeliveredCloudQueuedMessage(queued);
+    await restoreCloudComposerDrafts("one");
+    expect(appAtomRegistry.get(composerDraftsAtom)[key]).toEqual(DRAFT);
+    expect(appAtomRegistry.get(threadOutboxManager.queuedMessagesByThreadKeyAtom)).toEqual({});
+  } finally {
+    load.mockRestore();
+  }
+});
+
+it("retries sign-out after a failed archive write without losing the original owner", async () => {
+  const environmentId = EnvironmentId.make("relay:retry");
+  const key = environmentId + ":chat";
+  const load = vi.spyOn(threadOutboxManager, "load").mockResolvedValue(true);
+  try {
+    appAtomRegistry.set(composerDraftsAtom, { [key]: DRAFT });
+    composerDraftFileMocks.setWriteError(new Error("storage unavailable"));
+    await expect(archiveCloudComposerDrafts("one", new Set([environmentId]))).rejects.toThrow(
+      "operation write failed",
+    );
+    composerDraftFileMocks.setWriteError(null);
+    await archiveCloudComposerDrafts(null, new Set([environmentId]));
+    const saved = decodePersistedComposerState(JSON.parse(composerDraftFileMocks.getDocument()));
+    expect(saved.cloudDrafts.signedOut.one?.drafts[key]).toEqual(DRAFT);
+    await restoreCloudComposerDrafts("two");
+    expect(appAtomRegistry.get(composerDraftsAtom)[key]).toBeUndefined();
+    await restoreCloudComposerDrafts("one");
+    expect(appAtomRegistry.get(composerDraftsAtom)[key]).toEqual(DRAFT);
+  } finally {
+    composerDraftFileMocks.setWriteError(null);
+    load.mockRestore();
+  }
 });

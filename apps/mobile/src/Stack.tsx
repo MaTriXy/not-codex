@@ -87,6 +87,7 @@ import {
   NATIVE_SHEET_SURFACE_CONTENT_STYLE,
 } from "./native/sheet-surface";
 import { NATIVE_LIQUID_GLASS_SUPPORTED } from "./native/native-glass";
+import { installComposerAttachmentUploads } from "./state/composer-attachment-uploads";
 import { useThreadOutboxDrain } from "./state/use-thread-outbox-drain";
 
 const HEADER_SCROLL_EDGE_EFFECTS = nativeHeaderScrollEdgeEffects(Platform.OS, Platform.Version);
@@ -413,6 +414,7 @@ function workspacePathFromState(state: NavigationState): string {
 // Isolate outbox subscriptions from the navigation layout so queue changes do
 // not rerender every mounted screen.
 function ThreadOutboxDrainWorker() {
+  useEffect(installComposerAttachmentUploads, []);
   useThreadOutboxDrain();
   return null;
 }

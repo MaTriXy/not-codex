@@ -19,6 +19,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { scopedThreadKey, scopedProjectKey } from "../lib/scopedEntities";
 import { buildProjectThreadStartTurnInput } from "../lib/projectThreadStartTurn";
+import { removeDeliveredCloudQueuedMessage } from "./use-composer-drafts";
 import { prepareQueuedMessage } from "./prepare-queued-message";
 import {
   validateDraftFileAttachments,
@@ -205,6 +206,11 @@ export function useThreadOutboxDrain(): void {
           return restoreUndeliverableMessage(
             queuedMessage,
             "The server rejected this send. Check the restored draft.",
+          );
+        }
+        if (!AsyncResult.isFailure(deliveryResult)) {
+          await removeDeliveredCloudQueuedMessage(queuedMessage).catch((error) =>
+            console.warn("[thread-outbox] could not persist archived delivery", error),
           );
         }
         return await removeThreadOutboxMessage(
@@ -506,6 +512,7 @@ export function useThreadOutboxDrain(): void {
         const prepared = await prepareQueuedMessage(
           nextQueuedMessage,
           () => !!appAtomRegistry.get(editingQueuedMessageIdsAtom)[nextQueuedMessage.messageId],
+          capabilities?.attachmentUploads,
         );
         if (!prepared) return false;
         if (creation && creationProjectCwd !== null)

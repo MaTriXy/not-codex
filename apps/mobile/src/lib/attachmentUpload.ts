@@ -9,9 +9,11 @@ import {
 import { runAtomCommand, squashAtomCommandFailure } from "@notcodex/client-runtime/state/runtime";
 import type {
   ChatFileAttachment,
+  ChatImageAttachment,
   EnvironmentId,
   UploadChatImageAttachment,
 } from "@notcodex/contracts";
+import { PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES } from "@notcodex/contracts";
 import * as Option from "effect/Option";
 
 import { appAtomRegistry } from "../state/atom-registry";
@@ -20,6 +22,7 @@ import { attachmentEnvironment } from "../state/attachments";
 import { environmentSession } from "../state/session";
 import { resolveOwnedComposerAttachmentFileUri } from "./composerAttachmentFiles";
 import { toUploadChatImageAttachments, type DraftComposerAttachment } from "./composerImages";
+import { uuidv4 } from "./uuid";
 
 /**
  * This module owns the server side of a composer attachment's lifecycle.
@@ -31,7 +34,10 @@ import { toUploadChatImageAttachments, type DraftComposerAttachment } from "./co
  * owned by `removeThreadOutboxMessage` / the composer draft mutators, which
  * release files through `releaseUnusedComposerAttachmentFiles`.
  */
-export type UploadedMobileAttachment = UploadChatImageAttachment | ChatFileAttachment;
+export type UploadedMobileAttachment =
+  | UploadChatImageAttachment
+  | ChatImageAttachment
+  | ChatFileAttachment;
 
 export function validateDraftFileAttachments(input: {
   readonly attachments: ReadonlyArray<DraftComposerAttachment>;
@@ -56,7 +62,7 @@ export function validateDraftFileAttachments(input: {
   return oversized ? fileAttachmentTooLargeMessage(oversized.name, maxBytes) : null;
 }
 
-/** Keep uploaded file ids on durable drafts so a later send can reuse their bytes. */
+/** Keep uploaded ids alongside the local bytes so a later send can reuse them. */
 export function withUploadedMobileAttachmentReferences(input: {
   readonly environmentId: EnvironmentId;
   readonly attachments: ReadonlyArray<DraftComposerAttachment>;
@@ -65,8 +71,9 @@ export function withUploadedMobileAttachmentReferences(input: {
   return input.attachments.map((attachment, index) => {
     const uploaded = input.uploadedAttachments[index];
     if (
-      attachment.type !== "file" ||
-      uploaded?.type !== "file" ||
+      !uploaded ||
+      !("id" in uploaded) ||
+      attachment.type !== uploaded.type ||
       (attachment.uploadedAttachmentId === uploaded.id &&
         attachment.uploadEnvironmentId === input.environmentId)
     ) {
@@ -145,20 +152,76 @@ export type PrepareTurnAttachmentsResult =
   | PreparedTurnAttachments
   | { readonly status: "abandoned" };
 
+function uploadedReference(
+  attachment: DraftComposerAttachment,
+  id: string,
+): ChatImageAttachment | ChatFileAttachment {
+  const fields = {
+    id,
+    name: attachment.name,
+    mimeType: attachment.mimeType,
+    sizeBytes: attachment.sizeBytes,
+  };
+  return attachment.type === "image" ? { type: "image", ...fields } : { type: "file", ...fields };
+}
+
+function attachmentUploadInput(attachment: DraftComposerAttachment) {
+  const fields = {
+    name: attachment.name,
+    mimeType: attachment.mimeType,
+    sizeBytes: attachment.sizeBytes,
+  };
+  if (attachment.type === "file") return { type: "file" as const, ...fields };
+  const mimeType = PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES.find(
+    (type) => type === attachment.mimeType.toLowerCase(),
+  );
+  if (!mimeType) throw new Error(`Unsupported image type for '${attachment.name}'.`);
+  return { ...fields, mimeType };
+}
+
 async function uploadFileBytes(
-  attachment: Extract<DraftComposerAttachment, { readonly type: "file" }>,
+  attachment: DraftComposerAttachment,
   url: string,
+  signal: AbortSignal,
+  onProgress?: (progress: number) => void,
 ): Promise<void> {
   const { File, Paths, UploadType } = await import("expo-file-system");
-  const fileUri = resolveOwnedComposerAttachmentFileUri(attachment.fileUri, Paths.document.uri);
-  if (!fileUri) throw new Error("The file is no longer available. Attach it again.");
-  const result = await new File(fileUri).upload(url, {
-    httpMethod: "POST",
-    uploadType: UploadType.BINARY_CONTENT,
-    headers: { "Content-Type": attachment.mimeType },
-  });
-  if (result.status < 200 || result.status >= 300) {
-    throw new Error(`Upload failed for '${attachment.name}' (${result.status}).`);
+  if (signal.aborted) throw new Error("Upload cancelled.");
+  const ownedUri =
+    attachment.type === "file"
+      ? resolveOwnedComposerAttachmentFileUri(attachment.fileUri, Paths.document.uri)
+      : null;
+  if (attachment.type === "file" && !ownedUri)
+    throw new Error("The file is no longer available. Attach it again.");
+  const file =
+    attachment.type === "image"
+      ? new File(Paths.cache, `notcodex-upload-${uuidv4()}`)
+      : new File(ownedUri!);
+  try {
+    if (attachment.type === "image") {
+      file.create();
+      file.write(attachment.dataUrl.slice(attachment.dataUrl.indexOf(",") + 1), {
+        encoding: "base64",
+      });
+    }
+    const result = await file.upload(url, {
+      httpMethod: "POST",
+      uploadType: UploadType.BINARY_CONTENT,
+      headers: { "Content-Type": attachment.mimeType },
+      signal,
+      ...(onProgress
+        ? {
+            onProgress: ({ bytesSent, totalBytes }) => {
+              if (totalBytes > 0) onProgress(bytesSent / totalBytes);
+            },
+          }
+        : {}),
+    });
+    if (result.status < 200 || result.status >= 300) {
+      throw new Error(`Upload failed for '${attachment.name}' (${result.status}).`);
+    }
+  } finally {
+    if (attachment.type === "image" && file.exists) file.delete();
   }
 }
 
@@ -172,14 +235,59 @@ async function uploadFileBytes(
  * Returning `"abandon"` (owner no longer wants the send) or throwing deletes
  * the pending uploads this call minted, so the owner cannot leak them.
  */
-export async function prepareTurnAttachments(input: {
+interface PrepareTurnOptions {
   readonly environmentId: EnvironmentId;
   readonly attachments: ReadonlyArray<DraftComposerAttachment>;
+  /** Older environments continue to receive inline images. */
+  readonly supportsImageUploads?: boolean;
+  readonly signal?: AbortSignal;
+  readonly onUploadProgress?: (attachmentId: string, progress: number) => void;
   readonly persistUploadedReferences?: (
     draftAttachments: ReadonlyArray<DraftComposerAttachment>,
   ) => Promise<"persisted" | "abandon">;
-}): Promise<PrepareTurnAttachmentsResult> {
+}
+
+type SharedUpload = (
+  environmentId: EnvironmentId,
+  attachment: DraftComposerAttachment,
+) => Promise<string>;
+let sharedUpload: SharedUpload | undefined;
+// The app worker owns the queue. Standalone sends can still run before the worker mounts.
+export function installSharedAttachmentUpload(upload: SharedUpload) {
+  sharedUpload = upload;
+  return () => {
+    if (sharedUpload === upload) sharedUpload = undefined;
+  };
+}
+
+export async function uploadComposerAttachment(
+  environmentId: EnvironmentId,
+  attachment: DraftComposerAttachment,
+  signal: AbortSignal,
+  progress: (value: number) => void,
+) {
+  const result = await prepareMobileAttachments({
+    environmentId,
+    attachments: [attachment],
+    signal,
+    supportsImageUploads: true,
+    onUploadProgress: (_, value) => progress(value),
+  });
+  if (result.status !== "ready" || !result.pendingAttachmentIds[0])
+    throw new Error("Upload cancelled.");
+  return result.pendingAttachmentIds[0];
+}
+
+export function prepareTurnAttachments(input: PrepareTurnOptions) {
+  return prepareMobileAttachments(input, input.signal ? undefined : sharedUpload);
+}
+
+async function prepareMobileAttachments(
+  input: PrepareTurnOptions,
+  shared?: SharedUpload,
+): Promise<PrepareTurnAttachmentsResult> {
   const { environmentId } = input;
+  if (input.signal?.aborted) return { status: "abandoned" };
   const files = input.attachments.filter((attachment) => attachment.type === "file");
   const ready = (
     attachments: ReadonlyArray<UploadedMobileAttachment>,
@@ -193,7 +301,7 @@ export async function prepareTurnAttachments(input: {
     releaseUploads: () => releasePendingAttachmentUploads(environmentId, pendingAttachmentIds),
   });
 
-  if (files.length === 0) {
+  if (input.attachments.length === 0 || (files.length === 0 && !input.supportsImageUploads)) {
     return ready(
       toUploadChatImageAttachments(
         input.attachments.filter((attachment) => attachment.type === "image"),
@@ -213,10 +321,21 @@ export async function prepareTurnAttachments(input: {
   const uploadedAttachments: UploadedMobileAttachment[] = [];
   const pendingAttachmentIds: string[] = [];
   const createdAttachmentIds: string[] = [];
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  input.signal?.addEventListener("abort", abort, { once: true });
   try {
     for (const attachment of input.attachments) {
-      if (attachment.type === "image") {
+      if (controller.signal.aborted) throw new Error("Upload cancelled.");
+      if (attachment.type === "image" && !input.supportsImageUploads) {
         uploadedAttachments.push(...toUploadChatImageAttachments([attachment]));
+        continue;
+      }
+
+      if (shared) {
+        const id = await shared(environmentId, attachment);
+        pendingAttachmentIds.push(id);
+        uploadedAttachments.push(uploadedReference(attachment, id));
         continue;
       }
 
@@ -237,13 +356,7 @@ export async function prepareTurnAttachments(input: {
         }
         if (verification.status === "verified") {
           pendingAttachmentIds.push(attachment.uploadedAttachmentId);
-          uploadedAttachments.push({
-            type: "file",
-            id: attachment.uploadedAttachmentId,
-            name: attachment.name,
-            mimeType: attachment.mimeType,
-            sizeBytes: attachment.sizeBytes,
-          });
+          uploadedAttachments.push(uploadedReference(attachment, attachment.uploadedAttachmentId));
           continue;
         }
         // "missing": the pending upload expired, upload the bytes again.
@@ -254,12 +367,7 @@ export async function prepareTurnAttachments(input: {
         createUploadUrl: attachmentEnvironment.createUploadUrl,
         remove: attachmentEnvironment.remove,
         environmentId,
-        upload: {
-          type: "file",
-          name: attachment.name,
-          mimeType: attachment.mimeType,
-          sizeBytes: attachment.sizeBytes,
-        },
+        upload: attachmentUploadInput(attachment),
         // Read the connection at transfer time: the environment may have
         // reconnected on a new base URL since this cycle started.
         resolveUploadUrl: (relativeUrl) => {
@@ -271,11 +379,18 @@ export async function prepareTurnAttachments(input: {
             : resolveAssetUrl(currentConnection.value.httpBaseUrl, relativeUrl);
         },
         transport: (url) => ({
-          done: uploadFileBytes(attachment, url),
-          // expo-file-system uploads cannot abort mid-flight.
-          abort: () => {},
+          done: uploadFileBytes(
+            attachment,
+            url,
+            controller.signal,
+            input.onUploadProgress
+              ? (progress) => input.onUploadProgress?.(attachment.id, progress)
+              : undefined,
+          ),
+          abort,
         }),
         onMinted: (attachmentId) => {
+          if (controller.signal.aborted) return "cancel";
           pendingAttachmentIds.push(attachmentId);
           createdAttachmentIds.push(attachmentId);
           return "continue";
@@ -286,14 +401,10 @@ export async function prepareTurnAttachments(input: {
           ? result.error
           : new Error(`Upload failed for '${attachment.name}'.`);
       }
-      uploadedAttachments.push({
-        type: "file",
-        id: result.attachmentId,
-        name: attachment.name,
-        mimeType: attachment.mimeType,
-        sizeBytes: attachment.sizeBytes,
-      });
+      uploadedAttachments.push(uploadedReference(attachment, result.attachmentId));
     }
+
+    if (controller.signal.aborted) throw new Error("Upload cancelled.");
 
     const draftAttachments = withUploadedMobileAttachmentReferences({
       environmentId,
@@ -312,6 +423,9 @@ export async function prepareTurnAttachments(input: {
     return ready(uploadedAttachments, pendingAttachmentIds, draftAttachments);
   } catch (error) {
     await releaseCreatedUploadsQuietly(environmentId, createdAttachmentIds);
+    if (controller.signal.aborted) return { status: "abandoned" };
     throw error;
+  } finally {
+    input.signal?.removeEventListener("abort", abort);
   }
 }

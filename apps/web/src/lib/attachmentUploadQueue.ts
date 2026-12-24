@@ -4,6 +4,7 @@ import {
   type EnvironmentId,
 } from "@notcodex/contracts";
 import { parseScopedThreadKey } from "@notcodex/client-runtime/environment";
+import { ATTACHMENT_UPLOADS_PER_ENVIRONMENT } from "@notcodex/client-runtime/state/attachment-uploads";
 import { resolveAssetUrl } from "@notcodex/client-runtime/state/assets";
 import {
   deletePendingAttachmentUpload,
@@ -29,7 +30,6 @@ import { attachmentEnvironment } from "../state/attachments";
 import { readPreparedConnection } from "../state/session";
 import type { AttachmentUploadState, ReadyAttachmentUpload } from "./attachmentUploadState";
 
-const MAX_UPLOADS_PER_ENVIRONMENT = 3;
 const UPLOAD_TIMEOUT_MS = 5 * 60_000;
 
 interface AttachmentUploadStore {
@@ -343,7 +343,7 @@ function pumpUploads(): void {
   for (let index = 0; index < queue.length; ) {
     const job = queue[index]!;
     const active = activeUploadsByEnvironment.get(job.environmentId) ?? 0;
-    if (active >= MAX_UPLOADS_PER_ENVIRONMENT) {
+    if (active >= ATTACHMENT_UPLOADS_PER_ENVIRONMENT) {
       index += 1;
       continue;
     }

@@ -137,9 +137,17 @@ You can also share items to Not Codex from another app and choose a project.
 
 A message can contain up to eight attachments. Each image can be up to
 10 MiB. Videos and other files use the server's limit, up to 50 MiB each.
-Not Codex saves a local copy with your draft or queued message and uploads
-it when you send. If the server no longer accepts a queued file, check the
-restored draft and remove or replace the file before sending again.
+Not Codex saves a local copy with your draft or queued message.
+On supported devices, uploads start as soon as you attach a file or image.
+The percentage on each attachment shows its progress.
+
+Choose **Queue** or **Queue task** to send when the uploads finish.
+If an upload fails, tap **Retry** or remove the attachment.
+If the server rejects a queued file, remove or replace it in the restored draft.
+Older servers receive images with the message.
+
+When you sign out, Not Codex keeps cloud drafts and queued messages on this phone.
+Sign in with the same account to restore them.
 
 ## Files on web and desktop
 
