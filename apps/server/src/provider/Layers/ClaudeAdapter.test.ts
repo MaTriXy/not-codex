@@ -5348,6 +5348,120 @@ describe("ClaudeAdapterLive", () => {
     );
   });
 
+  it.effect.each([
+    "foreground",
+    "nested",
+    "during launch",
+    "moved back",
+    "after reply",
+    "later turn",
+    "stop",
+    "task ended",
+  ] as const)("keeps background agent approval ownership stable (%s)", (when) => {
+    const harness = makeHarness();
+    return Effect.gen(function* () {
+      const adapter = yield* ClaudeAdapter;
+      yield* adapter.startSession({
+        threadId: THREAD_ID,
+        provider: ProviderDriverKind.make("claudeAgent"),
+        runtimeMode: "approval-required",
+      });
+      const turn = yield* adapter.sendTurn({
+        threadId: THREAD_ID,
+        input: "Review",
+        attachments: [],
+      });
+      const permission = harness.getLastCreateQueryInput()?.options.canUseTool;
+      if (!permission) return assert.fail("Missing permission hook");
+      const next = (type: ProviderRuntimeEvent["type"]) =>
+        adapter.streamEvents.pipe(
+          Stream.filter((e) => e.type === type),
+          Stream.runHead,
+          Effect.map((event) => {
+            if (event._tag === "None") throw new Error("Missing " + type);
+            return event.value;
+          }),
+        );
+      let n = 0;
+      const emit = (data: Record<string, unknown>) =>
+        harness.query.emit({
+          type: "system",
+          session_id: "session-agent",
+          uuid: "event-" + n++,
+          ...data,
+        } as unknown as SDKMessage);
+      emit({
+        subtype: "task_started",
+        task_id: "review",
+        task_type: "local_agent",
+        description: "Check changes",
+        is_backgrounded:
+          when === "during launch" ||
+          when === "moved back" ||
+          when === "stop" ||
+          when === "task ended",
+        ...(when === "nested" ? { parent_task_id: "root" } : {}),
+      });
+      yield* next("task.started");
+      if (when === "moved back") {
+        emit({ subtype: "task_updated", task_id: "review", patch: { is_backgrounded: false } });
+        yield* next("task.updated");
+      }
+      if (when === "after reply" || when === "later turn") {
+        emit({ type: "result", subtype: "success", is_error: false, errors: [] });
+        yield* next("turn.completed");
+      }
+      const later = () =>
+        adapter.sendTurn({ threadId: THREAD_ID, input: "Another turn", attachments: [] });
+      if (when === "later turn") yield* later();
+      const controller = new AbortController();
+      const answer = permission(
+        "Bash",
+        { command: "pwd" },
+        { agentID: "review", toolUseID: "tool", signal: controller.signal },
+      );
+      const opened = yield* next("request.opened");
+      if (opened.type !== "request.opened" || !opened.requestId)
+        return assert.fail("Missing approval");
+      const foreground = when === "foreground" || when === "moved back";
+      assert.equal(opened.threadId, THREAD_ID);
+      assert.equal(opened.turnId, foreground ? turn.turnId : undefined);
+      assert.deepEqual(
+        opened.payload.backgroundAgent,
+        foreground ? undefined : { taskId: RuntimeTaskId.make("review"), title: "Check changes" },
+      );
+      if (when === "after reply") yield* later();
+      if (when === "stop") yield* adapter.stopSession(THREAD_ID);
+      else if (when === "task ended")
+        emit({
+          subtype: "task_notification",
+          task_id: "review",
+          status: "stopped",
+          summary: "Stopped",
+        });
+      else if (when === "later turn") controller.abort();
+      else
+        yield* adapter.respondToRequest(
+          THREAD_ID,
+          ApprovalRequestId.make(opened.requestId),
+          "accept",
+        );
+      const closed = yield* next("request.resolved");
+      if (closed.type !== "request.resolved") return assert.fail("Missing resolution");
+      assert.equal(closed.threadId, THREAD_ID);
+      assert.equal(closed.turnId, opened.turnId);
+      assert.equal(closed.requestId, opened.requestId);
+      assert.deepEqual(closed.payload.backgroundAgent, opened.payload.backgroundAgent);
+      const cancel = when === "stop" || when === "later turn" || when === "task ended";
+      assert.equal(closed.payload.decision, cancel ? "cancel" : "accept");
+      const result = yield* Effect.promise(() => answer);
+      assert.equal((result as PermissionResult).behavior, cancel ? "deny" : "allow");
+    }).pipe(
+      Effect.provideService(Random.Random, makeDeterministicRandomService()),
+      Effect.provide(harness.layer),
+    );
+  });
+
   it.effect("bridges approval request/response lifecycle through canUseTool", () => {
     const harness = makeHarness();
     return Effect.gen(function* () {

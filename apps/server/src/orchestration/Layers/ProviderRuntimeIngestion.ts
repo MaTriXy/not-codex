@@ -380,7 +380,20 @@ export function runtimeEventToActivities(
             requestId: toApprovalRequestId(event.requestId),
             ...(requestKind ? { requestKind } : {}),
             requestType: event.payload.requestType,
-            ...(event.payload.detail ? { detail: truncateDetail(event.payload.detail) } : {}),
+            ...(event.payload.backgroundAgent
+              ? { backgroundAgent: event.payload.backgroundAgent }
+              : {}),
+            ...(event.payload.backgroundAgent
+              ? {
+                  detail:
+                    "Agent “" +
+                    event.payload.backgroundAgent.title +
+                    "”\n" +
+                    truncateDetail(event.payload.detail ?? event.payload.requestType),
+                }
+              : event.payload.detail
+                ? { detail: truncateDetail(event.payload.detail) }
+                : {}),
           },
           turnId: toTurnId(event.turnId) ?? null,
           ...maybeSequence,
@@ -404,6 +417,9 @@ export function runtimeEventToActivities(
             requestId: toApprovalRequestId(event.requestId),
             ...(requestKind ? { requestKind } : {}),
             requestType: event.payload.requestType,
+            ...(event.payload.backgroundAgent
+              ? { backgroundAgent: event.payload.backgroundAgent }
+              : {}),
             ...(event.payload.decision ? { decision: event.payload.decision } : {}),
           },
           turnId: toTurnId(event.turnId) ?? null,

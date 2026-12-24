@@ -37,6 +37,7 @@ import {
   type ModelSelection,
   ProviderItemId,
   type ProviderRuntimeEvent,
+  type BackgroundAgent,
   type ProviderRuntimeTurnStatus,
   type ProviderSendTurnInput,
   type StopSubagentResult,
@@ -178,6 +179,9 @@ interface AssistantTextBlockState {
 }
 
 interface PendingApproval {
+  readonly turnId?: TurnId;
+  readonly backgroundAgent?: BackgroundAgent;
+  closedByStop?: boolean;
   readonly requestType: CanonicalRequestType;
   readonly detail?: string;
   readonly suggestions?: ReadonlyArray<PermissionUpdate>;
@@ -242,6 +246,8 @@ interface ToolInFlight {
  * start row aged out of activity retention.
  */
 interface ClaudeTaskAgentState {
+  readonly launchTurnId?: TurnId;
+  backgrounded?: boolean;
   readonly stopLaunchId?: EventId;
   stopWaiter?: Deferred.Deferred<StopSubagentResult>;
   outcome?: "completed" | "failed" | "cancelled";
@@ -1034,18 +1040,22 @@ function agentIdForParentToolUse(
   return undefined;
 }
 
-function confirmTaskOutcome(
+const confirmTaskOutcome = Effect.fn("confirmTaskOutcome")(function* (
   context: ClaudeSessionContext,
   id: string,
   outcome: "completed" | "failed" | "cancelled",
 ) {
   const task = context.taskAgents.get(id);
-  if (!task?.stopLaunchId || task.outcome) return Effect.void;
+  for (const [requestId, pending] of context.pendingApprovals) {
+    if (pending.backgroundAgent?.taskId !== id) continue;
+    context.pendingApprovals.delete(requestId);
+    // Let the waiting callback publish the cancellation once.
+    yield* Deferred.succeed(pending.decision, "cancel");
+  }
+  if (!task?.stopLaunchId || task.outcome) return;
   task.outcome = outcome;
-  return task.stopWaiter
-    ? Deferred.succeed(task.stopWaiter, outcome).pipe(Effect.asVoid)
-    : Effect.void;
-}
+  if (task.stopWaiter) yield* Deferred.succeed(task.stopWaiter, outcome);
+});
 
 /**
  * Linkage bundle repeated on every task.* payload for `taskId`. Reads the
@@ -3540,6 +3550,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           ...details,
           ...control,
           taskId: message.task_id,
+          ...(context.turnState ? { launchTurnId: context.turnState.turnId } : {}),
+          backgrounded:
+            Reflect.get(message, "is_backgrounded") === true ||
+            launchInput?.run_in_background === true,
           toolUseId: message.tool_use_id,
           description: message.description,
           subagentType: message.subagent_type,
@@ -3618,6 +3632,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         // Status patch (killed/paused/backgrounded/end_time/error) — main
         // previously dropped this on the floor, losing all transitions.
         const patch = message.patch;
+        const agent = context.taskAgents.get(message.task_id);
+        if (agent && typeof patch.is_backgrounded === "boolean")
+          agent.backgrounded = patch.is_backgrounded;
         let status =
           patch.status !== undefined ? CLAUDE_TASK_PATCH_STATUS[patch.status] : undefined;
         if (isClaudeBackgroundTask(context.taskAgents.get(message.task_id)?.taskType)) {
@@ -4097,6 +4114,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     }
 
     for (const [requestId, pending] of context.pendingApprovals) {
+      pending.closedByStop = true;
       yield* Deferred.succeed(pending.decision, "cancel");
       const stamp = yield* makeEventStamp();
       yield* offerRuntimeEvent({
@@ -4105,10 +4123,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         provider: PROVIDER,
         createdAt: stamp.createdAt,
         threadId: context.session.threadId,
-        ...(context.turnState ? { turnId: asCanonicalTurnId(context.turnState.turnId) } : {}),
+        ...(pending.turnId ? { turnId: pending.turnId } : {}),
         requestId: asRuntimeRequestId(requestId),
         payload: {
           requestType: pending.requestType,
+          ...(pending.backgroundAgent ? { backgroundAgent: pending.backgroundAgent } : {}),
           decision: "cancel",
         },
         providerRefs: nativeProviderRefs(context),
@@ -4519,7 +4538,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         callbackOptions: Parameters<CanUseTool>[2],
       ) {
         const context = yield* Ref.get(contextRef);
-        if (!context) {
+        if (!context || context.stopped) {
           return {
             behavior: "deny",
             message: "Claude session context is unavailable.",
@@ -4555,6 +4574,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           } satisfies PermissionResult;
         }
 
+        const task = callbackOptions.agentID
+          ? context.taskAgents.get(callbackOptions.agentID)
+          : undefined;
+        if (task?.taskType === "local_agent" && !context.liveTaskIds.has(task.taskId)) {
+          return {
+            behavior: "deny",
+            message: "Claude agent has stopped.",
+          } satisfies PermissionResult;
+        }
         const runtimeMode = input.runtimeMode ?? "full-access";
         if (runtimeMode === "full-access") {
           return {
@@ -4563,11 +4591,28 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           } satisfies PermissionResult;
         }
 
+        // A nested agent or a task that outlives its launch turn cannot own
+        // the current prompt. Keep the same owner until the SDK callback ends.
+        const active = context.turnState?.turnId;
+        const backgroundAgent =
+          task?.taskType === "local_agent" &&
+          (task.backgrounded || task.owningAgentId || !active || active !== task.launchTurnId)
+            ? {
+                taskId: RuntimeTaskId.make(task.taskId),
+                title:
+                  trimmedString(task.description)?.replace(/\s+/gu, " ").slice(0, 120).trim() ||
+                  "Claude agent",
+              }
+            : undefined;
+        const owner = !backgroundAgent && active ? { turnId: asCanonicalTurnId(active) } : {};
+        const agentInfo = backgroundAgent ? { backgroundAgent } : {};
         const requestId = ApprovalRequestId.make(yield* randomUUIDv4);
         const requestType = classifyRequestType(toolName);
         const detail = summarizeToolRequest(toolName, toolInput);
         const decisionDeferred = yield* Deferred.make<ProviderApprovalDecision>();
         const pendingApproval: PendingApproval = {
+          ...owner,
+          ...agentInfo,
           requestType,
           detail,
           decision: decisionDeferred,
@@ -4575,15 +4620,29 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         };
 
         const requestedStamp = yield* makeEventStamp();
+        if (
+          context.stopped ||
+          callbackOptions.signal.aborted ||
+          (backgroundAgent &&
+            (!context.liveTaskIds.has(backgroundAgent.taskId) ||
+              context.taskAgents.get(backgroundAgent.taskId) !== task))
+        ) {
+          return {
+            behavior: "deny",
+            message: "Claude request expired.",
+          } satisfies PermissionResult;
+        }
+        pendingApprovals.set(requestId, pendingApproval);
         yield* offerRuntimeEvent({
           type: "request.opened",
           eventId: requestedStamp.eventId,
           provider: PROVIDER,
           createdAt: requestedStamp.createdAt,
           threadId: context.session.threadId,
-          ...(context.turnState ? { turnId: asCanonicalTurnId(context.turnState.turnId) } : {}),
+          ...owner,
           requestId: asRuntimeRequestId(requestId),
           payload: {
+            ...agentInfo,
             requestType,
             detail,
             args: {
@@ -4605,8 +4664,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           },
         });
 
-        pendingApprovals.set(requestId, pendingApproval);
-
         const onAbort = () => {
           if (!pendingApprovals.has(requestId)) {
             return;
@@ -4625,6 +4682,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         }
 
         const decision = yield* Deferred.await(decisionDeferred);
+        callbackOptions.signal.removeEventListener("abort", onAbort);
+        if (pendingApproval.closedByStop) {
+          return {
+            behavior: "deny",
+            message: "Claude session stopped.",
+          } satisfies PermissionResult;
+        }
         pendingApprovals.delete(requestId);
 
         const resolvedStamp = yield* makeEventStamp();
@@ -4634,9 +4698,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           provider: PROVIDER,
           createdAt: resolvedStamp.createdAt,
           threadId: context.session.threadId,
-          ...(context.turnState ? { turnId: asCanonicalTurnId(context.turnState.turnId) } : {}),
+          ...owner,
           requestId: asRuntimeRequestId(requestId),
           payload: {
+            ...agentInfo,
             requestType,
             decision,
           },

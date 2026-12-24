@@ -19,6 +19,8 @@ import {
   type OrchestrationCommand,
   ProjectId,
   ProviderItemId,
+  RuntimeTaskId,
+  RuntimeRequestId,
   type ServerSettings,
   ThreadId,
   TurnId,
@@ -2864,6 +2866,28 @@ describe("ProviderRuntimeIngestion", () => {
       );
     });
     expect(completionEvents).toHaveLength(1);
+  });
+
+  it("shows background agent approval details without attaching the card to a turn", () => {
+    const backgroundAgent = { taskId: RuntimeTaskId.make("review"), title: "Check changes" };
+    const [activity] = runtimeEventToActivities({
+      type: "request.opened",
+      eventId: asEventId("agent-open"),
+      threadId: asThreadId("thread-1"),
+      provider: ProviderDriverKind.make("claudeAgent"),
+      createdAt: "2026-12-23T00:00:00.000Z",
+      requestId: RuntimeRequestId.make("permission"),
+      payload: { requestType: "command_execution_approval", detail: "pwd", backgroundAgent },
+    });
+    expect(activity).toMatchObject({
+      turnId: null,
+      kind: "approval.requested",
+      payload: {
+        requestKind: "command",
+        detail: "Agent “Check changes”\npwd",
+        backgroundAgent,
+      },
+    });
   });
 
   it("maps canonical request events into approval activities with requestKind", async () => {
