@@ -2000,6 +2000,19 @@ The first implementation covers one Git repository.
 It keeps the existing manual move restrictions and project repair path.
 Multi-repository task folders, shared branch updates and general terminal permission checks remain open.
 
+### Claude exits during a background reply or a user request
+
+For `9f08738fcb`, Not Codex processes the Claude stream in order.
+It records the background result before handling the exit.
+Tests cover both ways Claude starts a background reply.
+Each case keeps one completed task and one completed reply.
+
+The adapter checks the session again after the database claim.
+A closed query cannot accept a new prompt.
+If Claude rejects a saved conversation during startup, the thread and activity keep the same error.
+Only the current request can use that error.
+The next user send starts a fresh session with completed history.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `c50b0b4ef8`. The

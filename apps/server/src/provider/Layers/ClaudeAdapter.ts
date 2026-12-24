@@ -331,6 +331,7 @@ function watchClaudeResume(sessionId: string) {
 
 interface ClaudeSessionContext {
   readonly resumeCheck: ReturnType<typeof watchClaudeResume> | undefined;
+  missingConversation?: true;
   session: ProviderSession;
   readonly promptQueue: Queue.Queue<PromptQueueItem>;
   readonly query: ClaudeQueryRuntime;
@@ -3965,6 +3966,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       context.resumeCheck?.rejectedOnExit(Exit.isFailure(exit)) &&
       context.resumeSessionId === context.resumeCheck.sessionId
     ) {
+      context.missingConversation = true;
       yield* emitRuntimeError(
         context,
         missingConversationMessage,
@@ -4987,13 +4989,20 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     input: ProviderSendTurnInput,
     onPromptOffer?: Effect.Effect<void>,
   ) {
+    const live = () =>
+      !context.stopped &&
+      context.streamFiber !== undefined &&
+      sessions.get(input.threadId) === context;
+    const unavailableSession = () =>
+      new ProviderAdapterRequestError({
+        provider: PROVIDER,
+        method: "turn/start",
+        detail: context.missingConversation
+          ? missingConversationMessage
+          : "The Claude session changed before delivery.",
+      });
     const ensureDeliveryTarget = Effect.fnUntraced(function* () {
-      if (context.stopped || sessions.get(input.threadId) !== context)
-        return yield* new ProviderAdapterRequestError({
-          provider: PROVIDER,
-          method: "turn/start",
-          detail: "The Claude session changed before delivery.",
-        });
+      if (!live()) return yield* unavailableSession();
       if (
         input.nativeResume &&
         (!context.nativeResumePending ||
@@ -5065,8 +5074,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           ...(startsWithClaudePath(input.input ?? "") ? { client_composed: true } : {}),
         };
         const isCurrent = () =>
-          !context.stopped &&
-          context.streamFiber !== undefined &&
+          live() &&
           context.turnState === target &&
           context.pendingApprovals.size === 0 &&
           context.pendingUserInputs.size === 0 &&
@@ -5150,6 +5158,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     // Check again before the outbox consumes the saved session and handoff.
     yield* ensureDeliveryTarget();
     yield* onPromptOffer ?? Effect.void;
+    // The database claim can outlive the query. Never publish a new turn
+    // for a process that exited while the claim was being committed.
+    yield* ensureDeliveryTarget();
     context.nativeResumePending = false;
     if (steeringTurnState === null) {
       const steering = makeClaudeSteerReceipts();
@@ -5208,10 +5219,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       });
     }
 
-    yield* Queue.offer(context.promptQueue, {
-      type: "message",
-      message,
-    }).pipe(Effect.mapError((cause) => toRequestError(input.threadId, "turn/start", cause)));
+    if (!live() || !Queue.offerUnsafe(context.promptQueue, { type: "message", message }))
+      return yield* unavailableSession();
 
     return {
       threadId: context.session.threadId,

@@ -576,6 +576,32 @@ describe("ClaudeAdapterLive", () => {
     }).pipe(Effect.provide(harness.layer));
   });
 
+  it.effect("rejects delivery when Claude exits during the prompt claim", () => {
+    const harness = makeHarness();
+    return Effect.gen(function* () {
+      const adapter = yield* ClaudeAdapter;
+      yield* adapter.startSession({
+        threadId: THREAD_ID,
+        provider: ProviderDriverKind.make("claudeAgent"),
+        runtimeMode: "full-access",
+      });
+      const exited = yield* adapter.streamEvents.pipe(
+        Stream.takeUntil((e) => e.type === "session.exited"),
+        Stream.runCollect,
+        Effect.forkChild,
+      );
+      const claim = Effect.gen(function* () {
+        harness.query.finish();
+        yield* Fiber.join(exited);
+      });
+      const error = yield* Effect.flip(
+        adapter.sendTurn({ threadId: THREAD_ID, input: "Build" }, claim),
+      );
+      assert.include(error.message, "session changed before delivery");
+      assert.isFalse(yield* adapter.hasSession(THREAD_ID));
+    }).pipe(Effect.provide(harness.layer));
+  });
+
   it.effect("does not claim a prompt if the resumed Claude query exits during preparation", () => {
     const harness = makeHarness();
     return Effect.gen(function* () {
@@ -2854,10 +2880,18 @@ describe("ClaudeAdapterLive", () => {
             assert.equal(configs[1]?.turnId, starts[1]?.turnId);
             assert.isBelow(events.indexOf(starts[1]!), events.indexOf(configs[1]!));
           }
-          assert.lengthOf(
-            events.filter((e) => e.type === "turn.completed"),
-            2,
+          assert.deepEqual(
+            events.filter((e) => e.type === "turn.completed").map((e) => e.payload.state),
+            ["completed", "completed"],
           );
+          assert.deepEqual(
+            events
+              .filter((e) => e.type === "task.completed")
+              .filter((e) => e.payload.taskId === "build")
+              .map((e) => e.payload.status),
+            ["completed"],
+          );
+          assert.isFalse(yield* adapter.hasSession(THREAD_ID));
         }).pipe(Effect.provide(harness.layer));
       },
     );
