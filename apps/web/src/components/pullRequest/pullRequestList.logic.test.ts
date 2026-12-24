@@ -3,6 +3,10 @@ import type { EnvironmentId, ProjectId, PullRequestListEntry } from "@notcodex/c
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  sortLoadedPullRequests,
+  pullRequestDiffStatKey,
+  collectPullRequestListFacets,
+  pullRequestLabelColor,
   filterPullRequestsByInvolvement,
   findScopedProject,
   mergePullRequestLists,
@@ -27,6 +31,65 @@ import {
 
 const VIEWERS = { "github.com": "Bilal" } as const;
 const NO_VIEWERS = {} as const;
+
+describe("pull request filter options", () => {
+  it("places unmeasured rows last and keeps a measured zero in the size ranking", () => {
+    const unknown = entry({ number: 1, additions: 0, createdAt: "unknown" });
+    const small = entry({ number: 2, additions: 0, createdAt: "2026-01-01T00:00:00Z" });
+    const large = entry({
+      number: 3,
+      additions: 1,
+      deletions: 8,
+      createdAt: "2026-02-01T00:00:00Z",
+    });
+    const loaded = [unknown, small, large];
+    const measured = new Set([pullRequestDiffStatKey(small)]);
+    for (const sort of ["oldest", "smallest"] as const)
+      expect(sortLoadedPullRequests(loaded, sort, measured)).toEqual([small, large, unknown]);
+    for (const sort of ["newest", "largest"] as const)
+      expect(sortLoadedPullRequests(loaded, sort, measured)).toEqual([large, small, unknown]);
+    expect(loaded).toEqual([unknown, small, large]);
+  });
+
+  it("counts each loaded row once and ranks authors by merged work across states", () => {
+    const actor = (login: string) => ({ login, name: null, avatarUrl: null });
+    const first = entry({
+      number: 1,
+      author: actor("Amy"),
+      labels: [{ name: "Bug", color: "abc123" }],
+    });
+    const second = entry({
+      number: 2,
+      author: actor("Zoe"),
+      labels: [{ name: "bug", color: null }],
+    });
+    const list = [
+      first,
+      first,
+      second,
+      entry({
+        number: 3,
+        author: actor("ZOE"),
+        state: "merged",
+        labels: [{ name: "done", color: null }],
+      }),
+      entry({ number: 4, author: null, state: "closed" }),
+    ];
+    const options = collectPullRequestListFacets(list, "open");
+    expect(options.authors).toMatchObject([
+      { actor: { login: "Zoe" }, count: 1, mergedCount: 1 },
+      { actor: { login: "Amy" }, count: 1, mergedCount: 0 },
+    ]);
+    expect(options.labels).toEqual([{ name: "Bug", color: "abc123", count: 2 }]);
+    expect(collectPullRequestListFacets(list, "closed")).toEqual({ authors: [], labels: [] });
+    expect(collectPullRequestListFacets(list, "all").labels).toHaveLength(2);
+  });
+  it("accepts only a host label with a six-digit hex color", () => {
+    expect(pullRequestLabelColor(" #aBc012 ")).toBe("#aBc012");
+    for (const unsafe of ["currentColor", "bad", "#fffffff", "123456;background:red", null])
+      expect(pullRequestLabelColor(unsafe)).toBeNull();
+  });
+});
 
 describe("pull request involvement filtering", () => {
   const entries = [
