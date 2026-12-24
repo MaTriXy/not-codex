@@ -7597,7 +7597,7 @@
     {
       "sha": "be12c40832a271b32f7a47eb77cf4db6e6ae74d3",
       "disposition": "defer",
-      "notes": "Settings > Tools supports device selection, commands, HTTP, secrets, edits, toggles and removal. Imports from native agent configurations remain open."
+      "notes": "Settings > Tools supports device selection, commands, HTTP, secrets, edits, toggles and removal. Device and project imports now read native agent settings. Gateway, sign-in and mobile icon work remains open."
     },
     {
       "sha": "283517ffbe88f7964d4072c8bc0aace2c5a407a1",
@@ -7618,6 +7618,61 @@
       "sha": "8f79a6df4eb2a1c65060cc1455664fbc6f04a582",
       "disposition": "port",
       "notes": "Include recent side chat completions and failures in relay recovery. Use the current link cutoff, recheck the run before delivery and suppress duplicates."
+    },
+    {
+      "sha": "0237b8470a0aad4c74f07e4ec01bc229b179a886",
+      "disposition": "port",
+      "notes": "Skip blank Codex names and deduplicate header names without regard to case."
+    },
+    {
+      "sha": "fa5043560b5a495202d6eaf12278a1be327801ec",
+      "disposition": "port",
+      "notes": "Expand the home prefix in CLAUDE_CONFIG_DIR before reading agent settings."
+    },
+    {
+      "sha": "e410533bc21655b73aec99fda60d1a8b8f1b377b",
+      "disposition": "port",
+      "notes": "Read enabled provider instance homes. Respect local Claude migration paths and the shared Codex home behind shadow homes."
+    },
+    {
+      "sha": "b17ba2161bf324f4abfc40773a7cdd3207779347",
+      "disposition": "port",
+      "notes": "Import a server as disabled when all sources have it off. Keep the switch available."
+    },
+    {
+      "sha": "8fe8f7b1f0d806f87c305e3de2cc9f2e01145adb",
+      "disposition": "port",
+      "notes": "Retain empty environment and header values during import."
+    },
+    {
+      "sha": "91d7334ae9c07368b768fa1f9799992249f73a58",
+      "disposition": "port",
+      "notes": "Read Cursor MCP settings from ~/.cursor/mcp.json independently of its CLI configuration directory."
+    },
+    {
+      "sha": "b1081d5d1f94ddaf2118fbd5efbef62411515f63",
+      "disposition": "port",
+      "notes": "Exclude Claude WebSocket servers from HTTP imports."
+    },
+    {
+      "sha": "354bcff2230b067bc86ac815108d0da1e14ada21",
+      "disposition": "port",
+      "notes": "Read Codex environment passthrough names from strings and tables."
+    },
+    {
+      "sha": "8429b8d370a4f62a8a0269d38237148b717358d3",
+      "disposition": "port",
+      "notes": "Recognize existing imports with reserved names and shortened numeric suffixes under Not Codex naming rules."
+    },
+    {
+      "sha": "528ada8ed61abe3fafe3c3fe05f86a332b91ebee",
+      "disposition": "port",
+      "notes": "Compare each argument separately to keep distinct native commands available."
+    },
+    {
+      "sha": "46ae2790204b28b104c376e39417b67620cbfd1e",
+      "disposition": "port",
+      "notes": "Keep other project configurations available when a saved server shares their name but uses different settings."
     }
   ]
 }

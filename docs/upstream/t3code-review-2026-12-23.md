@@ -2804,6 +2804,22 @@ Keep skill exclusions when an MCP credential fails to load.
 Keep the entries open for agent editing and imports.
 Review command relay and live changes for other providers separately.
 
+## Import MCP servers from agents
+
+[Tools](../user/tools.md) now reads native agent files on request.
+The server requires permission to operate the selected device.
+It reads enabled Claude and Codex instances and checks the standard Cursor, Kiro, Antigravity and fx files.
+It omits missing, unreadable and oversized files. It accepts files up to 16 MiB.
+The import keeps references and empty values. It clears other environment values and headers.
+The review screen identifies missing values and unsupported settings.
+
+A device or project can save a reviewed configuration through the existing settings service.
+A thread can only change switches. The V2 provider path uses the same settings for manual and imported servers.
+The theme editor now loads when a session opens to keep startup within the existing size limit.
+
+The gateway, sign-in and mobile icon changes from `be12c40832` remain open.
+The continuous review checkpoint stays unchanged.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `c50b0b4ef8`. The

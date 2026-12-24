@@ -13,6 +13,18 @@ import { deepMerge } from "./Struct.ts";
 import { fromLenientJson } from "./schemaJson.ts";
 import { createModelSelection } from "./model.ts";
 
+// Arguments compare one by one: `["a b"]` and `["a", "b"]` show the same command line.
+export function sameMcpAddress(found: McpServerTransport, saved: McpServerTransport): boolean {
+  if (found.type === "http" || saved.type === "http") {
+    return found.type === "http" && saved.type === "http" && found.url === saved.url;
+  }
+  return (
+    found.command === saved.command &&
+    found.args.length === saved.args.length &&
+    found.args.every((arg, index) => arg === saved.args[index])
+  );
+}
+
 // A redacted value is a reference to an existing secret. Never send one to
 // another destination just because a client reused the same server name.
 export function canKeepMcpSecrets(
@@ -22,15 +34,7 @@ export function canKeepMcpSecrets(
   const vars = next.type === "http" ? next.headers : next.env;
   const kept = vars.filter((v) => v.sensitive && v.valueRedacted);
   if (!kept.length) return true;
-  if (next.type === "http") {
-    if (previous?.type !== "http" || previous.url !== next.url) return false;
-  } else if (
-    previous?.type !== "stdio" ||
-    previous.command !== next.command ||
-    previous.args.length !== next.args.length ||
-    previous.args.some((arg, index) => arg !== next.args[index])
-  )
-    return false;
+  if (!previous || !sameMcpAddress(previous, next)) return false;
   const stored = previous.type === "http" ? previous.headers : previous.env;
   return kept.every((v) =>
     stored.some(

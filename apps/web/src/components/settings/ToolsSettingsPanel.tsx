@@ -6,10 +6,12 @@ import {
   resolveMcpSettings,
   resolveDisabledSkills,
 } from "@notcodex/shared/serverSettings";
+import { hasAgentMcpServer, suggestMcpServerName } from "./agentMcpImports";
 import { useRef, useState } from "react";
 import { CheckIcon, PlusIcon, WrenchIcon, XIcon } from "lucide-react";
 import * as Schema from "effect/Schema";
 import {
+  type AgentMcpServer,
   type EnvironmentId,
   McpServerConfig,
   SkillName,
@@ -31,6 +33,7 @@ import { Switch } from "../ui/switch";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 
 type Save = (name: string, server: McpServerConfig | null) => Promise<void>;
+const quoteArgument = Schema.encodeSync(Schema.fromJsonString(Schema.String));
 const validSkill = Schema.is(SkillName);
 const validName = Schema.is(McpServerName);
 const validConfig = Schema.is(McpServerConfig);
@@ -38,19 +41,27 @@ const validConfig = Schema.is(McpServerConfig);
 function ServerForm({
   servers,
   initialName,
+  imported,
   inherited,
   onSave,
   onCancel,
 }: {
   servers: McpServers;
   initialName: string;
+  imported: AgentMcpServer | null;
   inherited: boolean;
   onSave: Save;
   onCancel: () => void;
 }) {
-  const [initial] = useState(() => servers[initialName]);
+  const [initial] = useState(() =>
+    imported?.transport
+      ? { transport: imported.transport, enabled: imported.sources.some((s) => !s.disabled) }
+      : servers[initialName],
+  );
   const source = initial?.transport;
-  const [name, setName] = useState(initialName);
+  const [name, setName] = useState(() =>
+    imported ? suggestMcpServerName(imported.name, new Set(Object.keys(servers))) : initialName,
+  );
   const [type, setType] = useState(source?.type ?? "stdio");
   const [command, setCommand] = useState(source?.type === "stdio" ? source.command : "");
   const [args, setArgs] = useState(source?.type === "stdio" ? source.args.join("\n") : "");
@@ -83,7 +94,12 @@ function ServerForm({
       : {
           type: "stdio" as const,
           command: command.trim(),
-          args: args ? args.split("\n") : [],
+          args:
+            source?.type === "stdio" && args === source.args.join("\n")
+              ? source.args
+              : args
+                ? args.split("\n")
+                : [],
           env: envRows.map((row) => row.item),
         };
     const config = { enabled: initial?.enabled ?? true, transport };
@@ -96,6 +112,8 @@ function ServerForm({
         return setError("Enter an HTTP or HTTPS URL without login details.");
       }
     } else if (!command.trim()) return setError("Enter a command.");
+    if (imported && variables.some(({ item }) => item.sensitive && !item.value))
+      return setError("Enter the missing secrets or remove those fields.");
     if (!validConfig(config))
       return setError("Check the names and values. Each name must be unique.");
     if (!canKeepMcpSecrets(inherited ? undefined : source, transport))
@@ -111,6 +129,16 @@ function ServerForm({
         submit();
       }}
     >
+      {imported && (
+        <div className="space-y-1 break-words text-muted-foreground">
+          <p>Review {imported.name} before saving. The original agent files stay unchanged.</p>
+          {!initial?.enabled && <p>This server will stay off until you switch it on.</p>}
+          {imported.valuesToEnter.length > 0 && (
+            <p>Enter again — {imported.valuesToEnter.join(", ")}</p>
+          )}
+          {imported.dropped.length > 0 && <p>Omitted settings — {imported.dropped.join(", ")}</p>}
+        </div>
+      )}
       <div className="flex flex-wrap items-end gap-3">
         <label className="grid min-w-0 flex-1 gap-1.5">
           Server name
@@ -248,6 +276,137 @@ function ServerForm({
   );
 }
 
+function AgentImports({
+  environmentId,
+  servers,
+  onReview,
+  locked,
+}: {
+  environmentId: EnvironmentId;
+  servers: McpServers;
+  onReview: (candidate: AgentMcpServer) => void;
+  locked: boolean;
+}) {
+  const discover = useAtomCommand(serverEnvironment.agentMcpServers, "Read agent tools");
+  const [items, setItems] = useState<readonly AgentMcpServer[] | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(false);
+  const [agent, setAgent] = useState("");
+  const load = async () => {
+    setLoading(true);
+    setError(false);
+    try {
+      const result = await discover({ environmentId, input: {} });
+      if (result._tag === "Success") {
+        setItems(result.value.servers);
+        setAgent("");
+      } else setError(true);
+    } finally {
+      setLoading(false);
+    }
+  };
+  const agents = [...new Set(items?.flatMap((item) => item.sources.map((s) => s.agent)))];
+  return (
+    <div className="space-y-2 pb-3 text-xs">
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={locked || loading}
+          onClick={() => void load()}
+        >
+          {loading
+            ? "Reading agent files…"
+            : items
+              ? "Refresh agent servers"
+              : "Import from agents"}
+        </Button>
+        {items && (
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={loading}
+            onClick={() => {
+              setItems(null);
+              setAgent("");
+              setError(false);
+            }}
+          >
+            Hide
+          </Button>
+        )}
+        {agents.length > 1 && (
+          <select
+            aria-label="Filter by agent"
+            className="rounded-md border bg-background p-1.5"
+            value={agent}
+            onChange={(e) => setAgent(e.target.value)}
+          >
+            <option value="">All agents</option>
+            {agents.map((a) => (
+              <option key={a} value={a}>
+                {a}
+              </option>
+            ))}
+          </select>
+        )}
+      </div>
+      {error && <p role="alert">Could not read agent settings on this device.</p>}
+      {items?.length === 0 && <p>No servers found in readable agent files.</p>}
+      {items && items.length > 0 && (
+        <div className="max-h-72 divide-y overflow-y-auto rounded-lg border">
+          {items.map((item) => {
+            if (agent && !item.sources.some((s) => s.agent === agent)) return null;
+            const added = hasAgentMcpServer(item, servers);
+            const t = item.transport;
+            return (
+              <div
+                className="flex items-center justify-between gap-2 p-3"
+                key={[item.name, item.sources[0]?.file, item.sources[0]?.project].join("\0")}
+              >
+                <div className="min-w-0 space-y-1 break-all">
+                  <strong>{item.name}</strong>
+                  {item.sources.map((s) => (
+                    <p className="text-muted-foreground" key={[s.file, s.project].join("\0")}>
+                      {[s.agent, s.file, s.project, s.disabled ? "Off" : null]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </p>
+                  ))}
+                  {t && (
+                    <p className="font-mono">
+                      {t.type === "http"
+                        ? t.url
+                        : [t.command, ...t.args]
+                            .map((arg) => (!arg || /[\s"\\]/.test(arg) ? quoteArgument(arg) : arg))
+                            .join(" ")}
+                    </p>
+                  )}
+                </div>
+                {!t ? (
+                  <span>{item.unsupported === "sse" ? "SSE unavailable" : "Add manually"}</span>
+                ) : added ? (
+                  <span>Added</span>
+                ) : (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={locked || loading}
+                    aria-label={"Review " + item.name}
+                    onClick={() => onReview(item)}
+                  >
+                    Review
+                  </Button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function ToolsSettingsPanel({
   environmentId,
   environmentLabel,
@@ -273,7 +432,9 @@ export function ToolsSettingsPanel({
   const servers = resolveMcpSettings(settings, project?.id ?? null, thread?.toolOverrides);
   const save = useAtomCommand(serverEnvironment.updateSettings, "Tool settings");
   const updateThread = useAtomCommand(threadEnvironment.updateMetadata, "Thread tools");
-  const [edit, setEdit] = useState<string | null>(null);
+  const [editor, setEditor] = useState<string | AgentMcpServer | null>(null);
+  const edit = typeof editor === "string" || editor === null ? editor : "";
+  const imported = typeof editor === "object" ? editor : null;
   const [remove, setRemove] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -285,7 +446,7 @@ export function ToolsSettingsPanel({
     try {
       const result = await persist();
       if (result._tag === "Success") {
-        setEdit(null);
+        setEditor(null);
         setRemove(null);
       } else setFailed(true);
     } finally {
@@ -354,7 +515,7 @@ export function ToolsSettingsPanel({
                 variant="outline"
                 disabled={locked}
                 onClick={() => {
-                  setEdit("");
+                  setEditor("");
                   setRemove(null);
                 }}
               >
@@ -407,6 +568,18 @@ export function ToolsSettingsPanel({
             Codex and Claude pick up changes on the next idle turn. Other agents use them in new
             sessions.
           </p>
+          {!readOnly && !thread && !missing && edit === null && (
+            <AgentImports
+              key={environmentId}
+              environmentId={environmentId}
+              servers={servers}
+              locked={locked}
+              onReview={(item) => {
+                setEditor(item);
+                setRemove(null);
+              }}
+            />
+          )}
         </SettingsRow>
         {missing ? (
           <p role="alert" className="p-4 text-sm">
@@ -463,7 +636,7 @@ export function ToolsSettingsPanel({
                             disabled={locked}
                             onClick={() => {
                               setRemove(null);
-                              setEdit(name);
+                              setEditor(name);
                             }}
                           >
                             {inherited ? "Customize" : "Edit"}
@@ -509,10 +682,11 @@ export function ToolsSettingsPanel({
             <ServerForm
               key={edit}
               initialName={edit}
+              imported={imported}
               inherited={!!project && !projectServers?.[edit]?.transport}
               servers={servers}
               onSave={change}
-              onCancel={() => setEdit(null)}
+              onCancel={() => setEditor(null)}
             />
           </fieldset>
         ) : null}

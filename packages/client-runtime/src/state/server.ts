@@ -771,6 +771,10 @@ export function createServerEnvironmentAtoms<R, E>(
       scheduler: configScheduler,
       concurrency: configConcurrency,
     }),
+    agentMcpServers: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:tools:agent-mcp-servers",
+      tag: WS_METHODS.toolsAgentMcpServers,
+    }),
     updateSettings: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:update-settings",
       tag: WS_METHODS.serverUpdateSettings,
