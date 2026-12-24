@@ -433,10 +433,17 @@ const createTrace2Monitor = Effect.fn("createTrace2Monitor")(function* (
 
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const traceFilePath = yield* fs.makeTempFileScoped({
-    prefix: `notcodex-git-trace2-${process.pid}-`,
-    suffix: ".json",
-  });
+  // Detached Git maintenance inherits the trace path and can recreate it
+  // during cleanup. Retry once, then preserve the actual Git result.
+  const traceDirectory = yield* Effect.acquireRelease(
+    fs.makeTempDirectory({ prefix: `notcodex-git-trace2-${process.pid}-` }),
+    (directory) =>
+      fs
+        .remove(directory, { recursive: true, force: true })
+        .pipe(Effect.retry({ times: 1 }), Effect.ignore),
+  );
+  const traceFilePath = path.join(traceDirectory, "events.json");
+  yield* fs.writeFileString(traceFilePath, "");
   const hookStartByChildKey = new Map<string, { hookName: string; startedAtMs: number }>();
   const traceTailState = yield* Ref.make<TraceTailState>({
     processedChars: 0,

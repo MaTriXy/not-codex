@@ -6643,6 +6643,11 @@
       "sha": "afb84898be3bf9b83bd4cb98c608b79c433579cc",
       "disposition": "defer",
       "notes": "The current project supports one authenticated agent or manual link per thread. Multiple links, stack ownership and aggregate settlement remain open."
+    },
+    {
+      "sha": "ca6bfa9b2c9c3fd86ffe4cbfe5361d964d48a445",
+      "disposition": "port",
+      "notes": "Give Git trace monitoring a private directory. Retry cleanup once after late maintenance writes and preserve both successful and failed Git results."
     }
   ]
 }
