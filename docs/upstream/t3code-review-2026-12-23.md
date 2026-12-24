@@ -3144,9 +3144,18 @@ The totals use local data. Opening the breakdown does not request a second diff.
 This covers the classification changes. Other clients, host totals and test visibility filters still need separate review.
 For `650d3a8ba2`, include all three clock choices in the existing settings search.
 
+## Pull request list filters
+
+Adapt `d35c71d1b9` and `cd42e1a497` to the Not Codex project selector and review panel.
+Read the extra page for author and label options only when the filter menu opens.
+Keep the current environment, project, host and involvement scope.
+Deduplicate rows across reads. Count merges across loaded states.
+Keep the default priority groups. For other sort orders, place unknown dates or sizes last.
+A measured zero counts as a known size.
+
 ## Continuing the review
 
-Resume the [bounded audit](./t3code-sync.md#local-audit) at `d35c71d1b9`. The
+Resume the [bounded audit](./t3code-sync.md#local-audit) at `ce71c04f0a`. The
 orchestration replacement in `de34391427` touches 1,907 files and changes provider
 ownership. Test migration and reconnects using isolated copies of older databases.
 Review hosted services, analytics and product identity separately.

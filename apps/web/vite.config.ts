@@ -261,8 +261,9 @@ export default defineConfig(() => {
                 priority: 25,
               },
               {
+                // Keep route-only icons with the lazy routes that use them.
                 name: "ui-runtime",
-                test: /[\\/]node_modules[\\/](?:\.pnpm[\\/][^\\/]+[\\/]node_modules[\\/])?(?:@base-ui|@dnd-kit|@legendapp|lucide-react)[\\/]/,
+                test: /[\\/]node_modules[\\/](?:\.pnpm[\\/][^\\/]+[\\/]node_modules[\\/])?(?:@base-ui|@dnd-kit|@legendapp)[\\/]/,
                 priority: 22,
               },
               {

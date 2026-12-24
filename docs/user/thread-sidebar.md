@@ -57,6 +57,12 @@ It also checks branches in the background. Your explicit links take priority.
 On web and desktop, click an automatically detected PR number in the sidebar and select **Unlink** to hide it.
 The PR stays hidden in that thread after you reload. Link it again to restore it.
 
+On the **Pull requests** page, open **Filters** to select an author or up to ten labels.
+The list shows pull requests that have all selected labels.
+Author rankings use the merged pull requests that Not Codex loaded.
+Use **Sort** to order the loaded results by date or change size.
+The default order keeps your review requests and your own pull requests in their groups.
+
 In the **Code** tab on web or desktop, select the line totals to see changes by file type.
 The counts cover code, tests, mocks and fixtures, generated files, and documentation.
 A note identifies partial counts while more changes load or when the host omits content.

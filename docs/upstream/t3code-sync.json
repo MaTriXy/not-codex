@@ -8288,6 +8288,16 @@
       "sha": "650d3a8ba249620d207e408407e06dc4896b0aea",
       "disposition": "port",
       "notes": "Find Time format by the three visible clock choices in settings search and the command palette."
+    },
+    {
+      "sha": "d35c71d1b975660ec6a71bbceb6aa7dfd0e8c3d5",
+      "disposition": "port",
+      "notes": "Add author and label options to PR filters. Count distinct loaded rows, rank authors by merges, show label colors and size, and sort loaded rows by date or size. Preserve Not Codex project and environment routing."
+    },
+    {
+      "sha": "cd42e1a4973723a2601008d1e7dbeb2fa9a99fb9",
+      "disposition": "port",
+      "notes": "Use the singular form when the author has one loaded merge."
     }
   ]
 }
