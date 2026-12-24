@@ -1089,7 +1089,9 @@ describe("ProviderCommandReactor", () => {
     } as const;
   }
 
-  function finishWake(start: ReturnType<typeof backgroundWake>) {
+  function finishWake(
+    start: Pick<ReturnType<typeof backgroundWake>, "threadId" | "createdAt" | "session">,
+  ) {
     return {
       type: "thread.session.set",
       threadId: start.threadId,
@@ -6260,6 +6262,59 @@ describe("ProviderCommandReactor", () => {
       history: [{ prompt: "later 1", answer: "answer 1" }],
     });
   });
+
+  it.each(["empty", "saved reply", "other session", "other message"])(
+    "uses the previous native reply only after an empty Claude wake (%s)",
+    async (mode) => {
+      const sessionId = "971176b2-55bd-4dd2-8d28-c7e7d105ef32";
+      const messageId = "971176b2-55bd-4dd2-8d28-c7e7d105ef34";
+      const other = "971176b2-55bd-4dd2-8d28-c7e7d105ef33";
+      const instanceId = ProviderInstanceId.make("claudeAgent");
+      const h = await createHarness({
+        threadModelSelection: { instanceId, model: "claude-sonnet-4-6" },
+        startSessionEffect: (session) =>
+          Effect.succeed({ ...session, resumeCursor: { resume: sessionId } }),
+      });
+      await conversationFixture(h).complete(1, instanceId, "first reply", { sessionId, messageId });
+      const wake = backgroundWake();
+      const start = {
+        ...wake,
+        session: { ...wake.session, providerInstanceId: instanceId },
+        backgroundWake: {
+          ...wake.backgroundWake,
+          nativeThreadId: mode === "other session" ? other : sessionId,
+        },
+      };
+      await h.runEffect(h.engine.dispatch(start));
+      await h.runEffect(
+        h.engine.dispatch({
+          ...finishWake(start),
+          nativeForkPoint: {
+            sessionId: start.backgroundWake.nativeThreadId,
+            messageId: mode === "other message" ? other : messageId,
+          },
+        }),
+      );
+      if (mode === "saved reply")
+        await h.runEffect(
+          h.engine.dispatch({
+            type: "thread.message.assistant.delta",
+            commandId: CommandId.make("late-wake-text"),
+            threadId: start.threadId,
+            turnId: start.session.activeTurnId,
+            messageId: asMessageId("late-answer"),
+            createdAt: start.createdAt,
+            delta: "new reply",
+          }),
+        );
+      await h.runEffect(h.engine.dispatch(sideChat));
+      await h.runEffect(h.engine.dispatch(turnFor(sideChat.threadId)));
+      await waitFor(() => h.sendTurn.mock.calls.length === 2);
+      const request = h.startSession.mock.calls[1]?.[2];
+      if (mode === "empty") expect(request).toMatchObject({ sessionId, messageId });
+      else expect(request).toBeUndefined();
+    },
+  );
 
   it.each(["copied", "missing", "changed", "wrong session", "different mode"] as const)(
     "uses an exact Claude cut point after restart and handles %s native history",

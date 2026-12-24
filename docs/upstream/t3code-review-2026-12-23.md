@@ -2108,6 +2108,17 @@ A later explicit link restores it. An automatic match does not claim ownership f
 For `b720a66cc7`, discovery preserves removals across refreshes.
 Discovery in additional tracked repositories and persistent provider status snapshots remain open.
 
+### Claude side chats after background notifications
+
+For `03fcd6265a`, a notification can finish without a reply when the user restarts a prompt.
+Claude can reuse the previous assistant message ID only for an empty notification.
+The engine verifies the previous run, provider, session and message ID.
+A saved assistant reply prevents that fallback even if it arrived after the completion event.
+A provider change or missing evidence keeps the existing history transfer.
+
+The checkout exclusions in `771ae9498d` would remove files that the Not Codex server tests import.
+Keep the web source and desktop runtime in the server CI job.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `c50b0b4ef8`. The

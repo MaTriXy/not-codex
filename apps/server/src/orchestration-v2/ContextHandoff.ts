@@ -371,7 +371,21 @@ export const makeContextHandoffs = Effect.gen(function* () {
       FROM orchestration_v2_projection_run_attempts a JOIN orchestration_v2_provider_returns b
         ON b.thread_id=a.thread_id AND b.run_id=a.run_id
       WHERE a.thread_id=${threadId} AND a.provider_turn_id=${turnId}
-        AND a.status IN ('running','completed') AND json_extract(a.payload_json,'$.nativeThreadId')=${point.sessionId}`;
+        AND a.status IN ('running','completed') AND json_extract(a.payload_json,'$.nativeThreadId')=${point.sessionId}
+      UNION ALL
+      -- A provider wake has no delivery of its own. Accept only the immediately
+      -- preceding completed reply in the same provider instance and session.
+      SELECT a.thread_id,a.provider_turn_id,a.run_id,p.identity_hash,p.session_id,p.message_id,NULL
+      FROM orchestration_v2_projection_run_attempts a
+      JOIN orchestration_v2_projection_runs wake ON wake.run_id=a.run_id AND wake.thread_id=a.thread_id
+      JOIN orchestration_v2_projection_runs prev ON prev.thread_id=wake.thread_id
+        AND prev.ordinal=wake.ordinal-1 AND prev.provider_instance_id=wake.provider_instance_id
+      JOIN orchestration_v2_native_fork_points p ON p.thread_id=prev.thread_id AND p.run_id=prev.run_id
+      WHERE a.thread_id=${threadId} AND a.provider_turn_id=${turnId}
+        AND a.status IN ('running','completed') AND json_extract(a.payload_json,'$.nativeThreadId')=${point.sessionId}
+        AND json_type(wake.payload_json,'$.backgroundWake')='object'
+        AND prev.status='completed' AND json_type(prev.payload_json,'$.backgroundWake') IS NULL
+        AND p.session_id=${point.sessionId} AND p.message_id=${point.messageId} AND p.session_file IS NULL`;
   });
   const saveFork = Effect.fn("ContextHandoff.saveFork")(function* (
     threadId: ThreadId,
@@ -388,7 +402,11 @@ export const makeContextHandoffs = Effect.gen(function* () {
         FROM orchestration_v2_native_fork_points p
         JOIN orchestration_v2_projection_runs r ON r.run_id=p.run_id AND r.thread_id=p.thread_id
         JOIN projection_turns t ON t.thread_id=p.thread_id AND t.turn_id=p.turn_id
-          AND t.pending_message_id=json_extract(r.payload_json,'$.userMessageId')
+          AND (t.pending_message_id=json_extract(r.payload_json,'$.userMessageId')
+            OR (t.pending_message_id IS NULL AND json_type(r.payload_json,'$.backgroundWake')='object'
+              AND t.assistant_message_id IS NULL AND NOT EXISTS (
+                SELECT 1 FROM projection_thread_messages m WHERE m.thread_id=t.thread_id
+                  AND m.turn_id=t.turn_id AND m.role='assistant')))
         WHERE p.thread_id=${source.threadId} AND p.turn_id=${source.turnId}
           AND r.provider_instance_id=${instanceId} AND r.status='completed' AND t.state='completed'
       ))`;

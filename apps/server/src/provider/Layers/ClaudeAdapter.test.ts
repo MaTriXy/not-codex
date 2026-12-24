@@ -27,6 +27,7 @@ import {
 import { createModelSelection } from "@notcodex/shared/model";
 import { assert, describe, it } from "@effect/vitest";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -2788,6 +2789,94 @@ describe("ClaudeAdapterLive", () => {
     },
   );
 
+  for (const scenario of [
+    "empty",
+    "restart",
+    "result only",
+    "tokens",
+    "model",
+    "nested",
+  ] as const) {
+    it.effect("reuses the last reply only for an empty provider wake: " + scenario, () => {
+      const harness = makeHarness();
+      return Effect.gen(function* () {
+        const sessionId = "971176b2-55bd-4dd2-8d28-c7e7d105ef32";
+        const messageId = "971176b2-55bd-4dd2-8d28-c7e7d105ef34";
+        const adapter = yield* ClaudeAdapter;
+        const woke = yield* Deferred.make<void>();
+        const all = yield* adapter.streamEvents.pipe(
+          Stream.tap((e) =>
+            e.type === "turn.started" && e.payload.backgroundWake
+              ? Deferred.succeed(woke, undefined)
+              : Effect.void,
+          ),
+          Stream.takeUntil((e) => e.type === "session.exited"),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        yield* adapter.startSession({
+          threadId: THREAD_ID,
+          provider: ProviderDriverKind.make("claudeAgent"),
+          runtimeMode: "full-access",
+        });
+        yield* adapter.sendTurn({ threadId: THREAD_ID, input: "Build", attachments: [] });
+        let n = 0;
+        const emit = (data: Record<string, unknown>) =>
+          harness.query.emit({
+            type: "system",
+            session_id: sessionId,
+            uuid: "e" + n++,
+            ...data,
+          } as unknown as SDKMessage);
+        const result = { type: "result", subtype: "success", is_error: false, errors: [] };
+        emit({ subtype: "init", model: "claude-sonnet-4-6" });
+        emit({
+          subtype: "background_tasks_changed",
+          tasks: [
+            { task_id: "build", task_type: "local_bash" },
+            { task_id: "nested", task_type: "local_bash", parent_task_id: "sub" },
+          ],
+        });
+
+        const reply = {
+          type: "assistant",
+          parent_tool_use_id: null,
+          uuid: messageId,
+          message: { role: "assistant", content: [{ type: "text", text: "first reply" }] },
+        };
+        emit(reply);
+        emit(result);
+        emit({ subtype: "background_tasks_changed", tasks: [] });
+        emit({
+          subtype: "task_notification",
+          task_id: "build",
+          status: "completed",
+          summary: "done",
+        });
+        emit({ subtype: "init", parent_tool_use_id: null });
+        if (scenario === "nested") emit({ ...reply, parent_tool_use_id: "sub" });
+        if (scenario === "restart") {
+          yield* Deferred.await(woke);
+          yield* adapter.sendTurn({ threadId: THREAD_ID, input: "restart", attachments: [] });
+        }
+        emit({
+          ...result,
+          result: scenario === "result only" ? "updated" : "",
+          modelUsage: scenario === "model" ? { sonnet: {} } : {},
+          usage: { input_tokens: 0, output_tokens: scenario === "tokens" ? 5 : 0 },
+        });
+        harness.query.finish();
+        const events = Array.from(yield* Fiber.join(all));
+        const ends = events.filter((e) => e.type === "turn.completed");
+        assert.deepEqual(ends[0]?.payload.nativeForkPoint, { sessionId, messageId });
+        assert.equal(ends[1]?.payload.state, "completed");
+        assert.deepEqual(
+          ends[1]?.payload.nativeForkPoint,
+          scenario === "empty" || scenario === "restart" ? { sessionId, messageId } : undefined,
+        );
+      }).pipe(Effect.provide(harness.layer));
+    });
+  }
   for (const opening of ["init", "assistant"] as const) {
     it.effect(
       `starts one provider wake at the first root ${opening} and ignores nested and replayed replies`,
