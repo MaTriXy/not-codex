@@ -19,6 +19,14 @@
       "types": "./src/sideChat.ts",
       "import": "./src/sideChat.ts"
     },
+    "./clientSettings": {
+      "types": "./src/clientSettings.ts",
+      "import": "./src/clientSettings.ts"
+    },
+    "./modelOrdering": {
+      "types": "./src/modelOrdering.ts",
+      "import": "./src/modelOrdering.ts"
+    },
     "./model": {
       "types": "./src/model.ts",
       "import": "./src/model.ts"

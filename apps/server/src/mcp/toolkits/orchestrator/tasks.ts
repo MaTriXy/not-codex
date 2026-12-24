@@ -16,6 +16,8 @@ import {
 } from "../../../orchestration-v2/DelegatedQuestions.ts";
 import { McpInvocationContext } from "../../McpInvocationContext.ts";
 
+import { CapabilityInput, CapabilityResult } from "../../../orchestration-v2/DelegationCatalog.ts";
+
 const common = {
   dependencies: [McpInvocationContext],
   success: TaskResult,
@@ -25,10 +27,22 @@ const taskRef = Schema.Struct({ taskId: TrimmedNonEmptyString }).annotate({
   parseOptions: { onExcessProperty: "error" },
 });
 export const DelegatedTaskToolkit = Toolkit.make(
+  Tool.make("orchestrator_capabilities", {
+    ...common,
+    description:
+      "List local provider instances, model IDs, options and permitted runtime modes for delegate_task. Use search to find more models. Set refresh to recheck provider health and models.",
+    parameters: CapabilityInput,
+    success: CapabilityResult,
+  })
+    .annotate(Tool.Title, "List delegation capabilities")
+    .annotate(Tool.Readonly, true)
+    .annotate(Tool.Destructive, false)
+    .annotate(Tool.Idempotent, true)
+    .annotate(McpSchema.EnabledWhen, taskAccess.enabled),
   Tool.make("delegate_task", {
     ...common,
     description:
-      "Start one child thread in this project with only the task and no parent messages. Use only when the user requests delegation. Avoid secrets. Shared uses the current checkout. Worktree starts from the committed HEAD. Pass a unique clientRequestId for retries. Supervised modes can pause for approval. Wait mode returns on completion, input or timeout (45 seconds maximum). On timeout the child continues. Async or timed-out tasks notify this thread when done. Reading a completed result with task_status acknowledges it. Keep the taskId for task_status or task_cancel.",
+      "Start one child thread in this project with only the task and no parent messages. Use only when the user requests delegation. Avoid secrets. Shared uses the current checkout. Worktree starts from the committed HEAD. Pass a unique clientRequestId for retries. Supervised modes can pause for approval. Wait mode returns on completion, input or timeout (45 seconds maximum). On timeout the child continues. Async or timed-out tasks notify this thread when done. Reading a completed result with task_status acknowledges it. Use orchestrator_capabilities for provider and model choices. Select target.providerInstanceId or target.driverKind. Pass target.options as a map of option IDs to values. Omitted options inherit on the same model. An empty map clears options. Keep the taskId for task_status or task_cancel.",
     parameters: DelegateInput,
   })
     .annotate(Tool.Title, "Delegate a task")
@@ -72,6 +86,10 @@ const handlers = Effect.gen(function* () {
   const failure = (cause: unknown) =>
     isTaskError(cause) ? cause.message : "The delegated task could not be updated.";
   return DelegatedTaskToolkit.of({
+    orchestrator_capabilities: (input) =>
+      McpInvocationContext.use((scope) => tasks.capabilities(scope, input)).pipe(
+        Effect.mapError(failure),
+      ),
     delegate_task: (input) =>
       McpInvocationContext.use((scope) => tasks.delegate(scope, input)).pipe(
         Effect.mapError(failure),

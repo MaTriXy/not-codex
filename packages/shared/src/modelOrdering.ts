@@ -84,3 +84,19 @@ export function sortProviderModelItems<T extends ProviderModelItem>(
 
   return Arr.sort(items, Order.combineAll(orders));
 }
+
+export function applyInstanceModelPreferences<
+  T extends ModelSlugItem & { readonly isCustom: boolean },
+>(
+  options: ReadonlyArray<T>,
+  preferences: {
+    readonly hiddenModels: ReadonlyArray<string>;
+    readonly modelOrder: ReadonlyArray<string>;
+  },
+): T[] {
+  const hiddenModels = new Set(preferences.hiddenModels);
+  return sortModelsForProviderInstance(
+    options.filter((option) => option.isCustom || !hiddenModels.has(option.slug)),
+    { modelOrder: preferences.modelOrder },
+  );
+}

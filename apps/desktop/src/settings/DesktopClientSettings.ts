@@ -1,5 +1,8 @@
-import { ClientSettingsSchema, type ClientSettings } from "@notcodex/contracts";
-import { fromLenientJson } from "@notcodex/shared/schemaJson";
+import type { ClientSettings } from "@notcodex/contracts";
+import {
+  decodeClientSettingsJson,
+  encodeClientSettingsJson,
+} from "@notcodex/shared/clientSettings";
 import * as Context from "effect/Context";
 import * as Crypto from "effect/Crypto";
 import * as Effect from "effect/Effect";
@@ -11,25 +14,6 @@ import * as Schema from "effect/Schema";
 import * as Ref from "effect/Ref";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
-
-const ClientSettingsDocumentSchema = Schema.Struct({
-  settings: ClientSettingsSchema,
-});
-
-const ClientSettingsJson = fromLenientJson(ClientSettingsSchema);
-const LegacyClientSettingsDocumentJson = fromLenientJson(ClientSettingsDocumentSchema);
-const decodeLegacyClientSettingsDocumentJson = Schema.decodeEffect(
-  LegacyClientSettingsDocumentJson,
-);
-const decodeClientSettingsJsonValue = Schema.decodeEffect(ClientSettingsJson);
-const decodeClientSettingsJson = (raw: string): Effect.Effect<ClientSettings, Schema.SchemaError> =>
-  decodeLegacyClientSettingsDocumentJson(raw).pipe(
-    Effect.map((document) => document.settings),
-    Effect.catchTags({
-      SchemaError: () => decodeClientSettingsJsonValue(raw),
-    }),
-  );
-const encodeClientSettingsJson = Schema.encodeEffect(ClientSettingsJson);
 
 const DesktopClientSettingsWriteOperation = Schema.Literals([
   "create-temporary-file-name",

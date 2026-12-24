@@ -323,6 +323,11 @@ The child gets only that task. It starts in a new thread under the same project.
 - Open the child thread to answer a question or approve an action.
 - Ask the parent agent to check the task or cancel its original run.
 
+Ask the agent to check `orchestrator_capabilities` for available providers and models.
+Specify a provider instance if you have several accounts for one provider.
+The same model keeps the parent’s options unless you override or clear them.
+The desktop app uses your favorites and model order when it selects a different provider’s default model.
+
 The child cannot have more access than the parent. A child cannot delegate another task.
 Finish or cancel the task before you archive, settle or move the parent thread.
 
