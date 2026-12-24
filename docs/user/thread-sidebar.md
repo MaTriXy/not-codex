@@ -285,7 +285,14 @@ This checks the original message without sending it again.
 Select **Cancel** to keep the pending record.
 Forget the record only after you check the side chat for a duplicate.
 
-Closing a panel tab keeps the conversation. Select the side chat in its parent thread to reopen it.
+Select a side chat in the sidebar, command palette or parent thread to reopen it beside its parent.
+In **Settings → General → Open side chats in**, select **Main view** to open it on its own.
+Ctrl-click, Command-click or middle-click a side chat above the conversation to use the other view.
+A link to a specific message still opens the full thread.
+
+Close a side chat tab to remove an unused side chat on a server that supports cleanup.
+Not Codex keeps the chat if it has a message, a run or an unsent draft on this device.
+Hiding the panel keeps all its tabs.
 In the full thread view, use **Context from** to return to the parent.
 
 The side chat starts with the parent's model, permissions and working folder.

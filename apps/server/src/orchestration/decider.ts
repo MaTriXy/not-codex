@@ -633,12 +633,24 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
       };
     }
 
+    case "thread.side-chat.discard-unused":
     case "thread.delete": {
-      yield* requireThread({
+      const thread = yield* requireThread({
         readModel,
         command,
         threadId: command.threadId,
       });
+      if (
+        command.type === "thread.side-chat.discard-unused" &&
+        (thread.sideChatOf?.threadId !== command.parentThreadId ||
+          thread.archivedAt ||
+          thread.deletedAt)
+      ) {
+        return yield* new OrchestrationCommandInvariantError({
+          commandType: command.type,
+          detail: "Only an open side chat of this parent can be discarded.",
+        });
+      }
       const occurredAt = yield* nowIso;
       return {
         ...(yield* withEventBase({

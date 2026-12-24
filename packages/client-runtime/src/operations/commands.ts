@@ -48,6 +48,7 @@ export type MergeBackInput = CommandInput<"thread.merge_back">;
 export type ForkThreadInput = CommandInput<"thread.fork">;
 export type CreateSideChatInput = CommandInput<"thread.side-chat.create">;
 export type CreateThreadInput = CommandInput<"thread.create">;
+export type DiscardUnusedSideChatInput = CommandInput<"thread.side-chat.discard-unused">;
 export type DeleteThreadInput = CommandInput<"thread.delete">;
 export type ArchiveThreadInput = CommandInput<"thread.archive">;
 export type UnarchiveThreadInput = CommandInput<"thread.unarchive">;
@@ -257,6 +258,15 @@ export const createSideChat: (input: CreateSideChatInput) => CommandEffect = Eff
       return yield* result;
   }
 });
+
+export const discardUnusedSideChat: (input: DiscardUnusedSideChatInput) => CommandEffect =
+  Effect.fn("EnvironmentCommands.discardUnusedSideChat")(function* (input) {
+    return yield* dispatch({
+      ...input,
+      type: "thread.side-chat.discard-unused",
+      commandId: yield* commandId(input),
+    });
+  });
 
 export const deleteThread: (input: DeleteThreadInput) => CommandEffect = Effect.fn(
   "EnvironmentCommands.deleteThread",
