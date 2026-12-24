@@ -15,6 +15,20 @@ The file must be a JSON array of rules:
 
 See the full schema for more details: [`packages/contracts/src/keybindings.ts`](../../packages/contracts/src/keybindings.ts)
 
+## Find a setting
+
+In Settings, press `/` or `mod+f` to focus **Search settings**.
+On the Keybindings page, `mod+f` searches keybindings.
+Type a title, section name or detail, such as `terminal font` or `device token`.
+Use the arrow keys to select a result.
+Press Enter to focus the setting.
+The sidebar keeps the query until you clear it.
+Press Escape in the search field to clear the query.
+
+You can also find settings in the command palette with `mod+k`.
+A query that starts with `>` shows actions only.
+Windows desktop shows **WSL backend** when the control or its recovery action is available.
+
 ## Defaults
 
 ```json

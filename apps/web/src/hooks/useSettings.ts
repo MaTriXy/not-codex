@@ -189,6 +189,19 @@ export function legacySettlementSettings(client: ClientSettings): ThreadSettleme
   };
 }
 
+export function useThreadSettlementSettings() {
+  const sidebarV2Enabled = useClientSettings(
+    (settings) => !settings.sidebarV2ConfiguredByUser || settings.sidebarV2Enabled,
+  );
+  const config = useAtomValue(primaryServerConfigAtom);
+  const legacy = useClientSettings(legacySettlementSettings);
+  return {
+    sidebarV2Enabled,
+    policy: config?.settings.threadSettlement ?? legacy,
+    serverManaged: Boolean(config?.environment.capabilities.threadAutoSettlement),
+  };
+}
+
 // Only migrate the primary environment. A failed client read must never publish defaults.
 export function useInitializeThreadSettlement() {
   const hydrated = useClientSettingsHydrated();

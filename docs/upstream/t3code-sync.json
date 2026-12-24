@@ -12,7 +12,7 @@
     "sha": "e0806d726e7d0143f59094036b5ced62ea2ec069"
   },
   "lastAudited": {
-    "sha": "929f7e6479d00754dee4e4554b24b25478b8064d"
+    "sha": "85b656ff300f71060ad6305c7e1e29a72b442ce9"
   },
   "lastIntegrated": {
     "sha": "1a6599437b6ad77330923819613cc28be3b33945"
@@ -7768,6 +7768,61 @@
       "sha": "f26393ec85edbe7f5c03f8fab20397d2b2023f16",
       "disposition": "port",
       "notes": "Keep accents and skin tone modifiers with the preceding character in search results."
+    },
+    {
+      "sha": "c50b0b4ef8d61ffe3de1cfa6249f906709f7da1f",
+      "disposition": "port",
+      "notes": "Offer WSL search only on Windows desktop with an available backend or a visible recovery control."
+    },
+    {
+      "sha": "17f00f60248374aafa2efb9b54ff08ce52e60a0a",
+      "disposition": "port",
+      "notes": "Expand and collapse listed workspace folders from the Not Codex Files panel."
+    },
+    {
+      "sha": "0df043fd4eaa190eb491a3060836156eb0ae915e",
+      "disposition": "reject",
+      "notes": "Keep the existing repository review policy. As with 4e8e64fc06, leave upstream CodeRabbit automation outside Not Codex."
+    },
+    {
+      "sha": "85b656ff300f71060ad6305c7e1e29a72b442ce9",
+      "disposition": "reject",
+      "notes": "The formatting change applies only to the omitted CodeRabbit configuration."
+    },
+    {
+      "sha": "ff93aba61dc1f7839713580bc8ee08da2a395f9a",
+      "disposition": "port",
+      "notes": "Search individual settings by title, section and detail in the command palette and settings sidebar. Adapt availability and targets for the local panels."
+    },
+    {
+      "sha": "91f66f88de342b0485e7f5a20296b4073725b984",
+      "disposition": "port",
+      "notes": "Leave composition keys to the input method, including key code 229 and Escape in the outer route."
+    },
+    {
+      "sha": "f7b81e1d1115bc7284b39161d3cd6c7f3184eb1c",
+      "disposition": "port",
+      "notes": "Resolve physical Find and Slash shortcuts on other keyboard layouts while preserving the Keybindings recorder."
+    },
+    {
+      "sha": "bd4d79aa19f56f9caffda944bc5769e75dcf07dd",
+      "disposition": "port",
+      "notes": "Keep the query and selection when following a settings result. The mobile sidebar dismisses when navigating."
+    },
+    {
+      "sha": "989c1ff08a1b4bb6a5dc79cc2d81b2c0a5879689",
+      "disposition": "port",
+      "notes": "Escape on the settings search clear button clears the search and restores input focus."
+    },
+    {
+      "sha": "f10a5029f5b14b3949ca807bdd9576a7cdaa1152",
+      "disposition": "port",
+      "notes": "Restore expanded paths per device and workspace on remount. Preserve the local initial depth for new workspaces."
+    },
+    {
+      "sha": "149510af9776336f5c67757489eca5c9bb756a2f",
+      "disposition": "port",
+      "notes": "Compute depth once per path before keeping the nearest folders in bounded storage."
     }
   ]
 }

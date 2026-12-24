@@ -1,3 +1,4 @@
+import { searchableSetting } from "./settingsSearch";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ProviderInstanceId,
@@ -821,7 +822,7 @@ export function IntegrationsSettingsPanel() {
       ) : null}
 
       <SettingsSection
-        title="Monkey.D.Loopy"
+        {...searchableSetting("loopy")}
         icon={<BlocksIcon className="size-3.5" />}
         headerAction={monkey ? <IntegrationHeader integration={monkey} /> : null}
       >
@@ -892,7 +893,7 @@ export function IntegrationsSettingsPanel() {
           </div>
         </SettingsRow>
         <SettingsRow
-          title="Validate a LoopSpec"
+          {...searchableSetting("validate-loop")}
           description="Only the not-codex agent harness is accepted. Shell and HTTP effects are disabled."
           status={
             monkey
@@ -940,7 +941,7 @@ export function IntegrationsSettingsPanel() {
           </div>
         </SettingsRow>
         <SettingsRow
-          title="Run this LoopSpec"
+          {...searchableSetting("run-loop")}
           description="Launch the validated spec durably and follow each agent step as an ordinary Not Codex thread."
           status={
             currentSpecExecutionReady
@@ -1097,7 +1098,7 @@ export function IntegrationsSettingsPanel() {
       </SettingsSection>
 
       <SettingsSection
-        title="Open Kritt"
+        {...searchableSetting("kritt")}
         icon={<ShieldCheckIcon className="size-3.5" />}
         headerAction={openKritt ? <IntegrationHeader integration={openKritt} /> : null}
       >
@@ -1330,7 +1331,7 @@ export function IntegrationsSettingsPanel() {
       </SettingsSection>
 
       <SettingsSection
-        title="LoopAny"
+        {...searchableSetting("loopany")}
         icon={<RefreshCwIcon className="size-3.5" />}
         headerAction={loopAny ? <IntegrationHeader integration={loopAny} /> : null}
       >

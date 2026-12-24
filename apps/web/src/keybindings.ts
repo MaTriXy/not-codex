@@ -50,6 +50,7 @@ const TERMINAL_LINE_START = "\u0001";
 const TERMINAL_LINE_END = "\u0005";
 const TERMINAL_DELETE_TO_LINE_START = "\u0015";
 const EVENT_CODE_KEY_ALIASES: Readonly<Record<string, readonly string[]>> = {
+  Slash: ["/"],
   BracketLeft: ["["],
   BracketRight: ["]"],
   Digit0: ["0"],
@@ -70,7 +71,7 @@ function normalizeEventKey(key: string): string {
   return normalized;
 }
 
-function resolveEventKeys(event: ShortcutEventLike): Set<string> {
+export function resolveEventKeys(event: ShortcutEventLike): Set<string> {
   const keys = new Set([normalizeEventKey(event.key)]);
   const letterCode = event.code?.match(/^Key([A-Z])$/)?.[1];
   if (letterCode) {
