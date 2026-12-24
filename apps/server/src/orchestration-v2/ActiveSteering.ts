@@ -201,7 +201,14 @@ export const makeActiveSteering = Effect.fn("ActiveSteering.make")(function* (
     base: Omit<OrchestrationEvent, "sequence">,
   ) {
     const events: Array<Omit<OrchestrationEvent, "sequence">> = [];
-    const { threadId, session, unreadSteers } = command;
+    const { threadId, session } = command;
+    // Completion can commit before an offered notification reaches the adapter.
+    // Only pending rows are known to be unsent without a provider receipt.
+    const unreadSteers =
+      command.unreadSteers ??
+      (command.completedTurnId && session.status === "ready"
+        ? { turnId: command.completedTurnId, completed: true, messageIds: [] }
+        : undefined);
     if (
       !unreadSteers ||
       (session.status !== "ready" && session.status !== "error") ||
@@ -215,11 +222,13 @@ export const makeActiveSteering = Effect.fn("ActiveSteering.make")(function* (
     const { turnId, messageIds } = unreadSteers;
     // Completion usually has no follow-ups. Check only the indexed pending
     // rows before looking up the run and joining its message history.
-    const recoverPending = session.providerName === "claudeAgent" && unreadSteers.completed;
+    const recoverPending =
+      session.providerName === "claudeAgent" && !!command.unreadSteers && unreadSteers.completed;
     if (!messageIds.length) {
-      if (!recoverPending) return events;
+      if (!unreadSteers.completed) return events;
       const [pending] = yield* sql`SELECT 1 FROM orchestration_v2_effect_outbox
-        WHERE thread_id=${threadId} AND status='pending' AND effect_type='provider-turn.steer' LIMIT 1`;
+        WHERE thread_id=${threadId} AND status='pending' AND effect_type='provider-turn.steer'
+          AND (${recoverPending ? 1 : 0}=1 OR json_extract(payload_json,'$.creationSource')='delegated_completion') LIMIT 1`;
       if (!pending) return events;
     }
     const active =
@@ -235,7 +244,7 @@ export const makeActiveSteering = Effect.fn("ActiveSteering.make")(function* (
       text: string;
       attachments: string | null;
       selection: string | null;
-      creationSource: "web" | "mobile" | null;
+      creationSource: "web" | "mobile" | "delegated_completion" | null;
       beforeRunId: RunId | null;
     }>`WITH unread AS (
       SELECT e.effect_id AS id, m.message_id AS "messageId",m.created_at AS "createdAt",m.text,m.attachments_json AS attachments,
@@ -250,7 +259,8 @@ export const makeActiveSteering = Effect.fn("ActiveSteering.make")(function* (
       WHERE e.thread_id=${threadId} AND e.effect_type='provider-turn.steer' AND e.status IN ('pending','running','succeeded')
         AND json_extract(e.payload_json,'$.runId')=${runId} AND json_extract(e.payload_json,'$.turnId')=${turnId}
         AND m.role='user' AND m.turn_id=${turnId} AND (
-          (e.status='pending' AND ${recoverPending ? 1 : 0}=1)
+          (e.status='pending' AND (${recoverPending ? 1 : 0}=1 OR
+            (${unreadSteers.completed ? 1 : 0}=1 AND json_extract(e.payload_json,'$.creationSource')='delegated_completion')))
           OR (e.status!='pending' AND m.message_id IN (SELECT value FROM json_each(${encodeIds(messageIds)})))
         )
     )

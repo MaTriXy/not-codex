@@ -1,0 +1,104 @@
+import type { OrchestrationEvent, ThreadId, ProviderInstanceId, RunId } from "@notcodex/contracts";
+import * as Clock from "effect/Clock";
+import * as Effect from "effect/Effect";
+import * as SqlClient from "effect/unstable/sql/SqlClient";
+import { OrchestrationCommandInvariantError } from "../orchestration/Errors.ts";
+
+// Both tool results and parent notifications refer to the original attempt.
+// A human can keep using the child after the delegated run ends.
+export const taskReport = (
+  sql: SqlClient.SqlClient,
+) => sql`CASE WHEN r.status IN ('completed','failed') THEN (
+       SELECT substr(m.text,1,16000) FROM projection_thread_messages m
+       WHERE m.thread_id=r.thread_id AND m.turn_id=a.provider_turn_id
+         AND m.role='assistant' AND m.is_streaming=0 ORDER BY m.created_at DESC,m.message_id DESC LIMIT 1
+     ) END`;
+
+export const makeTaskNoticeStore = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const record = Effect.fn("TaskNoticeStore.record")(function* (event: OrchestrationEvent) {
+    if (
+      event.type === "thread.turn-start-requested" &&
+      event.metadata.delegatedTask?.notifyAfter !== undefined
+    ) {
+      const origin = event.metadata.delegatedTask;
+      yield* sql`INSERT INTO orchestration_v2_pending_task_notices
+       (task_id, parent_thread_id, parent_run_id, provider_instance_id, child_thread_id, run_id, deliver_after)
+       VALUES (${event.commandId},${origin.parentThreadId},${origin.parentRunId},${origin.providerInstanceId},
+       ${event.payload.threadId},${event.eventId},${origin.notifyAfter})`;
+    }
+    if (event.type === "thread.message-sent" && event.metadata.delegatedCompletion) {
+      const notice = event.metadata.delegatedCompletion;
+      // Claim the entire batch in the same transaction as the wake. A read,
+      // Stop or competing delivery can win while the command is in the queue.
+      const claimed = yield* sql`DELETE FROM orchestration_v2_pending_task_notices
+       WHERE deliver_after<=${yield* Clock.currentTimeMillis} AND parent_thread_id=${event.payload.threadId} AND parent_run_id=${notice.parentRunId}
+       AND provider_instance_id=${notice.providerInstanceId} AND task_id IN ${sql.in(notice.taskIds)}
+       AND run_id IN (SELECT run_id FROM orchestration_v2_projection_runs
+         WHERE run_id=orchestration_v2_pending_task_notices.run_id
+         AND status IN ('completed','failed','cancelled','interrupted'))
+       RETURNING task_id`;
+      if (claimed.length !== notice.taskIds.length)
+        return yield* new OrchestrationCommandInvariantError({
+          commandType: "message.dispatch",
+          detail: "The task result was read, cancelled or changed before delivery.",
+        });
+    }
+    if (
+      event.type === "thread.deleted" ||
+      event.type === "thread.reverted" ||
+      (event.type === "thread.meta-updated" && event.payload.workspaceMove)
+    ) {
+      yield* sql`DELETE FROM orchestration_v2_pending_task_notices
+       WHERE parent_thread_id=${event.payload.threadId} OR child_thread_id=${event.payload.threadId}`;
+    } else if (
+      event.type === "thread.archived" ||
+      event.type === "thread.runtime-mode-set" ||
+      event.type === "thread.interaction-mode-set" ||
+      event.type === "thread.settled" ||
+      event.type === "thread.session-stop-requested" ||
+      (event.type === "thread.meta-updated" &&
+        (event.payload.providerSwitch ||
+          event.payload.worktreePath !== undefined ||
+          event.payload.branch !== undefined)) ||
+      (event.type === "thread.turn-interrupt-requested" &&
+        event.payload.queuedMessageId === undefined)
+    ) {
+      yield* sql`DELETE FROM orchestration_v2_pending_task_notices WHERE parent_thread_id=${event.payload.threadId}`;
+    }
+  });
+  // SQLite otherwise starts with all non-deleted threads, even when there
+  // are no pending notices. Keep the small pending table first in the join.
+  const ready = (now: number) => sql<{
+    taskId: string;
+    parentId: ThreadId;
+    parentRunId: RunId;
+    instanceId: ProviderInstanceId;
+    childId: ThreadId;
+    parentStatus: string;
+    status: string;
+    report: string | null;
+    latest: number;
+  }>`SELECT n.task_id AS taskId,n.parent_thread_id AS parentId,n.parent_run_id AS parentRunId,
+    n.provider_instance_id AS instanceId,n.child_thread_id AS childId,r.status,parent.status AS parentStatus,
+    ${taskReport(sql)} AS report,
+    NOT EXISTS(SELECT 1 FROM orchestration_v2_projection_runs later
+       WHERE later.thread_id=r.thread_id AND later.ordinal>r.ordinal) AS latest
+    FROM orchestration_v2_pending_task_notices n
+    CROSS JOIN orchestration_v2_projection_runs r ON r.run_id=n.run_id AND r.thread_id=n.child_thread_id
+    CROSS JOIN orchestration_v2_projection_runs parent ON parent.run_id=n.parent_run_id AND parent.thread_id=n.parent_thread_id
+    CROSS JOIN projection_threads p ON p.thread_id=n.parent_thread_id
+    CROSS JOIN projection_threads c ON c.thread_id=n.child_thread_id AND c.project_id=p.project_id
+    LEFT JOIN orchestration_v2_projection_run_attempts a ON a.run_id=r.run_id
+       AND a.attempt_ordinal=(SELECT MAX(attempt_ordinal) FROM orchestration_v2_projection_run_attempts WHERE run_id=r.run_id)
+    WHERE n.deliver_after<=${now} AND r.status IN ('completed','failed','interrupted','cancelled')
+      AND parent.status IN ('running','completed')
+      AND p.deleted_at IS NULL AND p.archived_at IS NULL AND c.deleted_at IS NULL
+      AND p.pending_approval_count=0 AND p.pending_user_input_count=0
+      AND NOT EXISTS (SELECT 1 FROM orchestration_v2_pending_merge_backs WHERE thread_id=p.thread_id)
+      AND NOT EXISTS (SELECT 1 FROM orchestration_v2_pending_context_handoffs WHERE thread_id=p.thread_id)
+      AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs q
+        WHERE q.thread_id=p.thread_id AND q.status IN ('queued','preparing','starting','waiting'))
+    ORDER BY n.parent_thread_id, n.parent_run_id, n.rowid`;
+  return { record, ready };
+});

@@ -27,6 +27,7 @@ import { OrchestrationProjectionPipeline } from "../orchestration/Services/Proje
 import { toPersistenceSqlError } from "../persistence/Errors.ts";
 import { OrchestrationEventStore } from "../persistence/Services/OrchestrationEventStore.ts";
 import { OrchestrationCommandReceiptRepository } from "../persistence/Services/OrchestrationCommandReceipts.ts";
+import { makeTaskNoticeStore } from "./TaskNoticeStore.ts";
 import { makeEffectOutbox } from "./EffectOutbox.ts";
 import { runIdForTurn } from "./QueuedRunOrder.ts";
 
@@ -37,6 +38,7 @@ export const makeEventSink = Effect.gen(function* () {
   const eventStore = yield* OrchestrationEventStore;
   const projectionPipeline = yield* OrchestrationProjectionPipeline;
   const commandReceiptRepository = yield* OrchestrationCommandReceiptRepository;
+  const notices = yield* makeTaskNoticeStore;
   const outbox = yield* makeEffectOutbox;
 
   // A restarted command model need not contain older messages. Resolve the
@@ -433,7 +435,7 @@ export const makeEventSink = Effect.gen(function* () {
                   command.nativeForkPoint,
                 );
               }
-              if (command.unreadSteers)
+              if (command.unreadSteers || command.completedTurnId)
                 events.push(...(yield* outbox.steering.recoverUnread(command, thread, base)));
               const continuation = yield* outbox.restart.terminal(command, thread, base);
               if (continuation) events.push(continuation);
@@ -925,6 +927,7 @@ export const makeEventSink = Effect.gen(function* () {
               );
             }
             yield* outbox.record(savedEvent, command);
+            yield* notices.record(savedEvent);
             if (savedEvent.type === "thread.session-set" && savedEvent.payload.backgroundWake) {
               const thread = nextCommandReadModel.threads.find(
                 (t) => t.id === savedEvent.payload.threadId,

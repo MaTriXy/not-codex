@@ -1199,6 +1199,7 @@ it("accepts immediate V2 sends and rejects unsupported intents or impersonation"
   for (const extra of [
     { createdBy: "agent" },
     { creationSource: "delegation" },
+    { creationSource: "delegated_completion" },
     { creationSource: "delegation", createdBy: "agent" },
     { creationSource: "provider" },
     { freshContext: "true" },
