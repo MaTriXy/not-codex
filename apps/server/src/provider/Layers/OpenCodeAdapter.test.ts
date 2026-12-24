@@ -845,6 +845,73 @@ it.layer(OpenCodeAdapterTestLayer)("OpenCodeAdapterLive", (it) => {
       }).pipe(TestClock.withLive),
   );
 
+  it.effect("keeps nested OpenCode requests answerable after the parent turn fails", () =>
+    Effect.gen(function* () {
+      const adapter = yield* OpenCodeAdapter;
+      const threadId = asThreadId("child-after-failure");
+      const root = "http://127.0.0.1:9999/session";
+      const begin = Promise.withResolvers<unknown>();
+      const state = runtimeMock.state;
+      state.subscribedEvents = [
+        { type: "session.created", properties: { info: { id: "child", parentID: root } } },
+        { type: "session.created", properties: { info: { id: "nested", parentID: "child" } } },
+        begin.promise,
+        {
+          type: "session.error",
+          properties: {
+            sessionID: root,
+            error: { name: "APIError", data: { message: "Turn failed", isRetryable: false } },
+          },
+        },
+        { type: "question.asked", properties: question("after", "nested") },
+      ];
+      const events = yield* adapter.streamEvents.pipe(
+        Stream.filter(
+          (event) =>
+            event.threadId === threadId &&
+            (event.type === "turn.completed" ||
+              event.type === "request.opened" ||
+              event.type === "user-input.requested"),
+        ),
+        Stream.take(3),
+        Stream.runCollect,
+        Effect.forkChild,
+      );
+      yield* adapter.startSession({
+        threadId,
+        provider: ProviderDriverKind.make("opencode"),
+        runtimeMode: "approval-required",
+      });
+      const { turnId } = yield* adapter.sendTurn({
+        threadId,
+        input: "Check",
+        modelSelection: createModelSelection(
+          ProviderInstanceId.make("opencode"),
+          "opencode/kimi-k3",
+        ),
+      });
+      begin.resolve({ type: "permission.asked", properties: permission("before", "child") });
+      const observed = Array.from(yield* Fiber.join(events).pipe(Effect.timeout("2 seconds")));
+      NodeAssert.deepEqual(
+        observed.map((event) => event.type),
+        ["request.opened", "turn.completed", "user-input.requested"],
+      );
+      const failed = observed.find((event) => event.type === "turn.completed");
+      NodeAssert.equal(failed?.turnId, turnId);
+      NodeAssert.equal(failed?.payload.state, "failed");
+      NodeAssert.deepEqual(state.abortCalls, []);
+      yield* adapter.respondToRequest(threadId, ApprovalRequestId.make("before"), "accept");
+      yield* adapter.respondToUserInput(threadId, ApprovalRequestId.make("after"), {
+        Scope: "Workspace",
+      });
+      NodeAssert.deepEqual(state.replies, [
+        { requestID: "before", reply: "once" },
+        { requestID: "after", answers: [["Workspace"]] },
+      ]);
+      yield* adapter.stopSession(threadId);
+    }).pipe(TestClock.withLive),
+  );
+
   it.effect(
     "recovers nested requests on resume and excludes cyclic, missing and unrelated sessions",
     () =>

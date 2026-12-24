@@ -6918,6 +6918,16 @@
       "sha": "bce7294f7bfa82e821ba701169e6eee934c363aa",
       "disposition": "defer",
       "notes": "Share server lifecycle rules with web for Snoozed and Settled in both Not Codex mobile lists. Row layout preferences and additional shelves remain open."
+    },
+    {
+      "sha": "10c1fd16893151153926d7f1a8202050c90f2a56",
+      "disposition": "already-present",
+      "notes": "Not Codex has no two-minute Claude session eviction. Test that two successful turns use the same open Claude SDK query across a simulated seven-minute pause. The upstream eight-minute release policy remains separate."
+    },
+    {
+      "sha": "9f25a242a26098cc7a69a983939773242b1d06ce",
+      "disposition": "defer",
+      "notes": "Verify that the local OpenCode adapter keeps a child approval and accepts a nested question after a parent turn error. The separate upstream OpenCode 2 background call projection and broken-session cleanup remain open."
     }
   ]
 }

@@ -2219,6 +2219,15 @@ The server advertises each supported command. The client checks again before dis
 - `03be432a5d` supplies the timing behavior. The upstream arrangement sheet remains separate.
 - `bce7294f7b` still requires review of additional groups and row layout settings.
 
+### Provider sessions between turns
+
+- `10c1fd1689` keeps a viewed Claude process alive through short pauses.
+  The Not Codex adapter already keeps the SDK query open. A test advances the clock
+  seven minutes between two turns and checks the query identity.
+- `9f25a242a2` separates OpenCode parent failure from background work.
+  The local adapter test answers a child approval and a nested question across a failed turn.
+  Explicit Stop still cancels descendants. The upstream OpenCode 2 call model remains open.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `c50b0b4ef8`. The

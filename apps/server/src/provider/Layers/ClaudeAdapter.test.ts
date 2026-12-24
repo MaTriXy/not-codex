@@ -3435,6 +3435,45 @@ describe("ClaudeAdapterLive", () => {
     );
   });
 
+  it.effect("reuses the live Claude query after a short pause between completed turns", () => {
+    const harness = makeHarness();
+    return Effect.gen(function* () {
+      const adapter = yield* ClaudeAdapter;
+      yield* adapter.startSession({
+        threadId: THREAD_ID,
+        provider: ProviderDriverKind.make("claudeAgent"),
+        runtimeMode: "full-access",
+      });
+      const query = harness.getLastCreateQueryInput();
+      assert.ok(query);
+      for (const input of ["first", "second"]) {
+        if (input === "second") yield* TestClock.adjust("7 minutes");
+        assert.isTrue(yield* adapter.hasSession(THREAD_ID));
+        const events = yield* Stream.takeUntil(
+          adapter.streamEvents,
+          (event) => event.type === "turn.completed",
+        ).pipe(Stream.runCollect, Effect.forkChild);
+        const { turnId } = yield* adapter.sendTurn({ threadId: THREAD_ID, input, attachments: [] });
+        harness.query.emit({
+          type: "result",
+          uuid: input,
+          session_id: "sdk-session-pause",
+          subtype: "success",
+          is_error: false,
+          errors: [],
+          result: "done",
+        } as unknown as SDKMessage);
+        const completed = Array.from(yield* Fiber.join(events)).find(
+          (event) => event.type === "turn.completed",
+        );
+        assert.equal(completed?.turnId, turnId);
+        assert.equal(completed?.payload.state, "completed");
+        assert.equal(harness.getLastCreateQueryInput(), query);
+        assert.equal(harness.query.closeCalls, 0);
+      }
+    }).pipe(Effect.provide(harness.layer));
+  });
+
   it.effect("completes with result usage without querying current context usage", () => {
     const harness = makeHarness();
     let getContextUsageCalls = 0;
