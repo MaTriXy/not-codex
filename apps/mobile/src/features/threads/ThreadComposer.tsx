@@ -1,3 +1,4 @@
+import { providerForSkillMenu } from "@notcodex/client-runtime/providerSkills";
 import { parseSideChatCommand } from "@notcodex/shared/sideChat";
 import {
   workspaceRecoveryTitle,
@@ -381,12 +382,20 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
   const toolbarFadeTransparent = isDarkMode ? "rgba(0,0,0,0)" : "rgba(255,255,255,0)";
   const selectedProviderStatus = useMemo(() => {
     if (!props.serverConfig) return null;
-    return (
+    return providerForSkillMenu(
       props.serverConfig.providers.find(
         (p) => p.instanceId === props.selectedThread.modelSelection.instanceId,
-      ) ?? null
+      ),
+      props.serverConfig.settings,
+      props.selectedThread.projectId,
+      props.selectedThread.toolOverrides,
     );
-  }, [props.serverConfig, props.selectedThread.modelSelection.instanceId]);
+  }, [
+    props.serverConfig,
+    props.selectedThread.modelSelection.instanceId,
+    props.selectedThread.projectId,
+    props.selectedThread.toolOverrides,
+  ]);
 
   const planModeEnabled = useLegacyPlanModeEnabled();
   const composerMenu = useComposerCommandMenu({

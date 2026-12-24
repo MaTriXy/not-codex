@@ -1,4 +1,4 @@
-import { McpServerName, ThreadToolOverrides } from "./agentTools.ts";
+import { McpServerName, SkillSwitch, ThreadToolOverrides } from "./agentTools.ts";
 import { VcsStatusChangeRequest } from "./git.ts";
 import { PullRequestDetail } from "./pullRequest.ts";
 import { BackgroundTaskWait, NativeForkPoint, ProviderBackgroundWake } from "./providerRuntime.ts";
@@ -1009,6 +1009,7 @@ const ThreadPinReorderCommand = Schema.Struct({
 });
 
 const ThreadMetaUpdateCommand = Schema.Struct({
+  setSkill: Schema.optionalKey(SkillSwitch),
   setMcpServer: Schema.optionalKey(
     Schema.Struct({
       name: McpServerName,

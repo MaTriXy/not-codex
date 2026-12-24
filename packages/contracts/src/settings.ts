@@ -5,6 +5,8 @@ import * as SchemaTransformation from "effect/SchemaTransformation";
 import { ProjectId, TrimmedNonEmptyString, TrimmedString } from "./baseSchemas.ts";
 import {
   ProjectSettingsOverrides,
+  SkillName,
+  SkillSwitch,
   McpServerProjectOverride,
   McpServers,
   McpServerName,
@@ -558,6 +560,7 @@ export const ThreadSettlementSettings = Schema.Struct({
 export type ThreadSettlementSettings = typeof ThreadSettlementSettings.Type;
 
 export const ServerSettings = Schema.Struct({
+  disabledSkills: Schema.Array(SkillName).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   projectSettingsOverrides: Schema.Record(ProjectId, ProjectSettingsOverrides).pipe(
     Schema.withDecodingDefault(Effect.succeed({})),
   ),
@@ -764,6 +767,9 @@ const PiSettingsPatch = Schema.Struct({
 });
 
 export const ServerSettingsPatch = Schema.Struct({
+  setSkill: Schema.optionalKey(
+    Schema.Struct({ ...SkillSwitch.fields, projectId: Schema.optionalKey(ProjectId) }),
+  ),
   setProjectMcpServer: Schema.optionalKey(
     Schema.Struct({
       projectId: ProjectId,

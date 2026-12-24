@@ -464,7 +464,18 @@ export function toOpenCodeFileParts(input: {
   return parts;
 }
 
-export function buildOpenCodePermissionRules(runtimeMode: RuntimeMode): PermissionRuleset {
+export function buildOpenCodePermissionRules(
+  runtimeMode: RuntimeMode,
+  disabledSkills: readonly string[] = [],
+): PermissionRuleset {
+  // OpenCode chooses the last matching permission, even in full access mode.
+  return [
+    ...runtimeRules(runtimeMode),
+    ...disabledSkills.map((pattern) => ({ permission: "skill", pattern, action: "deny" as const })),
+  ];
+}
+
+function runtimeRules(runtimeMode: RuntimeMode): PermissionRuleset {
   if (runtimeMode === "full-access") {
     return [
       { permission: "*", pattern: "*", action: "allow" },

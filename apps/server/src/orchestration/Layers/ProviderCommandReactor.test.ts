@@ -5378,6 +5378,34 @@ describe("ProviderCommandReactor", () => {
     expect(thread?.session?.providerInstanceId).toBe(ProviderInstanceId.make("codex_work"));
   });
 
+  it("persists individual skill switches alongside MCP overrides across replay and reset", async () => {
+    const h = await createHarness();
+    const threadId = ThreadId.make("thread-1");
+    for (const [name, enabled, skills] of [
+      ["Review", false, { Review: false }],
+      ["lint", true, { Review: false, lint: true }],
+      ["review", null, { lint: true }],
+    ] as const) {
+      await h.runEffect(
+        h.engine.dispatch({
+          type: "thread.meta.update",
+          threadId,
+          commandId: CommandId.make("skill-" + name),
+          setSkill: { name, enabled },
+          ...(name === "Review" ? { setMcpServer: { name: "remote", enabled: false } } : {}),
+        }),
+      );
+      const expected = { skills, mcpServers: { remote: false } };
+      expect((await h.detail())?.toolOverrides).toEqual(expected);
+      expect((await h.shell()).threads.find((t) => t.id === threadId)?.toolOverrides).toEqual(
+        expected,
+      );
+      expect((await h.readModel()).threads.find((t) => t.id === threadId)?.toolOverrides).toEqual(
+        expected,
+      );
+    }
+  });
+
   it("keeps thread MCP switches across unrelated changes and clears them on reset", async () => {
     const h = await createHarness();
     const threadId = ThreadId.make("thread-1");

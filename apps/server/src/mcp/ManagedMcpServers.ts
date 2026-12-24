@@ -12,6 +12,7 @@ type ResolvedServer = { readonly name: string } & (
 export type ManagedMcpServers = ReadonlyArray<ResolvedServer>;
 type Session = {
   readonly servers?: ManagedMcpServers;
+  readonly disabledSkills?: readonly string[];
   readonly endpoint: string;
   readonly authorizationHeader: string;
 };
@@ -102,13 +103,19 @@ export function openCodeMcpServers(session: Session) {
 
 // Codex merges each dotted override into the workspace config. A URL and a
 // command under the same key would invalidate the entire conversation.
-export function codexMcpConfig(session: Pick<Session, "servers" | "endpoint">, native: unknown) {
+export function codexMcpConfig(
+  session: Pick<Session, "servers" | "endpoint" | "disabledSkills">,
+  native: unknown,
+) {
   const existing = new Map(Object.entries(native && typeof native === "object" ? native : {}));
   const managed = session.servers ?? [];
   let name = "notcodex";
   for (let index = 2; existing.has(name) || managed.some((s) => s.name === name); index++)
     name = "notcodex_" + index;
   const config: Record<string, unknown> = {
+    ...(session.disabledSkills?.length
+      ? { skills: { config: session.disabledSkills.map((name) => ({ name, enabled: false })) } }
+      : {}),
     ["mcp_servers." + name]: {
       url: session.endpoint,
       bearer_token_env_var: "NOT_CODEX_MCP_BEARER_TOKEN",

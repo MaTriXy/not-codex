@@ -7161,6 +7161,7 @@ function ChatViewContent(props: ChatViewProps) {
                         supportsProviderSwitch={supportsProviderSwitch}
                         switchTargetId={switchTarget?.instanceId}
                         providerStatuses={providerStatuses as ServerProvider[]}
+                        skillProjectId={activeProject?.id ?? null}
                         activeProjectDefaultModelSelection={activeProject?.defaultModelSelection}
                         activeThreadModelSelection={activeThread?.modelSelection}
                         activeContextWindow={activeContextWindow}

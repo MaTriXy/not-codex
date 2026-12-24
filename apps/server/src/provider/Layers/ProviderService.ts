@@ -266,14 +266,22 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
     threadId: ThreadId,
     providerInstanceId: ProviderInstanceId,
   ) {
-    const readServers = (
-      settingsService.getThreadMcpServers?.(threadId) ??
-      settingsService.getSettings.pipe(Effect.map((settings) => settings.mcpServers))
-    ).pipe(Effect.map((settings) => resolveMcpServers(settings, threadId, hostEnvironment)));
-    const servers = yield* readServers.pipe(
+    const readTools = (
+      settingsService.getThreadTools?.(threadId) ?? settingsService.getSettings
+    ).pipe(
+      Effect.map(({ mcpServers, disabledSkills }) => ({
+        servers: resolveMcpServers(mcpServers, threadId, hostEnvironment),
+        disabledSkills,
+      })),
+    );
+    const tools = yield* readTools.pipe(
       Effect.catch(() =>
-        Effect.logWarning("Could not read MCP settings. Using built-in tools only.").pipe(
-          Effect.as([]),
+        Effect.logWarning("Could not read tool settings. Withholding configured servers.").pipe(
+          Effect.as({
+            servers: [],
+            disabledSkills:
+              McpProviderSession.readMcpProviderSession(threadId)?.disabledSkills ?? [],
+          }),
         ),
       ),
     );
@@ -284,10 +292,10 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
     if (credential)
       McpProviderSession.setMcpProviderSession({
         ...credential.config,
-        servers,
+        ...tools,
         // Compare resolved values, including rotated secrets, only in memory.
-        serversChanged: readServers.pipe(
-          Effect.map((next) => !Equal.equals(servers, next)),
+        toolsChanged: readTools.pipe(
+          Effect.map((next) => !Equal.equals(tools, next)),
           Effect.orElseSucceed(() => false),
         ),
       });

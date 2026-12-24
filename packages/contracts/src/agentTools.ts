@@ -57,13 +57,25 @@ export const McpServerProjectOverride = Schema.Struct({
   transport: Schema.optionalKey(McpServerTransport),
 });
 export type McpServerProjectOverride = typeof McpServerProjectOverride.Type;
+// Use exact names. OpenCode interprets * and ? as permission patterns.
+export const SkillName = TrimmedNonEmptyString.check(
+  Schema.isPattern(/^[^*?\\\r\n]+$/),
+  Schema.makeFilter((name: string) => name.toLowerCase() !== "__proto__" || "Reserved skill name"),
+);
+export const SkillSwitch = Schema.Struct({
+  name: SkillName,
+  enabled: Schema.NullOr(Schema.Boolean),
+});
+export type SkillSwitch = typeof SkillSwitch.Type;
 export const ProjectSettingsOverrides = Schema.Struct({
+  disabledSkills: Schema.optionalKey(Schema.Record(SkillName, Schema.Boolean)),
   mcpServers: Schema.optionalKey(Schema.Record(McpServerName, McpServerProjectOverride)),
 });
 export type ProjectSettingsOverrides = typeof ProjectSettingsOverrides.Type;
 
 // This value travels in thread history. Never put transports or credentials here.
 export const ThreadToolOverrides = Schema.Struct({
+  skills: Schema.optionalKey(Schema.Record(SkillName, Schema.Boolean)),
   mcpServers: Schema.optionalKey(Schema.Record(McpServerName, Schema.Boolean)),
 });
 export type ThreadToolOverrides = typeof ThreadToolOverrides.Type;

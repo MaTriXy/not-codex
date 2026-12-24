@@ -2,6 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   DEFAULT_SERVER_SETTINGS,
   ProjectId,
+  ThreadId,
   ProviderDriverKind,
   ProviderInstanceId,
   resolveProviderInstanceEnabled,
@@ -22,6 +23,7 @@ import * as ServerConfig from "./config.ts";
 import { SqlitePersistenceMemory } from "./persistence/Layers/Sqlite.ts";
 import * as ServerSettingsModule from "./serverSettings.ts";
 
+const encodeSettingsFile = Schema.encodeEffect(Schema.UnknownFromJsonString);
 const decodeSettingsPatch = Schema.decodeUnknownEffect(ServerSettingsPatch);
 const decodeServerSettings = Schema.decodeUnknownEffect(ServerSettings);
 
@@ -116,6 +118,64 @@ it.layer(NodeServices.layer)("server settings", (it) => {
       assert.notInclude(error.message, cause.message);
     }).pipe(Effect.provide(settingsLayer));
   });
+
+  it.effect(
+    "keeps skill exclusions when a secret is unavailable and skips disabled credentials",
+    () => {
+      const cause = new ServerSecretStore.SecretStoreReadError({
+        resource: "MCP",
+        cause: PlatformError.systemError({
+          _tag: "PermissionDenied",
+          module: "FileSystem",
+          method: "readFile",
+          pathOrDescriptor: "credential",
+          description: "Unavailable",
+        }),
+      });
+      const layer = ServerSettingsModule.layer.pipe(
+        Layer.provide(makeFailingSecretStoreLayer(cause)),
+        Layer.provideMerge(Layer.fresh(SqlitePersistenceMemory)),
+        Layer.provideMerge(
+          Layer.fresh(ServerConfig.layerTest(process.cwd(), { prefix: "notcodex-tool-test-" })),
+        ),
+      );
+      return Effect.gen(function* () {
+        const settings = yield* ServerSettingsModule.ServerSettingsService;
+        const sql = yield* SqlClient.SqlClient;
+        const fs = yield* FileSystem.FileSystem;
+        const config = yield* ServerConfig.ServerConfig;
+        const id = ThreadId.make("task");
+        yield* sql`INSERT INTO projection_threads(thread_id,project_id,title,created_at,updated_at,tool_overrides_json)
+        VALUES (${id},'alpha','test','now','now','{"skills":{"review":false}}')`;
+        yield* fs.writeFileString(
+          config.settingsPath,
+          yield* encodeSettingsFile({
+            disabledSkills: ["device"],
+            projectSettingsOverrides: { alpha: { disabledSkills: { lint: true } } },
+            mcpServers: {
+              available: { transport: { type: "stdio", command: "node" } },
+              broken: {
+                transport: {
+                  type: "http",
+                  url: "https://example.org",
+                  headers: [
+                    { name: "Authorization", value: "", sensitive: true, valueRedacted: true },
+                  ],
+                },
+              },
+            },
+          }),
+        );
+        const tools = settings.getThreadTools!(id);
+        const disabledSkills = ["device", "lint", "review"];
+        assert.deepEqual(yield* tools, { disabledSkills, mcpServers: {} });
+        yield* sql`UPDATE projection_threads SET tool_overrides_json='{"skills":{"review":false},"mcpServers":{"broken":false}}' WHERE thread_id=${id}`;
+        const safe = yield* tools;
+        assert.deepEqual(safe.disabledSkills, disabledSkills);
+        assert.deepEqual(Object.keys(safe.mcpServers), ["available"]);
+      }).pipe(Effect.provide(layer));
+    },
+  );
 
   it.effect("identifies provider history query failures", () =>
     Effect.gen(function* () {

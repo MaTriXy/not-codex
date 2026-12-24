@@ -1,5 +1,5 @@
 import { resolveMcpSettings, applyServerSettingsPatch } from "@notcodex/shared/serverSettings";
-import { DEFAULT_SERVER_SETTINGS, ProjectId } from "@notcodex/contracts";
+import { DEFAULT_SERVER_SETTINGS, ProjectId, SkillName } from "@notcodex/contracts";
 import { expect, it } from "@effect/vitest";
 import { McpServers, ThreadId } from "@notcodex/contracts";
 import * as Schema from "effect/Schema";
@@ -10,6 +10,7 @@ import {
   acpMcpServers,
 } from "./ManagedMcpServers.ts";
 
+const validSkill = Schema.is(SkillName);
 const decode = Schema.decodeUnknownSync(McpServers);
 const threadId = ThreadId.make("thread-1");
 const command = { transport: { type: "stdio", command: "node", args: ["server.js"] } };
@@ -125,4 +126,14 @@ it("applies project switches and definitions, then only known thread switches", 
   settings = applyServerSettingsPatch(settings, change("remote", null));
   expect(resolveMcpSettings(settings, projectId).remote?.transport.type).toBe("http");
   expect(resolveMcpSettings(settings, other).private).toBeUndefined();
+});
+
+it("sends exact skill exclusions to Codex with its native server names intact", () => {
+  const result = codexMcpConfig(
+    { endpoint: "http://localhost/mcp", disabledSkills: ["app:review"] },
+    { notcodex: {} },
+  );
+  expect(result.name).toBe("notcodex_2");
+  expect(result.config.skills).toEqual({ config: [{ name: "app:review", enabled: false }] });
+  for (const unsafe of ["*", "lint?", "__proto__"]) expect(validSkill(unsafe)).toBe(false);
 });

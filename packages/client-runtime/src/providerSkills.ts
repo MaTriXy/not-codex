@@ -1,4 +1,11 @@
-import type { ServerProviderSkill } from "@notcodex/contracts";
+import { resolveDisabledSkills } from "@notcodex/shared/serverSettings";
+import type {
+  ServerProvider,
+  ServerSettings,
+  ProjectId,
+  ThreadToolOverrides,
+  ServerProviderSkill,
+} from "@notcodex/contracts";
 import {
   insertRankedSearchResult,
   normalizeSearchQuery,
@@ -176,4 +183,29 @@ export function scoreSlashSkillQuery(skill: ServerProviderSkill, query: string):
   if (!skill.enabled) return null;
   const text = slashSkillQuery(query);
   return text ? scoreProviderSkill(skill, text) : 0;
+}
+
+// Filter suggestions only. Keep the provider snapshot intact for historical messages.
+export function providerForSkillMenu(
+  provider: ServerProvider | undefined,
+  settings: Pick<ServerSettings, "disabledSkills" | "projectSettingsOverrides"> | undefined,
+  projectId: ProjectId | null,
+  overrides?: ThreadToolOverrides,
+): ServerProvider | null {
+  if (!provider || !settings) return provider ?? null;
+  const hidden = new Set(
+    resolveDisabledSkills(settings, projectId, overrides).map((name) => name.toLowerCase()),
+  );
+  if (!hidden.size) return provider;
+  // Claude can advertise the same installed skill as a slash command.
+  const aliases = new Set(
+    provider.skills.map((skill) => skill.name.toLowerCase()).filter((name) => hidden.has(name)),
+  );
+  return {
+    ...provider,
+    slashCommands: provider.slashCommands.filter(
+      (command) => !aliases.has(command.name.toLowerCase()),
+    ),
+    skills: provider.skills.filter((skill) => !hidden.has(skill.name.toLowerCase())),
+  };
 }

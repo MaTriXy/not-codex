@@ -13,6 +13,11 @@ function actionFor(
 }
 
 describe("buildOpenCodePermissionRules", () => {
+  it("applies skill exclusions after broad grants", () => {
+    const rules = buildOpenCodePermissionRules("full-access", ["lint"]);
+    NodeAssert.deepEqual(rules.at(-1), { permission: "skill", pattern: "lint", action: "deny" });
+    NodeAssert.deepEqual(rules.slice(0, -1), buildOpenCodePermissionRules("full-access"));
+  });
   it("pre-approves edits once the user has chosen to auto-accept them", () => {
     NodeAssert.equal(actionFor("auto-accept-edits", "edit"), "allow");
   });

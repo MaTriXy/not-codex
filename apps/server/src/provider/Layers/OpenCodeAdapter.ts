@@ -2126,7 +2126,10 @@ export function makeOpenCodeAdapter(
                   yield* runOpenCodeSdk("session.update", () =>
                     client.session.update({
                       sessionID: reusable.id,
-                      permission: buildOpenCodePermissionRules(input.runtimeMode),
+                      permission: buildOpenCodePermissionRules(
+                        input.runtimeMode,
+                        mcpSession?.disabledSkills,
+                      ),
                     }),
                   );
                   return { openCodeSession: reusable, created: false };
@@ -2149,7 +2152,10 @@ export function makeOpenCodeAdapter(
                   yield* runOpenCodeSdk("session.update", () =>
                     client.session.update({
                       sessionID: forked.id,
-                      permission: buildOpenCodePermissionRules(input.runtimeMode),
+                      permission: buildOpenCodePermissionRules(
+                        input.runtimeMode,
+                        mcpSession?.disabledSkills,
+                      ),
                     }),
                   );
                   return { openCodeSession: forked, created: true };
@@ -2162,7 +2168,10 @@ export function makeOpenCodeAdapter(
                 }
                 const createdResponse = yield* runOpenCodeSdk("session.create", () =>
                   client.session.create({
-                    permission: buildOpenCodePermissionRules(input.runtimeMode),
+                    permission: buildOpenCodePermissionRules(
+                      input.runtimeMode,
+                      mcpSession?.disabledSkills,
+                    ),
                   }),
                 );
                 if (!createdResponse.data) {
