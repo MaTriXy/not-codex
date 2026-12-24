@@ -3177,6 +3177,18 @@ The thread shell receives the restored pending start in the cancellation event.
 Select from open statuses before sorting by ordinal.
 Check the SQLite plans, a thread with 4,096 runs and 4,096 previously delivered results.
 
+## Claude context meter
+
+Adapt `15c927899d`, `159a914d6b`, `82839de094`, `5f95653f25` and `d01bf6e2ae`
+to the existing thread usage snapshot. Check the effective Claude window for each
+new turn. Keep the environment for each instance separate.
+The adapter reads local settings from the main checkout when a linked worktree points back to it.
+An explicit provider setting overrides the environment window. Disable flags still take priority.
+The threshold only controls the display. Idle compaction scheduling remains separate.
+
+Adapt `e632155b3a` to select the last main model pass.
+Keep the aggregate usage for total processed tokens and preserve older SDK reports.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `ce71c04f0a`. The

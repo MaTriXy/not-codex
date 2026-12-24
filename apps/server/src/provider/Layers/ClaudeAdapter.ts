@@ -97,6 +97,7 @@ import {
   makeClaudeTaskList,
 } from "./ClaudeTaskList.ts";
 import { isClaudeBackgroundTask, makeClaudeBackgroundTasks } from "./ClaudeBackgroundTasks.ts";
+import { makeClaudeMeter, compactionMeter } from "../Drivers/ClaudeContextMeter.ts";
 import { makeClaudeEnvironment } from "../Drivers/ClaudeHome.ts";
 import {
   getClaudeModelCapabilities,
@@ -417,6 +418,8 @@ interface ClaudeSessionContext {
   readonly pendingWakeTasks: Set<string>;
   initializedSession?: string;
   turnState: ClaudeTurnState | undefined;
+  readonly readCompactWindow: (model: string | undefined) => Effect.Effect<number | undefined>;
+  compactWindow: number | undefined;
   lastKnownContextWindow: number | undefined;
   lastKnownTokenUsage: ThreadTokenUsageSnapshot | undefined;
   lastKnownTotalProcessedTokens: number | undefined;
@@ -678,9 +681,16 @@ function lastClaudeUsageIteration(
   value: Record<string, unknown>,
 ): Record<string, unknown> | undefined {
   const iterations = Array.isArray(value.iterations) ? value.iterations : [];
-  return iterations.findLast(
-    (iteration): iteration is Record<string, unknown> =>
-      iteration !== null && typeof iteration === "object" && !Array.isArray(iteration),
+  // Advisors have their own context. Legacy SDKs emitted untyped passes.
+  const isPass = (iteration: unknown): iteration is Record<string, unknown> =>
+    iteration !== null && typeof iteration === "object" && !Array.isArray(iteration);
+  return (
+    iterations.findLast(
+      (entry): entry is Record<string, unknown> => isPass(entry) && entry.type === "message",
+    ) ??
+    iterations.findLast(
+      (entry): entry is Record<string, unknown> => isPass(entry) && entry.type === undefined,
+    )
   );
 }
 
@@ -706,8 +716,7 @@ function makeClaudeTokenUsageSnapshot(input: {
   readonly contextWindow?: number;
   readonly totalProcessedTokens?: number;
   readonly lastUsedTokens?: number;
-  readonly compactsAutomatically?: boolean;
-  readonly autoCompactThreshold?: number;
+  readonly cachedInputTokens?: number | undefined;
 }): ThreadTokenUsageSnapshot | undefined {
   const activeTokens = finiteNonNegativeInteger(input.activeTokens);
   if (activeTokens === undefined || activeTokens <= 0) {
@@ -732,11 +741,8 @@ function makeClaudeTokenUsageSnapshot(input: {
     ...(inputTokens !== undefined && inputTokens > 0 ? { inputTokens } : {}),
     ...(outputTokens !== undefined && outputTokens > 0 ? { outputTokens } : {}),
     ...(maxTokens !== undefined ? { maxTokens } : {}),
-    ...(input.compactsAutomatically !== undefined
-      ? { compactsAutomatically: input.compactsAutomatically }
-      : {}),
-    ...(input.autoCompactThreshold !== undefined
-      ? { autoCompactThreshold: input.autoCompactThreshold }
+    ...(input.cachedInputTokens !== undefined
+      ? { cachedInputTokens: input.cachedInputTokens }
       : {}),
   };
 }
@@ -762,6 +768,7 @@ function normalizeClaudeActiveTokenUsage(
   return makeClaudeTokenUsageSnapshot({
     activeTokens,
     inputTokens,
+    cachedInputTokens: finiteNonNegativeInteger(activeUsage.cache_read_input_tokens),
     outputTokens,
     ...(contextWindow !== undefined ? { contextWindow } : {}),
     ...(totalProcessedTokens !== undefined ? { totalProcessedTokens } : {}),
@@ -2183,7 +2190,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       threadId: context.session.threadId,
       ...(turnState ? { turnId: turnState.turnId } : {}),
       payload: {
-        usage,
+        usage: { ...usage, ...compactionMeter(context.compactWindow, usage.maxTokens) },
       },
       providerRefs: nativeProviderRefs(context),
       ...(options?.rawMethod || options?.rawPayload
@@ -4928,7 +4935,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         ...(fastMode ? { fastMode: true } : {}),
         ...(ultracode ? { ultracode: true } : {}),
         ...(claudeSettings.autoCompactWindow
-          ? { autoCompactWindow: Number(claudeSettings.autoCompactWindow) }
+          ? {
+              autoCompactWindow: Number(claudeSettings.autoCompactWindow),
+              env: {
+                ...(launchSettings?.env && typeof launchSettings.env === "object"
+                  ? launchSettings.env
+                  : {}),
+                CLAUDE_CODE_AUTO_COMPACT_WINDOW: claudeSettings.autoCompactWindow,
+              },
+            }
           : {}),
       };
       const resumeCheck = existingResumeSessionId
@@ -4939,9 +4954,21 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       const queryEnvironment: NodeJS.ProcessEnv = {
         ...claudeEnvironment,
         CLAUDE_CODE_TASK_LIST_ID: claudeTasks.listId,
+        ...(claudeSettings.autoCompactWindow
+          ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: claudeSettings.autoCompactWindow }
+          : {}),
       };
       delete queryEnvironment.CLAUDE_CODE_RESUME_INTERRUPTED_TURN;
       delete queryEnvironment.CLAUDE_CODE_RESUME_REASON;
+      const readCompactWindow = yield* makeClaudeMeter(
+        claudeSettings,
+        queryEnvironment,
+        input.cwd,
+        launchSettings,
+      ).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+      );
       const routedSession = mcpSession
         ? yield* McpProviderSession.prepareAgentTools(
             mcpSession,
@@ -5065,6 +5092,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       };
 
       const context: ClaudeSessionContext = {
+        readCompactWindow,
+        compactWindow: undefined,
         refreshNeeded: Effect.flatMap(networkChanged, (changed) =>
           changed ? Effect.succeed(true) : (mcpSession?.toolsChanged ?? Effect.succeed(false)),
         ),
@@ -5448,6 +5477,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           boundInstanceId,
         });
 
+    const compactWindow =
+      steeringTurnState === null
+        ? yield* context.readCompactWindow(context.selection.apiModelId)
+        : context.compactWindow;
     // The query may exit while the SDK applies settings or loads attachments.
     // Check again before the outbox consumes the saved session and handoff.
     yield* ensureDeliveryTarget();
@@ -5457,6 +5490,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     yield* ensureDeliveryTarget();
     context.nativeResumePending = false;
     if (steeringTurnState === null) {
+      context.compactWindow = compactWindow;
       const steering = makeClaudeSteerReceipts();
       const move = context.query.backgroundTasks?.bind(context.query);
       const turnState: ClaudeTurnState = {

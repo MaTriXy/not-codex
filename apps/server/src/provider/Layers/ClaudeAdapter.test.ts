@@ -495,7 +495,7 @@ describe("ClaudeAdapterLive", () => {
     const harness = makeHarness({
       claudeConfig: {
         autoCompactWindow: "300000",
-        launchArgs: `--chrome --settings '{"enabledPlugins":{"tools@shop": true},"autoCompactWindow":200000}'`,
+        launchArgs: `--chrome --settings '{"enabledPlugins":{"tools@shop": true},"autoCompactWindow":200000,"env":{"OTHER":"yes","CLAUDE_CODE_AUTO_COMPACT_WINDOW":"150k"}}'`,
       },
     });
     return Effect.gen(function* () {
@@ -508,6 +508,7 @@ describe("ClaudeAdapterLive", () => {
       const options = harness.getLastCreateQueryInput()?.options;
       assert.deepEqual(options?.settings, {
         autoCompactWindow: 300000,
+        env: { OTHER: "yes", CLAUDE_CODE_AUTO_COMPACT_WINDOW: "300000" },
         enabledPlugins: { "tools@shop": true },
       });
       assert.deepEqual(options?.extraArgs, { chrome: null });
@@ -580,7 +581,10 @@ describe("ClaudeAdapterLive", () => {
       });
 
       const options = harness.getLastCreateQueryInput()?.options;
-      assert.deepEqual(options?.settings, { autoCompactWindow: 300000 });
+      assert.deepEqual(options?.settings, {
+        autoCompactWindow: 300000,
+        env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: "300000" },
+      });
       assert.deepEqual(options?.supportedDialogKinds, ["resume_return"]);
     }).pipe(
       Effect.provideService(Random.Random, makeDeterministicRandomService()),
@@ -4836,6 +4840,83 @@ describe("ClaudeAdapterLive", () => {
     );
   });
 
+  for (const [label, variable, disabled, configured, threshold] of [
+    ["abbreviated", " 400K ", false, "", 367000],
+    ["configured", "400k", false, "300000", 267000],
+    ["disabled", "400k", true, "300000", undefined],
+    ["at capacity", "1M", false, "", undefined],
+    ["invalid", "20k", false, "", undefined],
+  ] as const) {
+    it.effect("uses the main Claude pass and the " + label + " compaction window", () => {
+      const environment = {
+        CLAUDE_CODE_AUTO_COMPACT_WINDOW: variable,
+        ...(disabled ? { DISABLE_AUTO_COMPACT: "yes" } : {}),
+      };
+      const harness = makeHarness({ environment, claudeConfig: { autoCompactWindow: configured } });
+      return Effect.gen(function* () {
+        const adapter = yield* ClaudeAdapter;
+        const events = yield* adapter.streamEvents.pipe(
+          Stream.take(7),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        yield* adapter.startSession({
+          threadId: THREAD_ID,
+          provider: ProviderDriverKind.make("claudeAgent"),
+          runtimeMode: "full-access",
+        });
+        yield* adapter.sendTurn({ threadId: THREAD_ID, input: "hello", attachments: [] });
+        harness.query.emit({
+          type: "result",
+          subtype: "success",
+          is_error: false,
+          duration_ms: 50,
+          duration_api_ms: 40,
+          num_turns: 1,
+          result: "done",
+          stop_reason: "end_turn",
+          session_id: "context-advisor",
+          usage: {
+            input_tokens: 400000,
+            output_tokens: 500,
+            iterations: [
+              { type: "message", input_tokens: 150000, output_tokens: 40 },
+              {
+                type: "message",
+                input_tokens: 2000,
+                cache_creation_input_tokens: 1200,
+                cache_read_input_tokens: 200000,
+                output_tokens: 300,
+              },
+              { type: "advisor_message", input_tokens: 7000, output_tokens: 800 },
+            ],
+          },
+          modelUsage: { "claude-opus-4-6": { contextWindow: 1000000, maxOutputTokens: 64000 } },
+        } as unknown as SDKMessage);
+        harness.query.finish();
+        const event = Array.from(yield* Fiber.join(events)).find(
+          (e) => e.type === "thread.token-usage.updated",
+        );
+        assert.equal(event?.type, "thread.token-usage.updated");
+        if (event?.type !== "thread.token-usage.updated") return;
+        const usage = event.payload.usage;
+        assert.equal(usage.usedTokens, 203500);
+        assert.equal(usage.cachedInputTokens, 200000);
+        assert.equal(usage.totalProcessedTokens, 400500);
+        assert.equal(usage.autoCompactThreshold, threshold);
+        assert.equal(usage.compactsAutomatically, threshold === undefined ? undefined : true);
+        assert.equal(
+          harness.getLastCreateQueryInput()?.options.env?.CLAUDE_CODE_AUTO_COMPACT_WINDOW,
+          configured || variable,
+        );
+        assert.equal(environment.CLAUDE_CODE_AUTO_COMPACT_WINDOW, variable);
+      }).pipe(
+        Effect.provideService(Random.Random, makeDeterministicRandomService()),
+        Effect.provide(harness.layer),
+      );
+    });
+  }
+
   it.effect("emits Claude context window on result completion usage snapshots", () => {
     const harness = makeHarness();
     return Effect.gen(function* () {
@@ -4892,6 +4973,7 @@ describe("ClaudeAdapterLive", () => {
             usedTokens: 24542,
             lastUsedTokens: 24542,
             inputTokens: 23863,
+            cachedInputTokens: 21144,
             outputTokens: 679,
             maxTokens: 200000,
           },
