@@ -470,7 +470,14 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   const timestamp = relativeTime(
     thread.latestUserMessageAt ?? thread.updatedAt ?? thread.createdAt,
   );
-  const threadAccessibilityLabel = pr ? `${thread.title}, ${pr.accessibilityLabel}` : thread.title;
+  const extraPrs = thread.additionalPullRequests ?? [];
+  const threadAccessibilityLabel = [
+    thread.title,
+    pr?.accessibilityLabel,
+    ...extraPrs.map((link) => `${link.repository} #${link.number}`),
+  ]
+    .filter(Boolean)
+    .join(", ");
   const subtitleParts = [props.environmentLabel, thread.branch].filter((part): part is string =>
     Boolean(part),
   );
@@ -619,6 +626,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
               }`}
             >
               {pr.label}
+              {extraPrs.length ? ` +${extraPrs.length}` : ""}
             </Text>
           </View>
         ) : null}

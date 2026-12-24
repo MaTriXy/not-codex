@@ -16,8 +16,16 @@ in the sidebar. Right-click the same link and choose **Unlink from thread** to r
 
 An agent can use `notcodex_link_pull_request` with a pull request URL from the current project.
 It can use `notcodex_unlink_pull_request` to remove that agent link.
-Each thread can have one link. An agent cannot replace your link.
-Both tools require an active turn outside Plan mode. Neither tool changes the remote pull request.
+Each thread can track up to 25 pull requests. An agent cannot replace or remove your links.
+Use the number beside the first PR to see all links on web and desktop.
+Select **Unlink** to remove one link. Mobile shows the first PR and the number of additional links.
+
+Agents can pass a list of URLs to `notcodex_link_pull_requests` or `notcodex_unlink_pull_requests`.
+If a URL is invalid or the agent lacks permission, the entire request fails.
+All four tools require an active turn outside Plan mode. They leave remote pull requests unchanged.
+
+An open PR or a missing status blocks automatic settlement from a PR.
+When all PRs have finished, the latest eligible result controls settlement.
 
 An agent link can settle a thread only when the branch and linked pull request match.
 A link added after a merge or close does not settle the thread.

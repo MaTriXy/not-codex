@@ -121,6 +121,7 @@ import { usePreparedConnection } from "../state/session";
 import { previewEnvironment } from "../state/preview";
 import { useAtomCommand } from "../state/use-atom-command";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
+import { threadPullRequests } from "@notcodex/shared/sourceControl";
 import { threadEnvironment } from "../state/threads";
 import {
   findProjectForChangeRequest,
@@ -1775,19 +1776,21 @@ function ChatMarkdown({
   const updateThreadPullRequestLink = useCallback(
     async (href: string, linked: boolean) => {
       if (threadRef === undefined) return;
-      const linkedPullRequest = linked ? resolveThreadPullRequest(href) : null;
-      if (linked && linkedPullRequest === null) {
+      const target = linked
+        ? resolveThreadPullRequest(href)
+        : threadPullRequests(readThreadShell(threadRef)).find((link) =>
+            matchesLinkedPullRequestUrl(link, href),
+          );
+      if (!target) {
+        if (!linked) return;
         throw new Error("The pull request is not available in this environment.");
-      }
-      if (!linked) {
-        const currentPullRequest = readThreadShell(threadRef)?.linkedPullRequest;
-        if (currentPullRequest == null || !matchesLinkedPullRequestUrl(currentPullRequest, href)) {
-          return;
-        }
       }
       const result = await updateThreadMetadata({
         environmentId: threadRef.environmentId,
-        input: { threadId: threadRef.threadId, linkedPullRequest },
+        input: {
+          threadId: threadRef.threadId,
+          pullRequestLinks: { action: linked ? "link" : "unlink", targets: [target] },
+        },
       });
       if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
         throw squashAtomCommandFailure(result);
@@ -1965,11 +1968,11 @@ function ChatMarkdown({
                 const api = readLocalApi();
                 if (!api) return;
                 const pullRequest = resolveThreadPullRequest(href);
-                const currentPullRequest =
-                  threadRef === undefined ? null : readThreadShell(threadRef)?.linkedPullRequest;
                 const threadLinkAction =
-                  currentPullRequest != null &&
-                  matchesLinkedPullRequestUrl(currentPullRequest, href)
+                  threadRef !== undefined &&
+                  threadPullRequests(readThreadShell(threadRef)).some((link) =>
+                    matchesLinkedPullRequestUrl(link, href),
+                  )
                     ? "unlink-from-thread"
                     : pullRequest === null
                       ? undefined

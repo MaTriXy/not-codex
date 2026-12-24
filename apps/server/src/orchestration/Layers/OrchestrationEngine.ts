@@ -756,7 +756,7 @@ const makeOrchestrationEngine = Effect.gen(function* () {
           });
           if (
             canonicalCommand.type !== "thread.meta.update" ||
-            canonicalCommand.linkedPullRequest === undefined
+            (canonicalCommand.linkedPullRequest === undefined && !canonicalCommand.pullRequestLinks)
           )
             return yield* changed;
           const thread = commandReadModel.threads.find((t) => t.id === canonicalCommand.threadId);

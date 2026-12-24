@@ -290,7 +290,7 @@ import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
 import { BackgroundTasks } from "./chat/BackgroundTasks";
 import { ExpandedImageDialog } from "./chat/ExpandedImageDialog";
 import { PullRequestThreadDialog } from "./PullRequestThreadDialog";
-import { useLinkedThreadPullRequest } from "./ThreadStatusIndicators";
+import { useLinkedThreadPullRequest, useAdditionalPullRequests } from "./ThreadStatusIndicators";
 import { MessagesTimeline } from "./chat/MessagesTimeline";
 import { resolveTimelineIsAtEnd } from "./chat/MessagesTimeline.logic";
 import { ChatHeader } from "./chat/ChatHeader";
@@ -2973,6 +2973,10 @@ function ChatViewContent(props: ChatViewProps) {
   const linkedPullRequestStatus = useLinkedThreadPullRequest(
     activeThread?.environmentId ?? null,
     activeThread?.linkedPullRequest,
+  );
+  const additionalPrs = useAdditionalPullRequests(
+    activeThread?.environmentId ?? null,
+    activeThreadShell?.additionalPullRequests,
   );
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const availableEditors = useAtomValue(primaryServerAvailableEditorsAtom);
@@ -6750,6 +6754,7 @@ function ChatViewContent(props: ChatViewProps) {
                         ? (gitStatusQuery.data.pr ?? null)
                         : null,
                       linkedPullRequestStatus?.pr ?? null,
+                      additionalPrs,
                     )
                   : null
               }

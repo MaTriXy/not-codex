@@ -1,4 +1,4 @@
-import { matchesLinkedPullRequestUrl } from "@notcodex/shared/sourceControl";
+import { matchesLinkedPullRequestUrl, threadPullRequests } from "@notcodex/shared/sourceControl";
 import {
   worktreeContinuationText,
   type WorktreeHandoff,
@@ -599,7 +599,12 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
         ...created,
         payload: {
           ...created.payload,
-          ...(source.linkedPullRequest ? { linkedPullRequest: source.linkedPullRequest } : {}),
+          ...(source.linkedPullRequest
+            ? {
+                linkedPullRequest: source.linkedPullRequest,
+                additionalPullRequests: source.additionalPullRequests ?? null,
+              }
+            : {}),
           ...(command.type === "thread.fork"
             ? {
                 forkedFrom: {
@@ -1060,24 +1065,57 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
           commandType: command.type,
           detail: "A side chat cannot change folders.",
         });
-      const previous = thread.linkedPullRequest;
-      const target = command.linkedPullRequest;
-      const sameLink =
-        !!previous &&
-        !!target &&
-        previous.projectId === target.projectId &&
-        previous.number === target.number &&
-        previous.repository.toLowerCase() === target.repository.toLowerCase() &&
-        (previous.url === target.url || matchesLinkedPullRequestUrl(previous, target.url));
-      if (
-        agentPullRequest &&
-        ((target && (target.projectId !== thread.projectId || (previous && !sameLink))) ||
-          (target === null && previous?.source !== "agent"))
-      )
+      const batch = command.pullRequestLinks;
+      const legacy = command.linkedPullRequest;
+      const occurredAt = yield* nowIso;
+      const links = [...threadPullRequests(thread)];
+      if (batch && legacy !== undefined)
         return yield* new OrchestrationCommandInvariantError({
           commandType: command.type,
-          detail:
-            "An agent can only link one PR in this project and cannot replace or remove a user link.",
+          detail: "Supply only one pull request update.",
+        });
+      const remove = batch ? batch.action === "unlink" : legacy === null;
+      const targets =
+        batch?.targets ?? (legacy === null ? links.slice(0, 1) : legacy ? [legacy] : []);
+      for (const target of targets) {
+        const index = links.findIndex(
+          (link) =>
+            link.number === target.number &&
+            (link.url === target.url || matchesLinkedPullRequestUrl(link, target.url)),
+        );
+        const previous = links[index];
+        if (
+          agentPullRequest &&
+          (target.projectId !== thread.projectId ||
+            (remove && previous?.source !== "agent") ||
+            (!batch && !remove && links.length && index !== 0))
+        )
+          return yield* new OrchestrationCommandInvariantError({
+            commandType: command.type,
+            detail:
+              "An agent cannot replace or remove a user link or change another project's links.",
+          });
+        if (remove) {
+          if (previous) links.splice(index, 1);
+          continue;
+        }
+        if (previous && agentPullRequest) continue;
+        const link = {
+          projectId: target.projectId,
+          repository: target.repository,
+          number: target.number,
+          url: target.url,
+          linkedAt: previous?.linkedAt ?? occurredAt,
+          ...(agentPullRequest ? { source: "agent" as const } : {}),
+        };
+        if (previous) links[index] = link;
+        else if (batch) links.push(link);
+        else links.unshift(link);
+      }
+      if (links.length > 25)
+        return yield* new OrchestrationCommandInvariantError({
+          commandType: command.type,
+          detail: "A thread can track up to 25 pull requests.",
         });
       const branch =
         command.branch !== undefined &&
@@ -1085,7 +1123,6 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
         thread.branch !== command.expectedBranch
           ? thread.branch
           : command.branch;
-      const occurredAt = yield* nowIso;
       return {
         ...(yield* withEventBase({
           aggregateKind: "thread",
@@ -1115,20 +1152,10 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
             : {}),
           ...(branch !== undefined ? { branch } : {}),
           ...(command.worktreePath !== undefined ? { worktreePath: command.worktreePath } : {}),
-          ...(command.linkedPullRequest !== undefined
+          ...(batch || legacy !== undefined
             ? {
-                linkedPullRequest: target
-                  ? {
-                      projectId: target.projectId,
-                      repository: target.repository,
-                      number: target.number,
-                      url: target.url,
-                      linkedAt: (sameLink && previous?.linkedAt) || occurredAt,
-                      ...(agentPullRequest && (!sameLink || previous?.source === "agent")
-                        ? { source: "agent" as const }
-                        : {}),
-                    }
-                  : null,
+                linkedPullRequest: links[0] ?? null,
+                additionalPullRequests: links.length > 1 ? links.slice(1) : null,
               }
             : {}),
           updatedAt: occurredAt,

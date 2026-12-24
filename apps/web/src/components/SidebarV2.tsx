@@ -144,7 +144,9 @@ import { resolveLocalCheckoutBranchMismatch } from "./BranchToolbar.logic";
 import {
   prStatusIndicator,
   resolveThreadPr,
+  ThreadPullRequestMenu,
   useLinkedThreadPullRequest,
+  useAdditionalPullRequests,
 } from "./ThreadStatusIndicators";
 import {
   resolveSnoozePresets,
@@ -691,7 +693,11 @@ const SidebarV2Row = memo(function SidebarV2Row(props: {
   const branchPr = resolveThreadPr(thread.branch, gitStatus.data ?? null);
   const linkedPr = linkedPullRequestStatus?.pr ?? null;
   const pr = thread.linkedPullRequest == null ? branchPr : linkedPr;
-  const prState = settlementPullRequestState(thread, branchPr, linkedPr);
+  const additionalPrs = useAdditionalPullRequests(
+    thread.environmentId,
+    thread.additionalPullRequests,
+  );
+  const prState = settlementPullRequestState(thread, branchPr, linkedPr, additionalPrs);
 
   // Same semantics as v1 (never-visited counts as read): flipping the beta
   // flag must not light up every historical thread as unread.
@@ -1004,24 +1010,25 @@ const SidebarV2Row = memo(function SidebarV2Row(props: {
     </span>
   );
 
-  const prBadge =
-    prStatus && pr ? (
-      <button
-        type="button"
-        onClick={handlePrClick}
-        className={cn(
-          "shrink-0 font-mono text-xs hover:underline",
-          variant === "slim" && variantAction === "unsettle"
-            ? props.isActive
-              ? "text-muted-foreground/70"
-              : "text-muted-foreground/35 transition-colors group-hover/v2-row:text-muted-foreground/65"
-            : prStatus.colorClass,
-        )}
-        aria-label={prStatus.tooltip}
-      >
-        #{pr.number}
-      </button>
-    ) : null;
+  const prBadge = thread.additionalPullRequests?.length ? (
+    <ThreadPullRequestMenu thread={thread} primary={linkedPr} additional={additionalPrs} />
+  ) : prStatus && pr ? (
+    <button
+      type="button"
+      onClick={handlePrClick}
+      className={cn(
+        "shrink-0 font-mono text-xs hover:underline",
+        variant === "slim" && variantAction === "unsettle"
+          ? props.isActive
+            ? "text-muted-foreground/70"
+            : "text-muted-foreground/35 transition-colors group-hover/v2-row:text-muted-foreground/65"
+          : prStatus.colorClass,
+      )}
+      aria-label={prStatus.tooltip}
+    >
+      #{pr.number}
+    </button>
+  ) : null;
 
   if (variant === "slim") {
     return (

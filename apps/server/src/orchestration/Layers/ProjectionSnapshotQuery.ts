@@ -107,6 +107,9 @@ const ProjectionThreadDbRowSchema = ProjectionThread.mapFields(
     pendingMergeBackFrom: Schema.optional(Schema.NullOr(ThreadId)),
     forkSource: Schema.NullOr(Schema.fromJsonString(StoredForkSource)),
     linkedPullRequest: Schema.NullOr(Schema.fromJsonString(ThreadLinkedPullRequest)),
+    additionalPullRequests: Schema.NullOr(
+      Schema.fromJsonString(Schema.Array(ThreadLinkedPullRequest)),
+    ),
   }),
 );
 const ProjectionThreadActivityDbRowSchema = ProjectionThreadActivity.mapFields(
@@ -407,6 +410,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           (SELECT source_thread_id FROM orchestration_v2_pending_merge_backs b WHERE b.thread_id=projection_threads.thread_id) AS "pendingMergeBackFrom",
           (SELECT source_json FROM orchestration_v2_thread_forks f WHERE f.thread_id=projection_threads.thread_id) AS "forkSource",
           linked_pull_request_json AS "linkedPullRequest",
+          additional_pull_requests_json AS "additionalPullRequests",
           latest_turn_id AS "latestTurnId",
           created_at AS "createdAt",
           updated_at AS "updatedAt",
@@ -446,6 +450,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           worktree_path AS "worktreePath",
           (SELECT source_json FROM orchestration_v2_thread_forks f WHERE f.thread_id=projection_threads.thread_id) AS "forkSource",
           linked_pull_request_json AS "linkedPullRequest",
+          additional_pull_requests_json AS "additionalPullRequests",
           latest_turn_id AS "latestTurnId",
           created_at AS "createdAt",
           updated_at AS "updatedAt",
@@ -487,6 +492,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           worktree_path AS "worktreePath",
           (SELECT source_json FROM orchestration_v2_thread_forks f WHERE f.thread_id=projection_threads.thread_id) AS "forkSource",
           linked_pull_request_json AS "linkedPullRequest",
+          additional_pull_requests_json AS "additionalPullRequests",
           latest_turn_id AS "latestTurnId",
           created_at AS "createdAt",
           updated_at AS "updatedAt",
@@ -925,6 +931,7 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
           (SELECT source_thread_id FROM orchestration_v2_pending_merge_backs b WHERE b.thread_id=projection_threads.thread_id) AS "pendingMergeBackFrom",
           (SELECT source_json FROM orchestration_v2_thread_forks f WHERE f.thread_id=projection_threads.thread_id) AS "forkSource",
           linked_pull_request_json AS "linkedPullRequest",
+          additional_pull_requests_json AS "additionalPullRequests",
           latest_turn_id AS "latestTurnId",
           created_at AS "createdAt",
           updated_at AS "updatedAt",
@@ -1656,6 +1663,9 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
                 ...(row.linkedPullRequest === null
                   ? {}
                   : { linkedPullRequest: row.linkedPullRequest }),
+                ...(row.additionalPullRequests
+                  ? { additionalPullRequests: row.additionalPullRequests }
+                  : {}),
                 latestTurn: latestTurnByThread.get(row.threadId) ?? null,
                 createdAt: row.createdAt,
                 updatedAt: row.updatedAt,
@@ -1875,6 +1885,9 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
                   ...(row.linkedPullRequest === null
                     ? {}
                     : { linkedPullRequest: row.linkedPullRequest }),
+                  ...(row.additionalPullRequests
+                    ? { additionalPullRequests: row.additionalPullRequests }
+                    : {}),
                   latestTurn: latestTurnByThread.get(row.threadId) ?? null,
                   createdAt: row.createdAt,
                   updatedAt: row.updatedAt,
@@ -2016,6 +2029,9 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
                       ...(row.linkedPullRequest === null
                         ? {}
                         : { linkedPullRequest: row.linkedPullRequest }),
+                      ...(row.additionalPullRequests
+                        ? { additionalPullRequests: row.additionalPullRequests }
+                        : {}),
                       latestTurn: latestTurnByThread.get(row.threadId) ?? null,
                       createdAt: row.createdAt,
                       updatedAt: row.updatedAt,
@@ -2167,6 +2183,9 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
                   ...(row.linkedPullRequest === null
                     ? {}
                     : { linkedPullRequest: row.linkedPullRequest }),
+                  ...(row.additionalPullRequests
+                    ? { additionalPullRequests: row.additionalPullRequests }
+                    : {}),
                   latestTurn: latestTurnByThread.get(row.threadId) ?? null,
                   createdAt: row.createdAt,
                   updatedAt: row.updatedAt,
@@ -2429,6 +2448,9 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
         ...(threadRow.value.linkedPullRequest === null
           ? {}
           : { linkedPullRequest: threadRow.value.linkedPullRequest }),
+        ...(threadRow.value.additionalPullRequests
+          ? { additionalPullRequests: threadRow.value.additionalPullRequests }
+          : {}),
         latestTurn: Option.isSome(latestTurnRow) ? mapLatestTurn(latestTurnRow.value) : null,
         createdAt: threadRow.value.createdAt,
         updatedAt: threadRow.value.updatedAt,
@@ -2581,6 +2603,9 @@ const makeProjectionSnapshotQuery = Effect.gen(function* () {
         ...(threadRow.value.linkedPullRequest === null
           ? {}
           : { linkedPullRequest: threadRow.value.linkedPullRequest }),
+        ...(threadRow.value.additionalPullRequests
+          ? { additionalPullRequests: threadRow.value.additionalPullRequests }
+          : {}),
         latestTurn: Option.isSome(latestTurnRow) ? mapLatestTurn(latestTurnRow.value) : null,
         createdAt: threadRow.value.createdAt,
         updatedAt: threadRow.value.updatedAt,

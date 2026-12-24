@@ -300,7 +300,12 @@ export function projectEvent(
             worktreePath: payload.worktreePath,
             ...(payload.sideChatOf ? { sideChatOf: payload.sideChatOf } : {}),
             ...(payload.forkedFrom ? { forkedFrom: payload.forkedFrom } : {}),
-            ...(payload.linkedPullRequest ? { linkedPullRequest: payload.linkedPullRequest } : {}),
+            ...(payload.linkedPullRequest
+              ? {
+                  linkedPullRequest: payload.linkedPullRequest,
+                  additionalPullRequests: payload.additionalPullRequests ?? null,
+                }
+              : {}),
             latestTurn: null,
             createdAt: payload.createdAt,
             updatedAt: payload.updatedAt,
@@ -478,7 +483,10 @@ export function projectEvent(
               : {}),
             ...(payload.worktreePath !== undefined ? { worktreePath: payload.worktreePath } : {}),
             ...(payload.linkedPullRequest !== undefined
-              ? { linkedPullRequest: payload.linkedPullRequest }
+              ? {
+                  linkedPullRequest: payload.linkedPullRequest,
+                  additionalPullRequests: payload.additionalPullRequests ?? null,
+                }
               : {}),
             updatedAt: payload.updatedAt,
           }),

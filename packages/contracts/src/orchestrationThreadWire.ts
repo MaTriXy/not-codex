@@ -3,7 +3,14 @@ import { isRow, type Row, snapshotStrings, withSnapshotWire } from "./orchestrat
 
 // Only visit direct fields of known records. In particular, opaque activity
 // payloads, attachments and provider options may have their own numeric IDs.
-const lists = ["messages", "activities", "proposedPlans", "checkpoints", "waitingRuns"];
+const lists = [
+  "messages",
+  "activities",
+  "proposedPlans",
+  "checkpoints",
+  "waitingRuns",
+  "additionalPullRequests",
+];
 const records = ["session", "latestTurn", "linkedPullRequest", "titleRegeneration"];
 
 function visitIds(row: Row, visit: (row: Row, key: string) => void) {

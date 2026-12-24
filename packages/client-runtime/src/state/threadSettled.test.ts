@@ -36,6 +36,30 @@ describe("settlementPullRequestState", () => {
   const closed = { number: 42, url, state: "closed" as const };
   const merged = { ...closed, state: "merged" as const, terminalAt: FRESH };
 
+  it("keeps unfinished batches active and uses the latest owned outcome", () => {
+    const other = { ...link, number: 43, url: url.replace("42", "43") };
+    const multiple = { ...thread, additionalPullRequests: [other] };
+    const later = { ...other, state: "closed" as const, terminalAt: NOW };
+    expect(settlementPullRequestState(multiple, merged, merged)).toBeNull();
+    expect(
+      settlementPullRequestState(multiple, merged, merged, [{ ...later, state: "open" }]),
+    ).toBe("open");
+    expect(settlementPullRequestState(multiple, merged, merged, [later])).toBe("closed");
+    expect(
+      settlementPullRequestState(
+        { ...thread, additionalPullRequests: [{ ...other, source: "agent" }] },
+        merged,
+        merged,
+        [later],
+      ),
+    ).toBe("merged");
+    expect(
+      settlementPullRequestState(multiple, merged, merged, [
+        { ...later, url: later.url.replace("owner", "fork") },
+      ]),
+    ).toBeNull();
+  });
+
   it("shares branch evidence only with threads linked before the merge", () => {
     expect(settlementPullRequestState(thread, merged, closed)).toBe("merged");
     const agent = { ...thread, linkedPullRequest: { ...link, source: "agent" as const } };

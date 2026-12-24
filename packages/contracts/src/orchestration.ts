@@ -470,6 +470,7 @@ export const OrchestrationThread = Schema.Struct({
   branch: Schema.NullOr(TrimmedNonEmptyString),
   worktreePath: Schema.NullOr(TrimmedNonEmptyString),
   linkedPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
+  additionalPullRequests: Schema.optional(Schema.NullOr(Schema.Array(ThreadLinkedPullRequest))),
   latestTurn: Schema.NullOr(OrchestrationLatestTurn),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
@@ -566,6 +567,7 @@ export const OrchestrationThreadShell = Schema.Struct({
   branch: Schema.NullOr(TrimmedNonEmptyString),
   worktreePath: Schema.NullOr(TrimmedNonEmptyString),
   linkedPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
+  additionalPullRequests: Schema.optional(Schema.NullOr(Schema.Array(ThreadLinkedPullRequest))),
   latestTurn: Schema.NullOr(OrchestrationLatestTurn),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
@@ -628,6 +630,7 @@ export const OrchestrationThreadShellPatch = Schema.Struct({
   branch: Schema.optionalKey(OrchestrationThreadShell.fields.branch),
   worktreePath: Schema.optionalKey(OrchestrationThreadShell.fields.worktreePath),
   linkedPullRequest: OrchestrationThreadShell.fields.linkedPullRequest,
+  additionalPullRequests: OrchestrationThreadShell.fields.additionalPullRequests,
   latestTurn: Schema.optionalKey(OrchestrationThreadShell.fields.latestTurn),
   createdAt: Schema.optionalKey(OrchestrationThreadShell.fields.createdAt),
   updatedAt: Schema.optionalKey(OrchestrationThreadShell.fields.updatedAt),
@@ -954,6 +957,15 @@ const ThreadMetaUpdateCommand = Schema.Struct({
   expectedBranch: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   worktreePath: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   linkedPullRequest: Schema.optional(Schema.NullOr(ThreadPullRequestTarget)),
+  pullRequestLinks: Schema.optionalKey(
+    Schema.Struct({
+      action: Schema.Literals(["link", "unlink"]),
+      targets: Schema.Array(ThreadPullRequestTarget).check(
+        Schema.isMinLength(1),
+        Schema.isMaxLength(25),
+      ),
+    }),
+  ),
 }).check(
   Schema.makeFilter(
     (input) =>
@@ -1683,6 +1695,7 @@ export const ThreadCreatedPayload = Schema.Struct({
   sideChatOf: Schema.optional(ThreadSideChatSource),
   forkedFrom: Schema.optional(ThreadForkSource),
   linkedPullRequest: Schema.optional(ThreadLinkedPullRequest),
+  additionalPullRequests: Schema.optional(Schema.NullOr(Schema.Array(ThreadLinkedPullRequest))),
   threadId: ThreadId,
   projectId: ProjectId,
   title: TrimmedNonEmptyString,
@@ -1781,6 +1794,7 @@ export const ThreadMetaUpdatedPayload = Schema.Struct({
   branch: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   worktreePath: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   linkedPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
+  additionalPullRequests: Schema.optional(Schema.NullOr(Schema.Array(ThreadLinkedPullRequest))),
   updatedAt: IsoDateTime,
 });
 
