@@ -1,3 +1,7 @@
+import {
+  hasDismissedResumeCompaction,
+  resumeCompactionAvailableAtMs,
+} from "@notcodex/shared/claudeCompaction";
 import type { OrchestrationThreadActivity, ThreadTokenUsageSnapshot } from "@notcodex/contracts";
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -117,4 +121,24 @@ export function formatContextWindowTokens(value: number | null): string {
     return `${Math.round(value / 1_000)}k`;
   }
   return `${(value / 1_000_000).toFixed(1).replace(/\.0$/, "")}m`;
+}
+
+/** Determine the deadline once per idle history, independent of composer keystrokes. */
+export function compactBeforeSendOffer(
+  activities: ReadonlyArray<OrchestrationThreadActivity>,
+  lastUserText: string | undefined,
+  turnId: OrchestrationThreadActivity["turnId"],
+) {
+  if (!turnId || !lastUserText || /^\/compact(?:\s|$)/iu.test(lastUserText.trim())) return null;
+  const usage = deriveLatestContextWindowSnapshot(activities);
+  if (!usage) return null;
+  const deadline = resumeCompactionAvailableAtMs({ provider: "claudeAgent", ...usage });
+  if (deadline === null || hasDismissedResumeCompaction(activities)) return null;
+  const report = activities.findLast(
+    (activity) =>
+      activity.kind === "context-window.updated" || activity.kind === "context-compaction",
+  );
+  if (report?.kind !== "context-window.updated") return null;
+  if (report?.turnId !== turnId) return null;
+  return { tokens: usage.usedTokens, deadline, turnId };
 }

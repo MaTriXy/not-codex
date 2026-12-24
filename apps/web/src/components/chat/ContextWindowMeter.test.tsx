@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { deriveLatestContextWindowSnapshot } from "~/lib/contextWindow";
+import { deriveLatestContextWindowSnapshot } from "@notcodex/client-runtime/state/contextWindow";
 import { ContextWindowMeter } from "./ContextWindowMeter";
 
 vi.mock("../ui/popover", () => ({

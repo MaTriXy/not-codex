@@ -1,3 +1,6 @@
+import type { ModelSelection, OrchestrationThread, TurnId } from "@notcodex/contracts";
+import { modelSelectionsEqual } from "./model.ts";
+
 /**
  * Copy for Claude's resume compaction dialog, shared by the server adapter
  * (which asks the question) and the web client (which recognizes the
@@ -51,4 +54,47 @@ export function shouldOfferResumeCompaction(
 ): boolean {
   const deadline = resumeCompactionAvailableAtMs(input);
   return deadline !== null && Date.parse(input.now) >= deadline;
+}
+
+export function hasDismissedResumeCompaction(
+  activities: ReadonlyArray<{ readonly kind: string; readonly payload: unknown }>,
+): boolean {
+  return activities.some((activity) => {
+    if (activity.kind !== "user-input.resolved") return false;
+    const payload = activity.payload;
+    if (!payload || typeof payload !== "object") return false;
+    const answers = (payload as { readonly answers?: unknown }).answers;
+    if (!answers || typeof answers !== "object" || Array.isArray(answers)) return false;
+
+    return Object.entries(answers).some(
+      ([question, answer]) =>
+        isClaudeResumeCompactionQuestion(question) &&
+        answer === CLAUDE_RESUME_COMPACTION_NEVER_ANSWER,
+    );
+  });
+}
+
+// Bind a compact-and-send request to the exact conversation shown by the client.
+export function canCompactBeforeSend(
+  thread: Pick<
+    OrchestrationThread,
+    "session" | "latestTurn" | "modelSelection" | "providerSwitchTarget"
+  >,
+  selection: ModelSelection | undefined,
+  turnId: TurnId,
+  text: string,
+): boolean {
+  const session = thread.session;
+  return (
+    !text.trimStart().startsWith("/") &&
+    !thread.providerSwitchTarget &&
+    thread.latestTurn?.state === "completed" &&
+    thread.latestTurn.turnId === turnId &&
+    session?.providerName === "claudeAgent" &&
+    session.providerInstanceId === thread.modelSelection.instanceId &&
+    !session.activeTurnId &&
+    ["idle", "ready", "stopped"].includes(session.status) &&
+    !!selection &&
+    modelSelectionsEqual(selection, thread.modelSelection)
+  );
 }

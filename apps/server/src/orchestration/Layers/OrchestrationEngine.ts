@@ -1,3 +1,4 @@
+import { canCompactBeforeSend } from "@notcodex/shared/claudeCompaction";
 import { canCloseThread, closeState } from "../../orchestration-v2/PendingThreadClose.ts";
 import { peerSource } from "../../peer/FollowUp.ts";
 import {
@@ -275,6 +276,7 @@ const makeOrchestrationEngine = Effect.gen(function* () {
                     : "start_immediately");
           const requested = command.dispatchMode;
           if (
+            request?.compactBeforeSend !== command.compactBeforeSend ||
             !!request?.freshContext !== !!command.freshContext ||
             messageId !== command.messageId ||
             (requested.type === "restart_active" &&
@@ -732,7 +734,8 @@ const makeOrchestrationEngine = Effect.gen(function* () {
           canonicalCommand.type === "thread.settle" ||
           canonicalCommand.type === "thread.snooze" ||
           (canonicalCommand.type === "message.dispatch" &&
-            (canonicalCommand.dispatchMode.type === "restart_active" ||
+            (canonicalCommand.compactBeforeSend !== undefined ||
+              canonicalCommand.dispatchMode.type === "restart_active" ||
               canonicalCommand.dispatchMode.type === "steer_active" ||
               (canonicalCommand.dispatchMode.type === "start_immediately" &&
                 commandReadModel.threads.some(
@@ -743,6 +746,35 @@ const makeOrchestrationEngine = Effect.gen(function* () {
                 ))))
             ? yield* sink.threadControl(canonicalCommand.threadId)
             : undefined;
+        if (canonicalCommand.type === "message.dispatch" && canonicalCommand.compactBeforeSend) {
+          const thread = commandReadModel.threads.find((t) => t.id === canonicalCommand.threadId);
+          if (
+            canonicalCommand.dispatchMode.type !== "queue_after_active" ||
+            canonicalCommand.createdBy !== "user" ||
+            !["mobile", "web"].includes(canonicalCommand.creationSource) ||
+            canonicalCommand.freshContext ||
+            canonicalCommand.sourcePlanRef ||
+            (!canonicalCommand.text.trim() && !canonicalCommand.attachments.length) ||
+            !thread ||
+            !canCompactBeforeSend(
+              thread,
+              canonicalCommand.modelSelection,
+              canonicalCommand.compactBeforeSend,
+              canonicalCommand.text,
+            ) ||
+            !control ||
+            control.hasActiveRun ||
+            control.hasWaitingRun ||
+            control.hasQueuedRun ||
+            control.hasOpenRequest ||
+            projectionSnapshotQuery.hasBackgroundWork?.(thread.id) ||
+            projectionSnapshotQuery.getBackgroundWait?.(thread.id)
+          )
+            return yield* new OrchestrationCommandInvariantError({
+              commandType: canonicalCommand.type,
+              detail: "Cannot compact before sending. Check the Claude session and pending work.",
+            });
+        }
         if (envelope.afterRun) {
           const changed = new OrchestrationCommandInvariantError({
             commandType: canonicalCommand.type,

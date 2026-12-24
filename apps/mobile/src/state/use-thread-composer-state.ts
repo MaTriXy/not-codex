@@ -3,6 +3,9 @@ import {
   disarmFreshSession,
   freshSessionArms,
 } from "@notcodex/client-runtime/state/threads";
+import { deadlineStore } from "@notcodex/client-runtime/clock";
+import { compactBeforeSendOffer } from "@notcodex/client-runtime/state/contextWindow";
+import { canCompactBeforeSend } from "@notcodex/shared/claudeCompaction";
 import { isClearComposerCommand } from "@notcodex/shared/composerTrigger";
 import { parseSideChatCommand } from "@notcodex/shared/sideChat";
 import { useStartSideChat } from "./use-start-side-chat";
@@ -20,11 +23,12 @@ import {
 import { threadEnvironment } from "./threads";
 import { useAtomCommand } from "./use-atom-command";
 import { useAtomValue } from "@effect/atom-react";
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 
 import {
   CommandId,
   MessageId,
+  isProviderAvailable,
   type EnvironmentId,
   type ModelSelection,
   type ProviderInteractionMode,
@@ -53,6 +57,7 @@ import {
   composerDraftsAtom,
   ensureComposerDraftsLoaded,
   getComposerDraftSnapshot,
+  sameDraftAttachmentIds,
   removeComposerDraftAttachment,
   setComposerDraftText,
   updateComposerDraftSettings,
@@ -64,6 +69,12 @@ import { useThreadSelection } from "../state/use-thread-selection";
 import { useEnvironmentServerConfig } from "./entities";
 import { enqueueThreadOutboxMessage, mobileMessageDispatchSource } from "./thread-outbox";
 import { useThreadOutboxMessages } from "./use-thread-outbox";
+
+export type ThreadSendMode =
+  | "compact_before_send"
+  | "queue_after_active"
+  | "restart_active"
+  | RestartProviderOption;
 
 export function appendReviewCommentToDraft(input: {
   readonly environmentId: EnvironmentId;
@@ -184,6 +195,66 @@ export function useThreadComposerState(
     selectedThreadShell.interactionMode === interactionMode &&
     (draftAttachments.length > 0 ? capabilities.queuedImages : draftMessage.trim()),
   );
+  const compactOffer = useMemo(() => {
+    const thread = selectedThreadDetail;
+    if (
+      !capabilities?.compactBeforeSend ||
+      !thread?.latestTurn ||
+      thread.latestTurn.state !== "completed" ||
+      activeWorkStartedAt ||
+      armed ||
+      thread.pendingMergeBackFrom ||
+      thread.waitingRuns?.length ||
+      selectedThreadQueueCount ||
+      selectedThreadShell?.hasPendingApprovals ||
+      selectedThreadShell?.hasPendingUserInput ||
+      !canCompactBeforeSend(thread, thread.modelSelection, thread.latestTurn.turnId, "")
+    )
+      return null;
+    const provider = config?.providers.find(
+      (entry) => entry.instanceId === thread.modelSelection.instanceId,
+    );
+    if (
+      !provider?.enabled ||
+      !provider.installed ||
+      provider.driver !== "claudeAgent" ||
+      !isProviderAvailable(provider) ||
+      !provider.slashCommands.some((command) => command.name === "compact")
+    )
+      return null;
+    return compactBeforeSendOffer(
+      thread.activities,
+      thread.messages.findLast((message) => message.role === "user")?.text,
+      thread.latestTurn.turnId,
+    );
+  }, [
+    capabilities?.compactBeforeSend,
+    selectedThreadDetail,
+    activeWorkStartedAt,
+    armed,
+    selectedThreadQueueCount,
+    selectedThreadShell?.hasPendingApprovals,
+    selectedThreadShell?.hasPendingUserInput,
+    config?.providers,
+  ]);
+  const deadline = useMemo(
+    () => deadlineStore(compactOffer?.deadline ?? null),
+    [compactOffer?.deadline],
+  );
+  const due = useSyncExternalStore(deadline.subscribe, deadline.getSnapshot, deadline.getSnapshot);
+  const compactBeforeSend =
+    canQueueMessage &&
+    due &&
+    compactOffer &&
+    selectedThreadDetail &&
+    canCompactBeforeSend(
+      selectedThreadDetail,
+      modelSelection ?? undefined,
+      compactOffer.turnId,
+      draftMessage,
+    )
+      ? compactOffer
+      : null;
   const currentSession = (selectedThreadDetail ?? selectedThreadShell)?.session;
   const restartTurnId =
     canQueueMessage &&
@@ -244,7 +315,7 @@ export function useThreadComposerState(
   );
 
   const onSendMessage = useCallback(
-    async (mode?: "queue_after_active" | "restart_active" | RestartProviderOption) => {
+    async (mode?: ThreadSendMode) => {
       if (!selectedThreadShell) {
         return null;
       }
@@ -263,6 +334,20 @@ export function useThreadComposerState(
         return null;
       }
 
+      const compact = mode === "compact_before_send";
+      if (
+        compact &&
+        (!compactBeforeSend ||
+          !selectedThreadDetail ||
+          appAtomRegistry.get(freshSessionArms).has(threadKey) ||
+          !canCompactBeforeSend(
+            selectedThreadDetail,
+            resolveDraftModel(draft.modelSelection, thread.modelSelection),
+            compactBeforeSend.turnId,
+            text,
+          ))
+      )
+        return null;
       // Older environments can expose a provider command with the same name.
       const question = parseSideChatCommand(
         text,
@@ -300,6 +385,7 @@ export function useThreadComposerState(
         return null;
       }
       const queueAfterActive =
+        compact ||
         mode === "queue_after_active" ||
         (!!fresh &&
           (thread.session?.status === "running" ||
@@ -367,6 +453,7 @@ export function useThreadComposerState(
           ...(restart ? { restartActive: true as const } : {}),
           ...(target ? { sourceProviderInstanceId: target.sourceProviderInstanceId } : {}),
           ...(fresh ? { freshContext: true as const } : {}),
+          ...(compact && compactBeforeSend ? { compactBeforeSend: compactBeforeSend.turnId } : {}),
           ...(queueAfterActive ? { queueAfterActive: true as const } : {}),
           text,
           attachments,
@@ -377,7 +464,12 @@ export function useThreadComposerState(
           createdAt: metadata.createdAt,
         });
         if (fresh) disarmFreshSession(appAtomRegistry, threadKey, fresh);
-        clearComposerDraftContent(threadKey);
+        const current = getComposerDraftSnapshot(threadKey);
+        if (
+          current.text === draft.text &&
+          sameDraftAttachmentIds(current.attachments, draft.attachments)
+        )
+          clearComposerDraftContent(threadKey);
         return messageId;
       } catch (error) {
         setPendingConnectionError(
@@ -393,6 +485,7 @@ export function useThreadComposerState(
       config,
       capabilities,
       canQueueMessage,
+      compactBeforeSend,
       restartTurnId,
       onNewSideChat,
       resolveDraftModel,
@@ -576,6 +669,7 @@ export function useThreadComposerState(
       !armed && !activeWorkStartedAt && config?.environment.capabilities.providerSwitch
         ? pendingHandoffLabel(selectedThreadDetail, config.providers)
         : null,
+    compactBeforeSendTokens: compactBeforeSend?.tokens,
     cancelFreshSession:
       armed && selectedThreadKey
         ? () => disarmFreshSession(appAtomRegistry, selectedThreadKey, armed)

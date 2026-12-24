@@ -1,3 +1,4 @@
+import { MessageId } from "@notcodex/contracts";
 import type {
   OrchestrationCommand,
   OrchestrationEvent,
@@ -114,13 +115,14 @@ export const dispatchMessage = Effect.fn("ThreadMessageIntake.dispatch")(functio
     (command.type === "message.dispatch" && command.dispatchMode.type === "queue_after_active")
       ? { queueAfterActive: true as const }
       : {};
+  const base = {
+    aggregateKind: "thread" as const,
+    aggregateId: command.threadId,
+    occurredAt: createdAt,
+    commandId: command.commandId,
+  };
   const userMessageEvent: Omit<OrchestrationEvent, "sequence"> = {
-    ...(yield* withEventBase({
-      aggregateKind: "thread",
-      aggregateId: command.threadId,
-      occurredAt: createdAt,
-      commandId: command.commandId,
-    })),
+    ...(yield* withEventBase(base)),
     type: "thread.message-sent",
     payload: {
       threadId: command.threadId,
@@ -136,12 +138,7 @@ export const dispatchMessage = Effect.fn("ThreadMessageIntake.dispatch")(functio
     },
   };
   const turnStartRequestedEvent: Omit<OrchestrationEvent, "sequence"> = {
-    ...(yield* withEventBase({
-      aggregateKind: "thread",
-      aggregateId: command.threadId,
-      occurredAt: createdAt,
-      commandId: command.commandId,
-    })),
+    ...(yield* withEventBase(base)),
     causationEventId: userMessageEvent.eventId,
     type: "thread.turn-start-requested",
     payload: {
@@ -153,6 +150,9 @@ export const dispatchMessage = Effect.fn("ThreadMessageIntake.dispatch")(functio
         : {}),
       ...(waitForTurn && !steer ? { queuedFrom: { type: "start_immediately" as const } } : {}),
       ...(deferredLaunch ? { deferredLaunch } : {}),
+      ...(command.type === "message.dispatch" && command.compactBeforeSend
+        ? { compactBeforeSend: command.compactBeforeSend }
+        : {}),
       ...(command.freshContext ? { freshContext: true } : {}),
       ...(command.type === "message.dispatch" ? { creationSource: command.creationSource } : {}),
       ...(command.modelSelection !== undefined ? { modelSelection: command.modelSelection } : {}),
@@ -164,6 +164,43 @@ export const dispatchMessage = Effect.fn("ThreadMessageIntake.dispatch")(functio
     },
   };
   const lifecycleResetEvents = yield* threadActivityEvents(command, targetThread, createdAt);
+  // Commit both requests together. Keep the user's request last so its ID
+  // owns the receipt, and let the existing queue hold it on provider failure.
+  if (command.type === "message.dispatch" && command.compactBeforeSend) {
+    const message = yield* withEventBase(base);
+    const messageId = MessageId.make(message.eventId);
+    lifecycleResetEvents.push(
+      {
+        ...message,
+        type: "thread.message-sent",
+        payload: {
+          threadId: command.threadId,
+          messageId,
+          role: "user",
+          text: "/compact",
+          attachments: [],
+          turnId: null,
+          streaming: false,
+          createdAt,
+          updatedAt: createdAt,
+        },
+      },
+      {
+        ...(yield* withEventBase(base)),
+        causationEventId: message.eventId,
+        type: "thread.turn-start-requested",
+        payload: {
+          threadId: command.threadId,
+          messageId,
+          createdAt,
+          creationSource: command.creationSource,
+          modelSelection: targetThread.modelSelection,
+          runtimeMode: targetThread.runtimeMode,
+          interactionMode: targetThread.interactionMode,
+        },
+      },
+    );
+  }
   return [
     ...lifecycleResetEvents,
     userMessageEvent,

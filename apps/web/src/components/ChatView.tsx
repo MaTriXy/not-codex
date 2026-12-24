@@ -324,7 +324,10 @@ import {
   hasDismissedResumeCompaction,
   resumeCompactionAvailableAtMs,
 } from "./chat/ContextWindowMeter.logic";
-import { deriveLatestContextWindowSnapshot, formatContextWindowTokens } from "../lib/contextWindow";
+import {
+  deriveLatestContextWindowSnapshot,
+  formatContextWindowTokens,
+} from "@notcodex/client-runtime/state/contextWindow";
 import { ServerUpdateAction } from "./ServerUpdateAction";
 import {
   DRAFT_HERO_TRANSITION_ANIMATION_ID,

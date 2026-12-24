@@ -8373,6 +8373,16 @@
       "sha": "ed405b837c46625e7451c667b9cc163ab524524d",
       "disposition": "defer",
       "notes": "Remove the minute subscription from ChatView. Update the compaction suggestion at its deadline. Diff comment editing and other subscriptions remain open."
+    },
+    {
+      "sha": "754e1d1534ce38a21927756cabcaad1d67f944fc",
+      "disposition": "port",
+      "notes": "Offer compact before send on mobile for a large idle Claude session. Write the turn ID into one durable outbox item. V2 commits the maintenance turn and queued prompt together."
+    },
+    {
+      "sha": "462eeac63bb3573d9efca2311d8b9d9b740c2fd3",
+      "disposition": "port",
+      "notes": "Show a separate Compact and send action beside the normal Send control. Preserve full history by default. Suppress the offer during handoff, a fresh session, a queue or pending input."
     }
   ]
 }

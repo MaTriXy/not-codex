@@ -170,7 +170,10 @@ import type { UnifiedSettings } from "@notcodex/contracts/settings";
 import type { SessionPhase, Thread } from "../../types";
 import type { PendingUserInputDraftAnswer } from "../../pendingUserInput";
 import type { PendingApproval, PendingUserInput } from "../../session-logic";
-import { type ContextWindowSnapshot, formatProviderDisplayName } from "../../lib/contextWindow";
+import {
+  type ContextWindowSnapshot,
+  formatProviderDisplayName,
+} from "@notcodex/client-runtime/state/contextWindow";
 import {
   formatProviderSkillDisplayName,
   providerForSkillMenu,

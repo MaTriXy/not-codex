@@ -1210,6 +1210,71 @@ describe("ProviderCommandReactor", () => {
 
   const wakeSelection = { instanceId: ProviderInstanceId.make("team-claude"), model: "original" };
 
+  it.each(["send", "failure", "busy", "stale", "fresh", "switched", "command"] as const)(
+    "compact before send checks the idle Claude turn (%s)",
+    async (variant) => {
+      const modelSelection = {
+        ...wakeSelection,
+        instanceId: ProviderInstanceId.make("claudeAgent"),
+      };
+      const h = await createHarness({ threadModelSelection: modelSelection });
+      const wake = backgroundWake();
+      const start = {
+        ...wake,
+        session: { ...wake.session, providerInstanceId: modelSelection.instanceId },
+      };
+      await h.runEffect(h.engine.dispatch(start));
+      if (variant !== "busy") await h.runEffect(h.engine.dispatch(finishWake(start)));
+      const command = {
+        ...queueAfterActive("compact"),
+        creationSource: "mobile" as const,
+        modelSelection: variant === "switched" ? wakeSelection : modelSelection,
+        compactBeforeSend: variant === "stale" ? asTurnId("old") : start.session.activeTurnId,
+        ...(variant === "fresh" ? { freshContext: true } : {}),
+        ...(variant === "command" ? { text: " /compact notes" } : {}),
+      };
+      if (variant !== "send" && variant !== "failure") {
+        await expect(h.runEffect(h.engine.dispatch(command))).rejects.toThrow(/compact/i);
+        expect((await h.history()).runs).toHaveLength(1);
+        expect(h.sendTurn).not.toHaveBeenCalled();
+        return;
+      }
+      if (variant === "failure")
+        h.sendTurn.mockImplementationOnce(() => Effect.die(new Error("Compaction failed.")));
+      const ack = await h.runEffect(h.engine.dispatch(command));
+      expect(await h.runEffect(h.engine.dispatch(command))).toEqual({ ...ack, replayed: true });
+      await h.drain();
+      expect(h.sendTurn.mock.calls.map(([input]) => input)).toMatchObject([{ input: "/compact" }]);
+      if (variant === "failure") {
+        await waitFor(async () => (await h.detail())?.session?.status === "error");
+        expect((await h.detail())?.waitingRuns).toMatchObject([
+          { messageId: command.messageId, queueHeld: true },
+        ]);
+        expect(h.sendTurn).toHaveBeenCalledTimes(1);
+        return;
+      }
+      expect((await h.history()).runs.slice(1)).toMatchObject([
+        { status: "running" },
+        { status: "queued", userMessageId: command.messageId },
+      ]);
+      const { compactBeforeSend: _, ...plain } = command;
+      await expect(h.runEffect(h.engine.dispatch(plain))).rejects.toThrow();
+      const compact = {
+        ...start,
+        commandId: CommandId.make("compact-start"),
+        session: { ...start.session, activeTurnId: asTurnId("turn-1") },
+      };
+      const { backgroundWake: __, ...bind } = compact;
+      await h.runEffect(h.engine.dispatch(bind));
+      await h.runEffect(h.engine.dispatch(finishWake(compact)));
+      await h.drain();
+      expect(h.sendTurn.mock.calls.map(([input]) => input)).toMatchObject([
+        { input: "/compact" },
+        { input: command.text },
+      ]);
+    },
+  );
+
   it.each(["owned", "mixed", "detached"] as const)(
     "resolves the task owner of a %s background wake",
     async (mode) => {

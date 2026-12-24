@@ -233,6 +233,7 @@ export const make = Effect.gen(function* () {
       threadWorkspaceMove: true,
       threadModelSelection: true,
       queueAfterActive: true,
+      compactBeforeSend: true,
       queuedImages: true,
       queuedRunModelEdit: true,
       queuedRunAttachmentEdit: true,
