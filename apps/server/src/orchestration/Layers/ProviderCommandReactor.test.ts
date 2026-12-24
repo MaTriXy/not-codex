@@ -7897,6 +7897,89 @@ describe("ProviderCommandReactor", () => {
     },
   );
 
+  it("cancels a lost background agent approval once and keeps ordinary and live requests", async () => {
+    const options = {
+      baseDir: NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-recover-approval-")),
+      fileBacked: true,
+    };
+    const first = await createHarness(options);
+    const { threadId, createdAt } = turnFor("thread-1");
+    for (const id of ["ordinary", "background"]) {
+      await first.runEffect(
+        first.engine.dispatch({
+          type: "thread.activity.append",
+          threadId,
+          createdAt,
+          commandId: CommandId.make("open-" + id),
+          activity: {
+            id: EventId.make(id),
+            kind: "approval.requested",
+            tone: "approval",
+            summary: "Permission request",
+            turnId: null,
+            createdAt,
+            payload: {
+              requestId: id,
+              requestKind: "command",
+              ...(id === "background"
+                ? { backgroundAgent: { taskId: "review", title: "Check changes" } }
+                : {}),
+            },
+          },
+        }),
+      );
+    }
+    await closeHarness();
+    const connected = await createHarness({
+      ...options,
+      liveSessions: [
+        {
+          threadId,
+          status: "ready",
+          provider: ProviderDriverKind.make("claudeAgent"),
+          providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+          runtimeMode: "approval-required",
+          createdAt,
+          updatedAt: createdAt,
+        },
+      ],
+    });
+    await connected.drain();
+    expect(
+      (await connected.detail())?.activities.filter((a) => a.kind === "approval.resolved"),
+    ).toHaveLength(0);
+    await closeHarness();
+    for (let n = 0; n < 2; n++) {
+      const restored = await createHarness(options);
+      await waitFor(
+        async () =>
+          !!(await restored.detail())?.activities.some((a) => a.kind === "approval.resolved"),
+        3000,
+      );
+      await restored.drain();
+      expect(
+        (await restored.detail())?.activities.filter((a) => a.kind === "approval.resolved"),
+      ).toMatchObject([
+        {
+          turnId: null,
+          payload: {
+            requestId: "background",
+            decision: "cancel",
+            backgroundAgent: { taskId: "review" },
+          },
+        },
+      ]);
+      expect(restored.respondToRequest).not.toHaveBeenCalled();
+      const sql = await restored.peerSql();
+      expect(
+        await restored.runEffect(
+          sql`SELECT request_id FROM projection_pending_approvals WHERE status='pending'`,
+        ),
+      ).toEqual([{ request_id: "ordinary" }]);
+      await closeHarness();
+    }
+  });
+
   it.each(["answer", "stop", "direct", "parent", "multiple", "parent-stop"] as const)(
     "recovers a saved question after restart for %s",
     async (mode) => {

@@ -460,7 +460,14 @@ const ContentDeltaPayload = Schema.Struct({
 });
 export type ContentDeltaPayload = typeof ContentDeltaPayload.Type;
 
+const BackgroundAgent = Schema.Struct({
+  taskId: RuntimeTaskId,
+  title: TrimmedNonEmptyStringSchema,
+});
+export type BackgroundAgent = typeof BackgroundAgent.Type;
+
 const RequestOpenedPayload = Schema.Struct({
+  backgroundAgent: Schema.optional(BackgroundAgent),
   requestType: CanonicalRequestType,
   detail: Schema.optional(TrimmedNonEmptyStringSchema),
   args: Schema.optional(Schema.Unknown),
@@ -468,6 +475,7 @@ const RequestOpenedPayload = Schema.Struct({
 export type RequestOpenedPayload = typeof RequestOpenedPayload.Type;
 
 const RequestResolvedPayload = Schema.Struct({
+  backgroundAgent: Schema.optional(BackgroundAgent),
   requestType: CanonicalRequestType,
   decision: Schema.optional(TrimmedNonEmptyStringSchema),
   resolution: Schema.optional(Schema.Unknown),

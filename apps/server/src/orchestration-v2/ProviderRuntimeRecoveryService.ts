@@ -108,6 +108,61 @@ export const makeProviderRuntimeRecovery = Effect.gen(function* () {
     }
   });
 
+  // Session-scoped approvals have no running attempt to interrupt. Only
+  // expire requests from lost agents that predate this activation.
+  const expireAgentApprovals = Effect.fn("ProviderRuntimeRecovery.expireAgentApprovals")(function* (
+    through: number,
+  ) {
+    const pending = yield* sql<{
+      threadId: ThreadId;
+      requestId: string;
+      taskId: string;
+      title: string;
+      requestKind: string | null;
+      activityId: string;
+    }>`
+      SELECT p.thread_id AS threadId,p.request_id AS requestId,a.activity_id AS activityId,
+        json_extract(a.payload_json,'$.backgroundAgent.taskId') AS taskId,
+        json_extract(a.payload_json,'$.backgroundAgent.title') AS title,
+        json_extract(a.payload_json,'$.requestKind') AS requestKind
+      FROM projection_pending_approvals p
+      JOIN projection_threads t ON t.thread_id=p.thread_id AND t.deleted_at IS NULL
+      JOIN projection_thread_activities a ON a.thread_id=p.thread_id AND a.kind='approval.requested'
+        AND a.turn_id IS NULL AND json_extract(a.payload_json,'$.requestId')=p.request_id
+      WHERE p.status='pending' AND p.turn_id IS NULL
+        AND json_type(a.payload_json,'$.backgroundAgent.taskId')='text'
+        AND EXISTS(SELECT 1 FROM orchestration_events e WHERE e.aggregate_kind='thread'
+          AND e.stream_id=p.thread_id AND e.sequence<=${through} AND e.event_type='thread.activity-appended'
+          AND json_extract(e.payload_json,'$.activity.id')=a.activity_id)`;
+    if (!pending.length) return;
+    const live = new Set((yield* providerService.listSessions()).map((s) => s.threadId));
+    const createdAt = DateTime.formatIso(yield* DateTime.now);
+    for (const { threadId, requestId, taskId, title, requestKind, activityId } of pending) {
+      if (live.has(threadId)) continue;
+      const id = "expired-agent-approval:" + activityId;
+      yield* orchestrationEngine.dispatch({
+        type: "thread.activity.append",
+        commandId: CommandId.make(id),
+        threadId,
+        createdAt,
+        activity: {
+          id: EventId.make(id),
+          createdAt,
+          turnId: null,
+          tone: "approval",
+          kind: "approval.resolved",
+          summary: "Background agent disconnected. Approval cancelled.",
+          payload: {
+            requestId,
+            requestKind,
+            backgroundAgent: { taskId, title },
+            decision: "cancel",
+          },
+        },
+      });
+    }
+  });
+
   // A restarted adapter can reuse an app thread for a different native
   // conversation. A claimed send without an acknowledgement cannot be
   // attributed to a live turn. Retire it locally without stopping or resending.
@@ -212,9 +267,16 @@ export const makeProviderRuntimeRecovery = Effect.gen(function* () {
       ),
     );
 
-    return interruptOrphans(through).pipe(
+    return expireAgentApprovals(through).pipe(
       Effect.catch((error) =>
-        Effect.logError("Could not reconcile interrupted provider runs", { error }),
+        Effect.logError("Could not cancel disconnected agent approvals", { error }),
+      ),
+      Effect.andThen(
+        interruptOrphans(through).pipe(
+          Effect.catch((error) =>
+            Effect.logError("Could not reconcile interrupted provider runs", { error }),
+          ),
+        ),
       ),
       Effect.andThen(
         reconcileSteers(through).pipe(

@@ -7503,6 +7503,11 @@
       "sha": "867112cda0906960f6340171c5424600a1ac1d28",
       "disposition": "port",
       "notes": "Recover unanswered user input on an acknowledged V2 attempt. Partial answers survive another restart. The final reply creates one normal message and a durable continuation on the original run. Never convert approvals or repeat a previously submitted answer."
+    },
+    {
+      "sha": "424926e287839a03ad0ecca95090303a60114677",
+      "disposition": "port",
+      "notes": "Track live Claude background agent approvals on the session. Preserve task ID and name across later turns, abort and stop. Cancel a lost agent approval on restart. Keep ordinary approvals and the independent saved question path."
     }
   ]
 }

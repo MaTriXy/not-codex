@@ -2658,6 +2658,17 @@ rotate the provider outbox in the answer transaction. Use `provider_recovery` fo
 Do not replay the answer through the old callback. Stop closes pending questions and leaves
 unrelated queued messages in place.
 
+### Claude background approvals
+
+A live Claude agent can ask for permission after its parent replies.
+Keep the agent name and command together on the web and mobile approval cards.
+Use the session policy. A nested or background agent does not own the current turn.
+A foreground agent keeps its launch turn.
+
+If the agent stops or withdraws the request, cancel that request.
+After a restart, cancel only pending background approvals that lost their session.
+Keep ordinary approvals and saved questions separate. Never convert an approval into a message.
+
 ## Continuing the review
 
 Resume the [bounded audit](./t3code-sync.md#local-audit) at `c50b0b4ef8`. The
