@@ -284,6 +284,16 @@ Open that thread to manage the new turn.
 Select **Stop** to cancel the displayed task from the parent thread.
 The parent keeps running. If the receiving server is offline, the parent retries the request.
 
+### Answer a saved question after a restart
+
+If the receiving server restarts, open the thread and look for a saved question.
+Answer each question once. Not Codex sends the questions and answers together in a new turn.
+The task keeps its original ID. The parent can still receive the final result.
+Select **Stop** to cancel the task and close its questions.
+
+Not Codex does not convert approval requests into messages.
+If the server cannot verify the interrupted turn, check the receiving thread before you continue.
+
 ### Answer a remote task question
 
 Update both servers to handle questions from the parent thread.

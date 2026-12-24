@@ -5631,8 +5631,8 @@
     },
     {
       "sha": "ddde40f37c373eea53bc14d02b1d87c18c97e1f1",
-      "disposition": "defer",
-      "notes": "Pending requests and delivery state survive a database reopen. Recovering a live provider callback or a held answer after process exit still needs the upstream recovery service."
+      "disposition": "port",
+      "notes": "Keep the original task and run open when a saved question loses its provider callback. A task answer creates a provider_recovery attempt. Parent and linked-server checks still apply. Stop closes the question without stopping another turn."
     },
     {
       "sha": "d6eac1088128a795a080d7b1e989ee274631e4d0",
@@ -7498,6 +7498,11 @@
       "sha": "741524d9605fd1a767e8ef1bc7ba7af98aba69d5",
       "disposition": "port",
       "notes": "Compare growing plan and task progress prefixes with slice equality. Assistant events already carry chunks."
+    },
+    {
+      "sha": "867112cda0906960f6340171c5424600a1ac1d28",
+      "disposition": "port",
+      "notes": "Recover unanswered user input on an acknowledged V2 attempt. Partial answers survive another restart. The final reply creates one normal message and a durable continuation on the original run. Never convert approvals or repeat a previously submitted answer."
     }
   ]
 }

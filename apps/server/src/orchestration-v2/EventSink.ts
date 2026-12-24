@@ -1,3 +1,4 @@
+import { prepareRecoveredQuestions, answerRecovered } from "./RecoveredQuestions.ts";
 import { makeTaskGrant, type PeerTaskStart } from "../peer/TaskGrant.ts";
 import { stillDelegated } from "./DelegatedFollowUp.ts";
 import { workspaceBaseRef } from "../checkpointing/Utils.ts";
@@ -311,6 +312,14 @@ export const makeEventSink = Effect.gen(function* () {
             };
           });
           const events = [...eventBases];
+          const stoppedQuestion = yield* prepareRecoveredQuestions(
+            sql,
+            outbox.runs,
+            command,
+            events,
+            commandReadModel.threads,
+          );
+
           // A parent cancellation removes only its own waiting sends. Write
           // these events before the interrupt so replay still finds the
           // original run last. A stale interrupt rolls the batch back.
@@ -791,7 +800,25 @@ export const makeEventSink = Effect.gen(function* () {
                     (command.type === "run.interrupt" && turnId === undefined)
                   ? command
                   : undefined;
-            if (nextEvent.type === "thread.turn-interrupt-requested" && cancellation) {
+            if (
+              nextEvent.type === "thread.turn-interrupt-requested" &&
+              stoppedQuestion &&
+              !queueTarget
+            ) {
+              if (
+                (command.type === "run.interrupt" || command.type === "thread.turn.interrupt") &&
+                command.holdQueue
+              )
+                yield* outbox.setQueueHeld(command.threadId, true);
+              event = {
+                ...nextEvent,
+                payload: {
+                  ...nextEvent.payload,
+                  runId: stoppedQuestion.id,
+                  turnId: stoppedQuestion.turnId,
+                },
+              };
+            } else if (nextEvent.type === "thread.turn-interrupt-requested" && cancellation) {
               const queuedMessageId = yield* outbox.cancelQueued(
                 cancellation,
                 nextEvent.occurredAt,
@@ -981,6 +1008,25 @@ export const makeEventSink = Effect.gen(function* () {
             }
             yield* outbox.record(savedEvent, command);
             yield* notices.record(savedEvent);
+            if (
+              command.type === "thread.user-input.respond" &&
+              savedEvent.type === "thread.user-input-response-requested" &&
+              savedEvent.payload.asMessage
+            ) {
+              const recovered = yield* answerRecovered(
+                sql,
+                outbox.runs,
+                nextCommandReadModel.threads.find((t) => t.id === command.threadId),
+                command,
+                savedEvent,
+              );
+              if (!recovered)
+                return yield* new OrchestrationCommandInvariantError({
+                  commandType: command.type,
+                  detail: "This question is no longer pending.",
+                });
+              events.push(...recovered);
+            }
             if (savedEvent.type === "thread.session-set" && savedEvent.payload.backgroundWake) {
               const thread = nextCommandReadModel.threads.find(
                 (t) => t.id === savedEvent.payload.threadId,

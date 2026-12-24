@@ -299,9 +299,6 @@ const runStartupPhase = <A, E, R>(phase: string, effect: Effect.Effect<A, E, R>)
     Effect.withSpan(`server.startup.${phase}`),
   );
 
-const ORPHANED_PROVIDER_SESSION_ERROR =
-  "Provider session did not survive a server restart. Send a new message to continue.";
-
 export const reconcileProviderSessions = Effect.gen(function* () {
   const crypto = yield* Crypto.Crypto;
   const directory = yield* ProviderSessionDirectory.ProviderSessionDirectory;
@@ -351,13 +348,15 @@ export const reconcileProviderSessions = Effect.gen(function* () {
       const reconciledAt = DateTime.formatIso(yield* DateTime.now);
       yield* orchestrationEngine.dispatch({
         type: "thread.session.set",
+        reconcileAfterRestart: true,
         commandId: CommandId.make(yield* crypto.randomUUIDv4),
         threadId: thread.id,
         session: {
           ...session,
           status: "error",
           activeTurnId: null,
-          lastError: ORPHANED_PROVIDER_SESSION_ERROR,
+          lastError:
+            "Provider session did not survive a server restart. Send a new message to continue.",
           updatedAt: reconciledAt,
         },
         createdAt: reconciledAt,

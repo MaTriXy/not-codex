@@ -7897,6 +7897,321 @@ describe("ProviderCommandReactor", () => {
     },
   );
 
+  it.each(["answer", "stop", "direct", "parent", "multiple", "parent-stop"] as const)(
+    "recovers a saved question after restart for %s",
+    async (mode) => {
+      const options = {
+        baseDir: NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-recover-question-")),
+        fileBacked: true,
+      };
+      const first = await createHarness(options);
+      const turn = turnFor("thread-1");
+      const instanceId = ProviderInstanceId.make("codex");
+      const { scope, input } = delegationFixture(turn, instanceId);
+      try {
+        await first.runEffect(first.engine.dispatch(turn));
+        await waitFor(async () => (await first.history()).runs[0]?.status === "running");
+        await makeActiveSessionSetter(first, turn, instanceId)("turn-1");
+        first.sendTurn.mockImplementationOnce((request) =>
+          Effect.succeed({
+            threadId: (request as { threadId: ThreadId }).threadId,
+            turnId: asTurnId("saved-child"),
+          }),
+        );
+        const tasks = await first.delegated();
+        const task =
+          mode === "direct" ? undefined : await first.runEffect(tasks.delegate(scope, input));
+        const threadId = task?.childThreadId ?? turn.threadId;
+        await waitFor(
+          async () => (await first.history(0, threadId)).runs[0]?.status === "running",
+          3000,
+        );
+        const attempt = (await first.history(0, threadId)).attempts[0]!;
+        const turnId = asTurnId(attempt.providerTurnId!);
+        if (task) await makeActiveSessionSetter(first, { ...turn, threadId }, instanceId)(turnId);
+        if (mode === "parent-stop")
+          await first.runEffect(
+            first.engine.dispatch({ ...queueAfterActive("human-followup"), threadId }),
+          );
+        await questionFixture(first, threadId, turnId).activity(1);
+        if (mode === "multiple") {
+          await first.runEffect(
+            first.engine.dispatch({
+              type: "thread.activity.append",
+              threadId,
+              commandId: CommandId.make("question2"),
+              createdAt: turn.createdAt,
+              activity: {
+                id: EventId.make("q2"),
+                turnId,
+                kind: "user-input.requested",
+                tone: "info",
+                summary: "Question",
+                createdAt: turn.createdAt,
+                payload: {
+                  requestId: "second",
+                  questions: [
+                    {
+                      id: "shape",
+                      question: "Which shape?",
+                      header: "Shape",
+                      options: [],
+                      multiSelect: false,
+                    },
+                  ],
+                },
+              },
+            }),
+          );
+        }
+        const live = {
+          ...first.runtimeSessions[0]!,
+          status: "running" as const,
+          activeTurnId: asTurnId("turn-1"),
+          providerInstanceId: instanceId,
+        };
+        await closeHarness();
+        let h = await createHarness({
+          ...options,
+          ...(mode.startsWith("parent") ? { liveSessions: [live] } : {}),
+        });
+        await waitFor(
+          async () => (await h.history(0, threadId)).attempts[0]?.status === "interrupted",
+          3000,
+        );
+        expect((await h.history(0, threadId)).runs[0]?.status).toBe("running");
+        await h.runEffect(
+          h.engine.dispatch({
+            type: "thread.session.set",
+            commandId: CommandId.make("disconnected"),
+            reconcileAfterRestart: true,
+            threadId,
+            createdAt: turn.createdAt,
+            session: {
+              threadId,
+              status: "error",
+              activeTurnId: null,
+              lastError: "Disconnected",
+              providerName: "codex",
+              providerInstanceId: instanceId,
+              runtimeMode: "approval-required",
+              updatedAt: turn.createdAt,
+            },
+          }),
+        );
+        const command = {
+          type: "thread.user-input.respond",
+          threadId,
+          commandId: CommandId.make("answer"),
+          requestId: asApprovalRequestId("native-id"),
+          answers: { color: "Blue" },
+          createdAt: "2026-12-24T00:00:00.000Z",
+        } as const;
+        if (task) {
+          delegationFixture(turn, instanceId);
+          const current = await h.delegated();
+          expect(await h.runEffect(current.status(scope, task.taskId))).toMatchObject({
+            workState: "needs_input",
+            status: "running",
+          });
+        }
+        const childCalls = () =>
+          h.sendTurn.mock.calls.filter(
+            ([request]) => (request as { threadId: ThreadId }).threadId === threadId,
+          );
+        if (mode === "stop" || mode === "parent-stop") {
+          if (task && mode === "parent-stop") {
+            const current = await h.delegated();
+            await h.runEffect(current.cancel(scope, task.taskId));
+          } else
+            await h.runEffect(
+              h.engine.dispatch({
+                type: "run.interrupt",
+                threadId,
+                runId: attempt.runId,
+                commandId: CommandId.make("stop-recovered"),
+              }),
+            );
+          await h.drain();
+          expect((await h.history(0, threadId)).runs[0]?.status).toBe("cancelled");
+          expect((await h.detail(threadId))?.session).toMatchObject({
+            status: "stopped",
+            lastError: null,
+          });
+          await expect(h.runEffect(h.engine.dispatch(command))).rejects.toThrow(/closed/);
+          if (mode === "parent-stop")
+            expect((await h.history(0, threadId)).runs[1]).toMatchObject({
+              status: "queued",
+              userMessageId: "queued-human-followup",
+            });
+          expect(childCalls()).toHaveLength(0);
+          expect(h.interruptTurn).not.toHaveBeenCalled();
+          return;
+        }
+        if (mode === "multiple") {
+          await h.runEffect(
+            h.engine.dispatch({
+              ...command,
+              requestId: asApprovalRequestId("second"),
+              commandId: CommandId.make("partial"),
+              answers: { shape: "Square" },
+            }),
+          );
+          await h.drain();
+          expect(childCalls()).toHaveLength(0);
+          await closeHarness();
+          h = await createHarness(options);
+          delegationFixture(turn, instanceId);
+        }
+        h.sendTurn.mockImplementation((request) => {
+          const target = (request as { threadId: ThreadId }).threadId;
+          return Effect.succeed({
+            threadId: target,
+            turnId: asTurnId(target === threadId ? "after-recovery" : "turn-1"),
+          });
+        });
+        await expect(
+          h.runEffect(
+            h.engine.dispatch({
+              ...command,
+              commandId: CommandId.make("bad"),
+              answers: { missing: "x" },
+            }),
+          ),
+        ).rejects.toThrow();
+        if (mode === "parent") {
+          const current = await h.delegated();
+          const list = await h.runEffect(
+            current.pendingRequest(scope, { action: "list", threadId }),
+          );
+          if (!("requestIds" in list)) throw new Error("Missing pending request");
+          const requestId = list.requestIds[0]!;
+          expect(requestId).toBeTruthy();
+          await h.runEffect(
+            current.pendingRequest(scope, {
+              action: "respond",
+              threadId,
+              requestId,
+              answers: { color: "Blue" },
+            }),
+          );
+        } else {
+          await h.runEffect(h.engine.dispatch(command));
+          await h.runEffect(h.engine.dispatch(command));
+        }
+        await expect(
+          h.runEffect(h.engine.dispatch({ ...command, commandId: CommandId.make("duplicate") })),
+        ).rejects.toThrow(/closed/);
+        await waitFor(
+          async () => (await h.history(0, threadId)).attempts[1]?.status === "running",
+          3000,
+        );
+        expect(h.respondToUserInput).not.toHaveBeenCalled();
+        expect(childCalls()).toHaveLength(1);
+        expect(childCalls()[0]?.[0]).toMatchObject({
+          threadId,
+          input: expect.stringContaining("Which color?\nBlue"),
+        });
+        if (mode === "multiple")
+          expect(childCalls()[0]?.[0]).toMatchObject({
+            input: expect.stringContaining("Which shape?\nSquare"),
+          });
+        const history = await h.history(0, threadId);
+        expect(history.runs).toHaveLength(1);
+        expect(history.attempts).toMatchObject([
+          { status: "superseded" },
+          { runId: attempt.runId, reason: "provider_recovery", status: "running" },
+        ]);
+        if (task) {
+          await makeActiveSessionSetter(h, { ...turn, threadId }, instanceId)("after-recovery");
+          await finishTaskTurn(h, threadId, asTurnId("after-recovery"), "Done.");
+          const current = await h.delegated();
+          expect(await h.runEffect(current.status(scope, task.taskId))).toMatchObject({
+            status: "completed",
+            summary: "Done.",
+          });
+        }
+      } finally {
+        McpProviderSession.clearMcpProviderSession(scope.threadId);
+      }
+    },
+  );
+
+  it.each(["answered", "approval", "live", "wrong-turn"] as const)(
+    "does not take over a saved question with %s state",
+    async (mode) => {
+      const options = {
+        baseDir: NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-question-owner-")),
+        fileBacked: true,
+      };
+      const first = await createHarness(options);
+      const turn = turnFor("thread-1");
+      const threadId = turn.threadId;
+      const instanceId = ProviderInstanceId.make("codex");
+      const turnId = asTurnId("turn-1");
+      await first.runEffect(first.engine.dispatch(turn));
+      await waitFor(async () => (await first.history()).runs[0]?.status === "running");
+      await makeActiveSessionSetter(first, turn, instanceId)(turnId);
+      const question = questionFixture(
+        first,
+        threadId,
+        mode === "wrong-turn" ? asTurnId("old-turn") : turnId,
+      );
+      await question.activity(1);
+      const answer = {
+        type: "thread.user-input.respond",
+        threadId,
+        commandId: CommandId.make("answered"),
+        createdAt: turn.createdAt,
+        requestId: asApprovalRequestId("native-id"),
+        answers: { color: "Blue" },
+      } as const;
+      if (mode === "answered") {
+        await first.runEffect(first.engine.dispatch(answer));
+        await waitFor(() => first.respondToUserInput.mock.calls.length === 1);
+      }
+      if (mode === "approval") {
+        await first.runEffect(
+          first.engine.dispatch({
+            type: "thread.activity.append",
+            threadId,
+            commandId: CommandId.make("approval"),
+            createdAt: turn.createdAt,
+            activity: {
+              id: EventId.make("approval"),
+              turnId,
+              kind: "approval.requested",
+              tone: "approval",
+              summary: "Allow?",
+              createdAt: turn.createdAt,
+              payload: { requestId: "permission", requestKind: "command" },
+            },
+          }),
+        );
+      }
+      const live = {
+        ...first.runtimeSessions[0]!,
+        providerInstanceId: instanceId,
+        activeTurnId: turnId,
+        status: "running" as const,
+      };
+      await closeHarness();
+      const second = await createHarness({
+        ...options,
+        liveSessions: mode === "live" ? [live] : [],
+      });
+      if (mode === "live") {
+        await second.runEffect(second.engine.dispatch(answer));
+        await waitFor(() => second.respondToUserInput.mock.calls.length === 1);
+      } else await waitFor(async () => (await second.history()).runs[0]?.status === "interrupted");
+      const sql = await second.peerSql();
+      expect(
+        await second.runEffect(sql`SELECT * FROM orchestration_v2_recovered_questions`),
+      ).toEqual([]);
+      expect(second.sendTurn).not.toHaveBeenCalled();
+    },
+  );
+
   function questionFixture(
     h: Awaited<ReturnType<typeof createHarness>>,
     threadId: ThreadId,
@@ -7951,6 +8266,7 @@ describe("ProviderCommandReactor", () => {
     "idle-closed",
     "wait-ended",
     "other-link",
+    "recovered",
     "panel-stop",
     "human",
   ] as const)("routes a linked question for %s", async (mode) => {
@@ -8074,6 +8390,47 @@ describe("ProviderCommandReactor", () => {
       const read = { action: "read", requestId, threadId, environmentId } as const;
       const respond = { ...read, action: "respond", answers: { color: "Blue" } } as const;
       const answer = () => h.runEffect(remote.pendingRequest(tasks, scope, respond));
+      if (mode === "recovered") {
+        await h.runEffect(
+          h.engine.dispatch({
+            type: "thread.session.set",
+            threadId,
+            commandId: CommandId.make("peer-lost"),
+            reconcileAfterRestart: true,
+            createdAt: turn.createdAt,
+            session: {
+              threadId,
+              status: "error",
+              activeTurnId: null,
+              lastError: "Disconnected",
+              providerName: "codex",
+              providerInstanceId: instance,
+              runtimeMode: "approval-required",
+              updatedAt: turn.createdAt,
+            },
+          }),
+        );
+        await poll();
+        expect(await ids()).toEqual([requestId]);
+        h.sendTurn.mockImplementationOnce(() =>
+          Effect.succeed({ threadId, turnId: asTurnId("answer-restarted") }),
+        );
+        await answer();
+        await waitFor(
+          async () => (await h.history(0, threadId)).attempts[1]?.status === "running",
+          2500,
+        );
+        expect(h.respondToUserInput).not.toHaveBeenCalled();
+        expect(h.sendTurn.mock.calls.map(([r]) => r)).toContainEqual(
+          expect.objectContaining({
+            threadId,
+            input: expect.stringContaining("Which color?\nBlue"),
+          }),
+        );
+        await poll();
+        expect(await ids()).toEqual([]);
+        return;
+      }
       if (mode === "panel-stop") {
         await waitFor(() => seen.some((s) => s.linkedTasks?.[0]?.needsInput === true), 1800);
         const panel = await h.taskPanel(scope.threadId);

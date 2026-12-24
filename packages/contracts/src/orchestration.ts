@@ -1516,6 +1516,7 @@ export const ThreadTurnStartRequestedPayload = Schema.Struct({
   queueAfterActive: Schema.optionalKey(Schema.Literal(true)),
   releasedRunId: Schema.optionalKey(RunId),
   restartAttemptOrdinal: Schema.optionalKey(PositiveInt),
+  recoveredAnswer: Schema.optionalKey(Schema.Literal(true)),
   creationSource: Schema.optionalKey(MessageCreationSource),
   threadId: ThreadId,
   messageId: MessageId,
@@ -1540,6 +1541,7 @@ const ReleaseQueuedTurnCommand = Schema.Struct({
 });
 
 const ThreadSessionSetCommand = Schema.Struct({
+  reconcileAfterRestart: Schema.optionalKey(Schema.Literal(true)),
   unsentWorkspaceRun: Schema.optionalKey(
     Schema.Struct({ runId: RunId, requestSequence: PositiveInt }),
   ),
@@ -1933,6 +1935,7 @@ export const ThreadApprovalResponseRequestedPayload = Schema.Struct({
 });
 
 const ThreadUserInputResponseRequestedPayload = Schema.Struct({
+  asMessage: Schema.optionalKey(Schema.Literal(true)),
   threadId: ThreadId,
   requestId: ApprovalRequestId,
   answers: ProviderUserInputAnswers,

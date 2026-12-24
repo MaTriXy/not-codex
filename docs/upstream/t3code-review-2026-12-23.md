@@ -2297,9 +2297,8 @@ The parent uses `notcodex_pending_request` to read or answer it.
 A question leaves the final result notification intact.
 Tests cover simultaneous answers, Stop, closed requests, restart and permission checks.
 
-Open records survive a database restart. A disconnected provider can lose its callback.
+Open records survive a database restart. See [Saved questions after a restart](#saved-questions-after-a-restart).
 Check for open requests before an idle or active provider accepts delivery.
-Review held answers after a provider disconnect separately.
 
 ### Discover local delegation targets
 
@@ -2641,6 +2640,23 @@ Keep interrupted text as a draft. A reconnect can recover the last saved preview
 
 Use `acceptProviderProgressDeltas` with `acceptTextDeltas` to receive suffixes.
 Send full activity updates to earlier clients and when the provider corrects text.
+
+### Saved questions after a restart
+
+Migration 081 keeps pending questions on a running V2 task when the provider callback disappears.
+Match the saved turn, provider instance, request and activity. Require an acknowledged send.
+Skip unresolved approvals, incomplete question data and requests that already received a response.
+A provider session that still owns its turn keeps the live callback.
+
+Mark the lost attempt interrupted. Retain the run ID, parent receipt and pending result.
+A direct answer, parent answer or linked answer must pass the existing ownership checks.
+Only the new provider attempt can settle the task. A repeated command uses the original receipt.
+The parent receives the final result from the new turn.
+
+Keep partial answers until all requests have answers. Write the final message, release the run and
+rotate the provider outbox in the answer transaction. Use `provider_recovery` for the new attempt.
+Do not replay the answer through the old callback. Stop closes pending questions and leaves
+unrelated queued messages in place.
 
 ## Continuing the review
 

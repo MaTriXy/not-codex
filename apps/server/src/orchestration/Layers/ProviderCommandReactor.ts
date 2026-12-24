@@ -2038,6 +2038,7 @@ const make = Effect.gen(function* () {
     function* (
       event: Extract<ProviderIntentEvent, { type: "thread.user-input-response-requested" }>,
     ) {
+      if (event.payload.asMessage) return;
       if (event.metadata.delegatedAnswer && !(yield* taskQuestions.current(event.eventId))) return;
       if (event.metadata.peerAnswer && !(yield* taskQuestions.received.current(event.eventId)))
         return;
