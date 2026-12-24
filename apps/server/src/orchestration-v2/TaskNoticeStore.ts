@@ -5,6 +5,12 @@ import * as SqlClient from "effect/unstable/sql/SqlClient";
 import { makeDelegatedQuestions } from "./DelegatedQuestions.ts";
 import { OrchestrationCommandInvariantError } from "../orchestration/Errors.ts";
 
+// A held send needs a user to resume the queue. An ordinary queued send
+// must not inherit the current provider turn's question or approval.
+export const taskNeedsInput = (sql: SqlClient.SqlClient) => sql`(
+  (r.status='running' AND (t.pending_approval_count>0 OR t.pending_user_input_count>0))
+  OR (r.status='queued' AND coalesce(json_extract(r.payload_json,'$.queueHeld'),0)=1))`;
+
 // Both tool results and parent notifications refer to the original attempt.
 // A human can keep using the child after the delegated run ends.
 export const taskReport = (
@@ -20,6 +26,13 @@ export const makeTaskNoticeStore = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const questions = yield* makeDelegatedQuestions;
   const record = Effect.fn("TaskNoticeStore.record")(function* (event: OrchestrationEvent) {
+    if (event.type === "thread.message-sent" && event.payload.editedQueuedRunId) {
+      const id = event.payload.editedQueuedRunId;
+      yield* sql`INSERT OR IGNORE INTO orchestration_v2_detached_task_runs(run_id)
+       SELECT event_id FROM orchestration_events WHERE event_id=${id} AND stream_id=${event.payload.threadId}
+       AND event_type='thread.turn-start-requested' AND json_extract(metadata_json,'$.delegatedTask') IS NOT NULL`;
+      yield* sql`DELETE FROM orchestration_v2_pending_task_notices WHERE run_id=${id}`;
+    }
     yield* questions.record(event);
     if (
       event.type === "thread.turn-start-requested" &&

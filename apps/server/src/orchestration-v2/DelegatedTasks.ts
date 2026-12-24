@@ -42,8 +42,8 @@ import {
   type PendingRequestInput,
   type PendingRequestResult,
 } from "./DelegatedQuestions.ts";
-import { taskReport } from "./TaskNoticeStore.ts";
-import { followUpSource } from "./DelegatedFollowUp.ts";
+import { taskReport, taskNeedsInput } from "./TaskNoticeStore.ts";
+import { followUpSource, stillDelegated } from "./DelegatedFollowUp.ts";
 import { makeProviderCaller, type ProviderCaller } from "./WorktreeHandoff.ts";
 
 export const taskAccess = currentSessionAccess("delegation");
@@ -137,7 +137,7 @@ export const makeDelegatedTasks = Effect.gen(function* () {
       summary: string | null;
     }>`SELECT e.stream_id AS childThreadId,r.run_id AS runId,r.status,
      json_extract(e.metadata_json,'$.delegatedTask.fingerprint') AS fingerprint,
-     (t.pending_approval_count>0 OR t.pending_user_input_count>0) AS needsInput,
+     ${taskNeedsInput(sql)} AS needsInput,
      NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs later
        WHERE later.thread_id=r.thread_id AND later.ordinal>r.ordinal) AS latest,
      ${taskReport(sql)} AS summary
@@ -147,7 +147,7 @@ export const makeDelegatedTasks = Effect.gen(function* () {
      JOIN projection_threads parent ON parent.thread_id=${scope.threadId} AND parent.project_id=t.project_id
        AND parent.deleted_at IS NULL
      LEFT JOIN orchestration_v2_projection_run_attempts a ON a.run_id=r.run_id
-     WHERE e.command_id=${taskId} AND e.event_type='thread.turn-start-requested'
+     WHERE e.command_id=${taskId} AND ${stillDelegated(sql)} AND e.event_type='thread.turn-start-requested'
        AND json_extract(e.metadata_json,'$.delegatedTask.parentThreadId')=${scope.threadId}
        AND json_extract(e.metadata_json,'$.delegatedTask.providerInstanceId')=${scope.providerInstanceId}
        AND NOT EXISTS (SELECT 1 FROM orchestration_events newer
@@ -279,11 +279,12 @@ export const makeDelegatedTasks = Effect.gen(function* () {
     if (terminal.has(task.status)) return task;
     yield* engine.dispatch(
       {
-        type: "run.interrupt",
+        ...(task.status === "queued"
+          ? { type: "queued-run.cancel" as const }
+          : { type: "run.interrupt" as const, reason: "Cancelled by parent task" }),
         threadId: task.childThreadId,
         runId: task.runId,
-        commandId: CommandId.make("cancel-" + taskId),
-        reason: "Cancelled by parent task",
+        commandId: CommandId.make("cancel-" + taskId + (task.status === "queued" ? "-queued" : "")),
       },
       {
         taskCancellation: {
@@ -322,6 +323,7 @@ export const makeDelegatedTasks = Effect.gen(function* () {
       features: {
         appOwnedSubagents: true,
         delegatedFollowUps: true,
+        queuedFollowUps: true,
         asyncPolling: true,
         cancellation: true,
         batchThreadCreation: false,
@@ -371,8 +373,10 @@ export const makeDelegatedTasks = Effect.gen(function* () {
     const previous = yield* lookup(scope, taskId);
     if (!previous) {
       if (!origin || (yield* isChild(parent.id)))
-        return yield* fail("Send only to a finished child whose last task belongs to this thread.");
-      if (origin.unread)
+        return yield* fail("Send only to a child whose last task belongs to this thread.");
+      if (origin.busy && input.mode !== "queue")
+        return yield* fail("The child is busy. Set mode to queue to send a separate follow-up.");
+      if (!origin.busy && origin.unread)
         return yield* fail("Read the previous result with task_status before sending a follow-up.");
       const project = yield* query.getProjectShellById(parent.projectId);
       if (Option.isNone(project)) return yield* fail("The parent project is unavailable.");
@@ -387,7 +391,9 @@ export const makeDelegatedTasks = Effect.gen(function* () {
             createdBy: "agent",
             creationSource: "delegation",
             attachments: [],
-            dispatchMode: { type: "start_immediately" },
+            dispatchMode: origin.busy
+              ? { type: "queue_after_active" }
+              : { type: "start_immediately" },
           },
           {
             delegation: {

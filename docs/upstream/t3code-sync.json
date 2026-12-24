@@ -7126,8 +7126,8 @@
     },
     {
       "sha": "c2257b919c34269a55c2a073031de5f1340fa75f",
-      "disposition": "defer",
-      "notes": "The local follow-up tool accepts idle children. Parent Stop tracks the new task and preserves user turns. Add queued agent provenance and selective cancellation with busy sends."
+      "disposition": "port",
+      "notes": "Cancel parent-queued follow-ups with the active delegated task in one transaction. Preserve independent user messages and queued messages a user has edited. Cancel a queued task separately by ID."
     },
     {
       "sha": "ed57b9b5ec7e7bbe9a25da1d8883f218eaee1b75",
@@ -7138,6 +7138,31 @@
       "sha": "13ddcf369cbe803dc5032ffa91c3dc1bbaf1f9f6",
       "disposition": "port",
       "notes": "Bind a follow-up receipt to its original child ID, message and mode. Concurrent identical requests use one launch. Reject conflicting retries even after completion."
+    },
+    {
+      "sha": "3443f02e57c7b91804dc57f4ba374b64c246ecb2",
+      "disposition": "port",
+      "notes": "Project local queued task state from the run, including a paused queue that requires input. Show the active child first. Keep queued Stop separate from the running attempt."
+    },
+    {
+      "sha": "83119ae8bd0507138faa78be56299d073aab2daa",
+      "disposition": "defer",
+      "notes": "Each parent follow-up has its own run and result. Keep queued work visible after an interrupted turn. Review grouping for work the child queues itself and for native continuations."
+    },
+    {
+      "sha": "3a78b7b6ac99281576fbd4d9567f125d458a4c04",
+      "disposition": "defer",
+      "notes": "Report a held send as needing input. Continue to guard the parent against settlement until the user resumes or cancels it. Review upstream automatic settlement rules separately."
+    },
+    {
+      "sha": "5108c978b1d9a8bd029e5ea96781d8cbc90b3877",
+      "disposition": "defer",
+      "notes": "Restore delegated results and cancel queued sends after a parent Stop across database restart. Review automatic task recovery for a lost provider session and background wakes separately."
+    },
+    {
+      "sha": "24e77473ecf41bc1f7142529c7911c1c1aae1d76",
+      "disposition": "defer",
+      "notes": "Explicit parent-queued sends have distinct task IDs. Review work a child queues for itself with same-task completion and automatic wake support."
     }
   ]
 }

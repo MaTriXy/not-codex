@@ -1,3 +1,4 @@
+import { stillDelegated, parentStopped } from "./DelegatedFollowUp.ts";
 import { CommandId, type OrchestrationEvent, type RunId, type ThreadId } from "@notcodex/contracts";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
@@ -12,25 +13,23 @@ export const makeDelegatedTaskStops = Effect.gen(function* () {
   const reconcile = Effect.fn("DelegatedTasks.reconcileStops")(
     function* (scope: { parent?: ThreadId; child?: ThreadId }) {
       const rows = yield* sql<{
+        parent: ThreadId;
         threadId: ThreadId;
         runId: RunId;
         taskId: string;
         status: string;
       }>`SELECT
+        json_extract(e.metadata_json,'$.delegatedTask.parentThreadId') AS parent,
         e.stream_id AS threadId, e.event_id AS runId, e.command_id AS taskId, r.status
       FROM orchestration_events e
       JOIN orchestration_v2_projection_runs r ON r.run_id=e.event_id AND r.thread_id=e.stream_id
       LEFT JOIN projection_thread_sessions s ON s.thread_id=e.stream_id
       WHERE e.event_type='thread.turn-start-requested' AND json_valid(e.metadata_json)
-        AND e.command_id GLOB 'delegate-*'
+        AND e.command_id GLOB 'delegate-*' AND ${stillDelegated(sql)}
         ${scope.parent ? sql`AND json_extract(e.metadata_json,'$.delegatedTask.parentThreadId')=${scope.parent}` : sql``}
         ${scope.child ? sql`AND e.aggregate_kind='thread' AND e.stream_id=${scope.child}` : sql``}
         AND (r.status IN ('preparing','queued') OR (r.status='running' AND s.active_turn_id IS NOT NULL))
-        AND EXISTS (SELECT 1 FROM orchestration_events stop WHERE stop.aggregate_kind='thread'
-          AND stop.stream_id=json_extract(e.metadata_json,'$.delegatedTask.parentThreadId')
-          AND stop.sequence>e.sequence
-          AND (stop.event_type IN ('thread.session-stop-requested','thread.deleted')
-            OR (stop.event_type='thread.turn-interrupt-requested' AND json_extract(stop.payload_json,'$.queuedMessageId') IS NULL)))
+        AND ${parentStopped(sql)}
         AND NOT EXISTS (SELECT 1 FROM orchestration_events stopped WHERE stopped.aggregate_kind='thread'
           AND stopped.stream_id=e.stream_id AND stopped.sequence>e.sequence
           AND stopped.event_type='thread.turn-interrupt-requested'
@@ -43,6 +42,7 @@ export const makeDelegatedTaskStops = Effect.gen(function* () {
             row.status === "queued"
               ? { ...command, type: "queued-run.cancel" }
               : { ...command, type: "run.interrupt", reason: "Parent thread stopped" },
+            row.status === "queued" ? { parentTaskStop: row.parent } : undefined,
           )
           .pipe(
             Effect.catchTag("OrchestrationCommandInvariantError", () => Effect.void),

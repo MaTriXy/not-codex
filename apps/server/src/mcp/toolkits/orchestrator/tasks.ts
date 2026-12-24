@@ -53,7 +53,7 @@ export const DelegatedTaskToolkit = Toolkit.make(
   Tool.make("notcodex_thread_send", {
     ...common,
     description:
-      "Follow up on a finished task in its existing child thread. Set threadId to childThreadId. Read the result first. Send only the new instructions. Keep secrets out. The child must be idle and still owned by this thread. Reuse clientRequestId only to retry the same message. Returns a new taskId for task_status and task_cancel. Completion notifies this thread.",
+      "Send new instructions to your own child. Set threadId to childThreadId. For a busy child, set mode to queue. This starts a separate turn after current work. For a finished child, read the result first. Keep secrets out. Reuse clientRequestId only to retry the same message. Returns a new taskId for task_status and task_cancel. Completion notifies this thread.",
     parameters: ThreadSendInput,
   })
     .annotate(Tool.Title, "Follow up on a delegated task")
@@ -83,7 +83,7 @@ export const DelegatedTaskToolkit = Toolkit.make(
   Tool.make("task_cancel", {
     ...common,
     description:
-      "Request cancellation of the original delegated run. Later messages in the child thread are independent.",
+      "Cancel a queued task by ID or stop an active task and its parent-queued follow-ups. User messages and edits remain independent.",
     parameters: taskRef,
   })
     .annotate(Tool.Title, "Cancel a delegated task")

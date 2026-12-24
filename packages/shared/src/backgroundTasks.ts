@@ -33,7 +33,9 @@ export function needsBackgroundInput(
 /** Interrupt only the original launch. Background work belongs to its provider. */
 export function canStopDelegatedTask(task: DelegatedTaskSummary): boolean {
   return (
-    !task.archived && !task.background && ["preparing", "starting", "running"].includes(task.status)
+    !task.archived &&
+    !task.background &&
+    ["preparing", "queued", "starting", "running"].includes(task.status)
   );
 }
 

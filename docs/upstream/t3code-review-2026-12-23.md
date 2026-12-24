@@ -2343,14 +2343,30 @@ limits of the parent session and thread. Check pending questions, background
 waits and queued turns before starting work.
 
 Each follow-up uses the existing checkout and thread with a separate launch,
-receipt and result. The app keeps one pending notice per child. Deliver or
-read the previous result before sending another request. The newest launch
+receipt and result. Deliver or read the previous result before starting another idle request. The newest launch
 represents the child in both clients. Older task IDs still return their reports.
 
 The tests cover duplicate and competing requests, later user messages,
 permission changes, parent Stop, pending background work and restart.
-Remote follow-ups, steering and queueing into busy children need further work.
+Remote follow-ups and steering into busy children need further work.
 Keep human follow-ups independent of agent notifications.
+
+### Queue follow-ups in a busy local child
+
+Migration 71 keeps one pending notice per run. It preserves the questions,
+answer reservations and deadlines from migration 70. The active run owns
+requests for input. A waiting send does not inherit those requests.
+
+Use the existing V2 queue for explicit `mode: "queue"` sends.
+The task list shows the active run first. A paused queue needs user input.
+Cancelling a waiting run leaves the active turn alone. Cancelling the active
+task from the parent removes its waiting sends in the same transaction.
+Keep the interrupt last so a retry can verify the original command.
+
+A user edit transfers the run to the user. Remove its notice and exclude it
+from lookup, cancellation and recovery by the parent. The release transaction
+checks committed parent stops before sending. Tests cover a restart after
+Stop, a late cancellation after an edit and a held queue.
 
 ## Continuing the review
 

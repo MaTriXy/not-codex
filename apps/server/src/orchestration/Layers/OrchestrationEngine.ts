@@ -1,4 +1,4 @@
-import { followUpSource } from "../../orchestration-v2/DelegatedFollowUp.ts";
+import { followUpSource, stillDelegated } from "../../orchestration-v2/DelegatedFollowUp.ts";
 import { allowedModes } from "../../orchestration-v2/DelegationCatalog.ts";
 import { makeManagedProjectFolders } from "../../project/ManagedProjectFolders.ts";
 import {
@@ -96,6 +96,7 @@ const isOrchestrationCommandIdConflictError = Schema.is(OrchestrationCommandIdCo
 const isOrchestrationCommandInvariantError = Schema.is(OrchestrationCommandInvariantError);
 
 interface CommandEnvelope {
+  parentTaskStop: ThreadId | undefined;
   taskAnswer: NonNullable<Parameters<OrchestrationEngineShape["dispatch"]>[1]>["taskAnswer"];
   taskNotice: NonNullable<Parameters<OrchestrationEngineShape["dispatch"]>[1]>["taskNotice"];
   taskCancellation: NonNullable<
@@ -778,7 +779,7 @@ const makeOrchestrationEngine = Effect.gen(function* () {
             JOIN orchestration_v2_projection_runs r ON r.run_id=e.event_id AND r.thread_id=e.stream_id
             JOIN projection_threads t ON t.thread_id=e.stream_id AND t.deleted_at IS NULL
             WHERE e.event_type='thread.turn-start-requested' AND json_valid(e.metadata_json)
-              AND e.command_id GLOB 'delegate-*'
+              AND e.command_id GLOB 'delegate-*' AND ${stillDelegated(sql)}
               AND json_extract(e.metadata_json,'$.delegatedTask.parentThreadId')=${canonicalCommand.threadId}
               AND r.status IN ('preparing','queued','starting','running','waiting')
             LIMIT 1`.pipe(Effect.mapError(() => unavailable));
@@ -856,6 +857,27 @@ const makeOrchestrationEngine = Effect.gen(function* () {
         }
         const delegation = envelope.delegation;
         const cancelTask = envelope.taskCancellation;
+        const stopOwner = cancelTask?.parentThreadId ?? envelope.parentTaskStop;
+        if (stopOwner) {
+          const changed = new OrchestrationCommandInvariantError({
+            commandType: canonicalCommand.type,
+            detail: "The task is no longer owned by this parent.",
+          });
+          if (
+            canonicalCommand.type !== "run.interrupt" &&
+            canonicalCommand.type !== "queued-run.cancel"
+          )
+            return yield* changed;
+          const [owned] = yield* sql`SELECT 1 FROM orchestration_events e
+              WHERE e.event_id=${canonicalCommand.runId} AND ${stillDelegated(sql)} AND e.stream_id=${canonicalCommand.threadId}
+                AND e.event_type='thread.turn-start-requested'
+                AND json_extract(e.metadata_json,'$.delegatedTask.parentThreadId')=${stopOwner}
+                ${cancelTask ? sql`AND json_extract(e.metadata_json,'$.delegatedTask.providerInstanceId')=${cancelTask.instanceId}` : sql``}`.pipe(
+            Effect.mapError(() => changed),
+          );
+          if (!owned) return yield* changed;
+        }
+
         const taskAnswer = envelope.taskAnswer;
         const agent =
           delegation?.caller ?? cancelTask ?? taskAnswer?.caller ?? envelope.pullRequestCaller;
@@ -873,7 +895,8 @@ const makeOrchestrationEngine = Effect.gen(function* () {
               canonicalCommand.createdBy !== "agent" ||
               canonicalCommand.creationSource !== "delegation" ||
               (delegation.followUpTo
-                ? canonicalCommand.dispatchMode.type !== "start_immediately"
+                ? canonicalCommand.dispatchMode.type !== "start_immediately" &&
+                  canonicalCommand.dispatchMode.type !== "queue_after_active"
                 : canonicalCommand.dispatchMode.type !== "defer_start" ||
                   canonicalCommand.dispatchMode.runSetupScript) ||
               delegation.origin.parentRunId !== agent.runId ||
@@ -886,19 +909,11 @@ const makeOrchestrationEngine = Effect.gen(function* () {
               taskAnswer.origin.providerInstanceId !== agent.instanceId
             )
               return yield* changed;
-          } else if (cancelTask) {
-            if (canonicalCommand.type !== "run.interrupt") return yield* changed;
-            const [owned] = yield* sql`SELECT 1 FROM orchestration_events e
-              WHERE e.event_id=${canonicalCommand.runId} AND e.stream_id=${canonicalCommand.threadId}
-                AND e.event_type='thread.turn-start-requested'
-                AND json_extract(e.metadata_json,'$.delegatedTask.parentThreadId')=${cancelTask.parentThreadId}
-                AND json_extract(e.metadata_json,'$.delegatedTask.providerInstanceId')=${cancelTask.instanceId}`.pipe(
-              Effect.mapError(() => changed),
-            );
-            if (!owned) return yield* changed;
           } else if (
-            canonicalCommand.type !== "thread.meta.update" ||
-            (canonicalCommand.linkedPullRequest === undefined && !canonicalCommand.pullRequestLinks)
+            !cancelTask &&
+            (canonicalCommand.type !== "thread.meta.update" ||
+              (canonicalCommand.linkedPullRequest === undefined &&
+                !canonicalCommand.pullRequestLinks))
           )
             return yield* changed;
           if (!("threadId" in canonicalCommand)) return yield* changed;
@@ -931,6 +946,9 @@ const makeOrchestrationEngine = Effect.gen(function* () {
           if (delegation?.followUpTo) {
             // The child may have been claimed by a user, moved or changed
             // permissions while this send waited in the command queue.
+            const queue =
+              canonicalCommand.type === "message.dispatch" &&
+              canonicalCommand.dispatchMode.type === "queue_after_active";
             const id = canonicalCommand.threadId;
             const child = commandReadModel.threads.find((t) => t.id === id);
             const previous = yield* followUpSource(sql, id, owner, agent.instanceId).pipe(
@@ -944,7 +962,8 @@ const makeOrchestrationEngine = Effect.gen(function* () {
               child.archivedAt ||
               child.projectId !== thread.projectId ||
               !previous ||
-              previous.unread ||
+              !!previous.busy !== queue ||
+              (!queue && previous.unread) ||
               previous.runId !== delegation.followUpTo ||
               previous.role !== delegation.origin.role ||
               previous.childInstance !== child.modelSelection.instanceId ||
@@ -952,13 +971,12 @@ const makeOrchestrationEngine = Effect.gen(function* () {
               (child.session &&
                 (!modes.includes(child.session.runtimeMode) ||
                   child.session.providerInstanceId !== previous.childInstance ||
-                  child.session.activeTurnId ||
-                  child.session.status === "running" ||
-                  child.session.status === "starting")) ||
+                  (!queue &&
+                    (child.session.activeTurnId ||
+                      child.session.status === "running" ||
+                      child.session.status === "starting")))) ||
               !state ||
-              state.hasActiveRun ||
-              state.hasQueuedRun ||
-              state.hasWaitingRun ||
+              (!queue && (state.hasActiveRun || state.hasQueuedRun || state.hasWaitingRun)) ||
               state.hasOpenRequest ||
               projectionSnapshotQuery.getBackgroundWait?.(id)
             )
@@ -1100,6 +1118,7 @@ const makeOrchestrationEngine = Effect.gen(function* () {
             commandReadModel,
             envelope.origin,
             source?.history,
+            stopOwner,
           );
         });
         const commitMove = (target: ThreadId | readonly ThreadId[]) =>
@@ -1267,6 +1286,7 @@ const makeOrchestrationEngine = Effect.gen(function* () {
         taskAnswer: options?.taskAnswer,
         taskNotice: options?.taskNotice,
         taskCancellation: options?.taskCancellation,
+        parentTaskStop: options?.parentTaskStop,
         delegation: options?.delegation,
         command,
         result,

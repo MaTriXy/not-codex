@@ -98,7 +98,7 @@ export const makeDelegatedQuestions = Effect.gen(function* () {
       ) {
         const data = request(activity.payload);
         if (Option.isNone(data)) return;
-        const match = sql`task_id=(SELECT task_id FROM orchestration_v2_pending_task_notices WHERE child_thread_id=${threadId})
+        const match = sql`task_id IN (SELECT task_id FROM orchestration_v2_pending_task_notices WHERE child_thread_id=${threadId})
          AND request_id=${data.value.requestId}`;
         if (
           activity.kind === "user-input.resolved" ||
