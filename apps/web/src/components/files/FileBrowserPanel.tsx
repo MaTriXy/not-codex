@@ -5,8 +5,8 @@ import type {
 import type { EnvironmentId, ProjectEntry } from "@notcodex/contracts";
 import { FileTree, useFileTree } from "@pierre/trees/react";
 import { serializeComposerFileLink } from "@notcodex/shared/composerTrigger";
-import { RefreshCw, Search } from "lucide-react";
-import { useEffect, useMemo, useRef } from "react";
+import { ChevronsDownUpIcon, ChevronsUpDownIcon, RefreshCw, Search } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 
 import { toastManager } from "~/components/ui/toast";
 import { useComposerHandleContext } from "~/composerHandleContext";
@@ -17,6 +17,14 @@ import { readLocalApi } from "~/localApi";
 import { NOT_CODEX_PIERRE_ICONS } from "~/pierre-icons";
 
 import { useWorkspaceMutationRefresh } from "~/hooks/useWorkspaceMutationRefresh";
+import {
+  areAllDirectoriesExpanded,
+  expandedDirectories,
+  readExpandedDirectories,
+  setAllDirectoriesExpanded,
+  subscribeOncePerTask,
+  writeExpandedDirectories,
+} from "./fileTreeExpansion";
 import { useProjectEntriesQuery } from "./projectFilesQueryState";
 
 interface FileBrowserPanelProps {
@@ -65,7 +73,14 @@ export default function FileBrowserPanel({
   );
   const entryKindsRef = useRef<ReadonlyMap<string, ProjectEntry["kind"]>>(entryKinds);
   const treePaths = useMemo(() => entries.map(treePath), [entries]);
+  const expansionRoot = environmentId + ":" + cwd;
+  const directoryPaths = useMemo(
+    () => entries.filter((entry) => entry.kind === "directory").map(treePath),
+    [entries],
+  );
   const previousTreePathsRef = useRef<readonly string[]>([]);
+  // Keep the full current expansion during refreshes. Only restored sessions use the storage cap.
+  const expandedPaths = useRef<readonly string[] | undefined>(undefined);
 
   // The tree renders rows in shadow DOM and its anchor rect is unreliable, so
   // capture the right-click position ourselves; contextmenu is a composed
@@ -174,8 +189,42 @@ export default function FileBrowserPanel({
     if (previousTreePathsRef.current === treePaths) return;
     entryKindsRef.current = entryKinds;
     previousTreePathsRef.current = treePaths;
-    model.resetPaths(treePaths);
-  }, [entryKinds, model, treePaths]);
+    const saved = expandedPaths.current ?? readExpandedDirectories(expansionRoot);
+    model.resetPaths(
+      treePaths,
+      saved
+        ? {
+            initialExpandedPaths: saved.filter(
+              (path) => entryKinds.get(path.slice(0, -1)) === "directory",
+            ),
+          }
+        : undefined,
+    );
+  }, [entryKinds, model, treePaths, expansionRoot]);
+
+  const subscribe = useCallback(
+    (notify: () => void) => subscribeOncePerTask(model, notify),
+    [model],
+  );
+  const allOpen = useSyncExternalStore(subscribe, () =>
+    areAllDirectoriesExpanded(model, directoryPaths),
+  );
+  const toggleLabel = allOpen ? "Collapse all folders" : "Expand all folders";
+
+  useEffect(() => {
+    if (!directoryPaths.length) return;
+    let previous = expandedDirectories(model, directoryPaths);
+    if (!model.isSearchOpen()) expandedPaths.current = previous;
+    const remember = () => {
+      if (model.isSearchOpen()) return;
+      const next = expandedDirectories(model, directoryPaths);
+      if (next.length === previous.length && next.every((path, i) => path === previous[i])) return;
+      previous = next;
+      expandedPaths.current = next;
+      writeExpandedDirectories(expansionRoot, next);
+    };
+    return subscribe(remember);
+  }, [subscribe, model, directoryPaths, expansionRoot]);
 
   const fileCount = useMemo(
     () => entries.reduce((count, entry) => count + (entry.kind === "file" ? 1 : 0), 0),
@@ -205,6 +254,21 @@ export default function FileBrowserPanel({
         >
           <Search className="size-3.5" />
         </button>
+        {directoryPaths.length > 0 && (
+          <button
+            type="button"
+            className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+            aria-label={toggleLabel}
+            title={toggleLabel}
+            onClick={() => setAllDirectoriesExpanded(model, directoryPaths, !allOpen)}
+          >
+            {allOpen ? (
+              <ChevronsDownUpIcon className="size-3.5" />
+            ) : (
+              <ChevronsUpDownIcon className="size-3.5" />
+            )}
+          </button>
+        )}
         <button
           type="button"
           className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"

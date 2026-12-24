@@ -1,3 +1,4 @@
+import { searchableSetting } from "./settingsSearch";
 import {
   ChevronDownIcon,
   ChevronsLeftRightEllipsisIcon,
@@ -43,6 +44,7 @@ import { formatElapsedDurationLabel, formatExpiresInLabel } from "../../timestam
 import { resolveDesktopPairingUrl, resolveHostedPairingUrl } from "./pairingUrls";
 import {
   applyWslEnableSelection,
+  isWslSettingsRowVisible,
   presentSavedBackendRowActions,
   presentTailscaleServe,
 } from "./ConnectionsSettings.logic";
@@ -1663,7 +1665,7 @@ function ConfiguredCloudLinkRow({ canManageRelay }: { readonly canManageRelay: b
   return (
     <>
       <SettingsRow
-        title="Not Codex Connect"
+        {...searchableSetting("not-codex-connect")}
         description={
           managedTunnelActive
             ? "This environment is available to your other devices through Not Codex Connect."
@@ -1680,7 +1682,7 @@ function ConfiguredCloudLinkRow({ canManageRelay }: { readonly canManageRelay: b
         }
       />
       <SettingsRow
-        title="Publish agent activity"
+        {...searchableSetting("publish-agent-activity")}
         description="Send activity from this environment to your mobile clients for push notifications and Live Activities. Works without a Not Codex Connect tunnel."
         control={
           <CloudLinkSwitch
@@ -2755,6 +2757,7 @@ export function ConnectionsSettings() {
   }, [applyWslSettingChange, desktopBridge, pendingWslChange]);
 
   const renderWslRow = () => {
+    if (!isWslSettingsRowVisible({ state: desktopWslState, error: desktopWslError })) return null;
     if (!desktopWslState) {
       // A load failed: keep a recovery row (with retry) visible instead of
       // silently hiding the section. The error persists across an in-flight
@@ -2764,7 +2767,7 @@ export function ConnectionsSettings() {
       if (desktopWslError && canManageLocalBackend) {
         return (
           <SettingsRow
-            title="WSL backend"
+            {...searchableSetting("wsl-backend")}
             description="Couldn't load the WSL backend state."
             status={<span className="block text-destructive">{desktopWslError}</span>}
             control={
@@ -2790,10 +2793,9 @@ export function ConnectionsSettings() {
     // row that switches back to Windows. When WSL is unavailable AND unused,
     // there's nothing to recover — keep the section hidden as before.
     if (!desktopWslState.available) {
-      if (!desktopWslState.enabled && !desktopWslState.wslOnly) return null;
       return (
         <SettingsRow
-          title="WSL backend"
+          {...searchableSetting("wsl-backend")}
           description="WSL is no longer available, so the Windows backend is running instead. Switch off the WSL backend to clear this preference."
           status={
             desktopWslError ? (
@@ -2830,7 +2832,7 @@ export function ConnectionsSettings() {
     return (
       <>
         <SettingsRow
-          title="WSL backend"
+          {...searchableSetting("wsl-backend")}
           description="Run a second backend inside a WSL distro alongside the Windows one. Pick a distro to start it; pick Off to stop it. Projects opened against the WSL backend live on the Linux side; Windows projects stay where they are."
           status={
             desktopWslError ? (
@@ -2898,7 +2900,7 @@ export function ConnectionsSettings() {
   const tailscaleServe = presentTailscaleServe(desktopServerExposureState, tailscaleHttpsEndpoint);
   const renderTailscaleRow = () => (
     <SettingsRow
-      title="Tailscale HTTPS"
+      {...searchableSetting("tailscale-https")}
       description={tailscaleServe.description}
       control={
         <Switch
@@ -2937,7 +2939,7 @@ export function ConnectionsSettings() {
   );
   const renderNetworkAccessRow = () => (
     <SettingsRow
-      title="Network access"
+      {...searchableSetting("network-access")}
       description={
         isLocalBackendNetworkAccessible ? (
           <NetworkAccessDescription
@@ -2969,7 +2971,7 @@ export function ConnectionsSettings() {
   );
   const renderDisabledNetworkAccessRow = () => (
     <SettingsRow
-      title="Network access"
+      {...searchableSetting("network-access")}
       description={
         currentAuthPolicy === "remote-reachable"
           ? "This backend is already configured for remote access. Network exposure changes must be made where the server is launched."
@@ -3001,7 +3003,7 @@ export function ConnectionsSettings() {
     <SettingsPageContainer>
       {canManageLocalBackend ? (
         <>
-          <SettingsSection title="This environment">
+          <SettingsSection {...searchableSetting("connections-environment")}>
             {primaryVersionMismatch || primaryServerUpdateState.status !== "idle" ? (
               <SettingsRow
                 title={
@@ -3353,7 +3355,7 @@ export function ConnectionsSettings() {
           </Dialog>
         </>
       ) : (
-        <SettingsSection title="This environment">
+        <SettingsSection {...searchableSetting("connections-environment")}>
           <SettingsRow
             title="Administrative access"
             description="Pairing links and client-session management require the access:write scope for this backend."
@@ -3363,7 +3365,7 @@ export function ConnectionsSettings() {
       )}
 
       <SettingsSection
-        title="Remote environments"
+        {...searchableSetting("remote-environments")}
         headerAction={
           <Dialog
             open={addBackendDialogOpen}

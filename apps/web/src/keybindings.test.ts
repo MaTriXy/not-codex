@@ -21,6 +21,7 @@ import {
   isTerminalSplitVerticalShortcut,
   isTerminalToggleShortcut,
   resolveShortcutCommand,
+  resolveEventKeys,
   shouldShowModelPickerJumpHints,
   shouldShowThreadJumpHints,
   shortcutLabelForCommand,
@@ -802,4 +803,9 @@ describe("plus key parsing", () => {
       }),
     );
   });
+});
+
+it("recognizes physical Find and Slash keys with a non-US layout", () => {
+  assert.isTrue(resolveEventKeys(event({ key: "а", code: "KeyF" })).has("f"));
+  assert.isTrue(resolveEventKeys(event({ key: ".", code: "Slash" })).has("/"));
 });

@@ -5,6 +5,7 @@ import {
   buildThreadActionItems,
   filterBrowseEntries,
   filterCommandPaletteGroups,
+  normalizeSearchText,
   type CommandPaletteGroup,
 } from "./CommandPalette.logic";
 
@@ -201,5 +202,100 @@ describe("filterBrowseEntries", () => {
       filteredEntries: [browseEntries[2]],
       exactEntry: null,
     });
+  });
+});
+
+describe("settings in the command palette", () => {
+  it("ranks an order-independent setting title match above a split context match", () => {
+    const settingsSearchItems = [
+      {
+        kind: "action" as const,
+        value: "setting:context-match",
+        searchTerms: ["Pairing settings", "remote backend"],
+        title: "Context match",
+        icon: null,
+        run: async () => undefined,
+      },
+      {
+        kind: "action" as const,
+        value: "setting:remote-pairing",
+        searchTerms: ["Remote pairing", "connections"],
+        title: "Remote pairing",
+        icon: null,
+        run: async () => undefined,
+      },
+    ];
+
+    const groups = filterCommandPaletteGroups({
+      activeGroups: [],
+      query: "pairing remote",
+      isInSubmenu: false,
+      projectSearchItems: [],
+      settingsSearchItems,
+      threadSearchItems: [],
+    });
+
+    expect(groups).toHaveLength(1);
+    expect(groups[0]?.value).toBe("settings-search");
+    expect(groups[0]?.items.map((item) => item.value)).toEqual([
+      "setting:remote-pairing",
+      "setting:context-match",
+    ]);
+  });
+
+  it("keeps accent-insensitive setting results", () => {
+    const groups = filterCommandPaletteGroups({
+      activeGroups: [],
+      query: "thè\u{1ab0}mes",
+      isInSubmenu: false,
+      projectSearchItems: [],
+      settingsSearchItems: [
+        {
+          kind: "action",
+          value: "setting:theme",
+          searchTerms: ["Themes", "Appearance"],
+          title: "Themes",
+          icon: null,
+          run: async () => undefined,
+        },
+      ],
+      threadSearchItems: [],
+    });
+
+    expect(groups[0]?.items.map((item) => item.value)).toEqual(["setting:theme"]);
+  });
+
+  it("normalizes case independently of the host locale", () => {
+    const localeLowerCase = vi.spyOn(String.prototype, "toLocaleLowerCase").mockReturnValue("gıt");
+    try {
+      expect(normalizeSearchText("GIT")).toBe("git");
+      expect(localeLowerCase).not.toHaveBeenCalled();
+    } finally {
+      localeLowerCase.mockRestore();
+    }
+  });
+
+  it("leaves actions-only and submenu searches alone", () => {
+    const settingsSearchItems = [
+      {
+        kind: "action" as const,
+        value: "setting:test",
+        searchTerms: ["test"],
+        title: "Test",
+        icon: null,
+        run: async () => undefined,
+      },
+    ];
+    for (const query of [">test", "test", ""])
+      expect(
+        filterCommandPaletteGroups({
+          activeGroups: [],
+          query,
+          isInSubmenu: query === "test",
+          projectSearchItems: [],
+          threadSearchItems: [],
+          settingsSearchItems,
+        }),
+      ).toEqual([]);
   });
 });

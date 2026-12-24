@@ -1,3 +1,4 @@
+import { searchableSetting } from "./settingsSearch";
 import { connectionStatusText } from "@notcodex/client-runtime/connection";
 import {
   ArchiveIcon,
@@ -384,7 +385,7 @@ function AboutVersionSection() {
       />
       {hasDesktopBridge ? (
         <SettingsRow
-          title="Update track"
+          {...searchableSetting("update-track")}
           description="Stable follows full releases. Nightly follows the nightly desktop channel and can switch back to stable immediately."
           control={
             <Select
@@ -415,7 +416,7 @@ function AboutVersionSection() {
         />
       ) : selectedHostedAppChannel ? (
         <SettingsRow
-          title="Update track"
+          {...searchableSetting("update-track")}
           description="Switches the hosted app release channel."
           control={
             <Select
@@ -643,7 +644,7 @@ export function GeneralSettingsPanel() {
     <SettingsPageContainer>
       <SettingsSection title="General">
         <SettingsRow
-          title="Show skills in slash menu"
+          {...searchableSetting("slash-skills")}
           description="Include enabled skills when you type /. You can always find skills by typing $."
           resetAction={
             settings.showSkillsInSlashMenu !== DEFAULT_UNIFIED_SETTINGS.showSkillsInSlashMenu ? (
@@ -669,7 +670,7 @@ export function GeneralSettingsPanel() {
         />
 
         <SettingsRow
-          title="Theme"
+          {...searchableSetting("theme")}
           description="Choose how Not Codex looks across the app."
           resetAction={
             theme !== "system" ? (
@@ -702,7 +703,7 @@ export function GeneralSettingsPanel() {
         />
 
         <SettingsRow
-          title="Project Grouping"
+          {...searchableSetting("project-grouping")}
           description="Combine matching repositories across environments."
           resetAction={
             settings.sidebarProjectGroupingMode !==
@@ -739,7 +740,7 @@ export function GeneralSettingsPanel() {
 
         {typeof window !== "undefined" && window.desktopBridge?.preview && (
           <SettingsRow
-            title="Browser recording frame rate"
+            {...searchableSetting("recording")}
             description="Choose 30 fps to save CPU and storage or 60 fps for smoother motion. Applies to new preview recordings."
             resetAction={
               settings.browserRecordingFrameRate !== DEFAULT_BROWSER_RECORDING_FRAME_RATE ? (
@@ -778,7 +779,7 @@ export function GeneralSettingsPanel() {
           />
         )}
         <SettingsRow
-          title="Time format"
+          {...searchableSetting("time-format")}
           description="System default follows your browser or OS clock preference."
           resetAction={
             settings.timestampFormat !== DEFAULT_UNIFIED_SETTINGS.timestampFormat ? (
@@ -820,7 +821,7 @@ export function GeneralSettingsPanel() {
         />
 
         <SettingsRow
-          title="Word wrap"
+          {...searchableSetting("word-wrap")}
           description="Wrap long lines in code blocks, tables, diffs, and file previews by default."
           resetAction={
             settings.wordWrap !== DEFAULT_UNIFIED_SETTINGS.wordWrap ? (
@@ -844,7 +845,7 @@ export function GeneralSettingsPanel() {
         />
 
         <SettingsRow
-          title="Hide whitespace changes"
+          {...searchableSetting("whitespace")}
           description="Set whether the diff panel ignores whitespace-only edits by default."
           resetAction={
             settings.diffIgnoreWhitespace !== DEFAULT_UNIFIED_SETTINGS.diffIgnoreWhitespace ? (
@@ -875,7 +876,7 @@ export function GeneralSettingsPanel() {
         />
 
         <SettingsRow
-          title="New threads"
+          {...searchableSetting("new-threads")}
           description="Pick the default workspace mode for newly created draft threads."
           resetAction={
             settings.defaultThreadEnvMode !== DEFAULT_UNIFIED_SETTINGS.defaultThreadEnvMode ||
@@ -922,7 +923,7 @@ export function GeneralSettingsPanel() {
         {settings.defaultThreadEnvMode === "worktree" ? (
           <SettingsRow
             className="bg-muted/20 sm:pl-9"
-            title="Start from origin"
+            {...searchableSetting("start-from-origin")}
             description="Creates the worktree from the latest matching branch on origin instead of your local branch."
             resetAction={
               settings.newWorktreesStartFromOrigin !==
@@ -951,7 +952,7 @@ export function GeneralSettingsPanel() {
         ) : null}
 
         <SettingsRow
-          title="Add project starts in"
+          {...searchableSetting("project-directory")}
           description='Leave empty to use "~/" when the Add Project browser opens.'
           resetAction={
             settings.addProjectBaseDirectory !==
@@ -979,7 +980,7 @@ export function GeneralSettingsPanel() {
         />
 
         <SettingsRow
-          title="Archive confirmation"
+          {...searchableSetting("archive-confirmation")}
           description="Require a second click on the inline archive action before a thread is archived."
           resetAction={
             settings.confirmThreadArchive !== DEFAULT_UNIFIED_SETTINGS.confirmThreadArchive ? (
@@ -1005,7 +1006,7 @@ export function GeneralSettingsPanel() {
         />
 
         <SettingsRow
-          title="Delete confirmation"
+          {...searchableSetting("delete-confirmation")}
           description="Ask before deleting a thread and its chat history."
           resetAction={
             settings.confirmThreadDelete !== DEFAULT_UNIFIED_SETTINGS.confirmThreadDelete ? (
@@ -1031,7 +1032,7 @@ export function GeneralSettingsPanel() {
         />
 
         <SettingsRow
-          title="Unpin confirmation"
+          {...searchableSetting("unpin-confirmation")}
           description="Ask before unpinning a thread from the pinned section."
           resetAction={
             settings.confirmThreadUnpin !== DEFAULT_UNIFIED_SETTINGS.confirmThreadUnpin ? (
@@ -1057,7 +1058,7 @@ export function GeneralSettingsPanel() {
         />
 
         <SettingsRow
-          title="Text generation model"
+          {...searchableSetting("text-generation-model")}
           description="Configure the model used for generated commit messages, PR titles, and similar Git text."
           resetAction={
             isGitWritingModelDirty ? (
@@ -1133,7 +1134,7 @@ export function GeneralSettingsPanel() {
 
       <SettingsSection title="Legacy features">
         <SettingsRow
-          title="Plan mode"
+          {...searchableSetting("plan-mode")}
           description="Restores the Build/Plan toggle, /plan and /default commands, and Shift+Tab shortcut. When off, every thread runs in build mode."
           resetAction={
             settings.planModeEnabled !== DEFAULT_UNIFIED_SETTINGS.planModeEnabled ? (
@@ -1157,7 +1158,7 @@ export function GeneralSettingsPanel() {
         />
 
         <SettingsRow
-          title="Stream token by token"
+          {...searchableSetting("stream-tokens")}
           description="Paints assistant output token by token instead of in complete chunks. This is slower and kept only for compatibility."
           resetAction={
             settings.enableLegacyTokenStreaming !==
@@ -1197,7 +1198,7 @@ export function GeneralSettingsPanel() {
         />
       </SettingsSection>
 
-      <SettingsSection title="About">
+      <SettingsSection {...searchableSetting("about")}>
         {isElectron || HOSTED_APP_CHANNEL ? (
           <AboutVersionSection />
         ) : (
@@ -1207,7 +1208,7 @@ export function GeneralSettingsPanel() {
           />
         )}
         <SettingsRow
-          title="Diagnostics"
+          {...searchableSetting("diagnostics")}
           description={diagnosticsDescription}
           control={
             <Button render={<Link to="/settings/diagnostics" />} size="xs" variant="outline">
@@ -1255,7 +1256,7 @@ function EnvironmentUnavailableRow({
       : `Waiting for ${environment.label}'s configuration.`
     : connectionStatusText(environment.connection);
   return (
-    <SettingsSection title="Providers">
+    <SettingsSection {...searchableSetting("providers")}>
       <SettingsRow title={title} description={description} />
     </SettingsSection>
   );
@@ -1272,7 +1273,7 @@ function ProviderUpdateChecksRow({
 }) {
   return (
     <SettingsRow
-      title="Provider update checks"
+      {...searchableSetting("provider-checks")}
       description="Check installed provider CLIs for newer available versions."
       resetAction={
         !readOnly && enabled !== DEFAULT_UNIFIED_SETTINGS.enableProviderUpdateChecks ? (
@@ -1772,7 +1773,7 @@ export function EnvironmentProviderSettings({
   return (
     <>
       <SettingsSection
-        title="Providers"
+        {...searchableSetting("providers")}
         headerAction={
           <div className="flex items-center gap-1.5">
             <ProviderLastChecked lastCheckedAt={lastCheckedAt} />
@@ -1832,7 +1833,7 @@ export function EnvironmentProviderSettings({
           className={readOnly ? "opacity-50 select-none" : undefined}
         >
           <SettingsRow
-            title="Automation default model"
+            {...searchableSetting("automation-model")}
             description="Use this model for new automations when the project has no available default."
             control={
               <AutomationModelPicker
@@ -1952,7 +1953,7 @@ export function EnvironmentProviderSettings({
           readOnly={readOnly}
         />
         <SettingsRow
-          title="Automatically update provider CLIs"
+          {...searchableSetting("provider-updates")}
           description={
             settings.enableProviderUpdateChecks
               ? "Install compatible packages when agents are idle and the release has been current for 24 hours. Manual installations stay unchanged."
@@ -2098,9 +2099,9 @@ export function ArchivedThreadsPanel() {
   );
 
   return (
-    <SettingsPageContainer>
+    <SettingsPageContainer id="archive">
       {archivedGroups.length === 0 ? (
-        <SettingsSection title="Archived threads">
+        <SettingsSection title={searchableSetting("archive").title}>
           <SettingsRow
             title={
               <span className="inline-flex items-center gap-2">

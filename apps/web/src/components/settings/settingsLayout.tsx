@@ -1,11 +1,59 @@
 import { Undo2Icon } from "lucide-react";
-import { type ComponentPropsWithoutRef, type ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  type ComponentPropsWithoutRef,
+  type ReactNode,
+} from "react";
 
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
 export { useRelativeTimeTick } from "../../hooks/useRelativeTimeTick";
+
+export const SettingsSearchTargetContext = createContext<string | null>(null);
+
+function scrollAndFocusSettingsTarget(target: HTMLElement): void {
+  const prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const scrollTarget =
+    target.tagName === "SECTION" && target.firstElementChild
+      ? (target.firstElementChild as HTMLElement)
+      : target;
+
+  scrollTarget.scrollIntoView({
+    behavior: prefersReducedMotion ? "auto" : "smooth",
+    block: "center",
+  });
+  target.focus({ preventScroll: true });
+  target.classList.remove("settings-search-target-pulse");
+  if (prefersReducedMotion) return;
+  void target.offsetWidth;
+  target.classList.add("settings-search-target-pulse");
+  // The class also suppresses the focus outline (the pulse is the destination
+  // indicator), so drop it once the element is no longer the destination.
+  target.addEventListener("blur", () => target.classList.remove("settings-search-target-pulse"), {
+    once: true,
+  });
+}
+
+function useSettingsTarget(id: string | undefined) {
+  const active = useContext(SettingsSearchTargetContext) === id;
+  return useCallback(
+    (target: HTMLElement | null) => {
+      if (!active || !target) return;
+      const frame = requestAnimationFrame(() => scrollAndFocusSettingsTarget(target));
+      return () => cancelAnimationFrame(frame);
+    },
+    [active],
+  );
+}
+
+export function SettingsSearchTarget(props: ComponentPropsWithoutRef<"div">) {
+  const ref = useSettingsTarget(props.id);
+  return <div {...props} ref={ref} tabIndex={props.id ? -1 : props.tabIndex} />;
+}
 
 export function SettingsSection({
   title,
@@ -20,8 +68,14 @@ export function SettingsSection({
   headerAction?: ReactNode;
   children: ReactNode;
 }) {
+  const ref = useSettingsTarget(sectionProps.id);
   return (
-    <section {...sectionProps} className={cn("space-y-2.5", className)}>
+    <section
+      {...sectionProps}
+      ref={ref}
+      tabIndex={sectionProps.id ? -1 : sectionProps.tabIndex}
+      className={cn("space-y-2.5", className)}
+    >
       <div className="flex items-center justify-between px-1">
         <h2 className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.08em] text-foreground/50">
           <span className="inline-block h-px w-3 bg-border" aria-hidden />
@@ -55,7 +109,7 @@ export function SettingsRow({
   children?: ReactNode;
 }) {
   return (
-    <div
+    <SettingsSearchTarget
       {...rowProps}
       className={cn(
         "border-t border-border/60 px-4 first:border-t-0 sm:px-5",
@@ -83,7 +137,7 @@ export function SettingsRow({
         ) : null}
       </div>
       {children}
-    </div>
+    </SettingsSearchTarget>
   );
 }
 
@@ -112,17 +166,32 @@ export function SettingResetButton({ label, onClick }: { label: string; onClick:
 }
 
 export function SettingsPageContainer({
+  id,
   children,
   className,
 }: {
   children: ReactNode;
+  id?: string;
   className?: string;
 }) {
   return (
-    <div className="scrollbar-gutter-both flex-1 overflow-y-auto p-6 sm:p-8">
-      <div className={cn("mx-auto flex w-full max-w-3xl flex-col gap-8", className)}>
+    <div
+      data-settings-page-scroll
+      className="scrollbar-gutter-both flex-1 overflow-y-auto p-6 sm:p-8"
+    >
+      <SettingsSearchTarget
+        id={id}
+        className={cn("mx-auto flex w-full max-w-3xl flex-col gap-8", className)}
+      >
         {children}
-      </div>
+      </SettingsSearchTarget>
     </div>
   );
+}
+
+export function scrollToSettingsTarget(targetId: string): boolean {
+  const target = document.getElementById(targetId);
+  if (!target) return false;
+  scrollAndFocusSettingsTarget(target);
+  return true;
 }

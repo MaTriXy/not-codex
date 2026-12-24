@@ -17,6 +17,14 @@ It skips archived threads, deleted projects, side chats and delegated tasks.
 Search results show one excerpt per matching thread.
 The server limits large searches, so common words can omit older matches.
 
+## Browse workspace files
+
+Open the right panel and select **Files**.
+Select **Expand all folders** or **Collapse all folders** to change the listed folders together.
+Not Codex remembers open folders separately for each device and workspace in this browser.
+It saves up to 100 folders per workspace for the 20 most recently changed workspaces.
+Search does not replace your saved folder selection.
+
 ## Organize the sidebar
 
 Pin a thread from its context menu to keep it in the pinned section above your active work.

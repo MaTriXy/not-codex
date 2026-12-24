@@ -1,3 +1,4 @@
+import { searchableSetting } from "./settingsSearch";
 import { useAtomValue } from "@effect/atom-react";
 import { useProjects, useThreadShellsForProjectRefs } from "../../state/entities";
 import { threadEnvironment } from "../../state/threads";
@@ -507,7 +508,10 @@ export function ToolsSettingsPanel({
   };
   return (
     <div className="space-y-6">
-      <SettingsSection title="MCP servers" icon={<WrenchIcon className="size-3.5" />}>
+      <SettingsSection
+        {...searchableSetting("mcp-servers")}
+        icon={<WrenchIcon className="size-3.5" />}
+      >
         <SettingsRow
           title={environmentLabel}
           description={
@@ -765,7 +769,7 @@ function SkillSettings({
     .sort((a, b) => Number(off.has(b)) - Number(off.has(a)) || a.localeCompare(b));
   const custom = !!key && !names.has(key) && validSkill(query.trim());
   return (
-    <SettingsSection title="Skills">
+    <SettingsSection {...searchableSetting("skills")}>
       <SettingsRow
         title={"Skills for this " + scope}
         description="Switch a skill by name across providers. Codex, Claude and OpenCode also apply these switches to agent sessions."

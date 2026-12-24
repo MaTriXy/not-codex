@@ -9,6 +9,7 @@ import {
 } from "@tanstack/react-router";
 import { useCallback, useEffect, useState } from "react";
 
+import { SettingsSearchTargetContext } from "../components/settings/settingsLayout";
 import { useSettingsRestore } from "../components/settings/SettingsPanels";
 import { SettingsBreadcrumb } from "../components/settings/SettingsBreadcrumb";
 import { Button } from "../components/ui/button";
@@ -50,7 +51,7 @@ function SettingsContentLayout() {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented) return;
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
       if (event.key === "Escape") {
         event.preventDefault();
         navigateBackWithinApp();
@@ -101,7 +102,9 @@ function SettingsContentLayout() {
         )}
 
         <div key={restoreSignal} className="min-h-0 flex flex-1 flex-col">
-          <Outlet />
+          <SettingsSearchTargetContext value={location.hash || null}>
+            <Outlet />
+          </SettingsSearchTargetContext>
         </div>
       </div>
     </SidebarInset>

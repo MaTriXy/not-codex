@@ -143,6 +143,11 @@ import { Kbd, KbdGroup } from "./ui/kbd";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 import { useComposerHandleContext } from "../composerHandleContext";
+import {
+  useAvailableSettingsSearchItems,
+  useNavigateToSetting,
+} from "./settings/useAvailableSettingsSearchItems";
+import { SETTINGS_SECTION_LABELS } from "./settings/settingsSearch";
 import { useSettingsProjectGroups } from "./settings/ProjectSettingsPanel";
 
 const EMPTY_BROWSE_ENTRIES: FilesystemBrowseResult["entries"] = [];
@@ -1135,6 +1140,21 @@ function OpenCommandPaletteDialog(props: {
         )
       : (currentView?.groups ?? rootGroups);
 
+  const availableSettings = useAvailableSettingsSearchItems();
+  const navigateToSetting = useNavigateToSetting();
+  const settingsSearchItems = useMemo(
+    () =>
+      availableSettings.map((item) => ({
+        kind: "action" as const,
+        value: "setting:" + item.id,
+        title: item.title,
+        description: SETTINGS_SECTION_LABELS[item.to],
+        searchTerms: item.searchTerms,
+        icon: <SettingsIcon className={ITEM_ICON_CLASS} />,
+        run: () => navigateToSetting(item),
+      })),
+    [availableSettings, navigateToSetting],
+  );
   const messageHits = useThreadMessageSearch(
     paletteMode === "root" && !isRemoteProjectCloneFlow && !isActionsOnly ? deferredQuery : "",
   );
@@ -1144,6 +1164,8 @@ function OpenCommandPaletteDialog(props: {
     isInSubmenu: currentView !== null,
     projectSearchItems: projectSearchItems,
     threadSearchItems: allThreadItems,
+    settingsSearchItems:
+      paletteMode === "root" && !isRemoteProjectCloneFlow ? settingsSearchItems : [],
   });
 
   if (messageHits.size) {

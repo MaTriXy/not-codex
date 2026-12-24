@@ -1,12 +1,7 @@
+import { searchableSetting } from "./settingsSearch";
 import { useEffect, useState } from "react";
 
-import { useAtomValue } from "@effect/atom-react";
-import { primaryServerConfigAtom } from "../../state/server";
-import {
-  legacySettlementSettings,
-  useClientSettings,
-  useUpdatePrimarySettings,
-} from "../../hooks/useSettings";
+import { useThreadSettlementSettings, useUpdatePrimarySettings } from "../../hooks/useSettings";
 import { Input } from "../ui/input";
 import { Switch } from "../ui/switch";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
@@ -57,12 +52,7 @@ function AutoSettleDaysInput({
 }
 
 export function BetaSettingsPanel() {
-  const sidebarV2Enabled = useClientSettings(
-    (settings) => !settings.sidebarV2ConfiguredByUser || settings.sidebarV2Enabled,
-  );
-  const config = useAtomValue(primaryServerConfigAtom);
-  const legacy = useClientSettings(legacySettlementSettings);
-  const policy = config?.settings.threadSettlement ?? legacy;
+  const { sidebarV2Enabled, policy, serverManaged } = useThreadSettlementSettings();
   const {
     keepPullRequests,
     onMerge: sidebarAutoSettleOnMerge,
@@ -70,7 +60,7 @@ export function BetaSettingsPanel() {
   } = policy;
   const updateSettings = useUpdatePrimarySettings();
   const updateSettlement = (patch: Partial<typeof policy>) => {
-    if (config?.environment.capabilities.threadAutoSettlement) {
+    if (serverManaged) {
       updateSettings({ threadSettlement: { ...policy, ...patch } });
     } else {
       updateSettings({
@@ -86,7 +76,7 @@ export function BetaSettingsPanel() {
     <SettingsPageContainer>
       <SettingsSection title="Beta features">
         <SettingsRow
-          title="Sidebar v2"
+          {...searchableSetting("sidebar-v2")}
           description="One flat thread list in creation order. Active work renders as rich cards; settled threads collapse to compact rows. Settling requires an up-to-date server — on older servers threads simply stay active. Switch back any time."
           control={
             <Switch
@@ -104,7 +94,7 @@ export function BetaSettingsPanel() {
         {sidebarV2Enabled ? (
           <>
             <SettingsRow
-              title="Auto-settle threads after merge"
+              {...searchableSetting("settle-merge")}
               description="Settle idle threads when their pull request merges. Closed pull requests still settle idle threads."
               control={
                 <Switch
@@ -114,9 +104,9 @@ export function BetaSettingsPanel() {
                 />
               }
             />
-            {config?.environment.capabilities.threadAutoSettlement && (
+            {serverManaged && (
               <SettingsRow
-                title="Keep recent threads active for one hour"
+                {...searchableSetting("settle-delay")}
                 description="Wait an hour after the last activity before a merged or closed pull request settles its thread."
                 control={
                   <Switch
@@ -128,9 +118,9 @@ export function BetaSettingsPanel() {
               />
             )}
             <SettingsRow
-              title="Auto-settle inactive threads"
+              {...searchableSetting("settle-inactive")}
               description={
-                config?.environment.capabilities.threadAutoSettlement
+                serverManaged
                   ? "The primary server settles inactive threads for all connected devices."
                   : "Settle threads after the selected number of days without activity."
               }
@@ -149,7 +139,7 @@ export function BetaSettingsPanel() {
             {sidebarAutoSettleAfterDays !== null ? (
               <>
                 <SettingsRow
-                  title="Days of inactivity before auto-settle"
+                  {...searchableSetting("settle-days")}
                   description="Any new activity un-settles a thread automatically."
                   control={
                     <AutoSettleDaysInput
@@ -159,7 +149,7 @@ export function BetaSettingsPanel() {
                   }
                 />
                 <SettingsRow
-                  title="Keep threads with a PR"
+                  {...searchableSetting("keep-pr")}
                   description="Keep threads with a pull request active during inactivity. Merge and close rules still apply."
                   control={
                     <Switch

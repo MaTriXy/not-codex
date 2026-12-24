@@ -77,3 +77,11 @@ export function presentTailscaleServe(
           : "Use Tailscale Serve to expose this backend through a MagicDNS HTTPS URL.";
   return { checked, disabled, description };
 }
+
+export function isWslSettingsRowVisible(input: {
+  readonly state: DesktopWslState | null;
+  readonly error: string | null;
+}): boolean {
+  const { state, error } = input;
+  return state ? state.available || state.enabled || state.wslOnly : error !== null;
+}

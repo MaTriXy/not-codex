@@ -2877,9 +2877,20 @@ It does not use upstream’s JSON message payload or its separate reader worker.
 The first version retains local title ordering and does not reproduce upstream’s usage history ranking.
 Review the separate reader, large history limits, assistant quote links and older settled pages separately.
 
+## Settings search and workspace folders
+
+Reviewed through `85b656ff30`. The search catalog includes Not Codex tools, automation models,
+Loopy, Open Kritt, LoopAny and beta controls. The Windows backend result follows the availability
+of the picker and recovery rows. The Keybindings page keeps its own Find shortcut.
+The settings detail, keyboard and folder persistence changes are recorded ahead of this window.
+
+The Files panel operates on the current workspace listing. It keeps the full open folder selection
+during refresh and saves a bounded selection locally. Review lazy directory listing separately.
+Keep the repository review settings unchanged, consistent with the decision for `4e8e64fc06`.
+
 ## Continuing the review
 
-Resume the [bounded audit](./t3code-sync.md#local-audit) at `c50b0b4ef8`. The
+Resume the [bounded audit](./t3code-sync.md#local-audit) at `9bc7a56848`. The
 orchestration replacement in `de34391427` touches 1,907 files and changes provider
 ownership. Test migration and reconnects using isolated copies of older databases.
 Review hosted services, analytics and product identity separately.

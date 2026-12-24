@@ -1,3 +1,4 @@
+import { searchableSetting } from "./settingsSearch";
 import {
   DEFAULT_TERMINAL_FONT_SIZE,
   DEFAULT_GLASS_OPACITY,
@@ -59,7 +60,7 @@ export function AppearanceSettingsPanel() {
 
   return (
     <SettingsPageContainer className="max-w-5xl">
-      <SettingsSection id="appearance" title="Appearance">
+      <SettingsSection {...searchableSetting("appearance")}>
         <ThemeLibrary
           appearanceMode={appearanceMode}
           customThemes={customThemes}
@@ -75,7 +76,7 @@ export function AppearanceSettingsPanel() {
         />
 
         <SettingsRow
-          title="Glass opacity"
+          {...searchableSetting("setting-glass-opacity")}
           description="Control the transparency of menus, dialogs, toasts, and the composer."
           resetAction={
             settings.glassOpacity !== DEFAULT_GLASS_OPACITY ? (
@@ -114,7 +115,7 @@ export function AppearanceSettingsPanel() {
 
       <SettingsSection id="typography" title="Typography">
         <SettingsRow
-          title="Terminal font"
+          {...searchableSetting("terminal-font")}
           description="Choose the monospace family and size used by every terminal pane. New splits inherit the same settings."
           resetAction={
             settings.fontFamilyTerminal.length > 0 ||

@@ -2,6 +2,7 @@ import type { DesktopWslState } from "@notcodex/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import {
   applyWslEnableSelection,
+  isWslSettingsRowVisible,
   presentTailscaleServe,
   presentSavedBackendRowActions,
 } from "./ConnectionsSettings.logic";
@@ -138,5 +139,18 @@ describe("presentTailscaleServe", () => {
         { status: "available", httpBaseUrl: "https://machine.example" },
       ),
     ).toEqual({ checked: true, disabled: false, description: "https://machine.example" });
+  });
+});
+describe("WSL settings visibility", () => {
+  it("includes recovery controls but skips unused or loading backends", () => {
+    const unavailable = { ...baseWslState, available: false, wslOnly: false };
+    const visible = (state: DesktopWslState | null, error: string | null = null) =>
+      isWslSettingsRowVisible({ state, error });
+    expect(visible(null)).toBe(false);
+    expect(visible(null, "offline")).toBe(true);
+    expect(visible(unavailable)).toBe(false);
+    expect(visible({ ...unavailable, enabled: true })).toBe(true);
+    expect(visible({ ...unavailable, wslOnly: true })).toBe(true);
+    expect(visible(baseWslState)).toBe(true);
   });
 });
