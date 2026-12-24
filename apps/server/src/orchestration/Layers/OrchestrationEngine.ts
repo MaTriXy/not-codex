@@ -46,6 +46,7 @@ import {
   orchestrationCommandsTotal,
   orchestrationCommandDuration,
 } from "../../observability/Metrics.ts";
+import { startEventLog } from "../../orchestration-v2/EventLog.ts";
 import { OrchestrationEventStore } from "../../persistence/Services/OrchestrationEventStore.ts";
 import { OrchestrationCommandReceiptRepository } from "../../persistence/Services/OrchestrationCommandReceipts.ts";
 import {
@@ -1376,6 +1377,7 @@ const makeOrchestrationEngine = Effect.gen(function* () {
     );
   };
 
+  const eventLog = yield* startEventLog.pipe(Effect.orDie);
   yield* projectionPipeline.bootstrap;
   commandReadModel = yield* projectionSnapshotQuery
     .getCommandReadModel()
@@ -1414,6 +1416,7 @@ const makeOrchestrationEngine = Effect.gen(function* () {
 
   return {
     readEvents,
+    eventLog,
     workspaceActivity,
     replayThread: eventStore.replayThread,
     replayShell: (afterSequence, throughSequence) =>

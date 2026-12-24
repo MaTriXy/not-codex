@@ -18,6 +18,7 @@ import type {
   TurnId,
   RunId,
 } from "@notcodex/contracts";
+import type { EventLog } from "../../orchestration-v2/EventLog.ts";
 import type { PeerTaskStart } from "../../peer/TaskGrant.ts";
 import type { ProviderCaller, WorktreeHandoff } from "../../orchestration-v2/WorktreeHandoff.ts";
 import type { SubscriptionReplay } from "../../persistence/Services/OrchestrationEventStore.ts";
@@ -124,6 +125,7 @@ export interface OrchestrationEngineShape extends SubscriptionReplay {
    * model (0 if none). Used to gauge how far behind a resuming client is before
    * choosing between an incremental replay and a fresh projected snapshot.
    */
+  readonly eventLog?: EventLog;
   readonly latestSequence: Effect.Effect<number, never, never>;
 }
 

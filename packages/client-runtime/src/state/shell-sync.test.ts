@@ -258,7 +258,7 @@ describe("environment shell synchronization", () => {
       yield* Queue.offer(events, { kind: "cursor", sequence: 11 });
       yield* Queue.offer(events, {
         kind: "snapshot",
-        snapshot: { ...resetSnapshot, snapshotSequence: 12 },
+        snapshot: { ...resetSnapshot, snapshotSequence: 12, eventLogId: "first" },
       });
       yield* SubscriptionRef.changes(shellState).pipe(
         Stream.filter(
@@ -269,9 +269,21 @@ describe("environment shell synchronization", () => {
       yield* Queue.offer(wakeups, "application-active");
       expect(yield* Queue.take(subscribeInputs)).toEqual({
         afterSequence: 12,
+        eventLogId: "first",
+        requestCompletionMarker: true,
         acceptShellDeltas: true,
         compactShell: true,
         compactIds: true,
+      });
+      yield* Queue.offer(events, { kind: "synchronized", sequence: 17, eventLogId: "new" });
+      yield* SubscriptionRef.changes(shellState).pipe(
+        Stream.filter((value) => Option.getOrUndefined(value.snapshot)?.eventLogId === "new"),
+        Stream.runHead,
+      );
+      yield* Queue.offer(wakeups, "application-active");
+      expect(yield* Queue.take(subscribeInputs)).toMatchObject({
+        afterSequence: 17,
+        eventLogId: "new",
       });
     }),
   );

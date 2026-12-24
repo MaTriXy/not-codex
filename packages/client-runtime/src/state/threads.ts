@@ -31,6 +31,7 @@ import { EnvironmentRegistry } from "../connection/registry.ts";
 import { connectionProjectionPhase } from "../connection/model.ts";
 import { EnvironmentSupervisor } from "../connection/supervisor.ts";
 import { EnvironmentCacheStore } from "../platform/persistence.ts";
+import { requireReplayCompletion } from "./replayCompletion.ts";
 import { subscribeDynamic } from "../rpc/client.ts";
 import { ThreadSnapshotLoader, type ThreadSnapshotWindow } from "./threadSnapshotHttp.ts";
 import { parseThreadKey, threadKey } from "./entities.ts";
@@ -143,6 +144,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   const lastSequence = yield* SubscriptionRef.make(
     Option.match(cached, { onNone: () => 0, onSome: (snapshot) => snapshot.snapshotSequence }),
   );
+  let eventLogId = Option.getOrUndefined(cached)?.eventLogId;
+  let awaitingReplay = false;
+  const identity = () => (eventLogId === undefined ? {} : { eventLogId });
   const historyEpoch = yield* Ref.make(0);
   const applyLock = yield* Semaphore.make(1);
   const paginationSupported = yield* Ref.make(false);
@@ -224,7 +228,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   ) {
     yield* SubscriptionRef.update(state, (current) => ({
       data: Option.some(thread),
-      status: "live" as const,
+      status: awaitingReplay ? ("synchronizing" as const) : ("live" as const),
       error: Option.none(),
       page: page === "keep" ? current.page : page,
     }));
@@ -236,6 +240,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       const currentPage = yield* SubscriptionRef.get(state).pipe(Effect.map((value) => value.page));
       yield* Queue.offer(persistence, {
         snapshotSequence,
+        ...identity(),
         thread,
         ...Option.match(currentPage, {
           onNone: () => ({}),
@@ -275,7 +280,24 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   const applyItemLocked = Effect.fn("EnvironmentThreadState.applyItemLocked")(function* (
     item: OrchestrationThreadStreamItem,
   ) {
+    if (item.kind === "thread-missing") {
+      awaitingReplay = false;
+      yield* setDeleted();
+      return;
+    }
+    if (item.kind === "synchronized") {
+      awaitingReplay = false;
+      const current = yield* SubscriptionRef.get(state);
+      if (Option.isNone(current.data)) return;
+      eventLogId = item.eventLogId;
+      yield* SubscriptionRef.set(lastSequence, item.sequence);
+      yield* setThread(current.data.value, "keep");
+      yield* tryMergePendingOlderPage();
+      return;
+    }
     if (item.kind === "snapshot") {
+      eventLogId = item.snapshot.eventLogId;
+      yield* Ref.set(pendingOlderPage, null);
       yield* Ref.update(historyEpoch, (epoch) => epoch + 1);
       yield* SubscriptionRef.set(lastSequence, item.snapshot.snapshotSequence);
       yield* setThread(item.snapshot.thread, pageStateFromSnapshot(item.snapshot.page));
@@ -312,7 +334,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       const pending = yield* Ref.get(pendingOlderPage);
       if (pending === null) return;
       const epochNow = yield* Ref.get(historyEpoch);
-      if (epochNow !== pending.epoch) {
+      if (epochNow !== pending.epoch || pending.snapshot.eventLogId !== eventLogId) {
         yield* Ref.set(pendingOlderPage, null);
         yield* SubscriptionRef.update(state, (value) => ({
           ...value,
@@ -370,6 +392,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       const snapshotSequence = yield* SubscriptionRef.get(lastSequence);
       yield* Queue.offer(persistence, {
         snapshotSequence,
+        ...identity(),
         thread: merged,
         ...(snapshot.page === undefined ? {} : { page: { ...snapshot.page, snapshotSequence } }),
       });
@@ -377,7 +400,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   });
 
   const loadOlderTurns = Effect.fn("EnvironmentThreadState.loadOlderTurns")(function* () {
-    if (!(yield* Ref.get(paginationSupported))) return;
+    if (awaitingReplay || !(yield* Ref.get(paginationSupported))) return;
     const current = yield* SubscriptionRef.get(state);
     const page = Option.getOrNull(current.page);
     if (page === null || page.loadingOlder || !page.hasMore || page.beforeCursor === null) return;
@@ -402,7 +425,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           epochNow !== epochAtStart ||
           Option.match(response, {
             onNone: () => false,
-            onSome: (snapshot) => snapshot.snapshotSequence < loadedSequence,
+            onSome: (snapshot) =>
+              snapshot.eventLogId !== eventLogId || snapshot.snapshotSequence < loadedSequence,
           });
         if (Option.isNone(response) || stale) {
           yield* SubscriptionRef.update(state, (value) => ({
@@ -441,8 +465,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       ORCHESTRATION_WS_METHODS.subscribeThread,
       Effect.fn("EnvironmentThreadState.makeSubscribeInput")(function* (session) {
         const config = yield* session.initialConfig.pipe(
-          Effect.orElseSucceed(() => ({ threadSnapshotPagination: false })),
+          Effect.orElseSucceed(() => ({ threadSnapshotPagination: false, eventLogCursors: false })),
         );
+        awaitingReplay = config.eventLogCursors === true;
         const supportsPagination = config.threadSnapshotPagination === true;
         yield* Ref.set(paginationSupported, supportsPagination);
 
@@ -475,8 +500,13 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         }
 
         const sequence = yield* SubscriptionRef.get(lastSequence);
-        const canResume = Option.isSome(current.data) && sequence > 0;
-        if (Option.isSome(current.data)) {
+        const canResume =
+          Option.isSome(current.data) &&
+          sequence > 0 &&
+          (awaitingReplay || eventLogId === undefined);
+        if (awaitingReplay && current.status !== "deleted") {
+          yield* setSynchronizing;
+        } else if (canResume) {
           yield* SubscriptionRef.update(state, (value) => ({
             ...value,
             status: "live" as const,
@@ -486,11 +516,13 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         return {
           threadId,
           acceptCompactIds: true,
-          ...(canResume ? { afterSequence: sequence } : {}),
+          ...(awaitingReplay ? { requestCompletionMarker: true } : {}),
+          ...(canResume ? { afterSequence: sequence, ...identity() } : {}),
           ...(supportsPagination ? { turnLimit: INITIAL_THREAD_USER_TURN_LIMIT } : {}),
         };
       }),
       {
+        prepareStream: requireReplayCompletion,
         onExpectedFailure: setStreamError,
         retryExpectedFailureAfter: "250 millis",
       },
@@ -517,6 +549,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             shouldPersistThread(thread)
               ? persist({
                   snapshotSequence,
+                  ...identity(),
                   thread,
                   ...Option.match(current.page, {
                     onNone: () => ({}),

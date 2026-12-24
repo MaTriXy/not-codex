@@ -7483,6 +7483,11 @@
       "sha": "a9b02023079ac70fa4301b0df25f6207e643dea9",
       "disposition": "port",
       "notes": "Start Stop and restart recovery from the partial index of eligible V2 runs. Check ownership and stop events only for those candidates."
+    },
+    {
+      "sha": "7d8f4323377ff6f7bf7fbe7692de50dad1a2792c",
+      "disposition": "port",
+      "notes": "Track the event log across engine starts. Validate shell and thread cursors, refresh stale caches after restores, and reject pages from a different history."
     }
   ]
 }

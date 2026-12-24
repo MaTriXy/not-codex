@@ -220,6 +220,23 @@ describe("thread pagination state", () => {
     }),
   );
 
+  it.effect("drops older rows from another log even at the same sequence", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness({
+        initialResponse: Option.some({ ...WINDOWED_SNAPSHOT, eventLogId: "old" }),
+      });
+      yield* h.awaitState((value) => Option.isSome(value.page));
+      expect(requestOlderThreadTurns(TARGET.environmentId, THREAD_ID)).toBe(true);
+      yield* h.awaitState((value) => Option.getOrUndefined(value.page)?.loadingOlder === true);
+      yield* h.resolveNextPage(Option.some({ ...OLDER_PAGE, eventLogId: "restored" }));
+      const result = yield* h.awaitState(
+        (value) => Option.getOrUndefined(value.page)?.loadingOlder === false,
+      );
+      expect(Option.getOrThrow(result.data).messages).toEqual(WINDOWED_SNAPSHOT.thread.messages);
+      expect(Option.getOrThrow(result.page).beforeCursor).toBe("cursor-1");
+    }),
+  );
+
   it.effect("prepends and deduplicates older history without advancing live metadata", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({ initialResponse: Option.some(WINDOWED_SNAPSHOT) });

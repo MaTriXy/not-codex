@@ -158,6 +158,11 @@ export function runStream<TTag extends EnvironmentStreamCommandRpcTag>(
 }
 
 interface SubscriptionOptions<TTag extends EnvironmentSubscriptionRpcTag> {
+  /** Applied separately to each attempt, before subscription error recovery. */
+  readonly prepareStream?: (
+    stream: Stream.Stream<EnvironmentRpcStreamValue<TTag>, EnvironmentRpcStreamFailure<TTag>>,
+    input: EnvironmentRpcInput<TTag>,
+  ) => Stream.Stream<EnvironmentRpcStreamValue<TTag>, EnvironmentRpcStreamFailure<TTag>>;
   readonly onExpectedFailure?: (
     cause: Cause.Cause<EnvironmentRpcStreamFailure<TTag>>,
   ) => Effect.Effect<void, never, never>;
@@ -205,8 +210,9 @@ export function subscribeDynamic<TTag extends EnvironmentSubscriptionRpcTag>(
                   Stream.suspend(() =>
                     Stream.unwrap(
                       makeInput(session).pipe(
-                        Effect.map((input) =>
-                          method(input).pipe(
+                        Effect.map((input) => {
+                          const stream = method(input);
+                          return (options?.prepareStream?.(stream, input) ?? stream).pipe(
                             Stream.catchCause((cause) => {
                               const hasOnlyExpectedFailures =
                                 cause.reasons.length > 0 &&
@@ -250,8 +256,8 @@ export function subscribeDynamic<TTag extends EnvironmentSubscriptionRpcTag>(
                               }
                               return Stream.failCause(cause);
                             }),
-                          ),
-                        ),
+                          );
+                        }),
                       ),
                     ),
                   );

@@ -1,3 +1,4 @@
+import { logIdentity } from "../orchestration-v2/EventLog.ts";
 import { shellWireMarkers } from "../orchestration-v2/ShellStream.ts";
 import {
   AuthOrchestrationOperateScope,
@@ -54,6 +55,7 @@ export const orchestrationHttpApiLayer = HttpApiBuilder.group(
           return yield* projectionSnapshotQuery.getShellSnapshot().pipe(
             Effect.map((snapshot) => ({
               ...snapshot,
+              ...logIdentity(orchestrationEngine.eventLog),
               ...shellWireMarkers({
                 compactShell: args.payload.compactShell === "1",
                 compactIds: args.payload.compactIds === "1",
@@ -90,7 +92,10 @@ export const orchestrationHttpApiLayer = HttpApiBuilder.group(
           if (Option.isNone(snapshot)) {
             return yield* failEnvironmentNotFound("thread_not_found");
           }
-          const result = projectThreadDetailSnapshot(snapshot.value);
+          const result = {
+            ...projectThreadDetailSnapshot(snapshot.value),
+            ...logIdentity(orchestrationEngine.eventLog),
+          };
           return args.payload.compactIds === "1" ? { ...result, idTable: true as const } : result;
         }),
       )
