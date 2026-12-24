@@ -107,7 +107,7 @@ export const makeActivityDelivery = Effect.fn("AgentActivityDelivery.make")(func
   reset: () => void;
   secrets: ServerSecretStore["Service"];
   read: (id: ThreadId) => Effect.Effect<ActivityUpdate, ReadError>;
-  active: Effect.Effect<readonly ThreadId[], ListError>;
+  active: (completedAfter: string) => Effect.Effect<readonly ThreadId[], ListError>;
   send: (
     link: ActivityLink,
     id: ThreadId,
@@ -120,7 +120,7 @@ export const makeActivityDelivery = Effect.fn("AgentActivityDelivery.make")(func
   let rejectedCredential: string | undefined;
   let initial = true;
   let needSnapshot = true;
-  let nextSweep = 0;
+  let nextSweep = linkedAt + heartbeat;
   let pausedUntil = 0;
   const paused = new Set<ThreadId>();
   const pending = new Set<ThreadId>();
@@ -142,7 +142,7 @@ export const makeActivityDelivery = Effect.fn("AgentActivityDelivery.make")(func
   type Job = ThreadId | null;
   const queued = new Map<Job, object>();
   const timers = new Map<Job, object>();
-  let enqueue: (id: Job) => Effect.Effect<void> = () => Effect.void;
+  let enqueue: (id: Job, fromSnapshot?: boolean) => Effect.Effect<void> = () => Effect.void;
   const schedule = (id: Job, ms: number) =>
     Effect.gen(function* () {
       const ticket = {};
@@ -190,6 +190,7 @@ export const makeActivityDelivery = Effect.fn("AgentActivityDelivery.make")(func
       // recovery state. A revoked credential cannot silence its replacement.
       if (changedOwner && !initial) {
         linkedAt = yield* Clock.currentTimeMillis;
+        nextSweep = linkedAt + heartbeat;
         input.reset();
         queued.clear();
         timers.clear();
@@ -218,10 +219,19 @@ export const makeActivityDelivery = Effect.fn("AgentActivityDelivery.make")(func
 
   const sweep = Effect.fnUntraced(function* (now: number) {
     if (needSnapshot) {
-      const active = yield* input.active;
+      // Consume the request before yielding. Another request during the
+      // query must cause a new sweep, even if the link did not change.
       needSnapshot = false;
-      nextSweep = now + heartbeat;
-      for (const id of new Set([...pending, ...active])) yield* enqueue(id);
+      const active = yield* input.active(DateTime.formatIso(DateTime.makeUnsafe(linkedAt))).pipe(
+        Effect.onError(() =>
+          Effect.sync(() => {
+            needSnapshot = true;
+          }),
+        ),
+      );
+      // Route child waits before inspecting their parents or stale removals.
+      // A manual catch-up must not postpone the next heartbeat.
+      for (const id of new Set([...active, ...pending])) yield* enqueue(id, true);
     }
     if (now >= nextSweep) {
       nextSweep = now + heartbeat;
@@ -238,13 +248,24 @@ export const makeActivityDelivery = Effect.fn("AgentActivityDelivery.make")(func
     }
   });
 
-  const deliver = Effect.fnUntraced(function* (current: ActivityLink, id: ThreadId, now: number) {
+  const deliver = Effect.fnUntraced(function* (
+    current: ActivityLink,
+    id: ThreadId,
+    now: number,
+    fromSnapshot: boolean,
+  ) {
     const update = yield* input.read(id);
     for (const next of update.refresh) yield* enqueue(next);
     const last = published.get(id);
     // A hidden child normally has no relay row. Do not send a removal
     // for each of its events. A previous result still needs clearing.
-    if (update.hiddenChild && !update.state && !last && !pending.has(id) && !attempts.has(id))
+    if (
+      (fromSnapshot || update.hiddenChild) &&
+      !update.state &&
+      !last &&
+      !pending.has(id) &&
+      !attempts.has(id)
+    )
       return;
 
     // Settlement can race the hold. Finish the already observed run once,
@@ -331,7 +352,15 @@ export const makeActivityDelivery = Effect.fn("AgentActivityDelivery.make")(func
     } else yield* mark(current.key, id, false);
   });
 
-  const process = Effect.fnUntraced(function* ({ id, ticket }: { id: Job; ticket: object }) {
+  const process = Effect.fnUntraced(function* ({
+    id,
+    ticket,
+    fromSnapshot,
+  }: {
+    id: Job;
+    ticket: object;
+    fromSnapshot: boolean;
+  }) {
     if (queued.get(id) !== ticket) return;
     queued.delete(id);
     if (id !== null) timers.delete(id);
@@ -349,7 +378,7 @@ export const makeActivityDelivery = Effect.fn("AgentActivityDelivery.make")(func
         paused.add(id);
         return;
       }
-      yield* deliver(current, id, now);
+      yield* deliver(current, id, now, fromSnapshot);
       attempts.delete(id);
     }).pipe(
       Effect.catchCause((cause) =>
@@ -385,15 +414,20 @@ export const makeActivityDelivery = Effect.fn("AgentActivityDelivery.make")(func
     );
   });
   const worker = yield* makeDrainableWorker(process);
-  enqueue = (id) =>
+  enqueue = (id, fromSnapshot = false) =>
     Effect.suspend(() => {
       if (queued.has(id)) return Effect.void;
       const ticket = {};
       queued.set(id, ticket);
-      return worker.enqueue({ id, ticket });
+      return worker.enqueue({ id, ticket, fromSnapshot });
     });
   return {
     enqueue,
+    requestCatchUp: () =>
+      Effect.suspend(() => {
+        needSnapshot = true;
+        return enqueue(null);
+      }),
     drain: worker.drain,
     publish: (id: Job) => enqueue(id).pipe(Effect.andThen(worker.drain)),
     watch: Effect.sleep("1 second").pipe(

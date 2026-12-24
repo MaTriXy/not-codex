@@ -156,6 +156,7 @@ import * as ReviewService from "./review/ReviewService.ts";
 import * as SourceControlRepositoryService from "./sourceControl/SourceControlRepositoryService.ts";
 import { ACTIVITY_LINK_ID, PENDING_ACTIVITY } from "./cloud/config.ts";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
+import { AgentAwarenessRelay } from "./relay/AgentAwarenessRelay.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as CloudManagedEndpointRuntime from "./cloud/ManagedEndpointRuntime.ts";
 import * as CloudCliTokenManager from "./cloud/CliTokenManager.ts";
@@ -960,6 +961,21 @@ const buildAppUnderTest = (options?: {
     yield* Layer.build(appLayer);
     return config;
   });
+
+const buildAppWithRelayObserver = Effect.fnUntraced(function* () {
+  let refreshes = 0;
+  yield* buildAppUnderTest().pipe(
+    Effect.provideService(AgentAwarenessRelay, {
+      start: () => Effect.void,
+      publishThread: () => Effect.void,
+      requestCatchUp: () =>
+        Effect.sync(() => {
+          refreshes++;
+        }),
+    }),
+  );
+  return () => refreshes;
+});
 
 const parseSessionCookieFromWsUrl = (
   wsUrl: string,
@@ -2262,7 +2278,7 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
 
   it.effect("requires relay write scope to update agent activity publication", () =>
     Effect.gen(function* () {
-      yield* buildAppUnderTest();
+      const refreshes = yield* buildAppWithRelayObserver();
 
       const ownerCookie = yield* getAuthenticatedSessionCookieHeader();
       const preferencesUrl = yield* getHttpServerUrl("/api/connect/preferences");
@@ -2279,6 +2295,7 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
       }>(ownerResponse);
       assert.equal(ownerResponse.status, 200);
       assert.equal(ownerBody.publishAgentActivity, true);
+      assert.equal(refreshes(), 1);
 
       const credentialResponse = yield* HttpClient.post("/api/auth/pairing-token", {
         headers: { cookie: ownerCookie },
@@ -2301,6 +2318,7 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
       assert.equal(pairedResponse.status, 403);
       assert.equal(pairedBody._tag, "EnvironmentScopeRequiredError");
       assert.equal(pairedBody.requiredScope, "relay:write");
+      assert.equal(refreshes(), 1);
     }).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
 
@@ -2460,7 +2478,7 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
 
   it.effect("reports local cloud link state from persisted relay config", () =>
     Effect.gen(function* () {
-      yield* buildAppUnderTest();
+      const refreshes = yield* buildAppWithRelayObserver();
 
       const cloudKeyPair = NodeCrypto.generateKeyPairSync("ed25519", {
         privateKeyEncoding: { format: "pem", type: "pkcs8" },
@@ -2517,6 +2535,14 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
       assert.equal(linkedBody.cloudUserId, "user_123");
       assert.equal(linkedBody.relayUrl, "https://transport.example.test");
       assert.equal(linkedBody.relayIssuer, "https://relay.example.test");
+      assert.equal(refreshes(), 1);
+      const unlink = yield* fetchEffect(yield* getHttpServerUrl("/api/connect/unlink"), {
+        method: "POST",
+        headers: { cookie: ownerCookie, "content-type": "application/json" },
+        body: jsonRequestBody({}),
+      });
+      assert.equal(unlink.status, 200);
+      assert.equal(refreshes(), 2);
     }).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
 

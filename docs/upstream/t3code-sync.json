@@ -7603,6 +7603,21 @@
       "sha": "283517ffbe88f7964d4072c8bc0aace2c5a407a1",
       "disposition": "port",
       "notes": "Read the effective Codex workspace config. Keep native transports on conflicts. Pass managed entries directly to start, resume and fork. Choose a free name for the Not Codex endpoint. No command relay transforms these entries."
+    },
+    {
+      "sha": "044775d69712ccdf018840e0a14c10eefddbb9ad",
+      "disposition": "port",
+      "notes": "Keep recovery available after startup. Request it again when the link or publishing preference changes. Keep the existing CLI poll and heartbeat."
+    },
+    {
+      "sha": "b3011e9508e57ea1e555e14a17b51ca50289e5c1",
+      "disposition": "port",
+      "notes": "Select active thread IDs before reading individual notification owners. Include live background tasks and legacy turns without loading a full shell snapshot."
+    },
+    {
+      "sha": "8f79a6df4eb2a1c65060cc1455664fbc6f04a582",
+      "disposition": "port",
+      "notes": "Include recent side chat completions and failures in relay recovery. Use the current link cutoff, recheck the run before delivery and suppress duplicates."
     }
   ]
 }

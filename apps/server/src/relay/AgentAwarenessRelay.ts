@@ -48,6 +48,7 @@ import { forkParked } from "../serverActivation.ts";
 export class AgentAwarenessRelay extends Context.Service<
   AgentAwarenessRelay,
   {
+    readonly requestCatchUp: () => Effect.Effect<void>;
     readonly publishThread: (threadId: ThreadId) => Effect.Effect<void>;
     readonly start: () => Effect.Effect<void, never, Scope.Scope>;
   }
@@ -282,6 +283,7 @@ export function resolveAgentAwarenessRelayPublishSnapshot(input: {
 
 export function resolveAgentAwarenessRelayActiveThreadIds(input: {
   readonly environmentId: EnvironmentId;
+  readonly completedAfter?: string;
   readonly projects: ReadonlyArray<Pick<OrchestrationProjectShell, "id" | "title">>;
   readonly threads: ReadonlyArray<OrchestrationThreadShell>;
 }): ReadonlyArray<ThreadId> {
@@ -297,7 +299,13 @@ export function resolveAgentAwarenessRelayActiveThreadIds(input: {
         project,
         thread,
       })?.phase;
-      return phase !== undefined && phase !== "completed" && phase !== "failed";
+      if (phase === "completed" || phase === "failed")
+        return (
+          !!input.completedAfter &&
+          !!thread.latestTurn?.completedAt &&
+          Date.parse(thread.latestTurn.completedAt) > Date.parse(input.completedAfter)
+        );
+      return phase !== undefined;
     })
     .map((thread) => thread.id);
 }
@@ -310,10 +318,13 @@ export const make = Effect.gen(function* () {
   const crypto = yield* Crypto.Crypto;
   const cloudLinkKeyPair = yield* getOrCreateEnvironmentKeyPairFromSecretStore(secrets);
   const environmentId = yield* serverEnvironment.getEnvironmentId;
-  const active = Effect.gen(function* () {
+  const active = Effect.fnUntraced(function* (after: string) {
+    if (snapshotQuery.getAwarenessThreadIds)
+      return yield* snapshotQuery.getAwarenessThreadIds(after);
     const snapshot = yield* snapshotQuery.getShellSnapshot();
     return resolveAgentAwarenessRelayActiveThreadIds({
       environmentId,
+      completedAfter: after,
       projects: snapshot.projects,
       threads: snapshot.threads,
     });
@@ -448,9 +459,9 @@ export const make = Effect.gen(function* () {
   );
 
   return {
-    ...AgentAwarenessRelay.of({ publishThread, start }),
+    ...AgentAwarenessRelay.of({ publishThread, start, requestCatchUp: delivery.requestCatchUp }),
     drain: delivery.drain,
-    catchUp: delivery.publish(null),
+    catchUp: delivery.requestCatchUp().pipe(Effect.andThen(delivery.drain)),
   };
 });
 

@@ -84,6 +84,7 @@ export class ThreadBackgroundLivenessService extends Context.Service<
     /** Session death orphans all of a thread's background work. */
     readonly clearThreadLiveness: (threadId: string) => void;
 
+    readonly liveThreadIds: () => readonly string[];
     /**
      * Two-state vocabulary by design: any live agent or MCP job is "working";
      * "monitoring" only when watch loops are the ONLY live work.
@@ -131,6 +132,7 @@ export function make(): ThreadBackgroundLivenessService["Service"] {
   };
 
   return {
+    liveThreadIds: () => [...stateByThreadId.keys()],
     recordTaskLiveness: (input) => {
       const taskType = input.taskType;
       if (taskType !== undefined && INERT_TASK_TYPES.has(taskType)) {
