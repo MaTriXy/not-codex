@@ -781,7 +781,17 @@ export const OrchestrationSubscribeShellInput = Schema.Struct({
 });
 export type OrchestrationSubscribeShellInput = typeof OrchestrationSubscribeShellInput.Type;
 
+export const MAX_STREAMING_MESSAGES = 32;
+const MessageOffset = Schema.Struct({
+  id: MessageId,
+  turnId: Schema.NullOr(TurnId),
+  offset: NonNegativeInt,
+});
 export const OrchestrationSubscribeThreadInput = Schema.Struct({
+  acceptTextDeltas: Schema.optionalKey(Schema.Boolean),
+  messageOffsets: Schema.optionalKey(
+    Schema.Array(MessageOffset).check(Schema.isMaxLength(MAX_STREAMING_MESSAGES)),
+  ),
   ...EventLogResume,
   acceptCompactIds: Schema.optionalKey(Schema.Boolean),
   threadId: ThreadId,
@@ -2190,8 +2200,40 @@ export const OrchestrationEvent = Schema.Union([
 ]);
 export type OrchestrationEvent = typeof OrchestrationEvent.Type;
 
+// Wire only. Offsets count UTF-16 code units in the previously delivered body.
+const TextDeltaFields = {
+  kind: Schema.Literal("text-delta"),
+  sequence: NonNegativeInt,
+  offset: NonNegativeInt,
+  chunk: Schema.String,
+  occurredAt: IsoDateTime,
+};
+export const OrchestrationV2ThreadTextDelta = Schema.Union([
+  Schema.Struct({
+    ...TextDeltaFields,
+    target: Schema.Literal("message"),
+    id: MessageId,
+    done: Schema.optionalKey(Schema.Literal(true)),
+  }),
+  Schema.Struct({
+    ...TextDeltaFields,
+    target: Schema.Literal("plan"),
+    id: OrchestrationProposedPlanId,
+    updatedAt: Schema.optionalKey(IsoDateTime),
+  }),
+  Schema.Struct({
+    ...TextDeltaFields,
+    target: Schema.Literal("turn-item"),
+    id: EventId,
+    activitySequence: Schema.optionalKey(NonNegativeInt),
+    createdAt: Schema.optionalKey(IsoDateTime),
+  }),
+]);
+export type OrchestrationV2ThreadTextDelta = typeof OrchestrationV2ThreadTextDelta.Type;
+
 export const OrchestrationThreadStreamItem = withThreadWire(
   Schema.Union([
+    OrchestrationV2ThreadTextDelta,
     OrchestrationSynchronized,
     Schema.Struct({ kind: Schema.Literal("thread-missing") }),
     Schema.Struct({

@@ -11,6 +11,10 @@
       "types": "./src/backgroundTasks.ts",
       "import": "./src/backgroundTasks.ts"
     },
+    "./threadText": {
+      "types": "./src/threadText.ts",
+      "import": "./src/threadText.ts"
+    },
     "./threadEnvMode": {
       "types": "./src/threadEnvMode.ts",
       "import": "./src/threadEnvMode.ts"

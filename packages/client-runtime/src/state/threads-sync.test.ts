@@ -1,6 +1,7 @@
 import {
   EnvironmentId,
   EventId,
+  MessageId,
   ORCHESTRATION_WS_METHODS,
   OrchestrationGetSnapshotError,
   ProjectId,
@@ -116,7 +117,11 @@ type TestThreadInput = OrchestrationThreadStreamItem | Error;
 function testSession(client: WsRpcProtocolClient, eventLogCursors = false): RpcSession.RpcSession {
   return {
     client,
-    initialConfig: Effect.succeed({ threadSnapshotPagination: false, eventLogCursors } as never),
+    initialConfig: Effect.succeed({
+      threadSnapshotPagination: false,
+      threadTextDeltas: eventLogCursors,
+      eventLogCursors,
+    } as never),
     ready: Effect.void,
     probe: Effect.void,
     closed: Effect.never,
@@ -457,6 +462,169 @@ describe("EnvironmentThreads", () => {
         yield* awaitThreadState(h.observed, (s) => s.status === "live");
         yield* TestClock.adjust("90 seconds");
         expect(yield* Ref.get(h.subscriptionCount)).toBe(2);
+      }),
+  );
+
+  it.effect("applies compact text once across a replay and preserves its offset on reconnect", () =>
+    Effect.gen(function* () {
+      const now = "2026-04-01T01:00:00.000Z";
+      const id = MessageId.make("assistant");
+      const turnId = TurnId.make("t");
+      const message = {
+        id,
+        turnId,
+        role: "assistant" as const,
+        text: "🦊",
+        streaming: true,
+        createdAt: now,
+        updatedAt: now,
+      };
+      const h = yield* makeHarness({
+        cached: { ...READY_THREAD, messages: [message] },
+        eventLogId: "log",
+        eventLogCursors: true,
+      });
+      expect(yield* Queue.take(h.requests)).toMatchObject({
+        acceptTextDeltas: true,
+        messageOffsets: [{ id, turnId, offset: 2 }],
+      });
+      const delta = {
+        kind: "text-delta",
+        target: "message",
+        sequence: 8,
+        occurredAt: now,
+        id,
+        offset: 2,
+        chunk: "  ok",
+      } as const;
+      yield* Queue.offer(h.inputs, delta);
+      yield* Queue.offer(h.inputs, delta);
+      yield* Queue.offer(h.inputs, { kind: "synchronized", sequence: 9, eventLogId: "log" });
+      const ready = yield* awaitThreadState(h.observed, (s) => s.status === "live");
+      expect(Option.getOrThrow(ready.data).messages[0]?.text).toBe("🦊  ok");
+      yield* h.replaceSession;
+      expect(yield* Queue.take(h.requests)).toMatchObject({
+        afterSequence: 9,
+        messageOffsets: [{ id, turnId, offset: 6 }],
+      });
+      yield* Queue.offer(h.inputs, { ...delta, sequence: 10, offset: 6, chunk: "", done: true });
+      yield* Queue.offer(h.inputs, { kind: "synchronized", sequence: 10, eventLogId: "log" });
+      const final = yield* awaitThreadState(
+        h.observed,
+        (s) =>
+          s.status === "live" && Option.getOrUndefined(s.data)?.messages[0]?.streaming === false,
+      );
+      const thread = Option.getOrThrow(final.data);
+      expect(thread.messages[0]?.text).toBe("🦊  ok");
+      expect(thread.latestTurn).toMatchObject({ assistantMessageId: id, state: "completed" });
+    }),
+  );
+
+  it.effect(
+    "replaces a bad prefix with a full snapshot without advancing the cached sequence",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({
+          cached: READY_THREAD,
+          eventLogId: "log",
+          eventLogCursors: true,
+        });
+        yield* Queue.take(h.requests);
+        yield* Queue.offer(h.inputs, {
+          kind: "text-delta",
+          sequence: 8,
+          target: "message",
+          id: MessageId.make("missing"),
+          offset: 3,
+          chunk: "wrong",
+          occurredAt: "2026-04-01T01:00:00.000Z",
+        });
+        const retry = yield* Queue.take(h.requests);
+        expect(retry.afterSequence).toBeUndefined();
+        expect(retry).not.toHaveProperty("acceptTextDeltas");
+        yield* Queue.offer(h.inputs, titleUpdated("Ignored until repaired", 10));
+        yield* Queue.offer(h.inputs, { kind: "synchronized", sequence: 10, eventLogId: "old" });
+        yield* Queue.offer(h.inputs, {
+          kind: "snapshot",
+          snapshot: {
+            thread: { ...READY_THREAD, title: "Repaired" },
+            snapshotSequence: 9,
+            eventLogId: "log",
+          },
+        });
+        yield* Queue.offer(h.inputs, { kind: "synchronized", sequence: 9, eventLogId: "log" });
+        const live = yield* awaitThreadState(h.observed, (s) => s.status === "live");
+        expect(Option.getOrThrow(live.data).title).toBe("Repaired");
+        yield* TestClock.adjust("550 millis");
+        expect((yield* Ref.get(h.savedThreads)).at(-1)).toMatchObject({
+          eventLogId: "log",
+          snapshotSequence: 9,
+        });
+      }),
+  );
+
+  it.effect(
+    "reconstructs growing plans and task progress without changing ownership or usage",
+    () =>
+      Effect.gen(function* () {
+        const occurredAt = "2026-04-01T01:00:00.000Z";
+        const turnId = TurnId.make("turn");
+        const id = EventId.make("progress");
+        const plan = {
+          id: "plan",
+          turnId,
+          planMarkdown: "## Plan",
+          createdAt: occurredAt,
+          updatedAt: occurredAt,
+          implementedAt: null,
+          implementationThreadId: null,
+        };
+        const activity = {
+          id,
+          turnId,
+          kind: "task.progress",
+          tone: "info" as const,
+          summary: "agent",
+          createdAt: occurredAt,
+          sequence: 1,
+          payload: { summary: "a", detail: "a", taskId: "task", usage: 12 },
+        };
+        const h = yield* makeHarness({
+          cached: { ...READY_THREAD, proposedPlans: [plan], activities: [activity] },
+          eventLogId: "log",
+          eventLogCursors: true,
+        });
+        yield* Queue.take(h.requests);
+        yield* Queue.offer(h.inputs, {
+          kind: "text-delta",
+          sequence: 8,
+          target: "plan",
+          id: "plan",
+          offset: 7,
+          chunk: "\n- test",
+          occurredAt,
+        });
+        yield* Queue.offer(h.inputs, {
+          kind: "text-delta",
+          sequence: 9,
+          target: "turn-item",
+          id,
+          offset: 1,
+          chunk: "b",
+          activitySequence: 4,
+          occurredAt,
+        });
+        yield* Queue.offer(h.inputs, { kind: "synchronized", sequence: 9, eventLogId: "log" });
+        const live = yield* awaitThreadState(h.observed, (s) => s.status === "live");
+        const thread = Option.getOrThrow(live.data);
+        expect(thread.proposedPlans).toEqual([{ ...plan, planMarkdown: "## Plan\n- test" }]);
+        expect(thread.activities).toEqual([
+          {
+            ...activity,
+            sequence: 4,
+            payload: { ...activity.payload, detail: "ab", summary: "ab" },
+          },
+        ]);
       }),
   );
 

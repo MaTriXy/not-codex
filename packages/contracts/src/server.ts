@@ -428,6 +428,7 @@ export const ServerConfig = Schema.Struct({
   shellRevealInFileManager: Schema.optionalKey(Schema.Boolean),
   /** Platform-specific wording for the advertised reveal capability. */
   shellRevealInFileManagerKind: Schema.optionalKey(FileManagerRevealKind),
+  threadTextDeltas: Schema.optionalKey(Schema.Boolean),
   /** The server verifies snapshot identities and confirms completed replay. */
   eventLogCursors: Schema.optionalKey(Schema.Boolean),
   /** Whether thread detail reads accept turn windows and return page metadata. */
