@@ -1408,6 +1408,20 @@ routing.layer("ProviderServiceLive routing", (it) => {
         provider: ProviderDriverKind.make("claudeAgent"),
         runtimeMode: "approval-required",
       });
+      const directory = yield* ProviderSessionDirectory.ProviderSessionDirectory;
+      const list = vi.spyOn(directory, "listBindings");
+      try {
+        const sessions = yield* service.listSessions();
+        const ids = list.mock.calls[0]?.[0]?.threadIds;
+        assert.equal(list.mock.calls.length, 1);
+        assert.deepEqual(
+          ids?.filter((id) => id === threadId),
+          [threadId],
+        );
+        assert.deepEqual(new Set(ids), new Set(sessions.map((session) => session.threadId)));
+      } finally {
+        list.mockRestore();
+      }
       const owners = (yield* service.listSessions()).filter((entry) => entry.threadId === threadId);
       assert.deepEqual(
         owners.map((entry) => entry.providerInstanceId),

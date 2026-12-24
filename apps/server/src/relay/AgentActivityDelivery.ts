@@ -10,6 +10,7 @@ import * as DateTime from "effect/DateTime";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import type { ServerSecretStore } from "../auth/ServerSecretStore.ts";
 import {
@@ -55,19 +56,22 @@ const readLink = (secrets: ServerSecretStore["Service"]) =>
           }),
         ),
       );
+    // An unlinked server needs just one read. A linked server can enable
+    // publishing from another process, so keep checking its setting.
+    const environmentCredential = yield* read(RELAY_ENVIRONMENT_CREDENTIAL_SECRET);
+    if (!environmentCredential) return "unlinked" as const;
     if (!isAgentActivityPublishingEnabledValue(yield* read(PUBLISH_AGENT_ACTIVITY_SECRET)))
       return null;
-    const [url, issuer, environmentCredential, user, epoch] = yield* Effect.all(
+    const [url, issuer, user, epoch] = yield* Effect.all(
       [
         read(RELAY_URL_SECRET),
         read(RELAY_ISSUER_SECRET),
-        read(RELAY_ENVIRONMENT_CREDENTIAL_SECRET),
         read(CLOUD_LINKED_USER_ID),
         secrets.get(ACTIVITY_LINK_ID),
       ],
       { concurrency: "unbounded" },
     );
-    if (!url || !environmentCredential) return null;
+    if (!url) return null;
     // Never persist the credential. A refresh keeps the same owner and link.
     const key = yield* encodeLink([
       url,
@@ -179,8 +183,14 @@ export const makeActivityDelivery = Effect.fn("AgentActivityDelivery.make")(func
       );
     });
 
+  const linked = yield* Queue.dropping<void>(1);
+  let unlinked = false;
   const refresh = Effect.gen(function* () {
-    const current = yield* readLink(input.secrets);
+    const result = yield* readLink(input.secrets);
+    const wasUnlinked = unlinked;
+    unlinked = result === "unlinked";
+    if (wasUnlinked && !unlinked) yield* Queue.offer(linked, undefined);
+    const current = result === "unlinked" ? null : result;
     if (
       current?.key !== link?.key ||
       current?.environmentCredential !== link?.environmentCredential
@@ -430,12 +440,17 @@ export const makeActivityDelivery = Effect.fn("AgentActivityDelivery.make")(func
       }),
     drain: worker.drain,
     publish: (id: Job) => enqueue(id).pipe(Effect.andThen(worker.drain)),
-    watch: Effect.sleep("1 second").pipe(
-      Effect.andThen(
-        Effect.forever(
-          Effect.suspend(() => enqueue(null)).pipe(Effect.andThen(Effect.sleep("5 seconds"))),
-        ),
-      ),
-    ),
+    watch: Effect.gen(function* () {
+      yield* Effect.sleep("1 second");
+      let delay = 5000;
+      while (true) {
+        yield* enqueue(null);
+        // A catch-up request or a thread event can discover a link during
+        // a long sleep. Restore the normal poll interval immediately.
+        if (unlinked) yield* Effect.race(Effect.sleep(delay), Queue.take(linked));
+        else yield* Effect.sleep(5000);
+        delay = unlinked ? Math.min(60000, delay * 2) : 5000;
+      }
+    }),
   };
 });

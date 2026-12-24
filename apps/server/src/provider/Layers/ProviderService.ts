@@ -1141,8 +1141,12 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
         ),
       );
       const activeSessions = sessionsByProvider.flatMap((sessions) => sessions);
+      if (activeSessions.length === 0) return [];
+      // Restrict the existing batch read to live adapter threads. Include
+      // stopped bindings so a stale adapter cannot claim another session.
+      const threadIds = [...new Set(activeSessions.map((session) => session.threadId))];
       const persistedBindings = yield* directory
-        .listBindings()
+        .listBindings({ threadIds })
         .pipe(Effect.orElseSucceed(() => []));
       const bindingsByThreadId = new Map(
         persistedBindings.map((binding) => [binding.threadId, binding]),

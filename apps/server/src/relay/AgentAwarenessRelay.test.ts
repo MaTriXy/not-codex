@@ -69,9 +69,11 @@ const encodeSecret = (value: string): Uint8Array => new TextEncoder().encode(val
 
 function makeMemorySecretStore() {
   const values = new Map<string, Uint8Array>();
+  const reads: string[] = [];
   const store = {
     get: ((name) =>
       Effect.sync(() => {
+        reads.push(name);
         const value = values.get(name);
         return value === undefined ? Option.none() : Option.some(Uint8Array.from(value));
       })) satisfies ServerSecretStore.ServerSecretStore["Service"]["get"],
@@ -100,6 +102,7 @@ function makeMemorySecretStore() {
   } satisfies ServerSecretStore.ServerSecretStore["Service"];
   return {
     store,
+    reads,
     setString: (name: string, value: string) => store.set(name, encodeSecret(value)),
   };
 }
@@ -1201,6 +1204,42 @@ describe.sequential("signRelayAgentActivityPublishProof", () => {
         yield* TestClock.adjust(5500);
         yield* relay.drain;
         expect(h.requests).toEqual(["waiting_for_approval", "waiting_for_approval", null]);
+      }),
+    ),
+  );
+
+  it.effect("backs off without a link and resumes five-second checks when linked", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const h = yield* fixture;
+        yield* h.secrets.store.remove(RELAY_ENVIRONMENT_CREDENTIAL_SECRET);
+        const relay = yield* h.make;
+        // Ignore the one-time signing key lookup during relay construction.
+        h.secrets.reads.length = 0;
+        yield* relay.start();
+        yield* TestClock.adjust(75000);
+        yield* relay.drain;
+        // Startup at 1s, then 6s, 16s and 36s. No other secrets are needed.
+        expect(h.secrets.reads).toEqual(Array(4).fill(RELAY_ENVIRONMENT_CREDENTIAL_SECRET));
+        expect(h.snapshots).toHaveLength(0);
+        yield* TestClock.adjust(1000);
+        yield* relay.drain;
+        expect(h.secrets.reads).toHaveLength(5);
+        yield* TestClock.adjust(59000);
+        yield* relay.drain;
+        expect(h.secrets.reads).toHaveLength(5);
+        yield* TestClock.adjust(1000);
+        yield* relay.drain;
+        expect(h.secrets.reads).toHaveLength(6);
+        yield* h.secrets.setString(RELAY_ENVIRONMENT_CREDENTIAL_SECRET, "new-link");
+        yield* h.secrets.setString(PUBLISH_AGENT_ACTIVITY_SECRET, "false");
+        yield* relay.requestCatchUp();
+        yield* relay.drain;
+        expect(h.secrets.reads.at(-1)).toBe(PUBLISH_AGENT_ACTIVITY_SECRET);
+        yield* h.secrets.setString(PUBLISH_AGENT_ACTIVITY_SECRET, "true");
+        yield* TestClock.adjust(5000);
+        yield* relay.drain;
+        expect(h.snapshots).toHaveLength(1);
       }),
     ),
   );
