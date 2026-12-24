@@ -113,6 +113,7 @@ export function ThreadWorkLog(props: {
           const expanded = props.expandedRows[row.id] ?? false;
           const canExpand = row.fullDetail !== null;
           const detail = row.live && row.itemType === "mcp_tool_call" ? null : row.detail;
+          const expandedCommand = expanded && row.hasCommand;
           const displayText = detail ? `${row.summary} ${detail}` : row.summary;
           const iconIsDestructive = row.icon === "alert" || row.icon === "warning";
 
@@ -124,9 +125,11 @@ export function ThreadWorkLog(props: {
                   iconIsDestructive && "text-rose-600 dark:text-rose-400",
                 )}
               >
-                {row.summary}
+                {expandedCommand ? "Command" : row.summary}
               </Text>
-              {detail ? <Text className="text-foreground-muted opacity-60"> {detail}</Text> : null}
+              {!expandedCommand && detail ? (
+                <Text className="text-foreground-muted opacity-60"> {detail}</Text>
+              ) : null}
             </Text>
           );
           return (

@@ -31,6 +31,10 @@
       "types": "./src/codexMarkdownDirectives.ts",
       "default": "./src/codexMarkdownDirectives.ts"
     },
+    "./work-log/command-output": {
+      "types": "./src/work-log/commandOutput.ts",
+      "default": "./src/work-log/commandOutput.ts"
+    },
     "./work-log/command-label": {
       "types": "./src/work-log/commandLabel.ts",
       "default": "./src/work-log/commandLabel.ts"

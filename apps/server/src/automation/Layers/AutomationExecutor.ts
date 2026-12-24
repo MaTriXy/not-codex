@@ -145,7 +145,7 @@ const makeAutomationExecutor = Effect.gen(function* () {
     }
 
     const detail = yield* projections
-      .getThreadDetailById(run.threadId!)
+      .getThreadDetailById(run.threadId!, { activityKinds: [] })
       .pipe(Effect.mapError((cause) => executionError("read-thread-detail", cause)));
     if (Option.isNone(detail)) {
       return false;

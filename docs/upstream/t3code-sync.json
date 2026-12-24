@@ -12,7 +12,7 @@
     "sha": "e0806d726e7d0143f59094036b5ced62ea2ec069"
   },
   "lastAudited": {
-    "sha": "42a8fd5103b4af57b16be721a9864ca3a5c18c5b"
+    "sha": "b17cc3d1bf0f4a5deee6dd6a470e36970b864a9b"
   },
   "lastIntegrated": {
     "sha": "1a6599437b6ad77330923819613cc28be3b33945"
@@ -7923,6 +7923,46 @@
       "sha": "42a8fd5103b4af57b16be721a9864ca3a5c18c5b",
       "disposition": "replaced",
       "notes": "The later reference parser from fb04ce514a already links issue numbers and abbreviated commits in sanitized pull request Markdown. Keep its handling of cross-repository links, escapes and code."
+    },
+    {
+      "sha": "b17cc3d1bf0f4a5deee6dd6a470e36970b864a9b",
+      "disposition": "port",
+      "notes": "Skip activity payloads for provider, checkpoint, automation and harness reads that only need thread state. Load user input requests for shell refreshes. Keep task title recovery."
+    },
+    {
+      "sha": "a9ffb8279614df6ae2f1f4b7f09a0dc42edef797",
+      "disposition": "port",
+      "notes": "Read recent and pinned activity IDs first. Project tool payloads in batches of 25 and preserve pending input, approvals, background tasks and active Claude plans."
+    },
+    {
+      "sha": "7e4ce3bbb16c3cfa1ea756de917d8f9398e5999e",
+      "disposition": "port",
+      "notes": "Coalesce consecutive live tool updates by tool, turn, parent and agent. Preserve message order, replay and V2 limits for queued and unacknowledged events."
+    },
+    {
+      "sha": "e86604d3372acccd9f6a33a2c4ae46f4e2685541",
+      "disposition": "port",
+      "notes": "Append streaming message text in SQLite. Keep attachment changes, withdrawal handling and search indexing on completion."
+    },
+    {
+      "sha": "c2283ce14628127ef1758974ddab4f5b1f89d47a",
+      "disposition": "port",
+      "notes": "Index client activity IDs for incremental updates. Read the latest user message time directly for shell refreshes."
+    },
+    {
+      "sha": "6866fd6b5ccff82333ad4386ce68cdec03531b68",
+      "disposition": "port",
+      "notes": "Reuse unchanged latest turn and checkpoint references when processing streaming updates."
+    },
+    {
+      "sha": "083d4de5b0fd33efa28363546b6ed89e191c5200",
+      "disposition": "port",
+      "notes": "Show commands once in expanded web and mobile rows. Restore compact provider output previews and failure indicators while preserving OpenCode output and task identity."
+    },
+    {
+      "sha": "7e460f429b740180cd72730418262a2df971ba54",
+      "disposition": "already-present",
+      "notes": "The V2 event store already counts payload and metadata bytes before decoding replay rows. The socket also limits encoded replies. Keep the existing shell and thread limits."
     }
   ]
 }

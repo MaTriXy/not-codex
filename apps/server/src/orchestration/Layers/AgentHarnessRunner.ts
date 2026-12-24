@@ -127,7 +127,7 @@ export const makeAgentHarnessRunner = Effect.gen(function* () {
           }
         } else if (shell.value.latestTurn?.state === "completed") {
           const detail = yield* projections
-            .getThreadDetailById(input.threadId)
+            .getThreadDetailById(input.threadId, { activityKinds: [] })
             .pipe(Effect.mapError((cause) => harnessError("read-output", cause, input.threadId)));
           return {
             threadId: input.threadId,

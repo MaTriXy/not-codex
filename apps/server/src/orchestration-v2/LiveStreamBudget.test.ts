@@ -87,6 +87,50 @@ describe("estimateSerializedBytes", () => {
 });
 
 describe("bufferLiveEvents", () => {
+  it.effect("releases replaced updates and keeps surviving calls in sequence order", () =>
+    Effect.gen(function* () {
+      const events = yield* bufferLiveEvents(
+        Effect.succeed(
+          Stream.fromIterable([
+            { sequence: 1, key: "first" },
+            { sequence: 2, key: "second" },
+            { sequence: 3, key: "first" },
+            { sequence: 4, key: undefined },
+            { sequence: 5, key: "first" },
+          ]),
+        ),
+        { maxItems: 4, latestKey: (row) => row.key },
+      );
+      const result = yield* Stream.runCollect(events);
+      expect(result.map((row) => row.sequence)).toEqual([2, 3, 4, 5]);
+    }),
+  );
+
+  it.effect("flushes long runs even before the time window expires", () =>
+    Effect.gen(function* () {
+      const events = yield* bufferLiveEvents(
+        Effect.succeed(
+          Stream.fromIterable(Array.from({ length: 513 }, (_, i) => ({ sequence: i + 1 }))),
+        ),
+        { maxItems: 2, latestKey: () => "same" },
+      );
+      expect(yield* Stream.runCollect(events)).toEqual([{ sequence: 512 }, { sequence: 513 }]);
+    }),
+  );
+
+  it.effect("charges distinct pending calls against the same byte budget", () =>
+    Effect.gen(function* () {
+      const first = { sequence: 1, text: "one" };
+      const events = yield* bufferLiveEvents(
+        Effect.succeed(Stream.make(first, { sequence: 2, text: "two" })),
+        { maxSerializedBytes: estimateSerializedBytes(first), latestKey: (row) => row.text },
+      );
+      expect(yield* Stream.runDrain(events).pipe(Effect.flip)).toMatchObject({
+        _tag: "LiveStreamBufferError",
+      });
+    }),
+  );
+
   it.effect.each(["items", "bytes"] as const)(
     "releases a stalled subscription after exceeding the %s limit",
     (limit) =>

@@ -2923,9 +2923,26 @@ same ID during concurrent startup. See the [session migration details](../cloud/
 The pull request Markdown renderer already uses the later reference parser
 from `fb04ce514a`. It preserves explicit links and code samples.
 
+## Long conversations and command output
+
+Reviewed through `b17cc3d1bf`. The server now selects the activity types it
+needs for each operation. For client history, it loads recent and pinned IDs
+before it reads payloads in batches of 25. Keep pending approvals, user input,
+background tasks and the active Claude plan across batch boundaries.
+
+The related streaming changes preserve replay order and the V2 queue limits.
+A tool update can replace an earlier pending update for the same tool call.
+Messages and turn boundaries flush pending updates. SQLite appends text during
+streaming and refreshes the search index when a reply ends.
+
+The follow-up to `143f713c79` and `ce91284f83` restores compact command
+previews for Codex, ACP and Claude. Preserve failure details and task identity.
+Test with large outputs in a copy of the database. Check that clients receive
+short previews and the database retains the original outputs.
+
 ## Continuing the review
 
-Resume the [bounded audit](./t3code-sync.md#local-audit) at `b17cc3d1bf`. The
+Resume the [bounded audit](./t3code-sync.md#local-audit) at `d35c71d1b9`. The
 orchestration replacement in `de34391427` touches 1,907 files and changes provider
 ownership. Test migration and reconnects using isolated copies of older databases.
 Review hosted services, analytics and product identity separately.
