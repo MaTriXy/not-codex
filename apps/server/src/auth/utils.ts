@@ -7,18 +7,28 @@ import type * as HttpServerRequest from "effect/unstable/http/HttpServerRequest"
 import * as NodeCrypto from "node:crypto";
 import * as Encoding from "effect/Encoding";
 import * as Result from "effect/Result";
+import { isLoopbackHost } from "../serverBindHost.ts";
 
-const SESSION_COOKIE_NAME = "notcodex_session";
+export const SESSION_COOKIE_NAME = "notcodex_session";
 
+/** Browser cookies span ports. A remote production server can also move between ports. */
 export function resolveSessionCookieName(input: {
   readonly mode: "web" | "desktop";
   readonly port: number;
+  readonly host: string | undefined;
+  readonly instanceKey: string;
+  readonly environmentId: string;
+  readonly development: boolean;
 }): string {
-  if (input.mode !== "desktop") {
-    return SESSION_COOKIE_NAME;
-  }
-
-  return `${SESSION_COOKIE_NAME}_${input.port}`;
+  if (input.mode === "desktop") return `${SESSION_COOKIE_NAME}_${input.port}`;
+  const remote = !input.development && !isLoopbackHost(input.host);
+  const instanceHash = NodeCrypto.createHash("sha256")
+    .update(remote ? input.environmentId : input.instanceKey)
+    .digest("hex")
+    .slice(0, 12);
+  return remote
+    ? `${SESSION_COOKIE_NAME}_${instanceHash}`
+    : `${SESSION_COOKIE_NAME}_${input.port}_${instanceHash}`;
 }
 
 export function base64UrlEncode(input: string | Uint8Array): string {

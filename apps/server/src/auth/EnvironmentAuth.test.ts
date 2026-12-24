@@ -2,13 +2,17 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { AuthAdministrativeScopes } from "@notcodex/contracts";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Duration from "effect/Duration";
+import * as TestClock from "effect/testing/TestClock";
 import * as Layer from "effect/Layer";
 
 import * as ServerConfig from "../config.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { SqlitePersistenceMemory } from "../persistence/Layers/Sqlite.ts";
 import * as PairingGrantStore from "./PairingGrantStore.ts";
 import * as EnvironmentAuth from "./EnvironmentAuth.ts";
 
+import * as SessionStore from "./SessionStore.ts";
 import * as ServerSecretStore from "./ServerSecretStore.ts";
 
 const makeServerConfigLayer = (overrides?: Partial<ServerConfig.ServerConfig["Service"]>) =>
@@ -29,15 +33,17 @@ const makeEnvironmentAuthLayer = (overrides?: Partial<ServerConfig.ServerConfig[
   EnvironmentAuth.layer.pipe(
     Layer.provide(SqlitePersistenceMemory),
     Layer.provide(ServerSecretStore.layer),
+    Layer.provide(ServerEnvironment.identityLayer),
     Layer.provide(makeServerConfigLayer(overrides)),
   );
 
 const makeCookieRequest = (
+  cookieName: string,
   sessionToken: string,
 ): Parameters<EnvironmentAuth.EnvironmentAuth["Service"]["authenticateHttpRequest"]>[0] =>
   ({
     cookies: {
-      notcodex_session: sessionToken,
+      [cookieName]: sessionToken,
     },
     headers: {},
   }) as unknown as Parameters<
@@ -87,7 +93,10 @@ it.layer(NodeServices.layer)("EnvironmentAuth.layer", (it) => {
         requestMetadata,
       );
       const verified = yield* serverAuth.authenticateHttpRequest(
-        makeCookieRequest(exchanged.sessionToken),
+        makeCookieRequest(
+          (yield* serverAuth.getDescriptor()).sessionCookieName,
+          exchanged.sessionToken,
+        ),
       );
 
       expect(verified.sessionId.length).toBeGreaterThan(0);
@@ -100,6 +109,41 @@ it.layer(NodeServices.layer)("EnvironmentAuth.layer", (it) => {
       ]);
       expect(verified.subject).toBe("one-time-token");
     }).pipe(Effect.provide(makeEnvironmentAuthLayer())),
+  );
+
+  it.effect("rejects an expired legacy browser session", () =>
+    Effect.gen(function* () {
+      const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+      const sessions = yield* SessionStore.SessionStore;
+      const browser = yield* sessions.issue({
+        method: "browser-session-cookie",
+        subject: "one-time-token",
+        client: requestMetadata,
+        ttl: Duration.seconds(1),
+      });
+      const request = makeCookieRequest("notcodex_session", browser.token);
+      expect((yield* serverAuth.getSessionState(request)).authenticated).toBe(true);
+      yield* TestClock.adjust(Duration.seconds(2));
+      expect((yield* serverAuth.getSessionState(request)).authenticated).toBe(false);
+    }).pipe(Effect.provide(Layer.merge(makeEnvironmentAuthLayer(), TestClock.layer()))),
+  );
+
+  it.effect.each(["stale legacy", "empty primary"])(
+    "prefers a bearer token over a %s cookie",
+    (kind) =>
+      Effect.gen(function* () {
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const bearer = yield* serverAuth.issueSession();
+        const verified = yield* serverAuth.authenticateHttpRequest({
+          cookies:
+            kind === "stale legacy"
+              ? { notcodex_session: "stale" }
+              : { [(yield* serverAuth.getDescriptor()).sessionCookieName]: "" },
+          headers: { authorization: `Bearer ${bearer.token}` },
+        } as never);
+
+        expect(verified.sessionId).toBe(bearer.sessionId);
+      }).pipe(Effect.provide(makeEnvironmentAuthLayer({ mode: "web", host: "192.168.1.50" }))),
   );
 
   it.effect("does not exchange ordinary pairing grants for administrative access tokens", () =>
@@ -166,7 +210,10 @@ it.layer(NodeServices.layer)("EnvironmentAuth.layer", (it) => {
 
       const exchanged = yield* serverAuth.createBrowserSession(token ?? "", requestMetadata);
       const verified = yield* serverAuth.authenticateHttpRequest(
-        makeCookieRequest(exchanged.sessionToken),
+        makeCookieRequest(
+          (yield* serverAuth.getDescriptor()).sessionCookieName,
+          exchanged.sessionToken,
+        ),
       );
 
       expect(verified.scopes).toEqual([
@@ -194,7 +241,10 @@ it.layer(NodeServices.layer)("EnvironmentAuth.layer", (it) => {
           requestMetadata,
         );
         const administrativeSession = yield* serverAuth.authenticateHttpRequest(
-          makeCookieRequest(administrativeExchange.sessionToken),
+          makeCookieRequest(
+            (yield* serverAuth.getDescriptor()).sessionCookieName,
+            administrativeExchange.sessionToken,
+          ),
         );
         const pairingCredential = yield* serverAuth.issuePairingCredential({
           label: "Collaborator iPhone",
@@ -211,7 +261,10 @@ it.layer(NodeServices.layer)("EnvironmentAuth.layer", (it) => {
           },
         );
         const clientSession = yield* serverAuth.authenticateHttpRequest(
-          makeCookieRequest(clientExchange.sessionToken),
+          makeCookieRequest(
+            (yield* serverAuth.getDescriptor()).sessionCookieName,
+            clientExchange.sessionToken,
+          ),
         );
         const clientsBeforeRevoke = yield* serverAuth.listClientSessions(
           administrativeSession.sessionId,

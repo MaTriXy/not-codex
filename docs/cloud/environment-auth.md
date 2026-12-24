@@ -35,6 +35,23 @@ browser session cookie. The cookie is an HTTP transport adapter for the same
 scoped session model; the response never exposes the session secret to browser
 JavaScript.
 
+Remote web servers use a cookie name derived from the saved environment ID.
+This name stays the same when the port changes or the state directory moves.
+Development and loopback servers use the port and state directory. Desktop
+servers keep their existing port-based names. Servers on one host can use
+different names, but browsers still send cookies for that host across ports.
+
+The server sets `Secure` on cookies for HTTPS requests, including requests
+with `X-Forwarded-Proto: https`. It checks a nonempty current cookie first.
+It then checks for an explicit Bearer or DPoP credential. It checks the old `notcodex_session` cookie only if neither is
+present. A successful `GET /api/auth/session` with an old browser session
+sets the new cookie with the same expiration. It leaves the old cookie in
+place for other installations.
+
+The server publishes a complete `environment-id` file on first start. If
+the file is empty, concurrent repairs use the same `environment-id.recovery`
+file. An existing nonempty `environment-id` takes precedence.
+
 ### Bearer Access Token
 
 Non-browser clients use `POST /oauth/token` with an
