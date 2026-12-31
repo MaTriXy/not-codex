@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { EnvironmentId, TurnId } from "@notcodex/contracts";
+import { EnvironmentId, MessageId, TurnId } from "@notcodex/contracts";
 import { act, createRef, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
@@ -39,6 +39,23 @@ function tool(program: string, status: "inProgress" | "completed" | "failed" = "
       itemType: "command_execution" as const,
       command: `${program} test`,
       toolLifecycleStatus: status,
+    },
+  };
+}
+
+function message(id: string, role: "user" | "assistant") {
+  return {
+    id: `entry-${id}`,
+    kind: "message" as const,
+    createdAt: CREATED_AT,
+    message: {
+      id: MessageId.make(id),
+      role,
+      text: id,
+      turnId: role === "user" ? null : turnId,
+      createdAt: CREATED_AT,
+      updatedAt: CREATED_AT,
+      streaming: false,
     },
   };
 }
@@ -143,6 +160,34 @@ it("drops the held label for approvals, waiting states and the end of the turn",
     }),
   );
   expect(host.textContent).not.toContain("Running");
+});
+
+it("does not carry a label below a new prompt", () => {
+  render(timeline([message("first", "user"), tool("lint")]));
+  expect(host.textContent).toContain("Running lint");
+  render(timeline([message("first", "user"), tool("lint", "completed"), message("steer", "user")]));
+  const live = host.querySelector("[data-timeline-row-kind='thinking']")!;
+  expect(live.textContent).toContain("Thinking");
+  expect(live.textContent).not.toContain("lint");
+});
+
+it("keeps the last label after commentary without a second fade", () => {
+  render(timeline([tool("lint")]));
+  act(() => vi.advanceTimersByTime(1_000));
+  render(timeline([tool("lint", "completed"), tool("vitest")]));
+  const live = () => host.querySelector("[data-timeline-row-id='live-activity-row']")!;
+  expect(live().querySelector("[class*='starting:opacity-0']")).not.toBeNull();
+  render(
+    timeline([
+      tool("lint", "completed"),
+      tool("vitest", "completed"),
+      message("commentary", "assistant"),
+    ]),
+  );
+  expect(live().textContent).toContain("Running vitest");
+  expect(live().querySelector("[class*='starting:opacity-0']")).toBeNull();
+  act(() => vi.advanceTimersByTime(1_000));
+  expect(live().textContent).toContain("Thinking");
 });
 
 it("holds labels per thread and per timeline", () => {

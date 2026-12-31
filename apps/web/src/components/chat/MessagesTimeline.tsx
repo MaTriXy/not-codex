@@ -180,6 +180,8 @@ interface TimelineRowActivityState {
   isPreparingWorktree: boolean;
   isRevertingCheckpoint: boolean;
   activeTurnInProgress: boolean;
+  /** The prompt the live row answers. A steer or a queued message starts a new one. */
+  latestPromptId: MessageId | null;
 }
 
 const TimelineRowCtx = createContext<TimelineRowSharedState>(null!);
@@ -606,14 +608,19 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       onOpenAgents,
     ],
   );
+  const latestPrompt = rows.findLast(
+    (row) => row.kind === "message" && row.message.role === "user",
+  );
+  const latestPromptId = latestPrompt?.kind === "message" ? latestPrompt.message.id : null;
   const activityState = useMemo<TimelineRowActivityState>(
     () => ({
       isWorking,
       isPreparingWorktree,
       isRevertingCheckpoint,
       activeTurnInProgress,
+      latestPromptId,
     }),
-    [activeTurnInProgress, isRevertingCheckpoint, isWorking, isPreparingWorktree],
+    [activeTurnInProgress, isRevertingCheckpoint, isWorking, isPreparingWorktree, latestPromptId],
   );
 
   // Stable renderItem — no closure deps. Row components read shared state
@@ -1645,13 +1652,14 @@ function resolveLiveActivity(
 
 /**
  * The live tool row and the thinking row share a row id. One component renders
- * both, so a held label survives the switch between them.
+ * both, so a held label survives the switch between them. A new prompt starts
+ * clean, so a label from the previous response never shows below it.
  */
 function LiveActivityTimelineRow({ row }: { row: LiveTimelineRow }) {
-  const { isPreparingWorktree } = use(TimelineRowActivityCtx);
+  const { isPreparingWorktree, latestPromptId } = use(TimelineRowActivityCtx);
   const { routeThreadKey } = use(TimelineRowCtx);
   if (isPreparingWorktree && row.kind === "thinking") return <div className="min-h-7" />;
-  return <HeldLiveActivityRow key={routeThreadKey} row={row} />;
+  return <HeldLiveActivityRow key={`${routeThreadKey}:${latestPromptId}`} row={row} />;
 }
 
 function HeldLiveActivityRow({ row }: { row: LiveTimelineRow }) {
@@ -1659,6 +1667,7 @@ function HeldLiveActivityRow({ row }: { row: LiveTimelineRow }) {
   const activity = resolveLiveActivity(row, ctx.workspaceRoot);
   const { shown, replaced } = useHeldActivity(activity);
   const current = activity.label;
+  const { groupId } = row;
   const content = (
     <LiveActivityRow
       key={shown.key}
@@ -1666,10 +1675,11 @@ function HeldLiveActivityRow({ row }: { row: LiveTimelineRow }) {
       iconName={shown.iconName}
       failed={shown.failed}
       live={row.kind === "thinking" || row.active}
-      fadeIn={replaced}
+      // Without a group there is no button around the label, so a label held from
+      // a group mounts again here. It was already visible and must not fade twice.
+      fadeIn={replaced && (groupId !== undefined || shown.key === current.key)}
     />
   );
-  const { groupId } = row;
   if (!groupId) return content;
 
   // The accessible name follows the real activity, not the held label.
