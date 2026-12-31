@@ -9,7 +9,10 @@ import { BotIcon } from "lucide-react";
 import { memo, useLayoutEffect, useMemo, useRef } from "react";
 
 import { type ComposerSlashCommand, type ComposerTriggerKind } from "../../composer-logic";
-import { formatProviderSkillInstallSource } from "@notcodex/client-runtime/providerSkills";
+import {
+  formatProviderSkillInstallSource,
+  slashSkillQuery,
+} from "@notcodex/client-runtime/providerSkills";
 import { cn } from "~/lib/utils";
 import {
   Command,
@@ -116,6 +119,8 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
   groupSlashCommandSections?: boolean;
   emptyStateText?: string;
   activeItemId: string | null;
+  /** The typed slash query. The matching part of each name is shown in bold. */
+  matchQuery?: string;
   onHighlightedItemChange: (itemId: string | null) => void;
   onSelect: (item: ComposerCommandItem) => void;
 }) {
@@ -166,6 +171,7 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
                       item={item}
                       triggerKind={props.triggerKind}
                       resolvedTheme={props.resolvedTheme}
+                      matchQuery={props.matchQuery ?? ""}
                       isActive={props.activeItemId === item.id}
                       onHighlight={props.onHighlightedItemChange}
                       onSelect={props.onSelect}
@@ -206,10 +212,25 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
   );
 });
 
+function MatchedLabel(props: { text: string; query: string }) {
+  const query = props.query.trim();
+  const start = query ? props.text.toLowerCase().lastIndexOf(query.toLowerCase()) : -1;
+  if (start === -1) return props.text;
+  const end = start + query.length;
+  return (
+    <>
+      {props.text.slice(0, start)}
+      <strong className="font-semibold">{props.text.slice(start, end)}</strong>
+      {props.text.slice(end)}
+    </>
+  );
+}
+
 const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
   item: ComposerCommandItem;
   triggerKind: ComposerTriggerKind | null;
   resolvedTheme: "light" | "dark";
+  matchQuery: string;
   isActive: boolean;
   onHighlight: (itemId: string | null) => void;
   onSelect: (item: ComposerCommandItem) => void;
@@ -262,10 +283,10 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
           {slashSkill ? (
             <>
               <span className="text-muted-foreground">skill:</span>
-              {slashSkill.name}
+              <MatchedLabel text={slashSkill.name} query={slashSkillQuery(props.matchQuery)} />
             </>
           ) : (
-            props.item.label
+            <MatchedLabel text={props.item.label} query={props.matchQuery} />
           )}
         </span>
         <span className="min-w-0 flex-1 truncate text-muted-foreground/70 text-xs">

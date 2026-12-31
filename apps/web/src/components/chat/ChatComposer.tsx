@@ -2978,6 +2978,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     }
                     emptyStateText={composerMenuEmptyState}
                     activeItemId={activeComposerMenuItem?.id ?? null}
+                    matchQuery={
+                      composerTrigger?.kind === "slash-command" ? composerTrigger.query : ""
+                    }
                     onHighlightedItemChange={onComposerMenuItemHighlighted}
                     onSelect={onSelectComposerItem}
                   />

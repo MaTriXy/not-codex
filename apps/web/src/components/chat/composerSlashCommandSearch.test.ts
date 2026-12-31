@@ -7,7 +7,7 @@ import { searchSlashCommandItems } from "./composerSlashCommandSearch";
 describe("searchSlashCommandItems", () => {
   const claudeDriver = ProviderDriverKind.make("claudeAgent");
 
-  it("moves exact provider command matches ahead of broader description matches", () => {
+  it("shows only name matches when a command name contains the query", () => {
     const items = [
       {
         id: "slash:default",
@@ -38,8 +38,39 @@ describe("searchSlashCommandItems", () => {
 
     expect(searchSlashCommandItems(items, "ui").map((item) => item.id)).toEqual([
       "provider-slash-command:claudeAgent:ui",
-      "slash:default",
     ]);
+    expect(searchSlashCommandItems(items, "explore").map((item) => item.id)).toEqual([
+      "provider-slash-command:claudeAgent:ui",
+    ]);
+  });
+
+  it("ranks names by kind of match before position, and reads past a plugin prefix", () => {
+    const command = (name: string, description = "") => ({
+      id: name,
+      type: "provider-slash-command" as const,
+      provider: claudeDriver,
+      command: { name },
+      label: `/${name}`,
+      description,
+    });
+    const search = (names: string[], query: string) =>
+      searchSlashCommandItems(
+        names.map((name) => command(name)),
+        query,
+      ).map((item) => item.id);
+
+    expect(
+      search(
+        ["preview", "a-very-long-plugin-name:code-review", "tools:review", "reviewer"],
+        "review",
+      ),
+    ).toEqual(["tools:review", "reviewer", "a-very-long-plugin-name:code-review", "preview"]);
+    // "gfc" is only scattered through the first name, but still beats a description.
+    expect(
+      searchSlashCommandItems([command("other", "gfc"), command("gh-fix-ci")], "gfc").map(
+        (item) => item.id,
+      ),
+    ).toEqual(["gh-fix-ci", "other"]);
   });
 
   it("supports fuzzy provider command matches", () => {
