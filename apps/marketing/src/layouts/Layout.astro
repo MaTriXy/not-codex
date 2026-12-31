@@ -19,6 +19,19 @@ const {
 } = Astro.props;
 
 const canonicalUrl = new URL(Astro.url.pathname, MARKETING_SITE_URL);
+
+// Only facts of today. Add a download address when a signed package exists.
+const softwareApplication = {
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  name: "Not Codex",
+  description: "A local-first, open-source control plane for coding agents.",
+  url: `${MARKETING_SITE_URL}/`,
+  applicationCategory: "DeveloperApplication",
+  isAccessibleForFree: true,
+  license: `${GITHUB_REPOSITORY_URL}/blob/main/LICENSE`,
+  sameAs: GITHUB_REPOSITORY_URL,
+};
 ---
 
 <html lang="en" class="antialiased">
@@ -28,10 +41,12 @@ const canonicalUrl = new URL(Astro.url.pathname, MARKETING_SITE_URL);
     <meta name="description" content={description} />
     <meta name="theme-color" content="#f4f0e7" />
     <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Not Codex" />
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
     <meta property="og:url" content={canonicalUrl} />
     <meta property="og:image" content={`${MARKETING_SITE_URL}/icon.webp`} />
+    <meta property="og:image:alt" content="The Not Codex logo" />
     <meta name="twitter:card" content="summary" />
     <link rel="canonical" href={canonicalUrl} />
     <link rel="icon" href="/favicon.ico" sizes="48x48" />
@@ -39,6 +54,7 @@ const canonicalUrl = new URL(Astro.url.pathname, MARKETING_SITE_URL);
     <link rel="icon" type="image/png" href="/favicon-16x16.png" sizes="16x16" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <title>{title}</title>
+    <script is:inline type="application/ld+json" set:html={JSON.stringify(softwareApplication)} />
   </head>
   <body>
     <a class="skip-link" href="#main-content">Skip to content</a>
@@ -54,6 +70,8 @@ const canonicalUrl = new URL(Astro.url.pathname, MARKETING_SITE_URL);
             <a href="/#providers">Providers</a>
             <a href="/#workflow">Workflow</a>
             <a href="/#scheduled-tasks">Scheduled tasks</a>
+            <a href="/#loopy">Loops</a>
+            <a href="/#security-scans">Security</a>
             <a href="/#trust">Trust</a>
           </nav>
 
@@ -70,6 +88,8 @@ const canonicalUrl = new URL(Astro.url.pathname, MARKETING_SITE_URL);
               <a href="/#providers">Providers</a>
               <a href="/#workflow">Workflow</a>
               <a href="/#scheduled-tasks">Scheduled tasks</a>
+              <a href="/#loopy">Loops</a>
+              <a href="/#security-scans">Security</a>
               <a href="/#workspace">Workspace</a>
               <a href="/#trust">Trust</a>
               <a href={GITHUB_REPOSITORY_URL} target="_blank" rel="noopener noreferrer">Source</a>
@@ -96,15 +116,16 @@ const canonicalUrl = new URL(Astro.url.pathname, MARKETING_SITE_URL);
             <div>
               <strong>Project</strong>
               <a href={GITHUB_REPOSITORY_URL} target="_blank" rel="noopener noreferrer">GitHub</a>
-              <a href="/download">Build from source</a>
+              <a href="/download/">Build from source</a>
+              <a href="/mobile/">On your phone</a>
               <a href="/#available">Availability</a>
             </div>
             <div>
               <strong>Legal</strong>
-              <a href="/legal">Legal center</a>
-              <a href="/terms-of-service">Terms</a>
-              <a href="/privacy-policy">Privacy</a>
-              <a href="/security-policy">Security</a>
+              <a href="/legal/">Legal center</a>
+              <a href="/terms-of-service/">Terms</a>
+              <a href="/privacy-policy/">Privacy</a>
+              <a href="/security-policy/">Security</a>
             </div>
             <div>
               <strong>Contact</strong>
@@ -120,7 +141,8 @@ const canonicalUrl = new URL(Astro.url.pathname, MARKETING_SITE_URL);
             Not Codex is independent and is not affiliated with, sponsored by, or endorsed by
             OpenAI, Anthropic, Cursor, OpenCode, xAI, T3 Tools, or T3 Code. Codex and OpenAI are
             OpenAI marks; Claude and Claude Code are Anthropic marks; Grok is an xAI mark; Cursor,
-            OpenCode, T3 Tools, and T3 Code are marks of their respective owners.
+            OpenCode, T3 Tools, and T3 Code are marks of their respective owners. All other names
+            are marks of their owners.
           </p>
         </div>
 

@@ -1,0 +1,12 @@
+# Not Codex
+
+> A free, local-first, open-source (MIT) control plane for coding agents such as Codex, Claude Code, OpenCode and Pi. It is an early work in progress. Today you build it from source: there is no package, no signed download and no hosted app. Not Codex is an independent project and is not affiliated with the makers of these agents.
+
+- [Source code](https://github.com/MaTriXy/not-codex)
+- [Install and sign in](https://github.com/MaTriXy/not-codex/blob/main/docs/user/install.md)
+- [User guide](https://github.com/MaTriXy/not-codex/blob/main/docs/user/README.md)
+- [Loopy and Open Kritt](https://github.com/MaTriXy/not-codex/blob/main/docs/user/integrations.md)
+- [Architecture](https://github.com/MaTriXy/not-codex/blob/main/docs/internals/01_architecture.md)
+- [On your phone](https://notcodex.bpro.dev/mobile/)
+- [Privacy](https://notcodex.bpro.dev/privacy-policy/)
+- [Security](https://notcodex.bpro.dev/security-policy/)
