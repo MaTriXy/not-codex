@@ -12,6 +12,12 @@ export function isMacPlatform(platform: string): boolean {
   return /mac|iphone|ipad|ipod/i.test(platform);
 }
 
+/** Narrower than `isMacPlatform`: true only for macOS, not for iOS or iPadOS. */
+export function isMacOsDesktop(navigator: Pick<Navigator, "platform" | "maxTouchPoints">): boolean {
+  // An iPad that requests desktop sites reports "MacIntel". No Mac has a touchscreen.
+  return /^mac/i.test(navigator.platform) && !(navigator.maxTouchPoints > 1);
+}
+
 export function isWindowsPlatform(platform: string): boolean {
   return /^win(dows)?/i.test(platform);
 }

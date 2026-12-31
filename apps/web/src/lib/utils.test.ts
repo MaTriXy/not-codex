@@ -1,5 +1,5 @@
 import { describe, assert, it } from "vite-plus/test";
-import { isWindowsPlatform } from "./utils";
+import { isMacOsDesktop, isWindowsPlatform } from "./utils";
 
 describe("isWindowsPlatform", () => {
   it("matches Windows platform identifiers", () => {
@@ -10,5 +10,14 @@ describe("isWindowsPlatform", () => {
 
   it("does not match darwin", () => {
     assert.isFalse(isWindowsPlatform("darwin"));
+  });
+});
+
+describe("isMacOsDesktop", () => {
+  it("excludes iPadOS, which can report a Mac platform", () => {
+    assert.isTrue(isMacOsDesktop({ platform: "MacIntel", maxTouchPoints: 0 }));
+    assert.isFalse(isMacOsDesktop({ platform: "MacIntel", maxTouchPoints: 5 }));
+    assert.isFalse(isMacOsDesktop({ platform: "iPhone", maxTouchPoints: 5 }));
+    assert.isFalse(isMacOsDesktop({ platform: "Linux x86_64", maxTouchPoints: 0 }));
   });
 });

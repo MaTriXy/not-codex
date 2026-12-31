@@ -7,7 +7,7 @@ import { HOSTED_APP_CHANNEL } from "../../branding";
 import { hasCloudPublicConfig } from "../../cloud/publicConfig";
 import { usePrimarySessionState } from "../../environments/primary";
 import { useThreadSettlementSettings, usePrimarySettings } from "../../hooks/useSettings";
-import { isWindowsPlatform } from "../../lib/utils";
+import { isMacOsDesktop, isWindowsPlatform } from "../../lib/utils";
 import { desktopWslStateAtom } from "../../state/desktopWslState";
 import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
 import { useEnvironmentQuery } from "../../state/query";
@@ -24,6 +24,7 @@ export function useAvailableSettingsSearchItems() {
   const bridge = typeof window !== "undefined" ? window.desktopBridge : undefined;
   const desktop = Boolean(bridge);
   const windows = isWindowsPlatform(typeof navigator === "undefined" ? "" : navigator.platform);
+  const macos = typeof navigator !== "undefined" && isMacOsDesktop(navigator);
   const manage =
     desktop || Boolean(session?.authenticated && session.scopes?.includes(AuthAccessWriteScope));
   const state = useEnvironmentQuery(desktop && windows ? desktopWslStateAtom : null);
@@ -40,6 +41,7 @@ export function useAvailableSettingsSearchItems() {
         device,
         desktop,
         windows,
+        macos,
         manage,
         wsl,
         worktrees,
@@ -50,7 +52,20 @@ export function useAvailableSettingsSearchItems() {
         updates: desktop || Boolean(HOSTED_APP_CHANNEL),
         cloud: hasCloudPublicConfig(),
       }),
-    [primary, device, desktop, windows, manage, wsl, worktrees, settlement, days, delay, preview],
+    [
+      primary,
+      device,
+      desktop,
+      windows,
+      macos,
+      manage,
+      wsl,
+      worktrees,
+      settlement,
+      days,
+      delay,
+      preview,
+    ],
   );
 }
 
