@@ -2,7 +2,9 @@ import type { Rectangle } from "electron";
 
 export const MIN_WINDOW_WIDTH = 840;
 export const MIN_WINDOW_HEIGHT = 620;
-export const FALLBACK_WINDOW_SIZE = { width: 1100, height: 780 } as const;
+const FALLBACK_WINDOW_SIZE = { width: 1100, height: 780 } as const;
+// Headless and still-starting sessions can report an empty or 1x1 display.
+const MIN_USABLE_DISPLAY_SIZE = 320;
 
 const FIRST_RUN_WIDTH_RATIO = 0.88;
 const FIRST_RUN_HEIGHT_RATIO = 0.9;
@@ -34,6 +36,10 @@ function clamp(value: number, minimum: number, maximum: number): number {
   return Math.round(Math.min(maximum, Math.max(minimum, value)));
 }
 
+function isUsableDisplay(area: Rectangle): boolean {
+  return area.width >= MIN_USABLE_DISPLAY_SIZE && area.height >= MIN_USABLE_DISPLAY_SIZE;
+}
+
 function overlapArea(a: Rectangle, b: Rectangle): number {
   const width = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x);
   const height = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
@@ -51,12 +57,23 @@ function fitSize(
 }
 
 export function resolveWindowPlacement(input: {
-  readonly primary: Rectangle;
+  /** Null when the displays could not be read. */
+  readonly primary: Rectangle | null;
   readonly workAreas: readonly Rectangle[];
   readonly saved: SavedWindowState | null;
   readonly canPosition: boolean;
 }): WindowPlacement {
-  const { primary, saved, workAreas } = input;
+  const { saved } = input;
+  const workAreas = input.workAreas.filter(isUsableDisplay);
+  const primary =
+    input.primary && isUsableDisplay(input.primary) ? input.primary : (workAreas[0] ?? null);
+  if (primary === null) {
+    return {
+      width: Math.max(MIN_WINDOW_WIDTH, Math.round(saved?.width ?? FALLBACK_WINDOW_SIZE.width)),
+      height: Math.max(MIN_WINDOW_HEIGHT, Math.round(saved?.height ?? FALLBACK_WINDOW_SIZE.height)),
+      maximized: saved?.maximized ?? false,
+    };
+  }
   if (saved === null) {
     return {
       ...fitSize(

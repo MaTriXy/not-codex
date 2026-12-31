@@ -9,14 +9,12 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import { makeComponentLogger } from "../app/DesktopObservability.ts";
 import * as ElectronScreen from "../electron/ElectronScreen.ts";
 import {
-  FALLBACK_WINDOW_SIZE,
   resolveWindowPlacement,
   type SavedWindowState,
   type WindowPlacement,
@@ -81,18 +79,16 @@ export const make = Effect.gen(function* () {
 
   const resolvePlacement = Effect.gen(function* () {
     const saved = yield* readSaved;
-    const workAreas = yield* electronScreen.workAreas.pipe(
-      Effect.map(Option.some),
+    const displays = yield* electronScreen.workAreas.pipe(
       Effect.catch((cause) =>
         logWarning("could not read the connected displays", { cause }).pipe(
-          Effect.as(Option.none<ElectronScreen.ScreenWorkAreas>()),
+          Effect.as({ primary: null, all: [] }),
         ),
       ),
     );
-    if (Option.isNone(workAreas)) return { ...FALLBACK_WINDOW_SIZE, maximized: false };
     return resolveWindowPlacement({
-      primary: workAreas.value.primary,
-      workAreas: workAreas.value.all,
+      primary: displays.primary,
+      workAreas: displays.all,
       saved,
       canPosition: yield* electronScreen.canPositionWindows,
     });

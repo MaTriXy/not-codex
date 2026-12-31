@@ -28,6 +28,22 @@ describe("resolveWindowPlacement", () => {
     expect(resolve(null)).toEqual({ width: 1267, height: 788, maximized: false });
   });
 
+  it("does not trust an empty or unreadable display", () => {
+    const broken = { x: 0, y: 0, width: 1, height: 1 };
+    for (const primary of [broken, null]) {
+      expect(resolve(null, { primary, workAreas: [broken] })).toEqual({
+        width: 1100,
+        height: 780,
+        maximized: false,
+      });
+      expect(resolve(saved({}), { primary, workAreas: [broken] })).toEqual({
+        width: 1200,
+        height: 800,
+        maximized: false,
+      });
+    }
+  });
+
   it("caps the first size on a very wide display and fits a very small one", () => {
     expect(resolve(null, { primary: { x: 0, y: 0, width: 5120, height: 1400 } })).toEqual({
       width: 1680,
