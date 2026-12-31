@@ -8,7 +8,8 @@ const productDir = NodePath.join(root, "public", "product");
 const budgets = new Map([
   ["workspace.webp", 220_000],
   ["providers.webp", 180_000],
-  ["repository-workflow.webp", 180_000],
+  ["repository-workflow.webp", 220_000],
+  ["child-threads.webp", 180_000],
   ["scheduled-tasks.webp", 180_000],
   ["loopy-authoring.webp", 180_000],
   ["loopy-run.webp", 180_000],
@@ -88,6 +89,11 @@ for (const [file, limit] of budgets) {
     failures.push(`Product capture is not referenced by the homepage: ${file}`);
   }
 }
+
+const socialPicture = NodePath.join(root, "public", "social.jpg");
+if ((await NodeFSP.stat(socialPicture)).size > 200_000) failures.push("social.jpg is too large.");
+if (!builtIndex.includes("/social.jpg"))
+  failures.push("The page does not name its social picture.");
 
 const duplicatePngs = productFiles.filter((file) => file.endsWith(".png"));
 if (duplicatePngs.length > 0) {

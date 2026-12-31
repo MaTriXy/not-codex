@@ -50,22 +50,48 @@ different. Not Codex gives them one predictable product surface without hiding w
 
 ## Product Tour
 
-<p align="center">
-  <img src="./apps/marketing/public/product/workspace.webp" alt="Not Codex workspace showing a live coding-agent thread" width="900" />
-</p>
-
-<table>
+<table align="center">
   <tr>
-    <td width="50%">
-      <img src="./apps/marketing/public/product/repository-workflow.webp" alt="Repository changes and diff review beside a Not Codex thread" />
-      <br /><strong>Repository workflows</strong>: inspect changes, worktrees, and diffs without leaving the thread.
-    </td>
-    <td width="50%">
-      <img src="./apps/marketing/public/product/mobile-run.webp" alt="Responsive Not Codex client showing an active agent thread" />
-      <br /><strong>Cross-device view</strong>: follow active work and handle approvals away from the desktop.
+    <td>
+      <img src="./apps/marketing/public/product/workspace.webp" alt="Not Codex workspace: a finished thread about offline maps, and a sidebar with threads that need an approval, are done, or still work" width="900" />
     </td>
   </tr>
 </table>
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="./apps/marketing/public/product/repository-workflow.webp" alt="A thread with its diff beside it, with 77 new lines in six files" />
+      <br /><strong>Review beside the thread</strong>: read the changes of a branch next to the answer that explains them.
+    </td>
+    <td width="50%" valign="top">
+      <img src="./apps/marketing/public/product/child-threads.webp" alt="A thread that gave three questions to three other agents, which show as child threads" />
+      <br /><strong>Child threads</strong>: let one agent give work to others, and follow each of them under its parent.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="./apps/marketing/public/product/scheduled-tasks.webp" alt="The scheduled tasks page with five example tasks" />
+      <br /><strong>Scheduled tasks</strong>: run a prompt at fixed times, at an interval, or when a webhook arrives.
+    </td>
+    <td width="50%" valign="top">
+      <img src="./apps/marketing/public/product/security-scan.webp" alt="The security page with a second scan that did not find the first problem again" />
+      <br /><strong>Security scans</strong>: read the findings of an Open Kritt server that you run, and check a fix.
+    </td>
+  </tr>
+</table>
+
+<table align="center">
+  <tr>
+    <td align="center" width="320">
+      <img src="./apps/marketing/public/product/mobile-run.webp" alt="Not Codex at phone width with a command that waits for approval" width="280" />
+      <br /><strong>On a phone</strong>: follow the work and answer an approval away from the desk.
+    </td>
+  </tr>
+</table>
+
+The pictures show the real app with a demo project and demo agents. To take them again, start
+`scripts/product-pictures/demo-server.ts` and then run `scripts/product-pictures/take-pictures.ts`.
 
 ## Supported Providers
 

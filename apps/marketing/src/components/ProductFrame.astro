@@ -3,17 +3,23 @@ interface Props {
   readonly src: string;
   readonly alt: string;
   readonly label: string;
+  /** Size of the picture in CSS pixels. The file has two pixels for each one. */
+  readonly width: number;
+  readonly height: number;
+  /** The part to keep on a narrow screen, where the whole picture is too small to read. */
+  readonly narrow?: { readonly from: number; readonly width: number };
   readonly detail?: string;
   readonly priority?: boolean;
   readonly phone?: boolean;
 }
 
-const { src, alt, label, detail, priority = false, phone = false } = Astro.props;
-const width = phone ? 430 : 1280;
-const height = phone ? 900 : 720;
+const { src, alt, label, width, height, narrow, detail, priority = false, phone = false } = Astro.props;
+const narrowStyle = narrow
+  ? `--narrow-shape: ${narrow.width} / ${height}; --narrow-from: ${(100 * narrow.from) / (width - narrow.width)}%`
+  : undefined;
 ---
 
-<figure class:list={["product-frame", { "product-frame--phone": phone }]}>
+<figure style={narrowStyle} class:list={["product-frame", { "product-frame--phone": phone, "product-frame--narrow": narrow }]}>
   <div class="product-frame__chrome" aria-hidden="true">
     <span>{label}</span>
     <span class="product-frame__status"><i></i> Local environment</span>
@@ -129,6 +135,14 @@ const height = phone ? 900 : 720;
 
     .product-frame--phone .product-frame__status {
       display: inline-flex;
+    }
+  }
+
+  @media (max-width: 620px) {
+    .product-frame--narrow img {
+      aspect-ratio: var(--narrow-shape);
+      object-fit: cover;
+      object-position: var(--narrow-from) 0;
     }
   }
 </style>

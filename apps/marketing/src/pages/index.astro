@@ -135,7 +135,11 @@ const trustRows = [
       <ProductFrame
         src="/product/workspace.webp"
         label="Workspace / interactive session"
-        alt="Not Codex desktop workspace showing an agent conversation, project sidebar, and execution controls."
+        alt="Not Codex workspace. A finished thread explains how hikers save trails for offline use. The sidebar lists threads that need an approval, that are done, and that still work."
+        width={1280}
+        height={840}
+        narrow={{ from: 272, width: 700 }}
+        detail="All pictures on this page show the real app with a demo project and demo agents."
         priority
       />
     </div>
@@ -176,6 +180,8 @@ const trustRows = [
         src="/product/providers.webp"
         label="Settings / add a provider"
         alt="Not Codex dialog for adding a provider, with the ten built-in agents and a searchable list of agents from the ACP Registry."
+        width={860}
+        height={760}
       />
       <div class="section-copy">
         <p class="eyebrow">Example / Pi</p>
@@ -228,8 +234,11 @@ const trustRows = [
       </div>
       <ProductFrame
         src="/product/repository-workflow.webp"
-        label="Repository / isolated work"
-        alt="Not Codex repository view showing worktree status, changed files, and branch actions."
+        label="Repository / changes beside the thread"
+        alt="A Not Codex thread with its diff beside it: 77 new lines in six files of a branch, with colored code."
+        width={1120}
+        height={840}
+        narrow={{ from: 568, width: 552 }}
       />
     </div>
   </section>
@@ -244,6 +253,17 @@ const trustRows = [
           review, navigation, media, usage, and personalization in the same product surface.
         </p>
       </header>
+
+      <div class="workspace-features__picture">
+        <ProductFrame
+          src="/product/child-threads.webp"
+          label="Workspace / child threads"
+          alt="A Not Codex thread that gave three questions to three other agents. The child threads show under their parent in the sidebar and in the details panel."
+          width={1280}
+          height={840}
+          narrow={{ from: 272, width: 700 }}
+        />
+      </div>
 
       <dl class="feature-grid">
         {workspaceFeatures.map((feature) => (
@@ -284,7 +304,10 @@ const trustRows = [
       <ProductFrame
         src="/product/scheduled-tasks.webp"
         label="Settings / scheduled tasks"
-        alt="Not Codex scheduled tasks page with example tasks for dependency updates, issue triage, and flaky tests."
+        alt="Not Codex scheduled tasks page with five example tasks: a pull request review, release notes, flaky tests, dependency updates, and issue triage. Each one shows its next run or its trigger."
+        width={940}
+        height={760}
+        narrow={{ from: 280, width: 655 }}
       />
       <div class="section-copy">
         <p class="eyebrow">Scheduled tasks</p>
@@ -320,7 +343,10 @@ const trustRows = [
         <ProductFrame
           src="/product/loopy-authoring.webp"
           label="Settings / Loopy"
-          alt="Not Codex integration settings with a checked Loopy loop in YAML and the choices for a run."
+          alt="Not Codex integration settings with a checked Loopy loop in YAML, the score of the check, and the choices for a run."
+          width={1080}
+          height={950}
+          narrow={{ from: 286, width: 756 }}
         />
         <dl class="lined-features lined-features--light">
           {loopyFeatures.map(([title, body], index) => (
@@ -341,14 +367,17 @@ const trustRows = [
             run again from the same page.
           </p>
           <aside class="honesty-note" role="note">
-            This picture shows a finished run with a demo agent and example data. It does not promise
-            that every model or service gives a good answer.
+            The pictures show a demo agent and example data. They do not promise that every model or
+            service gives a good answer.
           </aside>
         </div>
         <ProductFrame
           src="/product/loopy-run.webp"
           label="Integration runs / Loopy"
-          alt="Not Codex integration runs page showing a finished Loopy run with its result, threads, and history."
+          alt="Not Codex integration runs page with a finished Loopy run: its result, its four threads, its history, and its score."
+          width={880}
+          height={740}
+          narrow={{ from: 319, width: 561 }}
         />
       </div>
     </div>
@@ -359,7 +388,10 @@ const trustRows = [
       <ProductFrame
         src="/product/security-scan.webp"
         label="Security / scan of a commit"
-        alt="Not Codex security page showing a second scan that did not find the earlier problem again, and two new findings."
+        alt="Not Codex security page with a second scan. It did not find the path problem again, and it still shows two findings."
+        width={880}
+        height={700}
+        narrow={{ from: 320, width: 560 }}
       />
       <div class="section-copy">
         <p class="eyebrow">Open Kritt</p>
@@ -390,8 +422,10 @@ const trustRows = [
       <div class="mobile__visual">
         <ProductFrame
           src="/product/mobile-run.webp"
-          label="Responsive session view"
-          alt="Responsive Not Codex client showing a synthetic coding-agent session and repository worktree."
+          label="Phone / approval"
+          alt="Not Codex at phone width. An agent asks for approval before it installs a package, with the buttons Decline and Approve."
+          width={390}
+          height={844}
           phone
         />
       </div>
@@ -618,7 +652,7 @@ const trustRows = [
 
   .section-lede,
   .section-heading > p:last-child,
-  .availability p {
+  .availability p:not(.eyebrow) {
     max-width: 59ch;
     margin-top: 25px;
     color: var(--ink-soft);
@@ -736,7 +770,7 @@ const trustRows = [
 
   .provider-list {
     display: grid;
-    grid-template-columns: repeat(6, minmax(0, 1fr));
+    grid-template-columns: repeat(5, minmax(0, 1fr));
     border-top: 1px solid var(--line-strong);
     border-bottom: 1px solid var(--line-strong);
     list-style: none;
@@ -753,9 +787,13 @@ const trustRows = [
     font-weight: 650;
   }
 
-  .provider-list li:first-child {
+  .provider-list li:nth-child(5n + 1) {
     padding-left: 0;
     border-left: 0;
+  }
+
+  .provider-list li:nth-child(n + 6) {
+    border-top: 1px solid var(--line);
   }
 
   .providers__showcase {
@@ -772,6 +810,10 @@ const trustRows = [
 
   .workspace-features {
     background: var(--paper-warm);
+  }
+
+  .workspace-features__picture {
+    margin-top: clamp(48px, 6vw, 76px);
   }
 
   .feature-grid {
@@ -854,6 +896,12 @@ const trustRows = [
   .loopy {
     background: var(--ink);
     color: var(--paper-soft);
+  }
+
+  /* A dark frame needs a light edge on a dark page. */
+  .loopy :global(.product-frame) {
+    background: #26271f;
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.16);
   }
 
   .section-heading--wide h2 {
@@ -999,7 +1047,7 @@ const trustRows = [
     font-size: clamp(2.45rem, 4vw, 4rem);
   }
 
-  .availability p {
+  .availability p:not(.eyebrow) {
     color: #5d3b31;
   }
 
@@ -1037,7 +1085,6 @@ const trustRows = [
     .providers__showcase,
     .loopy__authoring,
     .loopy__run,
-    .mobile__grid,
     .trust__grid,
     .final-cta__inner {
       grid-template-columns: 1fr;
@@ -1060,10 +1107,6 @@ const trustRows = [
       max-width: 720px;
     }
 
-    .mobile__visual {
-      justify-content: flex-start;
-    }
-
     .trust__grid {
       gap: 60px;
     }
@@ -1073,10 +1116,22 @@ const trustRows = [
     }
 
     .provider-list {
-      grid-template-columns: repeat(3, minmax(0, 1fr));
+      grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 
-    .provider-list li:nth-child(4) {
+    .provider-list li:nth-child(n) {
+      min-height: 68px;
+      padding-inline: 18px;
+      border-top: 1px solid var(--line);
+      border-left: 1px solid var(--line);
+    }
+
+    .provider-list li:nth-child(-n + 2) {
+      border-top: 0;
+    }
+
+    .provider-list li:nth-child(odd) {
+      padding-left: 0;
       border-left: 0;
     }
 
@@ -1104,6 +1159,10 @@ const trustRows = [
   }
 
   @media (max-width: 760px) {
+    .mobile__grid {
+      grid-template-columns: 1fr;
+    }
+
     .proof__grid {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
@@ -1159,31 +1218,6 @@ const trustRows = [
       padding-top: 56px;
       padding-left: 0;
     }
-
-    .provider-list {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-
-    .provider-list li,
-    .provider-list li:first-child,
-    .provider-list li:nth-child(4) {
-      padding-inline: 16px;
-      border-top: 1px solid var(--line);
-      border-left: 1px solid var(--line);
-    }
-
-    .provider-list li:nth-child(-n + 2) {
-      border-top: 0;
-    }
-
-    .provider-list li:nth-child(odd) {
-      padding-left: 0;
-      border-left: 0;
-    }
-
-    .provider-list li:nth-child(even) {
-      padding-right: 0;
-    }
   }
 
   @media (max-width: 620px) {
@@ -1200,7 +1234,7 @@ const trustRows = [
     .hero__lede,
     .section-lede,
     .section-heading > p:last-child,
-    .availability p {
+    .availability p:not(.eyebrow) {
       font-size: 1rem;
     }
 

@@ -28,6 +28,8 @@
       // release.yml runs the desktop launch check through xvfb-run, which knip
       // does not trace.
       "entry": [
+        // Our tools for the pictures of the website. The demo server loads two of them by path.
+        "product-pictures/*.{mjs,ts}",
         "brand/derive-icons.ts",
         // linux-packages/build.sh runs it.
         "smoke-cli-archive.ts",
