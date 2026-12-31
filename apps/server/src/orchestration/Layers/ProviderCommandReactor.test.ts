@@ -2087,6 +2087,39 @@ describe("ProviderCommandReactor", () => {
     expect(harness.sendTurn).not.toHaveBeenCalled();
   });
 
+  it("changes the folder of a V2 thread only after its running turn stops", async () => {
+    const h = await createHarness();
+    const turn = turnFor("thread-1");
+    await h.runEffect(h.engine.dispatch(turn));
+    await waitFor(async () => (await h.history()).runs[0]?.status === "running");
+    await makeActiveSessionSetter(h, turn, ProviderInstanceId.make("codex"))("turn-1");
+    const worktreePath = NodePath.join(h.stateDir, "other");
+    const change = (id: string) =>
+      h.runEffect(
+        h.engine.dispatch({
+          type: "thread.meta.update",
+          commandId: CommandId.make(id),
+          threadId: turn.threadId,
+          worktreePath,
+        }),
+      );
+    await expect(change("during-turn")).rejects.toThrow(/before changing folders/);
+    expect((await h.detail())?.worktreePath).toBeNull();
+    expect(h.stopSession).not.toHaveBeenCalled();
+
+    await h.runEffect(
+      h.engine.dispatch({
+        type: "thread.session.stop",
+        commandId: CommandId.make("stop-before-change"),
+        threadId: turn.threadId,
+        createdAt: turn.createdAt,
+      }),
+    );
+    await waitFor(async () => (await h.detail())?.session?.status === "stopped");
+    await change("after-stop");
+    expect((await h.detail())?.worktreePath).toBe(worktreePath);
+  });
+
   it("sends an explicitly selected queued model even when it matches the thread default", async () => {
     const gate = Deferred.makeUnsafe<void>();
     const harness = await createHarness({ serverActivation: Deferred.await(gate) });

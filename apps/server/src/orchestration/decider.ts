@@ -17,6 +17,7 @@ import {
   type OrchestrationEvent,
   type OrchestrationReadModel,
 } from "@notcodex/contracts";
+import { isSessionTurnActive } from "@notcodex/shared/orchestrationTiming";
 import * as DateTime from "effect/DateTime";
 import type * as Crypto from "effect/Crypto";
 import * as Effect from "effect/Effect";
@@ -172,9 +173,7 @@ function workspaceIsBusy(
   control?: ThreadControlState,
 ) {
   return (
-    thread.session?.status === "starting" ||
-    thread.session?.status === "running" ||
-    thread.session?.activeTurnId != null ||
+    isSessionTurnActive(thread.session) ||
     control?.hasActiveRun ||
     control?.hasMaintenanceTurn ||
     control?.hasWaitingRun ||
@@ -1194,6 +1193,19 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
         return yield* new OrchestrationCommandInvariantError({
           commandType: command.type,
           detail: "A side chat cannot change folders.",
+        });
+      // Server updates that repeat the current folder, such as a branch rename,
+      // stay valid during a turn. Agent handoffs use thread.workspace.move.
+      // While a session is still opening, the turn start checks the folder again.
+      if (
+        command.worktreePath !== undefined &&
+        command.worktreePath !== thread.worktreePath &&
+        thread.session?.status !== "starting" &&
+        isSessionTurnActive(thread.session)
+      )
+        return yield* new OrchestrationCommandInvariantError({
+          commandType: command.type,
+          detail: "Stop the running turn or wait for it to finish before changing folders.",
         });
       const batch = command.pullRequestLinks;
       const legacy = command.linkedPullRequest;

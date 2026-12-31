@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo } from "react";
 
 import { EnvironmentProject, EnvironmentThreadShell } from "@notcodex/client-runtime/state/shell";
 import type { AtomCommandResult } from "@notcodex/client-runtime/state/runtime";
+import { prepareWorktreeChange } from "@notcodex/client-runtime/state/worktree-change";
 import {
   type GitActionRequestInput,
   type VcsActionOperation,
@@ -28,6 +29,9 @@ import { useSelectedThreadWorktree } from "./use-selected-thread-worktree";
 
 export function useSelectedThreadGitActions() {
   const updateThreadMetadata = useAtomCommand(threadEnvironment.updateMetadata, {
+    reportFailure: false,
+  });
+  const stopThreadSession = useAtomCommand(threadEnvironment.stopSession, {
     reportFailure: false,
   });
   const refreshStatus = useAtomCommand(vcsEnvironment.refreshStatus, { reportFailure: false });
@@ -265,6 +269,18 @@ export function useSelectedThreadGitActions() {
         "create_worktree",
         "Creating worktree",
         async ({ thread, project }) => {
+          // Check first, so a refused change leaves no unused worktree.
+          const ready = await prepareWorktreeChange({
+            session: thread.session,
+            stopSession: () =>
+              stopThreadSession({
+                environmentId: thread.environmentId,
+                input: { threadId: thread.id },
+              }),
+          });
+          if (AsyncResult.isFailure(ready)) {
+            return AsyncResult.failure(ready.cause);
+          }
           const result = await createWorktree({
             environmentId: thread.environmentId,
             input: {
@@ -289,7 +305,12 @@ export function useSelectedThreadGitActions() {
         },
       );
     },
-    [createWorktree, runSelectedThreadGitMutation, syncSelectedThreadBranchState],
+    [
+      createWorktree,
+      runSelectedThreadGitMutation,
+      stopThreadSession,
+      syncSelectedThreadBranchState,
+    ],
   );
 
   const onPullSelectedThreadBranch = useCallback(async () => {
