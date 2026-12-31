@@ -1,5 +1,6 @@
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 
+import { MOBILE_APP_URL } from "../../branding";
 import { AndroidIcon, AppleIcon } from "../Icons";
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
@@ -7,17 +8,18 @@ import { QRCodeSvg } from "../ui/qr-code";
 import { SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 
+// Not Codex has no store listing yet. The page says how to get the app.
 const stores = [
   {
     label: msg("iPhone and iPad"),
     store: "App Store",
-    url: "https://apps.apple.com/us/app/not-codex-remote-claude-more/id0000000000",
+    url: MOBILE_APP_URL,
     Icon: AppleIcon,
   },
   {
     label: "Android",
     store: "Google Play",
-    url: "https://play.google.com/store/apps/details?id=com.notcodex.notcodex",
+    url: MOBILE_APP_URL,
     Icon: AndroidIcon,
   },
 ];

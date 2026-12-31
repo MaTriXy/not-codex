@@ -1,57 +1,41 @@
 # Install Not Codex
 
-[Download the desktop app](https://notcodex.bpro.dev/download) or install the CLI below on the computer with your code. For local use, choose **Skip for now** at Not Codex Connect sign-in. On the Welcome page choose **Set up** for one [provider](#providers), install it if needed and sign in. Choose **Start**, open a folder and select [New thread](./thread-sidebar.md#start-a-thread).
+Not Codex has no published packages yet: no npm package, no installer and no store listing. Build it from
+source on the computer with your code. For local use, choose **Skip for now** at Not Codex Connect
+sign-in. On the Welcome page choose **Set up** for one [provider](#providers), install it if needed and
+sign in. Choose **Start**, open a folder and select [New thread](./thread-sidebar.md#start-a-thread).
+
+> [!WARNING]
+> Until a release says otherwise, do not run `npx notcodex` or install a package named `notcodex` or
+> `not-codex` from npm, Homebrew, winget, Scoop, the AUR or nixpkgs. Those names are not ours yet.
 
 ## Command line
 
-Install the `notcodex` command to `~/.local/bin`:
-
-```bash
-# macOS / Linux
-curl -fsSL https://notcodex.bpro.dev/install.sh | sh
-```
-
-```powershell
-# Windows (PowerShell)
-irm https://notcodex.bpro.dev/install.ps1 | iex
-```
-
-Set `NOT_CODEX_CHANNEL=nightly` for nightly builds or `NOT_CODEX_VERSION=<ver>` to pin a version. On macOS and Linux, if the desktop app already set up a newer `notcodex`, the script keeps it unless you set one of these. To try once without installing, run `npx notcodex@latest` (requires Node.js; always runs the latest stable release).
-
-Run `notcodex` to open the web app, `notcodex serve` for a headless server or [`notcodex up`](./remote-access.md) for remote access. If a server already owns this data directory, use `notcodex pair` to connect. See the [CLI reference](./cli.md).
-
-### Intel Macs
-
-Use the [desktop app](https://notcodex.bpro.dev/download). There is no standalone `notcodex` binary for Intel Macs. To run a server from source, [set up Node and Vite+](https://github.com/matrixy/not-codex/blob/main/docs/operations/00_development.md#first-checkout), then run:
+[Set up Node and Vite+](../operations/00_development.md#first-checkout), then run:
 
 ```sh
 git clone https://github.com/matrixy/not-codex
-cd notcodex && vp i && vp run build:desktop
+cd not-codex && vp i && vp run build:desktop
 node apps/server/dist/bin.mjs
 ```
 
+This opens the web app. Other pages call the command `notcodex`. In a source build, write
+`node apps/server/dist/bin.mjs` instead, for example `node apps/server/dist/bin.mjs serve` for a headless
+server. If a server already owns this data directory, use `pair` to connect. See the
+[CLI reference](./cli.md).
+
 ## Desktop app
 
-Choose your installer on the [download page](https://notcodex.bpro.dev/download) or install via a package manager:
+```sh
+vp run start:desktop          # run the build from above
+vp run dist:desktop:linux     # or make a package: also dist:desktop:dmg and dist:desktop:win
+```
 
-| Platform                | Command                                                               |
-| ----------------------- | --------------------------------------------------------------------- |
-| macOS                   | `brew install --cask not-codex`                                       |
-| Windows                 | `winget install NotCodex.NotCodex` or `scoop install extras/notcodex` |
-| Debian / Ubuntu         | `sudo apt install ./Not-Codex-*.deb`                                  |
-| Arch Linux              | `yay -S notcodex-bin` (or `yay -S notcodex-nightly-bin`)              |
-| Nix (flakes, Nix 2.30+) | `nix profile add github:NixOS/nixpkgs/nixos-unstable#notcodex`        |
-
-If you haven't added the Extras bucket, run `scoop bucket add extras` before installing with Scoop.
-
-- **Ubuntu and Debian**: Install the `.deb` package. Not Codex asks for your password when it installs an update.
-- **Linux AppImage**: Make the file executable and run it directly (`chmod +x ./Not-Codex-*.AppImage && ./Not-Codex-*.AppImage`). Extracted copies cannot update themselves. If you already extracted the app, point your shortcut to the original AppImage. On Ubuntu or Debian, you can also install the `.deb` and use its launcher.
-- **Arch Linux**: Update AUR packages with your AUR helper (`yay -Syu`).
-- **NixOS / Home Manager**: Add `pkgs.notcodex` to `environment.systemPackages` or `home.packages` (`notcodex-desktop` launches the app; `notcodex` is included). Update via Nix rather than the in-app updater.
+A package that you build yourself has no update feed. Pull the source and build again to update.
 
 ### The `notcodex` command
 
-The desktop app bundles `notcodex` and sets it up on first launch (manage anytime under **Settings → About → notcodex command**). Use **Add to PATH** if needed, then open a new terminal.
+The packaged desktop app bundles `notcodex` and sets it up on first launch (manage anytime under **Settings → About → notcodex command**). Use **Add to PATH** if needed, then open a new terminal.
 
 - **Open a folder in the running desktop app**: Run `notcodex app` (or `notcodex app ../my-project`) from a terminal, or drag folders from your file manager onto the desktop sidebar.
 
@@ -61,9 +45,8 @@ Select a WSL distro in **Settings → Sharing & access** to run agents and proje
 
 ## Mobile app
 
-Install from the [App Store](https://apps.apple.com/us/app/not-codex-remote-claude-more/id0000000000) or [Google Play](https://play.google.com/store/apps/details?id=com.notcodex.notcodex) (QR codes are also in **Settings → About → Mobile app**). The mobile app connects to a server on another machine via [remote access](./remote-access.md).
+The mobile app has no store listing. [Build it from source](../../apps/mobile/README.md), or open the web app in the phone browser. Both connect to a server on another machine via [remote access](./remote-access.md).
 
-- Store builds work with both Stable and Nightly servers. Optional Android beta APKs are under [Android beta releases](https://github.com/matrixy/not-codex/releases?q=android-beta-).
 - If the mobile app crashes on launch, open **Settings → Diagnostics** on the next launch to copy recent startup crash reports.
 
 ## Providers

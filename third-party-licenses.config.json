@@ -1,6 +1,18 @@
 {
   "customNotices": [
     {
+      "bundles": ["assets", "desktop", "mobile", "web"],
+      "license": "MIT",
+      "name": "T3 Code (Not Codex is based on it)",
+      "sourceUrl": "https://github.com/pingdotgg/t3code",
+      "generatedNotices": [
+        {
+          "licenseId": "MIT",
+          "copyrights": ["Copyright (c) 2026 T3 Tools Inc."]
+        }
+      ]
+    },
+    {
       "bundles": ["desktop", "mobile"],
       "license": "MIT",
       "name": "Apple Speech engine (adapted from @react-native-ai/apple)",

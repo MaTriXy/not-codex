@@ -304,7 +304,8 @@ export const make = Effect.gen(function* () {
       ignoredFileSearch: true,
       base64FileTransfer: true,
       windowsDrivePaths,
-      triage: true,
+      // The triage guide and issue template belong to the upstream project. `capabilities.triage` hides it.
+      triage: false,
       oneTimeSchedules: true,
       freshContext: true,
       scheduledTaskThreadModes: true,

@@ -1,0 +1,29 @@
+---
+import Layout from "../layouts/Layout.astro";
+import { GITHUB_REPOSITORY_URL } from "../lib/site";
+---
+
+<Layout
+  title="Not Codex on your phone"
+  description="How to get the Not Codex mobile app while it has no store listing."
+>
+  <div class="mobile-page">
+    <p class="eyebrow">Not Codex / Mobile</p>
+    <h1>On your phone</h1>
+    <p>
+      The mobile app has no App Store or Google Play listing yet. Until then, open the web client of
+      your own Not Codex server in the phone browser, or build the app from source.
+    </p>
+    <div class="actions">
+      <a class="btn btn-primary btn-lg" href={`${GITHUB_REPOSITORY_URL}/blob/main/docs/user/remote-access.md`}>Connect a phone</a>
+      <a class="btn btn-ghost btn-lg" href={`${GITHUB_REPOSITORY_URL}/tree/main/apps/mobile`}>Build from source</a>
+    </div>
+  </div>
+</Layout>
+
+<style>
+  .mobile-page { width: min(760px, calc(100% - 40px)); margin: 0 auto; padding: clamp(72px, 10vw, 128px) 0 112px; }
+  h1 { margin: 16px 0 28px; font-size: clamp(3rem, 8vw, 5.6rem); font-weight: 500; letter-spacing: -0.05em; line-height: 0.95; }
+  p { color: var(--fg-muted); font-size: 1.1rem; line-height: 1.65; }
+  .actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 32px; }
+</style>
