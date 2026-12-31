@@ -5,8 +5,8 @@ import type { ConnectedEnvironmentSummary } from "../../state/remote-runtime-typ
 
 const pocketPiId = EnvironmentId.make("showcase-pocket-pi");
 const pocketPiEndpoint = {
-  httpBaseUrl: "https://pocket-pi.notcodex.sh",
-  wsBaseUrl: "wss://pocket-pi.notcodex.sh",
+  httpBaseUrl: "https://pocket-pi.example.com",
+  wsBaseUrl: "wss://pocket-pi.example.com",
   providerKind: "notcodex_relay" as const,
 };
 
@@ -15,7 +15,7 @@ export const SHOWCASE_CONNECTED_CLOUD_ENVIRONMENTS: ReadonlyArray<ConnectedEnvir
     environmentId: EnvironmentId.make("showcase-studio-gpu"),
     // oxlint-disable-next-line notcodex/no-untranslated-copy -- showcase fixture data
     environmentLabel: "Studio GPU Pod",
-    displayUrl: "https://studio-gpu.notcodex.sh",
+    displayUrl: "https://studio-gpu.example.com",
     isRelayManaged: true,
     isEnabled: true,
     isPinned: false,
