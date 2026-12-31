@@ -1,9 +1,5 @@
-import { resolveSpawnCommand } from "@notcodex/shared/shell";
-import { isHostWindows } from "@notcodex/shared/hostProcess";
-import * as Exit from "effect/Exit";
-import * as Scope from "effect/Scope";
-import { ChildProcess, ChildProcessSpawner } from "effect/unstable/process";
-import type { ManagedMcpServers } from "./ManagedMcpServers.ts";
+import type { McpStdioTransport } from "@notcodex/contracts/agentTools";
+import { signalProcessGroup } from "@notcodex/provider-core/server/processGroup";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -12,9 +8,12 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
-import { HttpServerResponse } from "effect/unstable/http";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
-const stringify = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
+import type * as SpawnWorker from "../process/SpawnWorker.ts";
+import type * as LaunchedChild from "../process/launchedChild.ts";
+import { windowsKillJob, type WindowsKillJob } from "../process/windowsJob.ts";
+
 const fields = Schema.Record(Schema.String, Schema.Unknown);
 const Message = Schema.StructWithRest(
   Schema.Struct({
@@ -47,109 +46,78 @@ export const Catalog = Schema.Struct({
 });
 const parseCatalog = Schema.decodeUnknownOption(Catalog);
 type Catalog = typeof Catalog.Type;
-const pageKey = (message: Message) => stringify([message.method, message.params?.cursor]);
+const pageKey = (message: Message) => JSON.stringify([message.method, message.params?.cursor]);
 
-const encoder = new TextEncoder();
-
-export const connectStdio = Effect.fn("McpGateway.connectStdio")(function* (
-  server: StdioServer,
-  cwd: string,
-  env: NodeJS.ProcessEnv,
+export function connectStdio(
+  child: ReturnType<LaunchedChild.Spawn | typeof SpawnWorker.spawnPiped>,
   push: (message: Message) => void,
 ) {
-  const windows = yield* isHostWindows;
-  const { command, args, shell } = yield* resolveSpawnCommand(
-    server.transport.command,
-    server.transport.args,
-    { env },
-  );
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const scope = yield* Scope.make();
-  const release = Scope.close(scope, Exit.void);
-  const child = yield* spawner
-    .spawn(
-      ChildProcess.make(command, args, {
-        cwd,
-        env,
-        shell,
-        detached: !windows,
-        extendEnv: false,
-      }),
-    )
-    .pipe(
-      Effect.provideService(Scope.Scope, scope),
-      Effect.onError(() => release),
-    );
-  const input = yield* Queue.dropping<Uint8Array, Cause.Done>(256);
   const pending = new Map<Message["id"], ReturnType<typeof Promise.withResolvers<Message>>>();
   let closed = false;
-  const signal = (name: NodeJS.Signals) =>
-    Effect.sync(() => {
-      if (!windows) {
-        try {
-          process.kill(-Number(child.pid), name);
-        } catch {
-          /* The process group already exited. */
-        }
-      }
+  let job: WindowsKillJob | undefined;
+  if ("killsTree" in child) {
+    child.once("spawn", () => {
+      if (child.pid) job = windowsKillJob(child.pid);
+      if (closed) job?.stop();
     });
+  }
   const close = () => {
     if (closed) return;
     closed = true;
     for (const request of pending.values()) request.reject(new Error("MCP server stopped"));
     pending.clear();
-    Queue.endUnsafe(input);
-    Effect.runFork(
-      Effect.gen(function* () {
-        yield* signal("SIGINT");
-        if (windows)
-          yield* child
-            .kill({ killSignal: "SIGTERM", forceKillAfter: "2 seconds" })
-            .pipe(Effect.ignore);
-        else yield* signal("SIGKILL").pipe(Effect.delay("2 seconds"));
-        yield* release;
-      }),
-    );
-  };
-  const drain = Effect.ensuring(Effect.sync(close));
-  yield* Stream.fromQueue(input).pipe(
-    Stream.run(child.stdin),
-    Effect.ignore,
-    drain,
-    Effect.forkIn(scope),
-  );
-  yield* child.stderr.pipe(Stream.runDrain, Effect.ignore, Effect.forkIn(scope));
-  yield* child.exitCode.pipe(
-    Effect.ignore,
-    Effect.andThen(Effect.sleep("2 seconds")),
-    drain,
-    Effect.forkIn(scope),
-  );
-  // Only LF frames messages. U+2028 and U+2029 are valid inside JSON strings.
-  let partial = "";
-  const onData = (chunk: string) => {
-    if (closed) return;
-    const lines = chunk.split("\n");
-    lines[0] = partial + lines[0];
-    partial = lines.pop()!;
-    if (partial.length > 16 * 1024 * 1024) return close();
-    for (const line of lines) {
-      const message = Option.getOrUndefined(parse(line));
-      if (!message) continue;
-      if (message.method !== undefined) push(message);
-      else {
-        pending.get(message.id)?.resolve(message);
-        pending.delete(message.id);
+    child.stdin?.end();
+    // npx can exit before its children. Give the whole group time to clean up after SIGINT.
+    const signal = (name: NodeJS.Signals) => {
+      try {
+        // A Windows tree kill is always forced. Give stdin EOF a chance first.
+        if ("killsTree" in child) {
+          if (name === "SIGKILL") {
+            if (job) job.stop();
+            else child.kill(name);
+          }
+        } else if (child.pid) signalProcessGroup(child.pid, name);
+        else child.kill(name);
+        return true;
+      } catch {
+        return false;
       }
-    }
+    };
+    if (signal("SIGINT"))
+      Effect.runFork(
+        Effect.delay(
+          Effect.sync(() => signal("SIGKILL")),
+          "2 seconds",
+        ),
+      );
   };
-  yield* child.stdout.pipe(
-    Stream.decodeText(),
-    Stream.runForEach((chunk) => Effect.sync(() => onData(chunk))),
-    Effect.ignore,
-    drain,
-    Effect.forkIn(scope),
-  );
+  // Allow a buffered final reply to drain, but a helper may keep stdout open after a crash.
+  child.once("exit", () => {
+    if (!closed) Effect.runFork(Effect.delay(Effect.sync(close), "2 seconds"));
+  });
+  child.once("error", close).once("close", close);
+  child.stdin!.on("error", close);
+  // Only LF frames MCP messages. JSON strings can contain literal U+2028 and U+2029.
+  let partial = "";
+  child
+    .stdout!.setEncoding("utf8")
+    .on("error", close)
+    .on("data", (chunk: string) => {
+      const lines = chunk.split("\n");
+      lines[0] = partial + lines[0];
+      partial = lines.pop()!;
+      for (const line of lines) {
+        const message = Option.getOrUndefined(parse(line));
+        if (!message) continue;
+        if (message.method !== undefined) push(message);
+        else {
+          pending.get(message.id)?.resolve(message);
+          pending.delete(message.id);
+        }
+      }
+    })
+    .on("end", close)
+    .on("close", close);
   const send = (message: Message) => {
     if (message.method === "notifications/cancelled") {
       const id = message.params?.requestId;
@@ -162,7 +130,7 @@ export const connectStdio = Effect.fn("McpGateway.connectStdio")(function* (
         pending.delete(id);
       }
     }
-    if (!closed && !Queue.offerUnsafe(input, encoder.encode(stringify(message) + "\n"))) close();
+    if (!closed) child.stdin!.write(JSON.stringify(message) + "\n");
   };
   const ask = async (message: Message, signal?: AbortSignal) => {
     if (signal?.aborted || closed || pending.has(message.id))
@@ -194,14 +162,14 @@ export const connectStdio = Effect.fn("McpGateway.connectStdio")(function* (
       return closed;
     },
   };
-});
+}
 
-type Connection = Effect.Success<ReturnType<typeof connectStdio>>;
+type Connection = ReturnType<typeof connectStdio>;
 export type Connect = (push: (message: Message) => void) => Connection | Promise<Connection>;
 
 export interface StdioServer {
   name: string;
-  transport: Extract<ManagedMcpServers[number], { type: "stdio" }>;
+  transport: McpStdioTransport;
 }
 
 export class StdioRoutes extends Map<string, StdioRoute | SharedStdioRoute> {
@@ -263,9 +231,10 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
     const waiting = new Map<unknown, Message>();
     const progress = new Map<unknown, typeof events>();
     const encode = (message: object) =>
-      new TextEncoder().encode(`event: message\ndata: ${stringify(message)}\n\n`);
+      new TextEncoder().encode(`event: message\ndata: ${JSON.stringify(message)}\n\n`);
     let hello: Message | undefined;
     let attempted: "server/discover" | "initialize" | undefined;
+    let dropped: Connection | undefined;
     let stateless = catalog?.stateless ?? false;
     let handshake: Message["result"];
     let lastHandshake: Message["result"] = catalog?.handshake;
@@ -327,7 +296,7 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
       writes.withPermits(1),
     );
     let subscription: Message | undefined;
-    let live: Connection | undefined;
+    let live: ReturnType<typeof connectStdio> | undefined;
     let ready: Promise<typeof live> | undefined;
     let listeners = 0;
     let listened = false;
@@ -496,7 +465,15 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
           try: async (signal) => {
             if (!attempt || attempt.closed) live = attempt = await spawn(signal);
             // Claude may reuse the cancelled probe's id for initialize on the same child.
-            if (!discover) return attempt.ask(message, signal);
+            if (!discover) {
+              const answer = await attempt.ask(message, signal);
+              if (!answer.error || attempt !== dropped || signal.aborted) return answer;
+              // The server read the dropped probe once it had started. If it speaks that newer
+              // protocol, it refuses initialize on the same connection.
+              attempt.close();
+              live = attempt = await spawn(signal);
+              return attempt.ask(message, signal);
+            }
             const probe = await attempt.ask({ ...message, id: `probe:${session}` }, signal);
             return { ...probe, id: message.id };
           },
@@ -506,7 +483,10 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
           Effect.onError((cause) =>
             Effect.sync(() => {
               // Claude cancels a slow discovery probe before falling back to initialize.
-              if (discover && Cause.hasInterruptsOnly(cause)) return;
+              if (discover && Cause.hasInterruptsOnly(cause)) {
+                dropped = attempt;
+                return;
+              }
               if (attempt && !attempt.closed) attempted = "initialize";
               attempt?.close();
               if (live === attempt) live = undefined;
@@ -601,7 +581,7 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
             waiting.delete(message.id);
             if (!connection)
               return failure(
-                "MCP server failed to start or timed out. Restart the agent or start a new thread.",
+                "MCP server failed to start or timed out. Choose “Restart agent session” in the command palette or start a new thread.",
               );
             if (connection.closed)
               return failure(
@@ -719,7 +699,9 @@ const CLIENT_CHECK = "30 seconds";
 const CLIENT_IDLE_CHECKS = 20;
 
 /**
- * Give each client its own session, including subagents and per-turn connections.
+ * One address several clients connect to, each with a route and process of its own: an agent's
+ * subagents, or a client it makes for every turn. Claude has one client, which `makeStdioRoute`
+ * serves alone.
  */
 export const makeSharedStdioRoute = Effect.fn("McpGateway.makeSharedStdioRoute")(function* (
   server: StdioServer,
@@ -732,7 +714,6 @@ export const makeSharedStdioRoute = Effect.fn("McpGateway.makeSharedStdioRoute")
   let newest: string | undefined;
   // Without a saved list the first request starts the server, before its client has a session.
   const opening = new Set<StdioRoute>();
-  let pendingOpens = 0;
   let stops = 0;
   const stopOpening = () => {
     stops++;
@@ -751,7 +732,6 @@ export const makeSharedStdioRoute = Effect.fn("McpGateway.makeSharedStdioRoute")
     for (let client = clients.get(id); client; client = clients.get(id)) {
       const { route, uses } = client;
       yield* Effect.sleep(CLIENT_CHECK);
-      if (!clients.has(id)) return;
       idle = uses !== client.uses || route.busy() || route.listening() ? 0 : idle + 1;
       // Two checks, so a client that is only reconnecting its stream keeps its server.
       if (idle > 1 && (route.listened() || (idle >= CLIENT_IDLE_CHECKS && newest !== id)))
@@ -783,17 +763,8 @@ export const makeSharedStdioRoute = Effect.fn("McpGateway.makeSharedStdioRoute")
         error: { code: -32601, message: "Unsupported handshake" },
       });
     if (message.method !== "initialize") return expired;
-    // Count concurrent handshakes before the first asynchronous catalog read.
-    if (pendingOpens + opening.size >= 32) return HttpServerResponse.empty({ status: 429 });
     const seen = stops;
-    pendingOpens++;
-    const route = yield* open.pipe(
-      Effect.ensuring(
-        Effect.sync(() => {
-          pendingOpens--;
-        }),
-      ),
-    );
+    const route = yield* open;
     if (seen !== stops) {
       route.close();
       return expired;

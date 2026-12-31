@@ -1,497 +1,324 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
-import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
-import * as Path from "effect/Path";
-import * as PlatformError from "effect/PlatformError";
-import * as Schema from "effect/Schema";
-import * as Tracer from "effect/Tracer";
 import {
-  HttpClient,
-  HttpClientRequest,
-  HttpClientResponse,
-  HttpServerRequest,
-} from "effect/unstable/http";
+  AuthAccessTokenType,
+  AuthEnvironmentBootstrapTokenType,
+  AuthTokenExchangeGrantType,
+} from "@notcodex/contracts/auth";
+import { EnvironmentId } from "@notcodex/contracts/baseSchemas";
+import { EnvironmentHttpApi } from "@notcodex/contracts/environmentHttp";
+import {
+  RelayEnvironmentLinkProofPayload,
+  type RelayLinkProofRequest,
+} from "@notcodex/contracts/relay";
+import * as Effect from "effect/Effect";
+import * as TestClock from "effect/testing/TestClock";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpServer from "effect/http/HttpServer";
+import * as Etag from "effect/http/Etag";
+import * as HttpPlatform from "effect/http/HttpPlatform";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpApi from "effect/http-api/HttpApi";
+import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
+import * as NetAddress from "effect/net/NetAddress";
+import { decodeRelayJwt, RELAY_LINK_PROOF_TYP, verifyRelayJwt } from "@notcodex/shared/relayJwt";
 
-import { EnvironmentId } from "@notcodex/contracts";
-import { RelayClientTracer } from "@notcodex/shared/relayTracing";
+import * as EnvironmentKeys from "./environmentKeys.ts";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import * as AuthHttp from "../auth/http.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
-import { CLOUD_CLI_DESIRED_LINK_SECRET } from "./CliState.ts";
+import * as ServerHttp from "../http.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ExternalLauncher from "../process/externalLauncher.ts";
 import * as CliTokenManager from "./CliTokenManager.ts";
-import type { RelayLinkProofRequest } from "@notcodex/contracts/relay";
-import { CLOUD_ENDPOINT_RUNTIME_CONFIG, RELAY_URL_SECRET } from "./config.ts";
-import {
-  consumeCloudReplayGuards,
-  isSupportedLinkProviderKind,
-  linkProofScopes,
-  reconcileDesiredCloudLink,
-  releaseManagedTunnelOnShutdown,
-} from "./http.ts";
+import * as CloudLink from "./CloudLink.ts";
+import * as ConnectHttp from "./http.ts";
+import * as ConnectReachability from "./ConnectReachability.ts";
 import * as ManagedEndpointRuntime from "./ManagedEndpointRuntime.ts";
-import { SERVICE_LAUNCHER_PROTOCOL, SERVICE_STATE_FILE } from "./serviceProtocol.ts";
-import { traceAuthenticatedRelayRequest, traceRelayRequest } from "./traceRelayRequest.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as ServerSettings from "../serverSettings.ts";
 
-const encodeUnknownJson = Schema.encodeUnknownSync(Schema.UnknownFromJsonString);
+const DESKTOP_BOOTSTRAP_TOKEN = "test-desktop-bootstrap-token";
+const NON_LOOPBACK_ORIGIN = "http://172.24.162.233:3773";
+const proofRequest: RelayLinkProofRequest = {
+  challenge: "test-challenge",
+  relayIssuer: "https://relay.example.test",
+  endpoint: {
+    providerKind: "cloudflare_tunnel",
+    httpBaseUrl: "https://environment.example.test",
+    wsBaseUrl: "wss://environment.example.test",
+  },
+  origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
+};
+const decodeLinkProofPayload = Schema.decodeUnknownEffect(RelayEnvironmentLinkProofPayload);
 
-const storeFailure = (tag: "AlreadyExists" | "PermissionDenied") =>
-  new ServerSecretStore.SecretStorePersistError({
-    resource: "cloud replay guard",
-    cause: PlatformError.systemError({
-      _tag: tag,
-      module: "FileSystem",
-      method: "open",
-      pathOrDescriptor: "cloud-replay-guard.bin",
-    }),
-  });
+class LinkProofTestApi extends HttpApi.make("environment").add(
+  EnvironmentHttpApi.groups.auth,
+  EnvironmentHttpApi.groups.connect,
+) {}
 
-const unusedSecretStoreOperation = () => Effect.die("unused secret-store operation");
-
-function makeSecretStore(
-  create: ServerSecretStore.ServerSecretStore["Service"]["create"],
-): ServerSecretStore.ServerSecretStore["Service"] {
-  return {
-    get: unusedSecretStoreOperation,
-    set: unusedSecretStoreOperation,
-    create,
-    getOrCreateRandom: unusedSecretStoreOperation,
-    remove: unusedSecretStoreOperation,
-  };
-}
-
-it("preserves messages surfaced by cloud 500 responses", () => {
-  const cause = new Error("cloud operation failed");
-
-  expect([
-    new EnvironmentAuth.ServerAuthLinkedCloudAccountVerificationError({ cause }).message,
-    new EnvironmentAuth.ServerAuthLinkedCloudAccountReadError({ cause }).message,
-    new EnvironmentAuth.ServerAuthLinkedCloudAccountMissingError({}).message,
-    new EnvironmentAuth.ServerAuthCloudLinkJwtSigningError({ cause }).message,
-    new EnvironmentAuth.ServerAuthCloudMintPublicKeyMissingError({}).message,
-    new EnvironmentAuth.ServerAuthCloudRelayIssuerMissingError({}).message,
-    new EnvironmentAuth.ServerAuthCloudHealthJwtSigningError({ cause }).message,
-    new EnvironmentAuth.ServerAuthCloudMintJwtSigningError({ cause }).message,
-  ]).toEqual([
-    "Could not verify the linked cloud account.",
-    "Could not read the linked cloud account.",
-    "Cloud linked user is not installed for this environment.",
-    "Failed to sign cloud link JWT.",
-    "Cloud mint public key is not installed for this environment.",
-    "Cloud relay issuer is not installed for this environment.",
-    "Failed to sign cloud health JWT.",
-    "Failed to sign cloud mint JWT.",
-  ]);
-});
-
-describe("consumeCloudReplayGuards", () => {
-  it.effect("reports already-created guards as replay conflicts", () =>
-    Effect.gen(function* () {
-      const consumed = yield* consumeCloudReplayGuards({
-        secrets: makeSecretStore(() => Effect.fail(storeFailure("AlreadyExists"))),
-        names: ["cloud-jti", "cloud-nonce"],
-        value: new Uint8Array(),
-      });
-
-      expect(consumed).toBe(false);
-    }),
-  );
-
-  it.effect("preserves replay-store availability failures", () =>
-    Effect.gen(function* () {
-      const failure = storeFailure("PermissionDenied");
-      const error = yield* Effect.flip(
-        consumeCloudReplayGuards({
-          secrets: makeSecretStore(() => Effect.fail(failure)),
-          names: ["cloud-jti", "cloud-nonce"],
-          value: new Uint8Array(),
-        }),
-      );
-
-      expect(error).toBe(failure);
-    }),
-  );
-});
-
-describe("releaseManagedTunnelOnShutdown", () => {
-  const cliToken: CliTokenManager.PersistedToken = {
-    accessToken: "cli-access-token",
-    refreshToken: "cli-refresh-token",
-    expiresAtEpochMs: Number.MAX_SAFE_INTEGER,
-  };
-
-  function makeMemorySecretStore(initial: Iterable<readonly [string, string]> = []) {
-    const values = new Map<string, Uint8Array>(
-      Array.from(initial, ([name, value]) => [name, new TextEncoder().encode(value)] as const),
-    );
-    const store: ServerSecretStore.ServerSecretStore["Service"] = {
-      get: (name) => Effect.sync(() => Option.fromNullishOr(values.get(name))),
-      set: (name, value) =>
-        Effect.sync(() => {
-          values.set(name, value);
-        }),
-      create: unusedSecretStoreOperation,
-      getOrCreateRandom: unusedSecretStoreOperation,
-      remove: (name) =>
-        Effect.sync(() => {
-          values.delete(name);
-        }),
+const layerConfig = Layer.effect(
+  ServerConfig.ServerConfig,
+  Effect.gen(function* () {
+    const config = yield* ServerConfig.ServerConfig;
+    return {
+      ...config,
+      mode: "desktop" as const,
+      host: "0.0.0.0",
+      port: 3773,
+      desktopBootstrapToken: DESKTOP_BOOTSTRAP_TOKEN,
     };
-    return { store, values };
-  }
+  }),
+).pipe(
+  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "notcodex-link-proof-test-" })),
+);
 
-  interface ReleaseHarness {
-    readonly store: ServerSecretStore.ServerSecretStore["Service"];
-    readonly applyConfigCalls: Array<unknown>;
-    readonly requests: Array<HttpClientRequest.HttpClientRequest>;
-    readonly respond?: () => Response;
-  }
-
-  const provideReleaseHarness =
-    (harness: ReleaseHarness) =>
-    <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-      effect.pipe(
-        Effect.provideService(ServerSecretStore.ServerSecretStore, harness.store),
-        Effect.provideService(
-          ServerEnvironment.ServerEnvironment,
-          ServerEnvironment.ServerEnvironment.of({
-            getEnvironmentId: Effect.succeed(EnvironmentId.make("env_123")),
-            getDescriptor: Effect.die("unused"),
-          }),
-        ),
-        Effect.provideService(
-          ManagedEndpointRuntime.CloudManagedEndpointRuntime,
-          ManagedEndpointRuntime.CloudManagedEndpointRuntime.of({
-            applyConfig: (config) =>
-              Effect.sync(() => {
-                harness.applyConfigCalls.push(config);
-                return { status: "disabled" };
-              }),
-          }),
-        ),
-        Effect.provideService(
-          EnvironmentAuth.EnvironmentAuth,
-          EnvironmentAuth.EnvironmentAuth.of({} as EnvironmentAuth.EnvironmentAuth["Service"]),
-        ),
-        Effect.provideService(
-          CliTokenManager.CloudCliTokenManager,
-          CliTokenManager.CloudCliTokenManager.of({
-            get: unusedSecretStoreOperation(),
-            getExisting: Effect.succeed(Option.some(cliToken)),
-            hasCredential: unusedSecretStoreOperation(),
-            store: () => unusedSecretStoreOperation(),
-            clear: unusedSecretStoreOperation(),
-          }),
-        ),
-        Effect.provideService(
-          HttpClient.HttpClient,
-          HttpClient.make((request) =>
-            Effect.sync(() => {
-              harness.requests.push(request);
-              return HttpClientResponse.fromWeb(
-                request,
-                (harness.respond ?? (() => Response.json({ ok: true })))(),
-              );
-            }),
-          ),
-        ),
-        Effect.provideService(RelayClientTracer, Option.none()),
-        Effect.provide(
-          ServerConfig.layerTest("/", { prefix: "notcodex-http-release-test-" }).pipe(
-            Layer.provideMerge(NodeServices.layer),
-          ),
-        ),
-        Effect.scoped,
-      );
-
-  const managedLinkSecrets = [
-    [CLOUD_ENDPOINT_RUNTIME_CONFIG, "runtime-config"],
-    [RELAY_URL_SECRET, "https://relay.example.test"],
-    [CLOUD_CLI_DESIRED_LINK_SECRET, "managed"],
-  ] as const;
-
-  it.effect("stops the connector, releases the relay tunnel, and drops the dead token", () => {
-    const { store, values } = makeMemorySecretStore(managedLinkSecrets);
-    const applyConfigCalls: Array<unknown> = [];
-    const requests: Array<HttpClientRequest.HttpClientRequest> = [];
-
-    return Effect.gen(function* () {
-      const released = yield* releaseManagedTunnelOnShutdown();
-      expect(released).toBe(true);
-      expect(applyConfigCalls).toEqual([null]);
-      expect(requests).toHaveLength(1);
-      expect(requests[0]?.method).toBe("DELETE");
-      expect(requests[0]?.url).toBe(
-        "https://relay.example.test/v1/client/environment-links/env_123/tunnel",
-      );
-      expect(requests[0]?.headers.authorization).toBe("Bearer cli-access-token");
-      expect(values.has(CLOUD_ENDPOINT_RUNTIME_CONFIG)).toBe(false);
-    }).pipe(provideReleaseHarness({ store, applyConfigCalls, requests }));
-  });
-
-  it.effect("keeps the tunnel across a deliberate service restart", () => {
-    const { store, values } = makeMemorySecretStore(managedLinkSecrets);
-    const applyConfigCalls: Array<unknown> = [];
-    const requests: Array<HttpClientRequest.HttpClientRequest> = [];
-
-    return Effect.gen(function* () {
-      const config = yield* ServerConfig.ServerConfig;
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const runtimeDir = path.join(config.baseDir, "runtime");
-      yield* fs.makeDirectory(runtimeDir, { recursive: true });
-      yield* fs.writeFileString(
-        path.join(runtimeDir, SERVICE_STATE_FILE),
-        encodeUnknownJson({
-          protocol: SERVICE_LAUNCHER_PROTOCOL,
-          activeVersion: "0.1.0",
-          update: {
-            id: "update-1",
-            fromVersion: "0.1.0",
-            targetVersion: "0.2.0",
-            dbPath: path.join(config.baseDir, "notcodex.db"),
-            status: "pending",
-          },
+// Real credential issuance, verification, origin checks and signing; no relay or tunnel is started.
+const layerLinkProofRoutes = HttpApiBuilder.layer(LinkProofTestApi).pipe(
+  Layer.provide([AuthHttp.layer, ConnectHttp.layer]),
+  Layer.provide(AuthHttp.layerAuthenticatedAuth),
+  Layer.provide(ServerHttp.layerApiBodyLimit),
+  Layer.provide(CloudLink.layerWithAwarenessCatchUp()),
+  Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
+  Layer.provide(EnvironmentKeys.layer),
+  Layer.provide(ConnectReachability.layer),
+  Layer.provide(CliTokenManager.layer),
+  Layer.provide(ExternalLauncher.layer),
+  Layer.provide(EnvironmentAuth.layer),
+  Layer.provide([
+    ManagedPolicy.layerTest(),
+    SqlitePersistence.layerMemory,
+    ServerEnvironment.layerIdentity,
+    Layer.succeed(
+      ServerEnvironment.ServerEnvironment,
+      ServerEnvironment.ServerEnvironment.of({
+        getEnvironmentId: Effect.succeed(EnvironmentId.make("wsl-environment")),
+        getDescriptor: Effect.succeed({
+          environmentId: EnvironmentId.make("wsl-environment"),
+          label: "WSL",
+          platform: { os: "linux", arch: "x64" },
+          serverVersion: "0.0.0-test",
+          capabilities: { repositoryIdentity: false },
         }),
-      );
-      expect(yield* releaseManagedTunnelOnShutdown()).toBe(false);
-      expect(applyConfigCalls).toEqual([]);
-      expect(requests).toEqual([]);
-      expect(values.has(CLOUD_ENDPOINT_RUNTIME_CONFIG)).toBe(true);
-    }).pipe(provideReleaseHarness({ store, applyConfigCalls, requests }));
-  });
-
-  it.effect("leaves web/mobile and publish-only tunnel ownership untouched", () =>
-    Effect.gen(function* () {
-      for (const secrets of [
-        [
-          [CLOUD_ENDPOINT_RUNTIME_CONFIG, "runtime-config"],
-          [RELAY_URL_SECRET, "https://relay.example.test"],
-        ],
-        [
-          [CLOUD_ENDPOINT_RUNTIME_CONFIG, "runtime-config"],
-          [RELAY_URL_SECRET, "https://relay.example.test"],
-          [CLOUD_CLI_DESIRED_LINK_SECRET, "publish_only"],
-        ],
-      ] as const) {
-        const { store, values } = makeMemorySecretStore(secrets);
-        const applyConfigCalls: Array<unknown> = [];
-        const requests: Array<HttpClientRequest.HttpClientRequest> = [];
-        const released = yield* releaseManagedTunnelOnShutdown().pipe(
-          provideReleaseHarness({ store, applyConfigCalls, requests }),
-        );
-        expect(released).toBe(false);
-        expect(applyConfigCalls).toEqual([]);
-        expect(requests).toEqual([]);
-        expect(values.has(CLOUD_ENDPOINT_RUNTIME_CONFIG)).toBe(true);
-      }
-    }),
-  );
-
-  it.effect("does not erase a replacement config written while release is in flight", () => {
-    const { store, values } = makeMemorySecretStore(managedLinkSecrets);
-    const applyConfigCalls: Array<unknown> = [];
-    const requests: Array<HttpClientRequest.HttpClientRequest> = [];
-    const freshConfig = new TextEncoder().encode("fresh-runtime-config");
-
-    return Effect.gen(function* () {
-      expect(yield* releaseManagedTunnelOnShutdown()).toBe(true);
-      expect(values.get(CLOUD_ENDPOINT_RUNTIME_CONFIG)).toBe(freshConfig);
-    }).pipe(
-      provideReleaseHarness({
-        store,
-        applyConfigCalls,
-        requests,
-        respond: () => {
-          values.set(CLOUD_ENDPOINT_RUNTIME_CONFIG, freshConfig);
-          return Response.json({ ok: true });
-        },
       }),
-    );
-  });
-
-  it.effect("retains the connector token when relay release fails", () => {
-    const { store, values } = makeMemorySecretStore(managedLinkSecrets);
-    const applyConfigCalls: Array<unknown> = [];
-    const requests: Array<HttpClientRequest.HttpClientRequest> = [];
-
-    return Effect.gen(function* () {
-      const result = yield* Effect.result(releaseManagedTunnelOnShutdown());
-      expect(result._tag).toBe("Failure");
-      expect(requests).toHaveLength(1);
-      expect(values.has(CLOUD_ENDPOINT_RUNTIME_CONFIG)).toBe(true);
-    }).pipe(
-      provideReleaseHarness({
-        store,
-        applyConfigCalls,
-        requests,
-        respond: () => Response.json({ ok: false }, { status: 503 }),
-      }),
-    );
-  });
-
-  it.effect("retains the connector token when a concurrent provision wins", () => {
-    const { store, values } = makeMemorySecretStore(managedLinkSecrets);
-    const applyConfigCalls: Array<unknown> = [];
-    const requests: Array<HttpClientRequest.HttpClientRequest> = [];
-
-    return Effect.gen(function* () {
-      expect(yield* releaseManagedTunnelOnShutdown()).toBe(false);
-      expect(requests).toHaveLength(1);
-      expect(values.has(CLOUD_ENDPOINT_RUNTIME_CONFIG)).toBe(true);
-    }).pipe(
-      provideReleaseHarness({
-        store,
-        applyConfigCalls,
-        requests,
-        respond: () => Response.json({ ok: false }),
-      }),
-    );
-  });
-});
-
-describe("relay request tracing", () => {
-  it.effect("does not accept an unauthenticated request trace parent", () =>
-    Effect.gen(function* () {
-      const spans: Array<Tracer.Span> = [];
-      const productTracer = Tracer.make({
-        span: (options) => {
-          const span = new Tracer.NativeSpan(options);
-          spans.push(span);
-          return span;
-        },
-      });
-      const request = HttpServerRequest.fromWeb(
-        new Request("https://environment.example.test/api/notcodex-cloud/mint-credential", {
-          headers: {
-            traceparent: "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01",
-          },
-        }),
-      );
-
-      yield* traceRelayRequest(Effect.void.pipe(Effect.withSpan("relay.mint.handler"))).pipe(
-        Effect.provideService(HttpServerRequest.HttpServerRequest, request),
-        Effect.provideService(RelayClientTracer, Option.some(productTracer)),
-      );
-
-      expect(spans).toHaveLength(1);
-      const span = spans[0]!;
-      expect(span.traceId).not.toBe("0123456789abcdef0123456789abcdef");
-      expect(Option.isNone(span.parent)).toBe(true);
-    }),
-  );
-
-  it.effect("continues an authenticated relay trace with the product tracer", () =>
-    Effect.gen(function* () {
-      const spans: Array<Tracer.Span> = [];
-      const productTracer = Tracer.make({
-        span: (options) => {
-          const span = new Tracer.NativeSpan(options);
-          spans.push(span);
-          return span;
-        },
-      });
-      const request = HttpServerRequest.fromWeb(
-        new Request("https://environment.example.test/api/notcodex-cloud/mint-credential", {
-          headers: {
-            traceparent: "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01",
-          },
-        }),
-      );
-
-      yield* traceAuthenticatedRelayRequest(
-        Effect.void.pipe(Effect.withSpan("relay.mint.handler")),
-      ).pipe(
-        Effect.provideService(HttpServerRequest.HttpServerRequest, request),
-        Effect.provideService(RelayClientTracer, Option.some(productTracer)),
-      );
-
-      expect(spans).toHaveLength(1);
-      const span = spans[0]!;
-      expect(span.traceId).toBe("0123456789abcdef0123456789abcdef");
-      expect(Option.getOrUndefined(span.parent)?.spanId).toBe("0123456789abcdef");
-    }),
-  );
-});
-
-describe("reconcileDesiredCloudLink", () => {
-  it.effect("requires stored CLI authorization without exposing an HTTP endpoint", () =>
-    Effect.gen(function* () {
-      const error = yield* Effect.flip(reconcileDesiredCloudLink("http://127.0.0.1:3774"));
-
-      expect(error).toMatchObject({
-        _tag: "EnvironmentHttpUnauthorizedError",
-        message: "Run `notcodex connect link` to authorize this environment.",
-      });
-    }).pipe(
-      Effect.provideService(
-        ServerSecretStore.ServerSecretStore,
-        makeSecretStore(unusedSecretStoreOperation),
-      ),
-      Effect.provideService(
-        ServerEnvironment.ServerEnvironment,
-        ServerEnvironment.ServerEnvironment.of({
-          getEnvironmentId: unusedSecretStoreOperation(),
-          getDescriptor: unusedSecretStoreOperation(),
-        }),
-      ),
-      Effect.provideService(
-        ManagedEndpointRuntime.CloudManagedEndpointRuntime,
-        ManagedEndpointRuntime.CloudManagedEndpointRuntime.of({
-          applyConfig: unusedSecretStoreOperation,
-        } satisfies ManagedEndpointRuntime.CloudManagedEndpointRuntime["Service"]),
-      ),
-      Effect.provideService(
-        EnvironmentAuth.EnvironmentAuth,
-        EnvironmentAuth.EnvironmentAuth.of({} as EnvironmentAuth.EnvironmentAuth["Service"]),
-      ),
-      Effect.provideService(
-        CliTokenManager.CloudCliTokenManager,
-        CliTokenManager.CloudCliTokenManager.of({
-          get: unusedSecretStoreOperation(),
-          getExisting: Effect.succeed(Option.none()),
-          hasCredential: unusedSecretStoreOperation(),
-          store: () => unusedSecretStoreOperation(),
-          clear: unusedSecretStoreOperation(),
-        }),
-      ),
-      Effect.provideService(
-        HttpClient.HttpClient,
-        HttpClient.make(() => unusedSecretStoreOperation()),
-      ),
-      Effect.provide(NodeServices.layer),
     ),
+    Layer.succeed(
+      ManagedEndpointRuntime.CloudManagedEndpointRuntime,
+      ManagedEndpointRuntime.CloudManagedEndpointRuntime.of({
+        applyConfig: () => Effect.succeed({ status: "disabled" }),
+        inspectConnector: Effect.succeed(null),
+        readinessChanged: Stream.never,
+        recoveryRequests: Stream.never,
+        requestRecovery: () => Effect.void,
+        restartConnector: () => Effect.succeed(false),
+        tunnelConnected: Stream.never,
+        tunnelWanted: Stream.empty,
+        withLinkStateLock: (effect) => effect,
+      }),
+    ),
+    Layer.succeed(
+      HttpServer.HttpServer,
+      HttpServer.HttpServer.of({
+        address: NetAddress.inetAddressFromIpStringUnsafe("0.0.0.0", 3773),
+        serve: () => Effect.void,
+      }),
+    ),
+    Layer.succeed(
+      HttpClient.HttpClient,
+      HttpClient.make(() => Effect.die("Unexpected relay call")),
+    ),
+  ]),
+  Layer.provideMerge(ServerSecretStore.layer),
+  Layer.provide(layerConfig),
+  Layer.provideMerge(HttpPlatform.layer.pipe(Layer.provideMerge(Etag.layerWeak))),
+  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+);
+
+const responseJson = (response: Response) => Effect.promise(() => response.json());
+
+// Scoped: the web handler and its layer are disposed when the test's scope closes.
+const linkProofClient = Effect.gen(function* () {
+  const { handler } = yield* Effect.acquireRelease(
+    Effect.sync(() => HttpRouter.toWebHandler(layerLinkProofRoutes, { disableLogger: true })),
+    (web) => Effect.promise(() => web.dispose()),
   );
+  const post = (path: string, payload: unknown, headers?: Record<string, string>) =>
+    Effect.promise(() =>
+      handler(
+        new Request(`${NON_LOOPBACK_ORIGIN}${path}`, {
+          method: "POST",
+          headers: { "content-type": "application/json", ...headers },
+          body: JSON.stringify(payload),
+        }),
+      ),
+    );
+  const exchange = Effect.fnUntraced(function* (credential: string, scope?: string) {
+    const response = yield* Effect.promise(() =>
+      handler(
+        new Request(`${NON_LOOPBACK_ORIGIN}/oauth/token`, {
+          method: "POST",
+          body: new URLSearchParams({
+            grant_type: AuthTokenExchangeGrantType,
+            subject_token: credential,
+            subject_token_type: AuthEnvironmentBootstrapTokenType,
+            requested_token_type: AuthAccessTokenType,
+            ...(scope ? { scope } : {}),
+          }),
+        }),
+      ),
+    );
+    expect(response.status).toBe(200);
+    const payload = (yield* responseJson(response)) as { access_token: string };
+    return payload.access_token;
+  });
+  const linkableHere = (token: string) =>
+    Effect.promise(() =>
+      handler(
+        new Request(`${NON_LOOPBACK_ORIGIN}/api/connect/link-state`, {
+          headers: { authorization: `Bearer ${token}` },
+        }),
+      ),
+    ).pipe(
+      Effect.flatMap(responseJson),
+      Effect.map((state) => (state as { linkableHere?: boolean }).linkableHere),
+    );
+  return { post, exchange, linkableHere };
 });
 
-describe("link proof provider kinds", () => {
-  const proofRequest = (
-    providerKind: RelayLinkProofRequest["endpoint"]["providerKind"],
-  ): RelayLinkProofRequest => ({
-    challenge: "challenge",
-    relayIssuer: "https://relay.example.test",
-    endpoint: {
-      httpBaseUrl: "http://127.0.0.1:7331",
-      wsBaseUrl: "ws://127.0.0.1:7331",
-      providerKind,
-    },
-    origin: { localHttpHost: "127.0.0.1", localHttpPort: 7331 },
-  });
+describe("link proof over a non-loopback transport", () => {
+  it.effect(
+    "signs this server's loopback origin for a remote client allowed to configure the relay",
+    () =>
+      Effect.gen(function* () {
+        const { post, exchange } = yield* linkProofClient;
+        const admin = yield* exchange(DESKTOP_BOOTSTRAP_TOKEN);
+        const paired = yield* post(
+          "/api/auth/pairing-token",
+          { scopes: ["relay:read", "relay:configure"] },
+          { authorization: `Bearer ${admin}` },
+        );
+        expect(paired.status).toBe(200);
+        const { credential } = (yield* responseJson(paired)) as { credential: string };
+        const token = yield* exchange(credential);
+        // The caller's origin and forwarding headers must not steer the tunnel elsewhere.
+        const response = yield* post(
+          "/api/connect/link-proof",
+          { ...proofRequest, origin: { localHttpHost: "172.24.162.233", localHttpPort: 5432 } },
+          { authorization: `Bearer ${token}`, "x-forwarded-host": "evil.example.test" },
+        );
+        expect(response.status).toBe(200);
+        expect(response.headers.get("cache-control")).toBe("no-store");
+        const proof = (yield* responseJson(response)) as string;
+        const unverified = yield* decodeRelayJwt(proof).pipe(
+          Effect.flatMap(decodeLinkProofPayload),
+        );
+        yield* TestClock.setTime(unverified.iat * 1_000);
+        const verified = yield* verifyRelayJwt(RelayEnvironmentLinkProofPayload, {
+          publicKey: unverified.environmentPublicKey,
+          token: proof,
+          typ: RELAY_LINK_PROOF_TYP,
+          issuer: "notcodex-env:wsl-environment",
+          audience: proofRequest.relayIssuer,
+        });
+        expect(verified).toMatchObject({
+          origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
+          endpoint: proofRequest.endpoint,
+          challenge: proofRequest.challenge,
+        });
+      }).pipe(Effect.provide(NodeCrypto.layerSignature)),
+  );
 
-  it("accepts managed and manual endpoints but not notcodex_relay", () => {
-    expect(isSupportedLinkProviderKind(proofRequest("cloudflare_tunnel"))).toBe(true);
-    expect(isSupportedLinkProviderKind(proofRequest("manual"))).toBe(true);
-    expect(isSupportedLinkProviderKind(proofRequest("notcodex_relay"))).toBe(false);
-  });
+  it.effect("offers Turn on to any session allowed to configure the relay", () =>
+    Effect.gen(function* () {
+      const { post, exchange, linkableHere } = yield* linkProofClient;
+      const desktop = yield* exchange(DESKTOP_BOOTSTRAP_TOKEN);
+      const pair = (scopes: ReadonlyArray<string>) =>
+        post("/api/auth/pairing-token", { scopes }, { authorization: `Bearer ${desktop}` }).pipe(
+          Effect.flatMap(responseJson),
+          Effect.flatMap((paired) => exchange((paired as { credential: string }).credential)),
+        );
+      expect(yield* linkableHere(desktop)).toBe(true);
+      const remote = yield* pair(["relay:read", "relay:write", "relay:configure"]);
+      expect(yield* linkableHere(remote)).toBe(true);
+      expect(yield* linkableHere(yield* pair(["relay:read", "relay:write"]))).toBe(false);
+      expect(yield* linkableHere(yield* pair(["relay:read", "relay:configure"]))).toBe(false);
+    }),
+  );
 
-  it("only claims the managed-tunnel scope for tunnel links", () => {
-    expect(linkProofScopes(proofRequest("cloudflare_tunnel"))).toEqual([
-      "agent_activity_notifications",
-      "managed_tunnels",
-    ]);
-    expect(linkProofScopes(proofRequest("manual"))).toEqual(["agent_activity_notifications"]);
-  });
+  it.effect("requires relay configuration permission even for desktop bootstrap", () =>
+    Effect.gen(function* () {
+      const { post, exchange } = yield* linkProofClient;
+      const token = yield* exchange(DESKTOP_BOOTSTRAP_TOKEN, "relay:write");
+      const response = yield* post("/api/connect/link-proof", proofRequest, {
+        authorization: `Bearer ${token}`,
+      });
+      expect(response.status).toBe(403);
+      expect(yield* responseJson(response)).toMatchObject({
+        code: "insufficient_scope",
+        requiredScope: "relay:write",
+        requiredPermission: "relay:configure",
+      });
+    }),
+  );
+
+  it.effect("allows relay writers to set preferences without creating a link", () =>
+    Effect.gen(function* () {
+      const { post, exchange } = yield* linkProofClient;
+      const path = "/api/connect/live-activity-preference";
+      const payload = { liveActivitiesEnabled: true };
+      const readToken = yield* exchange(DESKTOP_BOOTSTRAP_TOKEN, "relay:read");
+      const denied = yield* post(path, payload, { authorization: `Bearer ${readToken}` });
+      expect(denied.status).toBe(403);
+
+      const writeToken = yield* exchange(DESKTOP_BOOTSTRAP_TOKEN, "relay:write");
+      const unlinked = yield* post(path, payload, { authorization: `Bearer ${writeToken}` });
+      expect(unlinked.status).toBe(200);
+      expect(yield* responseJson(unlinked)).toEqual({ ok: false });
+    }),
+  );
+
+  it.effect("requires explicit permission to configure the relay", () =>
+    Effect.gen(function* () {
+      const { post, exchange } = yield* linkProofClient;
+      const admin = yield* exchange(DESKTOP_BOOTSTRAP_TOKEN);
+      const paired = yield* post(
+        "/api/auth/pairing-token",
+        {},
+        { authorization: `Bearer ${admin}` },
+      );
+      expect(paired.status).toBe(200);
+      const { credential } = (yield* responseJson(paired)) as { credential: string };
+      const token = yield* exchange(credential);
+      const response = yield* post(
+        "/api/connect/relay-config",
+        {
+          relayUrl: "https://relay.example.test",
+          cloudUserId: "test-link-owner",
+          environmentCredential: "test-environment-credential",
+          cloudMintPublicKey: "test-public-key",
+          endpointRuntime: null,
+        },
+        { authorization: `Bearer ${token}` },
+      );
+      expect(response.status).toBe(403);
+      expect(yield* responseJson(response)).toMatchObject({
+        code: "insufficient_scope",
+        requiredPermission: "relay:configure",
+      });
+    }),
+  );
+
+  it.effect("rejects unauthenticated requests", () =>
+    Effect.gen(function* () {
+      const { post } = yield* linkProofClient;
+      const response = yield* post("/api/connect/link-proof", proofRequest);
+      expect(response.status).toBe(401);
+    }),
+  );
 });

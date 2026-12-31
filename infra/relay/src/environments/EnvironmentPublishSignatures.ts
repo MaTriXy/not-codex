@@ -11,17 +11,15 @@ import {
 } from "@notcodex/shared/relayJwt";
 import { stableStringify } from "@notcodex/shared/relaySigning";
 import * as Context from "effect/Context";
-import * as Crypto from "effect/Crypto";
+import * as Signature from "effect/crypto/Signature";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Encoding from "effect/Encoding";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
-import * as DpopProofs from "../auth/DpopProofs.ts";
 import * as RelayConfiguration from "../Config.ts";
 
-export class EnvironmentPublishSignatureExpired extends Schema.TaggedErrorClass<EnvironmentPublishSignatureExpired>()(
+export class EnvironmentPublishSignatureExpired extends Schema.TaggedError<EnvironmentPublishSignatureExpired>()(
   "EnvironmentPublishSignatureExpired",
   {
     environmentId: Schema.String,
@@ -34,20 +32,13 @@ export class EnvironmentPublishSignatureExpired extends Schema.TaggedErrorClass<
   }
 }
 
-export class EnvironmentPublishSignatureInvalid extends Schema.TaggedErrorClass<EnvironmentPublishSignatureInvalid>()(
+export class EnvironmentPublishSignatureInvalid extends Schema.TaggedError<EnvironmentPublishSignatureInvalid>()(
   "EnvironmentPublishSignatureInvalid",
   {
     environmentId: Schema.String,
     threadId: Schema.String,
     reason: RelayAgentActivityPublishProofInvalidReason,
-    stage: Schema.Literals([
-      "decode_token",
-      "verify_proof",
-      "validate_claims",
-      "validate_expiration",
-      "generate_replay_thumbprint",
-      "consume_nonce",
-    ]),
+    stage: Schema.Literals(["decode_token", "verify_proof", "validate_claims"]),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {
@@ -56,56 +47,29 @@ export class EnvironmentPublishSignatureInvalid extends Schema.TaggedErrorClass<
   }
 }
 
-export class EnvironmentPublishPublicKeyMissing extends Schema.TaggedErrorClass<EnvironmentPublishPublicKeyMissing>()(
-  "EnvironmentPublishPublicKeyMissing",
-  {
-    environmentId: Schema.String,
-  },
-) {
-  override get message(): string {
-    return `Environment '${this.environmentId}' has no publish public key`;
-  }
-}
-
 export type EnvironmentPublishSignatureError =
   | EnvironmentPublishSignatureExpired
-  | EnvironmentPublishSignatureInvalid
-  | EnvironmentPublishPublicKeyMissing
-  | DpopProofs.DpopProofReplayPersistenceError;
+  | EnvironmentPublishSignatureInvalid;
 
 export class EnvironmentPublishSignatures extends Context.Service<
   EnvironmentPublishSignatures,
   {
+    /** Does not detect reuse: `AgentActivityRows.write` refuses a proof it already applied. */
     readonly verify: (input: {
       readonly environmentId: string;
       readonly environmentPublicKey: string;
       readonly threadId: string;
       readonly request: RelayAgentActivityPublishRequest;
-    }) => Effect.Effect<void, EnvironmentPublishSignatureError>;
+    }) => Effect.Effect<{ readonly jti: string }, EnvironmentPublishSignatureError>;
   }
 >()("notcodex-relay/environments/EnvironmentPublishSignatures") {}
 
-const decodeProof = Schema.decodeUnknownEffect(RelayAgentActivityPublishProofPayload);
-
-function environmentPublishReplayThumbprintData(input: {
-  readonly environmentId: string;
-  readonly environmentPublicKey: string;
-}) {
-  return new TextEncoder().encode(
-    stableStringify({
-      environmentId: input.environmentId,
-      environmentPublicKey: input.environmentPublicKey,
-    }),
-  );
-}
-
-const formatEnvironmentPublishReplayThumbprint = (digest: Uint8Array) =>
-  `env-publish:${Encoding.encodeBase64Url(digest)}`;
+// The activity row stores each recent `jti`; hosts send UUIDs.
+const MAX_PROOF_JTI_LENGTH = 255;
 
 const make = Effect.gen(function* () {
-  const proofReplay = yield* DpopProofs.DpopProofReplay;
   const config = yield* RelayConfiguration.RelayConfiguration;
-  const crypto = yield* Crypto.Crypto;
+  const signature = yield* Signature.Signature;
 
   return EnvironmentPublishSignatures.of({
     verify: Effect.fn("relay.environment_publish_signatures.verify")(function* (input) {
@@ -114,17 +78,18 @@ const make = Effect.gen(function* () {
         "relay.thread_id": input.threadId,
       });
       const now = yield* DateTime.now;
-      const decoded = yield* Effect.try({
-        try: () => decodeRelayJwt(input.request.proof),
-        catch: (cause) =>
-          new EnvironmentPublishSignatureInvalid({
-            environmentId: input.environmentId,
-            threadId: input.threadId,
-            reason: "invalid_signature_or_payload",
-            stage: "decode_token",
-            cause,
-          }),
-      });
+      const decoded = yield* decodeRelayJwt(input.request.proof).pipe(
+        Effect.mapError(
+          (cause) =>
+            new EnvironmentPublishSignatureInvalid({
+              environmentId: input.environmentId,
+              threadId: input.threadId,
+              reason: "invalid_signature_or_payload",
+              stage: "decode_token",
+              cause,
+            }),
+        ),
+      );
       if (
         typeof decoded.exp === "number" &&
         decoded.exp <= Math.floor(now.epochMilliseconds / 1_000)
@@ -135,15 +100,14 @@ const make = Effect.gen(function* () {
           expiresAt: DateTime.formatIso(DateTime.makeUnsafe(decoded.exp * 1_000)),
         });
       }
-      const proof = yield* verifyRelayJwt({
+      const proof = yield* verifyRelayJwt(RelayAgentActivityPublishProofPayload, {
         publicKey: input.environmentPublicKey,
         token: input.request.proof,
         typ: RELAY_ACTIVITY_PUBLISH_TYP,
         issuer: `notcodex-env:${input.environmentId}`,
         audience: normalizeRelayIssuer(config.relayIssuer),
-        nowEpochSeconds: Math.floor(now.epochMilliseconds / 1_000),
       }).pipe(
-        Effect.flatMap(decodeProof),
+        Effect.provideService(Signature.Signature, signature),
         Effect.mapError(
           (cause) =>
             new EnvironmentPublishSignatureInvalid({
@@ -159,6 +123,7 @@ const make = Effect.gen(function* () {
         proof.environmentId !== input.environmentId ||
         proof.threadId !== input.threadId ||
         proof.sub !== input.environmentId ||
+        proof.jti.length > MAX_PROOF_JTI_LENGTH ||
         stableStringify(proof.state) !== stableStringify(input.request.state) ||
         (input.request.state !== null &&
           (input.request.state.environmentId !== input.environmentId ||
@@ -171,50 +136,7 @@ const make = Effect.gen(function* () {
           stage: "validate_claims",
         });
       }
-      const expiresAt = DateTime.make(proof.exp * 1_000);
-      if (expiresAt._tag === "None") {
-        return yield* new EnvironmentPublishSignatureInvalid({
-          environmentId: input.environmentId,
-          threadId: input.threadId,
-          reason: "invalid_signature_or_payload",
-          stage: "validate_expiration",
-        });
-      }
-      const thumbprint = yield* crypto
-        .digest(
-          "SHA-256",
-          environmentPublishReplayThumbprintData({
-            environmentId: input.environmentId,
-            environmentPublicKey: input.environmentPublicKey,
-          }),
-        )
-        .pipe(
-          Effect.map(formatEnvironmentPublishReplayThumbprint),
-          Effect.mapError(
-            (cause) =>
-              new EnvironmentPublishSignatureInvalid({
-                environmentId: input.environmentId,
-                threadId: input.threadId,
-                reason: "invalid_signature_or_payload",
-                stage: "generate_replay_thumbprint",
-                cause,
-              }),
-          ),
-        );
-      const consumedNonce = yield* proofReplay.consume({
-        thumbprint,
-        jti: proof.jti,
-        iat: proof.iat,
-        expiresAt: expiresAt.value,
-      });
-      if (!consumedNonce) {
-        return yield* new EnvironmentPublishSignatureInvalid({
-          environmentId: input.environmentId,
-          threadId: input.threadId,
-          reason: "replayed_nonce",
-          stage: "consume_nonce",
-        });
-      }
+      return { jti: proof.jti };
     }),
   });
 });

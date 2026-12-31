@@ -1,12 +1,13 @@
 import type { PgClient } from "@effect/sql-pg/PgClient";
-import * as Cloudflare from "alchemy/Cloudflare";
-import * as Drizzle from "alchemy/Drizzle";
-import * as Planetscale from "alchemy/Planetscale";
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Drizzle from "@alchemy.run/drizzle";
+import * as Planetscale from "@alchemy.run/planetscale";
 import * as Alchemy from "alchemy";
 import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import type { EffectPgDatabase } from "drizzle-orm/effect-postgres";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 
 import { relayDatabaseMode } from "./dbConfig.ts";
 
@@ -16,6 +17,23 @@ export class RelayDb extends Context.Service<
     readonly $client: PgClient;
   }
 >()("notcodex-relay/db/RelayDb") {}
+
+export class RelayTransactions extends Context.Service<
+  RelayTransactions,
+  {
+    readonly withTransaction: RelayDb["Service"]["$client"]["withTransaction"];
+  }
+>()("notcodex-relay/db/RelayTransactions") {
+  static readonly layer = Layer.effect(
+    RelayTransactions,
+    Effect.gen(function* () {
+      const db = yield* RelayDb;
+      return RelayTransactions.of({
+        withTransaction: db.$client.withTransaction,
+      });
+    }),
+  );
+}
 
 export const PlanetscaleDatabase = Effect.gen(function* () {
   const { stage } = yield* Alchemy.Stack;
@@ -31,11 +49,10 @@ export const PlanetscaleDatabase = Effect.gen(function* () {
       ? yield* Planetscale.PostgresDatabase("RelayPostgresDatabase", {
           name: "notcodexrelay",
           region: { slug: "us-west" },
-          clusterSize: "PS_5",
-          migrationsDir: schema.out,
-          migrationsTable: "relay_migrations",
-          replicas: 0, // BUMP BEFORE GOING TO PROD
-        }).pipe(RemovalPolicy.retain())
+          clusterSize: "PS_1280",
+          migrations: { dir: schema.out, table: "relay_migrations" },
+          replicas: 2,
+        }).pipe(RemovalPolicy.protect())
       : yield* Planetscale.PostgresDatabase.ref("RelayPostgresDatabase", {
           stage: "prod",
         });
@@ -43,8 +60,7 @@ export const PlanetscaleDatabase = Effect.gen(function* () {
     mode === "stage-branch"
       ? yield* Planetscale.PostgresBranch("RelayPostgresBranch", {
           database,
-          migrationsDir: schema.out,
-          migrationsTable: "relay_migrations",
+          migrations: { dir: schema.out, table: "relay_migrations" },
         })
       : undefined;
 
@@ -58,12 +74,17 @@ export const PlanetscaleDatabase = Effect.gen(function* () {
 });
 
 export const RelayHyperdrive = Effect.gen(function* () {
+  const { stage } = yield* Alchemy.Stack;
   const { runtimeRole } = yield* PlanetscaleDatabase;
-  return yield* Cloudflare.Hyperdrive("RelayHyperdrive", {
+  return yield* Cloudflare.Hyperdrive.Connection("RelayHyperdrive", {
+    // Hyperdrive pools connections itself, so a PgBouncer in front of Postgres only adds work.
+    // It splits the limit across regional pools, and a query holds its connection for the whole
+    // round trip, so too low a limit queues clients while Postgres is idle. More backends cost
+    // CPU, and Hyperdrive can briefly exceed this: stay well under max_connections (250).
     origin: runtimeRole.origin,
     caching: {
       disabled: true,
     },
-    originConnectionLimit: 20,
+    originConnectionLimit: relayDatabaseMode(stage) === "shared-database" ? 180 : 40,
   });
 });

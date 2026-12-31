@@ -1,8 +1,11 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import
 import * as NodeFS from "node:fs";
 
+import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import * as Deferred from "effect/Deferred";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
@@ -10,224 +13,137 @@ import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as EffectAcpAgent from "effect-acp/agent";
 import * as AcpError from "effect-acp/errors";
 import type * as AcpSchema from "effect-acp/schema";
+import type * as AcpCompat from "effect-acp/compat";
 
-const requestLogPath = process.env.NOT_CODEX_ACP_REQUEST_LOG_PATH;
-const exitLogPath = process.env.NOT_CODEX_ACP_EXIT_LOG_PATH;
-const emitToolCalls = process.env.NOT_CODEX_ACP_EMIT_TOOL_CALLS === "1";
-const emitInterleavedAssistantToolCalls =
-  process.env.NOT_CODEX_ACP_EMIT_INTERLEAVED_ASSISTANT_TOOL_CALLS === "1";
-const emitGenericToolPlaceholders =
-  process.env.NOT_CODEX_ACP_EMIT_GENERIC_TOOL_PLACEHOLDERS === "1";
-const emitAskQuestion = process.env.NOT_CODEX_ACP_EMIT_ASK_QUESTION === "1";
-const emitXAiAskUserQuestion = process.env.NOT_CODEX_ACP_EMIT_XAI_ASK_USER_QUESTION === "1";
-const emitXAiExitPlanMode = process.env.NOT_CODEX_ACP_EMIT_XAI_EXIT_PLAN_MODE === "1";
-const emitXAiPlanMdWrite = process.env.NOT_CODEX_ACP_EMIT_XAI_PLAN_MD_WRITE === "1";
-const emitXAiPromptCompleteThenHang =
-  process.env.NOT_CODEX_ACP_EMIT_XAI_PROMPT_COMPLETE_THEN_HANG === "1";
-const emitXAiRateLimitThenHang = process.env.NOT_CODEX_ACP_EMIT_XAI_RATE_LIMIT_THEN_HANG === "1";
-const emitXAiAskUserQuestionThenHang =
-  process.env.NOT_CODEX_ACP_EMIT_XAI_ASK_USER_QUESTION_THEN_HANG === "1";
-const emitContentThenHang = process.env.NOT_CODEX_ACP_EMIT_CONTENT_THEN_HANG === "1";
-const emitPlanThenHang = process.env.NOT_CODEX_ACP_EMIT_PLAN_THEN_HANG === "1";
-const emitActiveToolThenHang = process.env.NOT_CODEX_ACP_EMIT_ACTIVE_TOOL_THEN_HANG === "1";
-const emitForeignSessionUpdates = process.env.NOT_CODEX_ACP_EMIT_FOREIGN_SESSION_UPDATES === "1";
-const hangPromptForever = process.env.NOT_CODEX_ACP_HANG_PROMPT_FOREVER === "1";
-const hangFirstPromptForever = process.env.NOT_CODEX_ACP_HANG_FIRST_PROMPT_FOREVER === "1";
-const emitLateUpdateAfterCancel = process.env.NOT_CODEX_ACP_EMIT_LATE_UPDATE_AFTER_CANCEL === "1";
-const omitXAiPromptCompleteStopReason =
-  process.env.NOT_CODEX_ACP_OMIT_XAI_PROMPT_COMPLETE_STOP_REASON === "1";
-const failLoadSession = process.env.NOT_CODEX_ACP_FAIL_LOAD_SESSION === "1";
-const emitLoadReplay = process.env.NOT_CODEX_ACP_EMIT_LOAD_REPLAY === "1";
-const hangLoadSessionAfterReplay = process.env.NOT_CODEX_ACP_HANG_LOAD_SESSION_AFTER_REPLAY === "1";
-const delayLoadSessionAfterReplay =
-  process.env.NOT_CODEX_ACP_DELAY_LOAD_SESSION_AFTER_REPLAY === "1";
-const loadSessionDelayMs = Number(process.env.NOT_CODEX_ACP_LOAD_SESSION_DELAY_MS ?? "5000");
-const emitStaleXAiPromptCompleteBeforeSecondHang =
-  process.env.NOT_CODEX_ACP_EMIT_STALE_XAI_PROMPT_COMPLETE_BEFORE_SECOND_HANG === "1";
-const emitOverlappingXAiPromptCompleteOutOfOrder =
-  process.env.NOT_CODEX_ACP_EMIT_OVERLAPPING_XAI_PROMPT_COMPLETE_OUT_OF_ORDER === "1";
-const failPrompt = process.env.NOT_CODEX_ACP_FAIL_PROMPT === "1";
-const failSetConfigOption = process.env.NOT_CODEX_ACP_FAIL_SET_CONFIG_OPTION === "1";
-const exitOnSetConfigOption = process.env.NOT_CODEX_ACP_EXIT_ON_SET_CONFIG_OPTION === "1";
-const promptResponseText = process.env.NOT_CODEX_ACP_PROMPT_RESPONSE_TEXT;
-const initialGrokReasoningEffort =
-  process.env.NOT_CODEX_ACP_INITIAL_GROK_REASONING_EFFORT?.trim() || undefined;
-const promptDelayMs = Number(process.env.NOT_CODEX_ACP_PROMPT_DELAY_MS ?? "0");
-const permissionOptionIds = {
-  allowOnce: process.env.NOT_CODEX_ACP_ALLOW_ONCE_OPTION_ID ?? "allow-once",
-  allowAlways: process.env.NOT_CODEX_ACP_ALLOW_ALWAYS_OPTION_ID ?? "allow-always",
-  rejectOnce: process.env.NOT_CODEX_ACP_REJECT_ONCE_OPTION_ID ?? "reject-once",
-};
-const omitAllowAlways = process.env.NOT_CODEX_ACP_OMIT_ALLOW_ALWAYS === "1";
-const permissionRequestCount = Math.max(
-  1,
-  Number(process.env.NOT_CODEX_ACP_PERMISSION_REQUEST_COUNT ?? "1") || 1,
-);
+const requestLogPath = process.env.NOT_CODEX_CORE_ACP_REQUEST_LOG_PATH;
+const listedAdditionalDirectory = process.env.NOT_CODEX_CORE_ACP_LIST_ADDITIONAL_DIRECTORY;
+const antigravityProfile = process.env.NOT_CODEX_CORE_ACP_ANTIGRAVITY === "1";
+const antigravityThoughtLevel = process.env.NOT_CODEX_CORE_ACP_ANTIGRAVITY_THOUGHT_LEVEL === "1";
+const antigravityDefaultWithoutThoughtLevel =
+  process.env.NOT_CODEX_CORE_ACP_ANTIGRAVITY_DEFAULT_WITHOUT_THOUGHT_LEVEL === "1";
+const antigravityResumeThoughtLevel = process.env.NOT_CODEX_CORE_ACP_RESUME_THOUGHT_LEVEL;
+const emitForeignSessionUpdates =
+  process.env.NOT_CODEX_CORE_ACP_EMIT_FOREIGN_SESSION_UPDATES === "1";
+const completeFirstPromptOnCancel =
+  process.env.NOT_CODEX_CORE_ACP_COMPLETE_FIRST_PROMPT_ON_CANCEL === "1";
+const floodStderr = process.env.NOT_CODEX_CORE_ACP_FLOOD_STDERR === "1";
+const hangPromptForever = process.env.NOT_CODEX_CORE_ACP_HANG_PROMPT_FOREVER === "1";
+const agentVersion = process.env.NOT_CODEX_CORE_ACP_AGENT_VERSION ?? "0.0.0";
+const geminiApiKey = process.env.GEMINI_API_KEY;
+const failLoadSession = process.env.NOT_CODEX_CORE_ACP_FAIL_LOAD_SESSION === "1";
+const emitLoadReplay = process.env.NOT_CODEX_CORE_ACP_EMIT_LOAD_REPLAY === "1";
+const loadReplyDelayMs = Number(process.env.NOT_CODEX_CORE_ACP_LOAD_REPLY_DELAY_MS ?? "0");
+const rejectPromptUntilLoaded = process.env.NOT_CODEX_CORE_ACP_REJECT_PROMPT_UNTIL_LOADED === "1";
+// JSON for the `data` of an "Internal error" response to `session/new`, as
+// Antigravity sends when its runtime cannot reach its local harness.
+const newSessionErrorData =
+  process.env.NOT_CODEX_CORE_ACP_NEW_SESSION_ERROR_DATA === undefined
+    ? undefined
+    : Schema.decodeSync(Schema.fromJsonString(Schema.Unknown))(
+        process.env.NOT_CODEX_CORE_ACP_NEW_SESSION_ERROR_DATA,
+      );
+const promptResponseText = process.env.NOT_CODEX_CORE_ACP_PROMPT_RESPONSE_TEXT;
+const initializeDelayMs = Number(process.env.NOT_CODEX_CORE_ACP_INITIALIZE_DELAY_MS ?? "0");
+const supportsSessionLifecycle = process.env.NOT_CODEX_CORE_ACP_SESSION_LIFECYCLE === "1";
+const supportsAcpMcp = process.env.NOT_CODEX_CORE_ACP_MCP_ACP === "1";
+const supportsHttpMcp = process.env.NOT_CODEX_CORE_ACP_MCP_HTTP === "1";
+const supportsV2Management = process.env.NOT_CODEX_CORE_ACP_V2_MANAGEMENT === "1";
+const failDeleteSession = process.env.NOT_CODEX_CORE_ACP_FAIL_DELETE_SESSION === "1";
+const advertisedAuthMethodId = process.env.NOT_CODEX_CORE_ACP_AUTH_METHOD_ID?.trim();
+const initializeAuthMethodId =
+  advertisedAuthMethodId ?? (supportsSessionLifecycle ? "test" : undefined);
+const requiresAuthentication = process.env.NOT_CODEX_CORE_ACP_REQUIRE_AUTH === "1";
 const sessionId = "mock-session-1";
 
-let currentModeId = "ask";
-let currentModelId = "default";
-let parameterizedModelPicker = false;
-let currentReasoning = "medium";
-let currentContext = "272k";
-let currentFast = false;
+let currentModeId = antigravityProfile
+  ? (process.env.NOT_CODEX_CORE_ACP_INITIAL_MODE ?? "default")
+  : "ask";
+let currentModelId = antigravityProfile ? "gemini-test-low" : "default";
+let currentAntigravityThoughtLevel = "high";
+let authenticated = !requiresAuthentication;
 let promptCount = 0;
-let overlappingFirstPromptId: string | undefined;
-const cancelledSessions = new Set<string>();
-
-function promptIdFromRequestMeta(
-  request: Pick<AcpSchema.PromptRequest, "_meta">,
-): string | undefined {
-  const meta = request._meta;
-  if (meta === null || typeof meta !== "object") {
-    return undefined;
-  }
-  const promptId = meta.promptId ?? meta.requestId;
-  return typeof promptId === "string" && promptId.length > 0 ? promptId : undefined;
-}
-
-function logExit(reason: string): void {
-  if (!exitLogPath) {
-    return;
-  }
-  NodeFS.appendFileSync(exitLogPath, `${reason}\n`, "utf8");
-}
+const sessionsLoading = new Set<string>();
+let configuredProvider: AcpSchema.ProviderCurrentConfig | null = null;
 
 function writeJsonRpcNotification(method: string, params: unknown): void {
   process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", method, params })}\n`);
 }
 
 process.once("SIGTERM", () => {
-  logExit("SIGTERM");
   process.exit(0);
 });
 
 process.once("SIGINT", () => {
-  logExit("SIGINT");
   process.exit(0);
 });
 
-process.once("exit", (code) => {
-  logExit(`exit:${code}`);
-});
-
 function configOptions(): ReadonlyArray<AcpSchema.SessionConfigOption> {
-  if (parameterizedModelPicker) {
-    const baseOptions: Array<AcpSchema.SessionConfigOption> = [
+  if (process.env.NOT_CODEX_CORE_ACP_OMIT_MODEL_OPTIONS === "1") {
+    return [];
+  }
+  if (antigravityProfile) {
+    const hasThoughtLevel =
+      antigravityThoughtLevel &&
+      (!antigravityDefaultWithoutThoughtLevel || currentModelId !== "gemini-test-low");
+    return [
       {
-        id: "mode",
-        name: "Mode",
-        category: "mode",
-        type: "select",
-        currentValue: currentModeId,
-        options: availableModes.map((mode) => ({
-          value: mode.id,
-          name: mode.name,
-          ...(mode.description ? { description: mode.description } : {}),
-        })),
-      },
-      {
-        id: "model",
+        configId: "model",
         name: "Model",
         category: "model",
         type: "select",
         currentValue: currentModelId,
-        options: [
-          { value: "default", name: "Auto" },
-          { value: "composer-2", name: "Composer 2" },
-          { value: "gpt-5.4", name: "GPT-5.4" },
-          { value: "claude-opus-4-6", name: "Opus 4.6" },
-        ],
+        options: antigravityModels.map((model) => ({ value: model.modelId, name: model.name })),
       },
+      {
+        configId: "mode",
+        name: "Mode",
+        category: "mode",
+        type: "select",
+        currentValue: currentModeId,
+        options: availableModes.map((mode) => ({ value: mode.id, name: mode.name })),
+      },
+      ...(hasThoughtLevel
+        ? [
+            {
+              configId: "thought_level",
+              name: "Thinking Level",
+              category: "thought_level",
+              type: "select" as const,
+              currentValue: currentAntigravityThoughtLevel,
+              options:
+                currentModelId === "gemini-test-high"
+                  ? [
+                      { value: "low", name: "Low" },
+                      { value: "medium", name: "Medium" },
+                      { value: "high", name: "High" },
+                    ]
+                  : [
+                      { value: "low", name: "Low" },
+                      { value: "medium", name: "Medium" },
+                      { value: "high", name: "High" },
+                      { value: "xhigh", name: "Extra" },
+                    ],
+            },
+          ]
+        : []),
     ];
-
-    switch (currentModelId) {
-      case "gpt-5.4":
-        return [
-          ...baseOptions,
-          {
-            id: "reasoning",
-            name: "Reasoning",
-            category: "thought_level",
-            type: "select",
-            currentValue: currentReasoning,
-            options: [
-              { value: "none", name: "None" },
-              { value: "low", name: "Low" },
-              { value: "medium", name: "Medium" },
-              { value: "high", name: "High" },
-              { value: "extra-high", name: "Extra High" },
-            ],
-          },
-          {
-            id: "context",
-            name: "Context",
-            category: "model_config",
-            type: "select",
-            currentValue: currentContext,
-            options: [
-              { value: "272k", name: "272K" },
-              { value: "1m", name: "1M" },
-            ],
-          },
-          {
-            id: "fast",
-            name: "Fast",
-            category: "model_config",
-            type: "select",
-            currentValue: String(currentFast),
-            options: [
-              { value: "false", name: "Off" },
-              { value: "true", name: "Fast" },
-            ],
-          },
-        ];
-      case "composer-2":
-        return [
-          ...baseOptions,
-          {
-            id: "fast",
-            name: "Fast",
-            category: "model_config",
-            type: "select",
-            currentValue: String(currentFast),
-            options: [
-              { value: "false", name: "Off" },
-              { value: "true", name: "Fast" },
-            ],
-          },
-        ];
-      case "claude-opus-4-6":
-        return [
-          ...baseOptions,
-          {
-            id: "reasoning",
-            name: "Reasoning",
-            category: "thought_level",
-            type: "select",
-            currentValue: currentReasoning,
-            options: [
-              { value: "low", name: "Low" },
-              { value: "medium", name: "Medium" },
-              { value: "high", name: "High" },
-            ],
-          },
-          {
-            id: "thinking",
-            name: "Thinking",
-            category: "model_config",
-            type: "boolean",
-            currentValue: true,
-          },
-        ];
-      default:
-        return baseOptions;
-    }
   }
 
   return [
     {
-      id: "model",
+      configId: "mode",
+      name: "Mode",
+      category: "mode",
+      type: "select" as const,
+      currentValue: currentModeId,
+      options: availableModes.map((mode) => ({
+        value: mode.id,
+        name: mode.name,
+        ...(mode.description ? { description: mode.description } : {}),
+      })),
+    },
+    {
+      configId: "model",
       name: "Model",
       category: "model",
       type: "select" as const,
@@ -242,75 +158,69 @@ function configOptions(): ReadonlyArray<AcpSchema.SessionConfigOption> {
   ];
 }
 
-function modelConfigOptionsFor(modelId: string): ReadonlyArray<AcpSchema.SessionConfigOption> {
-  const previousModelId = currentModelId;
-  try {
-    currentModelId = modelId;
-    return configOptions().filter(
-      (option) => option.category !== "mode" && option.category !== "model",
-    );
-  } finally {
-    currentModelId = previousModelId;
-  }
-}
+const antigravityModels = [
+  { modelId: "gemini-test-low", name: "Gemini Test Low" },
+  { modelId: "gemini-test-high", name: "Gemini Test High" },
+] satisfies ReadonlyArray<AcpCompat.ModelInfo>;
 
-function availableModels(): ReadonlyArray<{
-  readonly value: string;
-  readonly name: string;
-  readonly configOptions: ReadonlyArray<AcpSchema.SessionConfigOption>;
-}> {
-  return [
-    { value: "default", name: "Auto" },
-    { value: "composer-2", name: "Composer 2" },
-    { value: "gpt-5.4", name: "GPT-5.4" },
-    { value: "claude-opus-4-6", name: "Opus 4.6" },
-  ].map((model) => ({
-    value: model.value,
-    name: model.name,
-    configOptions: modelConfigOptionsFor(model.value),
-  }));
-}
+const availableModes: ReadonlyArray<AcpCompat.SessionMode> = antigravityProfile
+  ? [
+      { id: "default", name: "Default" },
+      { id: "auto_edit", name: "Auto edit" },
+      { id: "yolo", name: "YOLO" },
+    ]
+  : [
+      {
+        id: "ask",
+        name: "Ask",
+        description: "Request permission before making any changes",
+      },
+      {
+        id: "architect",
+        name: "Architect",
+        description: "Design and plan software systems without implementation",
+      },
+      {
+        id: "code",
+        name: "Code",
+        description: "Write and modify code with full tool access",
+      },
+    ];
 
-const availableModes: ReadonlyArray<AcpSchema.SessionMode> = [
-  {
-    id: "ask",
-    name: "Ask",
-    description: "Request permission before making any changes",
-  },
-  {
-    id: "architect",
-    name: "Architect",
-    description: "Design and plan software systems without implementation",
-  },
-  {
-    id: "code",
-    name: "Code",
-    description: "Write and modify code with full tool access",
-  },
-];
-
-function modeState(): AcpSchema.SessionModeState {
+function modeState(): AcpCompat.SessionModeState {
   return {
     currentModeId,
     availableModes,
   };
 }
 
-const grokAcpModels: ReadonlyArray<AcpSchema.ModelInfo> = [
+// Grok ACP advertises versioned model ids, never the CLI product name.
+const grokAcpModels: ReadonlyArray<AcpCompat.ModelInfo> = [
   {
-    modelId: "grok-build",
-    name: "Grok Build",
-    ...(initialGrokReasoningEffort
-      ? { _meta: { reasoningEffort: initialGrokReasoningEffort } }
-      : {}),
+    modelId: "grok-4.6",
+    name: "Grok 4.6",
+    _meta: {
+      totalContextTokens: 500_000,
+      contextWindows: [256_000, 500_000],
+      supportsReasoningEffort: true,
+      reasoningEffort: "high",
+      reasoningEfforts: [
+        { id: "xhigh", value: "xhigh", label: "Extra High Effort", default: false },
+        { id: "high", value: "high", label: "High Effort", default: true },
+        { id: "low", value: "low", label: "Low Effort", default: false },
+      ],
+    },
   },
   { modelId: "grok-mock-alt", name: "Grok Mock Alt" },
 ];
 
-function modelState(): AcpSchema.SessionModelState {
+function modelState(): AcpCompat.SessionModelState {
+  if (antigravityProfile) {
+    return { currentModelId, availableModels: antigravityModels };
+  }
   const modelId = grokAcpModels.some((model) => model.modelId === currentModelId)
     ? currentModelId
-    : "grok-build";
+    : "grok-4.6";
   return {
     currentModelId: modelId,
     availableModels: grokAcpModels,
@@ -318,138 +228,316 @@ function modelState(): AcpSchema.SessionModelState {
 }
 
 const program = Effect.gen(function* () {
+  // While the load reply is delayed, send one more replay update this often, like a long history.
+  const loadReplayIntervalMs = yield* Config.Number(
+    "NOT_CODEX_CORE_ACP_LOAD_REPLAY_INTERVAL_MS",
+  ).pipe(Config.withDefault(0));
   const agent = yield* EffectAcpAgent.AcpAgent;
+  const nativeCancelRequested = yield* Deferred.make<void>();
+  const nativeCancelRelease = yield* Deferred.make<void>();
+  const publishAntigravityCommands = (targetSessionId: string) =>
+    agent.client.sessionUpdate({
+      sessionId: targetSessionId,
+      update: {
+        sessionUpdate: "available_commands_update",
+        availableCommands: [
+          { name: "plan", description: "Plan a task", input: { hint: "task" } },
+          { name: "logout", description: "Sign out" },
+        ],
+      },
+    });
 
-  yield* agent.handleInitialize((request) =>
-    Effect.sync(() => {
-      parameterizedModelPicker =
-        request.clientCapabilities?._meta?.parameterizedModelPicker === true;
+  const finishPrompt = (
+    targetSessionId: string,
+    stopReason: AcpSchema.StopReason,
+    _meta?: NonNullable<AcpSchema.PromptResponse["_meta"]>,
+  ) =>
+    agent.client
+      .sessionUpdate({
+        sessionId: targetSessionId,
+        update: {
+          sessionUpdate: "state_update",
+          state: "idle",
+          stopReason,
+          ...(_meta === undefined ? {} : { _meta }),
+        },
+      })
+      .pipe(Effect.as(_meta === undefined ? {} : { _meta }));
+
+  yield* agent.handleInitialize(() =>
+    Effect.gen(function* () {
+      if (Number.isFinite(initializeDelayMs) && initializeDelayMs > 0) {
+        yield* Effect.sleep(`${initializeDelayMs} millis`);
+      }
+      if (floodStderr) {
+        yield* Effect.promise(
+          () =>
+            new Promise<void>((resolve) => {
+              process.stderr.write("stderr".repeat(350_000), () => resolve());
+            }),
+        );
+      }
       return {
-        protocolVersion: 1,
-        agentCapabilities: { loadSession: true },
+        protocolVersion: 2,
+        info: { name: "notcodex-acp-mock-agent", version: agentVersion },
+        _meta: { modelState: modelState() },
+        capabilities: {
+          session: {
+            ...(supportsSessionLifecycle ? { fork: {}, additionalDirectories: {} } : {}),
+            ...(supportsV2Management ? { delete: {} } : {}),
+            ...(supportsAcpMcp || supportsHttpMcp
+              ? {
+                  mcp: {
+                    ...(supportsAcpMcp ? { acp: {} } : {}),
+                    ...(supportsHttpMcp ? { http: {} } : {}),
+                  },
+                }
+              : {}),
+          },
+          ...(supportsV2Management ? { providers: {} } : {}),
+        },
+        ...(initializeAuthMethodId
+          ? {
+              authMethods: [
+                {
+                  type: "agent" as const,
+                  methodId: initializeAuthMethodId,
+                  name: "Mock agent authentication",
+                },
+              ],
+            }
+          : {}),
       };
     }),
   );
 
-  yield* agent.handleAuthenticate(() => Effect.succeed({}));
-
-  yield* agent.handleCreateSession(() =>
-    Effect.succeed({
-      sessionId,
-      modes: modeState(),
-      models: modelState(),
-      configOptions: configOptions(),
+  // Antigravity requires GEMINI_API_KEY for API key authentication.
+  yield* agent.handleAuthenticate((request) =>
+    Effect.gen(function* () {
+      if (antigravityProfile) {
+        if (
+          request.methodId !== "oauth-personal" &&
+          !(request.methodId === "gemini-api-key" && geminiApiKey)
+        ) {
+          return yield* AcpError.AcpRequestError.invalidParams(
+            `Mock Antigravity rejected auth method ${request.methodId}.`,
+          );
+        }
+      } else if (advertisedAuthMethodId && request.methodId !== advertisedAuthMethodId) {
+        return yield* AcpError.AcpRequestError.invalidParams(
+          `Unknown mock authentication method: ${request.methodId}`,
+        );
+      }
+      authenticated = true;
+      return {};
     }),
   );
 
-  const emitLoadReplayNotifications = (requestedSessionId: string) => {
-    writeJsonRpcNotification("session/update", {
-      _meta: { isReplay: true },
-      sessionId: requestedSessionId,
-      update: {
-        sessionUpdate: "tool_call",
-        toolCallId: "replay-tool-1",
-        title: "Replay tool",
-        kind: "search",
-        status: "completed",
-      },
-    });
-    writeJsonRpcNotification("session/update", {
-      _meta: { isReplay: true },
-      sessionId: requestedSessionId,
-      update: {
-        sessionUpdate: "agent_message_chunk",
-        content: { type: "text", text: "replayed assistant text" },
-      },
-    });
-  };
+  yield* agent.handleLogout(() =>
+    Effect.sync(() => {
+      authenticated = false;
+      return {};
+    }),
+  );
 
-  yield* agent.handleLoadSession((request) =>
+  const requireAuthentication = Effect.fn("acpMockAgent.requireAuthentication")(function* () {
+    if (!authenticated) {
+      return yield* AcpError.AcpRequestError.authRequired();
+    }
+  });
+
+  yield* agent.handleCreateSession(() =>
     Effect.gen(function* () {
-      const requestedSessionId = String(request.sessionId ?? sessionId);
-      if (failLoadSession) {
-        return yield* AcpError.AcpRequestError.internalError("Mock load session failure");
+      yield* requireAuthentication();
+      if (newSessionErrorData !== undefined) {
+        return yield* AcpError.AcpRequestError.internalError("Internal error", newSessionErrorData);
       }
-      if (hangLoadSessionAfterReplay || delayLoadSessionAfterReplay) {
-        emitLoadReplayNotifications(requestedSessionId);
-        yield* agent.client.sessionUpdate({
-          sessionId: requestedSessionId,
-          update: {
-            sessionUpdate: "user_message_chunk",
-            content: { type: "text", text: "replay-tail" },
-          },
-        });
-        yield* Effect.sleep(loadSessionDelayMs);
-        return {
-          modes: modeState(),
-          models: modelState(),
-          configOptions: configOptions(),
-        };
+      if (antigravityProfile) {
+        yield* publishAntigravityCommands(sessionId);
       }
-      if (emitLoadReplay) {
-        emitLoadReplayNotifications(requestedSessionId);
-      }
-      yield* agent.client.sessionUpdate({
-        sessionId: requestedSessionId,
-        update: {
-          sessionUpdate: "user_message_chunk",
-          content: { type: "text", text: "replay" },
-        },
-      });
       return {
-        modes: modeState(),
-        models: modelState(),
+        sessionId,
         configOptions: configOptions(),
       };
     }),
   );
 
-  yield* agent.handleSetSessionModel((request) =>
+  yield* agent.handleResumeSession((request) =>
     Effect.gen(function* () {
-      if (!grokAcpModels.some((model) => model.modelId === request.modelId)) {
-        return yield* AcpError.AcpRequestError.invalidParams(
-          `Unknown mock model id: ${request.modelId}`,
-          {
-            method: "session/set_model",
-            params: request,
-          },
-        );
+      yield* requireAuthentication();
+      yield* agent.client.sessionUpdate({
+        sessionId: request.sessionId,
+        update: {
+          sessionUpdate: "user_message_chunk",
+          content: { type: "text", text: "native-resume-started" },
+        },
+      });
+      if (antigravityProfile) {
+        if (antigravityResumeThoughtLevel) {
+          currentAntigravityThoughtLevel = antigravityResumeThoughtLevel;
+        }
+        yield* publishAntigravityCommands(request.sessionId);
       }
-      currentModelId = request.modelId;
+      return {
+        modes: modeState(),
+        models: modelState(),
+        configOptions: configOptions(),
+        _meta: { nativeResume: true },
+      };
+    }),
+  );
+
+  yield* agent.handleLoadSession((request) =>
+    Effect.gen(function* () {
+      const requestedSessionId = String(request.sessionId ?? sessionId);
+      sessionsLoading.add(requestedSessionId);
+      if (failLoadSession) {
+        return yield* AcpError.AcpRequestError.internalError("Mock load session failure");
+      }
+      if (emitLoadReplay) {
+        writeJsonRpcNotification("session/update", {
+          _meta: { isReplay: true },
+          sessionId: requestedSessionId,
+          update: {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "replay-tool-1",
+            title: "Replay tool",
+            kind: "search",
+            status: "completed",
+          },
+        });
+        writeJsonRpcNotification("session/update", {
+          _meta: { isReplay: true },
+          sessionId: requestedSessionId,
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            messageId: "mock-agent-message",
+            content: { type: "text", text: "replayed assistant text" },
+          },
+        });
+      }
+      yield* agent.client.sessionUpdate({
+        sessionId: requestedSessionId,
+        update: {
+          sessionUpdate: "user_message_chunk",
+          messageId: "mock-user-message",
+          content: { type: "text", text: "replay" },
+        },
+      });
+      if (Number.isFinite(loadReplyDelayMs) && loadReplyDelayMs > 0) {
+        if (loadReplayIntervalMs > 0) {
+          for (let sent = 0; sent * loadReplayIntervalMs < loadReplyDelayMs; sent++) {
+            yield* Effect.sleep(`${loadReplayIntervalMs} millis`);
+            writeJsonRpcNotification("session/update", {
+              _meta: { isReplay: true },
+              sessionId: requestedSessionId,
+              update: {
+                sessionUpdate: "agent_message_chunk",
+                messageId: `mock-replay-${sent}`,
+                content: { type: "text", text: "replayed history" },
+              },
+            });
+          }
+        } else {
+          yield* Effect.sleep(`${loadReplyDelayMs} millis`);
+        }
+      }
+      sessionsLoading.delete(requestedSessionId);
+      return { configOptions: configOptions() };
+    }),
+  );
+
+  yield* agent.handleListSessions((request) =>
+    Effect.gen(function* () {
+      yield* requireAuthentication();
+      return {
+        sessions: [
+          {
+            sessionId,
+            cwd: request.cwd ?? process.cwd(),
+            ...(listedAdditionalDirectory === undefined
+              ? {}
+              : { additionalDirectories: [listedAdditionalDirectory] }),
+            title: "Mock session",
+            updatedAt: "1970-01-01T00:00:00.000Z",
+          },
+        ],
+      };
+    }),
+  );
+
+  yield* agent.handleForkSession((request) =>
+    Effect.gen(function* () {
+      yield* requireAuthentication();
+      return {
+        sessionId: `${request.sessionId}-fork`,
+        configOptions: configOptions(),
+      };
+    }),
+  );
+
+  yield* agent.handleCloseSession(() =>
+    Effect.gen(function* () {
+      yield* requireAuthentication();
+      return {};
+    }),
+  );
+
+  yield* agent.handleDeleteSession(() =>
+    Effect.gen(function* () {
+      yield* requireAuthentication();
+      if (failDeleteSession) {
+        return yield* AcpError.AcpRequestError.internalError("delete failed");
+      }
+      return {};
+    }),
+  );
+
+  yield* agent.handleListProviders(() =>
+    Effect.gen(function* () {
+      yield* requireAuthentication();
+      return {
+        providers: [
+          {
+            providerId: "mock-provider",
+            supported: ["openai", "anthropic"],
+            required: false,
+            current: configuredProvider,
+          },
+        ],
+      };
+    }),
+  );
+
+  yield* agent.handleSetProvider((request) =>
+    Effect.gen(function* () {
+      yield* requireAuthentication();
+      configuredProvider = { apiType: request.apiType, baseUrl: request.baseUrl };
+      return {};
+    }),
+  );
+
+  yield* agent.handleDisableProvider(() =>
+    Effect.gen(function* () {
+      yield* requireAuthentication();
+      configuredProvider = null;
       return {};
     }),
   );
 
   yield* agent.handleSetSessionConfigOption((request) =>
-    Effect.gen(function* () {
-      if (exitOnSetConfigOption) {
-        return yield* Effect.sync(() => {
-          process.exit(7);
-        });
-      }
-      if (failSetConfigOption) {
-        return yield* AcpError.AcpRequestError.invalidParams(
-          "Mock invalid params for session/set_config_option",
-          {
-            method: "session/set_config_option",
-            params: request,
-          },
-        );
-      }
+    Effect.sync(() => {
       if (request.configId === "mode" && typeof request.value === "string") {
         currentModeId = request.value;
       }
       if (request.configId === "model" && typeof request.value === "string") {
         currentModelId = request.value;
+        if (antigravityProfile && antigravityThoughtLevel) {
+          currentAntigravityThoughtLevel = request.value === "gemini-test-high" ? "medium" : "high";
+        }
       }
-      if (request.configId === "reasoning" && typeof request.value === "string") {
-        currentReasoning = request.value;
-      }
-      if (request.configId === "context" && typeof request.value === "string") {
-        currentContext = request.value;
-      }
-      if (request.configId === "fast") {
-        currentFast = request.value === true || request.value === "true";
+      if (request.configId === "thought_level" && typeof request.value === "string") {
+        currentAntigravityThoughtLevel = request.value;
       }
       return {
         configOptions: configOptions(),
@@ -460,17 +548,14 @@ const program = Effect.gen(function* () {
   yield* agent.handleCancel(({ sessionId }) =>
     Effect.gen(function* () {
       const cancelledSessionId = String(sessionId ?? "mock-session-1");
-      cancelledSessions.add(cancelledSessionId);
-      if (emitLateUpdateAfterCancel) {
-        yield* Effect.sleep("50 millis");
-        yield* Effect.sync(() => {
-          writeJsonRpcNotification("session/update", {
-            sessionId: cancelledSessionId,
-            update: {
-              sessionUpdate: "agent_message_chunk",
-              content: { type: "text", text: "late after cancel" },
-            },
-          });
+      if (completeFirstPromptOnCancel) {
+        yield* Deferred.succeed(nativeCancelRequested, undefined);
+        yield* agent.client.sessionUpdate({
+          sessionId: cancelledSessionId,
+          update: {
+            sessionUpdate: "agent_thought_chunk",
+            content: { type: "text", text: "native-cancel-received" },
+          },
         });
       }
     }),
@@ -479,565 +564,91 @@ const program = Effect.gen(function* () {
   yield* agent.handlePrompt((request) =>
     Effect.gen(function* () {
       const requestedSessionId = String(request.sessionId ?? sessionId);
+      const send = (update: AcpSchema.SessionUpdate) =>
+        agent.client.sessionUpdate({ sessionId: requestedSessionId, update });
+      if (rejectPromptUntilLoaded && sessionsLoading.has(requestedSessionId)) {
+        return yield* new AcpError.AcpRequestError({
+          code: -32002,
+          errorMessage: `Resource not found: ${requestedSessionId}`,
+        });
+      }
       promptCount += 1;
 
-      if (Number.isFinite(promptDelayMs) && promptDelayMs > 0) {
-        yield* Effect.sleep(`${promptDelayMs} millis`);
-      }
-
-      if (failPrompt) {
-        return yield* AcpError.AcpRequestError.internalError("Mock prompt failure");
-      }
-
-      if (emitStaleXAiPromptCompleteBeforeSecondHang && promptCount === 1) {
-        return {
-          stopReason: "end_turn",
-          _meta: {
-            promptId: "mock-stale-xai-prompt-1",
-            requestId: "mock-stale-xai-prompt-1",
-          },
-        };
-      }
-
-      if (emitStaleXAiPromptCompleteBeforeSecondHang && promptCount === 2) {
-        const currentPromptId = promptIdFromRequestMeta(request) ?? "mock-current-xai-prompt-2";
-        writeJsonRpcNotification("_x.ai/session/prompt_complete", {
-          sessionId: requestedSessionId,
-          promptId: "mock-stale-xai-prompt-1",
-          stopReason: "end_turn",
-          agentResult: null,
+      if (completeFirstPromptOnCancel && promptCount === 1) {
+        yield* send({
+          sessionUpdate: "tool_call_update",
+          toolCallId: "native-cancel-tool",
+          title: "Long command",
+          kind: "execute",
+          status: "in_progress",
         });
-
-        writeJsonRpcNotification("_x.ai/session/prompt_complete", {
-          sessionId: requestedSessionId,
-          promptId: currentPromptId,
-          stopReason: "end_turn",
-          agentResult: null,
+        yield* send({
+          sessionUpdate: "tool_call_update",
+          toolCallId: "native-failed-tool",
+          title: "Failing command",
+          kind: "execute",
+          status: "in_progress",
         });
+        yield* Deferred.await(nativeCancelRequested);
+        yield* Deferred.await(nativeCancelRelease);
+        yield* send({
+          sessionUpdate: "tool_call_update",
+          toolCallId: "native-failed-tool",
+          status: "failed",
+          content: [{ type: "content", content: { type: "text", text: "Permission denied" } }],
+        });
+        yield* send({
+          sessionUpdate: "tool_call_update",
+          toolCallId: "native-cancel-tool",
+          status: "failed",
+          content: [{ type: "content", content: { type: "text", text: "Cancelled." } }],
+        });
+        yield* send({
+          sessionUpdate: "tool_call_update",
+          toolCallId: "native-unseen-cancel-tool",
+          title: "Cancelled command",
+          kind: "execute",
+          status: "failed",
+          content: [{ type: "content", content: { type: "text", text: "Cancelled." } }],
+        });
+        // A later output-only update must not undo the interrupted status.
+        yield* send({
+          sessionUpdate: "tool_call_update",
+          toolCallId: "native-cancel-tool",
+          content: [{ type: "content", content: { type: "text", text: "Cancelled. exit 130" } }],
+        });
+        yield* send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Request cancelled." },
+        });
+        return yield* finishPrompt(requestedSessionId, "cancelled", { nativeCancel: true });
+      }
 
+      if (hangPromptForever) {
         return yield* Effect.never;
-      }
-
-      if (emitOverlappingXAiPromptCompleteOutOfOrder && promptCount === 1) {
-        overlappingFirstPromptId = promptIdFromRequestMeta(request);
-        return yield* Effect.never;
-      }
-
-      if (emitOverlappingXAiPromptCompleteOutOfOrder && promptCount === 2) {
-        const secondPromptId = promptIdFromRequestMeta(request);
-        if (overlappingFirstPromptId !== undefined && secondPromptId !== undefined) {
-          writeJsonRpcNotification("_x.ai/session/prompt_complete", {
-            sessionId: requestedSessionId,
-            promptId: secondPromptId,
-            stopReason: "end_turn",
-            agentResult: null,
-          });
-          writeJsonRpcNotification("_x.ai/session/prompt_complete", {
-            sessionId: requestedSessionId,
-            promptId: overlappingFirstPromptId,
-            stopReason: "end_turn",
-            agentResult: null,
-          });
-        }
-        return yield* Effect.never;
-      }
-
-      if (hangPromptForever || (hangFirstPromptForever && promptCount === 1)) {
-        return yield* Effect.never;
-      }
-
-      if (emitXAiRateLimitThenHang) {
-        writeJsonRpcNotification("_x.ai/session/prompt_complete", {
-          sessionId: requestedSessionId,
-          promptId: promptIdFromRequestMeta(request) ?? "mock-xai-rate-limit-prompt-1",
-          stopReason: "rate_limit",
-          agentResult: null,
-        });
-        return yield* Effect.never;
-      }
-
-      if (emitContentThenHang) {
-        yield* agent.client.sessionUpdate({
-          sessionId: requestedSessionId,
-          update: {
-            sessionUpdate: "agent_message_chunk",
-            content: { type: "text", text: "partial before stall" },
-          },
-        });
-        return yield* Effect.never;
-      }
-
-      if (emitPlanThenHang) {
-        yield* agent.client.sessionUpdate({
-          sessionId: requestedSessionId,
-          update: {
-            sessionUpdate: "plan",
-            entries: [
-              {
-                content: "Wait for more ACP progress",
-                priority: "high",
-                status: "in_progress",
-              },
-            ],
-          },
-        });
-        return yield* Effect.never;
-      }
-
-      if (emitActiveToolThenHang) {
-        const toolCallId = "tool-call-long-running-1";
-        yield* agent.client.sessionUpdate({
-          sessionId: requestedSessionId,
-          update: {
-            sessionUpdate: "tool_call",
-            toolCallId,
-            title: "Long-running tool",
-            kind: "execute",
-            status: "pending",
-            rawInput: { command: ["long-running-tool"] },
-          },
-        });
-        yield* agent.client.sessionUpdate({
-          sessionId: requestedSessionId,
-          update: {
-            sessionUpdate: "tool_call_update",
-            toolCallId,
-            status: "in_progress",
-          },
-        });
-        return yield* Effect.never;
-      }
-
-      if (emitXAiPromptCompleteThenHang) {
-        writeJsonRpcNotification("session/update", {
-          sessionId: requestedSessionId,
-          update: {
-            sessionUpdate: "agent_message_chunk",
-            content: { type: "text", text: "hello from " },
-          },
-        });
-
-        if (emitForeignSessionUpdates) {
-          writeJsonRpcNotification("session/update", {
-            sessionId: "mock-child-session-1",
-            update: {
-              sessionUpdate: "agent_message_chunk",
-              content: { type: "text", text: "child before completion" },
-            },
-          });
-        }
-
-        writeJsonRpcNotification("_x.ai/session/prompt_complete", {
-          sessionId: requestedSessionId,
-          promptId: promptIdFromRequestMeta(request) ?? "mock-xai-prompt-1",
-          ...(omitXAiPromptCompleteStopReason ? {} : { stopReason: "end_turn" }),
-          agentResult: null,
-        });
-
-        if (emitForeignSessionUpdates) {
-          writeJsonRpcNotification("session/update", {
-            sessionId: "mock-child-session-1",
-            update: {
-              sessionUpdate: "tool_call",
-              toolCallId: "child-tool-call-1",
-              title: "Child-only tool",
-              kind: "other",
-              status: "pending",
-              rawInput: {},
-            },
-          });
-          writeJsonRpcNotification("session/update", {
-            sessionId: "mock-child-session-1",
-            update: {
-              sessionUpdate: "agent_message_chunk",
-              content: { type: "text", text: "child after completion" },
-            },
-          });
-        }
-
-        // Split the last chunk into a later transport read so the client
-        // cannot rely on the completion and final text sharing one batch.
-        if (emitForeignSessionUpdates) yield* Effect.sleep("20 millis");
-        writeJsonRpcNotification("session/update", {
-          sessionId: requestedSessionId,
-          update: {
-            sessionUpdate: "agent_message_chunk",
-            content: { type: "text", text: "mock" },
-          },
-        });
-
-        return yield* Effect.never;
-      }
-
-      if (emitInterleavedAssistantToolCalls) {
-        const toolCallId = "tool-call-1";
-
-        yield* agent.client.sessionUpdate({
-          sessionId: requestedSessionId,
-          update: {
-            sessionUpdate: "agent_message_chunk",
-            content: { type: "text", text: "before tool" },
-          },
-        });
-
-        yield* agent.client.sessionUpdate({
-          sessionId: requestedSessionId,
-          update: {
-            sessionUpdate: "tool_call",
-            toolCallId,
-            title: "Terminal",
-            kind: "execute",
-            status: "pending",
-            rawInput: {
-              command: ["echo", "hello"],
-            },
-          },
-        });
-
-        yield* agent.client.sessionUpdate({
-          sessionId: requestedSessionId,
-          update: {
-            sessionUpdate: "tool_call_update",
-            toolCallId,
-            status: "completed",
-            rawOutput: {
-              exitCode: 0,
-              stdout: "hello",
-              stderr: "",
-            },
-          },
-        });
-
-        yield* agent.client.sessionUpdate({
-          sessionId: requestedSessionId,
-          update: {
-            sessionUpdate: "agent_message_chunk",
-            content: { type: "text", text: "after tool" },
-          },
-        });
-
-        return { stopReason: "end_turn" };
-      }
-
-      if (emitToolCalls) {
-        const toolCallId = "tool-call-1";
-
-        yield* agent.client.sessionUpdate({
-          sessionId: requestedSessionId,
-          update: {
-            sessionUpdate: "tool_call",
-            toolCallId,
-            title: "Terminal",
-            kind: "execute",
-            status: "pending",
-            rawInput: {
-              command: ["cat", "server/package.json"],
-            },
-          },
-        });
-
-        yield* agent.client.sessionUpdate({
-          sessionId: requestedSessionId,
-          update: {
-            sessionUpdate: "tool_call_update",
-            toolCallId,
-            status: "in_progress",
-          },
-        });
-
-        const permissionOptions: Array<AcpSchema.PermissionOption> = [
-          { optionId: permissionOptionIds.allowOnce, name: "Allow once", kind: "allow_once" },
-          ...(omitAllowAlways
-            ? []
-            : [
-                {
-                  optionId: permissionOptionIds.allowAlways,
-                  name: "Allow always",
-                  kind: "allow_always" as const,
-                },
-              ]),
-          { optionId: permissionOptionIds.rejectOnce, name: "Reject", kind: "reject_once" },
-        ];
-
-        let cancelled = cancelledSessions.delete(requestedSessionId);
-        for (let index = 0; index < permissionRequestCount; index++) {
-          const command =
-            index > 0
-              ? (process.env.NOT_CODEX_ACP_SECOND_PERMISSION_COMMAND ?? "cat server/package.json")
-              : "cat server/package.json";
-          const permission = yield* agent.client.requestPermission({
-            sessionId: requestedSessionId,
-            toolCall: {
-              toolCallId: index === 0 ? toolCallId : `${toolCallId}-${index + 1}`,
-              title: process.env.NOT_CODEX_ACP_PERMISSION_TITLE ?? `\`${command}\``,
-              kind: "execute",
-              status: "pending",
-              rawInput: {
-                variant: "Bash",
-                command,
-                description: index === 0 ? "Read package metadata" : "Read it again",
-              },
-              content: [
-                {
-                  type: "content",
-                  content: {
-                    type: "text",
-                    text: `Not in allowlist: ${command}`,
-                  },
-                },
-              ],
-            },
-            options: permissionOptions,
-          });
-          cancelled =
-            cancelled ||
-            cancelledSessions.delete(requestedSessionId) ||
-            permission.outcome.outcome === "cancelled";
-          if (cancelled) {
-            break;
-          }
-        }
-
-        yield* agent.client.sessionUpdate({
-          sessionId: requestedSessionId,
-          update: {
-            sessionUpdate: "tool_call_update",
-            toolCallId,
-            title: "Terminal",
-            kind: "execute",
-            status: "completed",
-            rawOutput: {
-              exitCode: 0,
-              stdout: '{ "name": "notcodex" }',
-              stderr: "",
-            },
-          },
-        });
-
-        yield* agent.client.sessionUpdate({
-          sessionId: requestedSessionId,
-          update: {
-            sessionUpdate: "agent_message_chunk",
-            content: { type: "text", text: "hello from mock" },
-          },
-        });
-
-        return { stopReason: cancelled ? "cancelled" : "end_turn" };
-      }
-
-      if (emitGenericToolPlaceholders) {
-        const toolCallId = "tool-call-generic-1";
-
-        yield* agent.client.sessionUpdate({
-          sessionId: requestedSessionId,
-          update: {
-            sessionUpdate: "tool_call",
-            toolCallId,
-            title: "Read File",
-            kind: "read",
-            status: "pending",
-            rawInput: {},
-          },
-        });
-
-        yield* agent.client.sessionUpdate({
-          sessionId: requestedSessionId,
-          update: {
-            sessionUpdate: "tool_call_update",
-            toolCallId,
-            status: "in_progress",
-          },
-        });
-
-        yield* agent.client.sessionUpdate({
-          sessionId: requestedSessionId,
-          update: {
-            sessionUpdate: "tool_call_update",
-            toolCallId,
-            status: "completed",
-            rawOutput: {
-              content: "package.json\n",
-            },
-          },
-        });
-
-        return { stopReason: "end_turn" };
-      }
-
-      if (emitAskQuestion) {
-        yield* agent.client.extRequest("cursor/ask_question", {
-          toolCallId: "ask-question-tool-call-1",
-          title: "Question",
-          questions: [
-            {
-              id: "scope",
-              prompt: "Which scope?",
-              options: [
-                { id: "workspace", label: "Workspace" },
-                { id: "session", label: "Session" },
-              ],
-            },
-          ],
-        });
-
-        return { stopReason: "end_turn" };
-      }
-
-      if (emitXAiAskUserQuestion || emitXAiAskUserQuestionThenHang) {
-        const result = yield* agent.client.extRequest("_x.ai/ask_user_question", {
-          method: "x.ai/ask_user_question",
-          params: {
-            sessionId: requestedSessionId,
-            toolCallId: "ask-user-question-tool-call-1",
-            questions: [
-              {
-                question: "Which scope should Grok use?",
-                multiSelect: null,
-                options: [
-                  { label: "Workspace", description: "Use the current workspace" },
-                  { label: "Session", description: "Only use this session" },
-                ],
-              },
-            ],
-            mode: "default",
-          },
-        });
-        if (typeof result !== "object" || result === null || !("outcome" in result)) {
-          throw new Error("Expected _x.ai/ask_user_question response outcome.");
-        }
-        if (result.outcome === "cancelled") {
-          return { stopReason: "end_turn" };
-        }
-        if (
-          result.outcome !== "accepted" ||
-          !("answers" in result) ||
-          typeof result.answers !== "object" ||
-          result.answers === null
-        ) {
-          throw new Error("Expected accepted _x.ai/ask_user_question response answers.");
-        }
-
-        if (emitXAiAskUserQuestionThenHang) {
-          return yield* Effect.never;
-        }
-
-        return { stopReason: "end_turn" };
-      }
-
-      if (emitXAiPlanMdWrite) {
-        // Match Grok's real session layout so isGrokPlanMarkdownPath accepts it.
-        const planRoot = process.env.NOT_CODEX_ACP_PLAN_ROOT ?? "/tmp/mock-home/.grok";
-        const planPath = `${planRoot}/sessions/${requestedSessionId}/plan.md`;
-        const planBody = "# Mock plan\n\n- Write the feature\n- Add a test\n- Ship it\n";
-        // enter_plan_mode first so the adapter arms planModeActive.
-        yield* agent.client.sessionUpdate({
-          sessionId: requestedSessionId,
-          update: {
-            sessionUpdate: "tool_call",
-            toolCallId: "enter-plan-mode-1",
-            title: "enter_plan_mode",
-            kind: "other",
-            status: "completed",
-            rawInput: { variant: "EnterPlanMode" },
-          },
-        });
-        yield* agent.client.sessionUpdate({
-          sessionId: requestedSessionId,
-          update: {
-            sessionUpdate: "tool_call",
-            toolCallId: "plan-md-write-1",
-            title: "write",
-            kind: "edit",
-            status: "pending",
-            rawInput: { file_path: planPath, content: planBody },
-          },
-        });
-        yield* agent.client.sessionUpdate({
-          sessionId: requestedSessionId,
-          update: {
-            sessionUpdate: "tool_call_update",
-            toolCallId: "plan-md-write-1",
-            kind: "edit",
-            status: "completed",
-            title: `Write \`${planPath}\``,
-            rawInput: { file_path: planPath, content: planBody },
-            content: [
-              {
-                type: "diff",
-                path: planPath,
-                oldText: "",
-                newText: planBody,
-              },
-            ],
-          },
-        });
-        return { stopReason: "end_turn" };
-      }
-
-      if (emitXAiExitPlanMode) {
-        const result = yield* agent.client.extRequest("_x.ai/exit_plan_mode", {
-          method: "x.ai/exit_plan_mode",
-          params: {
-            sessionId: requestedSessionId,
-            toolCallId: "exit-plan-mode-tool-call-1",
-            planContent: "# Exit plan\n\n- Step one\n- Step two\n",
-          },
-        });
-        if (typeof result !== "object" || result === null || !("outcome" in result)) {
-          throw new Error("Expected _x.ai/exit_plan_mode response outcome.");
-        }
-        if (
-          result.outcome !== "abandoned" &&
-          result.outcome !== "approved" &&
-          result.outcome !== "request_changes"
-        ) {
-          throw new Error(
-            `Expected exit_plan_mode outcome abandoned|approved|request_changes, got ${String(result.outcome)}`,
-          );
-        }
-        return { stopReason: "end_turn" };
       }
 
       if (emitForeignSessionUpdates) {
-        yield* agent.client.sessionUpdate({
-          sessionId: requestedSessionId,
-          update: {
-            sessionUpdate: "agent_message_chunk",
-            content: { type: "text", text: "root before child" },
-          },
-        });
-        yield* agent.client.sessionUpdate({
-          sessionId: "mock-child-session-1",
-          update: {
-            sessionUpdate: "agent_message_chunk",
-            content: { type: "text", text: "child content" },
-          },
-        });
-        yield* agent.client.sessionUpdate({
-          sessionId: "mock-child-session-1",
-          update: {
-            sessionUpdate: "tool_call",
-            toolCallId: "child-tool-call-1",
-            title: "Child-only tool",
-            kind: "other",
-            status: "pending",
-            rawInput: {},
-          },
-        });
-        yield* agent.client.sessionUpdate({
-          sessionId: requestedSessionId,
-          update: {
-            sessionUpdate: "agent_message_chunk",
-            content: { type: "text", text: " root after child" },
-          },
-        });
-        return { stopReason: "end_turn" };
+        for (const [target, name] of [
+          ["mock-child-session-1", "child"],
+          [requestedSessionId, "root"],
+        ] as const) {
+          yield* agent.client.sessionUpdate({
+            sessionId: target,
+            update: {
+              sessionUpdate: "available_commands_update",
+              availableCommands: [{ name, description: name }],
+            },
+          });
+        }
+        return yield* finishPrompt(requestedSessionId, "end_turn");
       }
 
-      yield* agent.client.sessionUpdate({
-        sessionId: requestedSessionId,
-        update: {
-          sessionUpdate: "plan",
+      yield* send({
+        sessionUpdate: "plan_update",
+        plan: {
+          type: "items",
+          planId: "mock-plan",
           entries: [
             {
               content: "Inspect mock ACP state",
@@ -1053,66 +664,92 @@ const program = Effect.gen(function* () {
         },
       });
 
-      yield* agent.client.sessionUpdate({
-        sessionId: requestedSessionId,
-        update: {
-          sessionUpdate: "agent_message_chunk",
-          content: { type: "text", text: promptResponseText ?? "hello from mock" },
-        },
+      yield* send({
+        sessionUpdate: "agent_message_chunk",
+        messageId: "mock-agent-message",
+        content: { type: "text", text: promptResponseText ?? "hello from mock" },
       });
 
-      return { stopReason: "end_turn" };
+      return yield* finishPrompt(requestedSessionId, "end_turn");
     }),
   );
 
-  yield* agent.handleUnknownExtRequest((method, params) => {
-    if (method === "cursor/list_available_models") {
+  yield* agent.handleUnknownExtRequest((method) => {
+    if (method === "_test/environment") {
       return Effect.succeed({
-        models: availableModels(),
+        inherited: process.env.NOT_CODEX_CORE_ACP_RUNTIME_AMBIENT === "sentinel",
+        explicit: process.env.NOT_CODEX_CORE_ACP_RUNTIME_EXPLICIT === "kept",
       });
     }
-
-    if (method !== "session/mode/set") {
-      return Effect.fail(AcpError.AcpRequestError.methodNotFound(method));
+    if (method === "_test/finish-cancel") {
+      return Deferred.succeed(nativeCancelRelease, undefined).pipe(Effect.as({}));
     }
-
-    const nextModeId =
-      typeof params === "object" &&
-      params !== null &&
-      "modeId" in params &&
-      typeof params.modeId === "string"
-        ? params.modeId
-        : typeof params === "object" &&
-            params !== null &&
-            "mode" in params &&
-            typeof params.mode === "string"
-          ? params.mode
-          : undefined;
-    const requestedSessionId =
-      typeof params === "object" &&
-      params !== null &&
-      "sessionId" in params &&
-      typeof params.sessionId === "string"
-        ? params.sessionId
-        : sessionId;
-
-    if (typeof nextModeId === "string" && nextModeId.trim()) {
-      currentModeId = nextModeId.trim();
-      return agent.client
-        .sessionUpdate({
-          sessionId: requestedSessionId,
-          update: {
-            sessionUpdate: "current_mode_update",
-            currentModeId,
-          },
-        })
-        .pipe(Effect.as({}));
+    if (method === "_test/startup-metadata") {
+      return Effect.gen(function* () {
+        for (const [metadataSessionId, commandName, modeId] of [
+          [sessionId, "plan", "code"],
+          ["child-session", "foreign-command", "ask"],
+        ] as const) {
+          yield* agent.client.sessionUpdate({
+            sessionId: metadataSessionId,
+            update: {
+              sessionUpdate: "available_commands_update",
+              availableCommands: [{ name: commandName, description: "Native command" }],
+            },
+          });
+          currentModeId = modeId;
+          yield* agent.client.sessionUpdate({
+            sessionId: metadataSessionId,
+            update: {
+              sessionUpdate: "config_option_update",
+              configOptions: configOptions().map((option) =>
+                option.type === "select" && option.category === "model"
+                  ? {
+                      ...option,
+                      currentValue: metadataSessionId === sessionId ? "gpt-5.4" : "default",
+                    }
+                  : option,
+              ),
+            },
+          });
+          yield* agent.client.sessionUpdate({
+            sessionId: metadataSessionId,
+            update: {
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "Startup transcript must not replay." },
+            },
+          });
+        }
+        return {};
+      });
     }
-
-    return Effect.succeed({});
+    return Effect.fail(AcpError.AcpRequestError.methodNotFound(method));
   });
 
-  return yield* Effect.never;
+  yield* agent.handleUnknownExtNotification((method, params) =>
+    method === "_test/exit"
+      ? Effect.sync(() => {
+          const code =
+            typeof params === "object" && params !== null ? Reflect.get(params, "code") : undefined;
+          process.exit(typeof code === "number" ? code : 19);
+        })
+      : Effect.void,
+  );
+
+  // Exit when stdin closes so a parent that dies without killing us doesn't leave an orphan.
+  return yield* Effect.callback<void>((resume) => {
+    const done = () => resume(Effect.void);
+    if (process.stdin.readableEnded || process.stdin.destroyed) {
+      done();
+      return;
+    }
+    process.stdin.once("end", done);
+    process.stdin.once("close", done);
+    return Effect.sync(() => {
+      process.stdin.off("end", done);
+      process.stdin.off("close", done);
+    });
+  });
 }).pipe(
   Effect.provide(
     EffectAcpAgent.layerStdio(

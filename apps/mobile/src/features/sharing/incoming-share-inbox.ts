@@ -1,4 +1,5 @@
 import type { SharePayload } from "expo-sharing";
+import { getMessages, msg } from "gt-react-native";
 
 import { SerializedAsyncQueue } from "../../lib/serialized-async-queue";
 import {
@@ -20,19 +21,16 @@ export interface IncomingShareInboxDependencies {
   }) => Promise<{
     readonly draft: IncomingShareDraft;
     readonly cleanup: () => Promise<void>;
-    readonly cleanupUncommitted?: () => Promise<void>;
+    readonly rollback?: () => Promise<void>;
   }>;
-  readonly prepareReplayedPayloadCleanup?: (
-    payloads: ReadonlyArray<SharePayload>,
-  ) => Promise<() => Promise<void>>;
-  readonly replayKeyForPayloads: (payloads: ReadonlyArray<SharePayload>) => Promise<string>;
-  readonly nextShareId: () => string;
+  readonly cleanupReplayedPayloads?: (payloads: ReadonlyArray<SharePayload>) => Promise<void>;
+  readonly idForPayloads: (payloads: ReadonlyArray<SharePayload>) => Promise<string>;
   readonly now: () => string;
   readonly onClearError?: (error: unknown) => void;
   readonly onCleanupError?: (error: unknown) => void;
 }
 
-export function sortAndDedupeIncomingShares(
+function sortAndDedupeIncomingShares(
   drafts: ReadonlyArray<IncomingShareDraft>,
 ): ReadonlyArray<IncomingShareDraft> {
   const ids = new Set<string>();
@@ -47,48 +45,35 @@ export function sortAndDedupeIncomingShares(
     });
 }
 
-function actionableIncomingShares(
-  drafts: ReadonlyArray<IncomingShareDraft>,
-): ReadonlyArray<IncomingShareDraft> {
-  return drafts.filter((draft) => draft.nativeReplayKey === undefined);
-}
-
-function incomingShareSnapshot(
-  drafts: ReadonlyArray<IncomingShareDraft>,
-): ReadonlyArray<IncomingShareDraft> {
-  return actionableIncomingShares(sortAndDedupeIncomingShares(drafts));
-}
-
-/**
- * Serializes every durable inbox mutation. This prevents a stale storage load
- * or a foreground refresh from restoring an item after it has been consumed.
- */
+/** Serialization prevents stale loads or refreshes from restoring consumed items. */
 export class IncomingShareInbox {
   private readonly operations = new SerializedAsyncQueue();
+  // Every write to the stored drafts runs in this queue, so after an operation memory holds them.
+  private drafts: ReadonlyArray<IncomingShareDraft> | null = null;
 
   constructor(private readonly dependencies: IncomingShareInboxDependencies) {}
 
-  private runExclusive<T>(operation: () => Promise<T>): Promise<T> {
-    return this.operations.run(operation);
+  private runExclusive(
+    operation: () => Promise<ReadonlyArray<IncomingShareDraft>>,
+  ): Promise<ReadonlyArray<IncomingShareDraft>> {
+    return this.operations.run(async () => {
+      try {
+        this.drafts = await operation();
+        return this.drafts;
+      } catch (error) {
+        // A failed operation may have changed some files, so the next refresh reads them again.
+        this.drafts = null;
+        throw error;
+      }
+    });
   }
 
-  private clearNativePayloads(): boolean {
+  private clearNativePayloads(): void {
     try {
       this.dependencies.clearPayloads();
-      return true;
     } catch (error) {
       this.dependencies.onClearError?.(error);
-      return false;
     }
-  }
-
-  private async acknowledgeNativeHandoff(draft: IncomingShareDraft): Promise<IncomingShareDraft> {
-    if (draft.nativeReplayKey === undefined) {
-      return draft;
-    }
-    const { nativeReplayKey: _nativeReplayKey, ...acknowledged } = draft;
-    await this.dependencies.writeDraft(acknowledged);
-    return acknowledged;
   }
 
   private async cleanup(operation: () => Promise<void>): Promise<void> {
@@ -101,49 +86,27 @@ export class IncomingShareInbox {
 
   refresh(options: { readonly ingestNative: boolean }): Promise<ReadonlyArray<IncomingShareDraft>> {
     return this.runExclusive(async () => {
+      const payloads = options.ingestNative ? this.dependencies.getPayloads() : [];
+      // A resume without a native handoff has nothing new to read.
+      if (options.ingestNative && payloads.length === 0 && this.drafts !== null) {
+        return this.drafts;
+      }
       const loaded = await this.dependencies.loadDrafts();
       const persisted = sortAndDedupeIncomingShares(loaded);
-      const actionable = actionableIncomingShares(persisted);
-      if (!options.ingestNative) {
-        return actionable;
-      }
-
-      const payloads = this.dependencies.getPayloads();
       if (payloads.length === 0) {
-        const pendingAcknowledgements = persisted.filter(
-          (draft) => draft.nativeReplayKey !== undefined,
-        );
-        if (pendingAcknowledgements.length === 0) {
-          return actionable;
-        }
-        await Promise.all(
-          pendingAcknowledgements.map((draft) => this.acknowledgeNativeHandoff(draft)),
-        );
-        return incomingShareSnapshot(await this.dependencies.loadDrafts());
+        return persisted;
       }
 
-      // A share extension payload remains available until the containing app
-      // acknowledges it. Keep a stable content-derived replay key only during
-      // that write-before-ack window, while every handoff gets its own id.
-      const replayKey = await this.dependencies.replayKeyForPayloads(payloads);
-      const replayedDraft = loaded.find((draft) => draft.nativeReplayKey === replayKey);
-      if (replayedDraft) {
-        // Resolution can create app-owned temporary files and requires the
-        // native payload to still exist. Capture the cleanup operation before
-        // acknowledgement, but do not delete anything until clear succeeds.
-        const cleanupReplayedPayloads =
-          await this.dependencies.prepareReplayedPayloadCleanup?.(payloads);
-        if (!this.clearNativePayloads()) {
-          return actionable;
+      // Payload-derived ids reuse the inbox item after a crash between durable write and native acknowledgement.
+      const shareId = await this.dependencies.idForPayloads(payloads);
+      if (loaded.some((draft) => draft.id === shareId)) {
+        if (this.dependencies.cleanupReplayedPayloads) {
+          await this.cleanup(() => this.dependencies.cleanupReplayedPayloads!(payloads));
         }
-        if (cleanupReplayedPayloads) {
-          await this.cleanup(cleanupReplayedPayloads);
-        }
-        await this.acknowledgeNativeHandoff(replayedDraft);
-        return incomingShareSnapshot(await this.dependencies.loadDrafts());
+        this.clearNativePayloads();
+        return persisted;
       }
 
-      const shareId = this.dependencies.nextShareId();
       const built = await this.dependencies.buildDraft({
         payloads,
         id: shareId,
@@ -151,57 +114,35 @@ export class IncomingShareInbox {
       });
       const { draft } = built;
       if (!hasIncomingShareContent(draft)) {
-        // Unsupported native payloads cannot become actionable on retry and
-        // would otherwise reopen the project picker on every foreground. Keep
-        // their source files until native acknowledgement succeeds, though:
-        // a failed clear leaves the handoff available for another attempt.
-        if (this.clearNativePayloads()) {
-          await this.cleanup(built.cleanup);
-        }
+        await this.cleanup(built.cleanup);
+        this.clearNativePayloads();
         throw new Error(
-          draft.warnings[0] ?? "The shared content is not supported by the composer.",
+          draft.warnings[0] ??
+            (await getMessages())(msg("The shared content is not supported by the composer.")),
         );
       }
 
-      // The durable inbox write is the transaction boundary. Never clear the
-      // native handoff first: a process termination must leave one recoverable
-      // copy on one side of the boundary.
-      const pendingAcknowledgement = { ...draft, nativeReplayKey: replayKey };
+      // Persist before clearing the native handoff so termination always leaves a recoverable copy.
       try {
-        await this.dependencies.writeDraft(pendingAcknowledgement);
+        await this.dependencies.writeDraft(draft);
       } catch (error) {
-        if (built.cleanupUncommitted) await this.cleanup(built.cleanupUncommitted);
+        if (built.rollback) {
+          await this.cleanup(built.rollback);
+        }
         throw error;
       }
-      if (!this.clearNativePayloads()) {
-        return incomingShareSnapshot(await this.dependencies.loadDrafts());
-      }
       await this.cleanup(built.cleanup);
-      await this.acknowledgeNativeHandoff(pendingAcknowledgement);
-      return incomingShareSnapshot(await this.dependencies.loadDrafts());
-    });
-  }
-
-  private removePersistedDraft(shareId: string): Promise<ReadonlyArray<IncomingShareDraft>> {
-    return this.runExclusive(async () => {
-      // Derive the post-consumption snapshot while the durable item still
-      // exists. Once removal succeeds there must be no fallible refresh that
-      // can turn a committed consumption into an apparent failure and cause
-      // the composer to restore its pre-import state.
-      const persisted = await this.dependencies.loadDrafts();
-      const remaining = incomingShareSnapshot(persisted.filter((draft) => draft.id !== shareId));
-      await this.dependencies.removeDraft(shareId);
-      return remaining;
+      this.clearNativePayloads();
+      return sortAndDedupeIncomingShares([draft, ...persisted]);
     });
   }
 
   consume(shareId: string): Promise<ReadonlyArray<IncomingShareDraft>> {
-    return this.removePersistedDraft(shareId);
-  }
-
-  /** Permanently discards an inbox item the user dismissed without importing. */
-  discard(shareId: string): Promise<ReadonlyArray<IncomingShareDraft>> {
-    return this.removePersistedDraft(shareId);
+    return this.runExclusive(async () => {
+      // Identical content can be shared intentionally; only stable payload-derived ids identify retries.
+      await this.dependencies.removeDraft(shareId);
+      return sortAndDedupeIncomingShares(await this.dependencies.loadDrafts());
+    });
   }
 
   reserve(
@@ -209,24 +150,27 @@ export class IncomingShareInbox {
     destination: IncomingShareDestination,
   ): Promise<ReadonlyArray<IncomingShareDraft>> {
     return this.runExclusive(async () => {
+      const m = await getMessages();
       const persisted = await this.dependencies.loadDrafts();
       const target = persisted.find((draft) => draft.id === shareId);
       if (!target) {
-        throw new Error("The shared content is no longer available.");
+        throw new Error(m(msg("The shared content is no longer available.")));
       }
       if (target.destination) {
         if (
           target.destination.environmentId !== destination.environmentId ||
           target.destination.projectId !== destination.projectId
         ) {
-          throw new Error("The shared content is already reserved for another project draft.");
+          throw new Error(
+            m(msg("The shared content is already reserved for another project draft.")),
+          );
         }
-        return incomingShareSnapshot(persisted);
+        return sortAndDedupeIncomingShares(persisted);
       }
 
       const reserved = { ...target, destination };
       await this.dependencies.writeDraft(reserved);
-      return incomingShareSnapshot(
+      return sortAndDedupeIncomingShares(
         persisted.map((draft) => (draft.id === shareId ? reserved : draft)),
       );
     });
@@ -240,23 +184,25 @@ export class IncomingShareInbox {
       const persisted = await this.dependencies.loadDrafts();
       const target = persisted.find((draft) => draft.id === shareId);
       if (!target) {
-        // Conditional release is idempotent: if another operation already
-        // consumed the share, no reservation remains to clean up.
-        return incomingShareSnapshot(persisted);
+        return sortAndDedupeIncomingShares(persisted);
       }
       if (!target.destination) {
-        return incomingShareSnapshot(persisted);
+        return sortAndDedupeIncomingShares(persisted);
       }
       if (
         target.destination.environmentId !== expectedDestination.environmentId ||
         target.destination.projectId !== expectedDestination.projectId
       ) {
-        throw new Error("The shared content reservation changed before it could be released.");
+        throw new Error(
+          (await getMessages())(
+            msg("The shared content reservation changed before it could be released."),
+          ),
+        );
       }
 
       const { destination: _destination, ...unreserved } = target;
       await this.dependencies.writeDraft(unreserved);
-      return incomingShareSnapshot(
+      return sortAndDedupeIncomingShares(
         persisted.map((draft) => (draft.id === shareId ? unreserved : draft)),
       );
     });

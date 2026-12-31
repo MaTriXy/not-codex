@@ -103,10 +103,10 @@ function isIncomingResponse(value: unknown): value is typeof JsonRpcResponseEnve
   return isJsonRpcResponseEnvelope(value);
 }
 
-const encodeJsonString = Schema.encodeUnknownEffect(Schema.UnknownFromJsonString);
-const decodeJsonString = Schema.decodeUnknownEffect(Schema.UnknownFromJsonString);
+const encodeJsonString = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
+const decodeJsonString = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 
-// Same JSON.parse without a reviver as Schema.UnknownFromJsonString, minus its per-line
+// Same JSON.parse without a reviver as Schema.fromJsonString(Schema.Unknown), minus its per-line
 // Effect pipeline; None for invalid JSON.
 function parseJsonLine(line: string): Option.Option<unknown> {
   try {
@@ -595,7 +595,7 @@ export const makeCodexAppServerPatchedProtocol = Effect.fn("makeCodexAppServerPa
               method,
               ...(payload !== undefined ? { params: payload } : {}),
             }).pipe(Effect.withSpan("CodexAppServerProtocol.request.enqueue", { attributes }));
-            // Includes queue/stdin delivery, Codex work and response routing, not just client CPU.
+            // Includes queue/stdin delivery, Codex work and response routing, not just Not Codex CPU.
             return yield* Deferred.await(deferred).pipe(
               Effect.withSpan("CodexAppServerProtocol.request.awaitResponse", { attributes }),
             );

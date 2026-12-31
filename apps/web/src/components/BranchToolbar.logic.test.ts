@@ -1,54 +1,20 @@
-import { refSearchMatcher } from "@notcodex/shared/git";
-import { EnvironmentId, type VcsRef } from "@notcodex/contracts";
+import { EnvironmentId, RunId } from "@notcodex/contracts/baseSchemas";
+import type { VcsRef } from "@notcodex/contracts/git";
+import { ProviderInstanceId } from "@notcodex/contracts/providerInstance";
 import { describe, expect, it } from "vite-plus/test";
+import { dedupeRemoteBranchesWithLocalMatches } from "@notcodex/shared/git";
 import {
-  dedupeRemoteBranchesWithLocalMatches,
-  deriveLocalBranchNameFromRemoteRef,
-  resolveEnvironmentOptionLabel,
+  isWorktreeChangeBlocked,
   resolveBranchSelectionTarget,
-  resolveCurrentWorkspaceLabel,
   resolveDraftEnvModeAfterBranchChange,
-  resolveEffectiveEnvMode,
-  resolveEnvModeLabel,
+  resolveEnvironmentSelectionAfterBranchChange,
   resolveBranchToolbarValue,
-  resolveLockedWorkspaceLabel,
-  shouldShowComposerContextStrip,
-  shouldShowEnvironmentIndicator,
+  resolveConfirmedSelectedRef,
+  resolveLocalCheckoutBranchMismatch,
+  sanitizeNewRefName,
   shouldIncludeBranchPickerItem,
+  isBranchHoldCurrent,
 } from "./BranchToolbar.logic";
-
-const localEnvironmentId = EnvironmentId.make("environment-local");
-const remoteEnvironmentId = EnvironmentId.make("environment-remote");
-
-describe("environment context visibility", () => {
-  it("shows a single non-primary environment even when there is nothing to pick", () => {
-    expect(
-      shouldShowEnvironmentIndicator({
-        activeEnvironment: { isPrimary: false },
-        canPickEnvironment: false,
-      }),
-    ).toBe(true);
-  });
-
-  it("does not show a single primary environment when there is nothing to pick", () => {
-    expect(
-      shouldShowEnvironmentIndicator({
-        activeEnvironment: { isPrimary: true },
-        canPickEnvironment: false,
-      }),
-    ).toBe(false);
-  });
-
-  it("keeps the context strip visible for a remote non-Git project", () => {
-    expect(
-      shouldShowComposerContextStrip({
-        hasActiveProject: true,
-        isGitRepo: false,
-        showEnvironmentIndicator: true,
-      }),
-    ).toBe(true);
-  });
-});
 
 describe("resolveDraftEnvModeAfterBranchChange", () => {
   it("switches to local mode when returning from an existing worktree to the main worktree", () => {
@@ -59,16 +25,6 @@ describe("resolveDraftEnvModeAfterBranchChange", () => {
         effectiveEnvMode: "worktree",
       }),
     ).toBe("local");
-  });
-
-  it("keeps new-worktree mode when selecting a base ref before worktree creation", () => {
-    expect(
-      resolveDraftEnvModeAfterBranchChange({
-        nextWorktreePath: null,
-        currentWorktreePath: null,
-        effectiveEnvMode: "worktree",
-      }),
-    ).toBe("worktree");
   });
 
   it("uses worktree mode when selecting a ref already attached to a worktree", () => {
@@ -82,155 +38,65 @@ describe("resolveDraftEnvModeAfterBranchChange", () => {
   });
 });
 
+describe("resolveEnvironmentSelectionAfterBranchChange", () => {
+  it.each([
+    ["a remote base keeps Auto balance", false, true, undefined, "auto"],
+    ["a remote base keeps a hand-picked machine", false, true, "manual", "manual"],
+    ["the default base fill keeps Auto balance", true, false, "auto", "auto"],
+    ["a local branch pins its machine", false, false, "auto", "manual"],
+  ] as const)("%s", (_label, automatic, remoteBase, current, expected) => {
+    expect(resolveEnvironmentSelectionAfterBranchChange({ automatic, remoteBase, current })).toBe(
+      expected,
+    );
+  });
+});
+
 describe("resolveBranchToolbarValue", () => {
-  it("defaults new-worktree mode to current git ref when no explicit base ref is set", () => {
+  it.each([
+    ["the checkout's branch", "local", null, "feature", "feature"],
+    ["the new worktree's base, not the checkout's", "worktree", null, null, "main"],
+  ] as const)("shows %s", (_label, envMode, activeWorktreePath, currentGitBranch, expected) => {
     expect(
       resolveBranchToolbarValue({
-        envMode: "worktree",
+        envMode,
+        activeWorktreePath,
+        activeThreadBranch: "main",
+        currentGitBranch,
+      }),
+    ).toBe(expected);
+  });
+});
+
+describe("resolveLocalCheckoutBranchMismatch", () => {
+  it("detects when a local thread is associated with a different branch than the checkout", () => {
+    expect(
+      resolveLocalCheckoutBranchMismatch({
+        effectiveEnvMode: "local",
         activeWorktreePath: null,
-        activeThreadBranch: null,
-        currentGitBranch: "main",
+        activeThreadBranch: "feature/thread",
+        currentGitBranch: "feature/current",
       }),
-    ).toBe("main");
-  });
-
-  it("keeps an explicitly selected worktree base ref", () => {
-    expect(
-      resolveBranchToolbarValue({
-        envMode: "worktree",
-        activeWorktreePath: null,
-        activeThreadBranch: "feature/base",
-        currentGitBranch: "main",
-      }),
-    ).toBe("feature/base");
-  });
-
-  it("shows the actual checked-out ref when not selecting a new worktree base", () => {
-    expect(
-      resolveBranchToolbarValue({
-        envMode: "local",
-        activeWorktreePath: null,
-        activeThreadBranch: "feature/base",
-        currentGitBranch: "main",
-      }),
-    ).toBe("main");
-  });
-});
-
-describe("resolveEnvironmentOptionLabel", () => {
-  it("prefers the primary environment's machine label", () => {
-    expect(
-      resolveEnvironmentOptionLabel({
-        isPrimary: true,
-        environmentId: localEnvironmentId,
-        runtimeLabel: "Collaborator's Mac mini",
-        savedLabel: "Local environment",
-      }),
-    ).toBe("Collaborator's Mac mini");
-  });
-
-  it("falls back to 'This device' for generic primary labels", () => {
-    expect(
-      resolveEnvironmentOptionLabel({
-        isPrimary: true,
-        environmentId: localEnvironmentId,
-        runtimeLabel: "Local environment",
-        savedLabel: "Local",
-      }),
-    ).toBe("This device");
-  });
-
-  it("keeps configured labels for non-primary environments", () => {
-    expect(
-      resolveEnvironmentOptionLabel({
-        isPrimary: false,
-        environmentId: remoteEnvironmentId,
-        runtimeLabel: null,
-        savedLabel: "Build box",
-      }),
-    ).toBe("Build box");
-  });
-});
-
-describe("resolveEffectiveEnvMode", () => {
-  it("treats draft threads already attached to a worktree as current-checkout mode", () => {
-    expect(
-      resolveEffectiveEnvMode({
-        activeWorktreePath: "/repo/.notcodex/worktrees/feature-a",
-        hasServerThread: false,
-        draftThreadEnvMode: "worktree",
-      }),
-    ).toBe("local");
-  });
-
-  it("keeps explicit new-worktree mode for draft threads without a worktree path", () => {
-    expect(
-      resolveEffectiveEnvMode({
-        activeWorktreePath: null,
-        hasServerThread: false,
-        draftThreadEnvMode: "worktree",
-      }),
-    ).toBe("worktree");
-  });
-});
-
-describe("resolveEnvModeLabel", () => {
-  it("uses explicit workspace labels", () => {
-    expect(resolveEnvModeLabel("local")).toBe("Current checkout");
-    expect(resolveEnvModeLabel("worktree")).toBe("New worktree");
-  });
-});
-
-describe("resolveCurrentWorkspaceLabel", () => {
-  it("describes the main repo checkout when no worktree path is active", () => {
-    expect(resolveCurrentWorkspaceLabel(null)).toBe("Current checkout");
-  });
-
-  it("describes the active checkout as a worktree when one is attached", () => {
-    expect(resolveCurrentWorkspaceLabel("/repo/.notcodex/worktrees/feature-a")).toBe(
-      "Current worktree",
-    );
-  });
-});
-
-describe("resolveLockedWorkspaceLabel", () => {
-  it("uses a shorter label for the main repo checkout", () => {
-    expect(resolveLockedWorkspaceLabel(null)).toBe("Local checkout");
-  });
-
-  it("uses a shorter label for an attached worktree", () => {
-    expect(resolveLockedWorkspaceLabel("/repo/.notcodex/worktrees/feature-a")).toBe("Worktree");
-  });
-});
-
-describe("deriveLocalBranchNameFromRemoteRef", () => {
-  it("strips the remote prefix from a remote ref", () => {
-    expect(deriveLocalBranchNameFromRemoteRef("origin/feature/demo")).toBe("feature/demo");
-  });
-
-  it("supports remote names that contain slashes", () => {
-    expect(deriveLocalBranchNameFromRemoteRef("my-org/upstream/feature/demo")).toBe(
-      "upstream/feature/demo",
-    );
-  });
-
-  it("returns the original name when ref is malformed", () => {
-    expect(deriveLocalBranchNameFromRemoteRef("origin/")).toBe("origin/");
-    expect(deriveLocalBranchNameFromRemoteRef("/feature/demo")).toBe("/feature/demo");
+    ).toEqual({
+      threadBranch: "feature/thread",
+      currentBranch: "feature/current",
+    });
   });
 });
 
 describe("dedupeRemoteBranchesWithLocalMatches", () => {
-  it("hides remote refs when the matching local ref exists", () => {
+  it.each([
+    ["feature/demo", "origin/feature/demo", true],
+    ["feature/demo", "feature/demo", false],
+  ])("filters origin ref %s / %s (hidden: %s)", (localName, remoteName, hidden) => {
     const input: VcsRef[] = [
       {
-        name: "feature/demo",
+        name: localName,
         current: false,
         isDefault: false,
         worktreePath: null,
       },
       {
-        name: "origin/feature/demo",
+        name: remoteName,
         isRemote: true,
         remoteName: "origin",
         current: false,
@@ -247,87 +113,30 @@ describe("dedupeRemoteBranchesWithLocalMatches", () => {
       },
     ];
 
-    expect(dedupeRemoteBranchesWithLocalMatches(input).map((ref) => ref.name)).toEqual([
-      "feature/demo",
-      "origin/feature/remote-only",
-    ]);
-  });
-
-  it("keeps all entries when no local match exists for a remote ref", () => {
-    const input: VcsRef[] = [
-      {
-        name: "feature/local",
-        current: false,
-        isDefault: false,
-        worktreePath: null,
-      },
-      {
-        name: "origin/feature/remote-only",
-        isRemote: true,
-        remoteName: "origin",
-        current: false,
-        isDefault: false,
-        worktreePath: null,
-      },
-    ];
-
-    expect(dedupeRemoteBranchesWithLocalMatches(input).map((ref) => ref.name)).toEqual([
-      "feature/local",
-      "origin/feature/remote-only",
-    ]);
-  });
-
-  it("keeps non-origin remote refs visible even when a matching local ref exists", () => {
-    const input: VcsRef[] = [
-      {
-        name: "feature/demo",
-        current: false,
-        isDefault: false,
-        worktreePath: null,
-      },
-      {
-        name: "my-org/upstream/feature/demo",
-        isRemote: true,
-        remoteName: "my-org/upstream",
-        current: false,
-        isDefault: false,
-        worktreePath: null,
-      },
-    ];
-
-    expect(dedupeRemoteBranchesWithLocalMatches(input).map((ref) => ref.name)).toEqual([
-      "feature/demo",
-      "my-org/upstream/feature/demo",
-    ]);
-  });
-
-  it("keeps non-origin remote refs visible when git tracks with first-slash local naming", () => {
-    const input: VcsRef[] = [
-      {
-        name: "upstream/feature",
-        current: false,
-        isDefault: false,
-        worktreePath: null,
-      },
-      {
-        name: "my-org/upstream/feature",
-        isRemote: true,
-        remoteName: "my-org/upstream",
-        current: false,
-        isDefault: false,
-        worktreePath: null,
-      },
-    ];
-
-    expect(dedupeRemoteBranchesWithLocalMatches(input).map((ref) => ref.name)).toEqual([
-      "upstream/feature",
-      "my-org/upstream/feature",
-    ]);
+    const result = dedupeRemoteBranchesWithLocalMatches(input);
+    const expected = hidden ? [input[0], input[2]] : input;
+    expect(result).toEqual(expected);
+    for (const [index, ref] of result.entries()) {
+      expect(ref).toBe(expected[index]);
+    }
   });
 });
 
 describe("resolveBranchSelectionTarget", () => {
   it("reuses an existing secondary worktree for the selected ref", () => {
+    expect(
+      resolveBranchSelectionTarget({
+        activeProjectCwd: "/repo/nested-checkout/packages/app",
+        activeProjectCheckoutRoot: "/repo/nested-checkout",
+        activeWorktreePath: null,
+        refName: { isDefault: true, worktreePath: "/repo" },
+      }),
+    ).toEqual({
+      checkoutCwd: "/repo",
+      nextWorktreePath: "/repo",
+      reuseExistingWorktree: true,
+      staysInActiveCheckout: false,
+    });
     expect(
       resolveBranchSelectionTarget({
         activeProjectCwd: "/repo",
@@ -341,41 +150,38 @@ describe("resolveBranchSelectionTarget", () => {
       checkoutCwd: "/repo/.notcodex/worktrees/feature-b",
       nextWorktreePath: "/repo/.notcodex/worktrees/feature-b",
       reuseExistingWorktree: true,
+      staysInActiveCheckout: false,
     });
   });
 
   it("switches back to the main repo when the ref already lives there", () => {
-    expect(
-      resolveBranchSelectionTarget({
-        activeProjectCwd: "/repo",
-        activeWorktreePath: "/repo/.notcodex/worktrees/feature-a",
-        refName: {
-          isDefault: true,
-          worktreePath: "/repo",
-        },
-      }),
-    ).toEqual({
-      checkoutCwd: "/repo",
-      nextWorktreePath: null,
-      reuseExistingWorktree: true,
-    });
-  });
-
-  it("checks out the default ref in the main repo when leaving a secondary worktree", () => {
-    expect(
-      resolveBranchSelectionTarget({
-        activeProjectCwd: "/repo",
-        activeWorktreePath: "/repo/.notcodex/worktrees/feature-a",
-        refName: {
-          isDefault: true,
-          worktreePath: null,
-        },
-      }),
-    ).toEqual({
-      checkoutCwd: "/repo",
-      nextWorktreePath: null,
-      reuseExistingWorktree: false,
-    });
+    // A subdirectory project's own checkout is reported at the repository root.
+    // The checkout root is undefined until the project's status loads.
+    for (const [activeProjectCwd, activeWorktreePath, activeProjectCheckoutRoot] of [
+      ["/repo", "/repo/.notcodex/worktrees/feature-a", "/repo"],
+      ["/repo/packages/app", "/repo/.notcodex/worktrees/feature-a", "/repo"],
+      ["/repo/packages/app", null, "/repo"],
+      ["/repo/packages/app", "/repo/.notcodex/worktrees/feature-a", undefined],
+      ["/repo/packages/app", null, undefined],
+    ] as const) {
+      expect(
+        resolveBranchSelectionTarget({
+          activeProjectCwd,
+          activeProjectCheckoutRoot,
+          activeWorktreePath,
+          refName: {
+            isDefault: true,
+            worktreePath: "/repo",
+          },
+        }),
+      ).toEqual({
+        checkoutCwd: "/repo",
+        nextWorktreePath: null,
+        reuseExistingWorktree: true,
+        // A ref listed in the thread's own checkout may be stale, so it is checked out, not assumed.
+        staysInActiveCheckout: activeWorktreePath === null,
+      });
+    }
   });
 
   it("keeps checkout in the current worktree for non-default refs", () => {
@@ -392,52 +198,100 @@ describe("resolveBranchSelectionTarget", () => {
       checkoutCwd: "/repo/.notcodex/worktrees/feature-a",
       nextWorktreePath: "/repo/.notcodex/worktrees/feature-a",
       reuseExistingWorktree: false,
+      staysInActiveCheckout: true,
     });
   });
 });
 
+describe("isWorktreeChangeBlocked", () => {
+  const runtime = (status: "preparing" | "running" | "completed") => ({
+    status,
+    activeRunId: status === "completed" ? null : RunId.make("run"),
+    providerInstanceId: ProviderInstanceId.make("codex"),
+    providerName: null,
+    lastError: null,
+  });
+
+  it.each([
+    ["preparing", "/repo/wt-a", null, true],
+    ["running", "/repo/wt-a", "/repo/wt-b", true],
+    ["running", "/repo/wt-a", "/repo/wt-a", false],
+    ["completed", "/repo/wt-a", null, false],
+  ] as const)(
+    "a %s turn moving %s -> %s is blocked: %s",
+    (status, currentWorktreePath, nextWorktreePath, blocked) => {
+      expect(
+        isWorktreeChangeBlocked({
+          runtime: runtime(status),
+          currentWorktreePath,
+          nextWorktreePath,
+        }),
+      ).toBe(blocked);
+    },
+  );
+});
+
 describe("shouldIncludeBranchPickerItem", () => {
-  it("keeps the synthetic checkout PR item visible for gh pr checkout input", () => {
-    expect(
-      shouldIncludeBranchPickerItem({
-        itemValue: "__checkout_pull_request__:1359",
-        matchesRef: refSearchMatcher("gh pr checkout 1359"),
-        createBranchItemValue: "__create_new_branch__:gh pr checkout 1359",
-        checkoutPullRequestItemValue: "__checkout_pull_request__:1359",
-      }),
-    ).toBe(true);
+  it("matches a Greek branch when the lowercased query ends in final sigma", () => {
+    for (const normalizedQuery of ["feature/ΟΣ".toLowerCase(), "feature/οσ"]) {
+      expect(
+        shouldIncludeBranchPickerItem({
+          itemValue: "feature/ΟΣΑ",
+          normalizedQuery,
+          createBranchItemValue: null,
+          checkoutPullRequestItemValue: null,
+        }),
+      ).toBe(true);
+    }
+  });
+});
+
+describe("isBranchHoldCurrent", () => {
+  const environmentId = EnvironmentId.make("env-a");
+  const hold = {
+    branch: "feature",
+    environmentId,
+    checkouts: [{ cwd: "/repo", replaces: "main" }],
+  };
+  const current = { canonicalBranch: "main", environmentId, cwd: "/repo" };
+
+  it("keeps showing the checked-out branch while status still reports the old one", () => {
+    expect(isBranchHoldCurrent(hold, current)).toBe(true);
   });
 
-  it("keeps the synthetic create-ref item visible for arbitrary ref input", () => {
-    expect(
-      shouldIncludeBranchPickerItem({
-        itemValue: "__create_new_branch__:feature/demo",
-        matchesRef: refSearchMatcher("feature/demo"),
-        createBranchItemValue: "__create_new_branch__:feature/demo",
-        checkoutPullRequestItemValue: null,
-      }),
-    ).toBe(true);
+  it("lets go once status moves, even to a different branch than the checkout", () => {
+    for (const canonicalBranch of ["feature", "other", null]) {
+      expect(isBranchHoldCurrent(hold, { ...current, canonicalBranch })).toBe(false);
+    }
   });
+});
 
-  it("keeps an accented branch returned by the server for an ASCII query", () => {
-    expect(
-      shouldIncludeBranchPickerItem({
-        itemValue: "feat/café-bar",
-        matchesRef: refSearchMatcher("cafe-bar"),
-        createBranchItemValue: null,
-        checkoutPullRequestItemValue: null,
-      }),
-    ).toBe(true);
+describe("sanitizeNewRefName", () => {
+  it("collapses a run of whitespace into a single dash", () => {
+    expect(sanitizeNewRefName("new   branch")).toBe("new-branch");
   });
+});
 
-  it("still filters ordinary ref items by query text", () => {
-    expect(
-      shouldIncludeBranchPickerItem({
-        itemValue: "main",
-        matchesRef: refSearchMatcher("gh pr checkout 1359"),
-        createBranchItemValue: "__create_new_branch__:gh pr checkout 1359",
-        checkoutPullRequestItemValue: "__checkout_pull_request__:1359",
-      }),
-    ).toBe(false);
+describe("resolveConfirmedSelectedRef", () => {
+  const listed: VcsRef = {
+    name: "previous",
+    isRemote: false,
+    current: false,
+    isDefault: false,
+    worktreePath: "/worktree-b",
+  };
+
+  it.each([
+    [
+      "the claimed worktree still has it checked out",
+      [{ ...listed, current: true }],
+      "/worktree-b",
+    ],
+    ["the claimed worktree lists it but not as current", [{ ...listed, worktreePath: null }], null],
+    ["the claimed worktree is detached while rebasing it", [listed], "/worktree-b"],
+  ] as const)("%s", (_label, refs, expected) => {
+    expect(resolveConfirmedSelectedRef(listed, refs === null ? null : { refs }).worktreePath).toBe(
+      expected,
+    );
   });
 });

@@ -1,50 +1,52 @@
-import { CommandId, MessageId, ProjectId, ThreadId } from "@notcodex/contracts";
+import { MessageId, ProjectId, ThreadId } from "@notcodex/contracts/baseSchemas";
+import { isMacPlatform } from "@notcodex/shared/keybindings";
+import { normalizeSearchText } from "@notcodex/shared/searchRanking";
 import { type CxOptions, cx } from "class-variance-authority";
-import * as Encoding from "effect/Encoding";
-import { twMerge } from "tailwind-merge";
+import * as Hex from "effect/encoding/Hex";
+import { mSource, msg } from "gt-react";
+import { extendTailwindMerge } from "tailwind-merge";
 import { DraftId } from "../composerDraftStore";
+import type { MessageResolver } from "../i18n/messages";
+
+// Register extra font sizes and background images so tailwind-merge does not
+// treat text-2xs or bg-composer-seam-below as colors.
+const twMerge = extendTailwindMerge({
+  extend: {
+    theme: { text: ["2xs", "3xs", "4xs", "5xs"] },
+    classGroups: { "bg-image": [{ bg: ["composer-seam-below", "composer-seam-above"] }] },
+  },
+});
 
 export function cn(...inputs: CxOptions) {
   return twMerge(cx(inputs));
 }
 
-export function isMacPlatform(platform: string): boolean {
-  return /mac|iphone|ipad|ipod/i.test(platform);
-}
-
-/** Narrower than `isMacPlatform`: true only for macOS, not for iOS or iPadOS. */
-export function isMacOsDesktop(navigator: Pick<Navigator, "platform" | "maxTouchPoints">): boolean {
-  // An iPad that requests desktop sites reports "MacIntel". No Mac has a touchscreen.
-  return /^mac/i.test(navigator.platform) && !(navigator.maxTouchPoints > 1);
-}
+export { isMacPlatform, normalizeSearchText };
 
 export function isWindowsPlatform(platform: string): boolean {
   return /^win(dows)?/i.test(platform);
 }
 
-export function isLinuxPlatform(platform: string): boolean {
-  return /linux/i.test(platform);
-}
-
-export function getLocalFileManagerName(platform: string): string {
-  if (isMacPlatform(platform)) return "Finder";
-  if (isWindowsPlatform(platform)) return "Explorer";
-  return "Files";
-}
-
-export function randomHex(byteLength: number): string {
-  return Encoding.encodeHex(globalThis.crypto.getRandomValues(new Uint8Array(byteLength)));
+export function getLocalFileManagerName(
+  platform: string,
+  resolve: MessageResolver = mSource,
+): string {
+  if (isMacPlatform(platform)) {
+    return "Finder";
+  }
+  if (isWindowsPlatform(platform)) {
+    return resolve(msg({ context: "the Windows file manager app" })`File Explorer`);
+  }
+  return resolve(msg({ context: "the Linux file manager app" })`Files`);
 }
 
 export function randomUUID(): string {
   const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
   bytes[6] = (bytes[6]! & 0x0f) | 0x40;
   bytes[8] = (bytes[8]! & 0x3f) | 0x80;
-  const hex = Encoding.encodeHex(bytes);
+  const hex = Hex.encode(bytes);
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
-
-export const newCommandId = (): CommandId => CommandId.make(randomUUID());
 
 export const newProjectId = (): ProjectId => ProjectId.make(randomUUID());
 

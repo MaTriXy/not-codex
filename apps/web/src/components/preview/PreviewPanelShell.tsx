@@ -1,106 +1,249 @@
-import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
-
-import { isElectron } from "~/env";
-import { useResizableWidth } from "~/hooks/useResizableWidth";
+import { useGT } from "gt-react";
+import {
+  type CSSProperties,
+  type FocusEvent,
+  type MouseEventHandler,
+  type ReactNode,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import {
+  type PreviewPanelInlineSize,
+  usePreviewPanelInlineSize,
+} from "~/hooks/usePreviewPanelInlineSize";
+import { RESIZABLE_WIDTH_PROPERTY } from "~/hooks/useResizableWidth";
+import { isHTMLElementOfAnyWindow } from "../../lib/ownerWindow";
+import { canReturnFocusTo, workspaceAreaProps } from "../../lib/workspaceFocus";
 import { cn } from "~/lib/utils";
 
 import { RightPanelResizeHandle } from "./RightPanelResizeHandle";
 
 export type PreviewPanelMode = "inline" | "sheet" | "sidebar" | "embedded";
 
-const PREVIEW_PANEL_WIDTH_STORAGE_KEY = "notcodex:preview-panel-width";
-const PREVIEW_PANEL_MIN_WIDTH = 360;
-/** Fraction of the viewport allowed, preserving the remaining space for chat. */
-const PREVIEW_PANEL_MAX_WIDTH_FRACTION = 0.7;
-const PREVIEW_PANEL_DEFAULT_WIDTH = 540;
-
-export function getPreviewPanelMaxWidth(viewportWidth: number): number {
-  return Math.floor(viewportWidth * PREVIEW_PANEL_MAX_WIDTH_FRACTION);
-}
-
-/**
- * Shell for the preview panel. In inline mode the panel is user-resizable
- * via a drag handle on the left edge; width persists per browser. In
- * sheet/sidebar modes the parent owns the size.
- */
-export function PreviewPanelShell(props: {
+interface PreviewPanelShellProps {
+  workspaceArea?: boolean;
+  workspaceFocusKey?: string;
+  workspaceLabel?: string;
   mode: PreviewPanelMode;
   maximized?: boolean;
+  inlineSize?: PreviewPanelInlineSize;
+  open?: boolean;
+  /** Resolve the return target after unmount, when controls hidden by the panel are visible again. */
+  restoreFocusOnUnmount?: (origin: HTMLElement | null) => HTMLElement | null;
+  /** Use a distinct key per surface to keep remembered widths independent. */
   widthStorageKey?: string;
   defaultWidth?: number;
+  onMouseDown?: MouseEventHandler<HTMLDivElement>;
+  onMouseUp?: MouseEventHandler<HTMLDivElement>;
   children: ReactNode;
-}) {
-  const panelRef = useRef<HTMLDivElement>(null);
-  const useDragRegion = isElectron && props.mode !== "sheet" && props.mode !== "embedded";
-  const isInline = props.mode === "inline";
-  const maxWidth = useContainerClampedMaxWidth(panelRef);
-  const { width, handlers } = useResizableWidth({
-    storageKey: props.widthStorageKey ?? PREVIEW_PANEL_WIDTH_STORAGE_KEY,
-    defaultWidth: props.defaultWidth ?? PREVIEW_PANEL_DEFAULT_WIDTH,
-    minWidth: PREVIEW_PANEL_MIN_WIDTH,
-    maxWidth,
-    edge: "left",
-  });
+}
 
+export function PreviewPanelShell(props: PreviewPanelShellProps) {
+  if (props.inlineSize) {
+    return <PreviewPanelShellFrame {...props} inlineSize={props.inlineSize} />;
+  }
+
+  return <ResizablePreviewPanelShell {...props} />;
+}
+
+function ResizablePreviewPanelShell(props: PreviewPanelShellProps) {
+  const inlineSize = usePreviewPanelInlineSize({
+    enabled: props.mode === "inline" && !props.maximized,
+    widthStorageKey: props.widthStorageKey,
+    defaultWidth: props.defaultWidth,
+  });
+  return <PreviewPanelShellFrame {...props} inlineSize={inlineSize} />;
+}
+
+// Prefers the element focus entered the panel from, falling back to the panel toggle.
+function returnFocus(host: HTMLElement, origin: HTMLElement | null) {
+  const { ownerDocument } = host;
+  // focus() is a no-op on a disabled origin, so activeElement says whether it took.
+  if (origin?.isConnected && !host.contains(origin) && canReturnFocusTo(origin)) {
+    origin.focus({ preventScroll: true });
+    if (ownerDocument.activeElement === origin) return true;
+  }
+  const toggle = ownerDocument.querySelector<HTMLButtonElement>("[data-right-panel-toggle]");
+  toggle?.focus();
+  return toggle !== null && ownerDocument.activeElement === toggle;
+}
+
+// A pointer press on the toggle takes focus from the panel before its click closes it, and
+// unmounting the panel moves the toggle, which drops that focus to the body.
+function holdsPanelFocus(host: HTMLElement, pressedToggle: HTMLElement | null) {
+  const { activeElement, body } = host.ownerDocument;
+  return (
+    host.contains(activeElement) ||
+    (pressedToggle !== null && (activeElement === pressedToggle || activeElement === body))
+  );
+}
+
+function PreviewPanelShellFrame(
+  props: PreviewPanelShellProps & { inlineSize: PreviewPanelInlineSize },
+) {
+  const gt = useGT();
+  const panelArea = workspaceAreaProps("panel", 4, props.workspaceLabel ?? gt`Workspace panel`);
+  const isInline = props.mode === "inline";
+  const collapsible = isInline && props.open !== undefined;
+  const restoreFocusOnUnmount = props.restoreFocusOnUnmount ?? collapsible;
+  const open = props.open ?? true;
+  const maximized = props.maximized ?? false;
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  const returnedFocus = useRef(false);
+  const focusOrigin = useRef<HTMLElement | null>(null);
+  const lastBlurred = useRef<EventTarget | null>(null);
+  const pressedToggle = useRef<HTMLElement | null>(null);
+  const { width, handlers, observeRow } = props.inlineSize;
+  // Width animates only for an open or close. Any other width change disables
+  // the transition in the same commit that changes the width, so the browser
+  // never starts one; the next open or close re-enables it in its own commit,
+  // so nothing waits for a paint.
+  const [widthTransition, setWidthTransition] = useState(() => ({
+    open,
+    width,
+    maximized,
+    enabled: true,
+  }));
+  if (
+    widthTransition.open !== open ||
+    widthTransition.width !== width ||
+    widthTransition.maximized !== maximized
+  ) {
+    setWidthTransition({
+      open,
+      width,
+      maximized,
+      enabled: widthTransition.open !== open,
+    });
+  }
+  const suppressWidthTransition = collapsible && !widthTransition.enabled;
+  const attachHost = (host: HTMLDivElement) => {
+    hostRef.current = host;
+    const stopObservingRow = observeRow(host);
+    return () => {
+      hostRef.current = null;
+      stopObservingRow();
+    };
+  };
+  // React focus events, unlike a listener added in attachHost, also see content that focuses
+  // itself while mounting (a terminal does, from a ref that attaches before the host's).
+  // Focus moving within the panel, portalled menus included, first blurs an element of it.
+  const rememberFocusOrigin = (event: FocusEvent<HTMLDivElement>) => {
+    const from = event.relatedTarget;
+    if (from === null || from === lastBlurred.current) return;
+    focusOrigin.current = isHTMLElementOfAnyWindow(from) ? from : null;
+  };
+  // oxlint-disable-next-line notcodex/no-unreasoned-state-sync -- on unmount, returns DOM focus to where it came from if removal dropped it on the body
+  useLayoutEffect(() => {
+    const host = hostRef.current;
+    if (!host || !restoreFocusOnUnmount) return;
+    return () => {
+      const heldFocus = holdsPanelFocus(host, pressedToggle.current);
+      if (!heldFocus && !returnedFocus.current) return;
+      const toggle = heldFocus ? pressedToggle.current : null;
+      const origin = focusOrigin.current;
+      // Unmount moves the toggle; restore focus at its committed location if removal sent focus to body.
+      queueMicrotask(() => {
+        const active = host.ownerDocument.activeElement;
+        if (active === host.ownerDocument.body || (toggle !== null && active === toggle)) {
+          returnFocus(
+            host,
+            typeof restoreFocusOnUnmount === "function" ? restoreFocusOnUnmount(origin) : origin,
+          );
+        }
+      });
+    };
+  }, [restoreFocusOnUnmount, hostRef]);
+  // oxlint-disable-next-line notcodex/no-unreasoned-state-sync -- moves focus out of the host and sets inert on it before a collapse paints
+  useLayoutEffect(() => {
+    const host = hostRef.current;
+    if (!host) return;
+    const collapsed = collapsible && !open;
+    if (!collapsed) returnedFocus.current = false;
+    // Move focus before making its current owner inert, while the toggle is reachable.
+    if (collapsed && holdsPanelFocus(host, pressedToggle.current)) {
+      returnedFocus.current = returnFocus(host, focusOrigin.current);
+    }
+    // An origin and a press belong to one open; the next one records its own.
+    if (collapsed) {
+      focusOrigin.current = null;
+      pressedToggle.current = null;
+    }
+    host.toggleAttribute("inert", collapsed);
+  }, [collapsible, open, hostRef]);
   return (
     <div
-      ref={panelRef}
+      ref={attachHost}
+      onFocus={rememberFocusOrigin}
+      onBlur={(event) => {
+        lastBlurred.current = event.target;
+        const to = event.relatedTarget;
+        // :active is set by the press itself, so keyboard focus on the toggle keeps it.
+        pressedToggle.current =
+          isHTMLElementOfAnyWindow(to) && to.matches("[data-right-panel-toggle]:active")
+            ? to
+            : null;
+      }}
+      {...(props.workspaceArea ? panelArea : {})}
+      data-workspace-focus-key={props.workspaceFocusKey}
+      data-workspace-unavailable={collapsible && !open ? "true" : undefined}
+      onMouseDown={props.onMouseDown}
+      onMouseUp={props.onMouseUp}
       className={cn(
         "relative flex h-full min-h-0 min-w-0 max-w-full flex-col self-stretch bg-background",
         isInline
-          ? props.maximized
-            ? "flex-1 border-l border-border"
+          ? maximized
+            ? // Maximizing meets the sidebar border or window edge; omit the duplicate border.
+              "flex-1"
             : "shrink-0 border-l border-border"
           : "w-full",
+        collapsible &&
+          "[[data-panel-animations=true]_&]:transition-[width] [[data-panel-animations=true]_&]:duration-(--panel-animation-duration) [[data-panel-animations=true]_&]:ease-out",
+        collapsible && open && "[[data-panel-animations=true]_&]:starting:w-0!",
+        collapsible && !open && "pointer-events-none",
       )}
-      style={isInline && !props.maximized ? { width: `${width}px` } : undefined}
+      style={
+        isInline
+          ? ({
+              [RESIZABLE_WIDTH_PROPERTY]: `${width}px`,
+              width: maximized
+                ? "100%"
+                : collapsible && !open
+                  ? "0px"
+                  : `var(${RESIZABLE_WIDTH_PROPERTY})`,
+              transitionDuration: suppressWidthTransition ? "0ms" : undefined,
+            } as CSSProperties)
+          : undefined
+      }
       data-preview-panel-mode={props.mode}
-      data-preview-panel-maximized={props.maximized ? "true" : "false"}
+      data-preview-panel-maximized={maximized ? "true" : "false"}
     >
-      {isInline && !props.maximized ? <RightPanelResizeHandle handlers={handlers} /> : null}
-      {useDragRegion ? <div className="electron-drag-region h-0 w-full" aria-hidden /> : null}
-      {props.children}
+      {isInline && !maximized ? <RightPanelResizeHandle handlers={handlers} /> : null}
+      {/* Content stays pinned to the right edge, so closing uncovers the chat
+          instead of sliding the tab bar under the title bar controls. The width
+          is passed through explicitly because the property does not inherit. */}
+      <div
+        className={cn(
+          "h-full min-h-0 w-full",
+          collapsible && "overflow-clip",
+          collapsible && !maximized && "flex justify-end [--resizable-width:inherit]",
+        )}
+      >
+        <div
+          className={cn(
+            "flex h-full min-h-0 min-w-0 flex-col",
+            collapsible && !maximized && "shrink-0 [--resizable-width:inherit]",
+          )}
+          style={
+            collapsible && !maximized
+              ? { width: `calc(var(${RESIZABLE_WIDTH_PROPERTY}) - 1px)` }
+              : undefined
+          }
+        >
+          {props.children}
+        </div>
+      </div>
     </div>
   );
-}
-
-/**
- * Track the width of the flex container shared by chat and the preview panel.
- * This accounts for the resizable app sidebar as well as OS-window changes,
- * so the panel cannot consume space that is unavailable to ChatView.
- */
-function useContainerClampedMaxWidth(panelRef: RefObject<HTMLDivElement | null>): number {
-  const [containerWidth, setContainerWidth] = useState(() =>
-    typeof window === "undefined" ? 1280 : window.innerWidth,
-  );
-
-  useEffect(() => {
-    const container = panelRef.current?.parentElement;
-    if (!container) return;
-
-    const updateWidth = (width: number) => {
-      if (width <= 0) return;
-      setContainerWidth((currentWidth) => (currentWidth === width ? currentWidth : width));
-    };
-
-    const measure = () => updateWidth(container.getBoundingClientRect().width);
-    measure();
-
-    if (typeof ResizeObserver === "undefined") {
-      window.addEventListener("resize", measure);
-      return () => window.removeEventListener("resize", measure);
-    }
-
-    const observer = new ResizeObserver((entries) => {
-      const entry = entries.find(({ target }) => target === container);
-      updateWidth(entry?.contentRect.width ?? container.getBoundingClientRect().width);
-    });
-    observer.observe(container);
-
-    return () => {
-      observer.disconnect();
-    };
-  }, [panelRef]);
-
-  return getPreviewPanelMaxWidth(containerWidth);
 }

@@ -1,4 +1,4 @@
-import type { ModelSelection } from "@notcodex/contracts";
+import type { ModelSelection } from "@notcodex/contracts/modelSelection";
 import {
   getModelSelectionBooleanOptionValue,
   getModelSelectionStringOptionValue,

@@ -6,10 +6,14 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Queue from "effect/Queue";
+import * as PubSub from "effect/PubSub";
 import * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
-export class LiveStreamBufferError extends Schema.TaggedErrorClass<LiveStreamBufferError>()(
+import { type StreamingTextSource, streamingTextSource } from "./streamingText.ts";
+
+export class LiveStreamBufferError extends Schema.TaggedError<LiveStreamBufferError>()(
   "LiveStreamBufferError",
   { message: Schema.String },
 ) {}
@@ -23,10 +27,9 @@ export interface RetainedLiveItem<A> {
 }
 
 // Escapes grow a string past its UTF-8 length: newlines double, control characters and lone surrogates take six bytes.
-// oxlint-disable-next-line no-control-regex -- JSON requires escapes for the entire C0 range.
 const JSON_STRING_ESCAPE = /["\\\u0000-\u001f]/;
 
-function jsonStringBytes(value: string): number {
+export function jsonStringBytes(value: string): number {
   const len = value.length;
   // Short strings (object keys, IDs, statuses) avoid regex + native Buffer.byteLength FFI overhead;
   // longer payloads use V8's SIMD-accelerated regex/Buffer/JSON.stringify paths.
@@ -62,9 +65,29 @@ function jsonStringBytes(value: string): number {
     : 2 + Buffer.byteLength(value);
 }
 
-const MAX_ESTIMATE_DEPTH = 32;
+/** Sizes `text`, measuring only what its source has gained since it was last sized. */
+function appendedJsonStringBytes(source: StreamingTextSource, text: string): number {
+  const start = source.sizedLength;
+  if (text.length < start) return jsonStringBytes(text);
+  if (text.length > start) {
+    const before = start === 0 ? 0 : text.charCodeAt(start - 1);
+    const after = text.charCodeAt(start);
+    // Sized apart, the halves of a surrogate pair count six bytes each; the pair takes four.
+    const splitPair = before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff;
+    source.sizedBytes += jsonStringBytes(text.slice(start)) - 2 - (splitPair ? 8 : 0);
+    source.sizedLength = text.length;
+  }
+  return source.sizedBytes;
+}
 
-function estimateJsonBytes(value: unknown, depth = 0): number {
+const MAX_ESTIMATE_DEPTH = 32;
+// Cache immutable domain events and payloads nested inside per-subscriber stream wrappers.
+const NESTED_CACHE_MAX_DEPTH = 2;
+
+// Immutable events are shared across subscribers; cache sizes without retaining events or serialized copies.
+const serializedSizes = new WeakMap<object, number>();
+
+export function estimateJsonBytes(value: unknown, depth = 0, cacheNested = false): number {
   switch (typeof value) {
     case "string":
       return jsonStringBytes(value);
@@ -90,7 +113,7 @@ function estimateJsonBytes(value: unknown, depth = 0): number {
       if (depth > MAX_ESTIMATE_DEPTH) return Buffer.byteLength(JSON.stringify(value) ?? "");
       if (DateTime.isDateTime(value)) return 26;
       if ("toJSON" in value && typeof value.toJSON === "function") {
-        return estimateJsonBytes(value.toJSON(), depth + 1);
+        return estimateJsonBytes(value.toJSON(), depth + 1, false);
       }
       if (Array.isArray(value)) {
         let total = 2;
@@ -100,9 +123,15 @@ function estimateJsonBytes(value: unknown, depth = 0): number {
           total +=
             entry === undefined || typeof entry === "function" || typeof entry === "symbol"
               ? 4
-              : estimateJsonBytes(entry, depth + 1);
+              : estimateJsonBytes(entry, depth + 1, cacheNested);
         }
         return total;
+      }
+      if (value instanceof Uint8Array) return 2 + value.byteLength * 2;
+      const shouldCache = cacheNested && depth > 0 && depth <= NESTED_CACHE_MAX_DEPTH;
+      if (shouldCache) {
+        const cached = serializedSizes.get(value);
+        if (cached !== undefined) return cached;
       }
       let total = 2;
       let first = true;
@@ -115,8 +144,18 @@ function estimateJsonBytes(value: unknown, depth = 0): number {
         }
         if (!first) total += 1;
         first = false;
-        total += jsonStringBytes(key) + 1 + estimateJsonBytes(entry, depth + 1);
+        const source =
+          typeof entry === "string" && (key === "text" || key === "markdown")
+            ? streamingTextSource(value)
+            : undefined;
+        total +=
+          jsonStringBytes(key) +
+          1 +
+          (source === undefined
+            ? estimateJsonBytes(entry, depth + 1, cacheNested)
+            : appendedJsonStringBytes(source, entry as string));
       }
+      if (shouldCache) serializedSizes.set(value, total);
       return total;
     }
     default:
@@ -124,22 +163,20 @@ function estimateJsonBytes(value: unknown, depth = 0): number {
   }
 }
 
-// Immutable events are shared across subscribers; cache sizes without retaining events or serialized copies.
-const serializedSizes = new WeakMap<object, number>();
-
 export function estimateSerializedBytes(value: object): number {
   const cached = serializedSizes.get(value);
   if (cached !== undefined) {
     return cached;
   }
-  const bytes = estimateJsonBytes(value, 0);
+  const bytes = estimateJsonBytes(value, 0, true);
   serializedSizes.set(value, bytes);
   return bytes;
 }
 
-export const makeLiveStreamBudget = Effect.fn("makeLiveStreamBudget")(function* (
-  limits?: LiveStreamLimits,
-) {
+export const makeLiveStreamBudget = Effect.fn("makeLiveStreamBudget")(function* (limits?: {
+  readonly maxItems?: number;
+  readonly maxSerializedBytes?: number;
+}) {
   const maxItems = limits?.maxItems ?? LIVE_STREAM_MAX_ITEMS;
   const maxSerializedBytes = limits?.maxSerializedBytes ?? LIVE_STREAM_MAX_SERIALIZED_BYTES;
   const failed = yield* Deferred.make<never, LiveStreamBufferError>();
@@ -183,12 +220,12 @@ export const makeLiveStreamBudget = Effect.fn("makeLiveStreamBudget")(function* 
     return yield* failure;
   });
 
-  const retain = <A extends object>(value: A) =>
+  const retain = <A extends object>(value: A, payload: object = value) =>
     Effect.suspend(() => {
       if (failure) {
         return Effect.fail(failure);
       }
-      const serializedBytes = estimateSerializedBytes(value);
+      const serializedBytes = estimateSerializedBytes(payload);
       const nextItems = retained.size + 1;
       const nextSerializedBytes = retainedSerializedBytes + serializedBytes;
       if (nextItems > maxItems || nextSerializedBytes > maxSerializedBytes) {
@@ -198,6 +235,39 @@ export const makeLiveStreamBudget = Effect.fn("makeLiveStreamBudget")(function* 
       retained.add(item);
       retainedSerializedBytes = nextSerializedBytes;
       return Effect.succeed(item);
+    });
+
+  const replace = <A extends object>(
+    previous: ReadonlyArray<RetainedLiveItem<unknown>>,
+    values: ReadonlyArray<A>,
+    payload: (value: A) => object = (value) => value,
+  ) =>
+    Effect.suspend(() => {
+      if (failure) {
+        return Effect.fail(failure);
+      }
+      const next = values.map((value) => ({
+        value,
+        serializedBytes: estimateSerializedBytes(payload(value)),
+      }));
+      let nextItems = retained.size + next.length;
+      let nextSerializedBytes =
+        retainedSerializedBytes + next.reduce((sum, item) => sum + item.serializedBytes, 0);
+      for (const item of previous) {
+        if (retained.has(item)) {
+          nextItems -= 1;
+          nextSerializedBytes -= item.serializedBytes;
+        }
+      }
+      if (nextItems > maxItems || nextSerializedBytes > maxSerializedBytes) {
+        return overflow(nextItems, nextSerializedBytes);
+      }
+      release(previous);
+      for (const item of next) {
+        retained.add(item);
+      }
+      retainedSerializedBytes = nextSerializedBytes;
+      return Effect.succeed(next);
     });
 
   const deliver = <A, E, R>(stream: Stream.Stream<RetainedLiveItem<A>, E, R>) =>
@@ -257,6 +327,7 @@ export const makeLiveStreamBudget = Effect.fn("makeLiveStreamBudget")(function* 
 
   return {
     retain,
+    replace,
     release,
     deliver,
     check,
@@ -277,66 +348,15 @@ const retainLiveStream = Effect.fn("LiveStreamBudget.retainLiveStream")(function
   A extends object,
   E,
   R,
->(
-  source: Stream.Stream<A, E, R>,
-  budget: LiveStreamBudget,
-  latestKey?: (item: A) => string | undefined,
-) {
+>(source: Stream.Stream<A, E, R>, budget: LiveStreamBudget) {
   const queue = yield* Queue.unbounded<
     RetainedLiveItem<A>,
     E | LiveStreamBufferError | Cause.Done
   >();
-  const scope = yield* Effect.scope;
-  const pending = new Map<string, RetainedLiveItem<A>>();
-  let pendingCount = 0;
-  let timerRunning = false;
   let closed = false;
-
-  // Pending updates share the byte and row limits with queued and in-flight
-  // items. Moving a batch into the delivery queue does not release its charge.
-  const flush = () => {
-    if (pending.size === 0) return;
-    pendingCount = 0;
-    Queue.offerAllUnsafe(queue, pending.values());
-    pending.clear();
-  };
-  const offer = Effect.fnUntraced(function* (value: A) {
-    const key = latestKey?.(value);
-    if (key === undefined) {
-      flush();
-      return yield* Queue.offer(queue, yield* budget.retain(value));
-    }
-
-    const previous = pending.get(key);
-    if (previous) {
-      pending.delete(key);
-      budget.release([previous]);
-    }
-    // Reinsertion orders the survivors by their latest event sequence.
-    const item = yield* budget.retain(value);
-    pending.set(key, item);
-    if (++pendingCount >= 512) {
-      flush();
-    } else if (!timerRunning) {
-      timerRunning = true;
-      yield* Effect.sleep("50 millis").pipe(
-        Effect.andThen(
-          Effect.sync(() => {
-            timerRunning = false;
-            flush();
-          }),
-        ),
-        Effect.interruptible,
-        Effect.forkIn(scope),
-      );
-    }
-    return true;
-  });
   const close = Effect.fn("LiveStreamBudget.close")(function* (error?: LiveStreamBufferError) {
     if (closed) return;
     closed = true;
-    budget.release(pending.values());
-    pending.clear();
     budget.release(yield* Queue.clear(queue).pipe(Effect.orElseSucceed(() => [])));
     if (error) yield* Queue.fail(queue, error);
     yield* Queue.shutdown(queue);
@@ -344,8 +364,12 @@ const retainLiveStream = Effect.fn("LiveStreamBudget.retainLiveStream")(function
   yield* Effect.addFinalizer(() => close());
   yield* budget.failed.pipe(Effect.catchTags({ LiveStreamBufferError: close }), Effect.forkScoped);
   yield* source.pipe(
-    Stream.runForEach((value) => offer(value).pipe(Effect.uninterruptible)),
-    Effect.andThen(Effect.sync(flush)),
+    Stream.runForEach((value) =>
+      budget.retain(value).pipe(
+        Effect.flatMap((item) => Queue.offer(queue, item)),
+        Effect.uninterruptible,
+      ),
+    ),
     Effect.raceFirst(budget.failed),
     Effect.exit,
     Effect.flatMap((exit) =>
@@ -356,19 +380,148 @@ const retainLiveStream = Effect.fn("LiveStreamBudget.retainLiveStream")(function
   return Stream.fromQueue(queue);
 });
 
-// Acquire before the high-water mark or snapshot read. On overflow drop this
-// subscription immediately, even if the client is still reading the replay.
-export const bufferLiveEvents = Effect.fn("bufferLiveEvents")(function* <A extends object>(
-  subscribe: Effect.Effect<Stream.Stream<A>, never, Scope.Scope>,
-  limits?: LiveStreamLimits & { readonly latestKey?: (item: A) => string | undefined },
-) {
-  const budget = yield* makeLiveStreamBudget(limits);
-  const scope = yield* Scope.fork(yield* Effect.scope);
-  const source = yield* subscribe.pipe(Scope.provide(scope));
-  const buffered = yield* retainLiveStream(
-    source.pipe(Stream.ensuring(Scope.close(scope, Exit.void))),
-    budget,
-    limits?.latestKey,
+/** Coalesce queued full states; delivered states stay charged until the next pull ACKs them. */
+export const bufferLatestLiveStream = <A extends { readonly sequence: number }, E, R>(
+  source: Stream.Stream<A, E, R>,
+  key: (value: A) => string,
+  limits?: LiveStreamLimits,
+) =>
+  Stream.unwrap(
+    Effect.gen(function* () {
+      const budget = yield* makeLiveStreamBudget(limits);
+      const ready = yield* Queue.bounded<void, E | LiveStreamBufferError | Cause.Done>(1);
+      const mutex = yield* Semaphore.make(1);
+      const pending = new Map<string, RetainedLiveItem<A>>();
+      let closed = false;
+      const close = (error?: LiveStreamBufferError) =>
+        mutex.withPermit(
+          Effect.gen(function* () {
+            if (closed) return;
+            closed = true;
+            budget.release(pending.values());
+            pending.clear();
+            if (error) yield* Queue.fail(ready, error);
+            yield* Queue.shutdown(ready);
+          }),
+        );
+      yield* Effect.addFinalizer(() => close());
+      yield* budget.failed.pipe(
+        Effect.catchTags({ LiveStreamBufferError: close }),
+        Effect.forkScoped,
+      );
+      yield* source.pipe(
+        Stream.runForEach((value) =>
+          mutex.withPermit(
+            Effect.gen(function* () {
+              yield* budget.check;
+              if (closed) return;
+              const identity = key(value);
+              const previous = pending.get(identity);
+              if (previous && previous.value.sequence >= value.sequence) return;
+              const wasEmpty = pending.size === 0;
+              const [item] = yield* budget.replace(previous ? [previous] : [], [value]);
+              pending.set(identity, item!);
+              // Only the empty-to-nonempty transition needs a wakeup; replacements
+              // must not leave another token after this batch has drained.
+              if (wasEmpty) yield* Queue.offer(ready, undefined);
+            }).pipe(Effect.uninterruptible),
+          ),
+        ),
+        Effect.raceFirst(budget.failed),
+        Effect.exit,
+        Effect.flatMap((exit) =>
+          Exit.isFailure(exit) ? Queue.failCause(ready, exit.cause) : Queue.end(ready),
+        ),
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      return budget.deliver(
+        Stream.fromPull(
+          Effect.succeed(
+            Queue.take(ready).pipe(
+              Effect.andThen(
+                mutex.withPermit(
+                  Effect.sync(() => {
+                    const items = Array.from(pending.values()).sort(
+                      (left, right) => left.value.sequence - right.value.sequence,
+                    );
+                    pending.clear();
+                    // Moving to delivery preserves the budget charge until ACK.
+                    return items as Arr.NonEmptyArray<RetainedLiveItem<A>>;
+                  }),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }),
   );
-  return budget.deliver(buffered);
-});
+
+/**
+ * Subscribe and start draining before reading the high-water mark. A blocked
+ * catch-up query or an unacknowledged replay batch must not strand an unbounded
+ * PubSub subscription.
+ */
+type ReplayLiveInput<A extends { readonly sequence: number }, E, R> = {
+  readonly subscribe: Effect.Effect<PubSub.Subscription<A>, never, Scope.Scope>;
+  readonly latestSequence: Effect.Effect<number, E, R>;
+  readonly replay: (throughSequence: number) => Stream.Stream<A, E, R>;
+  readonly afterSequence?: number;
+  readonly filter?: (event: A) => boolean;
+};
+
+export const replayAndBufferProjectedLiveEvents = <
+  A extends { readonly sequence: number },
+  B extends { readonly sequence: number },
+  E,
+  R,
+>(
+  input: ReplayLiveInput<A, E, R> & { readonly project: (event: A) => B },
+  limits?: LiveStreamLimits,
+) =>
+  Stream.unwrap(
+    Effect.gen(function* () {
+      const budget = yield* makeLiveStreamBudget(limits);
+      const subscriptionScope = yield* Scope.fork(yield* Effect.scope);
+      const subscription = yield* input.subscribe.pipe(Scope.provide(subscriptionScope));
+      let throughSequence = input.afterSequence ?? 0;
+      const live = yield* retainLiveStream(
+        // Take one event at a time so no uncharged PubSub batch is retained.
+        Stream.fromEffectRepeat(PubSub.take(subscription)).pipe(
+          Stream.filter(
+            (event) => event.sequence > throughSequence && (input.filter?.(event) ?? true),
+          ),
+          Stream.map(input.project),
+          Stream.ensuring(Scope.close(subscriptionScope, Exit.void)),
+        ),
+        budget,
+      );
+      const replay = Stream.unwrap(
+        input.latestSequence.pipe(
+          Effect.map((highWater) => {
+            throughSequence = Math.max(highWater, input.afterSequence ?? 0);
+            return input.replay(highWater).pipe(
+              // The finite database page is independent of the live tail.
+              // Charge only the item being delivered so a fast reader can
+              // consume a page larger than the budget without overflowing.
+              Stream.filter((event) => input.filter?.(event) ?? true),
+              Stream.rechunk(1),
+              Stream.mapEffect((event) => budget.retain(input.project(event))),
+            );
+          }),
+        ),
+      );
+      return budget.deliver(
+        Stream.concat(
+          replay,
+          live.pipe(
+            Stream.filter((item) => {
+              if (item.value.sequence > throughSequence) return true;
+              budget.release([item]);
+              return false;
+            }),
+          ),
+        ),
+      );
+    }),
+  );

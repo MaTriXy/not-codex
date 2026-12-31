@@ -1,174 +1,90 @@
 import type {
-  PullRequestDetail,
   ThreadLinkedPullRequest,
-  VcsStatusResult,
-} from "@notcodex/contracts";
-import { matchesLinkedPullRequestUrl, parseChangeRequestUrl } from "./sourceControl.ts";
+  ThreadPullRequestLink,
+} from "@notcodex/contracts/threadPullRequest";
 
-export type PullRequestStatusDetail = Pick<
-  PullRequestDetail,
-  | "number"
-  | "title"
-  | "url"
-  | "baseBranch"
-  | "headBranch"
-  | "state"
-  | "mergedAt"
-  | "closedAt"
-  | "stack"
-  | "isCrossRepository"
->;
+import { parseUrl } from "./url.ts";
 
-export function pullRequestDetailToVcsStatus(
-  detail: PullRequestStatusDetail,
-): NonNullable<VcsStatusResult["pr"]> {
-  const terminalAt =
-    detail.state === "merged"
-      ? detail.mergedAt
-      : detail.state === "closed"
-        ? detail.closedAt
-        : null;
-  return {
-    number: detail.number,
-    title: detail.title,
-    url: detail.url,
-    baseRef: detail.baseBranch,
-    headRef: detail.headBranch,
-    ...(detail.stack ? { stack: detail.stack } : {}),
-    ...(detail.isCrossRepository !== undefined
-      ? { isCrossRepository: detail.isCrossRepository }
-      : {}),
-    ...(terminalAt ? { terminalAt } : {}),
-    state: detail.state,
-  };
+/** Tombstones prevent sync from re-adding hidden members. */
+export function visibleThreadPullRequests(
+  links: ReadonlyArray<ThreadPullRequestLink>,
+): ReadonlyArray<ThreadPullRequestLink> {
+  const isVisible = (link: ThreadPullRequestLink) => link.source !== "stack-dismissed";
+  // Keep the caller's array when nothing is dismissed, so memoized consumers stay stable.
+  return links.every(isVisible) ? links : links.filter(isVisible);
 }
 
-type PullRequest = NonNullable<VcsStatusResult["pr"]>;
-export type ThreadPullRequestStatus = Pick<
-  PullRequest,
-  "number" | "url" | "state" | "terminalAt" | "explicitlyLinked" | "isCrossRepository" | "stack"
-> &
-  Partial<Pick<PullRequest, "baseRef" | "headRef" | "title">>;
-
-export interface ThreadPullRequestRow {
-  readonly link: ThreadLinkedPullRequest;
-  readonly status: ThreadPullRequestStatus | null;
+export function threadPullRequestUpdatedAtMs(link: ThreadPullRequestLink): number {
+  const value = link.snapshot?.updatedAt ?? link.linkedAt;
+  const ms = Date.parse(value);
+  return Number.isNaN(ms) ? 0 : ms;
 }
 
-export interface ThreadPullRequestChain {
-  readonly kind: "native" | "derived";
-  readonly layers: readonly (ThreadPullRequestRow & { readonly depth: number })[];
+export interface ThreadSearchPullRequest {
+  readonly number: number;
+  readonly title: string | null;
+  /** `owner/repo#123` and the pull request URL, matched only by a whole query. */
+  readonly references: ReadonlyArray<string>;
 }
 
-export function matchesThreadPullRequest(
-  link: Pick<ThreadLinkedPullRequest, "number" | "url">,
-  status: ThreadPullRequestStatus,
-) {
-  return link.number === status.number && matchesLinkedPullRequestUrl(link, status.url);
-}
+const SEARCHED_PULL_REQUEST_TITLES = 3;
 
-/** During reconnects the live query can be missing or older than the saved result. */
-export function threadPullRequestStatus(
-  link: ThreadLinkedPullRequest,
-  detail: PullRequestDetail | null,
-) {
-  const saved =
-    link.snapshot && matchesThreadPullRequest(link, link.snapshot) ? link.snapshot : null;
-  if (!detail || detail.projectId !== link.projectId || !matchesThreadPullRequest(link, detail))
-    return saved;
-  if (
-    saved &&
-    (Date.parse(saved.updatedAt) > Date.parse(detail.updatedAt) ||
-      (saved.state === "merged" && detail.state !== "merged"))
-  )
-    return saved;
-  return { ...pullRequestDetailToVcsStatus(detail), provider: detail.provider };
-}
-
-// Always pair by identity. A slow or failed query can leave a hole in the answers.
-export function resolveThreadPullRequestChains(
-  links: readonly ThreadLinkedPullRequest[],
-  statuses: readonly (ThreadPullRequestStatus | null)[],
-): readonly ThreadPullRequestChain[] {
-  const groups = new Map<string, ThreadPullRequestRow[]>();
-  const seen = new Set<string>();
-  for (const link of links) {
-    const ref = parseChangeRequestUrl(link.url);
-    const repo = ref && ref.number === link.number ? ref.host + "/" + ref.repository : null;
-    const id = repo ? repo + "#" + link.number : link.url;
-    if (seen.has(id)) continue;
-    seen.add(id);
-    const status = repo
-      ? (statuses.find((item) => item && matchesThreadPullRequest(link, item)) ?? null)
-      : null;
-    const key = repo ?? id;
-    const rows = groups.get(key) ?? [];
-    rows.push({ link, status });
-    groups.set(key, rows);
+/** Pull requests thread search matches by number, title, and reference. */
+export function threadSearchPullRequests(thread: {
+  readonly pullRequests?: ReadonlyArray<ThreadPullRequestLink> | undefined;
+  readonly linkedPullRequest?: ThreadLinkedPullRequest | null | undefined;
+  readonly branchPullRequest?: ThreadLinkedPullRequest | null | undefined;
+}): ThreadSearchPullRequest[] {
+  const entry = (
+    link: Pick<ThreadLinkedPullRequest, "number" | "repository" | "url">,
+    title: string | null,
+  ): ThreadSearchPullRequest => ({
+    number: link.number,
+    title,
+    references: [`${link.repository}#${link.number}`, link.url],
+  });
+  const branch = thread.branchPullRequest ? [entry(thread.branchPullRequest, null)] : [];
+  if (thread.pullRequests !== undefined && thread.pullRequests.length > 0) {
+    // Every pull request matches by number and link, but only the newest few
+    // by title: a triage thread linked to dozens would match almost any word.
+    const newestFirst = visibleThreadPullRequests(thread.pullRequests)
+      .map((link, index) => ({ link, index, updatedAt: threadPullRequestUpdatedAtMs(link) }))
+      .sort((left, right) => right.updatedAt - left.updatedAt || left.index - right.index);
+    // The synced link carries the title, so the same PR from the branch would only shadow it.
+    // Match by identity, since a link can be a comment or files-tab URL; only the URL names the
+    // host, and another forge can share the repository path and number.
+    const branchPullRequest = thread.branchPullRequest;
+    const branchHost = branchPullRequest && parseUrl(branchPullRequest.url)?.host;
+    const branchLink =
+      branchPullRequest && branchHost
+        ? thread.pullRequests.find(
+            (link) =>
+              link.number === branchPullRequest.number &&
+              link.repository.toLowerCase() === branchPullRequest.repository.toLowerCase() &&
+              parseUrl(link.url)?.host === branchHost,
+          )
+        : undefined;
+    return (branchLink ? [] : branch).concat(
+      newestFirst.map(({ link }, index) => {
+        const title = index < SEARCHED_PULL_REQUEST_TITLES ? link.snapshot?.title : null;
+        const result = entry(link, title ?? null);
+        return branchPullRequest && link === branchLink && link.url !== branchPullRequest.url
+          ? { ...result, references: [...result.references, branchPullRequest.url] }
+          : result;
+      }),
+    );
   }
-  const result: ThreadPullRequestChain[] = [];
-  for (const rows of groups.values()) {
-    const native = new Map<number, ThreadPullRequestRow[]>();
-    const remaining: ThreadPullRequestRow[] = [];
-    const heads = new Map<string, ThreadPullRequestRow[]>();
-    for (const row of rows) {
-      const stack = row.status?.stack;
-      if (stack) {
-        const layers = native.get(stack.number) ?? [];
-        layers.push(row);
-        native.set(stack.number, layers);
-        continue;
-      }
-      remaining.push(row);
-      if (row.status?.headRef && !row.status.isCrossRepository) {
-        const candidates = heads.get(row.status.headRef) ?? [];
-        candidates.push(row);
-        heads.set(row.status.headRef, candidates);
-      }
-    }
-    for (const members of native.values()) {
-      members.sort((a, b) => a.status!.stack!.position - b.status!.stack!.position);
-      // A provider may still be refreshing a reordered stack.
-      if (new Set(members.map((row) => row.status!.stack!.position)).size !== members.length) {
-        for (const row of members) result.push({ kind: "native", layers: [{ ...row, depth: 0 }] });
-      } else
-        result.push({ kind: "native", layers: members.map((row, depth) => ({ ...row, depth })) });
-    }
+  return thread.linkedPullRequest ? branch.concat(entry(thread.linkedPullRequest, null)) : branch;
+}
 
-    const children = new Map<ThreadPullRequestRow, ThreadPullRequestRow[]>();
-    const roots: ThreadPullRequestRow[] = [];
-    for (const row of remaining) {
-      const candidates = (row.status?.baseRef && heads.get(row.status.baseRef)) || [];
-      const active =
-        candidates.length > 1 ? candidates.filter((c) => c.status?.state === "open") : candidates;
-      const parent = active.length === 1 ? active[0] : undefined;
-      const landed = row.status?.state !== "open" ? Date.parse(row.status?.terminalAt ?? "") : NaN;
-      if (!parent || parent === row || landed < Date.parse(parent.link.linkedAt ?? "")) {
-        roots.push(row);
-        continue;
-      }
-      const siblings = children.get(parent) ?? [];
-      siblings.push(row);
-      children.set(parent, siblings);
-    }
-    const placed = new Set<ThreadPullRequestRow>();
-    for (const root of roots) {
-      const layers: Array<ThreadPullRequestRow & { depth: number }> = [];
-      const pending = [{ row: root, depth: 0 }];
-      while (pending.length) {
-        const { row, depth } = pending.pop()!;
-        if (placed.has(row)) continue;
-        placed.add(row);
-        layers.push({ ...row, depth });
-        const next = children.get(row) ?? [];
-        for (let i = next.length - 1; i >= 0; i--)
-          pending.push({ row: next[i]!, depth: depth + 1 });
-      }
-      result.push({ kind: "derived", layers });
-    }
-    // Cycles have no trustworthy bottom. Do not transfer ownership between their members.
-    for (const row of remaining)
-      if (!placed.has(row)) result.push({ kind: "derived", layers: [{ ...row, depth: 0 }] });
-  }
-  return result;
+export function threadPullRequestSearchTerms(thread: {
+  readonly pullRequests?: ReadonlyArray<ThreadPullRequestLink> | undefined;
+  readonly linkedPullRequest?: ThreadLinkedPullRequest | null | undefined;
+  readonly branchPullRequest?: ThreadLinkedPullRequest | null | undefined;
+}): string[] {
+  return threadSearchPullRequests(thread).flatMap((pullRequest) => [
+    `#${pullRequest.number}`,
+    ...pullRequest.references,
+    ...(pullRequest.title ? [pullRequest.title] : []),
+  ]);
 }

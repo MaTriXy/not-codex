@@ -1,94 +1,51 @@
 # Claude
 
-Not Codex supports the Claude Code provider, including multiple configured Claude instances.
+Choose **Set up** on Welcome or **Settings → Providers → Claude Code**. Choose **Claude subscription** or **Anthropic Console** and sign in at claude.ai. For a remote host paste the returned code into Not Codex. Alternatively run `claude auth login` there.
 
-## Task lists
+## Multiple accounts and presets
 
-The web and desktop apps show unfinished Claude tasks above the composer.
-Select **Tasks** to see the full list. The list stays with the thread after
-a restart or `/clear`. New forks and side chats get their own lists.
+Isolate separate Claude accounts or router presets with distinct `CLAUDE_CONFIG_DIR` directories:
 
-If you set `CLAUDE_CODE_TASK_LIST_ID`, Claude uses that list instead.
-Threads with the same list ID and Claude configuration directory share tasks.
+```bash
+mkdir -p ~/.claude_personal
+CLAUDE_CONFIG_DIR=~/.claude_personal claude auth login
+```
 
-## Background work
+Add a second Claude instance with **Add provider** in **Settings → Providers**, pointing **Config folder** to `~/.claude_personal` (leave empty for the default directory). Always use `CLAUDE_CONFIG_DIR` rather than `HOME` so system keychain paths stay intact.
 
-Claude can keep a shell command or an MCP task running after a reply.
-In the web or desktop app, select **Details** in the background work banner.
-The list shows elapsed time and the command when Claude provides it.
+- Existing threads can only switch between Claude instances sharing the same config directory.
+- Put API keys and endpoint overrides in **Environment variables** (not **Launch arguments**).
+- Paths in `--settings` and `--append-system-prompt-file` expand `~` to the server's home directory; other relative paths resolve from the thread's workspace.
 
-Claude can mark a command that must finish before it can continue.
-The thread shows **Working** between replies. If you must act, such as
-signing in, the sidebar shows **Input** or **Awaiting Input**.
-Select **Details** to identify the command that needs attention.
+## Compact long conversations
 
-You can snooze a waiting thread unless it needs your input.
-You can settle the thread after Claude releases the wait or the task ends.
+Send `/compact` or set **Auto-compact after** on the instance. For threads over 200k tokens use **Settings → Providers → Advanced → Compact idle threads**. Choose **Keep** at send time for full history, or **Never** to disable idle and scheduled compaction. **Settings → Labs → Background compaction** can use tokens even for unused summaries. Set `"precomputeCompactionEnabled": false` in Claude settings to skip them.
 
-An agent can request approval after the parent replies.
-Check the agent name and the command before you approve.
-If Claude resumes an agent, an earlier run cannot use the approval for the new run.
+## Skills and MCP sign-in
 
-Select **Stop** to end the session and stop all its background work.
-Reloading the page keeps the list while the same Claude process runs.
+Use `$` for skills from `<CLAUDE_CONFIG_DIR>/skills`, project `.claude/skills` or plugins. The config directory wins name conflicts. Send `disable-model-invocation` skills one per message. Claude expands only the last skill you mention.
 
-Claude can reply when a background command finishes. Not Codex records
-that reply as a separate run. The sidebar shows **Working** when Claude
-starts the reply. You do not need to send the prompt again.
-Messages that you put on hold stay in the queue.
+For connectors added on claude.ai, sign in on claude.ai. For MCP servers in **Settings → Tools**, choose **Sign in**, approve in the browser and paste the redirect into **Finish sign-in**.
 
-## Changing the model during a reply
+## Claude in Chrome
 
-If you choose another model in the same Claude session, the current reply
-keeps its model. Claude can use the new model for the next automatic reply.
-You do not need to send another prompt.
+Install [Claude in Chrome](https://code.claude.com/docs/en/chrome) on the host and sign in to the same direct Anthropic account. New sessions can use your signed-in browser. API keys, setup tokens, Bedrock, Vertex, WSL and some organizations don't support it.
 
-Messages already in the queue keep their saved model. If Plan mode
-prevents a live change, automatic replies keep the current model.
+If detection fails add `--chrome` to **Launch arguments**. To disable, replace it with `--no-chrome` and restart the session. **Agent browser access** only controls automatic enablement.
 
-## Fast mode
+## OpenRouter and local routers
 
-If you select Fast mode, Claude can still answer at standard speed.
-Check the work log for the reason when Claude reports a fallback.
-Not Codex shows the warning once per conversation until Fast mode resumes or you send a request with Fast mode off.
+Create a separate Claude instance with its own config directory (e.g. `~/.claude_openrouter`, after running `/logout` if it had a cached Anthropic login) and set **Environment variables**:
 
-## Missing Claude conversations
+| Variable               | Value                                    |
+| ---------------------- | ---------------------------------------- |
+| `ANTHROPIC_BASE_URL`   | `https://openrouter.ai/api`              |
+| `ANTHROPIC_AUTH_TOKEN` | Your OpenRouter API key (mark Sensitive) |
+| `ANTHROPIC_API_KEY`    | Explicitly empty                         |
 
-If Claude cannot find a saved conversation, Not Codex keeps the thread
-and shows an error. It does not send the failed message again.
+Add unlisted OpenRouter models via **Add custom model** in the instance settings. See the [OpenRouter Claude Code guide](https://openrouter.ai/docs/cookbook/coding-agents/claude-code-integration) or [Claude Code Router](https://github.com/musistudio/claude-code-router) for local router setup.
 
-Send a message to start a new Claude session. Not Codex includes recent
-completed exchanges from the thread. If you used `/clear`, it includes
-only exchanges after that command. Send the failed message again if
-you still want Claude to act on it.
+**CLIProxyAPI**: To keep Claude's prompt cache working through a [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) hub:
 
-## Reduce Context Usage
-
-In Settings, open a Claude provider and set **Auto-compact after** to a token count between
-`100000` and `1000000`. Leave the field empty to use Claude Code settings.
-Claude reserves 33,000 tokens for compaction. For example, a `300000` setting on a model
-with a larger context window shows a threshold of 267,000 tokens.
-The meter hides this threshold if automatic compaction is off or the setting reaches the model limit.
-Changing this setting does not change the model limit.
-
-For calls that use an advisor, the meter shows the most recent main model usage.
-Total processed tokens can include multiple passes.
-
-On web and desktop, Not Codex offers **Resume with less context** for idle Claude threads with at least 100,000 tokens.
-The wait starts at the latest usage report. It lasts five minutes or one hour, depending on the cache lifetime Claude reports.
-If Claude omits the lifetime, Not Codex waits 70 minutes.
-Select **Compact** to accept the suggestion or **Keep full history** to dismiss it.
-
-On mobile, type your next message in the same idle Claude session.
-After the same wait, select **Compact and send** to summarize the context first.
-Use **Send** to keep the full history.
-The server queues your message until compaction finishes.
-If compaction fails, check the waiting message before you resume the queue.
-This action requires a connected server that supports compaction before sending.
-
-You can also select **Compact context** from the context meter,
-or enter `/compact` in the message composer. Claude can additionally show its native compaction
-prompt when you resume an old session.
-
-Choosing **Don't ask again** on Claude's native prompt also dismisses the Not Codex reminder for
-that Claude provider on the current environment.
+1. Add `not-codex` to `upstream.claude.header-defaults.native-entrypoints` in the hub's config. Without it, the hub rewrites Not Codex's requests, and a thread can write most of its conversation to the cache again.
+2. Then add `ENABLE_PROMPT_CACHING_1H=1` to the Claude instance's **Environment variables**. Without it, the cache lasts 5 minutes instead of 1 hour.

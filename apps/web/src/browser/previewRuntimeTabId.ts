@@ -1,7 +1,10 @@
-import type { ScopedThreadRef } from "@notcodex/contracts";
+import type { ScopedThreadRef } from "@notcodex/contracts/environment";
 
-// Older servers issue the same sequential tab IDs independently. Only the
-// desktop resources use the scoped key. Server requests keep their tab ID.
-export function previewRuntimeTabId(thread: ScopedThreadRef, tabId: string): string {
-  return JSON.stringify([thread.environmentId, thread.threadId, tabId]);
+/** Desktop ids must distinguish environments and server restarts; server tab ids are process-local. */
+export function previewRuntimeTabId(
+  threadRef: ScopedThreadRef,
+  serverEpoch: string | null,
+  tabId: string,
+): string {
+  return JSON.stringify([threadRef.environmentId, threadRef.threadId, serverEpoch, tabId]);
 }

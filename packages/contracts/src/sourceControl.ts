@@ -1,14 +1,12 @@
 import * as Schema from "effect/Schema";
-import { PositiveInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { GitRefName, NonBlankString, PositiveInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { VcsDriverKind } from "./vcs.ts";
 
-export const SourceControlProviderKind = Schema.Literals([
-  "github",
-  "gitlab",
-  "azure-devops",
-  "bitbucket",
-  "unknown",
-]);
+/** Accept unknown hosts so clients can fall back to generic presentation. */
+export const SourceControlProviderKind = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(64),
+  Schema.isPattern(/^[a-z][a-z0-9-]*$/),
+).pipe(Schema.brand("SourceControlProviderKind"));
 export type SourceControlProviderKind = typeof SourceControlProviderKind.Type;
 
 export const SourceControlProviderInfo = Schema.Struct({
@@ -26,10 +24,13 @@ export const ChangeRequest = Schema.Struct({
   number: PositiveInt,
   title: TrimmedNonEmptyString,
   url: Schema.String,
-  baseRefName: TrimmedNonEmptyString,
-  headRefName: TrimmedNonEmptyString,
+  baseRefName: GitRefName,
+  headRefName: GitRefName,
+  headSha: Schema.optional(TrimmedNonEmptyString),
   state: ChangeRequestState,
-  terminalAt: Schema.optionalKey(TrimmedNonEmptyString),
+  isDraft: Schema.optional(Schema.Boolean),
+  closedAt: Schema.optional(Schema.NullOr(Schema.String)),
+  mergedAt: Schema.optional(Schema.NullOr(Schema.String)),
   updatedAt: Schema.Option(Schema.DateTimeUtc),
   isCrossRepository: Schema.optional(Schema.Boolean),
   headRepositoryNameWithOwner: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
@@ -61,7 +62,7 @@ export type SourceControlRepositoryInfo = typeof SourceControlRepositoryInfo.Typ
 export const SourceControlRepositoryLookupInput = Schema.Struct({
   provider: SourceControlProviderKind,
   repository: TrimmedNonEmptyString,
-  cwd: Schema.optional(TrimmedNonEmptyString),
+  cwd: Schema.optional(NonBlankString),
 });
 export type SourceControlRepositoryLookupInput = typeof SourceControlRepositoryLookupInput.Type;
 
@@ -82,24 +83,35 @@ export const SourceControlCloneRepositoryResult = Schema.Struct({
 export type SourceControlCloneRepositoryResult = typeof SourceControlCloneRepositoryResult.Type;
 
 export const SourceControlPublishRepositoryInput = Schema.Struct({
-  cwd: TrimmedNonEmptyString,
+  cwd: NonBlankString,
   provider: SourceControlProviderKind,
   repository: TrimmedNonEmptyString,
   visibility: SourceControlRepositoryVisibility,
+  expectedHost: Schema.optionalKey(TrimmedNonEmptyString),
   remoteName: Schema.optional(TrimmedNonEmptyString),
   protocol: Schema.optional(SourceControlCloneProtocol),
 });
 export type SourceControlPublishRepositoryInput = typeof SourceControlPublishRepositoryInput.Type;
+
+export const SourceControlPublishHostInput = Schema.Struct({
+  cwd: NonBlankString,
+  provider: SourceControlProviderKind,
+});
+export type SourceControlPublishHostInput = typeof SourceControlPublishHostInput.Type;
+
+export const SourceControlPublishHostResult = Schema.Struct({
+  host: Schema.NullOr(TrimmedNonEmptyString),
+});
+export type SourceControlPublishHostResult = typeof SourceControlPublishHostResult.Type;
 
 export const SourceControlPublishStatus = Schema.Literals(["pushed", "remote_added"]);
 export type SourceControlPublishStatus = typeof SourceControlPublishStatus.Type;
 
 export const SourceControlPublishRepositoryResult = Schema.Struct({
   repository: SourceControlRepositoryInfo,
-  remoteName: TrimmedNonEmptyString,
+  remoteName: GitRefName,
   remoteUrl: TrimmedNonEmptyString,
-  branch: TrimmedNonEmptyString,
-  upstreamBranch: Schema.optional(TrimmedNonEmptyString),
+  branch: GitRefName,
   status: SourceControlPublishStatus,
 });
 export type SourceControlPublishRepositoryResult = typeof SourceControlPublishRepositoryResult.Type;
@@ -119,6 +131,19 @@ export const SourceControlProviderAuth = Schema.Struct({
   account: Schema.Option(TrimmedNonEmptyString),
   host: Schema.Option(TrimmedNonEmptyString),
   detail: Schema.Option(TrimmedNonEmptyString),
+  accounts: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        host: TrimmedNonEmptyString,
+        account: TrimmedNonEmptyString,
+        active: Schema.Boolean,
+        authenticated: Schema.Boolean,
+        error: Schema.optionalKey(TrimmedNonEmptyString),
+        /** Set when the login comes from a token variable such as `GH_TOKEN`, which wins over Settings. */
+        environmentVariable: Schema.optionalKey(TrimmedNonEmptyString),
+      }),
+    ),
+  ),
 });
 export type SourceControlProviderAuth = typeof SourceControlProviderAuth.Type;
 
@@ -142,6 +167,8 @@ export const SourceControlProviderDiscoveryItem = Schema.Struct({
   kind: SourceControlProviderKind,
   ...SourceControlDiscoverySharedFields,
   auth: SourceControlProviderAuth,
+  /** The server is configured to sign in through the host's app; clients offer it only then. */
+  appSignIn: Schema.optionalKey(Schema.Boolean),
 });
 export type SourceControlProviderDiscoveryItem = typeof SourceControlProviderDiscoveryItem.Type;
 
@@ -151,7 +178,19 @@ export const SourceControlDiscoveryResult = Schema.Struct({
 });
 export type SourceControlDiscoveryResult = typeof SourceControlDiscoveryResult.Type;
 
-export class SourceControlProviderError extends Schema.TaggedErrorClass<SourceControlProviderError>()(
+/** Why a host refused or could not serve a call, where the provider can tell. Reported in analytics. */
+export const SourceControlFailureReason = Schema.Literals([
+  "missing-tool",
+  "unauthenticated",
+  "forbidden",
+  "rate-limited",
+  "not-found",
+  "unreachable",
+  "invalid",
+]);
+export type SourceControlFailureReason = typeof SourceControlFailureReason.Type;
+
+export class SourceControlProviderError extends Schema.TaggedError<SourceControlProviderError>()(
   "SourceControlProviderError",
   {
     provider: SourceControlProviderKind,
@@ -160,6 +199,7 @@ export class SourceControlProviderError extends Schema.TaggedErrorClass<SourceCo
     command: Schema.optional(Schema.String),
     repository: Schema.optional(Schema.String),
     reference: Schema.optional(Schema.String),
+    reason: Schema.optional(SourceControlFailureReason),
     detail: Schema.String,
     cause: Schema.optional(Schema.Defect()),
   },
@@ -169,7 +209,71 @@ export class SourceControlProviderError extends Schema.TaggedErrorClass<SourceCo
   }
 }
 
-export class SourceControlRepositoryError extends Schema.TaggedErrorClass<SourceControlRepositoryError>()(
+export const SourceControlSignInInput = Schema.Struct({
+  provider: SourceControlProviderKind,
+  host: TrimmedNonEmptyString,
+});
+export type SourceControlSignInInput = typeof SourceControlSignInInput.Type;
+
+/** A device-flow code the user enters at `verificationUri` in any browser. */
+export const SourceControlSignInPrompt = Schema.Struct({
+  userCode: TrimmedNonEmptyString,
+  verificationUri: TrimmedNonEmptyString,
+  expiresAt: Schema.Number,
+});
+export type SourceControlSignInPrompt = typeof SourceControlSignInPrompt.Type;
+
+export const SourceControlSignInResult = Schema.Struct({
+  account: TrimmedNonEmptyString,
+});
+export type SourceControlSignInResult = typeof SourceControlSignInResult.Type;
+
+export const SourceControlSignInFailure = Schema.Literals([
+  "unsupported",
+  "not-started",
+  "cancelled",
+  "denied",
+  "expired",
+  "failed",
+]);
+export type SourceControlSignInFailure = typeof SourceControlSignInFailure.Type;
+
+export const SourceControlAppAccessInput = Schema.Struct({
+  provider: SourceControlProviderKind,
+  host: TrimmedNonEmptyString,
+  repository: TrimmedNonEmptyString,
+});
+export type SourceControlAppAccessInput = typeof SourceControlAppAccessInput.Type;
+
+/** Whether the server's forge app sign-in reaches a repository; `signed-out` when not in use. */
+export const SourceControlAppAccess = Schema.Struct({
+  status: Schema.Literals(["covered", "not-covered", "signed-out"]),
+});
+export type SourceControlAppAccess = typeof SourceControlAppAccess.Type;
+
+export const SourceControlStarredInput = Schema.Struct({
+  provider: SourceControlProviderKind,
+  host: TrimmedNonEmptyString,
+  repository: TrimmedNonEmptyString,
+});
+export type SourceControlStarredInput = typeof SourceControlStarredInput.Type;
+
+export class SourceControlSignInError extends Schema.TaggedError<SourceControlSignInError>()(
+  "SourceControlSignInError",
+  {
+    provider: SourceControlProviderKind,
+    host: Schema.String,
+    reason: SourceControlSignInFailure,
+    detail: Schema.String,
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
+  override get message(): string {
+    return this.detail;
+  }
+}
+
+export class SourceControlRepositoryError extends Schema.TaggedError<SourceControlRepositoryError>()(
   "SourceControlRepositoryError",
   {
     provider: SourceControlProviderKind,

@@ -1,31 +1,46 @@
-import * as NodeOS from "node:os";
+/**
+ * Reads the MCP servers agents load from their own config files, so Settings → Tools can offer
+ * to add them to Not Codex's list. Read-only: Not Codex never writes a provider's config.
+ */
 import {
   type AgentMcpServer,
   type AgentMcpServerSource,
-  type AgentMcpServers,
   McpServerTransport,
+} from "@notcodex/contracts/agentTools";
+import {
+  ProviderDriverKind,
   type ProviderInstanceConfig,
   type ProviderInstanceConfigMap,
+} from "@notcodex/contracts/providerInstance";
+import {
   ClaudeSettings,
   CodexSettings,
   resolveProviderInstanceEnabled,
-} from "@notcodex/contracts";
+} from "@notcodex/contracts/settings";
+import { expandHomeVariable } from "@notcodex/provider-core/server/pathExpansion";
+import * as HostProcess from "@notcodex/shared/HostProcess";
+import { workspaceRelativeFilePath } from "@notcodex/shared/path";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import { parse as parseJsonc, type ParseError } from "jsonc-parser";
+import { parse as parseJsonc } from "jsonc-parser";
 import { parse as parseToml } from "smol-toml";
 
-import { expandHomePath } from "../pathExpansion.ts";
+import { resolveClaudeHomePath } from "../provider/Drivers/ClaudeHome.ts";
 import { resolveCodexHomeLayout } from "../provider/Drivers/CodexHomeLayout.ts";
+import { deriveProviderInstanceConfigMap } from "../provider/ProviderInstanceRegistryHydration.ts";
+import * as ServerSettingsService from "../serverSettings.ts";
+import * as McpServerIcons from "./McpServerIcons.ts";
 
 /** One server as one config file states it. */
 export interface FoundMcpServer {
   readonly name: string;
   readonly transport?: McpServerTransport;
-  readonly unsupported?: NonNullable<AgentMcpServer["unsupported"]>;
+  readonly unsupported?: "sse";
   readonly valuesToEnter: ReadonlyArray<string>;
   readonly dropped: ReadonlyArray<string>;
   readonly disabled: boolean;
@@ -33,20 +48,9 @@ export interface FoundMcpServer {
   readonly project?: string;
 }
 
-const serverKey = Schema.encodeSync(
-  Schema.fromJsonString(
-    Schema.Struct({
-      name: Schema.String,
-      transport: Schema.optionalKey(McpServerTransport),
-      unsupported: Schema.optionalKey(Schema.String),
-    }),
-  ),
-);
 const decodeTransport = Schema.decodeUnknownOption(McpServerTransport);
 // Only a plain reference, alone or after an auth scheme: a fallback (`${TOKEN:-sk-…}`) or other
 // text beside it can hold the secret itself.
-const variableName = (value: string | undefined) =>
-  value && /^[A-Za-z_][A-Za-z0-9_]*$/.test(value) ? value : undefined;
 const REFERENCE = /^(?:(?:Bearer|Basic|Token) )?\$\{(?:env:)?[A-Za-z_][A-Za-z0-9_]*\}$/;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -85,26 +89,10 @@ function found(
 ): FoundMcpServer | undefined {
   if (rest.unsupported !== undefined) return { name, ...rest };
   const decoded = decodeTransport(transport);
-  if (Option.isSome(decoded)) {
-    const t = decoded.value;
-    // Plaintext command fields and URLs travel to the client. Skip likely credentials.
-    if (t.type === "http") {
-      const url = URL.parse(t.url);
-      if (!url || url.username || url.password || url.search || url.hash)
-        return { name, ...rest, unsupported: "manual" };
-    } else if (
-      [t.command, ...t.args].some((part) =>
-        /[\r\n]|(?:^|\s)(?:--?(?:api[-_]?key|token|password|secret|header|authorization|bearer|access[-_]?token)|-H)(?:\s|=|$)|https?:\/\/[^\s]+[@?#]|\x24\{[^}]+:-[^}]+\}/i.test(
-          part,
-        ),
-      )
-    )
-      return { name, ...rest, unsupported: "manual" };
-  }
   return Option.isSome(decoded) ? { name, transport: decoded.value, ...rest } : undefined;
 }
 
-// The `mcpServers` shape Claude, Cursor, Kiro, Antigravity and fx share.
+// The `mcpServers` shape Claude, Cursor (Grok Build), GitHub Copilot, Kiro, Antigravity and fx share.
 const JSON_ENTRY_KEYS = new Set([
   "type",
   "command",
@@ -160,21 +148,15 @@ function jsonServers(servers: unknown, project?: string): ReadonlyArray<FoundMcp
   return Object.entries(servers).flatMap(([name, entry]) => jsonEntry(name, entry, project) ?? []);
 }
 
-function readConfig(text: string): unknown {
-  const errors: ParseError[] = [];
-  const file: unknown = parseJsonc(text, errors, { allowTrailingComma: true });
-  return errors.length ? undefined : file;
-}
-
 /** A JSON (or JSONC) file with a top-level `mcpServers`. */
 function parseMcpServersJson(text: string): ReadonlyArray<FoundMcpServer> {
-  const file = readConfig(text);
+  const file: unknown = parseJsonc(text);
   return isRecord(file) ? jsonServers(file.mcpServers) : [];
 }
 
 /** Claude's `.claude.json`: user servers, then each project's own. */
 export function parseClaudeJson(text: string): ReadonlyArray<FoundMcpServer> {
-  const file = readConfig(text);
+  const file: unknown = parseJsonc(text);
   if (!isRecord(file)) return [];
   const projects = isRecord(file.projects) ? Object.entries(file.projects) : [];
   return [
@@ -230,9 +212,7 @@ export function parseCodexToml(text: string): ReadonlyArray<FoundMcpServer> {
       const variable = (
         typeof item === "string" ? item : isRecord(item) ? stringOf(item.name) : undefined
       )?.trim();
-      return variable && variableName(variable)
-        ? [{ name: variable, value: `\${${variable}:-}` }]
-        : [];
+      return variable ? [{ name: variable, value: `\${${variable}:-}` }] : [];
     });
     const command = stringOf(entry.command);
     if (command !== undefined) {
@@ -244,7 +224,7 @@ export function parseCodexToml(text: string): ReadonlyArray<FoundMcpServer> {
     }
     const url = stringOf(entry.url);
     if (url === undefined) return [];
-    const bearer = variableName(stringOf(entry.bearer_token_env_var)?.trim());
+    const bearer = stringOf(entry.bearer_token_env_var)?.trim();
     const headers = firstByName(
       [
         ...variables(entry.http_headers, valuesToEnter, (header) => `${header} header`, headerKey),
@@ -252,7 +232,7 @@ export function parseCodexToml(text: string): ReadonlyArray<FoundMcpServer> {
         ...(isRecord(entry.env_http_headers)
           ? Object.entries(entry.env_http_headers).flatMap(([header, variable]) => {
               const name = header.trim();
-              const reference = variableName(stringOf(variable)?.trim());
+              const reference = stringOf(variable)?.trim();
               return name && reference ? [{ name, value: `\${${reference}:-}` }] : [];
             })
           : []),
@@ -265,6 +245,7 @@ export function parseCodexToml(text: string): ReadonlyArray<FoundMcpServer> {
 
 interface ConfigFile {
   readonly agent: string;
+  readonly driver: ProviderDriverKind;
   readonly path: string;
   readonly parse: (text: string) => ReadonlyArray<FoundMcpServer>;
 }
@@ -274,7 +255,7 @@ const decodeCodexSettings = Schema.decodeUnknownOption(CodexSettings);
 
 const enabledInstances = (
   providerInstances: ProviderInstanceConfigMap,
-  driver: "claudeAgent" | "codex",
+  driver: "claudeAgent" | "codex" | "githubCopilot",
 ) =>
   Object.values(providerInstances).filter(
     (instance) => instance.driver === driver && resolveProviderInstanceEnabled(instance),
@@ -284,27 +265,29 @@ const configFiles = Effect.fn("AgentMcpServers.configFiles")(function* (
   providerInstances: ProviderInstanceConfigMap,
 ) {
   const path = yield* Path.Path;
-  const home = NodeOS.homedir();
-  const env = process.env;
+  const home = yield* HostProcess.HomeDirectory;
+  const env = yield* HostProcess.Environment;
   const dir = (variable: string, fallback: string) => {
     const value = env[variable]?.trim();
     return value === undefined || value.length === 0 ? path.join(home, fallback) : value;
   };
   // An instance's own environment can move its home, as it does when Not Codex starts the agent.
   const variable = (instance: ProviderInstanceConfig, name: string) => {
-    const entry = instance.environment?.findLast((item) => item.name === name);
-    if (entry?.sensitive) return undefined;
-    return expandHomePath((entry?.value ?? env[name] ?? "").trim());
+    const value = instance.environment?.findLast((entry) => entry.name === name)?.value;
+    return (
+      (typeof value === "string" ? expandHomeVariable(name, value, home) : env[name])?.trim() ?? ""
+    );
   };
   const claudeFiles: Array<string> = [];
   for (const instance of enabledInstances(providerInstances, "claudeAgent")) {
     const config = decodeClaudeSettings(instance.config ?? {});
     if (Option.isNone(config)) continue;
     const configDir = variable(instance, "CLAUDE_CONFIG_DIR");
-    // Our launcher migrates the legacy root file to .claude on first launch.
-    const root = config.value.homePath.trim();
-    if (!root && configDir === undefined) continue;
-    const folder = root ? path.join(expandHomePath(root), ".claude") : configDir || home;
+    // Without CLAUDE_CONFIG_DIR, Claude keeps .claude.json in the home folder, not ~/.claude.
+    const folder =
+      config.value.homePath.trim().length > 0 || configDir.length > 0
+        ? yield* resolveClaudeHomePath(config.value, { CLAUDE_CONFIG_DIR: configDir })
+        : home;
     claudeFiles.push(path.join(folder, ".claude.json"));
   }
   const codexFiles: Array<string> = [];
@@ -312,60 +295,131 @@ const configFiles = Effect.fn("AgentMcpServers.configFiles")(function* (
     const config = decodeCodexSettings(instance.config ?? {});
     if (Option.isNone(config)) continue;
     const codexHome = variable(instance, "CODEX_HOME");
-    if (!config.value.homePath.trim() && codexHome === undefined) continue;
+    // Managed Codex keeps its configured shared home and sets CODEX_HOME itself at launch.
     const settings =
-      config.value.homePath.trim().length === 0 && codexHome
+      config.value.setupMode !== "managed" &&
+      config.value.homePath.trim().length === 0 &&
+      codexHome.length > 0
         ? { ...config.value, homePath: codexHome }
         : config.value;
     // A shadow home links the shared home's config.toml.
     const layout = yield* resolveCodexHomeLayout(settings);
     codexFiles.push(path.join(layout.sharedHomePath, "config.toml"));
   }
+  const copilotHome = path.join(home, ".copilot");
+  const copilotFiles = [
+    dir("COPILOT_HOME", ".copilot"),
+    ...enabledInstances(providerInstances, "githubCopilot").map(
+      (instance) => variable(instance, "COPILOT_HOME") || copilotHome,
+    ),
+  ].map((folder) => path.join(folder, "mcp-config.json"));
   const unique = (files: Array<string>) => [...new Set(files)];
   return [
     ...unique(claudeFiles).map((file) => ({
       agent: "Claude",
+      driver: ProviderDriverKind.make("claudeAgent"),
       path: file,
       parse: parseClaudeJson,
     })),
     ...unique(codexFiles).map((file) => ({
       agent: "Codex",
+      driver: ProviderDriverKind.make("codex"),
       path: file,
       parse: parseCodexToml,
     })),
     {
-      agent: "Cursor",
+      agent: "Grok Build",
+      driver: ProviderDriverKind.make("cursor"),
       // CURSOR_CONFIG_DIR moves only Cursor's cli-config.json; it loads MCP servers from here.
       path: path.join(home, ".cursor", "mcp.json"),
       parse: parseMcpServersJson,
     },
+    ...unique(copilotFiles).map((file) => ({
+      agent: "GitHub Copilot",
+      driver: ProviderDriverKind.make("githubCopilot"),
+      path: file,
+      parse: parseMcpServersJson,
+    })),
     {
       agent: "Kiro",
+      driver: ProviderDriverKind.make("kiro"),
       path: path.join(home, ".kiro", "settings", "mcp.json"),
       parse: parseMcpServersJson,
     },
     {
       agent: "Antigravity",
+      driver: ProviderDriverKind.make("antigravity"),
       path: path.join(home, ".gemini", "antigravity", "mcp_config.json"),
       parse: parseMcpServersJson,
     },
     {
       agent: "fx",
+      driver: ProviderDriverKind.make("fx"),
       path: path.join(dir("FX_HOME", ".fx"), "mcp.json"),
       parse: parseMcpServersJson,
     },
   ] satisfies ReadonlyArray<ConfigFile>;
 });
 
-/** Read only known config files. No client-supplied paths or provider writes. */
-export const listAgentMcpServers = Effect.fn("listAgentMcpServers")(function* (
-  fs: FileSystem.FileSystem,
-  providerInstances: ProviderInstanceConfigMap,
-): Effect.fn.Return<AgentMcpServers, never, Path.Path> {
-  const home = NodeOS.homedir();
+/** Two files name the same server when everything Not Codex would save matches. */
+function sameServerKey({ name, transport, unsupported }: Omit<FoundMcpServer, "disabled">) {
+  if (transport === undefined) return [name, unsupported].join("\n");
+  const values = transport.type === "stdio" ? transport.env : transport.headers;
+  // Length-prefixed, so arguments that join to the same command line stay apart.
+  const exact = (text: string) => `${text.length}:${text}`;
+  return [
+    name,
+    transport.type,
+    ...(transport.type === "stdio" ? [transport.command, ...transport.args] : [transport.url]),
+    ...values.flatMap(({ name: key, value }) => [key, value]),
+  ]
+    .map(exact)
+    .join("");
+}
+
+export class AgentMcpServers extends Context.Service<
+  AgentMcpServers,
+  {
+    /**
+     * Every server the agents' config files name. The same server in several files is listed
+     * once, with each file it came from; a missing or unreadable file names none.
+     */
+    readonly list: Effect.Effect<{ readonly servers: ReadonlyArray<AgentMcpServer> }>;
+  }
+>()("notcodex/mcp/AgentMcpServers") {}
+
+const make = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const tilde = (file: string) =>
-    file === home || file.startsWith(`${home}${path.sep}`) ? `~${file.slice(home.length)}` : file;
+  const icons = yield* Effect.serviceOption(McpServerIcons.McpServerIcons);
+  const serverSettings = yield* ServerSettingsService.ServerSettingsService;
+  const list = Effect.fn("AgentMcpServers.list")(function* () {
+    // The instances the registry runs, project-enabled ones included. Unreadable settings name
+    // no Claude or Codex instance, so no file of theirs is offered.
+    const providerInstances = yield* serverSettings.getSettings.pipe(
+      Effect.map(deriveProviderInstanceConfigMap),
+      Effect.orElseSucceed((): ProviderInstanceConfigMap => ({})),
+    );
+    return yield* listFrom(fs, icons, providerInstances).pipe(
+      Effect.provideService(Path.Path, path),
+    );
+  });
+  return AgentMcpServers.of({ list: list() });
+});
+
+export const layer = Layer.effect(AgentMcpServers, make);
+
+const listFrom = Effect.fn("AgentMcpServers.listFrom")(function* (
+  fs: FileSystem.FileSystem,
+  icons: Option.Option<McpServerIcons.McpServerIcons["Service"]>,
+  providerInstances: ProviderInstanceConfigMap,
+) {
+  const home = yield* HostProcess.HomeDirectory;
+  const tilde = (file: string) => {
+    const relative = workspaceRelativeFilePath(file, home);
+    if (relative === null) return file;
+    return relative === "." ? "~" : `~/${relative}`;
+  };
   const merged = new Map<
     string,
     {
@@ -375,9 +429,6 @@ export const listAgentMcpServers = Effect.fn("listAgentMcpServers")(function* (
     }
   >();
   for (const config of yield* configFiles(providerInstances)) {
-    const info = yield* fs.stat(config.path).pipe(Effect.option);
-    if (Option.isNone(info) || info.value.type !== "File" || info.value.size > 16 * 1024 * 1024)
-      continue;
     const text = yield* fs.readFileString(config.path).pipe(Effect.option);
     if (Option.isNone(text)) continue;
     // A file the agent itself couldn't read either names nothing worth offering.
@@ -388,11 +439,12 @@ export const listAgentMcpServers = Effect.fn("listAgentMcpServers")(function* (
     for (const { project, disabled, ...server } of servers) {
       const source: AgentMcpServerSource = {
         agent: config.agent,
+        driver: config.driver,
         file: tilde(config.path),
         ...(project === undefined ? {} : { project: tilde(project) }),
         ...(disabled ? { disabled } : {}),
       };
-      const key = serverKey(server);
+      const key = sameServerKey(server);
       const existing = merged.get(key);
       if (existing === undefined) {
         const sources = [source];
@@ -408,5 +460,17 @@ export const listAgentMcpServers = Effect.fn("listAgentMcpServers")(function* (
     }
   }
   const servers = [...merged.values()].map(({ server }) => server);
-  return { servers };
+  if (Option.isNone(icons)) return { servers };
+  return {
+    servers: yield* Effect.forEach(
+      servers,
+      (server) =>
+        server.transport?.type !== "http"
+          ? Effect.succeed(server)
+          : icons.value
+              .iconFor(server.transport.url)
+              .pipe(Effect.map((icon) => (icon === undefined ? server : { ...server, icon }))),
+      { concurrency: 4 },
+    ),
+  };
 });

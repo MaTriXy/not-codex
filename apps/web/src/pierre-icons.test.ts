@@ -1,60 +1,48 @@
-import { assert, describe, it } from "vite-plus/test";
+import { assert, describe, expect, it } from "vite-plus/test";
 
 import {
-  hasSpecificPierreIconForFileName,
+  basenameOfPath,
   resolvePierreIconForEntry,
-  syntheticFileNameForLanguageId,
-  NOT_CODEX_PIERRE_ICONS,
+  NOT_CODEX_CORE_PIERRE_ICONS,
 } from "./pierre-icons";
 
+const iconEntryName = (entry: string | { readonly name: string }) =>
+  typeof entry === "string" ? entry : entry.name;
+
 describe("Pierre file icons", () => {
-  it("uses Pierre exact filename and complete-set extension mappings", () => {
-    assert.equal(resolvePierreIconForEntry("Dockerfile", "file")?.token, "docker");
-    assert.equal(resolvePierreIconForEntry("src/Button.tsx", "file")?.token, "react");
-    assert.equal(resolvePierreIconForEntry("vite.config.ts", "file")?.token, "vite");
-  });
-
-  it("extends Pierre with Not Codex-specific exact filename icons", () => {
-    assert.equal(
-      resolvePierreIconForEntry("package.json", "file")?.name,
-      "notcodex-file-icon-package-json",
-    );
-    assert.equal(
-      resolvePierreIconForEntry("config/tsconfig.json", "file")?.name,
-      "notcodex-file-icon-tsconfig",
-    );
-    assert.equal(resolvePierreIconForEntry("AGENTS.md", "file")?.name, "notcodex-file-icon-agents");
-    assert.equal(resolvePierreIconForEntry("CLAUDE.md", "file")?.name, "notcodex-file-icon-claude");
-    assert.equal(resolvePierreIconForEntry("README.md", "file")?.name, "notcodex-file-icon-readme");
-    assert.equal(
-      resolvePierreIconForEntry("pnpm-lock.yaml", "file")?.name,
-      "notcodex-file-icon-pnpm",
-    );
-    assert.equal(
-      resolvePierreIconForEntry("pnpm-workspace.yaml", "file")?.name,
-      "notcodex-file-icon-pnpm",
-    );
-  });
-
   it("ships every custom icon referenced by the extended resolver", () => {
-    const customIconNames = new Set(Object.values(NOT_CODEX_PIERRE_ICONS.byFileName));
+    const customIconNames = new Set(
+      [
+        ...Object.values(NOT_CODEX_CORE_PIERRE_ICONS.byFileName),
+        ...Object.values(NOT_CODEX_CORE_PIERRE_ICONS.byFileExtension),
+      ]
+        .map(iconEntryName)
+        .filter((name) => name.startsWith("notcodex-")),
+    );
     for (const iconName of customIconNames) {
-      assert.include(NOT_CODEX_PIERRE_ICONS.spriteSheet, `id="${iconName}"`);
+      assert.include(NOT_CODEX_CORE_PIERRE_ICONS.spriteSheet, `id="${iconName}"`);
     }
   });
 
-  it("uses the Pierre default icon for unknown file types", () => {
-    assert.equal(resolvePierreIconForEntry("artifact.unknown-ext", "file")?.token, "default");
-    assert.isFalse(hasSpecificPierreIconForFileName("artifact.unknown-ext"));
-  });
+  it.each([
+    ["C:\\repo\\.gitignore", "/repo/.gitignore", "file-tree-builtin-git"],
+    ["C:\\repo\\package.json", "/repo/package.json", "file-tree-builtin-npm"],
+    ["\\\\server\\share\\Dockerfile", "/repo/Dockerfile", "file-tree-builtin-docker"],
+    ["src\\config\\.prettierrc.json", "src/config/.prettierrc.json", "file-tree-builtin-prettier"],
+  ])(
+    "resolves Windows path %s to the same icon as POSIX path %s",
+    (windowsPath, posixPath, expectedIcon) => {
+      expect(resolvePierreIconForEntry(windowsPath, "file")).toEqual(
+        resolvePierreIconForEntry(posixPath, "file"),
+      );
+      expect(resolvePierreIconForEntry(windowsPath, "file")?.name).toBe(expectedIcon);
+    },
+  );
 
-  it("leaves directory rendering to the shared folder fallback", () => {
-    assert.isNull(resolvePierreIconForEntry("packages/client-runtime", "directory"));
-  });
-
-  it("normalizes common markdown fence language aliases", () => {
-    assert.equal(syntheticFileNameForLanguageId("typescript"), "file.ts");
-    assert.equal(syntheticFileNameForLanguageId("shellscript"), "file.sh");
-    assert.equal(syntheticFileNameForLanguageId("python"), "file.py");
+  it("preserves literal backslashes in POSIX paths", () => {
+    expect(basenameOfPath("src/a\\package.json")).toBe("a\\package.json");
+    expect(resolvePierreIconForEntry("/tmp/dir/a\\package.json", "file")?.name).toBe(
+      "file-tree-builtin-json",
+    );
   });
 });

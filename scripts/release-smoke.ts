@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- copies the repo to a temp dir and runs release commands with execFileSync
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -17,21 +17,60 @@ const workspaceFiles = [
   "apps/desktop/package.json",
   "apps/web/package.json",
   "apps/mobile/package.json",
-  "apps/mobile/deps/react-native-nitro-markdown-0.5.0.tgz",
-  "apps/mobile/modules/notcodex-markdown-text/package.json",
+  "apps/mobile/modules/notcodex-highlights/package.json",
+  "apps/mobile/modules/notcodex-source-text/package.json",
   "apps/mobile/modules/notcodex-review-diff/package.json",
   "apps/mobile/modules/notcodex-terminal/package.json",
+  "apps/mobile-nitro/package.json",
+  "apps/mobile-nitro/Modules/NotCodexClerk/package.json",
+  "apps/mobile-nitro/Modules/NotCodexHighlights/package.json",
+  "apps/mobile-nitro/Modules/NotCodexMarkdown/package.json",
+  "apps/mobile-nitro/Modules/NotCodexPlatform/package.json",
+  "apps/mobile-nitro/Modules/NotCodexReviewDiff/package.json",
+  "apps/mobile-nitro/Modules/NotCodexTerminal/package.json",
+  "apps/mobile-nitro/Modules/NotCodexUIKit/package.json",
+  "apps/mobile-nitro/Modules/NotCodexVoice/package.json",
+  "apps/docs/package.json",
   "apps/marketing/package.json",
   "infra/relay/package.json",
   "oxlint-plugin-notcodex/package.json",
+  "packages/audio-cpp/package.json",
   "packages/client-runtime/package.json",
   "packages/contracts/package.json",
   "packages/shared/package.json",
   "packages/ssh/package.json",
   "packages/tailscale/package.json",
+  "packages/terminal-ghostty/package.json",
+  "packages/provider-core/package.json",
+  "packages/provider-testing/package.json",
+  "packages/provider-pi/package.json",
+  "packages/provider-acp/package.json",
+  "packages/provider-acp-registry/package.json",
+  "packages/provider-copilot/package.json",
+  "packages/provider-cursor/package.json",
+  "packages/provider-fx/package.json",
+  "packages/provider-kiro/package.json",
+  "packages/provider-muse/package.json",
+  "packages/provider-opencode/package.json",
+  "packages/issue-tracker-jira/package.json",
+  "packages/issue-tracker-linear/package.json",
+  "packages/secret-provider-core/package.json",
+  "packages/secret-provider-definitions/package.json",
+  "packages/secret-provider-onepassword/package.json",
+  "packages/source-control-azure-devops/package.json",
+  "packages/source-control-bitbucket/package.json",
+  "packages/source-control-bitbucket-data-center/package.json",
+  "packages/source-control-core/package.json",
+  "packages/source-control-cursor-origin/package.json",
+  "packages/source-control-definitions/package.json",
+  "packages/source-control-forgejo/package.json",
+  "packages/source-control-gitcafe/package.json",
+  "packages/source-control-github/package.json",
+  "packages/source-control-gitlab/package.json",
+  "packages/source-control-tanstack-source/package.json",
+  "packages/source-control-testing/package.json",
   "packages/effect-acp/package.json",
   "packages/effect-codex-app-server/package.json",
-  "packages/effect-pi-rpc/package.json",
   "scripts/package.json",
 ] as const;
 
@@ -41,6 +80,14 @@ function copyWorkspaceManifestFixture(targetRoot: string): void {
     const destinationPath = NodePath.resolve(targetRoot, relativePath);
     NodeFS.mkdirSync(NodePath.dirname(destinationPath), { recursive: true });
     NodeFS.cpSync(sourcePath, destinationPath);
+  }
+
+  // Fork tarballs that file: dependencies install from.
+  for (const forks of ["apps/mobile/deps", "apps/web/deps"]) {
+    const source = NodePath.resolve(repoRoot, forks);
+    if (NodeFS.existsSync(source)) {
+      NodeFS.cpSync(source, NodePath.resolve(targetRoot, forks), { recursive: true });
+    }
   }
 
   const patchesDirectory = NodePath.resolve(repoRoot, "patches");
@@ -60,13 +107,13 @@ function writeMacManifestFixtures(targetRoot: string): { arm64Path: string; x64P
     arm64Path,
     `version: 9.9.9-smoke.0
 files:
-  - url: Not Codex-Code-9.9.9-smoke.0-arm64.zip
+  - url: Not-Codex-9.9.9-smoke.0-arm64.zip
     sha512: arm64zip
     size: 125621344
-  - url: Not Codex-Code-9.9.9-smoke.0-arm64.dmg
+  - url: Not-Codex-9.9.9-smoke.0-arm64.dmg
     sha512: arm64dmg
     size: 131754935
-path: Not Codex-Code-9.9.9-smoke.0-arm64.zip
+path: Not-Codex-9.9.9-smoke.0-arm64.zip
 sha512: arm64zip
 releaseDate: '2026-03-08T10:32:14.587Z'
 `,
@@ -76,13 +123,13 @@ releaseDate: '2026-03-08T10:32:14.587Z'
     x64Path,
     `version: 9.9.9-smoke.0
 files:
-  - url: Not Codex-Code-9.9.9-smoke.0-x64.zip
+  - url: Not-Codex-9.9.9-smoke.0-x64.zip
     sha512: x64zip
     size: 132000112
-  - url: Not Codex-Code-9.9.9-smoke.0-x64.dmg
+  - url: Not-Codex-9.9.9-smoke.0-x64.dmg
     sha512: x64dmg
     size: 138148807
-path: Not Codex-Code-9.9.9-smoke.0-x64.zip
+path: Not-Codex-9.9.9-smoke.0-x64.zip
 sha512: x64zip
 releaseDate: '2026-03-08T10:36:07.540Z'
 `,
@@ -105,13 +152,13 @@ function writeWindowsManifestFixtures(
     arm64Path,
     `version: 9.9.9-smoke.0
 files:
-  - url: Not Codex-Code-9.9.9-smoke.0-arm64.exe
+  - url: Not-Codex-9.9.9-smoke.0-arm64.exe
     sha512: arm64exe
     size: 126621344
-  - url: Not Codex-Code-9.9.9-smoke.0-arm64.exe.blockmap
+  - url: Not-Codex-9.9.9-smoke.0-arm64.exe.blockmap
     sha512: arm64blockmap
     size: 152344
-path: Not Codex-Code-9.9.9-smoke.0-arm64.exe
+path: Not-Codex-9.9.9-smoke.0-arm64.exe
 sha512: arm64exe
 releaseDate: '2026-03-08T10:32:14.587Z'
 `,
@@ -121,13 +168,13 @@ releaseDate: '2026-03-08T10:32:14.587Z'
     x64Path,
     `version: 9.9.9-smoke.0
 files:
-  - url: Not Codex-Code-9.9.9-smoke.0-x64.exe
+  - url: Not-Codex-9.9.9-smoke.0-x64.exe
     sha512: x64exe
     size: 132000112
-  - url: Not Codex-Code-9.9.9-smoke.0-x64.exe.blockmap
+  - url: Not-Codex-9.9.9-smoke.0-x64.exe.blockmap
     sha512: x64blockmap
     size: 160112
-path: Not Codex-Code-9.9.9-smoke.0-x64.exe
+path: Not-Codex-9.9.9-smoke.0-x64.exe
 sha512: x64exe
 releaseDate: '2026-03-08T10:36:07.540Z'
 `,
@@ -189,6 +236,12 @@ function assertMissing(path: string, message: string): void {
 const tempRoot = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "notcodex-release-smoke-"));
 
 try {
+  NodeChildProcess.execFileSync(
+    process.execPath,
+    ["--test", NodePath.resolve(repoRoot, ".github/scripts/relay-state-output.test.cjs")],
+    { stdio: "inherit" },
+  );
+
   copyWorkspaceManifestFixture(tempRoot);
 
   NodeChildProcess.execFileSync(
@@ -222,68 +275,7 @@ try {
     assertPackageVersion(NodePath.resolve(tempRoot, relativePath), "9.9.9-smoke.0");
   }
 
-  const nightlyReleaseMetadata = NodeChildProcess.execFileSync(
-    process.execPath,
-    [
-      NodePath.resolve(repoRoot, "scripts/resolve-nightly-release.ts"),
-      "--date",
-      "20260413",
-      "--run-number",
-      "321",
-      "--sha",
-      "abcdef1234567890",
-      "--root",
-      tempRoot,
-    ],
-    {
-      cwd: repoRoot,
-      encoding: "utf8",
-    },
-  );
-  assertContains(
-    nightlyReleaseMetadata,
-    "version=9.9.10-nightly.20260413.321",
-    "Expected nightly metadata to contain the derived nightly version.",
-  );
-  assertContains(
-    nightlyReleaseMetadata,
-    "tag=v9.9.10-nightly.20260413.321",
-    "Expected nightly metadata to contain the derived nightly tag.",
-  );
-  assertContains(
-    nightlyReleaseMetadata,
-    "name=Not Codex Nightly 9.9.10-nightly.20260413.321 (abcdef123456)",
-    "Expected nightly metadata to include the short commit SHA in the release name.",
-  );
-
   const { arm64Path, x64Path } = writeMacManifestFixtures(tempRoot);
-  NodeChildProcess.execFileSync(
-    process.execPath,
-    [
-      NodePath.resolve(repoRoot, "scripts/merge-update-manifests.ts"),
-      "--platform",
-      "mac",
-      arm64Path,
-      x64Path,
-    ],
-    {
-      cwd: repoRoot,
-      stdio: "inherit",
-    },
-  );
-
-  const mergedManifest = NodeFS.readFileSync(arm64Path, "utf8");
-  assertContains(
-    mergedManifest,
-    "Not Codex-Code-9.9.9-smoke.0-arm64.zip",
-    "Merged manifest is missing the arm64 asset.",
-  );
-  assertContains(
-    mergedManifest,
-    "Not Codex-Code-9.9.9-smoke.0-x64.zip",
-    "Merged manifest is missing the x64 asset.",
-  );
-
   const { arm64Path: winArm64Path, x64Path: winX64Path } = writeWindowsManifestFixtures(
     tempRoot,
     "latest",
@@ -298,38 +290,10 @@ try {
   const { arm64Path: winDebugArm64Path, x64Path: winDebugX64Path } =
     writeWindowsBuilderDebugFixtures(tempRoot);
   NodeChildProcess.execFileSync(
-    "bash",
+    process.execPath,
     [
-      "-lc",
-      `
-        release_assets_dir=${JSON.stringify(NodePath.resolve(tempRoot, "release-assets"))}
-        shopt -s nullglob
-        found_windows_manifest=false
-        for x64_manifest in "$release_assets_dir"/*-win-x64.yml; do
-          if [[ "$(basename "$x64_manifest")" == builder-debug-* ]]; then
-            continue
-          fi
-
-          arm64_manifest="\${x64_manifest/-x64.yml/-arm64.yml}"
-          output_manifest="\${x64_manifest/-win-x64.yml/.yml}"
-          if [[ ! -f "$arm64_manifest" ]]; then
-            echo "Missing matching arm64 Windows manifest for $x64_manifest" >&2
-            exit 1
-          fi
-
-          found_windows_manifest=true
-          ${JSON.stringify(process.execPath)} ${JSON.stringify(NodePath.resolve(repoRoot, "scripts/merge-update-manifests.ts"))} --platform win \
-            "$arm64_manifest" \
-            "$x64_manifest" \
-            "$output_manifest"
-          rm -f "$arm64_manifest" "$x64_manifest"
-        done
-
-        if [[ "$found_windows_manifest" != true ]]; then
-          echo "No Windows updater manifests found to merge." >&2
-          exit 1
-        fi
-      `,
+      NodePath.resolve(repoRoot, "scripts/merge-release-update-manifests.ts"),
+      NodePath.resolve(tempRoot, "release-assets"),
     ],
     {
       cwd: repoRoot,
@@ -337,15 +301,28 @@ try {
     },
   );
 
+  const mergedManifest = NodeFS.readFileSync(arm64Path, "utf8");
+  assertContains(
+    mergedManifest,
+    "Not-Codex-9.9.9-smoke.0-arm64.zip",
+    "Merged manifest is missing the arm64 asset.",
+  );
+  assertContains(
+    mergedManifest,
+    "Not-Codex-9.9.9-smoke.0-x64.zip",
+    "Merged manifest is missing the x64 asset.",
+  );
+  assertMissing(x64Path, "Release smoke unexpectedly kept the x64 macOS updater manifest.");
+
   const mergedWindowsManifest = NodeFS.readFileSync(mergedWindowsManifestPath, "utf8");
   assertContains(
     mergedWindowsManifest,
-    "Not Codex-Code-9.9.9-smoke.0-arm64.exe",
+    "Not-Codex-9.9.9-smoke.0-arm64.exe",
     "Merged Windows manifest is missing the arm64 asset.",
   );
   assertContains(
     mergedWindowsManifest,
-    "Not Codex-Code-9.9.9-smoke.0-x64.exe",
+    "Not-Codex-9.9.9-smoke.0-x64.exe",
     "Merged Windows manifest is missing the x64 asset.",
   );
   const mergedNightlyWindowsManifest = NodeFS.readFileSync(
@@ -354,12 +331,12 @@ try {
   );
   assertContains(
     mergedNightlyWindowsManifest,
-    "Not Codex-Code-9.9.9-smoke.0-arm64.exe",
+    "Not-Codex-9.9.9-smoke.0-arm64.exe",
     "Merged nightly Windows manifest is missing the arm64 asset.",
   );
   assertContains(
     mergedNightlyWindowsManifest,
-    "Not Codex-Code-9.9.9-smoke.0-x64.exe",
+    "Not-Codex-9.9.9-smoke.0-x64.exe",
     "Merged nightly Windows manifest is missing the x64 asset.",
   );
   const mergedPreviewWindowsManifest = NodeFS.readFileSync(
@@ -368,12 +345,12 @@ try {
   );
   assertContains(
     mergedPreviewWindowsManifest,
-    "Not Codex-Code-9.9.9-smoke.0-arm64.exe",
+    "Not-Codex-9.9.9-smoke.0-arm64.exe",
     "Merged preview Windows manifest is missing the arm64 asset.",
   );
   assertContains(
     mergedPreviewWindowsManifest,
-    "Not Codex-Code-9.9.9-smoke.0-x64.exe",
+    "Not-Codex-9.9.9-smoke.0-x64.exe",
     "Merged preview Windows manifest is missing the x64 asset.",
   );
   assertMissing(

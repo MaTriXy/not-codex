@@ -1,14 +1,6 @@
-import type { ModelSelection, OrchestrationThread, TurnId } from "@notcodex/contracts";
-import { modelSelectionsEqual } from "./model.ts";
-
-/**
- * Copy for Claude's resume compaction dialog, shared by the server adapter
- * (which asks the question) and the web client (which recognizes the
- * question and its "never" answer in resolved user-input activities to
- * mirror the dismissal). Both sides must agree on these strings, so they
- * live here: reword the question or the answer label in this file only.
- */
+/** Adapter and client match these dialog strings; reword them only here. */
 export const CLAUDE_RESUME_COMPACTION_NEVER_ANSWER = "Don't ask again";
+export const CLAUDE_RESUME_COMPACTION_COMPACT_ANSWER = "Compact and continue";
 
 export function formatClaudeResumeCompactionQuestion(input: {
   readonly ageMinutes: number;
@@ -22,79 +14,58 @@ export function formatClaudeResumeCompactionQuestion(input: {
 }
 
 const CLAUDE_RESUME_COMPACTION_QUESTION_PATTERN =
-  /^This session is (?:\d+h \d+m|\d+m) old and uses \d{1,3}(?:,\d{3})* tokens\. Compact it before continuing\?$/u;
+  /^This session is (\d+h \d+m|\d+m) old and uses \d{1,3}(?:,\d{3})* tokens\. Compact it before continuing\?$/u;
 
 export function isClaudeResumeCompactionQuestion(question: string): boolean {
   return CLAUDE_RESUME_COMPACTION_QUESTION_PATTERN.test(question);
 }
 
-// Keep the older 70-minute threshold for sessions without provider timing.
-export const COMPACTION_SUGGESTION_MIN_TOKENS = 100_000;
-interface ResumeCompactionInput {
+/**
+ * The session age from an answered resume question whose answer was to compact, or null. Answers
+ * are keyed by question id, and the id may itself be the question text.
+ */
+export function claudeResumeCompactionAge(questionAnswer: {
+  readonly questionTextById?: Readonly<Record<string, string>> | undefined;
+  readonly answers: Readonly<Record<string, unknown>>;
+}): string | null {
+  for (const [id, answer] of Object.entries(questionAnswer.answers)) {
+    const age = CLAUDE_RESUME_COMPACTION_QUESTION_PATTERN.exec(
+      questionAnswer.questionTextById?.[id] ?? id,
+    )?.[1];
+    const chosen = Array.isArray(answer) ? answer : [answer];
+    if (age !== undefined && chosen.includes(CLAUDE_RESUME_COMPACTION_COMPACT_ANSWER)) return age;
+  }
+  return null;
+}
+
+/**
+ * Context size below which Not Codex does not suggest or run a Claude compaction:
+ * the stale-thread Compact chip and idle compaction. Matches Claude Code's
+ * idleCompaction default of 200K.
+ */
+export const COMPACTION_SUGGESTION_MIN_TOKENS = 200_000;
+
+// Fallback TTL: Claude's 1h cache plus slack.
+const CLAUDE_RESUME_COMPACTION_FALLBACK_MS = 70 * 60_000;
+
+/**
+ * When a Claude conversation of this size has sat past its prompt cache, so that compacting it
+ * before the next message is worth offering. Null when it never is.
+ */
+export function resumeCompactionAvailableAtMs(input: {
   readonly provider: string | null | undefined;
   readonly usedTokens: number | null | undefined;
   readonly updatedAt: string | null | undefined;
-  readonly promptCacheTtlMs?: number | null | undefined;
-}
-export function resumeCompactionAvailableAtMs(input: ResumeCompactionInput): number | null {
+  readonly promptCacheTtlMs?: number | undefined;
+}): number | null {
   if (
     input.provider !== "claudeAgent" ||
-    !Number.isFinite(input.usedTokens) ||
     (input.usedTokens ?? 0) < COMPACTION_SUGGESTION_MIN_TOKENS
-  )
+  ) {
     return null;
-  const lifetime = input.promptCacheTtlMs;
-  const delay = lifetime && lifetime > 0 && Number.isFinite(lifetime) ? lifetime : 70 * 60_000;
+  }
+
   const updatedAt = Date.parse(input.updatedAt ?? "");
-  return Number.isFinite(updatedAt) ? updatedAt + delay : null;
-}
-
-export function shouldOfferResumeCompaction(
-  input: ResumeCompactionInput & { readonly now: string },
-): boolean {
-  const deadline = resumeCompactionAvailableAtMs(input);
-  return deadline !== null && Date.parse(input.now) >= deadline;
-}
-
-export function hasDismissedResumeCompaction(
-  activities: ReadonlyArray<{ readonly kind: string; readonly payload: unknown }>,
-): boolean {
-  return activities.some((activity) => {
-    if (activity.kind !== "user-input.resolved") return false;
-    const payload = activity.payload;
-    if (!payload || typeof payload !== "object") return false;
-    const answers = (payload as { readonly answers?: unknown }).answers;
-    if (!answers || typeof answers !== "object" || Array.isArray(answers)) return false;
-
-    return Object.entries(answers).some(
-      ([question, answer]) =>
-        isClaudeResumeCompactionQuestion(question) &&
-        answer === CLAUDE_RESUME_COMPACTION_NEVER_ANSWER,
-    );
-  });
-}
-
-// Bind a compact-and-send request to the exact conversation shown by the client.
-export function canCompactBeforeSend(
-  thread: Pick<
-    OrchestrationThread,
-    "session" | "latestTurn" | "modelSelection" | "providerSwitchTarget"
-  >,
-  selection: ModelSelection | undefined,
-  turnId: TurnId,
-  text: string,
-): boolean {
-  const session = thread.session;
-  return (
-    !text.trimStart().startsWith("/") &&
-    !thread.providerSwitchTarget &&
-    thread.latestTurn?.state === "completed" &&
-    thread.latestTurn.turnId === turnId &&
-    session?.providerName === "claudeAgent" &&
-    session.providerInstanceId === thread.modelSelection.instanceId &&
-    !session.activeTurnId &&
-    ["idle", "ready", "stopped"].includes(session.status) &&
-    !!selection &&
-    modelSelectionsEqual(selection, thread.modelSelection)
-  );
+  if (!Number.isFinite(updatedAt)) return null;
+  return updatedAt + (input.promptCacheTtlMs ?? CLAUDE_RESUME_COMPACTION_FALLBACK_MS);
 }

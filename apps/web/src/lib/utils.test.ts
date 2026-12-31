@@ -1,23 +1,18 @@
-import { describe, assert, it } from "vite-plus/test";
-import { isMacOsDesktop, isWindowsPlatform } from "./utils";
+import { describe, expect, it } from "vite-plus/test";
 
-describe("isWindowsPlatform", () => {
-  it("matches Windows platform identifiers", () => {
-    assert.isTrue(isWindowsPlatform("Win32"));
-    assert.isTrue(isWindowsPlatform("Windows"));
-    assert.isTrue(isWindowsPlatform("windows_nt"));
-  });
+import { normalizeSearchText } from "./utils";
 
-  it("does not match darwin", () => {
-    assert.isFalse(isWindowsPlatform("darwin"));
-  });
-});
-
-describe("isMacOsDesktop", () => {
-  it("excludes iPadOS, which can report a Mac platform", () => {
-    assert.isTrue(isMacOsDesktop({ platform: "MacIntel", maxTouchPoints: 0 }));
-    assert.isFalse(isMacOsDesktop({ platform: "MacIntel", maxTouchPoints: 5 }));
-    assert.isFalse(isMacOsDesktop({ platform: "iPhone", maxTouchPoints: 5 }));
-    assert.isFalse(isMacOsDesktop({ platform: "Linux x86_64", maxTouchPoints: 0 }));
+describe("normalizeSearchText", () => {
+  it("folds ASCII and Unicode labels to the same comparable form", () => {
+    expect(normalizeSearchText("  Open\tIn  Editor \n")).toBe("open in editor");
+    expect(normalizeSearchText("  Café Ｒésumé ")).toBe("cafe resume");
+    expect(normalizeSearchText("ΛΌΓΟΣ λόγος")).toBe("λογοσ λογοσ");
+    expect(normalizeSearchText("קָטָן")).toBe("קטן");
+    expect(normalizeSearchText("⚠️")).toBe("⚠");
+    expect(normalizeSearchText("أحمد")).toBe(normalizeSearchText("احمد"));
+    expect(normalizeSearchText("عبد الرحمٰن")).toBe(normalizeSearchText("عبد الرحمن"));
+    // Vowel signs spell different words, so they are not folded away like accents.
+    expect(normalizeSearchText("किताब")).not.toBe(normalizeSearchText("कताब"));
+    expect(normalizeSearchText("นิด")).not.toBe(normalizeSearchText("นัด"));
   });
 });

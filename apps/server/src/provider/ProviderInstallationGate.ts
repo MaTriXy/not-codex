@@ -1,62 +1,206 @@
-import type { ProviderInstanceId } from "@notcodex/contracts";
+import type { ProviderInstanceId } from "@notcodex/contracts/providerInstance";
+import type { ProviderMaintenanceCapabilities } from "@notcodex/provider-core/server/maintenanceResolver";
+import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import type * as Scope from "effect/Scope";
+import * as Schedule from "effect/Schedule";
+import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 
-const capacity = Number.MAX_SAFE_INTEGER;
+import { fileInstallingMarker } from "./providerMaintenanceCommandCoordinator.ts";
 
-const hold = (lock: Semaphore.Semaphore, permits: number) =>
-  Effect.acquireRelease(lock.take(permits), () => lock.release(permits), { interruptible: true });
-
-/** One gate per server. RPC connections must share it with session launches and recovery. */
-export function makeProviderInstallationGate(
-  releaseIdle: (instanceId: ProviderInstanceId) => Effect.Effect<boolean>,
-  trackWork?: (id: ProviderInstanceId) => Effect.Effect<void, never, Scope.Scope>,
-) {
-  const locks = new Map<
-    ProviderInstanceId,
-    { admission: Semaphore.Semaphore; users: Semaphore.Semaphore }
-  >();
-  const forInstance = (id: ProviderInstanceId) => {
-    const existing = locks.get(id);
-    if (existing) return existing;
-    const lock = { admission: Semaphore.makeUnsafe(1), users: Semaphore.makeUnsafe(capacity) };
-    locks.set(id, lock);
-    return lock;
-  };
-
-  const enter = Effect.fn("ProviderInstallationGate.enter")(function* (id: ProviderInstanceId) {
-    const lock = forInstance(id);
-    // Stop small requests from overtaking a waiting installer.
-    yield* lock.admission.withPermit(hold(lock.users, 1));
-    if (trackWork) yield* trackWork(id);
-  });
-
-  const update = <A, E, R>(ids: readonly ProviderInstanceId[], install: Effect.Effect<A, E, R>) =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const ordered = Array.from(new Set(ids)).sort();
-        const drain = Effect.gen(function* () {
-          for (const id of ordered) {
-            const lock = forInstance(id);
-            yield* hold(lock.admission, 1);
-            yield* hold(lock.users, capacity);
-          }
-          while (true) {
-            const idle = yield* Effect.forEach(ordered, releaseIdle, { concurrency: "unbounded" });
-            if (idle.every(Boolean)) return;
-            yield* Effect.sleep("100 millis");
-          }
-        });
-        // The deadline applies only before the installer starts writing files.
-        if (Option.isNone(yield* drain.pipe(Effect.timeoutOption("5 seconds"))))
-          return Option.none<A>();
-        return Option.some(yield* install);
-      }),
-    );
-
-  return { enter, update };
+interface RunningSession {
+  readonly scope: Scope.Scope;
+  readonly requestIdleRelease: Deferred.Deferred<void>;
+  readonly closed: Deferred.Deferred<void>;
 }
 
-export type ProviderInstallationGate = ReturnType<typeof makeProviderInstallationGate>;
+// Executions share `room` and an update drains it. A Semaphore lets a smaller request overtake a
+// waiting larger one, so an update first holds `turnstile` and new executions queue behind it.
+interface InstanceGate {
+  readonly turnstile: Semaphore.Semaphore;
+  readonly room: Semaphore.Semaphore;
+  readonly sessions: Set<RunningSession>;
+}
+
+const ROOM_PERMITS = Number.MAX_SAFE_INTEGER;
+
+/** One driver's CLI at one location; a `null` location matches the driver's CLI anywhere. */
+export interface Installation {
+  readonly provider: string;
+  readonly location: string | null;
+}
+
+/** An installation an update replaces, which always has a location. */
+export type LocatedInstallation = Installation & { readonly location: string };
+
+/** Tells other Not Codex servers on this machine that an installation is being replaced. */
+export interface InstallingMarker {
+  readonly isInstalling: (installation: Installation) => Effect.Effect<boolean>;
+  readonly hold: (installation: LocatedInstallation) => Effect.Effect<void, never, Scope.Scope>;
+}
+
+export class ProviderInstallationGate extends Context.Service<
+  ProviderInstallationGate,
+  {
+    /** Runs provider work once no update of the instance's installation is running or waiting. */
+    readonly execute: <A, E, R>(
+      instanceId: ProviderInstanceId,
+      effect: Effect.Effect<A, E, R>,
+      session?: RunningSession,
+    ) => Effect.Effect<A, E, R>;
+    /**
+     * Runs an installation update after the instances' in-flight work, excluding new work. Naming
+     * the `installation` also holds back new work on other Not Codex servers on this machine.
+     */
+    readonly update: <A, E, R>(
+      instanceIds: ReadonlyArray<ProviderInstanceId>,
+      effect: Effect.Effect<A, E, R>,
+      installation?: LocatedInstallation | null,
+      options?: {
+        readonly drainTimeout: Duration.Input;
+        readonly onTimeout: Effect.Effect<A, E, R>;
+      },
+    ) => Effect.Effect<A, E, R>;
+    /** Names the installation an instance runs, so `execute` can wait for another server's update. */
+    readonly setInstallationResolver: (
+      resolve: (instanceId: ProviderInstanceId) => Effect.Effect<Installation | null>,
+    ) => Effect.Effect<void>;
+  }
+>()("notcodex/provider/ProviderInstallationGate") {}
+
+type MaintenanceIdentity = Pick<
+  ProviderMaintenanceCapabilities,
+  "provider" | "update" | "commandPath"
+>;
+
+// Keyed by driver, not package: a driver whose version probe fails cannot name its package.
+const installation = <Location extends string | null>(
+  capabilities: MaintenanceIdentity,
+  location: Location,
+) => ({ provider: capabilities.provider, location });
+
+/** The installation a command update replaces, named as the resolver names its command. */
+export const installingIdentity = (capabilities: MaintenanceIdentity): LocatedInstallation | null =>
+  capabilities.update
+    ? installation(capabilities, capabilities.commandPath ?? capabilities.update.lockKey)
+    : null;
+
+/**
+ * The installation an instance launches. A CLI not found now may be one an update is replacing, so
+ * it waits on that package at any location: its launch would fail anyway.
+ */
+export const launchedInstallation = (
+  capabilities: MaintenanceIdentity &
+    Pick<ProviderMaintenanceCapabilities, "managedUpdate" | "installPath">,
+): Installation | null => {
+  if (capabilities.commandPath !== undefined) {
+    return installation(capabilities, capabilities.commandPath);
+  }
+  const found =
+    capabilities.update !== null ||
+    capabilities.managedUpdate !== undefined ||
+    capabilities.installPath !== undefined;
+  return found ? installingIdentity(capabilities) : installation(capabilities, null);
+};
+
+export const make = (marker: InstallingMarker) => {
+  // Instances are few and configured, so their gates are kept for the server's lifetime.
+  const gates = new Map<ProviderInstanceId, InstanceGate>();
+  const gateFor = (instanceId: ProviderInstanceId) =>
+    Effect.sync(() => {
+      const existing = gates.get(instanceId);
+      if (existing) return existing;
+      const gate = {
+        turnstile: Semaphore.makeUnsafe(1),
+        room: Semaphore.makeUnsafe(ROOM_PERMITS),
+        sessions: new Set<RunningSession>(),
+      };
+      gates.set(instanceId, gate);
+      return gate;
+    });
+  let resolveInstallation = (_instanceId: ProviderInstanceId): Effect.Effect<Installation | null> =>
+    Effect.succeed(null);
+
+  const execute = Effect.fn("ProviderInstallationGate.execute")(function* <A, E, R>(
+    instanceId: ProviderInstanceId,
+    effect: Effect.Effect<A, E, R>,
+    session?: RunningSession,
+  ) {
+    // Waited for before taking a permit, so this server's own update can still drain its work.
+    const installation = yield* resolveInstallation(instanceId);
+    if (installation !== null) {
+      yield* marker.isInstalling(installation).pipe(
+        Effect.repeat({
+          while: (installing) => installing,
+          schedule: Schedule.spaced("1 second"),
+        }),
+      );
+    }
+    const gate = yield* gateFor(instanceId);
+    yield* gate.turnstile.withPermits(1)(Effect.void);
+    return yield* gate.room.withPermit(
+      session === undefined
+        ? effect
+        : Effect.gen(function* () {
+            gate.sessions.add(session);
+            yield* Scope.addFinalizer(
+              session.scope,
+              Effect.sync(() => gate.sessions.delete(session)),
+            );
+            return yield* effect;
+          }),
+    );
+  });
+
+  const update = Effect.fn("ProviderInstallationGate.update")(function* <A, E, R>(
+    instanceIds: ReadonlyArray<ProviderInstanceId>,
+    effect: Effect.Effect<A, E, R>,
+    installation?: LocatedInstallation | null,
+    options?: {
+      readonly drainTimeout: Duration.Input;
+      readonly onTimeout: Effect.Effect<A, E, R>;
+    },
+  ) {
+    // A stable order keeps two updates that share instances from deadlocking.
+    const instanceGates = yield* Effect.forEach(Array.from(new Set(instanceIds)).sort(), gateFor);
+    return yield* Effect.scoped(
+      Effect.gen(function* () {
+        for (const gate of instanceGates) yield* gate.turnstile.takeScoped(1);
+        const drain = Effect.gen(function* () {
+          for (const gate of instanceGates) yield* gate.room.takeScoped(ROOM_PERMITS);
+          // No launch can register another session while all rooms are held. Wake every idle
+          // check before waiting, so a busy session doesn't delay teardown of its siblings.
+          const sessions = instanceGates.flatMap((gate) => [...gate.sessions]);
+          for (const session of sessions)
+            yield* Deferred.succeed(session.requestIdleRelease, undefined);
+          for (const session of sessions) yield* Deferred.await(session.closed);
+        });
+        if (options !== undefined) {
+          if (Option.isNone(yield* drain.pipe(Effect.timeoutOption(options.drainTimeout))))
+            return yield* options.onTimeout;
+        } else {
+          yield* drain;
+        }
+        // Marked only once this server's own work has drained, so other servers wait for the
+        // install alone.
+        if (installation) yield* marker.hold(installation);
+        return yield* effect;
+      }),
+    );
+  });
+
+  const setInstallationResolver = (
+    resolve: (instanceId: ProviderInstanceId) => Effect.Effect<Installation | null>,
+  ) =>
+    Effect.sync(() => {
+      resolveInstallation = resolve;
+    });
+
+  return ProviderInstallationGate.of({ execute, update, setInstallationResolver });
+};
+
+export const layer = Layer.sync(ProviderInstallationGate, () => make(fileInstallingMarker()));

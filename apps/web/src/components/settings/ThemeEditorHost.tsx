@@ -1,103 +1,88 @@
-import { lazy, Suspense, useCallback } from "react";
+import { useMessages, msg } from "gt-react";
+import { lazy, Suspense, useEffect, useRef, useSyncExternalStore } from "react";
 
 import { useTheme } from "../../hooks/useTheme";
-import { getThemeDefinition, type ThemeAppearance, type ThemeDefinition } from "../../themePalette";
+
+import {
+  getThemeDefinition,
+  subscribeToCustomThemes,
+  type ThemeAppearance,
+  type ThemeDefinition,
+} from "../../themePalette";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { useThemeEditorStore } from "./themeEditorStore";
 
 const ThemeEditorPanel = lazy(() =>
-  import("./ThemeEditorPanel").then(({ ThemeEditorPanel }) => ({ default: ThemeEditorPanel })),
+  import("./ThemeEditorPanel").then((module) => ({ default: module.ThemeEditorPanel })),
 );
 
-/**
- * Renders the theme editor above the router. The editor paints its draft on
- * the live app, so it has to outlive the settings route: the point is to walk
- * through threads, panels, and pages while the colors are being tuned.
- */
+function useThemeDefinition(id: string | null | undefined) {
+  return useSyncExternalStore(
+    subscribeToCustomThemes,
+    () => (id ? (getThemeDefinition(id) ?? null) : null),
+    () => null,
+  );
+}
+
 export function ThemeEditorHost() {
+  const m = useMessages();
   const session = useThemeEditorStore((store) => store.session);
   const closeThemeEditor = useThemeEditorStore((store) => store.closeThemeEditor);
-  const { theme, setTheme, themeHalves, refreshTheme } = useTheme();
+  const { theme, setTheme, setThemeHalf, themeHalves, refreshTheme } = useTheme();
+  const editingTheme = useThemeDefinition(session?.editingThemeId);
+  const seedTheme = useThemeDefinition(session?.seedThemeId);
+  const previousSession = useRef(session);
 
-  // The panel reports which path it actually took: a theme removed while its
-  // editor is open resolves to null there, so the save becomes a create even
-  // though the session still names it.
-  const handleSaved = useCallback(
-    (
-      savedTheme: ThemeDefinition,
-      { created, mergedAppearance }: { created: boolean; mergedAppearance?: ThemeAppearance },
-    ) => {
-      // A merge completed an existing theme's light/dark pair; activating the
-      // whole theme shows the new palette right away.
-      if (mergedAppearance) {
-        if (!setTheme(savedTheme.id)) {
-          toastManager.add(
-            stackedThreadToast({
-              type: "error",
-              title: "Could not save your theme",
-              description: "Browser storage is unavailable, so the change was not kept.",
-            }),
-          );
-          return false;
-        }
-        toastManager.add(
-          stackedThreadToast({
-            type: "success",
-            title: `${savedTheme.label} updated`,
-            description: `Its ${mergedAppearance} palette was added.`,
-          }),
-        );
-        return true;
-      }
-      if (!created) {
-        // The edited theme may be showing through the base preference or either
-        // half of the mix; the preference itself is untouched (a setTheme here
-        // would clear the mix), the palette just needs re-applying.
-        const wasActive =
-          getThemeDefinition(theme)?.id === savedTheme.id ||
-          themeHalves?.light === savedTheme.id ||
-          themeHalves?.dark === savedTheme.id;
-        if (wasActive) refreshTheme();
-        toastManager.add(
-          stackedThreadToast({
-            type: "success",
-            title: `${savedTheme.label} saved`,
-            description: wasActive ? "Your changes are now active." : "Your changes are saved.",
-          }),
-        );
-        return true;
-      }
+  // oxlint-disable-next-line notcodex/no-unreasoned-state-sync -- the browser drops focus to the body only once the panel has left the DOM
+  useEffect(() => {
+    const closedSession = previousSession.current;
+    previousSession.current = session;
+    // Focus that is not on the body belongs to whatever else closed the editor.
+    if (session || document.activeElement !== document.body) return;
+    closedSession?.opener?.focus({ preventScroll: true });
+  }, [session]);
 
+  const handleSaved = (
+    savedTheme: ThemeDefinition,
+    { created, mergedAppearance }: { created: boolean; mergedAppearance?: ThemeAppearance },
+  ) => {
+    if (mergedAppearance) {
       if (!setTheme(savedTheme.id)) {
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: "Could not save your theme",
-            description: "Browser storage is unavailable, so the change was not kept.",
+            title: m(msg("Could not save your theme")),
+            description: m(msg("Browser storage is unavailable, so the change was not kept.")),
           }),
         );
         return false;
       }
+      return true;
+    }
+    if (!created) {
+      // Reapply the palette without setTheme, which would clear a mix containing the edited theme.
+      const wasActive =
+        getThemeDefinition(theme)?.id === savedTheme.id ||
+        themeHalves?.light === savedTheme.id ||
+        themeHalves?.dark === savedTheme.id;
+      if (wasActive) refreshTheme();
+      return true;
+    }
+
+    if (!setThemeHalf(savedTheme.appearance, savedTheme.id)) {
       toastManager.add(
         stackedThreadToast({
-          type: "success",
-          title: `${savedTheme.label} created`,
-          description: "It’s now active.",
+          type: "error",
+          title: m(msg("Could not save your theme")),
+          description: m(msg("Browser storage is unavailable, so the change was not kept.")),
         }),
       );
-      return true;
-    },
-    [refreshTheme, setTheme, theme, themeHalves],
-  );
+      return false;
+    }
+    return true;
+  };
 
   if (!session) return null;
-
-  // Resolve on every render: an edit or import can change the stored
-  // definitions while a session is open.
-  const editingTheme = session.editingThemeId
-    ? (getThemeDefinition(session.editingThemeId) ?? null)
-    : null;
-  const seedTheme = session.seedThemeId ? (getThemeDefinition(session.seedThemeId) ?? null) : null;
 
   return (
     <Suspense fallback={null}>

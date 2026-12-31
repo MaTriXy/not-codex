@@ -1,269 +1,324 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
-import * as SqlClient from "effect/unstable/sql/SqlClient";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import { runMigrations } from "../src/persistence/Migrations.ts";
-import * as NodeSqliteClient from "../src/persistence/NodeSqliteClient.ts";
-import { runMigrateDevDb } from "./migrate-dev-db.ts";
+import * as NodeSqliteClient from "@notcodex/shared/nodeSqliteClient";
+import { dropResumableFamilies, runMigrateDevDb } from "./migrate-dev-db.ts";
 
-const withDatabase = <A, E>(
+const withDatabase = <A, E, R>(
   databasePath: string,
-  effect: Effect.Effect<A, E, SqlClient.SqlClient>,
+  effect: Effect.Effect<A, E, R | SqlClient.SqlClient>,
 ) => effect.pipe(Effect.provide(NodeSqliteClient.layer({ filename: databasePath })));
 
-/** A migrated source db with one thread per lifecycle state. Only
- * `stopped-thread` qualifies for the clone. */
+const insertPeerLink = (sql: SqlClient.SqlClient) => sql`INSERT INTO peer_environment_links
+  (environment_id, secret_name, label, urls_json, access, linked_at, expires_at)
+  VALUES ('environment-box', 'peer-link-box', 'Box', '["https://box.example"]', 'auto',
+    '2026-08-01', '2027-08-01')`;
+
 const createFixtureSource = Effect.fn("createMigrateDevDbFixtureSource")(function* (
   baseDir: string,
+  toMigrationInclusive?: number,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const stateDir = path.join(baseDir, "userdata");
-  const databasePath = path.join(stateDir, "state.sqlite");
+  const databasePath = path.join(stateDir, "statev2.sqlite");
   yield* fs.makeDirectory(stateDir, { recursive: true });
   yield* withDatabase(
     databasePath,
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      yield* runMigrations();
+      yield* runMigrations({ toMigrationInclusive });
 
+      const scripts = JSON.stringify([
+        { id: "lint", name: "Lint", command: "vp lint", icon: "lint", runOnWorktreeCreate: false },
+        {
+          id: "teardown",
+          name: "Teardown",
+          command: "./teardown",
+          icon: "configure",
+          runOnWorktreeCreate: false,
+          runOnSettle: true,
+        },
+      ]);
       yield* sql`INSERT INTO projection_projects
         (project_id, title, workspace_root, scripts_json, created_at, updated_at, deleted_at)
         VALUES
-        ('project-kept', 'Kept', '/tmp/kept', '[]', '2026-08-01', '2026-08-01', NULL),
-        ('project-deleted', 'Deleted', '/tmp/deleted', '[]', '2026-08-01', '2026-08-02', '2026-08-02')`;
+        ('project-kept', 'Kept', '/tmp/kept', ${scripts}, '2026-08-01', '2026-08-01', NULL),
+        ('project-deleted', 'Deleted', '/tmp/deleted', '[]', '2026-08-01', '2026-08-02', '2026-08-02'),
+        ('project-forks', 'Forks', '/tmp/forks', '[]', '2026-08-01', '2026-08-01', NULL)`;
 
-      yield* sql`INSERT INTO automation_definitions
-        (automation_id, project_id, name_key, definition_json, enabled, next_run_at, created_at, updated_at, deleted_at)
-        VALUES ('automation-live', 'project-kept', 'live', '{}', 1, '2026-08-12', '2026-08-01', '2026-08-01', NULL)`;
-      yield* sql`INSERT INTO automation_runs
-        (run_id, automation_id, run_json, trigger_kind, status, scheduled_for, attempt, created_at, updated_at)
-        VALUES ('automation-run-live', 'automation-live', '{}', 'scheduled', 'queued', '2026-08-12', 0, '2026-08-01', '2026-08-01')`;
-      yield* sql`INSERT INTO automation_run_events
-        (event_id, run_id, event_json, event_kind, created_at)
-        VALUES ('automation-event-live', 'automation-run-live', '{}', 'queued', '2026-08-01')`;
-      yield* sql`INSERT INTO integration_runs
-        (run_id, source, state, project_id, parent_run_id, attempt, run_json, created_at, updated_at, completed_at)
-        VALUES ('integration-live', 'monkey-d-loopy', 'queued', 'project-kept', NULL, 0, '{}', '2026-08-01', '2026-08-01', NULL)`;
-      yield* sql`INSERT INTO integration_connector_state
-        (integration_id, state_json, updated_at)
-        VALUES ('loopany', '{}', '2026-08-01')`;
-      yield* sql`INSERT INTO open_kritt_diagnostics
-        (health, compatibility_version, recent_events_json, updated_at)
-        VALUES ('healthy', '1', '[]', '2026-08-01')`;
-
+      const forkPayload =
+        '{"lineage":{"parentThreadId":"stopped-thread","relationshipToParent":"fork","rootThreadId":"stopped-thread"}}';
+      const subagentPayload =
+        '{"lineage":{"parentThreadId":"subagent-parent","relationshipToParent":"subagent","rootThreadId":"subagent-parent"},"forkedFrom":{"type":"node","nodeId":"node-1"}}';
+      const watchedPayload = JSON.stringify({
+        pullRequests: [
+          {
+            host: "github.com",
+            repository: "owner/repo",
+            number: 7,
+            url: "https://github.com/owner/repo/pull/7",
+            source: "agent",
+            linkedAt: "2026-08-01T00:00:00.000Z",
+            snapshot: null,
+            stack: null,
+            watch: {
+              startedAt: "2026-08-01T00:00:00.000Z",
+              headSha: null,
+              failedChecks: [],
+              passed: false,
+              passedChecks: [],
+              remarksThrough: "2026-08-01T00:00:00.000Z",
+              remarkIds: [],
+              conflicting: false,
+              wakes: 0,
+            },
+          },
+        ],
+      });
       const threads = [
-        ["stopped-thread", "project-kept", "stopped", null],
-        ["running-thread", "project-kept", "running", null],
-        ["settled-thread", "project-kept", "stopped", "2026-08-01"],
-        ["deleted-project-thread", "project-deleted", "stopped", null],
+        ["stopped-thread", "project-kept", "completed", watchedPayload, "2026-08-01"],
+        ["fork-thread", "project-kept", "completed", forkPayload, "2026-08-02"],
+        ["running-thread", "project-kept", "running", "{}", "2026-08-05"],
+        ["settled-thread", "project-kept", "completed", '{"settledAt":"2026-08-01"}', "2026-08-05"],
+        [
+          "archived-thread",
+          "project-kept",
+          "completed",
+          '{"archivedAt":"2026-08-01"}',
+          "2026-08-05",
+        ],
+        [
+          "limit-thread",
+          "project-kept",
+          "completed",
+          '{"limitRecovery":{"autoResume":true}}',
+          "2026-08-05",
+        ],
+        ["subagent-parent", "project-kept", "completed", "{}", "2026-08-05"],
+        ["subagent-child", "project-kept", "completed", subagentPayload, "2026-08-05"],
+        ["deleted-project-thread", "project-deleted", "completed", "{}", "2026-08-05"],
+        // A fork stays listed after its source is archived; a side chat never is.
+        [
+          "archived-root",
+          "project-forks",
+          "completed",
+          '{"archivedAt":"2026-08-01"}',
+          "2026-08-01",
+        ],
+        [
+          "listed-fork",
+          "project-forks",
+          "completed",
+          '{"lineage":{"parentThreadId":"archived-root","relationshipToParent":"fork","rootThreadId":"archived-root"}}',
+          "2026-08-02",
+        ],
+        [
+          "archived-chat-root",
+          "project-forks",
+          "completed",
+          '{"archivedAt":"2026-08-01"}',
+          "2026-08-01",
+        ],
+        [
+          "side-chat",
+          "project-forks",
+          "completed",
+          '{"lineage":{"parentThreadId":"archived-chat-root","relationshipToParent":"fork","rootThreadId":"archived-chat-root","sideChat":true}}',
+          "2026-08-02",
+        ],
+        // Finished, but startup recovery would deliver its unread steer and start a turn.
+        ["steer-thread", "project-kept", "completed", "{}", "2026-08-09"],
       ] as const;
-      for (const [threadId, projectId, status, settledAt] of threads) {
-        yield* sql`INSERT INTO projection_threads
-          (thread_id, project_id, title, created_at, updated_at, settled_at)
-          VALUES (${threadId}, ${projectId}, ${threadId}, '2026-08-01', '2026-08-01', ${settledAt})`;
-        yield* sql`INSERT INTO projection_thread_sessions (thread_id, status, updated_at)
-          VALUES (${threadId}, ${status}, '2026-08-01')`;
+      for (const [threadId, projectId, runStatus, payload, updatedAt] of threads) {
+        yield* sql`INSERT INTO orchestration_v2_projection_threads
+          (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode, created_at, updated_at, payload_json)
+          VALUES (${threadId}, ${projectId}, ${threadId}, 'codex', 'full-access', 'default', '2026-08-01', ${updatedAt}, ${payload})`;
+        yield* sql`INSERT INTO orchestration_v2_projection_runs
+          (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
+          VALUES (${`run-${threadId}`}, ${threadId}, 1, 'codex', ${runStatus}, '2026-08-01', '{}')`;
         yield* sql`INSERT INTO orchestration_events
-          (event_id, aggregate_kind, stream_id, stream_version, event_type, occurred_at, actor_kind, payload_json, metadata_json)
-          VALUES (${`event-${threadId}`}, 'thread', ${threadId}, 0, 'thread.created', '2026-08-01', 'user', '{}', '{}')`;
+          (event_id, aggregate_kind, stream_id, stream_version, event_type, occurred_at, actor_kind, payload_json, metadata_json, application_event_version)
+          VALUES (${`event-${threadId}`}, 'thread', ${threadId}, 0, 'thread.created', '2026-08-01', 'user', '{}', '{}', 2)`;
       }
+      yield* sql`INSERT INTO orchestration_v2_projection_turn_items
+        (turn_item_id, thread_id, run_id, ordinal, type, status, updated_at, payload_json)
+        VALUES ('steer-item', 'steer-thread', 'run-steer-thread', 2, 'user_message', 'pending',
+          '2026-08-09', '{"inputIntent":"steer"}')`;
+      // A V1 thread the server already imported must not trip the legacy guard.
+      yield* sql`INSERT INTO projection_threads
+        (thread_id, project_id, title, model_selection_json, runtime_mode, created_at, updated_at)
+        VALUES ('stopped-thread', 'project-kept', 'stopped-thread',
+          '{"instanceId":"codex","model":"gpt-5.4"}', 'full-access', '2026-08-01', '2026-08-01')`;
+      yield* sql`INSERT INTO orchestration_v2_projection_provider_sessions
+        (provider_session_id, thread_id, provider, status, updated_at, payload_json)
+        VALUES ('session-shared', 'running-thread', 'codex', 'stopped', '2026-08-01', '{}')`;
+      yield* sql`INSERT INTO orchestration_v2_projection_provider_session_bindings
+        (provider_session_id, thread_id)
+        VALUES ('session-shared', 'running-thread'), ('session-shared', 'stopped-thread')`;
+      yield* sql`INSERT INTO orchestration_v2_projection_context_transfers
+        (context_transfer_id, source_thread_id, target_thread_id, type, status, updated_at, payload_json)
+        VALUES ('transfer-1', 'archived-thread', 'stopped-thread', 'provider_handoff', 'completed', '2026-08-01', '{}')`;
+      yield* sql`INSERT INTO scheduled_tasks
+        (task_id, title, prompt, enabled, schedule_json, project_id, workspace_strategy_json,
+          model_selection_json, runtime_mode, interaction_mode, created_by, creation_source,
+          created_at, updated_at, last_run_status, run_count)
+        VALUES ('task-1', 'Nightly', 'Run it', 1, '{}', 'project-kept', '{}', '{}',
+          'full-access', 'default', 'user', 'user', '2026-08-01', '2026-08-01', 'never', 0)`;
+      yield* sql`INSERT INTO scheduled_task_webhook_replay_keys
+        (task_id, replay_key, delivery_id, expires_at)
+        VALUES ('task-1', 'replay-1', 'delivery-1', 1900000000000)`;
+      yield* sql`INSERT INTO scheduled_task_webhook_pending
+        (delivery_id, task_id, coalesce_key, due_at, task_json, request_json, delivery_ids_json)
+        VALUES ('delivery-1', 'task-1', 'key-1', 1900000000000, '{}', '{}', '[]')`;
       yield* sql`INSERT INTO auth_sessions (session_id, subject, scopes, method, issued_at, expires_at)
         VALUES ('session-1', 'user', '[]', 'pairing', '2026-08-01', '2027-08-01')`;
+      if (toMigrationInclusive === undefined) yield* insertPeerLink(sql);
     }),
   );
   return databasePath;
 });
 
-it.layer(NodeServices.layer)("migrate-dev-db", (it) => {
-  it.effect("keeps stopped threads but clears credentials and runnable product state", () =>
+it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("migrate-dev-db", (it) => {
+  it.effect("keeps stopped and settled thread families and clears pending work", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const sourceDir = yield* fs.makeTempDirectoryScoped({
-        prefix: "notcodex-migrate-dev-db-src-",
-      });
-      const destDir = yield* fs.makeTempDirectoryScoped({
-        prefix: "notcodex-migrate-dev-db-dest-",
-      });
+      const sourceDir = yield* fs.makeTempDirectoryScoped({ prefix: "migrate-dev-db-src-" });
+      const destDir = yield* fs.makeTempDirectoryScoped({ prefix: "migrate-dev-db-dest-" });
       const source = yield* createFixtureSource(sourceDir);
 
       const result = yield* runMigrateDevDb(
-        { baseDir: destDir, source, projects: 5, threadsPerProject: 10 },
+        { baseDir: destDir, source, projects: 5, threadsPerProject: 2 },
         { sharedHome: sourceDir },
       );
 
-      assert.equal(result.databasePath, path.join(destDir, "userdata", "state.sqlite"));
-      const destinationMode = (yield* fs.stat(result.databasePath)).mode;
-      assert.equal(destinationMode === undefined ? undefined : destinationMode & 0o777, 0o600);
+      assert.equal(result.databasePath, path.join(destDir, "userdata", "statev2.sqlite"));
       const kept = yield* withDatabase(
         result.databasePath,
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient;
           const threads = yield* sql<{ thread_id: string }>`
-            SELECT thread_id FROM projection_threads ORDER BY thread_id`;
+            SELECT thread_id FROM orchestration_v2_projection_threads ORDER BY thread_id`;
           const events = yield* sql<{ stream_id: string }>`
-            SELECT stream_id FROM orchestration_events`;
-          const [auth] = yield* sql<{ count: number }>`
-            SELECT COUNT(*) AS count FROM auth_sessions`;
-          const [operational] = yield* sql<{ count: number }>`
+            SELECT stream_id FROM orchestration_events ORDER BY stream_id`;
+          const sessions = yield* sql<{ provider_session_id: string }>`
+            SELECT provider_session_id FROM orchestration_v2_projection_provider_sessions`;
+          const [pullRequest] = yield* sql<{ url: string | null; watch: string | null }>`
             SELECT
-              (SELECT COUNT(*) FROM automation_definitions) +
-              (SELECT COUNT(*) FROM automation_runs) +
-              (SELECT COUNT(*) FROM automation_run_events) +
-              (SELECT COUNT(*) FROM integration_runs) +
-              (SELECT COUNT(*) FROM integration_connector_state) +
-              (SELECT COUNT(*) FROM open_kritt_diagnostics) AS count`;
-          const foreignKeyViolations = yield* sql`PRAGMA foreign_key_check`;
-          return {
-            threads,
-            events,
-            authCount: auth?.count ?? 0,
-            operationalCount: operational?.count ?? 0,
-            foreignKeyViolations,
-          };
+              json_extract(payload_json, '$.pullRequests[0].url') AS url,
+              json_extract(payload_json, '$.pullRequests[0].watch') AS watch
+            FROM orchestration_v2_projection_threads WHERE thread_id = 'stopped-thread'`;
+          const [project] = yield* sql<{ scripts_json: string }>`
+            SELECT scripts_json FROM projection_projects WHERE project_id = 'project-kept'`;
+          const [leftovers] = yield* sql<{
+            auth: number;
+            tasks: number;
+            webhooks: number;
+            transfers: number;
+            links: number;
+          }>`
+            SELECT
+              (SELECT COUNT(*) FROM auth_sessions) AS auth,
+              (SELECT COUNT(*) FROM scheduled_tasks) AS tasks,
+              (SELECT COUNT(*) FROM scheduled_task_webhook_replay_keys) +
+                (SELECT COUNT(*) FROM scheduled_task_webhook_pending) AS webhooks,
+              (SELECT COUNT(*) FROM orchestration_v2_projection_context_transfers) AS transfers,
+              (SELECT COUNT(*) FROM peer_environment_links) AS links`;
+          return { threads, events, sessions, pullRequest, project, leftovers };
         }),
       );
       assert.deepStrictEqual(
         kept.threads.map((row) => row.thread_id),
-        ["stopped-thread"],
+        ["archived-root", "fork-thread", "listed-fork", "settled-thread", "stopped-thread"],
       );
       assert.deepStrictEqual(
         kept.events.map((row) => row.stream_id),
-        ["stopped-thread"],
+        ["archived-root", "fork-thread", "listed-fork", "settled-thread", "stopped-thread"],
       );
-      assert.equal(kept.authCount, 0);
-      assert.equal(kept.operationalCount, 0);
-      assert.deepStrictEqual(kept.foreignKeyViolations, []);
+      assert.deepStrictEqual(
+        kept.sessions.map((row) => row.provider_session_id),
+        ["session-shared"],
+      );
+      assert.deepStrictEqual(
+        kept.pullRequest,
+        { url: "https://github.com/owner/repo/pull/7", watch: null },
+        "copied pull request links keep their history but stop being watched",
+      );
+      assert.deepStrictEqual(
+        JSON.parse(kept.project?.scripts_json ?? "[]"),
+        [
+          {
+            id: "lint",
+            name: "Lint",
+            command: "vp lint",
+            icon: "lint",
+            runOnWorktreeCreate: false,
+          },
+          {
+            id: "teardown",
+            name: "Teardown",
+            command: "./teardown",
+            icon: "configure",
+            runOnWorktreeCreate: false,
+          },
+        ],
+        "copied project scripts stay listed but never run on settle in the original checkout",
+      );
+      assert.deepStrictEqual(kept.leftovers, {
+        auth: 0,
+        tasks: 0,
+        webhooks: 0,
+        transfers: 0,
+        links: 0,
+      });
     }),
   );
 
-  it.effect("fails loudly on a migration slot collision", () =>
+  it.effect("refuses to drop from the shared database through a symlink or a hard link", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      const sourceDir = yield* fs.makeTempDirectoryScoped({
-        prefix: "notcodex-migrate-dev-db-slot-",
-      });
-      const destDir = yield* fs.makeTempDirectoryScoped({
-        prefix: "notcodex-notcodex-migrate-dev-db-slot-dest-",
-      });
-      const source = yield* createFixtureSource(sourceDir);
-      // Simulate another branch having claimed slot 1 first: the id is
-      // recorded, so this checkout's migration 1 silently never runs.
-      yield* withDatabase(
-        source,
+      const path = yield* Path.Path;
+      const sharedHome = yield* fs.makeTempDirectoryScoped({ prefix: "migrate-dev-db-shared-" });
+      const elsewhere = yield* fs.makeTempDirectoryScoped({ prefix: "migrate-dev-db-link-" });
+      const fixture = yield* createFixtureSource(sharedHome);
+      const live = path.join(sharedHome, "userdata", "statev2.sqlite");
+      yield* fs.makeDirectory(path.dirname(live), { recursive: true });
+      yield* fs.rename(fixture, live);
+      const symlink = path.join(elsewhere, "statev2.sqlite");
+      yield* fs.symlink(live, symlink);
+      // A hard link has its own path; only the file's identity gives it away.
+      const hardLink = path.join(elsewhere, "copy.sqlite");
+      yield* fs.link(live, hardLink);
+
+      for (const link of [symlink, hardLink]) {
+        const refused = yield* Effect.flip(dropResumableFamilies(link, { sharedHome }));
+        assert.equal(refused._tag, "MigrateDevDbSharedHomeError", link);
+      }
+      const threads = yield* withDatabase(
+        live,
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient;
-          yield* sql`UPDATE effect_sql_migrations
-            SET name = 'SomebodyElsesMigration' WHERE migration_id = 1`;
+          const [row] = yield* sql<{ n: number }>`
+            SELECT COUNT(*) AS n FROM orchestration_v2_projection_threads`;
+          return Number(row?.n ?? 0);
         }),
       );
-
-      const error = yield* runMigrateDevDb(
-        { baseDir: destDir, source, projects: 5, threadsPerProject: 10 },
-        { sharedHome: sourceDir },
-      ).pipe(Effect.flip);
-      assert.equal(error._tag, "MigrateDevDbSlotCollisionError");
-      if (error._tag === "MigrateDevDbSlotCollisionError") {
-        assert.equal(error.slot, 1);
-        assert.equal(error.appliedName, "SomebodyElsesMigration");
-      }
-    }),
-  );
-
-  it.effect("defaults unset and blank base directories to worktree-local state", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const sourceDir = yield* fs.makeTempDirectoryScoped({
-        prefix: "notcodex-migrate-dev-db-default-src-",
-      });
-      const worktreeDir = yield* fs.makeTempDirectoryScoped({
-        prefix: "notcodex-migrate-dev-db-worktree-",
-      });
-      yield* fs.writeFileString(
-        path.join(worktreeDir, ".git"),
-        "gitdir: /elsewhere/.git/worktrees/test\n",
-      );
-      const source = yield* createFixtureSource(sourceDir);
-
-      for (const baseDir of [undefined, "   "]) {
-        const result = yield* runMigrateDevDb(
-          { baseDir, source, projects: 5, threadsPerProject: 10 },
-          { sharedHome: sourceDir, workingDirectory: worktreeDir },
-        );
-        assert.equal(
-          result.databasePath,
-          path.join(worktreeDir, ".notcodex", "userdata", "state.sqlite"),
-        );
-      }
-    }),
-  );
-
-  it.effect("refuses while a dev server holds the destination", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const sourceDir = yield* fs.makeTempDirectoryScoped({
-        prefix: "notcodex-migrate-dev-db-busy-",
-      });
-      const destDir = yield* fs.makeTempDirectoryScoped({
-        prefix: "notcodex-notcodex-migrate-dev-db-busy-dest-",
-      });
-      const source = yield* createFixtureSource(sourceDir);
-      // This test process stands in for a live dev server.
-      const stateDir = path.join(destDir, "userdata");
-      yield* fs.makeDirectory(stateDir, { recursive: true });
-      yield* fs.writeFileString(
-        path.join(stateDir, "server-runtime.json"),
-        `{"version":1,"pid":${process.pid}}`,
-      );
-
-      const error = yield* runMigrateDevDb(
-        { baseDir: destDir, source, projects: 5, threadsPerProject: 10 },
-        { sharedHome: sourceDir },
-      ).pipe(Effect.flip);
-      assert.equal(error._tag, "MigrateDevDbServerRunningError");
-      if (error._tag === "MigrateDevDbServerRunningError") {
-        assert.equal(error.pid, process.pid);
-      }
-    }),
-  );
-
-  it.effect("refuses a source that resolves to a destination path", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const sharedDir = yield* fs.makeTempDirectoryScoped({
-        prefix: "notcodex-migrate-dev-db-overlap-",
-      });
-      const destDir = yield* fs.makeTempDirectoryScoped({
-        prefix: "notcodex-notcodex-migrate-dev-db-overlap-dest-",
-      });
-      // A leftover snapshot from a prior failed run, passed as --source: it
-      // must not be deleted before it is read.
-      const leftoverSnapshot = path.join(destDir, "userdata", "state.sqlite.migrate-dev-db-tmp");
-      yield* fs.makeDirectory(path.dirname(leftoverSnapshot), { recursive: true });
-      yield* fs.writeFileString(leftoverSnapshot, "not a real db");
-
-      const error = yield* runMigrateDevDb(
-        { baseDir: destDir, source: leftoverSnapshot, projects: 5, threadsPerProject: 10 },
-        { sharedHome: sharedDir },
-      ).pipe(Effect.flip);
-      assert.equal(error._tag, "MigrateDevDbSourceIsDestinationError");
-      assert.equal(yield* fs.exists(leftoverSnapshot), true);
+      assert.equal(threads, 14, "the shared database is untouched");
     }),
   );
 
   it.effect("refuses to rebuild the shared home", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      const sourceDir = yield* fs.makeTempDirectoryScoped({
-        prefix: "notcodex-migrate-dev-db-shared-",
-      });
+      const sourceDir = yield* fs.makeTempDirectoryScoped({ prefix: "migrate-dev-db-shared-" });
       const source = yield* createFixtureSource(sourceDir);
 
       const error = yield* runMigrateDevDb(

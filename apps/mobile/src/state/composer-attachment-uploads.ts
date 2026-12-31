@@ -1,49 +1,57 @@
-import { useMemo } from "react";
 import { useAtomValue } from "@effect/atom-react";
-import { AuthOrchestrationOperateScope, type EnvironmentId } from "@notcodex/contracts";
+import { AuthOrchestrationOperateScope } from "@notcodex/contracts/auth";
+import type { EnvironmentId } from "@notcodex/contracts/baseSchemas";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import {
   ATTACHMENT_UPLOADS_PER_ENVIRONMENT,
   attachmentUploadError,
   createAttachmentUploadRegistry,
 } from "@notcodex/client-runtime/state/attachment-uploads";
 import { verifyPersistedAttachmentUpload } from "@notcodex/client-runtime/state/attachments";
-import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
-import { Atom } from "effect/unstable/reactivity";
-import { installSharedAttachmentUpload, uploadComposerAttachment } from "../lib/attachmentUpload";
-import type { DraftComposerAttachment } from "../lib/composerImages";
+import * as Atom from "effect/reactivity/Atom";
+
+import { uploadComposerAttachment } from "../lib/attachmentUpload";
+import { retainComposerAttachmentFileForPreview } from "../lib/composerAttachmentPreviewRetention";
 import {
-  composerAttachmentUploadBlockReason,
-  composerAttachmentsStillUploading,
+  isFileBackedComposerAttachment,
+  type DraftComposerAttachment,
+} from "../lib/composerImages";
+import {
   composerAttachmentUploadKey,
   composerDraftEnvironmentId,
   canUploadComposerAttachment,
   type ComposerAttachmentUploadState,
-  type ComposerAttachmentUploadRequest,
 } from "../lib/composerAttachmentUploadQueue";
 import { appAtomRegistry } from "./atom-registry";
 import { assetEnvironment } from "./assets";
-import { environmentPresentations } from "./presentation";
-import { isPreparingQueuedMessage } from "./prepare-queued-message";
 import { environmentServerConfigsAtom } from "./server";
-import { environmentSession } from "./session";
 import {
   flattenQueuedThreadMessages,
   threadOutboxManager,
-  updateThreadOutboxMessage,
-  threadOutboxRevision,
+  modifyThreadOutboxMessage,
   type QueuedThreadMessage,
 } from "./thread-outbox";
 import { editingQueuedMessageIdsAtom } from "./use-thread-outbox";
 import {
+  ComposerDraftPersistenceError,
   type ComposerDraft,
   composerDraftsAtom,
+  composerDraftUploadSourcesAtom,
   ensureComposerDraftsLoaded,
   flushComposerDrafts,
-  retainUploadingFile,
   setComposerDraftAttachmentUpload,
-  scheduleUnusedComposerAttachmentCleanup,
 } from "./use-composer-drafts";
+import { environmentSession, readEnvironmentScope, sessionHasScope } from "./session";
+import { workspaceConnections } from "./workspace";
+
+const isComposerDraftPersistenceError = Schema.is(ComposerDraftPersistenceError);
+
+export {
+  composerAttachmentUploadBlockReason,
+  composerAttachmentsStillUploading,
+} from "../lib/composerAttachmentUploadQueue";
 
 export const composerAttachmentUploadsAtom = Atom.make<
   Readonly<Record<string, ComposerAttachmentUploadState>>
@@ -63,13 +71,17 @@ export function useComposerAttachmentUploadState(
 }
 
 export function retryComposerAttachmentUpload(environmentId: EnvironmentId, attachmentId: string) {
-  if (!canOperate(appAtomRegistry.get(environmentSession.sessionStateValueAtom(environmentId))))
-    return;
+  if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return;
   uploadQueue?.retry(composerAttachmentUploadKey(environmentId, attachmentId));
 }
 
+type ComposerAttachmentUploadRequest = {
+  readonly environmentId: EnvironmentId;
+  readonly attachment: DraftComposerAttachment;
+};
+
 export function composerAttachmentUploadRequests(input: {
-  readonly drafts: Readonly<Record<string, Pick<ComposerDraft, "attachments">>>;
+  readonly drafts: Readonly<Record<string, Pick<ComposerDraft, "attachments" | "project">>>;
   readonly queuedMessagesByThreadKey: Parameters<typeof flattenQueuedThreadMessages>[0];
   /** An edited message's attachments upload through its editor draft. */
   readonly editingQueuedMessageIds: Readonly<Record<string, true>>;
@@ -103,7 +115,7 @@ export function composerAttachmentUploadRequests(input: {
   return [
     ...Object.entries(input.drafts).flatMap(([key, draft]) =>
       uploadable(
-        composerDraftEnvironmentId(key, input.knownEnvironmentIds, queued),
+        composerDraftEnvironmentId(key, input.knownEnvironmentIds, queued, draft),
         draft.attachments,
       ),
     ),
@@ -115,9 +127,7 @@ export function composerAttachmentUploadRequests(input: {
         : uploadable(
             message.environmentId,
             message.attachments.filter(
-              (attachment) =>
-                attachment.uploadedAttachmentId === undefined ||
-                attachment.uploadEnvironmentId !== message.environmentId,
+              (attachment) => attachment.uploadedAttachmentId === undefined,
             ),
           ),
     ),
@@ -129,9 +139,7 @@ function withUploadedAttachment(
   uploaded: DraftComposerAttachment,
 ): QueuedThreadMessage | null {
   const awaiting = (attachment: DraftComposerAttachment) =>
-    attachment.id === uploaded.id &&
-    (attachment.uploadedAttachmentId === undefined ||
-      attachment.uploadEnvironmentId !== message.environmentId);
+    attachment.id === uploaded.id && attachment.uploadedAttachmentId === undefined;
   if (!message.attachments.some(awaiting)) return null;
   return {
     ...message,
@@ -141,101 +149,113 @@ function withUploadedAttachment(
   };
 }
 
-function canOperate(
-  session: {
-    readonly authenticated: boolean;
-    readonly scopes?: readonly string[] | undefined;
-  } | null,
+const recordQueuedAttachmentUpload = Effect.fn("ComposerAttachments.recordQueuedUpload")(function* (
+  environmentId: EnvironmentId,
+  uploaded: DraftComposerAttachment,
 ) {
-  return (
-    !!session?.authenticated && Boolean(session.scopes?.includes(AuthOrchestrationOperateScope))
+  const editing = appAtomRegistry.get(editingQueuedMessageIdsAtom);
+  const holders = flattenQueuedThreadMessages(
+    appAtomRegistry.get(threadOutboxManager.queuedMessagesByThreadKeyAtom),
+  ).filter(
+    (message) =>
+      message.environmentId === environmentId &&
+      !editing[message.messageId] &&
+      withUploadedAttachment(message, uploaded) !== null,
   );
-}
-
-// Text edits keep the same attachment arrays. Do not resync transfers on every keystroke.
-type UploadSources = Record<string, Pick<ComposerDraft, "attachments">>;
-const draftUploadSourcesAtom = Atom.make((get): UploadSources => {
-  const previous = Option.getOrUndefined(get.self<UploadSources>());
-  const entries = Object.entries(get(composerDraftsAtom)).filter(
-    ([, draft]) => draft.attachments.length > 0,
+  yield* Effect.forEach(
+    holders,
+    (message) =>
+      Effect.tryPromise({
+        // An editor that opened meanwhile owns the message; its draft records the upload.
+        try: () =>
+          modifyThreadOutboxMessage(message.messageId, (current) =>
+            appAtomRegistry.get(editingQueuedMessageIdsAtom)[current.messageId]
+              ? null
+              : withUploadedAttachment(current, uploaded),
+          ),
+        catch: attachmentUploadError,
+      }),
+    { concurrency: "unbounded", discard: true },
   );
-  if (
-    previous &&
-    entries.length === Object.keys(previous).length &&
-    entries.every(([key, draft]) => draft.attachments === previous[key]?.attachments)
-  )
-    return previous;
-  return Object.fromEntries(entries.map(([key, { attachments }]) => [key, { attachments }]));
 });
 
+// Each connected environment's session is read here so a granted or revoked
+// operate scope re-syncs the queue.
 const composerAttachmentUploadRequestsAtom = Atom.make((get) => {
-  const drafts = get(draftUploadSourcesAtom);
-  const queuedMessagesByThreadKey = get(threadOutboxManager.queuedMessagesByThreadKeyAtom);
-  const disconnected = new Set<EnvironmentId>();
-  if (!Object.keys(drafts).length && !Object.keys(queuedMessagesByThreadKey).length)
-    return { requests: [], disconnected };
-  const environments = get(environmentPresentations.presentationsAtom);
-  const connected = new Set<EnvironmentId>();
-  const operable = new Set<EnvironmentId>();
-  for (const [environmentId, { connection }] of environments) {
-    if (connection.phase === "connected") {
-      connected.add(environmentId);
-      if (canOperate(get(environmentSession.sessionStateValueAtom(environmentId))))
-        operable.add(environmentId);
-    } else if (connection.phase !== "available") disconnected.add(environmentId);
+  const environments = get(workspaceConnections.environmentsAtom);
+  const connected = environments.filter(
+    (environment) => environment.connectionState === "connected",
+  );
+  const operableEnvironmentIds = new Set<EnvironmentId>();
+  for (const { environmentId } of connected) {
+    if (
+      sessionHasScope(
+        get(environmentSession.sessionStateAtom(environmentId)),
+        AuthOrchestrationOperateScope,
+      )
+    ) {
+      operableEnvironmentIds.add(environmentId);
+    }
   }
+  // A switched off environment is "available" and stops its uploads.
+  const disconnected = new Set(
+    environments
+      .filter(({ connectionState }) => !["connected", "available"].includes(connectionState))
+      .map((environment) => environment.environmentId),
+  );
   const requests = composerAttachmentUploadRequests({
-    drafts,
-    queuedMessagesByThreadKey,
+    drafts: get(composerDraftUploadSourcesAtom),
+    queuedMessagesByThreadKey: get(threadOutboxManager.queuedMessagesByThreadKeyAtom),
     editingQueuedMessageIds: get(editingQueuedMessageIdsAtom),
-    knownEnvironmentIds: [...environments.keys()],
-    connectedEnvironmentIds: connected,
+    knownEnvironmentIds: environments.map((environment) => environment.environmentId),
+    connectedEnvironmentIds: new Set(connected.map((environment) => environment.environmentId)),
     disconnectedEnvironmentIds: disconnected,
-    operableEnvironmentIds: operable,
+    operableEnvironmentIds,
     serverConfigs: get(environmentServerConfigsAtom),
   });
   return { requests, disconnected };
-});
+}).pipe(Atom.withLabel("mobile:composer-attachment-upload-requests"));
 
-async function saveUpload(
-  { environmentId, attachment }: ComposerAttachmentUploadRequest,
-  uploadedAttachmentId: string,
+/** Saves a finished upload's id on every draft and queued message holding the attachment. */
+const recordComposerAttachmentUpload = Effect.fn("ComposerAttachments.recordUpload")(function* (
+  request: ComposerAttachmentUploadRequest,
+  uploadedId: string,
 ) {
-  const uploaded = { ...attachment, uploadEnvironmentId: environmentId, uploadedAttachmentId };
+  const { environmentId, attachment } = request;
+  const uploaded: DraftComposerAttachment = {
+    ...attachment,
+    uploadedAttachmentId: uploadedId,
+    uploadEnvironmentId: environmentId,
+  };
   const queued = flattenQueuedThreadMessages(
     appAtomRegistry.get(threadOutboxManager.queuedMessagesByThreadKeyAtom),
   );
-  const environments = [...appAtomRegistry.get(environmentPresentations.presentationsAtom).keys()];
-  let changed = false;
+  const knownEnvironmentIds = appAtomRegistry
+    .get(workspaceConnections.environmentsAtom)
+    .map((environment) => environment.environmentId);
+  let draftsChanged = false;
   for (const [key, draft] of Object.entries(appAtomRegistry.get(composerDraftsAtom))) {
     if (
-      composerDraftEnvironmentId(key, environments, queued) !== environmentId ||
-      !draft.attachments.some((item) => item.id === attachment.id)
-    )
-      continue;
-    changed = setComposerDraftAttachmentUpload(key, uploaded) || changed;
+      composerDraftEnvironmentId(key, knownEnvironmentIds, queued, draft) === environmentId &&
+      draft.attachments.some((candidate) => candidate.id === attachment.id)
+    ) {
+      draftsChanged = setComposerDraftAttachmentUpload(key, uploaded) || draftsChanged;
+    }
   }
-  for (const message of queued) {
-    if (
-      message.environmentId !== environmentId ||
-      isPreparingQueuedMessage(message.messageId) ||
-      appAtomRegistry.get(editingQueuedMessageIdsAtom)[message.messageId]
-    )
-      continue;
-    const next = withUploadedAttachment(message, uploaded);
-    if (!next) continue;
-    // Updating a different message may have yielded to an edit. Never stamp an obsolete payload.
-    const current = flattenQueuedThreadMessages(
-      appAtomRegistry.get(threadOutboxManager.queuedMessagesByThreadKeyAtom),
-    );
-    if (!current.includes(message)) continue;
-    await updateThreadOutboxMessage(next, threadOutboxRevision(message.messageId));
-  }
-  if (changed)
-    await flushComposerDrafts().catch((error) =>
-      console.warn("[composer-attachments] draft save failed", error),
-    );
-}
+  yield* recordQueuedAttachmentUpload(environmentId, uploaded);
+  if (!draftsChanged) return;
+  // A failed draft save only costs a re-upload after restart; the outbox saves its own references.
+  yield* Effect.tryPromise({ try: () => flushComposerDrafts(), catch: attachmentUploadError }).pipe(
+    Effect.catchIf(
+      (error) => isComposerDraftPersistenceError(error.cause),
+      (error) =>
+        Effect.logWarning(
+          "[composer-attachments] could not save the uploaded reference",
+          error.cause,
+        ),
+    ),
+  );
+});
 
 const createComposerUploadRegistry = () =>
   createAttachmentUploadRegistry<ComposerAttachmentUploadRequest>({
@@ -247,86 +267,76 @@ const createComposerUploadRegistry = () =>
         appAtomRegistry.get(environmentSession.preparedConnectionValueAtom(environmentId)),
       )?.httpBaseUrl,
     onChange: (states) => appAtomRegistry.set(composerAttachmentUploadsAtom, states),
-    upload: ({ environmentId, attachment }, report) =>
-      Effect.tryPromise({
-        try: async (signal) => {
-          const release = retainUploadingFile(attachment);
-          try {
-            const id = await uploadComposerAttachment(environmentId, attachment, signal, report);
-            if (signal.aborted)
-              scheduleUnusedComposerAttachmentCleanup([
-                { ...attachment, uploadedAttachmentId: id, uploadEnvironmentId: environmentId },
-              ]);
-            return id;
-          } finally {
-            release();
-          }
-        },
-        catch: attachmentUploadError,
-      }),
-    onUploaded: (request, id) =>
-      Effect.tryPromise({ try: () => saveUpload(request, id), catch: attachmentUploadError }),
+    // The file stays on disk while its upload reads it, even if its draft lets go meanwhile.
+    upload: ({ environmentId, attachment }, reportProgress) =>
+      Effect.acquireUseRelease(
+        Effect.sync(() =>
+          isFileBackedComposerAttachment(attachment)
+            ? retainComposerAttachmentFileForPreview(attachment)
+            : undefined,
+        ),
+        () => uploadComposerAttachment(environmentId, attachment, reportProgress),
+        (release) => Effect.sync(() => release?.()),
+      ),
+    onUploaded: recordComposerAttachmentUpload,
   });
 
-export function installComposerAttachmentUploads() {
-  ensureComposerDraftsLoaded();
-  const queue = createComposerUploadRegistry();
-  uploadQueue = queue;
-  const unsubscribe = appAtomRegistry.subscribe(
-    composerAttachmentUploadRequestsAtom,
-    ({ requests, disconnected }) => queue.sync(requests, disconnected),
-    { immediate: true },
-  );
-  const uninstall = installSharedAttachmentUpload(async (environmentId, attachment) => {
+function composerAttachmentUploads() {
+  uploadQueue ??= createComposerUploadRegistry();
+  return uploadQueue;
+}
+
+/** Every send uploads through here, so it joins the composer's upload of the same attachment. */
+export const uploadComposerAttachmentShared = Effect.fn("ComposerAttachments.uploadForSend")(
+  function* (environmentId: EnvironmentId, attachment: DraftComposerAttachment) {
+    const uploads = composerAttachmentUploads();
     const request = { environmentId, attachment };
     const key = composerAttachmentUploadKey(environmentId, attachment.id);
-    const finished = queue.status(key)?.status === "ready";
-    const id = await Effect.runPromise(queue.upload(request));
-    if (!finished) return id;
-    const verification = await verifyPersistedAttachmentUpload({
+    // An upload that finished earlier can outlive the server's pending-upload sweep.
+    const finishedEarlier = uploads.status(key)?.status === "ready";
+    const uploadedId = yield* uploads.upload(request);
+    if (!finishedEarlier) return uploadedId;
+    const verification = yield* verifyPersistedAttachmentUpload({
       registry: appAtomRegistry,
       createAssetUrl: assetEnvironment.createUrl,
       environmentId,
-      attachmentId: id,
+      attachmentId: uploadedId,
     });
-    if (verification.status === "verified") return id;
-    if (verification.status === "failed") throw verification.error;
-    queue.restart(key);
-    return Effect.runPromise(queue.upload(request));
-  });
-  return () => {
-    unsubscribe();
-    uninstall();
-    queue.dispose();
-    if (uploadQueue === queue) uploadQueue = null;
+    if (verification.status === "verified") return uploadedId;
+    if (verification.status === "failed") return yield* attachmentUploadError(verification.error);
+    // Starting over verifies the saved id again and uploads the bytes when it is gone.
+    uploads.restart(key);
+    return yield* uploads.upload(request);
+  },
+);
+
+/**
+ * Uploads draft and queued attachments to their environment as soon as it is connected and
+ * operable. The queue follows the requests atom for its whole lifetime.
+ */
+export function createComposerAttachmentUploadWorker(
+  requestsAtom: Atom.Atom<{
+    readonly requests: ReadonlyArray<ComposerAttachmentUploadRequest>;
+    readonly disconnected: ReadonlySet<EnvironmentId>;
+  }> = composerAttachmentUploadRequestsAtom,
+) {
+  ensureComposerDraftsLoaded();
+  const queue = composerAttachmentUploads();
+  const unsubscribe = appAtomRegistry.subscribe(
+    requestsAtom,
+    ({ requests, disconnected }) => queue.sync(requests, disconnected),
+    { immediate: true },
+  );
+  return {
+    queue,
+    dispose: () => {
+      unsubscribe();
+      queue.dispose();
+      if (uploadQueue === queue) uploadQueue = null;
+    },
   };
 }
 
-// Subscribe the submit button to transitions, not to every progress notification.
-export function useComposerUploadDisposition(
-  environmentId: EnvironmentId | undefined,
-  attachments: ReadonlyArray<DraftComposerAttachment>,
-  serverConfig: Parameters<typeof canUploadComposerAttachment>[1],
-  connected: boolean,
-) {
-  const disposition = useMemo(
-    () =>
-      Atom.make((get) => {
-        if (!environmentId || !connected || !attachments.length || !serverConfig)
-          return "ready" as const;
-        const input = {
-          environmentId,
-          attachments,
-          serverConfig,
-          connected,
-          states: get(composerAttachmentUploadsAtom),
-        };
-        if (composerAttachmentUploadBlockReason(input)) return "failed" as const;
-        return composerAttachmentsStillUploading(input)
-          ? ("uploading" as const)
-          : ("ready" as const);
-      }),
-    [environmentId, attachments, serverConfig, connected],
-  );
-  return useAtomValue(disposition);
+export function installComposerAttachmentUploads(): () => void {
+  return createComposerAttachmentUploadWorker().dispose;
 }

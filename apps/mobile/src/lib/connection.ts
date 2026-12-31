@@ -1,8 +1,5 @@
-import { EnvironmentId } from "@notcodex/contracts";
-import { stripPairingTokenFromUrl } from "@notcodex/shared/remote";
+import { EnvironmentId } from "@notcodex/contracts/baseSchemas";
 import { type EnvironmentConnectionPhase } from "@notcodex/client-runtime/connection";
-
-export { authClientMetadata } from "./authClientMetadata";
 
 export interface SavedRemoteConnection {
   readonly environmentId: EnvironmentId;
@@ -18,29 +15,3 @@ export interface SavedRemoteConnection {
 }
 
 export type RemoteClientConnectionState = EnvironmentConnectionPhase;
-
-export function redactPairingCredential(pairingUrl: string): string {
-  const trimmed = pairingUrl.trim();
-  try {
-    return stripPairingTokenFromUrl(new URL(trimmed)).toString();
-  } catch {
-    return trimmed;
-  }
-}
-
-export function isRelayManagedConnection(
-  connection: Pick<SavedRemoteConnection, "authenticationMethod" | "relayManaged">,
-): boolean {
-  return connection.relayManaged === true || connection.authenticationMethod === "dpop";
-}
-
-export function toStableSavedRemoteConnection(
-  connection: SavedRemoteConnection,
-): SavedRemoteConnection {
-  if (!isRelayManagedConnection(connection) || !connection.dpopAccessToken) {
-    return connection;
-  }
-
-  const { dpopAccessToken: _, ...stableConnection } = connection;
-  return stableConnection;
-}

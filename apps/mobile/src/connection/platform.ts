@@ -1,30 +1,23 @@
-import Constants from "expo-constants";
-import {
-  ClientPresentation,
-  CloudSession,
-  EnvironmentOwnedDataCleanup,
-  PlatformConnectionSource,
-  PrimaryEnvironmentAuth,
-  RelayDeviceIdentity,
-  SshEnvironmentGateway,
-} from "@notcodex/client-runtime/platform";
+import { ClientCapabilities, PlatformConnectionSource } from "@notcodex/client-runtime/platform";
 import {
   ConnectionBlockedError,
   ConnectionTransientError,
-  Connectivity,
   Wakeups,
 } from "@notcodex/client-runtime/connection";
 import {
   managedRelayAccountChanges,
   managedRelaySessionAtom,
 } from "@notcodex/client-runtime/relay";
-import { AuthStandardClientScopes } from "@notcodex/contracts";
+import * as Clock from "effect/Clock";
+import { translatableDetail } from "@notcodex/client-runtime/errors";
+import { msg } from "gt-react-native";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
+import Constants from "expo-constants";
 import * as Network from "expo-network";
 import { AppState } from "react-native";
 
@@ -32,75 +25,76 @@ import { authClientMetadata } from "../lib/authClientMetadata";
 import * as Runtime from "../lib/runtime";
 import * as MobileStorage from "../persistence/mobile-storage";
 import { appAtomRegistry } from "../state/atom-registry";
-import { clearThreadOutboxEnvironment } from "../state/thread-outbox-removal";
+import { mobileApplicationActiveWakeup } from "./app-state-wakeups";
+import { appState } from "./background-activity";
+import * as EnvironmentOwnedDataCleanup from "./environment-owned-data-cleanup";
+import { createMobileNetworkState } from "./network-state";
+import * as ConnectionStorage from "./storage";
 
-import { clearComposerDraftsEnvironment } from "../state/use-composer-drafts";
-import { connectionStorageLayer } from "./storage";
-
-function networkStatus(state: Network.NetworkState): "unknown" | "offline" | "online" {
-  if (state.isConnected === false || state.isInternetReachable === false) {
-    return "offline";
-  }
-  if (state.isConnected === true) {
-    return "online";
-  }
-  return "unknown";
-}
-
-const connectivityLayer = Connectivity.layer({
-  status: Effect.tryPromise({
-    try: () => Network.getNetworkStateAsync(),
-    catch: () => undefined,
-  }).pipe(
-    Effect.match({
-      onFailure: () => "unknown" as const,
-      onSuccess: networkStatus,
-    }),
-  ),
-  changes: Stream.callback((queue) =>
-    Effect.acquireRelease(
-      Effect.sync(() =>
-        Network.addNetworkStateListener((state) => {
-          Queue.offerUnsafe(queue, networkStatus(state));
-        }),
-      ),
-      (subscription) => Effect.sync(() => subscription.remove()),
-    ).pipe(Effect.asVoid),
-  ),
+const mobileNetworkState = createMobileNetworkState({
+  getNetworkState: () => Network.getNetworkStateAsync(),
+  addNetworkStateListener: (listener) => Network.addNetworkStateListener(listener),
+  addAppStateListener: (listener) => AppState.addEventListener("change", listener),
 });
 
-const wakeupsLayer = Wakeups.layer({
-  changes: Stream.merge(
-    Stream.callback<"application-active">((queue) =>
-      Effect.acquireRelease(
-        Effect.sync(() =>
-          AppState.addEventListener("change", (state) => {
-            if (state === "active") {
-              Queue.offerUnsafe(queue, "application-active");
-            }
+const layerConnectivity = mobileNetworkState.layerConnectivity;
+const networkPathChanges = mobileNetworkState.networkPathChanges;
+
+const layerWakeups = Wakeups.layer({
+  appState,
+  changes: Stream.mergeAll(
+    [
+      Stream.callback<"application-active-probe" | "application-active-long">((queue) =>
+        Effect.acquireRelease(
+          Effect.gen(function* () {
+            const nowMs = yield* Clock.currentTimeMillis;
+            let backgroundedAtMs = AppState.currentState === "background" ? nowMs : null;
+            return AppState.addEventListener("change", (state) => {
+              if (state === "background") {
+                backgroundedAtMs = Date.now();
+                return;
+              }
+              if (state === "active") {
+                const wakeup = mobileApplicationActiveWakeup(backgroundedAtMs, Date.now());
+                if (wakeup !== null) Queue.offerUnsafe(queue, wakeup);
+                backgroundedAtMs = null;
+              }
+            });
           }),
-        ),
-        (subscription) => Effect.sync(() => subscription.remove()),
-      ).pipe(Effect.asVoid),
-    ),
-    managedRelayAccountChanges(appAtomRegistry).pipe(
-      Stream.map(() => "credentials-changed" as const),
-    ),
+          (subscription) => Effect.sync(() => subscription.remove()),
+        ).pipe(Effect.asVoid),
+      ),
+      managedRelayAccountChanges(appAtomRegistry).pipe(
+        Stream.map(() => "credentials-changed" as const),
+      ),
+      networkPathChanges,
+    ],
+    { concurrency: "unbounded" },
   ),
 });
 
-const capabilitiesLayer = Layer.effectContext(
+const layerCapabilities = Layer.effectContext(
   Effect.gen(function* () {
     const storage = yield* MobileStorage.MobileStorage;
+    // Ahead of the first connect, whose socket carries its token in headers only if this is there.
+    yield* storage.loadOrCreateAnalyticsDeviceId.pipe(Effect.ignore, Effect.forkScoped);
     return Context.make(
-      CloudSession,
-      CloudSession.of({
+      ClientCapabilities.CloudSession,
+      ClientCapabilities.CloudSession.of({
+        identity: Effect.sync(() =>
+          Option.fromNullishOr(appAtomRegistry.get(managedRelaySessionAtom)),
+        ),
+        signIn: Effect.suspend(
+          () => appAtomRegistry.get(managedRelaySessionAtom)?.signIn ?? Effect.succeedNone,
+        ),
         clerkToken: Effect.gen(function* () {
           const session = appAtomRegistry.get(managedRelaySessionAtom);
           if (session === null) {
             return yield* new ConnectionBlockedError({
               reason: "authentication",
-              detail: "Sign in to Not Codex Connect to connect this environment.",
+              ...translatableDetail(
+                msg`Sign in to ${{ product: "Not Codex Connect" }} to connect this environment.`,
+              ),
             });
           }
           const token = yield* session.readClerkToken().pipe(
@@ -115,7 +109,9 @@ const capabilitiesLayer = Layer.effectContext(
           if (token === null) {
             return yield* new ConnectionBlockedError({
               reason: "authentication",
-              detail: "The Not Codex Connect session is unavailable.",
+              ...translatableDetail(
+                msg`The ${{ product: "Not Codex Connect" }} session is unavailable.`,
+              ),
             });
           }
           return token;
@@ -123,110 +119,98 @@ const capabilitiesLayer = Layer.effectContext(
       }),
     ).pipe(
       Context.add(
-        PrimaryEnvironmentAuth,
-        PrimaryEnvironmentAuth.of({ bearerToken: Effect.succeed(Option.none()) }),
+        ClientCapabilities.PrimaryEnvironmentAuth,
+        ClientCapabilities.PrimaryEnvironmentAuth.of({
+          bearerToken: Effect.succeedNone,
+        }),
       ),
+      Context.add(ClientCapabilities.AnalyticsDevice, {
+        id: storage.loadOrCreateAnalyticsDeviceId.pipe(Effect.option),
+      }),
       Context.add(
-        RelayDeviceIdentity,
-        RelayDeviceIdentity.of({
+        ClientCapabilities.RelayDeviceIdentity,
+        ClientCapabilities.RelayDeviceIdentity.of({
           deviceId: storage.loadOrCreateAgentAwarenessDeviceId.pipe(
             Effect.mapError(
               (cause) =>
                 new ConnectionTransientError({
                   reason: "remote-unavailable",
-                  detail: `Could not load the mobile device identity: ${String(cause)}`,
+                  ...translatableDetail(
+                    msg`Could not load the mobile device identity: ${{ cause: String(cause) }}`,
+                  ),
                 }),
             ),
-            Effect.map(Option.some),
+            Effect.asSome,
           ),
         }),
       ),
       Context.add(
-        ClientPresentation,
-        ClientPresentation.of({
-          metadata: authClientMetadata(),
-          origin: { surface: "mobile", appVersion: Constants.expoConfig?.version },
-          scopes: AuthStandardClientScopes,
+        ClientCapabilities.ClientPresentation,
+        ClientCapabilities.ClientPresentation.of({
+          metadata: authClientMetadata(Constants.expoConfig?.version),
         }),
       ),
       Context.add(
-        SshEnvironmentGateway,
-        SshEnvironmentGateway.of({
-          provision: () =>
+        ClientCapabilities.SshEnvironmentGateway,
+        ClientCapabilities.SshEnvironmentGateway.of({
+          provision: Effect.fn("ClientCapabilities.SshEnvironmentGateway.provision")(() =>
             Effect.fail(
               new ConnectionBlockedError({
                 reason: "unsupported",
-                detail: "SSH environments are only available in the desktop app.",
+                ...translatableDetail(
+                  msg`${{ feature: "SSH" }} environments are only available in the desktop app.`,
+                ),
               }),
             ),
-          prepare: () =>
+          ),
+          prepare: Effect.fn("ClientCapabilities.SshEnvironmentGateway.prepare")(() =>
             Effect.fail(
               new ConnectionBlockedError({
                 reason: "unsupported",
-                detail: "SSH environments are only available in the desktop app.",
+                ...translatableDetail(
+                  msg`${{ feature: "SSH" }} environments are only available in the desktop app.`,
+                ),
               }),
             ),
-          disconnect: () => Effect.void,
+          ),
+          disconnect: Effect.fn("ClientCapabilities.SshEnvironmentGateway.disconnect")(
+            () => Effect.void,
+          ),
         }),
       ),
     );
   }),
 );
 
-const platformConnectionSourceLayer = Layer.succeed(
-  PlatformConnectionSource,
-  PlatformConnectionSource.of({
+const layerPlatformConnectionSource = Layer.succeed(
+  PlatformConnectionSource.PlatformConnectionSource,
+  PlatformConnectionSource.PlatformConnectionSource.of({
     registrations: Stream.empty,
   }),
 );
 
-const providedConnectionStorageLayer = connectionStorageLayer.pipe(
-  Layer.provide(Runtime.runtimeContextLayer),
-);
-const providedCapabilitiesLayer = capabilitiesLayer.pipe(
-  Layer.provide(Runtime.runtimeContextLayer),
-);
-
-const environmentOwnedDataCleanupLayer = Layer.succeed(
-  EnvironmentOwnedDataCleanup,
-  EnvironmentOwnedDataCleanup.of({
-    clear: (environmentId) =>
-      Effect.all(
-        [
-          Effect.promise(() => clearThreadOutboxEnvironment(environmentId)),
-          Effect.promise(() => clearComposerDraftsEnvironment(environmentId)),
-        ],
-        { concurrency: "unbounded", discard: true },
-      ).pipe(
-        Effect.catch((cause) =>
-          Effect.logWarning("Could not clear mobile environment-owned data.", {
-            environmentId,
-            cause,
-          }),
-        ),
-      ),
-  }),
-);
+const layerProvidedConnectionStorage = ConnectionStorage.layer.pipe(Layer.provide(Runtime.layer));
+const layerProvidedCapabilities = layerCapabilities.pipe(Layer.provide(Runtime.layer));
 
 type ConnectionPlatformLayerSource =
-  | typeof providedConnectionStorageLayer
-  | typeof Runtime.runtimeContextLayer
-  | typeof connectivityLayer
-  | typeof wakeupsLayer
-  | typeof providedCapabilitiesLayer
-  | typeof platformConnectionSourceLayer
-  | typeof environmentOwnedDataCleanupLayer;
+  | typeof layerProvidedConnectionStorage
+  | typeof Runtime.layer
+  | typeof layerConnectivity
+  | typeof layerWakeups
+  | typeof layerProvidedCapabilities
+  | typeof layerPlatformConnectionSource
+  | typeof EnvironmentOwnedDataCleanup.layer;
 
-export const connectionPlatformLayer: Layer.Layer<
+export const layer: Layer.Layer<
   Layer.Success<ConnectionPlatformLayerSource>,
   Layer.Error<ConnectionPlatformLayerSource>,
   Layer.Services<ConnectionPlatformLayerSource>
 > = Layer.mergeAll(
-  providedConnectionStorageLayer,
-  Runtime.runtimeContextLayer,
-  connectivityLayer,
-  wakeupsLayer,
-  providedCapabilitiesLayer,
-  platformConnectionSourceLayer,
-  environmentOwnedDataCleanupLayer,
+  layerProvidedConnectionStorage,
+  Runtime.layer,
+  layerConnectivity,
+  layerWakeups,
+  layerProvidedCapabilities,
+  layerPlatformConnectionSource,
+  EnvironmentOwnedDataCleanup.layer,
 );

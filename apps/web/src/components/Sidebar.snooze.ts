@@ -1,52 +1,65 @@
-import { resolveSnoozeTimes, type SnoozeTime } from "@notcodex/client-runtime/state/thread-snooze";
-export { snoozeWakeLabel } from "@notcodex/client-runtime/state/thread-snooze";
+import type { EnvironmentId } from "@notcodex/contracts/baseSchemas";
 import type { TimestampFormat } from "@notcodex/contracts/settings";
-import { formatShortTimestamp, parseTimestampDate } from "../timestampFormat";
+import { mSource, msg } from "gt-react";
+import {
+  pickSnoozePreset as pickSharedSnoozePreset,
+  resolveSnoozePresets as resolveSharedSnoozePresets,
+  snoozeWakeLabel,
+  type SnoozePreset,
+} from "@notcodex/client-runtime/state/thread-settled";
 
-export interface SnoozePreset extends SnoozeTime {
-  readonly whenLabel: string;
-}
-const DAY_MS = 86400000;
-function timeOfDayLabel(date: Date, timestampFormat: TimestampFormat): string {
-  return formatShortTimestamp(date.toISOString(), timestampFormat);
-}
+import type { MessageResolver } from "../i18n/messages";
+import { getFormattingLocale } from "../i18n/runtime";
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import { serverEnvironment } from "../state/server";
+import { formatShortTimestamp } from "../timestampFormat";
+import { toastManager } from "./ui/toast";
 
+export { snoozeWakeLabel, type SnoozePreset };
+
+/** The snooze menu for a thread, from its environment's presets, read when the menu opens. */
 export function resolveSnoozePresets(
   now: Date,
-  timestampFormat: TimestampFormat = "locale",
+  timestampFormat: TimestampFormat,
+  environmentId: EnvironmentId,
+  resolve: MessageResolver = mSource,
 ): ReadonlyArray<SnoozePreset> {
-  return resolveSnoozeTimes(now).map((preset) => {
-    const wake = new Date(preset.snoozedUntil);
-    const time = timeOfDayLabel(wake, timestampFormat);
-    return {
-      ...preset,
-      whenLabel:
-        preset.id === "next-week"
-          ? `${wake.toLocaleDateString(undefined, { weekday: "short" })} ${time}`
-          : time,
-    };
-  });
+  return resolveSharedSnoozePresets(now, snoozeOptions(timestampFormat, environmentId), resolve);
 }
 
-/**
- * Human wake time for menus and toasts: "tomorrow 9:00", "Mon 9:00",
- * "17:30" (today).
- */
-export function snoozeWakeDescription(
-  snoozedUntil: string,
-  now: Date,
-  timestampFormat: TimestampFormat = "locale",
-): string {
-  const wake = parseTimestampDate(snoozedUntil);
-  if (wake === null) return "";
-  const time = timeOfDayLabel(wake, timestampFormat);
-  const startOfToday = new Date(now);
-  startOfToday.setHours(0, 0, 0, 0);
-  const dayDelta = Math.floor((wake.getTime() - startOfToday.getTime()) / DAY_MS);
-  if (dayDelta === 0) return time;
-  if (dayDelta === 1) return `tomorrow ${time}`;
-  const weekday = wake.toLocaleDateString(undefined, { weekday: "short" });
-  if (dayDelta < 7) return `${weekday} ${time}`;
-  const date = wake.toLocaleDateString(undefined, { month: "short", day: "numeric" });
-  return `${date}, ${time}`;
+/** A shown menu choice as picked; see the shared `pickSnoozePreset`. */
+export function pickSnoozePreset(
+  shown: ReadonlyArray<SnoozePreset>,
+  id: string,
+  timestampFormat: TimestampFormat,
+  environmentId: EnvironmentId,
+  resolve: MessageResolver = mSource,
+): SnoozePreset | undefined {
+  const picked = pickSharedSnoozePreset({
+    shown,
+    id,
+    now: new Date(),
+    ...snoozeOptions(timestampFormat, environmentId),
+    resolve,
+  });
+  if (!picked) {
+    toastManager.add({
+      type: "warning",
+      title: resolve(msg("Could not snooze thread")),
+      description: resolve(msg("That snooze time has passed. Choose another time.")),
+    });
+  }
+  return picked;
+}
+
+function snoozeOptions(timestampFormat: TimestampFormat, environmentId: EnvironmentId) {
+  const locale = getFormattingLocale();
+  const presets = appAtomRegistry.get(
+    serverEnvironment.settingsValueAtom(environmentId),
+  )?.snoozePresets;
+  return {
+    ...(presets ? { presets } : {}),
+    formatTime: (date: Date) => formatShortTimestamp(date.toISOString(), timestampFormat, locale),
+    locale,
+  };
 }

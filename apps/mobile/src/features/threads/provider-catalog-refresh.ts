@@ -1,36 +1,36 @@
-import type { EnvironmentId } from "@notcodex/contracts";
+import type { EnvironmentId } from "@notcodex/contracts/baseSchemas";
+import { errorDisplayMessage } from "@notcodex/client-runtime/errors";
 import type { AtomCommandResult } from "@notcodex/client-runtime/state/runtime";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@notcodex/client-runtime/state/runtime";
+import { type M, msg } from "gt-react-native";
 
 type RefreshProvidersTarget = {
   readonly environmentId: EnvironmentId;
-  readonly input: Record<never, never>;
+  readonly input: { readonly refreshModels: true };
 };
 
-/** Deduplicates taps while the server refresh command is still running. */
 export function createProviderCatalogRefreshRunner<Result>(
   refreshProviders: (target: RefreshProvidersTarget) => Promise<Result>,
 ) {
-  const pending = new Map<EnvironmentId, Promise<Result>>();
+  let pending: Promise<Result> | null = null;
 
   return (environmentId: EnvironmentId): Promise<Result> => {
-    const existing = pending.get(environmentId);
-    if (existing) return existing;
-    const request = refreshProviders({ environmentId, input: {} }).finally(() => {
-      pending.delete(environmentId);
+    if (pending) return pending;
+    pending = refreshProviders({ environmentId, input: { refreshModels: true } }).finally(() => {
+      pending = null;
     });
-    pending.set(environmentId, request);
-    return request;
+    return pending;
   };
 }
 
 export function providerCatalogRefreshError(
   result: AtomCommandResult<unknown, unknown>,
+  m: M,
 ): string | null {
   if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return null;
   const error = squashAtomCommandFailure(result);
-  return error instanceof Error ? error.message : "Provider discovery failed.";
+  return errorDisplayMessage(error, m) ?? m(msg("Provider discovery failed."));
 }

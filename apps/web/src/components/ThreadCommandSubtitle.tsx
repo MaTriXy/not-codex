@@ -1,34 +1,63 @@
-import type { EnvironmentId, ProviderDriverKind } from "@notcodex/contracts";
-import { FolderGit2Icon, FolderIcon } from "lucide-react";
-
-import { cn } from "~/lib/utils";
-import { ProjectFavicon } from "./ProjectFavicon";
+import type { ProviderDriverKind } from "@notcodex/contracts/providerInstance";
+import { T } from "gt-react";
+import { FolderGit2Icon, FolderIcon, GitBranchIcon } from "lucide-react";
+import { ProjectFavicon, type ProjectFaviconProject } from "./ProjectFavicon";
 import { ProviderInstanceIcon } from "./chat/ProviderInstanceIcon";
+import { cn } from "~/lib/utils";
+import { textDirection } from "~/textDirection";
 
-const META_ICON_CLASS = "size-3 shrink-0 text-muted-foreground/70";
+import { MiddleTruncate } from "./ui/middle-truncate";
 
-function Dot() {
+export type ThreadCommandSubtitleVariant =
+  | "favicon-workspace-harness"
+  | "favicon-workspace"
+  | "favicon-branch-harness";
+
+const THREAD_COMMAND_SUBTITLE_VARIANT: ThreadCommandSubtitleVariant = "favicon-workspace-harness";
+
+export const COMMAND_PALETTE_META_ICON_CLASS = "size-3 shrink-0 text-muted-foreground/70";
+
+export function CommandPaletteMetaDot() {
   return <span className="shrink-0 text-muted-foreground/50">·</span>;
 }
 
+function WorkspaceIcon(props: { variant: ThreadCommandSubtitleVariant; isWorktree: boolean }) {
+  if (props.isWorktree) {
+    return <FolderGit2Icon className={COMMAND_PALETTE_META_ICON_CLASS} aria-hidden />;
+  }
+  if (props.variant === "favicon-branch-harness") {
+    return <GitBranchIcon className={COMMAND_PALETTE_META_ICON_CLASS} aria-hidden />;
+  }
+  return <FolderIcon className={COMMAND_PALETTE_META_ICON_CLASS} aria-hidden />;
+}
+
 export function ThreadCommandSubtitle(props: {
-  environmentId: EnvironmentId;
-  projectCwd: string | null;
-  projectFaviconPath?: string | null;
+  project: ProjectFaviconProject | null;
+  projectIconFallbacks: ReadonlyArray<ProjectFaviconProject>;
   projectTitle: string | null;
+  environmentLabel?: string | null;
   branch: string | null;
   worktreePath: string | null;
   isCurrent: boolean;
   driverKind?: ProviderDriverKind | null;
   providerDisplayName?: string | null;
+  acpRegistryAgentId?: string | undefined;
+  acpRegistryIconUrl?: string | undefined;
+  variant?: ThreadCommandSubtitleVariant;
   className?: string;
 }) {
+  const variant = props.variant ?? THREAD_COMMAND_SUBTITLE_VARIANT;
   const isWorktree = props.worktreePath != null && props.worktreePath.trim().length > 0;
-  const showProvider = props.driverKind != null && props.providerDisplayName;
+  const showHarness =
+    variant !== "favicon-workspace" && props.driverKind != null && props.providerDisplayName;
+
   const projectLabel = props.projectTitle?.trim() || null;
+  const environmentLabel = props.environmentLabel?.trim() || null;
   const branchLabel = props.branch?.trim() || null;
 
-  if (!projectLabel && !branchLabel && !props.isCurrent && !showProvider) return null;
+  if (!projectLabel && !environmentLabel && !branchLabel && !props.isCurrent && !showHarness) {
+    return null;
+  }
 
   return (
     <span
@@ -37,40 +66,41 @@ export function ThreadCommandSubtitle(props: {
         props.className,
       )}
     >
+      {projectLabel && props.project ? (
+        <ProjectFavicon
+          project={props.project}
+          fallbackProjects={props.projectIconFallbacks}
+          className="size-3 shrink-0"
+        />
+      ) : null}
       {projectLabel ? (
-        <span className="inline-flex min-w-0 items-center gap-1">
-          {props.projectCwd ? (
-            <ProjectFavicon
-              environmentId={props.environmentId}
-              cwd={props.projectCwd}
-              faviconPath={props.projectFaviconPath}
-              className="size-3 shrink-0"
-            />
-          ) : null}
-          <span className="min-w-0 truncate">{projectLabel}</span>
+        <span className="max-w-max flex-1 truncate" dir={textDirection(projectLabel)}>
+          {projectLabel}
+        </span>
+      ) : null}
+      {projectLabel && environmentLabel ? <CommandPaletteMetaDot /> : null}
+      {environmentLabel ? (
+        <span className="max-w-max flex-1 truncate" dir={textDirection(environmentLabel)}>
+          {environmentLabel}
         </span>
       ) : null}
 
       {branchLabel ? (
         <>
-          {projectLabel ? <Dot /> : null}
-          <span className="inline-flex min-w-0 items-center gap-1">
-            {isWorktree ? (
-              <FolderGit2Icon className={META_ICON_CLASS} aria-hidden />
-            ) : (
-              <FolderIcon className={META_ICON_CLASS} aria-hidden />
-            )}
-            <span className="min-w-0 truncate">{branchLabel}</span>
-          </span>
+          {projectLabel || environmentLabel ? <CommandPaletteMetaDot /> : null}
+          <WorkspaceIcon variant={variant} isWorktree={isWorktree} />
+          <MiddleTruncate value={branchLabel} className="max-w-max flex-1" />
         </>
       ) : null}
 
-      {showProvider && props.driverKind ? (
+      {showHarness && props.driverKind ? (
         <>
-          {projectLabel || branchLabel ? <Dot /> : null}
+          {projectLabel || environmentLabel || branchLabel ? <CommandPaletteMetaDot /> : null}
           <ProviderInstanceIcon
             driverKind={props.driverKind}
             displayName={props.providerDisplayName ?? props.driverKind}
+            acpRegistryAgentId={props.acpRegistryAgentId}
+            acpRegistryIconUrl={props.acpRegistryIconUrl}
             iconClassName="size-3 shrink-0 opacity-70"
           />
         </>
@@ -78,8 +108,12 @@ export function ThreadCommandSubtitle(props: {
 
       {props.isCurrent ? (
         <>
-          {projectLabel || branchLabel || showProvider ? <Dot /> : null}
-          <span className="shrink-0">Current thread</span>
+          {projectLabel || environmentLabel || branchLabel || showHarness ? (
+            <CommandPaletteMetaDot />
+          ) : null}
+          <span className="max-w-max flex-1 truncate">
+            <T>Current thread</T>
+          </span>
         </>
       ) : null}
     </span>

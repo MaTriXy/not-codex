@@ -1,17 +1,19 @@
-import type { ConfirmDialogOptions, ContextMenuItem, LocalApi } from "@notcodex/contracts";
+import type {
+  ConfirmDialogOptions,
+  ContextMenuItem,
+  ContextMenuSource,
+  LocalApi,
+} from "@notcodex/contracts/ipc";
+import { getMessages, msg } from "gt-react";
 
+import { isWebUrl } from "@notcodex/shared/url";
 import { requestConfirmDialog } from "./confirmDialog";
-import { resetRequestLatencyStateForTests } from "./rpc/requestLatencyState";
-import { showContextMenuFallback } from "./contextMenuFallback";
+import { dismissContextMenu, showContextMenuFallback } from "./contextMenuFallback";
 import { readBrowserClientSettings, writeBrowserClientSettings } from "./clientPersistenceStorage";
 
 let cachedApi: LocalApi | undefined;
 
-function unavailableLocalBackendError(): Error {
-  return new Error("Local backend API is unavailable before a backend is paired.");
-}
-
-function createBrowserLocalApi(): LocalApi {
+export function createLocalApi(): LocalApi {
   return {
     dialogs: {
       pickFolder: async (options) => {
@@ -23,28 +25,51 @@ function createBrowserLocalApi(): LocalApi {
       },
     },
     shell: {
-      openInEditor: () => Promise.reject(unavailableLocalBackendError()),
       openExternal: async (url) => {
+        const m = await getMessages();
         if (window.desktopBridge) {
           const opened = await window.desktopBridge.openExternal(url);
           if (!opened) {
-            throw new Error("Unable to open link.");
+            throw new Error(m(msg("Unable to open link.")));
           }
           return;
         }
 
-        window.open(url, "_blank", "noopener,noreferrer");
+        if (!isWebUrl(url)) throw new Error(m(msg("Unable to open link.")));
+        // `noopener` makes open() return null even on success, so open a blank tab to detect a
+        // blocked pop-up, then navigate it through a `noreferrer` link to keep our origin private.
+        const opened = window.open("", "_blank");
+        if (!opened) throw new Error(m(msg("Unable to open link.")));
+        opened.opener = null;
+        const link = opened.document.createElement("a");
+        link.href = url;
+        link.rel = "noreferrer";
+        opened.document.body.append(link);
+        link.click();
+      },
+      openSystemSettings: async (pane) => {
+        const m = await getMessages();
+        if (!window.desktopBridge) {
+          throw new Error(m(msg("Unable to open System Settings.")));
+        }
+        const opened = await window.desktopBridge.openSystemSettings(pane);
+        if (!opened) {
+          throw new Error(m(msg("Unable to open System Settings.")));
+        }
       },
     },
     contextMenu: {
       show: async <T extends string>(
         items: readonly ContextMenuItem<T>[],
         position?: { x: number; y: number },
+        source?: ContextMenuSource,
+        options?: { minWidth: number },
       ): Promise<T | null> => {
-        if (window.desktopBridge) {
-          return window.desktopBridge.showContextMenu(items, position) as Promise<T | null>;
-        }
-        return showContextMenuFallback(items, position);
+        const m = await getMessages();
+        return showContextMenuFallback(items, position, source, m, options?.minWidth);
+      },
+      close: async () => {
+        dismissContextMenu();
       },
     },
     persistence: {
@@ -61,37 +86,14 @@ function createBrowserLocalApi(): LocalApi {
         writeBrowserClientSettings(settings);
       },
     },
-    server: {
-      getConfig: () => Promise.reject(unavailableLocalBackendError()),
-      refreshProviders: () => Promise.reject(unavailableLocalBackendError()),
-      updateProvider: () => Promise.reject(unavailableLocalBackendError()),
-      upsertKeybinding: () => Promise.reject(unavailableLocalBackendError()),
-      removeKeybinding: () => Promise.reject(unavailableLocalBackendError()),
-      getSettings: () => Promise.reject(unavailableLocalBackendError()),
-      updateSettings: () => Promise.reject(unavailableLocalBackendError()),
-      discoverSourceControl: () => Promise.reject(unavailableLocalBackendError()),
-      getTraceDiagnostics: () => Promise.reject(unavailableLocalBackendError()),
-      getProcessDiagnostics: () => Promise.reject(unavailableLocalBackendError()),
-      getProcessResourceHistory: () => Promise.reject(unavailableLocalBackendError()),
-      signalProcess: () => Promise.reject(unavailableLocalBackendError()),
-    },
   };
-}
-
-export function createLocalApi(): LocalApi {
-  return createBrowserLocalApi();
 }
 
 export function readLocalApi(): LocalApi | undefined {
   if (typeof window === "undefined") return undefined;
   if (cachedApi) return cachedApi;
 
-  if (window.nativeApi) {
-    cachedApi = window.nativeApi;
-    return cachedApi;
-  }
-
-  cachedApi = createBrowserLocalApi();
+  cachedApi = createLocalApi();
   return cachedApi;
 }
 
@@ -101,11 +103,4 @@ export function ensureLocalApi(): LocalApi {
     throw new Error("Local API not found");
   }
   return api;
-}
-
-export async function __resetLocalApiForTests() {
-  cachedApi = undefined;
-  const { __resetClientSettingsPersistenceForTests } = await import("./hooks/useSettings");
-  __resetClientSettingsPersistenceForTests();
-  resetRequestLatencyStateForTests();
 }

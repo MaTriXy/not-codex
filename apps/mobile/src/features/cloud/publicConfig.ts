@@ -3,7 +3,7 @@ import { relayClerkTokenOptions } from "@notcodex/shared/relayAuth";
 import { normalizeSecureRelayUrl } from "@notcodex/shared/relayUrl";
 import * as Schema from "effect/Schema";
 
-export class CloudPublicConfigMissingError extends Schema.TaggedErrorClass<CloudPublicConfigMissingError>()(
+export class CloudPublicConfigMissingError extends Schema.TaggedError<CloudPublicConfigMissingError>()(
   "CloudPublicConfigMissingError",
   {
     key: Schema.Literal("NOT_CODEX_CLERK_JWT_TEMPLATE"),

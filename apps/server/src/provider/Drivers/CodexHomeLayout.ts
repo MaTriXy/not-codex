@@ -1,13 +1,17 @@
-import * as NodeOS from "node:os";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's symlink has no type argument, and Windows needs a junction to link without elevation.
+import * as NodeFSP from "node:fs/promises";
 
-import { ProviderDriverKind, type CodexSettings } from "@notcodex/contracts";
+import { ProviderDriverKind } from "@notcodex/contracts/providerInstance";
+import type { CodexSettings } from "@notcodex/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as PlatformError from "effect/PlatformError";
 
-import { expandHomePath } from "../../pathExpansion.ts";
+import { expandHomePath } from "@notcodex/provider-core/server/pathExpansion";
+import * as HostProcess from "@notcodex/shared/HostProcess";
 
 export interface CodexHomeLayout {
   readonly mode: "direct" | "authOverlay";
@@ -27,17 +31,35 @@ const KNOWN_SHARED_DIRECTORIES = [
   "cache",
   "logs",
   "mcp-oauth-locks",
+  "thread-writer-locks",
 ] as const;
+const KNOWN_SHARED_DIRECTORY_NAMES: ReadonlySet<string> = new Set(KNOWN_SHARED_DIRECTORIES);
 
-const PRIVATE_ENTRY_NAMES = new Set(["auth.json", "models_cache.json"]);
-const SHADOW_LOCAL_ENTRY_NAMES = new Set(["log", "memories", "tmp"]);
-const REPLACEABLE_SHARED_RUNTIME_DIRECTORIES = new Set(["mcp-oauth-locks"]);
+// auth.lock guards the shadow home's private auth.json.
+const PRIVATE_ENTRY_NAMES = new Set(["auth.json", "auth.lock", "models_cache.json"]);
+// Codex writes originator-partitioned catalogs as models_cache.<originator>.json.
+const PARTITIONED_MODELS_CACHE_PATTERN = /^models_cache\.[^.]+\.json$/;
 
-function resolveHomePath(path: Path.Path, value: string | undefined): string {
+function isPrivateEntryName(entryName: string): boolean {
+  return PRIVATE_ENTRY_NAMES.has(entryName) || PARTITIONED_MODELS_CACHE_PATTERN.test(entryName);
+}
+
+// Windows SQLite names -wal/-shm after the path it opens, so a linked database gets a second WAL.
+// Shadow homes open the shared databases in place through CODEX_SQLITE_HOME instead.
+const SQLITE_ENTRY_PATTERN = /\.sqlite(?:-wal|-shm|-journal)?$/i;
+
+// Finder maintains metadata separately for each directory, including shadow homes.
+const SHADOW_LOCAL_ENTRY_NAMES = new Set(["log", "memories", "tmp", ".DS_Store"]);
+// Shadow homes may create local runtime locks first; replace them with shared links because they guard shared state.
+const REPLACEABLE_SHARED_RUNTIME_ENTRIES = new Set([
+  "mcp-oauth-locks",
+  "thread-writer-locks",
+  ".sqlite-maintenance.lock",
+]);
+
+function resolveHomePath(path: Path.Path, home: string, value: string | undefined): string {
   const expanded =
-    value && value.trim().length > 0
-      ? expandHomePath(value)
-      : path.join(NodeOS.homedir(), ".codex");
+    value && value.trim().length > 0 ? expandHomePath(value, home) : path.join(home, ".codex");
   return path.resolve(expanded);
 }
 
@@ -45,7 +67,8 @@ export const resolveCodexHomeLayout = Effect.fn("resolveCodexHomeLayout")(functi
   config: CodexSettings,
 ): Effect.fn.Return<CodexHomeLayout, never, Path.Path> {
   const path = yield* Path.Path;
-  const sharedHomePath = resolveHomePath(path, config.homePath);
+  const home = yield* HostProcess.HomeDirectory;
+  const sharedHomePath = resolveHomePath(path, home, config.homePath);
   const shadowHomePath = config.shadowHomePath.trim();
   if (shadowHomePath.length === 0) {
     return {
@@ -56,7 +79,7 @@ export const resolveCodexHomeLayout = Effect.fn("resolveCodexHomeLayout")(functi
     };
   }
 
-  const effectiveHomePath = path.resolve(expandHomePath(shadowHomePath));
+  const effectiveHomePath = path.resolve(expandHomePath(shadowHomePath, home));
   return {
     mode: "authOverlay",
     sharedHomePath,
@@ -65,23 +88,41 @@ export const resolveCodexHomeLayout = Effect.fn("resolveCodexHomeLayout")(functi
   };
 });
 
+// Codex accepts bundled plugins only from this path under CODEX_HOME. The shared
+// config names the original home, so shadow homes must override it through their .tmp link.
+const BUNDLED_MARKETPLACE = "openai-bundled";
+
+const quoteCliArg = (value: string) => `"${value.replace(/["\\$`]/g, "\\$&")}"`;
+
+export function codexHomeLaunchArgs(path: Path.Path, layout: CodexHomeLayout, launchArgs: string) {
+  const homePath = layout.effectiveHomePath;
+  if (layout.mode !== "authOverlay" || homePath === undefined) return launchArgs;
+  const source = path.join(homePath, ".tmp", "bundled-marketplaces", BUNDLED_MARKETPLACE);
+  const setting = `marketplaces.${BUNDLED_MARKETPLACE}.source=${JSON.stringify(source)}`;
+  const override = `-c ${quoteCliArg(setting)}`;
+  // User launch args come last so an explicit source still wins.
+  return launchArgs.length > 0 ? `${override} ${launchArgs}` : override;
+}
+
+export function withCodexSqliteHome(
+  layout: CodexHomeLayout,
+  environment: NodeJS.ProcessEnv,
+): NodeJS.ProcessEnv {
+  // A root sqlite_home in the shared config.toml still wins over this, for every instance alike.
+  if (layout.mode !== "authOverlay" || environment.CODEX_SQLITE_HOME?.trim()) return environment;
+  return { ...environment, CODEX_SQLITE_HOME: layout.sharedHomePath };
+}
+
 const CodexShadowHomeContext = {
   sharedHomePath: Schema.String,
   effectiveHomePath: Schema.String,
 };
 
-export class CodexShadowHomeFileSystemError extends Schema.TaggedErrorClass<CodexShadowHomeFileSystemError>()(
+export class CodexShadowHomeFileSystemError extends Schema.TaggedError<CodexShadowHomeFileSystemError>()(
   "CodexShadowHomeFileSystemError",
   {
     ...CodexShadowHomeContext,
-    operation: Schema.Literals([
-      "readLink",
-      "makeDirectory",
-      "readDirectory",
-      "remove",
-      "stat",
-      "symlink",
-    ]),
+    operation: Schema.Literals(["readLink", "makeDirectory", "readDirectory", "remove", "symlink"]),
     path: Schema.String,
     targetPath: Schema.optional(Schema.String),
     entryName: Schema.optional(Schema.String),
@@ -94,7 +135,7 @@ export class CodexShadowHomeFileSystemError extends Schema.TaggedErrorClass<Code
   }
 }
 
-export class CodexShadowHomePathConflictError extends Schema.TaggedErrorClass<CodexShadowHomePathConflictError>()(
+export class CodexShadowHomePathConflictError extends Schema.TaggedError<CodexShadowHomePathConflictError>()(
   "CodexShadowHomePathConflictError",
   CodexShadowHomeContext,
 ) {
@@ -103,7 +144,7 @@ export class CodexShadowHomePathConflictError extends Schema.TaggedErrorClass<Co
   }
 }
 
-export class CodexShadowHomeEntryConflictError extends Schema.TaggedErrorClass<CodexShadowHomeEntryConflictError>()(
+export class CodexShadowHomeEntryConflictError extends Schema.TaggedError<CodexShadowHomeEntryConflictError>()(
   "CodexShadowHomeEntryConflictError",
   {
     ...CodexShadowHomeContext,
@@ -117,7 +158,7 @@ export class CodexShadowHomeEntryConflictError extends Schema.TaggedErrorClass<C
   }
 }
 
-export class CodexShadowHomePrivateEntrySymlinkError extends Schema.TaggedErrorClass<CodexShadowHomePrivateEntrySymlinkError>()(
+export class CodexShadowHomePrivateEntrySymlinkError extends Schema.TaggedError<CodexShadowHomePrivateEntrySymlinkError>()(
   "CodexShadowHomePrivateEntrySymlinkError",
   {
     ...CodexShadowHomeContext,
@@ -191,7 +232,7 @@ const readLinkState = Effect.fn("CodexHomeLayout.readLinkState")(function* (inpu
   );
 });
 
-const removePrivateSymlink = Effect.fn("CodexHomeLayout.removePrivateSymlink")(function* (input: {
+const removeShadowSymlink = Effect.fn("CodexHomeLayout.removeShadowSymlink")(function* (input: {
   readonly fileSystem: FileSystem.FileSystem;
   readonly sharedHomePath: string;
   readonly effectiveHomePath: string;
@@ -218,90 +259,6 @@ const removePrivateSymlink = Effect.fn("CodexHomeLayout.removePrivateSymlink")(f
       }),
     );
   }
-});
-
-const MCP_OAUTH_LOCK_ENTRY_NAMES = new Set(["file-store.lock", "secrets-store.lock"]);
-
-const removeReplaceableSharedRuntimeDirectory = Effect.fn(
-  "CodexHomeLayout.removeReplaceableSharedRuntimeDirectory",
-)(function* (input: {
-  readonly fileSystem: FileSystem.FileSystem;
-  readonly sharedHomePath: string;
-  readonly effectiveHomePath: string;
-  readonly entryName: string;
-  readonly directoryPath: string;
-}): Effect.fn.Return<boolean, CodexShadowHomeError, Path.Path> {
-  if (!REPLACEABLE_SHARED_RUNTIME_DIRECTORIES.has(input.entryName)) {
-    return false;
-  }
-
-  const path = yield* Path.Path;
-  const info = yield* input.fileSystem.stat(input.directoryPath).pipe(
-    Effect.catchTags({
-      PlatformError: (cause) =>
-        new CodexShadowHomeFileSystemError({
-          sharedHomePath: input.sharedHomePath,
-          effectiveHomePath: input.effectiveHomePath,
-          operation: "stat",
-          path: input.directoryPath,
-          entryName: input.entryName,
-          cause,
-        }),
-    }),
-  );
-  if (info.type !== "Directory") {
-    return false;
-  }
-
-  const childNames = yield* input.fileSystem.readDirectory(input.directoryPath).pipe(
-    Effect.catchTags({
-      PlatformError: (cause) =>
-        new CodexShadowHomeFileSystemError({
-          sharedHomePath: input.sharedHomePath,
-          effectiveHomePath: input.effectiveHomePath,
-          operation: "readDirectory",
-          path: input.directoryPath,
-          entryName: input.entryName,
-          cause,
-        }),
-    }),
-  );
-  if (childNames.some((childName) => !MCP_OAUTH_LOCK_ENTRY_NAMES.has(childName))) {
-    return false;
-  }
-
-  yield* Effect.forEach(
-    childNames,
-    (childName) =>
-      input.fileSystem.remove(path.join(input.directoryPath, childName)).pipe(
-        Effect.catchTags({
-          PlatformError: (cause) =>
-            new CodexShadowHomeFileSystemError({
-              sharedHomePath: input.sharedHomePath,
-              effectiveHomePath: input.effectiveHomePath,
-              operation: "remove",
-              path: path.join(input.directoryPath, childName),
-              entryName: input.entryName,
-              cause,
-            }),
-        }),
-      ),
-    { discard: true },
-  );
-  yield* input.fileSystem.remove(input.directoryPath, { recursive: true }).pipe(
-    Effect.catchTags({
-      PlatformError: (cause) =>
-        new CodexShadowHomeFileSystemError({
-          sharedHomePath: input.sharedHomePath,
-          effectiveHomePath: input.effectiveHomePath,
-          operation: "remove",
-          path: input.directoryPath,
-          entryName: input.entryName,
-          cause,
-        }),
-    }),
-  );
-  return true;
 });
 
 const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (input: {
@@ -331,14 +288,27 @@ const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (inpu
           cause,
         }),
     }),
+    // Windows refuses symlinks without Developer Mode, but a junction needs no privilege.
+    // Junctions only link directories on local volumes, so they are only a fallback.
+    Effect.catch((error) =>
+      Effect.gen(function* () {
+        const isDirectory =
+          (yield* HostProcess.isWindows) &&
+          (yield* input.fileSystem.stat(target).pipe(
+            Effect.map((info) => info.type === "Directory"),
+            Effect.orElseSucceed(() => false),
+          ));
+        if (!isDirectory) return yield* error;
+        return yield* Effect.tryPromise({
+          try: () => NodeFSP.symlink(target, link, "junction"),
+          catch: () => error,
+        });
+      }),
+    ),
   );
 
   if (state._tag === "NotSymlink") {
-    const removed = yield* removeReplaceableSharedRuntimeDirectory({
-      ...input,
-      directoryPath: link,
-    });
-    if (!removed) {
+    if (!REPLACEABLE_SHARED_RUNTIME_ENTRIES.has(input.entryName)) {
       return yield* new CodexShadowHomeEntryConflictError({
         sharedHomePath: input.sharedHomePath,
         effectiveHomePath: input.effectiveHomePath,
@@ -347,6 +317,44 @@ const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (inpu
         targetPath: target,
       });
     }
+
+    if (input.entryName === "thread-writer-locks") {
+      const lockNames = yield* input.fileSystem.readDirectory(link).pipe(
+        Effect.catchTags({
+          PlatformError: (cause) =>
+            new CodexShadowHomeFileSystemError({
+              sharedHomePath: input.sharedHomePath,
+              effectiveHomePath: input.effectiveHomePath,
+              operation: "readDirectory",
+              path: link,
+              entryName: input.entryName,
+              cause,
+            }),
+        }),
+      );
+      // Codex deletes a thread lock on release, so one that is left may still guard a live
+      // writer. Keep the local directory until a later setup finds none.
+      if (lockNames.some((name) => name.endsWith(".lock") && name !== ".coordination.lock")) {
+        return yield* Effect.logWarning(
+          "Codex shadow home still has thread writer locks; it will share them on a later setup.",
+          { path: link },
+        );
+      }
+    }
+
+    yield* input.fileSystem.remove(link, { recursive: true }).pipe(
+      Effect.catchTags({
+        PlatformError: (cause) =>
+          new CodexShadowHomeFileSystemError({
+            sharedHomePath: input.sharedHomePath,
+            effectiveHomePath: input.effectiveHomePath,
+            operation: "remove",
+            path: link,
+            entryName: input.entryName,
+            cause,
+          }),
+      }),
+    );
     return yield* createLink;
   }
 
@@ -439,51 +447,79 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
     { concurrency: "unbounded" },
   );
 
-  const sharedEntryNames = yield* fileSystem.readDirectory(layout.sharedHomePath).pipe(
-    Effect.catchTags({
-      PlatformError: (cause) =>
-        new CodexShadowHomeFileSystemError({
-          sharedHomePath: layout.sharedHomePath,
-          effectiveHomePath,
-          operation: "readDirectory",
-          path: layout.sharedHomePath,
-          cause,
-        }),
-    }),
+  const readDirectoryEntries = (directoryPath: string) =>
+    fileSystem.readDirectory(directoryPath).pipe(
+      Effect.catchTags({
+        PlatformError: (cause) =>
+          new CodexShadowHomeFileSystemError({
+            sharedHomePath: layout.sharedHomePath,
+            effectiveHomePath,
+            operation: "readDirectory",
+            path: directoryPath,
+            cause,
+          }),
+      }),
+    );
+
+  const [sharedEntryNames, shadowEntryNames] = yield* Effect.all(
+    [readDirectoryEntries(layout.sharedHomePath), readDirectoryEntries(effectiveHomePath)],
+    { concurrency: "unbounded" },
   );
   const entries = new Set<string>(KNOWN_SHARED_DIRECTORIES);
   for (const entryName of sharedEntryNames) {
-    if (!PRIVATE_ENTRY_NAMES.has(entryName) && !SHADOW_LOCAL_ENTRY_NAMES.has(entryName)) {
+    if (
+      !isPrivateEntryName(entryName) &&
+      !SHADOW_LOCAL_ENTRY_NAMES.has(entryName) &&
+      !SQLITE_ENTRY_PATTERN.test(entryName)
+    ) {
       entries.add(entryName);
     }
   }
 
   yield* Effect.forEach(
-    PRIVATE_ENTRY_NAMES,
+    shadowEntryNames,
     (entryName) =>
-      entryName === "auth.json"
-        ? Effect.void
-        : removePrivateSymlink({
+      (entryName !== "auth.json" && isPrivateEntryName(entryName)) ||
+      SQLITE_ENTRY_PATTERN.test(entryName)
+        ? removeShadowSymlink({
             fileSystem,
             sharedHomePath: layout.sharedHomePath,
             effectiveHomePath,
             entryName,
-          }),
+          })
+        : Effect.void,
     { discard: true },
   );
 
+  const isWindows = yield* HostProcess.isWindows;
   yield* Effect.forEach(
     entries,
     (entryName) => {
-      if (PRIVATE_ENTRY_NAMES.has(entryName)) {
+      if (isPrivateEntryName(entryName)) {
         return Effect.void;
       }
-      return ensureSymlink({
+      const linked = ensureSymlink({
         fileSystem,
         sharedHomePath: layout.sharedHomePath,
         effectiveHomePath,
         entryName,
       });
+      // Without Developer Mode, Windows refuses to symlink a file, and Codex then creates its own
+      // copy in the shadow home. Either way the entry stays local instead of disabling the provider.
+      return isWindows && !KNOWN_SHARED_DIRECTORY_NAMES.has(entryName)
+        ? linked.pipe(
+            Effect.catchIf(
+              (error) =>
+                error._tag === "CodexShadowHomeEntryConflictError" ||
+                (error._tag === "CodexShadowHomeFileSystemError" && error.operation === "symlink"),
+              (error) =>
+                Effect.logDebug("Codex shadow home entry is not shared.", {
+                  entryName,
+                  detail: error.message,
+                }),
+            ),
+          )
+        : linked;
     },
     { discard: true },
   );
@@ -494,6 +530,19 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
     effectiveHomePath,
   });
 });
+
+/** Edits of the shared config.toml. Watches its folder, because editors often replace the file. */
+export const codexSharedConfigChanges = (layout: CodexHomeLayout) =>
+  Stream.unwrap(
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      return fileSystem.watch(layout.sharedHomePath).pipe(
+        Stream.filter((event) => path.basename(event.path) === "config.toml"),
+        Stream.as(undefined),
+      );
+    }),
+  ).pipe(Stream.ignoreCause({ log: true }));
 
 export function codexContinuationIdentity(layout: CodexHomeLayout) {
   return {

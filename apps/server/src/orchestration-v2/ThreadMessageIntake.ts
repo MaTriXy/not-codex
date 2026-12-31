@@ -1,258 +1,443 @@
-import { MessageId } from "@notcodex/contracts";
-import type {
-  OrchestrationCommand,
-  OrchestrationEvent,
-  OrchestrationReadModel,
-  OrchestrationThread,
-} from "@notcodex/contracts";
-import { canSteerMessage, isSteeringProvider } from "@notcodex/shared/waitingRuns";
-import * as DateTime from "effect/DateTime";
+import * as KeyedLock from "@notcodex/shared/KeyedLock";
+import { remapComposerContextAttachments } from "@notcodex/shared/composerContextReferences";
+import { appendUserInputAttachmentPaths } from "../provider/userInputAttachments.ts";
+import { AuthProvidersManageScope } from "@notcodex/contracts/auth";
+import type { CommandId } from "@notcodex/contracts/baseSchemas";
+import type { ChatAttachment } from "@notcodex/contracts/chatAttachment";
+import type { OrchestrationV2Command } from "@notcodex/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
-import { OrchestrationCommandInvariantError } from "../orchestration/Errors.ts";
-import { requireThread, requireThreadNotArchived } from "../orchestration/commandInvariants.ts";
-import { withEventBase } from "../orchestration/eventBase.ts";
+import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
+import * as Schema from "effect/Schema";
+import { extractedTextPath } from "../attachmentPaths.ts";
+import { resolveAttachmentPath } from "../attachmentStore.ts";
+import { rpcAuthorizationError } from "../auth/RpcAuthorization.ts";
+import * as ServerConfig from "../config.ts";
+import * as Orchestrator from "./Orchestrator.ts";
 
-type MessageCommand = Extract<
-  OrchestrationCommand,
-  { type: "message.dispatch" | "thread.turn.start" }
->;
+import * as AttachmentClaims from "./AttachmentClaims.ts";
+import { isProviderSignOutPrompt } from "./CommandPolicy.ts";
+import { ProjectionStoreThreadNotFoundError } from "./ProjectionStore.ts";
+import * as ThreadLaunch from "./ThreadLaunchService.ts";
+import * as ThreadManagement from "./ThreadManagementService.ts";
 
-// Both clients share the same plan validation, lifecycle changes and atomic
-// message/run commit. Modes always come from the target thread.
-export const dispatchMessage = Effect.fn("ThreadMessageIntake.dispatch")(function* (
-  command: MessageCommand,
-  readModel: OrchestrationReadModel,
-  deferredLaunch?: Extract<
-    OrchestrationEvent,
-    { type: "thread.turn-start-requested" }
-  >["payload"]["deferredLaunch"],
-  hasMaintenanceTurn = false,
-  parkSteer = false,
+// These failures precede commitCommand; generic dispatch errors can follow commits and remain ambiguous.
+function dispatchWasNotAccepted(
+  error: Orchestrator.OrchestratorV2Error | ThreadManagement.ThreadManagementError,
 ) {
-  const input =
-    command.type === "message.dispatch"
-      ? command
-      : { ...command.message, sourcePlanRef: command.sourceProposedPlan };
-  const createdAt =
-    command.type === "message.dispatch"
-      ? DateTime.formatIso(yield* DateTime.now)
-      : command.createdAt;
-  const targetThread = yield* requireThreadNotArchived({
-    readModel,
-    command,
-    threadId: command.threadId,
-  });
-  const steer =
-    command.type === "message.dispatch" && command.dispatchMode.type === "steer_active"
-      ? command.dispatchMode
-      : undefined;
-  const active = targetThread.session;
-  const restart =
-    command.type === "message.dispatch" && command.dispatchMode.type === "restart_active";
-  if (
-    restart &&
-    (!active?.activeTurnId ||
-      active.status !== "running" ||
-      hasMaintenanceTurn ||
-      input.sourcePlanRef ||
-      (!input.text.trim() && !input.attachments.length))
-  ) {
-    return yield* new OrchestrationCommandInvariantError({
-      commandType: command.type,
-      detail: "Restart requires an active run and a new user message.",
-    });
+  switch (error._tag) {
+    case "OrchestratorCommandRejectedError":
+    case "OrchestratorThreadAlreadyExistsError":
+    case "OrchestratorProjectionError":
+    case "OrchestratorProviderAdapterError":
+    case "OrchestratorCommandPreviouslyRejectedError":
+    case "OrchestratorCommandIdConflictError":
+    case "OrchestratorSubagentThreadReadOnlyError":
+    case "OrchestratorThreadMovedError":
+    case "OrchestratorThreadAboveModeLimitError":
+    case "OrchestratorProviderSelectionBusyError":
+    case "OrchestratorRuntimeModeAboveCeilingError":
+    case "OrchestratorSteerBlockedByQuestionError":
+    case "ThreadManagementProviderInstanceDisabledError":
+    case "ThreadManagementWorktreeRestoreError":
+      return true;
+    default:
+      return false;
   }
-  if (
-    steer &&
-    ((!parkSteer &&
-      (active?.status !== "running" ||
-        !isSteeringProvider(active.providerName) ||
-        !active.activeTurnId ||
-        ("targetTurnId" in steer && steer.targetTurnId !== active.activeTurnId))) ||
-      input.sourcePlanRef ||
-      (!input.text.trim() && !input.attachments.length))
-  )
-    return yield* new OrchestrationCommandInvariantError({
-      commandType: command.type,
-      detail: "This message cannot steer the active turn. Send it as a new turn.",
-    });
-  const sourceProposedPlan = input.sourcePlanRef;
-  const sourceThread = sourceProposedPlan
-    ? yield* requireThread({
-        readModel,
-        command,
-        threadId: sourceProposedPlan.threadId,
-      })
-    : null;
-  const sourcePlan =
-    sourceProposedPlan && sourceThread
-      ? sourceThread.proposedPlans.find((entry) => entry.id === sourceProposedPlan.planId)
-      : null;
-  if (sourceProposedPlan && !sourcePlan) {
-    return yield* new OrchestrationCommandInvariantError({
-      commandType: command.type,
-      detail: `Proposed plan '${sourceProposedPlan.planId}' does not exist on thread '${sourceProposedPlan.threadId}'.`,
-    });
-  }
-  if (sourceThread && sourceThread.projectId !== targetThread.projectId) {
-    return yield* new OrchestrationCommandInvariantError({
-      commandType: command.type,
-      detail: `Proposed plan '${sourceProposedPlan?.planId}' belongs to thread '${sourceThread.id}' in a different project.`,
-    });
-  }
-  // Starting a command during live work can replace the current task.
-  // Skills need a new turn to load, and maintenance turns accept no input.
-  const waitForTurn =
-    parkSteer ||
-    (command.type === "message.dispatch" &&
-      active?.status === "running" &&
-      isSteeringProvider(active.providerName) &&
-      (steer || command.dispatchMode.type === "start_immediately") &&
-      (hasMaintenanceTurn ||
-        !canSteerMessage(active.providerName, input.text, input.attachments.length > 0)));
-  const queueMode =
-    waitForTurn ||
-    (command.type === "message.dispatch" && command.dispatchMode.type === "queue_after_active")
-      ? { queueAfterActive: true as const }
-      : {};
-  const base = {
-    aggregateKind: "thread" as const,
-    aggregateId: command.threadId,
-    occurredAt: createdAt,
-    commandId: command.commandId,
-  };
-  const userMessageEvent: Omit<OrchestrationEvent, "sequence"> = {
-    ...(yield* withEventBase(base)),
-    type: "thread.message-sent",
-    payload: {
-      threadId: command.threadId,
-      messageId: input.messageId,
-      ...queueMode,
-      role: "user",
-      text: input.text,
-      attachments: input.attachments,
-      turnId: steer && !waitForTurn ? (active?.activeTurnId ?? null) : null,
-      streaming: false,
-      createdAt: createdAt,
-      updatedAt: createdAt,
-    },
-  };
-  const turnStartRequestedEvent: Omit<OrchestrationEvent, "sequence"> = {
-    ...(yield* withEventBase(base)),
-    causationEventId: userMessageEvent.eventId,
-    type: "thread.turn-start-requested",
-    payload: {
-      threadId: command.threadId,
-      messageId: input.messageId,
-      ...queueMode,
-      ...(parkSteer && steer && "targetRunId" in steer
-        ? { steerWhenReadyRunId: steer.targetRunId }
-        : {}),
-      ...(waitForTurn && !steer ? { queuedFrom: { type: "start_immediately" as const } } : {}),
-      ...(deferredLaunch ? { deferredLaunch } : {}),
-      ...(command.type === "message.dispatch" && command.compactBeforeSend
-        ? { compactBeforeSend: command.compactBeforeSend }
-        : {}),
-      ...(command.freshContext ? { freshContext: true } : {}),
-      ...(command.type === "message.dispatch" ? { creationSource: command.creationSource } : {}),
-      ...(command.modelSelection !== undefined ? { modelSelection: command.modelSelection } : {}),
-      ...(command.titleSeed !== undefined ? { titleSeed: command.titleSeed } : {}),
-      runtimeMode: targetThread.runtimeMode,
-      interactionMode: targetThread.interactionMode,
-      ...(sourceProposedPlan !== undefined ? { sourceProposedPlan } : {}),
-      createdAt: createdAt,
-    },
-  };
-  const lifecycleResetEvents = yield* threadActivityEvents(command, targetThread, createdAt);
-  // Commit both requests together. Keep the user's request last so its ID
-  // owns the receipt, and let the existing queue hold it on provider failure.
-  if (command.type === "message.dispatch" && command.compactBeforeSend) {
-    const message = yield* withEventBase(base);
-    const messageId = MessageId.make(message.eventId);
-    lifecycleResetEvents.push(
-      {
-        ...message,
-        type: "thread.message-sent",
-        payload: {
-          threadId: command.threadId,
-          messageId,
-          role: "user",
-          text: "/compact",
-          attachments: [],
-          turnId: null,
-          streaming: false,
-          createdAt,
-          updatedAt: createdAt,
-        },
-      },
-      {
-        ...(yield* withEventBase(base)),
-        causationEventId: message.eventId,
-        type: "thread.turn-start-requested",
-        payload: {
-          threadId: command.threadId,
-          messageId,
-          createdAt,
-          creationSource: command.creationSource,
-          modelSelection: targetThread.modelSelection,
-          runtimeMode: targetThread.runtimeMode,
-          interactionMode: targetThread.interactionMode,
-        },
-      },
-    );
-  }
-  return [
-    ...lifecycleResetEvents,
-    userMessageEvent,
-    ...(restart || (steer && !waitForTurn) ? [] : [turnStartRequestedEvent]),
-  ];
+}
+const isOrchestratorError = Schema.is(Orchestrator.OrchestratorV2Error);
+const isThreadManagementError = Schema.is(ThreadManagement.ThreadManagementError);
+
+const releaseUnusedClaims = Effect.fn("ThreadMessageIntake.releaseUnusedClaims")(function* (
+  claimedPaths: ReadonlyArray<string>,
+  accepted: ReadonlyArray<ChatAttachment>,
+) {
+  if (claimedPaths.length === 0) return;
+  const config = yield* ServerConfig.ServerConfig;
+  const retained = new Set(
+    accepted.flatMap((attachment) => {
+      const path = resolveAttachmentPath({
+        attachmentsDir: config.attachmentsDir,
+        attachment,
+      });
+      return path ? [path, extractedTextPath(path)] : [];
+    }),
+  );
+  yield* AttachmentClaims.releaseClaimedAttachments(
+    claimedPaths.filter((path) => !retained.has(path)),
+  );
 });
 
-export const threadActivityEvents = Effect.fn("ThreadMessageIntake.threadActivityEvents")(
-  function* (
-    command: Pick<MessageCommand, "commandId" | "threadId">,
-    targetThread: OrchestrationThread,
-    createdAt: string,
-  ) {
-    // Real activity resets ANY override: it wakes an explicitly settled
-    // thread, and it clears a keep-active pin back to neutral so the
-    // thread can auto-settle again after this burst of work goes stale.
-    // A snooze clears the same way — sending a message to a snoozed
-    // thread is the user re-engaging, so the return ticket is spent.
-    const lifecycleResetEvents: Array<Omit<OrchestrationEvent, "sequence">> = [];
-    if (targetThread.settledOverride !== null) {
-      lifecycleResetEvents.push({
-        ...(yield* withEventBase({
-          aggregateKind: "thread",
-          aggregateId: command.threadId,
-          occurredAt: createdAt,
-          commandId: command.commandId,
-        })),
-        type: "thread.unsettled",
-        payload: {
-          threadId: command.threadId,
-          reason: "activity",
-          updatedAt: createdAt,
-        },
-      });
-    }
-    if (targetThread.snoozedUntil != null) {
-      lifecycleResetEvents.push({
-        ...(yield* withEventBase({
-          aggregateKind: "thread",
-          aggregateId: command.threadId,
-          occurredAt: createdAt,
-          commandId: command.commandId,
-        })),
-        type: "thread.unsnoozed",
-        payload: {
-          threadId: command.threadId,
-          reason: "activity",
-          updatedAt: createdAt,
-        },
-      });
-    }
+/**
+ * A guest message goes out with the files the guest attached, never ones a client names. They
+ * are already the thread's attachments. A message no longer waiting gets none; the orchestrator
+ * then refuses or replays the send.
+ */
+const withGuestAttachments = Effect.fn("ThreadMessageIntake.withGuestAttachments")(function* (
+  command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+) {
+  if (command.guestMessageId === undefined) return command;
+  const threads = yield* ThreadManagement.ThreadManagementService;
+  const { threadId } = command;
+  const { thread } = yield* threads.getThreadRecords(threadId, []).pipe(
+    // Record reads include deleted threads. Keep the snapshot's not-found error for them.
+    Effect.filterOrFail(
+      ({ thread }) => thread.deletedAt === null,
+      () =>
+        new Orchestrator.OrchestratorProjectionError({
+          threadId,
+          cause: new ProjectionStoreThreadNotFoundError({ threadId }),
+        }),
+    ),
+    Effect.mapError(
+      (cause) =>
+        new AttachmentClaims.AttachmentClaimError({
+          message: "Failed to read the guest message.",
+          cause,
+        }),
+    ),
+  );
+  const message = thread.guestShare?.messages.find(
+    (candidate) => candidate.id === command.guestMessageId && candidate.status === "pending",
+  );
+  return { ...command, attachments: message?.attachments ?? [] };
+});
 
-    return lifecycleResetEvents;
-  },
-);
+/**
+ * For a caller without `providers:manage`. An edit that omits `attachments` keeps the queued
+ * ones, so `/logout` signs out only when the queued message has none. The edit goes on with
+ * the files read here, so an edit racing this one cannot strip them afterwards.
+ */
+export const withQueuedAttachmentsOnSignOutText = Effect.fn(
+  "ThreadMessageIntake.withQueuedAttachmentsOnSignOutText",
+)(function* (command: Extract<OrchestrationV2Command, { readonly type: "queued-run.edit" }>) {
+  if (
+    command.attachments !== undefined ||
+    !isProviderSignOutPrompt({ text: command.text, attachments: [] })
+  ) {
+    return command;
+  }
+  const threads = yield* ThreadManagement.ThreadManagementService;
+  // A retry of an accepted edit replays its receipt, even after its run left the queue.
+  if (yield* threads.hasReceipt(command.commandId)) return command;
+  const { runs } = yield* threads.getThreadRecords(command.threadId, ["runs"], {
+    runIds: [command.runId],
+  });
+  const queuedRun = runs.find((run) => run.id === command.runId && run.status === "queued");
+  const attachments =
+    queuedRun === undefined
+      ? []
+      : ((yield* threads.getMessagesById(command.threadId, [queuedRun.userMessageId])).get(
+          queuedRun.userMessageId,
+        )?.attachments ?? []);
+  if (attachments.length === 0) return yield* rpcAuthorizationError(AuthProvidersManageScope);
+  return { ...command, attachments };
+});
+
+/**
+ * `sender.managesProviders` is whether the caller holds `providers:manage`. RPC authorization
+ * has already checked every command whose payload shows a provider sign-out; a queued edit
+ * that keeps its attachments is the one case decided here.
+ */
+export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(function* (
+  incoming: OrchestrationV2Command,
+  sender: { readonly managesProviders: boolean },
+) {
+  const command =
+    incoming.type === "message.dispatch"
+      ? yield* withGuestAttachments(incoming)
+      : incoming.type === "queued-run.edit" && !sender.managesProviders
+        ? yield* withQueuedAttachmentsOnSignOutText(incoming)
+        : incoming;
+  const threads = yield* ThreadManagement.ThreadManagementService;
+  if (command.type === "runtime-request.respond" && command.attachmentsByQuestionId) {
+    const config = yield* ServerConfig.ServerConfig;
+    const incomingByQuestionId = command.attachmentsByQuestionId;
+    yield* AttachmentClaims.validateAttachmentLimits(Object.values(incomingByQuestionId).flat());
+    const claimedPaths: string[] = [];
+    const prepared = yield* Effect.gen(function* () {
+      const attachmentsByQuestionId: import("@notcodex/contracts/providerPolicy").UserInputAttachments =
+        {};
+      for (const [questionId, attachments] of Object.entries(incomingByQuestionId)) {
+        const claimed = yield* AttachmentClaims.claimPendingAttachments({
+          threadId: command.threadId,
+          attachments,
+        });
+        claimedPaths.push(...claimed.claimedPaths);
+        Object.defineProperty(attachmentsByQuestionId, questionId, {
+          value: claimed.attachments,
+          enumerable: true,
+        });
+      }
+      // An answer by message carries its files as message attachments, not paths in its text.
+      const { runtimeRequests } = yield* threads
+        .getThreadRecords(command.threadId, ["runtimeRequests"], {
+          runtimeRequestStatuses: ["pending"],
+        })
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new AttachmentClaims.AttachmentClaimError({
+                message: "Failed to read the question.",
+                cause,
+              }),
+          ),
+        );
+      const answersByMessage =
+        runtimeRequests.find((request) => request.id === command.requestId)?.responseCapability
+          .type === "message";
+      const answers = answersByMessage
+        ? (command.answers ?? {})
+        : yield* appendUserInputAttachmentPaths({
+            answers: command.answers ?? {},
+            attachmentsByQuestionId,
+            attachmentsDir: config.attachmentsDir,
+          }).pipe(
+            Effect.mapError(
+              (cause) => new AttachmentClaims.AttachmentClaimError({ message: cause.issue }),
+            ),
+          );
+      return { answers, attachmentsByQuestionId };
+    }).pipe(Effect.onError(() => AttachmentClaims.releaseClaimedAttachments(claimedPaths)));
+    return yield* threads
+      .dispatch({
+        ...command,
+        answers: prepared.answers,
+        attachmentsByQuestionId: prepared.attachmentsByQuestionId,
+      })
+      .pipe(
+        Effect.tap((result) => {
+          // Replayed receipts refer to the first answer; release this attempt's unused copies only with a resolved item.
+          // Missing questionAnswer means no accepted attachments; missing resolution leaves delivery ambiguous.
+          const answeredItems = result.storedEvents.flatMap(({ event }) =>
+            event.type === "turn-item.updated" &&
+            event.payload.type === "user_input_request" &&
+            event.payload.requestId === command.requestId
+              ? [event.payload]
+              : [],
+          );
+          return answeredItems.length > 0
+            ? releaseUnusedClaims(
+                claimedPaths,
+                answeredItems.flatMap((item) =>
+                  item.questionAnswer === undefined
+                    ? []
+                    : Object.values(item.questionAnswer.attachmentsByQuestionId).flat(),
+                ),
+              )
+            : Effect.void;
+        }),
+        Effect.tapError((error) =>
+          dispatchWasNotAccepted(error)
+            ? AttachmentClaims.releaseClaimedAttachments(claimedPaths)
+            : Effect.void,
+        ),
+      );
+  }
+  if (
+    command.type !== "message.dispatch" &&
+    (command.type !== "queued-run.edit" || command.attachments === undefined)
+  )
+    return yield* threads.dispatch(command);
+  // An accepted edit's retry replays its receipt even if a later cleanup removed its files.
+  if (command.type === "queued-run.edit") {
+    if (yield* threads.hasReceipt(command.commandId)) {
+      return yield* threads.dispatch(command);
+    }
+    const config = yield* ServerConfig.ServerConfig;
+    const fileSystem = yield* FileSystem.FileSystem;
+    // A stale view can keep a file that another client's edit dropped and deleted.
+    for (const attachment of command.attachments ?? []) {
+      if (AttachmentClaims.attachmentIsPendingUpload(attachment)) continue;
+      const path = resolveAttachmentPath({ attachmentsDir: config.attachmentsDir, attachment });
+      if (
+        path !== null &&
+        !(yield* fileSystem.exists(path).pipe(Effect.orElseSucceed(() => false)))
+      ) {
+        return yield* new AttachmentClaims.AttachmentClaimError({
+          message: `Attachment '${attachment.name}' cannot be sent: attachment not found.`,
+        });
+      }
+    }
+  }
+  // Register cleanup as the claim completes. A live confirmation may cancel a
+  // retry before dispatch starts, or while it waits for the thread lock.
+  const claim = yield* Effect.acquireRelease(
+    AttachmentClaims.claimPendingAttachments({
+      threadId: command.threadId,
+      attachments: command.attachments ?? [],
+    }),
+    (claimed, exit) => {
+      if (!Exit.hasInterrupts(exit) || claimed.claimedPaths.length === 0) return Effect.void;
+      // The stored message decides, not the receipt: a failed read must keep the files.
+      return Effect.gen(function* () {
+        const messageId =
+          command.type === "message.dispatch"
+            ? command.messageId
+            : (yield* threads.getThreadRecords(command.threadId, ["runs"], {
+                runIds: [command.runId],
+              })).runs[0]?.userMessageId;
+        const stored =
+          messageId === undefined
+            ? undefined
+            : (yield* threads.getMessagesById(command.threadId, [messageId])).get(messageId);
+        yield* releaseUnusedClaims(claimed.claimedPaths, stored?.attachments ?? []);
+      }).pipe(Effect.ignore({ log: "Warn" }));
+    },
+    { interruptible: true },
+  ).pipe(Effect.result);
+  if (claim._tag === "Failure") {
+    // A retry can lose access to the upload after the first send or edit committed its own copy.
+    if (yield* threads.hasReceipt(command.commandId)) {
+      return yield* threads.dispatch(command);
+    }
+    return yield* claim.failure;
+  }
+  const claimed = claim.success;
+  return yield* threads
+    .dispatch({
+      ...command,
+      attachments: claimed.attachments,
+      ...(command.context
+        ? {
+            context: remapComposerContextAttachments(
+              command.context,
+              command.attachments ?? [],
+              claimed.attachments,
+            ),
+          }
+        : {}),
+    })
+    .pipe(
+      Effect.tap((result) =>
+        releaseUnusedClaims(
+          claimed.claimedPaths,
+          result.storedEvents.flatMap(({ event }) =>
+            event.type === "message.updated" ? event.payload.attachments : [],
+          ),
+        ),
+      ),
+      Effect.tapError((error) =>
+        dispatchWasNotAccepted(error)
+          ? AttachmentClaims.releaseClaimedAttachments(claimed.claimedPaths)
+          : Effect.void,
+      ),
+    );
+}, Effect.scoped);
+
+class AttachmentSendConflictError extends Schema.TaggedError<AttachmentSendConflictError>()(
+  "AttachmentSendConflictError",
+  {},
+) {
+  override get message(): string {
+    return "This clientRequestId was already used for another send. Use a new key for a new message.";
+  }
+}
+
+const sendToThread = Effect.fn("ThreadMessageIntake.sendToThread")(function* (
+  input: ThreadManagement.ThreadManagementSendInput,
+) {
+  const threads = yield* ThreadManagement.ThreadManagementService;
+  const claim = yield* AttachmentClaims.claimPendingAttachments(input).pipe(Effect.result);
+  if (claim._tag === "Failure") {
+    // A rejected send's retry replays its rejection even after the upload is gone.
+    if (yield* threads.hasReceipt(input.commandId)) return yield* threads.sendToThread(input);
+    return yield* claim.failure;
+  }
+  const claimed = claim.success;
+  return yield* threads.sendToThread({ ...input, attachments: claimed.attachments }).pipe(
+    Effect.tap((result) => releaseUnusedClaims(claimed.claimedPaths, result.message.attachments)),
+    Effect.tapError((error) =>
+      dispatchWasNotAccepted(error)
+        ? AttachmentClaims.releaseClaimedAttachments(claimed.claimedPaths)
+        : Effect.void,
+    ),
+  );
+});
+
+export const makeAttachmentSender = Effect.gen(function* () {
+  const sends = yield* KeyedLock.make<CommandId>();
+  return Effect.fn("ThreadMessageIntake.sendAttachments")(function* ({
+    retryable,
+    ...input
+  }: ThreadManagement.ThreadManagementSendInput & { readonly retryable: boolean }) {
+    if (!retryable) return yield* sendToThread(input);
+    // Claims happen before dispatch takes the thread lock. Only the first call needs the pending files.
+    return yield* sends.withLock(
+      input.commandId,
+      Effect.gen(function* () {
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        if (!(yield* threads.hasAcceptedReceipt(input.commandId)))
+          return yield* sendToThread(input);
+        const { runs } = yield* threads.getProjectThreadRecords(input, ["runs"], {
+          runForMessageId: input.messageId,
+        });
+        const run = runs[0];
+        if (run === undefined) return yield* new AttachmentSendConflictError();
+        return { run };
+      }),
+    );
+  });
+});
+
+export const launchThread = Effect.fn("ThreadMessageIntake.launchThread")(function* (
+  input: ThreadLaunch.ThreadLaunchInput,
+) {
+  const launches = yield* ThreadLaunch.ThreadLaunchService;
+  yield* AttachmentClaims.validateAttachmentLimits(input.initialMessage?.attachments ?? []);
+  if (!input.initialMessage?.attachments.some(AttachmentClaims.attachmentIsPendingUpload)) {
+    return yield* launches.launch(input);
+  }
+  if (input.threadId === undefined) {
+    return yield* new AttachmentClaims.AttachmentClaimError({
+      message: "Uploaded attachments need a thread id at launch.",
+    });
+  }
+  const claimed = yield* AttachmentClaims.claimPendingAttachments({
+    threadId: input.threadId,
+    attachments: input.initialMessage.attachments,
+  });
+  return yield* launches
+    .launch({
+      ...input,
+      initialMessage: {
+        ...input.initialMessage,
+        attachments: claimed.attachments,
+        ...(input.initialMessage.context
+          ? {
+              context: remapComposerContextAttachments(
+                input.initialMessage.context,
+                input.initialMessage.attachments,
+                claimed.attachments,
+              ),
+            }
+          : {}),
+      },
+    })
+    .pipe(
+      Effect.tap((result) =>
+        releaseUnusedClaims(
+          claimed.claimedPaths,
+          result.projection.messages.flatMap((message) => message.attachments),
+        ),
+      ),
+      Effect.tapError((error) => {
+        if (error._tag === "ThreadManagementProviderInstanceDisabledError") {
+          return AttachmentClaims.releaseClaimedAttachments(claimed.claimedPaths);
+        }
+        // Project/receipt reads precede dispatch; create-thread errors can wrap post-message reads and prove nothing alone.
+        const notAccepted =
+          error.operation === "resolve-project" ||
+          error.operation === "read-receipt" ||
+          ((error.operation === "create-thread" || error.operation === "dispatch-message") &&
+            (isOrchestratorError(error.cause) || isThreadManagementError(error.cause)) &&
+            // Projection errors under create-thread can occur after the message commit.
+            (error.operation !== "create-thread" ||
+              error.cause._tag !== "OrchestratorProjectionError") &&
+            dispatchWasNotAccepted(error.cause));
+        return notAccepted
+          ? AttachmentClaims.releaseClaimedAttachments(claimed.claimedPaths)
+          : Effect.void;
+      }),
+    );
+});

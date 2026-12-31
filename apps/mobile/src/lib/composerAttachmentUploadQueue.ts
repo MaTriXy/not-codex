@@ -1,7 +1,12 @@
-import type { EnvironmentId } from "@notcodex/contracts";
-import type { ServerConfig } from "@notcodex/contracts";
+import { EnvironmentId } from "@notcodex/contracts/baseSchemas";
+import type { ServerConfig } from "@notcodex/contracts/server";
+import { resolveMarkedText } from "@notcodex/client-runtime/errors";
 import { clampFileAttachmentUploadBytes } from "@notcodex/client-runtime/state/attachments";
 import type { AttachmentUploadStatus } from "@notcodex/client-runtime/state/attachment-uploads";
+import { mSource, msg } from "gt-react-native";
+import type { MessageResolver } from "../i18n/messages";
+
+import { parseLegacyNewTaskDraftKey } from "../state/new-task-draft-key";
 import type { DraftComposerAttachment } from "./composerImages";
 
 export interface ComposerAttachmentUploadRequest {
@@ -15,7 +20,7 @@ export function composerAttachmentUploadKey(
   environmentId: EnvironmentId,
   attachmentId: string,
 ): string {
-  return `${environmentId.length}:${environmentId}:${attachmentId}`;
+  return `${environmentId}:${attachmentId}`;
 }
 
 /** Environment and thread ids may both contain colons, so a thread draft key resolves to the longest known environment it starts with. */
@@ -26,6 +31,7 @@ export function composerDraftEnvironmentId(
     readonly messageId: string;
     readonly environmentId: EnvironmentId;
   }>,
+  draft?: { readonly project?: { readonly environmentId: EnvironmentId } },
 ): EnvironmentId | null {
   if (draftKey.startsWith("pending-task:")) {
     return (
@@ -33,11 +39,17 @@ export function composerDraftEnvironmentId(
         ?.environmentId ?? null
     );
   }
-  const scope = draftKey.startsWith("new-task:") ? draftKey.slice("new-task:".length) : draftKey;
+  if (draftKey.startsWith("new-task:")) {
+    if (draft?.project) {
+      return draft.project.environmentId;
+    }
+    const legacy = parseLegacyNewTaskDraftKey(draftKey);
+    return legacy === null ? null : EnvironmentId.make(legacy.environmentId);
+  }
   let match: EnvironmentId | null = null;
   for (const environmentId of environmentIds) {
     if (
-      scope.startsWith(`${environmentId}:`) &&
+      draftKey.startsWith(`${environmentId}:`) &&
       (match === null || environmentId.length > match.length)
     ) {
       match = environmentId;
@@ -48,10 +60,7 @@ export function composerDraftEnvironmentId(
 
 type UploadServerConfig = {
   readonly environment: {
-    readonly capabilities: Pick<
-      ServerConfig["environment"]["capabilities"],
-      "attachmentUploads" | "fileAttachments"
-    >;
+    readonly capabilities: Pick<ServerConfig["environment"]["capabilities"], "fileAttachments">;
   };
 };
 
@@ -61,7 +70,7 @@ export function canUploadComposerAttachment(
 ): boolean {
   const capabilities = config?.environment.capabilities;
   return (
-    capabilities?.attachmentUploads === true &&
+    capabilities !== undefined &&
     (attachment.type === "image" ||
       (capabilities.fileAttachments !== undefined &&
         attachment.sizeBytes <=
@@ -69,18 +78,27 @@ export function canUploadComposerAttachment(
   );
 }
 
-export function composerAttachmentUploadBlockReason(input: {
-  readonly environmentId: EnvironmentId;
-  readonly attachments: ReadonlyArray<DraftComposerAttachment>;
-  readonly connected: boolean;
-  readonly serverConfig: UploadServerConfig | null;
-  readonly states: Readonly<Record<string, ComposerAttachmentUploadState>>;
-}): string | null {
+/** Render callers pass `useMessages()` so the reason follows a language switch. */
+export function composerAttachmentUploadBlockReason(
+  input: {
+    readonly environmentId: EnvironmentId;
+    readonly attachments: ReadonlyArray<DraftComposerAttachment>;
+    readonly connected: boolean;
+    readonly serverConfig: UploadServerConfig | null;
+    readonly states: Readonly<Record<string, ComposerAttachmentUploadState>>;
+  },
+  resolve: MessageResolver = mSource,
+): string | null {
   if (!input.connected) return null;
   for (const attachment of input.attachments) {
     if (!canUploadComposerAttachment(attachment, input.serverConfig)) continue;
     const state = input.states[composerAttachmentUploadKey(input.environmentId, attachment.id)];
-    if (state?.status === "failed") return "Retry or remove the failed attachment";
+    if (state?.status === "failed") {
+      return resolveMarkedText(
+        state.i18nMessage ?? [msg("Retry or remove the failed attachment")],
+        resolve,
+      );
+    }
   }
   return null;
 }

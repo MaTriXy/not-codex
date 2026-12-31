@@ -1,8 +1,7 @@
-import { DesktopWslStateSchema } from "@notcodex/contracts";
+import { DesktopWslStateSchema } from "@notcodex/contracts/ipc";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
@@ -10,12 +9,15 @@ import * as DesktopLifecycle from "../../app/DesktopLifecycle.ts";
 import * as DesktopShutdown from "../../app/DesktopShutdown.ts";
 import * as DesktopState from "../../app/DesktopState.ts";
 import * as ElectronApp from "../../electron/ElectronApp.ts";
+import * as ElectronDialog from "../../electron/ElectronDialog.ts";
 import * as ElectronTheme from "../../electron/ElectronTheme.ts";
+import * as ElectronWindow from "../../electron/ElectronWindow.ts";
 import * as DesktopAppSettings from "../../settings/DesktopAppSettings.ts";
+import * as DesktopClientSettings from "../../settings/DesktopClientSettings.ts";
 import * as DesktopWindow from "../../window/DesktopWindow.ts";
 import * as DesktopWslBackend from "../../wsl/DesktopWslBackend.ts";
 import * as DesktopWslEnvironment from "../../wsl/DesktopWslEnvironment.ts";
-import { setWslBackendEnabled, setWslDistro, setWslOnly } from "./wsl.ts";
+import { getWslState, setWslBackendEnabled, setWslDistro, setWslOnly } from "./wsl.ts";
 
 const decodeWslState = Schema.decodeUnknownEffect(DesktopWslStateSchema);
 
@@ -26,17 +28,17 @@ const invokeSetWslDistro = (distro: string | null) =>
 const invokeSetWslOnly = (enabled: boolean) =>
   setWslOnly.handler(enabled).pipe(Effect.flatMap(decodeWslState));
 
-function makeWslBackendLayer(input: { readonly onReconcile?: Effect.Effect<void> } = {}) {
+function layerWslBackend(input: { readonly onReconcile?: Effect.Effect<void> } = {}) {
   return Layer.succeed(
     DesktopWslBackend.DesktopWslBackend,
     DesktopWslBackend.DesktopWslBackend.of({
       reconcile: input.onReconcile ?? Effect.void,
-      lastPreflightError: Effect.succeed(Option.none()),
+      lastPreflightError: Effect.succeedNone,
     }),
   );
 }
 
-function makeLifecycleLayer(relaunchReasons: Array<string>) {
+function layerLifecycle(relaunchReasons: Array<string>) {
   return Layer.succeed(
     DesktopLifecycle.DesktopLifecycle,
     DesktopLifecycle.DesktopLifecycle.of({
@@ -44,12 +46,13 @@ function makeLifecycleLayer(relaunchReasons: Array<string>) {
         Effect.sync(() => {
           relaunchReasons.push(reason);
         }),
-      register: Effect.void,
+      register: () => Effect.void,
+      takeOverSignals: Effect.void,
     }),
   );
 }
 
-const unusedLifecycleRuntimeLayer = Layer.mergeAll(
+const layerUnusedLifecycleRuntime = Layer.mergeAll(
   DesktopShutdown.layer,
   DesktopState.layer,
   Layer.succeed(
@@ -70,38 +73,44 @@ const unusedLifecycleRuntimeLayer = Layer.mergeAll(
     ElectronTheme.ElectronTheme,
     ElectronTheme.ElectronTheme.of({} as ElectronTheme.ElectronTheme["Service"]),
   ),
+  Layer.succeed(
+    ElectronDialog.ElectronDialog,
+    ElectronDialog.ElectronDialog.of({} as ElectronDialog.ElectronDialog["Service"]),
+  ),
+  Layer.succeed(
+    ElectronWindow.ElectronWindow,
+    ElectronWindow.ElectronWindow.of({} as ElectronWindow.ElectronWindow["Service"]),
+  ),
+  DesktopClientSettings.layerTest(),
 );
 
 describe("WSL IPC", () => {
-  it.effect("stages dual-backend preferences before enabling without relaunching", () => {
-    const relaunchReasons: Array<string> = [];
-    const layer = Layer.mergeAll(
-      DesktopAppSettings.layerTest({
-        ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
-        wslBackendEnabled: false,
-        wslOnly: true,
-      }),
-      DesktopWslEnvironment.layerTest({ isAvailable: true }),
-      makeWslBackendLayer(),
-      makeLifecycleLayer(relaunchReasons),
-      unusedLifecycleRuntimeLayer,
-    );
-
+  it.effect("stops listing distros once WSL is uninstalled while Desktop is open", () => {
+    const ubuntu = { name: "Ubuntu", isDefault: true, version: 2 as const };
+    let installed = true;
+    const readState = getWslState.handler(undefined).pipe(Effect.flatMap(decodeWslState));
     return Effect.gen(function* () {
-      yield* invokeSetWslOnly(false);
-      yield* invokeSetWslDistro("Debian");
-      const state = yield* invokeSetWslBackendEnabled(true);
-
-      assert.deepEqual(state, {
-        enabled: true,
-        distro: "Debian",
-        available: true,
-        wslOnly: false,
-        distros: [],
-        preflightError: null,
-      });
-      assert.deepEqual(relaunchReasons, []);
-    }).pipe(Effect.provide(layer));
+      const before = yield* readState;
+      assert.deepEqual([before.available, before.distros], [true, [ubuntu]]);
+      installed = false;
+      const removed = yield* readState;
+      assert.deepEqual([removed.available, removed.distros], [false, []]);
+      installed = true;
+      const restored = yield* readState;
+      assert.deepEqual([restored.available, restored.distros], [true, [ubuntu]]);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          DesktopAppSettings.layerTest(),
+          DesktopWslEnvironment.layerTest({
+            isAvailable: true,
+            recheckAvailability: () => installed,
+            distros: [ubuntu],
+          }),
+          layerWslBackend(),
+        ),
+      ),
+    );
   });
 
   it.effect("stages WSL-only preferences and relaunches only after enabling", () => {
@@ -113,9 +122,9 @@ describe("WSL IPC", () => {
         wslOnly: false,
       }),
       DesktopWslEnvironment.layerTest({ isAvailable: true }),
-      makeWslBackendLayer(),
-      makeLifecycleLayer(relaunchReasons),
-      unusedLifecycleRuntimeLayer,
+      layerWslBackend(),
+      layerLifecycle(relaunchReasons),
+      layerUnusedLifecycleRuntime,
     );
 
     return Effect.gen(function* () {
@@ -140,70 +149,6 @@ describe("WSL IPC", () => {
     }).pipe(Effect.provide(layer));
   });
 
-  it.effect("relaunches when enabling the WSL backend while wsl-only is already persisted", () => {
-    const relaunchReasons: Array<string> = [];
-    let reconcileCount = 0;
-    const layer = Layer.mergeAll(
-      DesktopAppSettings.layerTest({
-        ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
-        wslBackendEnabled: false,
-        wslOnly: true,
-      }),
-      DesktopWslEnvironment.layerTest({ isAvailable: true }),
-      makeWslBackendLayer({
-        onReconcile: Effect.sync(() => {
-          reconcileCount += 1;
-        }),
-      }),
-      makeLifecycleLayer(relaunchReasons),
-      unusedLifecycleRuntimeLayer,
-    );
-
-    return Effect.gen(function* () {
-      const state = yield* invokeSetWslBackendEnabled(true);
-
-      assert.deepEqual(state, {
-        enabled: true,
-        distro: null,
-        available: true,
-        wslOnly: true,
-        distros: [],
-        preflightError: null,
-      });
-      assert.equal(reconcileCount, 0);
-      assert.deepEqual(relaunchReasons, ["wslBackendEnabled=true"]);
-    }).pipe(Effect.provide(layer));
-  });
-
-  it.effect("reconciles in dual-backend mode without relaunching", () => {
-    const relaunchReasons: Array<string> = [];
-    let reconcileCount = 0;
-    const layer = Layer.mergeAll(
-      DesktopAppSettings.layerTest({
-        ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
-        wslBackendEnabled: false,
-        wslOnly: false,
-      }),
-      DesktopWslEnvironment.layerTest({ isAvailable: true }),
-      makeWslBackendLayer({
-        onReconcile: Effect.sync(() => {
-          reconcileCount += 1;
-        }),
-      }),
-      makeLifecycleLayer(relaunchReasons),
-      unusedLifecycleRuntimeLayer,
-    );
-
-    return Effect.gen(function* () {
-      const state = yield* invokeSetWslBackendEnabled(true);
-
-      assert.equal(state.enabled, true);
-      assert.equal(state.wslOnly, false);
-      assert.equal(reconcileCount, 1);
-      assert.deepEqual(relaunchReasons, []);
-    }).pipe(Effect.provide(layer));
-  });
-
   it.effect("clears wsl-only before relaunching when disabling a WSL-only backend", () => {
     const relaunchReasons: Array<string> = [];
     let reconcileCount = 0;
@@ -214,13 +159,13 @@ describe("WSL IPC", () => {
         wslOnly: true,
       }),
       DesktopWslEnvironment.layerTest({ isAvailable: true }),
-      makeWslBackendLayer({
+      layerWslBackend({
         onReconcile: Effect.sync(() => {
           reconcileCount += 1;
         }),
       }),
-      makeLifecycleLayer(relaunchReasons),
-      unusedLifecycleRuntimeLayer,
+      layerLifecycle(relaunchReasons),
+      layerUnusedLifecycleRuntime,
     );
 
     return Effect.gen(function* () {
@@ -240,35 +185,6 @@ describe("WSL IPC", () => {
       assert.equal(settings.wslOnly, false);
       assert.equal(reconcileCount, 0);
       assert.deepEqual(relaunchReasons, ["wslBackendEnabled=false"]);
-    }).pipe(Effect.provide(layer));
-  });
-
-  it.effect("clears dual-backend WSL without relaunching", () => {
-    const relaunchReasons: Array<string> = [];
-    let reconcileCount = 0;
-    const layer = Layer.mergeAll(
-      DesktopAppSettings.layerTest({
-        ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
-        wslBackendEnabled: true,
-        wslOnly: false,
-      }),
-      DesktopWslEnvironment.layerTest({ isAvailable: true }),
-      makeWslBackendLayer({
-        onReconcile: Effect.sync(() => {
-          reconcileCount += 1;
-        }),
-      }),
-      makeLifecycleLayer(relaunchReasons),
-      unusedLifecycleRuntimeLayer,
-    );
-
-    return Effect.gen(function* () {
-      const state = yield* invokeSetWslBackendEnabled(false);
-
-      assert.equal(state.enabled, false);
-      assert.equal(state.wslOnly, false);
-      assert.equal(reconcileCount, 1);
-      assert.deepEqual(relaunchReasons, []);
     }).pipe(Effect.provide(layer));
   });
 });

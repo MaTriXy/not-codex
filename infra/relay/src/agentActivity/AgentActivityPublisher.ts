@@ -1,45 +1,64 @@
+import {
+  makeAggregateState,
+  TERMINAL_AGENT_ACTIVITY_DISPLAY_TTL_MS,
+} from "./agentActivityAggregate.ts";
 import type {
-  RelayAgentActivityAggregateState,
   RelayAgentActivityState,
   RelayDeliveryResult,
   RelayPublishResponse,
 } from "@notcodex/contracts/relay";
+import * as Arr from "effect/Array";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 
-import {
-  isExpiredAgentActivityState,
-  isTerminalPhase,
-  MAX_ACTIVITY_ROWS,
-  sanitizeAgentActivityAggregateState,
-} from "./agentActivityPayloads.ts";
+import { isTerminalPhase } from "./agentActivityPayloads.ts";
 
-export {
-  isExpiredAgentActivityState,
-  TERMINAL_AGENT_ACTIVITY_DISPLAY_TTL_MS,
-} from "./agentActivityPayloads.ts";
+export { isExpiredAgentActivityState } from "./agentActivityPayloads.ts";
 import * as AgentActivityRows from "./AgentActivityRows.ts";
 import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
 import * as LiveActivities from "./LiveActivities.ts";
 import * as ApnsDeliveries from "./ApnsDeliveries.ts";
+import * as FcmDeliveries from "./FcmDeliveries.ts";
 
 export type AgentActivityPublishError =
+  | FcmDeliveries.FcmDeliveryError
   | AgentActivityRows.AgentActivityRowUpsertPersistenceError
-  | AgentActivityRows.AgentActivityRowDeletePersistenceError
+  | AgentActivityPublishReplayed
   | AgentActivityRows.AgentActivityRowListPersistenceError
-  | EnvironmentLinks.EnvironmentLinkUserListPersistenceError
+  | LiveActivities.LiveActivityEnvironmentTargetListPersistenceError
   | LiveActivities.LiveActivityTargetListPersistenceError
   | ApnsDeliveries.ApnsDeliveryError;
 
-export const publishLimit = { limit: 120, period: 60 } as const;
-export class PublishRateLimiter extends Context.Service<
-  PublishRateLimiter,
-  {
-    readonly allow: (environmentId: string) => Effect.Effect<boolean>;
+// Per environment. Normal hosts stay under ~50 publishes a minute (p99); this sheds retry storms
+// before they reach Postgres. Hosts retry rejected publishes with backoff, so state still converges.
+export const AGENT_ACTIVITY_PUBLISH_RATE_LIMIT = { limit: 120, periodSeconds: 60 } as const;
+
+export class AgentActivityPublishRateLimiter extends Context.Service<
+  AgentActivityPublishRateLimiter,
+  { readonly allow: (environmentId: string) => Effect.Effect<boolean> }
+>()("notcodex-relay/agentActivity/AgentActivityPublisher/AgentActivityPublishRateLimiter") {}
+
+export class AgentActivityPublishRateLimited extends Schema.TaggedError<AgentActivityPublishRateLimited>()(
+  "AgentActivityPublishRateLimited",
+  {},
+) {
+  override get message(): string {
+    return "Too many agent activity publishes for this environment";
   }
->()("notcodex-relay/agentActivity/AgentActivityPublisher/PublishRateLimiter") {}
+}
+
+/** The proof was already applied to the thread. */
+export class AgentActivityPublishReplayed extends Schema.TaggedError<AgentActivityPublishReplayed>()(
+  "AgentActivityPublishReplayed",
+  { environmentId: Schema.String, threadId: Schema.String },
+) {
+  override get message(): string {
+    return `Environment '${this.environmentId}' replayed a publish for thread '${this.threadId}'`;
+  }
+}
 
 export class AgentActivityPublisher extends Context.Service<
   AgentActivityPublisher,
@@ -49,67 +68,71 @@ export class AgentActivityPublisher extends Context.Service<
       readonly environmentPublicKey: string;
       readonly threadId: string;
       readonly state: RelayAgentActivityState | null;
+      readonly proofJti: string;
     }) => Effect.Effect<RelayPublishResponse, AgentActivityPublishError>;
     readonly replayForLiveActivityRegistration: (input: {
       readonly userId: string;
       readonly deviceId: string;
     }) => Effect.Effect<RelayDeliveryResult | null, AgentActivityPublishError>;
+    readonly endIdleLiveActivities: Effect.Effect<
+      void,
+      LiveActivities.LiveActivityIdleTargetListPersistenceError
+    >;
   }
 >()("notcodex-relay/agentActivity/AgentActivityPublisher") {}
 
-export const make = Effect.gen(function* () {
+const make = Effect.gen(function* () {
   const rows = yield* AgentActivityRows.AgentActivityRows;
-  const links = yield* EnvironmentLinks.EnvironmentLinks;
   const liveActivities = yield* LiveActivities.LiveActivities;
   const apnsDeliveries = yield* ApnsDeliveries.ApnsDeliveries;
+  const fcmDeliveries = yield* FcmDeliveries.FcmDeliveries;
 
   const publishForDeliveryUser = Effect.fnUntraced(function* (input: {
+    readonly environmentId: string;
     readonly deliveryUser: EnvironmentLinks.AgentAwarenessDeliveryUserRecord;
+    readonly targets: ReadonlyArray<LiveActivities.TargetRow>;
     readonly state: RelayAgentActivityState | null;
     readonly nowMs: number;
   }) {
-    const activeStates = yield* rows.listForUser({ userId: input.deliveryUser.userId });
-    const liveActivityAggregate = input.deliveryUser.liveActivitiesEnabled
-      ? makeAggregateState({
+    // One read for all armed iOS devices, with at most two aggregates (all or this environment).
+    const aggregates = new Map<string | undefined, ReturnType<typeof makeAggregateState>>();
+    let activeStates: ReadonlyArray<RelayAgentActivityState> | undefined;
+    for (const target of input.targets) {
+      if (target.platform === "android" || !target.activity_push_token) continue;
+      const environmentId = ApnsDeliveries.liveActivityEnvironmentId(target);
+      if (environmentId && environmentId !== input.environmentId) continue;
+      if (aggregates.has(environmentId) || !input.deliveryUser.liveActivitiesEnabled) continue;
+      activeStates ??= yield* rows.listForUser({ userId: input.deliveryUser.userId });
+      aggregates.set(
+        environmentId,
+        makeAggregateState({
+          environmentId,
           activeStates,
           terminalState: input.state && isTerminalPhase(input.state) ? input.state : null,
           nowMs: input.nowMs,
-        })
-      : null;
-    const notificationOnlyAggregate =
-      input.deliveryUser.notificationsEnabled &&
-      !input.deliveryUser.liveActivitiesEnabled &&
-      input.state !== null
-        ? makeAggregateState({
-            activeStates: isTerminalPhase(input.state) ? [] : [input.state],
-            terminalState: isTerminalPhase(input.state) ? input.state : null,
-            nowMs: input.nowMs,
-          })
-        : null;
-    const targets = yield* liveActivities.listTargets({ userId: input.deliveryUser.userId });
-    const deliveriesByTarget = yield* Effect.forEach(
-      targets,
-      (target) =>
-        Effect.all(
-          [
-            apnsDeliveries.sendForTarget({
-              target,
-              aggregate: liveActivityAggregate,
-              published: input.state,
-              nowMs: input.nowMs,
-            }),
-            notificationOnlyAggregate === null
-              ? Effect.succeed(null)
-              : apnsDeliveries.sendPushNotificationForTarget({
-                  target,
-                  aggregate: notificationOnlyAggregate,
-                }),
-          ],
-          { concurrency: 2 },
-        ),
+        }),
+      );
+    }
+    return yield* Effect.forEach(
+      input.targets,
+      Effect.fnUntraced(function* (target) {
+        if (target.platform === "android") {
+          return yield* fcmDeliveries.enqueue({ target, state: input.state });
+        }
+        const environmentId = target.activity_push_token
+          ? ApnsDeliveries.liveActivityEnvironmentId(target)
+          : undefined;
+        // An excluded publish can still send a normal notification without ending the card.
+        const excluded = environmentId && environmentId !== input.environmentId;
+        return yield* apnsDeliveries.sendForTarget({
+          target: excluded ? { ...target, activity_push_token: null } : target,
+          aggregate: aggregates.get(environmentId) ?? null,
+          state: input.deliveryUser.notificationsEnabled ? input.state : null,
+          nowMs: input.nowMs,
+        });
+      }),
       { concurrency: 4 },
     );
-    return deliveriesByTarget.flat();
   });
 
   return AgentActivityPublisher.of({
@@ -131,8 +154,12 @@ export const make = Effect.gen(function* () {
       if (target === null) {
         return null;
       }
+      if (target.platform === "android") {
+        return yield* fcmDeliveries.enqueue({ target, state: null, replay: true });
+      }
       const now = yield* DateTime.now;
       const aggregate = makeAggregateState({
+        environmentId: ApnsDeliveries.liveActivityEnvironmentId(target),
         activeStates,
         terminalState: null,
         nowMs: now.epochMilliseconds,
@@ -141,41 +168,92 @@ export const make = Effect.gen(function* () {
         target,
         aggregate,
         nowMs: now.epochMilliseconds,
+        replay: true,
       });
     }),
+    // An idle card receives no more publishes to clear its expired finished rows.
+    endIdleLiveActivities: Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const idleTargets = yield* liveActivities.listIdleArmedTargets({
+        deliveredBefore: DateTime.formatIso(
+          DateTime.subtract(now, { milliseconds: TERMINAL_AGENT_ACTIVITY_DISPLAY_TTL_MS }),
+        ),
+      });
+      yield* Effect.annotateCurrentSpan({ "relay.live_activities.idle_count": idleTargets.length });
+      yield* Effect.forEach(
+        Object.entries(Arr.groupBy(idleTargets, (target) => target.user_id)),
+        ([userId, candidates]) =>
+          Effect.gen(function* () {
+            const activeStates = yield* rows.listForUser({ userId });
+            const targets = yield* liveActivities.listTargets({ userId });
+            const idleDeviceIds = new Set(candidates.map((target) => target.device_id));
+            yield* Effect.forEach(
+              targets.filter(
+                (target) =>
+                  idleDeviceIds.has(target.device_id) &&
+                  makeAggregateState({
+                    environmentId: ApnsDeliveries.liveActivityEnvironmentId(target),
+                    activeStates,
+                    terminalState: null,
+                    nowMs: now.epochMilliseconds,
+                  }) === null,
+              ),
+              (target) =>
+                apnsDeliveries
+                  .sendForTarget({
+                    target,
+                    aggregate: null,
+                    nowMs: now.epochMilliseconds,
+                    replay: true,
+                  })
+                  .pipe(
+                    Effect.catch((error) =>
+                      Effect.logWarning("Failed to end idle Live Activity", {
+                        deviceId: target.device_id,
+                        error,
+                      }),
+                    ),
+                  ),
+              { discard: true },
+            );
+          }).pipe(
+            Effect.catch((error) =>
+              Effect.logWarning("Failed to list idle Live Activity content or targets", {
+                userId,
+                error,
+              }),
+            ),
+          ),
+        { concurrency: 4, discard: true },
+      );
+    }).pipe(Effect.withSpan("relay.agent_activity_publisher.end_idle_live_activities")),
     publish: Effect.fn("relay.agent_activity_publisher.publish")(function* (input) {
       yield* Effect.annotateCurrentSpan({
         "relay.environment_id": input.environmentId,
         "relay.thread_id": input.threadId,
         "relay.agent_activity.phase": input.state?.phase ?? "deleted",
       });
-      if (input.state) {
-        // Terminal states are persisted too (pruned by the cron after they
-        // age out) so a thread that finishes while other agents are active
-        // stays visible as Done/Failed in subsequent aggregates instead of
-        // silently vanishing from the Live Activity.
-        yield* rows.upsert({
-          environmentPublicKey: input.environmentPublicKey,
-          state: input.state,
-        });
-      } else {
-        yield* rows.remove({
+      // Retain terminal rows until cron pruning so completed threads remain visible alongside active ones.
+      const applied = yield* rows.write(input);
+      if (!applied) {
+        return yield* new AgentActivityPublishReplayed({
           environmentId: input.environmentId,
-          environmentPublicKey: input.environmentPublicKey,
           threadId: input.threadId,
         });
       }
 
-      const deliveryUsers = yield* links.listDeliveryUsersForEnvironment({
+      const deliveryTargets = yield* liveActivities.listDeliveryTargetsForEnvironment({
         environmentId: input.environmentId,
         environmentPublicKey: input.environmentPublicKey,
       });
       const now = yield* DateTime.now;
       const deliveriesByUser = yield* Effect.forEach(
-        deliveryUsers,
-        (deliveryUser) =>
+        deliveryTargets,
+        ({ deliveryUser, targets }) =>
           publishForDeliveryUser({
+            environmentId: input.environmentId,
             deliveryUser,
+            targets,
             state: input.state,
             nowMs: now.epochMilliseconds,
           }),
@@ -191,111 +269,5 @@ export const make = Effect.gen(function* () {
     }),
   });
 });
-
-function statusForPhase(phase: RelayAgentActivityState["phase"]): string {
-  switch (phase) {
-    case "waiting_for_approval":
-      return "Approval";
-    case "waiting_for_input":
-      return "Input";
-    case "completed":
-      return "Done";
-    case "failed":
-      return "Failed";
-    case "starting":
-      // Matches the web sidebar's pill wording (Sidebar.logic.ts) so the same
-      // thread reads the same across surfaces.
-      return "Connecting";
-    case "running":
-      return "Working";
-    case "stale":
-      return "Waiting";
-  }
-}
-
-function aggregateRowForState(state: RelayAgentActivityState) {
-  return {
-    environmentId: state.environmentId,
-    threadId: state.threadId,
-    projectTitle: state.projectTitle,
-    threadTitle: state.threadTitle,
-    modelTitle: state.modelTitle,
-    phase: state.phase,
-    status: statusForPhase(state.phase),
-    updatedAt: state.updatedAt,
-    deepLink: state.deepLink,
-  };
-}
-
-function terminalAggregateState(state: RelayAgentActivityState): RelayAgentActivityAggregateState {
-  return sanitizeAgentActivityAggregateState({
-    title: "Not Codex",
-    subtitle: state.phase === "failed" ? "Agent work failed" : "Agent work completed",
-    activeCount: 0,
-    updatedAt: state.updatedAt,
-    activities: [aggregateRowForState(state)],
-  });
-}
-
-function isRecentTerminalState(state: RelayAgentActivityState, nowMs: number): boolean {
-  if (!isTerminalPhase(state)) {
-    return false;
-  }
-  return !isExpiredAgentActivityState(state, nowMs);
-}
-
-export function makeAggregateState(input: {
-  readonly activeStates: ReadonlyArray<RelayAgentActivityState>;
-  readonly terminalState: RelayAgentActivityState | null;
-  readonly nowMs: number;
-}): RelayAgentActivityAggregateState | null {
-  const activeStates = input.activeStates.filter(
-    (state) => !isTerminalPhase(state) && !isExpiredAgentActivityState(state, input.nowMs),
-  );
-  if (activeStates.length === 0) {
-    if (input.terminalState !== null) {
-      return terminalAggregateState(input.terminalState);
-    }
-    // With no live work, recently finished threads keep the card showing
-    // Done/Failed content (an armed card never renders an empty state). The
-    // newly-terminal alert rules key off the previously delivered aggregate,
-    // so replays repaint this without buzzing. Once the terminal rows age
-    // out, the aggregate is null and the delivery layer ends the card.
-    const recentTerminal = input.activeStates
-      .filter((state) => isRecentTerminalState(state, input.nowMs))
-      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-    const newest = recentTerminal[0];
-    if (!newest) {
-      return null;
-    }
-    return sanitizeAgentActivityAggregateState({
-      title: "Not Codex",
-      subtitle: newest.phase === "failed" ? "Agent work failed" : "Agent work completed",
-      activeCount: 0,
-      updatedAt: newest.updatedAt,
-      activities: recentTerminal.slice(0, MAX_ACTIVITY_ROWS).map(aggregateRowForState),
-    });
-  }
-  // Recently finished threads ride along after the active ones (display slots
-  // permitting) so a completion is visible as Done/Failed instead of the row
-  // silently vanishing while other agents keep the activity alive.
-  const recentTerminalStates = input.activeStates
-    .filter((state) => isRecentTerminalState(state, input.nowMs))
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-  const displayedStates = [
-    ...activeStates.slice(0, MAX_ACTIVITY_ROWS),
-    ...recentTerminalStates,
-  ].slice(0, MAX_ACTIVITY_ROWS);
-  const updatedAt = [...activeStates, ...recentTerminalStates].reduce((latest, state) =>
-    state.updatedAt.localeCompare(latest.updatedAt) > 0 ? state : latest,
-  ).updatedAt;
-  return sanitizeAgentActivityAggregateState({
-    title: "Not Codex",
-    subtitle: "Agent work in progress",
-    activeCount: activeStates.length,
-    updatedAt,
-    activities: displayedStates.map(aggregateRowForState),
-  });
-}
 
 export const layer = Layer.effect(AgentActivityPublisher, make);

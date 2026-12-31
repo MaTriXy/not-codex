@@ -1,13 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentShellStatus } from "@notcodex/client-runtime/state/shell";
-import type { EnvironmentId, MessageId } from "@notcodex/contracts";
-import { Atom } from "effect/unstable/reactivity";
+import type { EnvironmentId, MessageId } from "@notcodex/contracts/baseSchemas";
+import * as Atom from "effect/reactivity/Atom";
 
 import { appAtomRegistry } from "./atom-registry";
 import { environmentShell } from "./shell";
 import { threadOutboxManager } from "./thread-outbox";
 
-const threadOutboxShellStatusesAtom = Atom.make(
+export const threadOutboxShellStatusesAtom = Atom.make(
   (get): ReadonlyMap<EnvironmentId, EnvironmentShellStatus> => {
     const statuses = new Map<EnvironmentId, EnvironmentShellStatus>();
     for (const queue of Object.values(get(threadOutboxManager.queuedMessagesByThreadKeyAtom))) {
@@ -20,16 +20,21 @@ const threadOutboxShellStatusesAtom = Atom.make(
   },
 ).pipe(Atom.withLabel("mobile:thread-outbox:shell-statuses"));
 
-/**
- * Queued pending tasks the outbox drain must not deliver right now: the one
- * open in the new-task editor, plus any whose latest edits could not be saved
- * back yet (delivering those would send stale content). Editing sessions hold
- * their message id here and release it once the queued payload is current.
- */
+/** Do not deliver tasks still open in an editor or whose latest edits failed to save; their queued payloads are stale. */
 export const editingQueuedMessageIdsAtom = Atom.make<Readonly<Record<MessageId, true>>>({}).pipe(
   Atom.keepAlive,
   Atom.withLabel("mobile:thread-outbox:editing-message-ids"),
 );
+
+/** Messages being sent now: at most one per thread, the head of its queue. */
+export const dispatchingQueuedMessageIdsAtom = Atom.make<
+  Readonly<Partial<Record<MessageId, true>>>
+>({}).pipe(Atom.keepAlive, Atom.withLabel("mobile:thread-outbox:dispatching-message-ids"));
+
+/** Messages whose last send failed, through every backoff and resend until one settles. */
+export const retryingQueuedMessageIdsAtom = Atom.make<Readonly<Partial<Record<MessageId, true>>>>(
+  {},
+).pipe(Atom.keepAlive, Atom.withLabel("mobile:thread-outbox:retrying-message-ids"));
 
 export function holdEditingQueuedMessage(messageId: MessageId): void {
   const current = appAtomRegistry.get(editingQueuedMessageIdsAtom);
@@ -53,6 +58,23 @@ export function useThreadOutboxMessages() {
   return useAtomValue(threadOutboxManager.queuedMessagesByThreadKeyAtom);
 }
 
-export function useThreadOutboxShellStatuses() {
-  return useAtomValue(threadOutboxShellStatusesAtom);
+export const queuedThreadKeysAtom = Atom.make((get): ReadonlySet<string> => {
+  const keys = new Set<string>();
+  for (const [threadKey, queue] of Object.entries(
+    get(threadOutboxManager.queuedMessagesByThreadKeyAtom),
+  )) {
+    if (queue.some((message) => message.creation === undefined)) {
+      keys.add(threadKey);
+    }
+  }
+  return keys;
+}).pipe(Atom.keepAlive, Atom.withLabel("mobile:thread-outbox:queued-thread-keys"));
+
+/** Read at the moment of an action, for a check a render's value would have gone stale for. */
+export function threadHasQueuedMessages(threadKey: string): boolean {
+  return appAtomRegistry.get(queuedThreadKeysAtom).has(threadKey);
+}
+
+export function useQueuedThreadKeys(): ReadonlySet<string> {
+  return useAtomValue(queuedThreadKeysAtom);
 }

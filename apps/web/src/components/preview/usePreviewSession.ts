@@ -1,21 +1,26 @@
-"use client";
-
 import { useAtomValue } from "@effect/atom-react";
-import { parseScopedThreadKey, scopedThreadKey } from "@notcodex/client-runtime/environment";
-import { runAtomCommand } from "@notcodex/client-runtime/state/runtime";
-import type { ScopedThreadRef } from "@notcodex/contracts";
+import {
+  parseScopedThreadKey,
+  scopeThreadRef,
+  scopedThreadKey,
+} from "@notcodex/client-runtime/environment";
+import { type EnvironmentId, ThreadId } from "@notcodex/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@notcodex/contracts/environment";
+import type { PreviewEvent, PreviewListResult } from "@notcodex/contracts/preview";
 import * as Schema from "effect/Schema";
-import { AsyncResult, Atom } from "effect/unstable/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 
 import {
   applyPreviewServerEvent,
-  applyPreviewServerSnapshot,
+  previewStateAtom,
   readThreadPreviewState,
   reconcilePreviewServerSessions,
 } from "~/previewStateStore";
+import { isElectron } from "~/env";
 import { previewEnvironment } from "~/state/preview";
 
-class PreviewSessionThreadKeyParseError extends Schema.TaggedErrorClass<PreviewSessionThreadKeyParseError>()(
+class PreviewSessionThreadKeyParseError extends Schema.TaggedError<PreviewSessionThreadKeyParseError>()(
   "PreviewSessionThreadKeyParseError",
   { threadKey: Schema.String },
 ) {
@@ -24,97 +29,137 @@ class PreviewSessionThreadKeyParseError extends Schema.TaggedErrorClass<PreviewS
   }
 }
 
-const previewSessionSyncAtom = Atom.family((threadKey: string) => {
-  const threadRef = parseScopedThreadKey(threadKey);
-  if (threadRef === null) {
-    throw new PreviewSessionThreadKeyParseError({ threadKey });
-  }
+export const PREVIEW_SESSION_SYNC_IDLE_TTL_MS = 5 * 60_000;
 
-  const sessionsAtom = previewEnvironment.list({
-    environmentId: threadRef.environmentId,
-    input: { threadId: threadRef.threadId },
-  });
-  const eventsAtom = previewEnvironment.events({
-    environmentId: threadRef.environmentId,
-    input: {},
-  });
+export function createPreviewSessionSyncAtom<EList = unknown, EEvents = unknown>(deps: {
+  readonly list: (target: {
+    readonly environmentId: EnvironmentId;
+    readonly input: { readonly threadId: ThreadId };
+  }) => Atom.Atom<AsyncResult.AsyncResult<PreviewListResult, EList>>;
+  readonly events: (target: {
+    readonly environmentId: EnvironmentId;
+    readonly input: Record<string, never>;
+  }) => Atom.Atom<AsyncResult.AsyncResult<PreviewEvent, EEvents>>;
+  readonly idleTtlMs?: number;
+}) {
+  const idleTtlMs = deps.idleTtlMs ?? PREVIEW_SESSION_SYNC_IDLE_TTL_MS;
+  return Atom.family((threadKey: string) => {
+    const threadRef = parseScopedThreadKey(threadKey);
+    if (threadRef === null) {
+      throw new PreviewSessionThreadKeyParseError({ threadKey });
+    }
 
-  return Atom.make((get) => {
-    let disposed = false;
-    let recoveryId = 0;
-    let recoveringUrl: string | null = null;
-    let sessionsVersion = 0;
-    let eventsVersion = 0;
+    const sessionsAtom = deps.list({
+      environmentId: threadRef.environmentId,
+      input: { threadId: threadRef.threadId },
+    });
+    const eventsAtom = deps.events({
+      environmentId: threadRef.environmentId,
+      input: {},
+    });
 
-    const reconcileSessions = (result: Atom.Type<typeof sessionsAtom>) => {
-      if (!AsyncResult.isSuccess(result)) return;
-      if (result.value.sessions.length > 0) {
-        recoveringUrl = null;
-        recoveryId += 1;
-        reconcilePreviewServerSessions(threadRef, result.value.sessions);
-        return;
-      }
+    return Atom.make((get) => {
+      let disposed = false;
+      let reconciled = false;
+      let eventsVersion = 0;
 
-      const localSnapshot = readThreadPreviewState(threadRef).snapshot;
-      const recoverableUrl =
-        localSnapshot && localSnapshot.navStatus._tag !== "Idle"
-          ? localSnapshot.navStatus.url
-          : null;
-      if (!recoverableUrl) {
-        applyPreviewServerSnapshot(threadRef, null);
-        return;
-      }
-      if (recoveringUrl === recoverableUrl) return;
+      const reconcileSessions = (result: Atom.Type<typeof sessionsAtom>) => {
+        if (result.waiting || !AsyncResult.isSuccess(result)) return;
+        reconcilePreviewServerSessions(threadRef, result.value);
+        if (!readThreadPreviewState(threadRef).listLoaded) {
+          // An event overtook the initial list; retry before using the partial index for surface cleanup.
+          queueMicrotask(() => {
+            if (!disposed) get.refresh(sessionsAtom);
+          });
+        }
+      };
 
-      recoveringUrl = recoverableUrl;
-      const currentRecoveryId = ++recoveryId;
-      void runAtomCommand(
-        get.registry,
-        previewEnvironment.open,
-        {
-          environmentId: threadRef.environmentId,
-          input: { threadId: threadRef.threadId, url: recoverableUrl },
-        },
-        { reportDefect: false, reportFailure: false },
-      ).then((openResult) => {
-        if (disposed || currentRecoveryId !== recoveryId) return;
-        recoveringUrl = null;
-        if (openResult._tag === "Failure") return;
-        applyPreviewServerSnapshot(threadRef, openResult.value);
-        get.refresh(sessionsAtom);
+      const applyLatestEvent = (result: Atom.Type<typeof eventsAtom>) => {
+        if (!AsyncResult.isSuccess(result) || result.value.threadId !== threadRef.threadId) return;
+        const currentEpoch = readThreadPreviewState(threadRef).serverEpoch;
+        if (currentEpoch !== null && currentEpoch !== result.value.serverEpoch) {
+          get.refresh(sessionsAtom);
+          return;
+        }
+        applyPreviewServerEvent(threadRef, result.value);
+      };
+
+      get.addFinalizer(() => {
+        disposed = true;
       });
-    };
+      const initialEvent = get.once(eventsAtom);
+      get.subscribe(sessionsAtom, (result) => {
+        reconciled = true;
+        reconcileSessions(result);
+      });
+      get.subscribe(eventsAtom, (result) => {
+        eventsVersion += 1;
+        applyLatestEvent(result);
+      });
+      get.mount(sessionsAtom);
+      get.mount(eventsAtom);
+      queueMicrotask(() => {
+        if (disposed) return;
+        if (!reconciled) reconcileSessions(get.once(sessionsAtom));
+        if (eventsVersion === 0) applyLatestEvent(initialEvent);
+      });
+    }).pipe(Atom.setIdleTTL(idleTtlMs), Atom.withLabel(`preview:session-sync:${threadKey}`));
+  });
+}
 
-    const applyLatestEvent = (result: Atom.Type<typeof eventsAtom>) => {
-      if (!AsyncResult.isSuccess(result) || result.value.threadId !== threadRef.threadId) return;
-      applyPreviewServerEvent(threadRef, result.value);
-      if (result.value.type === "opened" || result.value.type === "closed") {
-        get.refresh(sessionsAtom);
-      }
-    };
-
-    get.addFinalizer(() => {
-      disposed = true;
-      recoveryId += 1;
-    });
-    const initialSessions = get.once(sessionsAtom);
-    const initialEvent = get.once(eventsAtom);
-    get.subscribe(sessionsAtom, (result) => {
-      sessionsVersion += 1;
-      reconcileSessions(result);
-    });
-    get.subscribe(eventsAtom, (result) => {
-      eventsVersion += 1;
-      applyLatestEvent(result);
-    });
-    queueMicrotask(() => {
-      if (disposed) return;
-      if (sessionsVersion === 0) reconcileSessions(initialSessions);
-      if (eventsVersion === 0) applyLatestEvent(initialEvent);
-    });
-  }).pipe(Atom.setIdleTTL(1_000), Atom.withLabel(`preview:session-sync:${threadKey}`));
-});
+const previewSessionSyncAtom = createPreviewSessionSyncAtom(previewEnvironment);
 
 export function usePreviewSession(threadRef: ScopedThreadRef): void {
   useAtomValue(previewSessionSyncAtom(scopedThreadKey(threadRef)));
+}
+
+const inactiveAtom = Atom.make(() => undefined);
+
+// Discover background tabs without listing every thread at startup. Keep each
+// sync while the thread has tabs so later events still arrive while chat is
+// absent, then release it so closed previews stop costing a list and a fan-out.
+const desktopHostedPreviewSyncAtom = Atom.family((environmentId: EnvironmentId) => {
+  const eventsAtom = previewEnvironment.events({ environmentId, input: {} });
+  return Atom.make((get) => {
+    const releaseByThreadId = new Map<string, () => void>();
+    get.addFinalizer(() => {
+      for (const release of releaseByThreadId.values()) release();
+    });
+    get.subscribe(
+      eventsAtom,
+      (result) => {
+        if (!AsyncResult.isSuccess(result) || result.value.type === "closed") return;
+        const threadId = result.value.threadId;
+        if (releaseByThreadId.has(threadId)) return;
+        const threadKey = scopedThreadKey(scopeThreadRef(environmentId, ThreadId.make(threadId)));
+        const unmount = get.registry.mount(previewSessionSyncAtom(threadKey));
+        // The opening event may not be applied yet, so wait until a tab has
+        // been seen. A pending local close can still be cancelled and restored.
+        let hadSessions = false;
+        const unwatch = get.registry.subscribe(
+          previewStateAtom(threadKey),
+          (state) => {
+            if (Object.keys(state.sessions).length > 0) hadSessions = true;
+            else if (hadSessions && state.suppressedTabIds.size === 0) release();
+          },
+          { immediate: true },
+        );
+        function release() {
+          unwatch();
+          unmount();
+          releaseByThreadId.delete(threadId);
+        }
+        releaseByThreadId.set(threadId, release);
+      },
+      { immediate: true },
+    );
+  }).pipe(Atom.withLabel(`preview:desktop-hosted-sync:${environmentId}`));
+});
+
+export function useDesktopHostedPreviewSessions(environmentId: EnvironmentId | null): void {
+  useAtomValue(
+    isElectron && environmentId !== null
+      ? desktopHostedPreviewSyncAtom(environmentId)
+      : inactiveAtom,
+  );
 }

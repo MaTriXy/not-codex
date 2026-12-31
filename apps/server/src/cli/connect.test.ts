@@ -1,77 +1,28 @@
-import * as RelayClient from "@notcodex/shared/relayClient";
+// oxlint-disable effecttsgo/node-builtin-import -- CLI integration exercises the Node HTTP boundary.
+import * as NodeHttp from "node:http";
+
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as NetService from "@notcodex/shared/Net";
+import * as RelayClient from "@notcodex/shared/relayClient";
 import { assert, it } from "@effect/vitest";
-import * as Cause from "effect/Cause";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
-import * as Logger from "effect/Logger";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Option from "effect/Option";
-import * as References from "effect/References";
-import * as Terminal from "effect/Terminal";
+import * as TestConsole from "effect/testing/TestConsole";
 
-import * as BootService from "../cloud/bootService.ts";
-
+import { runCliWith } from "../binCli.ts";
+import { CLOUD_CLI_DESIRED_LINK_SECRET } from "../cloud/CliState.ts";
 import {
-  acquireRelayClientForLink,
-  formatHeadlessAuthorizationPrompt,
-  formatRelayClientReady,
-  headlessSessionConfig,
-  isPublishAgentActivityEnabledValue,
-  offerBootService,
-  recoverBootServiceOffer,
-  reportCloudDisconnectResults,
-} from "./connect.ts";
-
-it.effect("restarts a current boot service so a new link intent is reconciled", () => {
-  let restartCalls = 0;
-  const service = BootService.BootService.of({
-    install: Effect.die("unexpected install"),
-    restart: Effect.sync(() => {
-      restartCalls += 1;
-    }),
-    uninstall: Effect.die("unexpected uninstall"),
-    status: Effect.succeed({
-      supported: true,
-      installed: true,
-      current: true,
-      unitPath: "/home/test/.config/systemd/user/notcodex.service",
-      logPath: "/home/test/.notcodex/userdata/logs/boot-service.log",
-    }),
-  });
-
-  return offerBootService.pipe(
-    Effect.provideService(BootService.BootService, service),
-    Effect.provide(NodeServices.layer),
-    Effect.tap((offered) =>
-      Effect.sync(() => {
-        assert.isTrue(offered);
-        assert.equal(restartCalls, 1);
-      }),
-    ),
-  );
-});
-
-it("explains how to complete headless authorization", () => {
-  assert.equal(
-    formatHeadlessAuthorizationPrompt("https://example.test/connect"),
-    [
-      "Headless authorization",
-      "Open this URL on a device with a browser:",
-      "  https://example.test/connect",
-      "",
-      "After signing in, return here and enter the code shown in your browser.",
-    ].join("\n"),
-  );
-});
-
-it("formats relay readiness without printing its installation path", () => {
-  assert.equal(formatRelayClientReady("2026.5.2"), "✓ Relay client ready · cloudflared 2026.5.2");
-});
-
-const readHeadlessSessionConfig = (env: Record<string, string>) =>
-  headlessSessionConfig.pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))));
+  makePersistedServerRuntimeState,
+  persistServerRuntimeState,
+} from "../serverRuntimeState.ts";
+import { acquireRelayClientForLink } from "./connect.ts";
+import { resolveHostCliCommand } from "./invocation.ts";
 
 const managedExecutable = {
   status: "available",
@@ -79,22 +30,6 @@ const managedExecutable = {
   source: "managed",
   version: RelayClient.CLOUDFLARED_VERSION,
 } as const;
-
-it.effect("detects headless operation from individual SSH config values", () =>
-  Effect.gen(function* () {
-    assert.isFalse(yield* readHeadlessSessionConfig({}));
-    assert.isFalse(yield* readHeadlessSessionConfig({ CI: "true" }));
-    assert.isTrue(yield* readHeadlessSessionConfig({ SSH_CONNECTION: "client server" }));
-    assert.isTrue(yield* readHeadlessSessionConfig({ SSH_TTY: "/dev/pts/1" }));
-  }),
-);
-
-it.effect("treats cancelling optional background setup as a successful skip", () =>
-  Effect.gen(function* () {
-    const result = yield* recoverBootServiceOffer(Effect.fail(new Terminal.QuitError({})));
-    assert.isFalse(result);
-  }),
-);
 
 it.effect("does not install the relay client when the user declines the managed download", () =>
   Effect.gen(function* () {
@@ -114,6 +49,7 @@ it.effect("does not install the relay client when the user declines the managed 
             installCalls += 1;
             return managedExecutable;
           }),
+        pruneManagedVersions: Effect.void,
       },
       () => Effect.succeed(false),
       () => Effect.void,
@@ -124,118 +60,112 @@ it.effect("does not install the relay client when the user declines the managed 
   }),
 );
 
-it.effect("installs the relay client after the user accepts the managed download", () =>
-  Effect.gen(function* () {
-    let installCalls = 0;
-    const progress: Array<string> = [];
-    const result = yield* acquireRelayClientForLink(
-      {
-        resolve: Effect.succeed({
-          status: "missing",
-          version: RelayClient.CLOUDFLARED_VERSION,
-        }),
-        install: Effect.sync(() => {
-          installCalls += 1;
-          return managedExecutable;
-        }),
-        installWithProgress: (report) =>
-          report({ type: "progress", stage: "downloading" }).pipe(
-            Effect.andThen(
-              Effect.sync(() => {
-                installCalls += 1;
-                return managedExecutable;
-              }),
-            ),
-          ),
-      },
-      () => Effect.succeed(true),
-      (event) =>
-        Effect.sync(() => {
-          if (event.type === "progress") {
-            progress.push(event.stage);
-          }
-        }),
-    );
-
-    assert.deepEqual(Option.getOrThrow(result), managedExecutable);
-    assert.equal(installCalls, 1);
-    assert.deepEqual(progress, ["downloading"]);
-  }),
-);
-
-it.effect("reuses an available relay client executable without prompting", () =>
-  Effect.gen(function* () {
-    let promptCalls = 0;
-    const result = yield* acquireRelayClientForLink(
-      {
-        resolve: Effect.succeed(managedExecutable),
-        install: Effect.die("unexpected install"),
-        installWithProgress: () => Effect.die("unexpected install"),
-      },
-      () =>
-        Effect.sync(() => {
-          promptCalls += 1;
-          return false;
-        }),
-      () => Effect.void,
-    );
-
-    assert.deepEqual(Option.getOrThrow(result), managedExecutable);
-    assert.equal(promptCalls, 0);
-  }),
-);
-
-it.effect("keeps disconnect causes in structured logs and out of console warnings", () => {
-  const warnings: ReadonlyArray<unknown>[] = [];
-  const logs: Readonly<Record<string, unknown>>[] = [];
-  const testConsole = {
-    ...globalThis.console,
-    warn: (...args: ReadonlyArray<unknown>) => {
-      warnings.push(args);
-    },
-  } satisfies Console.Console;
-  const logger = Logger.make(({ fiber }) => {
-    logs.push(fiber.getRef(References.CurrentLogAnnotations));
-  });
-  const liveFailure = "live unlink private diagnostic";
-  const relayFailure = "relay revoke private diagnostic";
-
-  return reportCloudDisconnectResults({
-    clearAuthorization: true,
-    liveResult: {
-      status: "failed",
-      cause: Cause.fail(new Error(liveFailure)),
-    },
-    relayResult: Exit.failCause(Cause.die(new Error(relayFailure))),
-  }).pipe(
-    Effect.provideService(Console.Console, testConsole),
-    Effect.provide(Logger.layer([logger], { mergeWithExisting: false })),
-    Effect.tap(() =>
-      Effect.sync(() => {
-        assert.lengthOf(warnings, 2);
-        const warningText = warnings.flat().map(String).join("\n");
-        assert.include(warningText, "running server could not stop its tunnel");
-        assert.include(warningText, "Could not revoke the relay-side environment record");
-        assert.notInclude(warningText, liveFailure);
-        assert.notInclude(warningText, relayFailure);
-        assert.deepEqual(
-          logs.map(({ operation, clearAuthorization }) => ({ operation, clearAuthorization })),
-          [
-            { operation: "live-server-unlink", clearAuthorization: true },
-            { operation: "relay-environment-unlink", clearAuthorization: true },
-          ],
+it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))(
+  "notcodex connect unlink and status",
+  (it) => {
+    const runConnect = (recordedPid: number, command: "unlink" | "status" = "unlink") =>
+      Effect.gen(function* () {
+        const requests: Array<string> = [];
+        const warnings: Array<string> = [];
+        const server = yield* Effect.acquireRelease(
+          Effect.callback<NodeHttp.Server>((resume) => {
+            const listening = NodeHttp.createServer((request, response) => {
+              requests.push(`${request.method} ${request.url}`);
+              response.writeHead(200, { "content-type": "application/json" });
+              response.end(JSON.stringify({ ok: true, endpointRuntimeStatus: null }));
+            });
+            listening.listen(0, "127.0.0.1", () => resume(Effect.succeed(listening)));
+          }),
+          (listening) => Effect.sync(() => listening.close()),
         );
-        const loggedCauses = logs.map((log) => String(log.cause)).join("\n");
-        assert.include(loggedCauses, liveFailure);
-        assert.include(loggedCauses, relayFailure);
-      }),
-    ),
-  );
-});
+        const address = server.address();
+        if (address === null || typeof address === "string") {
+          return yield* Effect.die(new Error("Expected a TCP address"));
+        }
 
-it("treats only the literal 'true' as publish-enabled", () => {
-  assert.equal(isPublishAgentActivityEnabledValue("true"), true);
-  assert.equal(isPublishAgentActivityEnabledValue("false"), false);
-  assert.equal(isPublishAgentActivityEnabledValue(null), false);
-  assert.equal(isPublishAgentActivityEnabledValue("TRUE"), false);
-});
+        const fs = yield* FileSystem.FileSystem;
+        const baseDir = yield* fs.makeTempDirectoryScoped({
+          prefix: "notcodex-connect-unlink-test-",
+        });
+        const state = yield* makePersistedServerRuntimeState({
+          config: { host: "127.0.0.1", devUrl: undefined },
+          port: address.port,
+        });
+        yield* persistServerRuntimeState({
+          path: `${baseDir}/userdata/server-runtime.json`,
+          state: { ...state, pid: recordedPid },
+        });
+        if (command === "status") {
+          // Status asks the server for reachability only for a managed link.
+          yield* fs.makeDirectory(`${baseDir}/userdata/secrets`, { recursive: true });
+          yield* fs.writeFileString(
+            `${baseDir}/userdata/secrets/${CLOUD_CLI_DESIRED_LINK_SECRET}.bin`,
+            "managed",
+          );
+        }
+
+        yield* runCliWith(["connect", command, "--base-dir", baseDir], {
+          version: "0.0.0",
+          cloudEnabled: true,
+        }).pipe(
+          // TestConsole has no reader for Console.warn.
+          Effect.updateService(Console.Console, (console) => ({
+            ...console,
+            warn: (...args: ReadonlyArray<unknown>) => {
+              warnings.push(args.join(" "));
+            },
+          })),
+        );
+
+        return { baseDir, requests, warnings, printed: (yield* TestConsole.logLines).join("\n") };
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
+            Layer.fresh(TestConsole.layer),
+            FetchHttpClient.layer,
+          ),
+        ),
+      );
+
+    // Above Linux's PID ceiling, as in pair.test.ts: no process can hold it.
+    const deadPid = 4_194_305;
+
+    it.effect("does not send a token to whatever took over a dead server's port", () =>
+      Effect.gen(function* () {
+        const { requests } = yield* runConnect(deadPid);
+
+        assert.deepEqual(requests, []);
+      }),
+    );
+
+    it.effect("status does not send a token to whatever took over a dead server's port", () =>
+      Effect.gen(function* () {
+        const { requests } = yield* runConnect(deadPid, "status");
+
+        assert.deepEqual(requests, []);
+      }),
+    );
+
+    it.effect("status asks a running server to check reachability", () =>
+      Effect.gen(function* () {
+        const { requests } = yield* runConnect(process.pid, "status");
+
+        assert.deepEqual(requests, ["POST /api/connect/reachability"]);
+      }),
+    );
+
+    it.effect("asks a running server to stop its tunnel", () =>
+      Effect.gen(function* () {
+        const { baseDir, requests, printed, warnings } = yield* runConnect(process.pid);
+
+        assert.deepEqual(requests, ["POST /api/connect/unlink"]);
+        assert.include(printed, "Not Codex Connect is disabled locally.");
+        assert.notInclude(warnings.join("\n"), "cloudflared process");
+        const { command } = yield* resolveHostCliCommand("connect login", ["--base-dir", baseDir]);
+        assert.include(warnings.join("\n"), command);
+      }),
+    );
+  },
+);

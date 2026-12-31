@@ -1,137 +1,31 @@
-import {
-  DEFAULT_SERVER_SETTINGS,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ProviderInstanceConfig,
-} from "@notcodex/contracts";
-import { DEFAULT_UNIFIED_SETTINGS } from "@notcodex/contracts/settings";
 import { describe, expect, it } from "vite-plus/test";
 import {
-  buildProviderInstanceUpdatePatch,
-  formatDiagnosticsDescription,
-  getChangedTypographySettingLabels,
-  isProjectGroupingEnabled,
-  projectGroupingModeFromToggle,
+  autoSettleDaysField,
+  type AutoSettleDaysField,
+  commitAutoSettleDaysField,
+  editAutoSettleDaysField,
+  syncAutoSettleDaysField,
 } from "./SettingsPanels.logic";
 
-describe("typography settings restore", () => {
-  it("detects family and size changes by font row", () => {
-    expect(getChangedTypographySettingLabels(DEFAULT_UNIFIED_SETTINGS)).toEqual([]);
-    expect(
-      getChangedTypographySettingLabels({
-        ...DEFAULT_UNIFIED_SETTINGS,
-        fontSizeInterface: 18,
-        fontFamilyCode: "Fira Code",
-        fontSmoothing: false,
-      }),
-    ).toEqual(["Interface font", "Code font", "Font smoothing"]);
-  });
-});
+describe("auto-settle days field", () => {
+  const type = (field: AutoSettleDaysField, ...drafts: string[]) =>
+    drafts.reduce(editAutoSettleDaysField, field);
 
-describe("project grouping toggle", () => {
-  it("enables repository grouping and disables into separate projects", () => {
-    expect(isProjectGroupingEnabled("repository")).toBe(true);
-    expect(isProjectGroupingEnabled("repository_path")).toBe(true);
-    expect(isProjectGroupingEnabled("separate")).toBe(false);
-    expect(projectGroupingModeFromToggle(true)).toBe("repository");
-    expect(projectGroupingModeFromToggle(false)).toBe("separate");
+  it("saves only the finished edit, never a value typed on the way", () => {
+    const typed = type(autoSettleDaysField(14), "1", "", "3", "30");
+    expect(typed.pending).toBeNull();
+
+    const committed = commitAutoSettleDaysField(typed);
+    expect(committed.submit).toBe(30);
+    expect(commitAutoSettleDaysField(committed.field).submit).toBeNull();
+
+    const confirmed = syncAutoSettleDaysField(committed.field, 30);
+    expect(confirmed).toMatchObject({ saved: 30, draft: "30", pending: null });
   });
 
-  it("restores repository path grouping when the toggle is cycled", () => {
-    expect(projectGroupingModeFromToggle(false, "repository_path")).toBe("separate");
-    expect(projectGroupingModeFromToggle(true, "repository_path")).toBe("repository_path");
-  });
-});
-
-describe("formatDiagnosticsDescription", () => {
-  it("collapses trace and metric URLs that share the same OTEL base path", () => {
-    expect(
-      formatDiagnosticsDescription({
-        localTracingEnabled: true,
-        otlpTracesEnabled: true,
-        otlpTracesUrl: "http://localhost:4318/v1/traces",
-        otlpMetricsEnabled: true,
-        otlpMetricsUrl: "http://localhost:4318/v1/metrics",
-      }),
-    ).toBe("Local trace file. Exporting OTEL to http://localhost:4318/v1/{traces,metrics}.");
-  });
-
-  it("keeps separate trace and metric URLs when their base paths differ", () => {
-    expect(
-      formatDiagnosticsDescription({
-        localTracingEnabled: true,
-        otlpTracesEnabled: true,
-        otlpTracesUrl: "http://localhost:4318/v1/traces",
-        otlpMetricsEnabled: true,
-        otlpMetricsUrl: "http://localhost:9000/v1/metrics",
-      }),
-    ).toBe(
-      "Local trace file. Exporting OTEL traces to http://localhost:4318/v1/traces and metrics to http://localhost:9000/v1/metrics.",
-    );
-  });
-
-  it("omits OTEL text when no exporter is enabled", () => {
-    expect(
-      formatDiagnosticsDescription({
-        localTracingEnabled: true,
-        otlpTracesEnabled: false,
-        otlpMetricsEnabled: false,
-      }),
-    ).toBe("Local trace file.");
-  });
-});
-
-describe("buildProviderInstanceUpdatePatch", () => {
-  it("promotes an edited default provider into providerInstances and resets the legacy provider", () => {
-    const instanceId = ProviderInstanceId.make("codex");
-    const nextInstance = {
-      driver: ProviderDriverKind.make("codex"),
-      enabled: true,
-      config: {
-        binaryPath: "/opt/notcodex/codex",
-      },
-    } satisfies ProviderInstanceConfig;
-
-    const patch = buildProviderInstanceUpdatePatch({
-      settings: {
-        ...DEFAULT_SERVER_SETTINGS,
-        providers: {
-          ...DEFAULT_SERVER_SETTINGS.providers,
-          codex: {
-            ...DEFAULT_SERVER_SETTINGS.providers.codex,
-            binaryPath: "/legacy/codex",
-          },
-        },
-      },
-      instanceId,
-      instance: nextInstance,
-      driver: ProviderDriverKind.make("codex"),
-      isDefault: true,
-    });
-
-    expect(patch.providerInstances?.[instanceId]).toEqual(nextInstance);
-    expect(patch.providers?.codex).toEqual(DEFAULT_SERVER_SETTINGS.providers.codex);
-  });
-
-  it("updates custom instances without touching legacy provider settings", () => {
-    const instanceId = ProviderInstanceId.make("codex_personal");
-    const nextInstance = {
-      driver: ProviderDriverKind.make("codex"),
-      enabled: true,
-      config: {
-        homePath: "/Users/example/.codex-personal",
-      },
-    } satisfies ProviderInstanceConfig;
-
-    const patch = buildProviderInstanceUpdatePatch({
-      settings: DEFAULT_SERVER_SETTINGS,
-      instanceId,
-      instance: nextInstance,
-      driver: ProviderDriverKind.make("codex"),
-      isDefault: false,
-    });
-
-    expect(patch.providerInstances?.[instanceId]).toEqual(nextInstance);
-    expect(patch.providers).toBeUndefined();
+  it.each(["0", "91"])("restores the saved value for %j", (draft) => {
+    const committed = commitAutoSettleDaysField(type(autoSettleDaysField(14), draft));
+    expect(committed.submit).toBeNull();
+    expect(committed.field.draft).toBe("14");
   });
 });

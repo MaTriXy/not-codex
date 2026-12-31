@@ -1,120 +1,114 @@
-import type {
-  EnvironmentId,
-  SidebarProjectGroupingMode,
-  SidebarThreadSortOrder,
-} from "@notcodex/contracts";
+import { orderPinnedEnvironmentsFirst } from "@notcodex/client-runtime/state/presentation";
+import type { EnvironmentId } from "@notcodex/contracts/baseSchemas";
+import type { EnvironmentMachineKind } from "@notcodex/contracts/environment";
+import * as Arr from "effect/Array";
+import * as Order from "effect/Order";
 
-import type { HomeProjectSortOrder } from "./homeThreadList";
-import {
-  PROJECT_GROUPING_OPTIONS,
-  PROJECT_SORT_OPTIONS,
-  THREAD_SORT_OPTIONS,
-} from "./home-list-options";
+import { mSource, msg } from "gt-react-native";
+
+import { ENVIRONMENT_MACHINE_SYMBOLS } from "../../components/EnvironmentMachineSymbol";
+import type { AppBarMenuItem } from "../../components/ui/AppBar.types";
+import type { MessageResolver } from "../../i18n/messages";
+import type { WorkspaceEnvironment } from "../../state/workspaceModel";
 
 export interface HomeListFilterMenuEnvironment {
   readonly environmentId: EnvironmentId;
   readonly label: string;
+  readonly icon: (typeof ENVIRONMENT_MACHINE_SYMBOLS)[EnvironmentMachineKind];
 }
 
-type HomeListFilterMenuAction = {
-  readonly type: "action";
-  readonly title: string;
-  readonly subtitle?: string;
-  readonly state?: "on" | "off";
-  readonly onPress: () => void;
-};
-
-type HomeListFilterMenuSubmenu = {
-  readonly type: "submenu";
-  readonly title: string;
-  readonly items: HomeListFilterMenuAction[];
-};
-
-export interface HomeListFilterMenu {
-  readonly title: string;
-  readonly items: Array<HomeListFilterMenuAction | HomeListFilterMenuSubmenu>;
+export function homeListFilterEnvironments(
+  environments: ReadonlyArray<WorkspaceEnvironment>,
+  machineByEnvironmentId: ReadonlyMap<EnvironmentId, EnvironmentMachineKind>,
+) {
+  return orderPinnedEnvironmentsFirst(
+    Arr.sort(
+      environments
+        .filter((environment) => environment.isEnabled)
+        .map((environment) => ({
+          environmentId: environment.environmentId,
+          label: environment.environmentLabel,
+          icon: ENVIRONMENT_MACHINE_SYMBOLS[
+            machineByEnvironmentId.get(environment.environmentId) ?? "server"
+          ],
+          connectionState: environment.connectionState,
+          isPinned: environment.isPinned,
+        })),
+      Order.mapInput(Order.String, (environment: { readonly label: string }) => environment.label),
+    ),
+    (environment) => environment.isPinned,
+  );
 }
 
-export function buildHomeListFilterMenu(props: {
-  readonly environments: ReadonlyArray<HomeListFilterMenuEnvironment>;
-  readonly selectedEnvironmentId: EnvironmentId | null;
-  readonly projectSortOrder: HomeProjectSortOrder;
-  readonly threadSortOrder: SidebarThreadSortOrder;
-  readonly projectGroupingMode: SidebarProjectGroupingMode;
-  readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
-  readonly onProjectSortOrderChange: (sortOrder: HomeProjectSortOrder) => void;
-  readonly onThreadSortOrderChange: (sortOrder: SidebarThreadSortOrder) => void;
-  readonly onProjectGroupingModeChange: (mode: SidebarProjectGroupingMode) => void;
-  readonly onOpenSettings?: () => void;
-}): HomeListFilterMenu {
-  const items: Array<HomeListFilterMenuAction | HomeListFilterMenuSubmenu> = [];
+export interface HomeListFilterMenuProject {
+  readonly key: string;
+  readonly label: string;
+}
 
-  if (props.onOpenSettings) {
-    items.push({
-      type: "action",
-      title: "Settings",
-      onPress: props.onOpenSettings,
-    });
-  }
-
-  items.push(
+export function buildHomeListFilterMenuItems(
+  props: {
+    readonly environments: ReadonlyArray<HomeListFilterMenuEnvironment>;
+    readonly projects: ReadonlyArray<HomeListFilterMenuProject>;
+    readonly selectedEnvironmentId: EnvironmentId | null;
+    readonly selectedProjectKey: string | null;
+    readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
+    readonly onProjectChange: (projectKey: string | null) => void;
+    readonly onSelectThreads?: () => void;
+  },
+  resolve: MessageResolver = mSource,
+): AppBarMenuItem[] {
+  const items: AppBarMenuItem[] = [
+    ...(props.onSelectThreads
+      ? [
+          {
+            id: "select-threads",
+            title: resolve(msg("Select threads")),
+            icon: "checkmark.circle",
+            onPress: props.onSelectThreads,
+          },
+        ]
+      : []),
     {
-      type: "submenu",
-      title: "Environment",
+      id: "environment",
+      title: resolve(msg({ context: "filter menu heading" })`Environment`),
       items: [
         {
-          type: "action",
-          title: "All environments",
-          subtitle: "Show threads from every environment",
-          state: props.selectedEnvironmentId === null ? "on" : "off",
+          id: "all-environments",
+          title: resolve(msg("All environments")),
+          selected: props.selectedEnvironmentId === null,
           onPress: () => props.onEnvironmentChange(null),
         },
         ...props.environments.map((environment) => ({
-          type: "action" as const,
+          id: `environment:${environment.environmentId}`,
           title: environment.label,
-          state:
-            props.selectedEnvironmentId === environment.environmentId
-              ? ("on" as const)
-              : ("off" as const),
+          icon: environment.icon,
+          selected: props.selectedEnvironmentId === environment.environmentId,
           onPress: () => props.onEnvironmentChange(environment.environmentId),
         })),
       ],
     },
-    {
-      type: "submenu",
-      title: "Sort projects",
-      items: PROJECT_SORT_OPTIONS.map((option) => ({
-        type: "action",
-        title: option.label,
-        state: props.projectSortOrder === option.value ? "on" : "off",
-        onPress: () => props.onProjectSortOrderChange(option.value),
-      })),
-    },
-    {
-      type: "submenu",
-      title: "Sort threads",
-      items: THREAD_SORT_OPTIONS.map((option) => ({
-        type: "action",
-        title: option.label,
-        state: props.threadSortOrder === option.value ? "on" : "off",
-        onPress: () => props.onThreadSortOrderChange(option.value),
-      })),
-    },
-    {
-      type: "submenu",
-      title: "Group projects",
-      items: PROJECT_GROUPING_OPTIONS.map((option) => ({
-        type: "action",
-        title: option.label,
-        subtitle: option.subtitle,
-        state: props.projectGroupingMode === option.value ? "on" : "off",
-        onPress: () => props.onProjectGroupingModeChange(option.value),
-      })),
-    },
-  );
+  ];
 
-  return {
-    title: "Thread list options",
-    items,
-  };
+  if (props.projects.length > 0) {
+    items.push({
+      id: "project",
+      title: resolve(msg({ context: "filter menu heading" })`Project`),
+      items: [
+        {
+          id: "project:all",
+          title: resolve(msg("All projects")),
+          selected: props.selectedProjectKey === null,
+          onPress: () => props.onProjectChange(null),
+        },
+        ...props.projects.map((project) => ({
+          id: `project:${project.key}`,
+          title: project.label,
+          selected: props.selectedProjectKey === project.key,
+          onPress: () => props.onProjectChange(project.key),
+        })),
+      ],
+    });
+  }
+
+  return items;
 }

@@ -1,72 +1,154 @@
-import { threadPullRequestStatus } from "@notcodex/shared/threadPullRequests";
-import { visibleThreadPullRequest, visibleBranchStatus } from "@notcodex/shared/sourceControl";
+import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadShell } from "@notcodex/client-runtime/state/shell";
-import { createLinkedPullRequestDetailAtomFamily } from "@notcodex/client-runtime/state/pull-requests";
+import {
+  createLinkedPullRequestSummaryAtomFamily,
+  pullRequestDetailToVcsStatus,
+} from "@notcodex/client-runtime/state/pull-requests";
+import type { EnvironmentId } from "@notcodex/contracts/baseSchemas";
+import type { PullRequestSummary } from "@notcodex/contracts/pullRequest";
+import * as Effect from "effect/Effect";
+import * as Atom from "effect/reactivity/Atom";
+import { useMessages } from "gt-react-native";
+import { use, useMemo } from "react";
 
 import { connectionAtomRuntime } from "../connection/runtime";
+import { appAtomRegistry } from "./atom-registry";
+import {
+  observePullRequestSummary,
+  useReconciledThreadPullRequests,
+} from "./pull-request-observations";
+import { serverEnvironment } from "./server";
+import { environmentThreadShells } from "./threads";
 import { useEnvironmentQuery } from "./query";
-import { presentThreadPr, type ThreadPrPresentation } from "./thread-pr-presentation";
-import { vcsEnvironment } from "./vcs";
-
-const linkedPullRequestDetailAtom = createLinkedPullRequestDetailAtomFamily(connectionAtomRuntime);
-
-export {
+import { ThreadPrDemandContext } from "./thread-pr-demand";
+import {
+  knownPullRequestSummary,
+  rememberBounded,
+  resolveThreadPrSource,
   presentThreadPr,
-  type ThreadPr,
   type ThreadPrPresentation,
 } from "./thread-pr-presentation";
 
-/**
- * Live PR status for a thread's branch. Subscriptions are deduplicated per
- * (environmentId, cwd) by the atom family, so many rows on the same worktree
- * or project root share one stream — and virtualization means only visible
- * rows subscribe at all.
- */
-export function useThreadPr(
-  thread: EnvironmentThreadShell,
-  projectCwd: string | null,
-): ThreadPrPresentation | null {
-  const prTarget = visibleThreadPullRequest(thread);
-  const cwd = thread.worktreePath ?? projectCwd;
-  const gitStatus = useEnvironmentQuery(
-    prTarget == null && thread.branch !== null && cwd !== null
-      ? vcsEnvironment.status({
-          environmentId: thread.environmentId,
-          input: { cwd },
-        })
-      : null,
+const MAX_PULL_REQUEST_SNAPSHOTS = 500;
+
+// One bounded cache survives row virtualization (the summary query is dropped once idle) without
+// retaining one live atom for every pull request ever seen.
+const pullRequestSnapshotsAtom = Atom.make<ReadonlyMap<string, PullRequestSummary>>(new Map()).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("mobile:thread-pr-snapshots"),
+);
+
+function snapshotKey(
+  environmentId: EnvironmentId,
+  reference: { readonly projectId: string; readonly repository: string; readonly number: number },
+): string {
+  return JSON.stringify([
+    environmentId,
+    reference.projectId,
+    reference.repository,
+    reference.number,
+  ]);
+}
+
+const pullRequestSummaryAtom = createLinkedPullRequestSummaryAtomFamily(
+  connectionAtomRuntime,
+  undefined,
+  ({ environmentId, input }, summary, registry) =>
+    Effect.sync(() => {
+      observePullRequestSummary(registry, environmentId, summary);
+      registry.update(pullRequestSnapshotsAtom, (current) =>
+        rememberBounded(
+          current,
+          snapshotKey(environmentId, input),
+          summary,
+          MAX_PULL_REQUEST_SNAPSHOTS,
+        ),
+      );
+    }),
+);
+
+export { type ThreadPr, type ThreadPrPresentation } from "./thread-pr-presentation";
+
+/** Seeds a pull request page with a summary already in memory, never another pull request's. */
+export function withKnownPullRequestSummary<
+  Params extends { readonly host?: string; readonly repository: string; readonly number: number },
+>(params: Params) {
+  const initialSummary =
+    params.host === undefined
+      ? undefined
+      : knownPullRequestSummary(
+          { host: params.host, repository: params.repository, number: params.number },
+          appAtomRegistry.get(environmentThreadShells.threadShellsAtom),
+          appAtomRegistry.get(pullRequestSnapshotsAtom).values(),
+        );
+  return initialSummary === undefined ? params : { ...params, initialSummary };
+}
+
+const EMPTY_PULL_REQUESTS: ReadonlyArray<never> = [];
+const NO_SERVER_CONFIG_ATOM = Atom.make<unknown>(null);
+
+export function useThreadPr(thread: EnvironmentThreadShell | null): ThreadPrPresentation | null {
+  const demand = use(ThreadPrDemandContext);
+  const resolve = useMessages();
+  const supportsLinks = useAtomValue(
+    thread === null
+      ? NO_SERVER_CONFIG_ATOM
+      : serverEnvironment.configValueAtom(thread.environmentId),
+    (config) => config !== null,
   );
-  const linkedPullRequest = useEnvironmentQuery(
-    prTarget == null
+  const pullRequests = useReconciledThreadPullRequests(
+    thread?.environmentId ?? null,
+    thread?.pullRequests ?? EMPTY_PULL_REQUESTS,
+  );
+  const { linkedPresentation, pullRequestRef } = useMemo(
+    () =>
+      thread === null
+        ? { linkedPresentation: null, pullRequestRef: null }
+        : resolveThreadPrSource(
+            {
+              pullRequests,
+              linkedPullRequest: thread.linkedPullRequest,
+              branchPullRequest: thread.branchPullRequest,
+            },
+            supportsLinks,
+            resolve,
+          ),
+    [pullRequests, thread, supportsLinks, resolve],
+  );
+  const key =
+    thread === null || pullRequestRef === null
       ? null
-      : linkedPullRequestDetailAtom({
+      : snapshotKey(thread.environmentId, pullRequestRef);
+  // Select this row's entry so answers for other pull requests do not re-render it.
+  const snapshot = useAtomValue(pullRequestSnapshotsAtom, (current) =>
+    key === null ? undefined : current.get(key),
+  );
+  const pullRequestSummary = useEnvironmentQuery(
+    thread === null || pullRequestRef === null || !demand
+      ? null
+      : pullRequestSummaryAtom({
           environmentId: thread.environmentId,
           input: {
-            projectId: prTarget.projectId,
-            repository: prTarget.repository,
-            number: prTarget.number,
+            projectId: pullRequestRef.projectId,
+            repository: pullRequestRef.repository,
+            number: pullRequestRef.number,
           },
         }),
   );
-
-  if (prTarget != null) {
-    const detail = threadPullRequestStatus(prTarget, linkedPullRequest.data);
-    return detail === null
+  const summary =
+    thread === null || pullRequestRef === null ? undefined : (pullRequestSummary.data ?? snapshot);
+  // Rows pass `pr` into callbacks; a fresh object per render would invalidate them.
+  const summaryPresentation =
+    summary === undefined
       ? null
-      : presentThreadPr(detail, {
-          kind: detail.provider,
-          name: detail.provider,
-          baseUrl: "",
-        });
-  }
-
-  const status = gitStatus.data;
-  if (status === null || thread.branch === null || status.refName !== thread.branch) {
-    return null;
-  }
-  const branchPr = visibleBranchStatus(thread, status.pr);
-  if (!branchPr) {
-    return null;
-  }
-  return presentThreadPr(branchPr, status.sourceControlProvider);
+      : presentThreadPr(
+          pullRequestDetailToVcsStatus(summary),
+          {
+            kind: summary.provider,
+            name: summary.provider,
+            baseUrl: "",
+          },
+          resolve,
+        );
+  return linkedPresentation ?? summaryPresentation;
 }

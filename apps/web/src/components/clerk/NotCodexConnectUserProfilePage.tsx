@@ -1,44 +1,62 @@
-import { findErrorTraceId } from "@notcodex/client-runtime/errors";
+import { findErrorTraceId, thrownErrorMessage } from "@notcodex/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@notcodex/client-runtime/state/runtime";
-import type { EnvironmentId } from "@notcodex/contracts";
+import type { EnvironmentId } from "@notcodex/contracts/baseSchemas";
 import type { RelayClientEnvironmentRecord } from "@notcodex/contracts/relay";
 import { ServerIcon } from "lucide-react";
+import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { useRef, useState } from "react";
 
 import {
   deregisterManagedRelayEnvironmentCommand,
   useManagedRelayEnvironments,
+  useManagedRelayHostRequests,
+  useManagedTunnelUsage,
 } from "../../cloud/managedRelayState";
+import { relayFailureReason } from "@notcodex/client-runtime/relay";
+import { relayEnvironmentDiscovery } from "../../state/relay";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { Button } from "../ui/button";
+import { NotCodexConnectHostRequests } from "../cloud/HostRequests";
+import { T3CHAT_SUBSCRIPTION_URL, TunnelUsageMeter, tunnelUpgradeCopy } from "../cloud/TunnelUsage";
+import { Button, InlineButton } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
 import { toastManager } from "../ui/toast";
+import { stackedThreadToast } from "../ui/toastHelpers";
 import {
   ClerkUserProfilePage,
   ClerkUserProfileRefreshButton,
   ClerkUserProfileRow,
 } from "./ClerkUserProfilePage";
+import { type MessageResolver } from "../../i18n/messages";
+import { useFormattingLocale } from "../../i18n/I18nProvider";
+import { useT3ChatLink } from "./useT3ChatLink";
 
-const linkedAtFormatter = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
-
-function linkedAtLabel(value: string): string {
+function linkedAtLabel(
+  value: string,
+  locale: string | undefined,
+  resolve: MessageResolver,
+): string {
   const linkedAt = new Date(value);
   return Number.isNaN(linkedAt.getTime())
-    ? "Link date unavailable"
-    : `Linked ${linkedAtFormatter.format(linkedAt)}`;
+    ? resolve(msg("Link date unavailable"))
+    : resolve(
+        msg`Linked ${{ date: new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(linkedAt) }}`,
+      );
 }
 
-function endpointLabel(environment: RelayClientEnvironmentRecord): string {
+function endpointLabel(
+  environment: RelayClientEnvironmentRecord,
+  resolve: MessageResolver,
+): string {
   return environment.endpoint.providerKind === "cloudflare_tunnel"
-    ? "Managed tunnel"
-    : "Activity publishing only";
+    ? resolve(msg("Managed tunnel"))
+    : resolve(msg("Activity publishing only"));
 }
 
-export function NotCodexConnectEnvironmentRow(props: {
+function NotCodexConnectEnvironmentRow(props: {
   readonly environment: RelayClientEnvironmentRecord;
   readonly confirmationOpen: boolean;
   readonly mutationPending: boolean;
@@ -46,27 +64,25 @@ export function NotCodexConnectEnvironmentRow(props: {
   readonly onDeregister: (environment: RelayClientEnvironmentRecord) => void;
 }) {
   const { environment } = props;
+  const gt = useGT();
+  const m = useMessages();
+  const locale = useFormattingLocale();
   return (
     <ClerkUserProfileRow icon={<ServerIcon className="size-4" />}>
       <Collapsible open={props.confirmationOpen} onOpenChange={props.onConfirmationChange}>
         <div className="flex items-start gap-4">
           <div className="min-w-0 flex-1">
-            <h3 className="truncate text-[0.8125rem] leading-[1.125rem] font-medium text-foreground">
+            <h3 dir="auto" className="truncate text-sm leading-4.5 font-medium text-foreground">
               {environment.label}
             </h3>
-            <p className="mt-1 text-xs leading-[1.125rem] text-muted-foreground">
-              {linkedAtLabel(environment.linkedAt)} · {endpointLabel(environment)}
+            <p className="mt-1 text-xs leading-4.5 text-muted-foreground">
+              {linkedAtLabel(environment.linkedAt, locale, m)} · {endpointLabel(environment, m)}
             </p>
           </div>
           <CollapsibleTrigger
             render={
-              <Button
-                size="sm"
-                variant="destructive-outline"
-                className="text-[0.8125rem]"
-                disabled={props.mutationPending}
-              >
-                Deregister
+              <Button size="sm" variant="destructive-outline" disabled={props.mutationPending}>
+                <T>Deregister</T>
               </Button>
             }
           />
@@ -77,36 +93,39 @@ export function NotCodexConnectEnvironmentRow(props: {
             <div
               className="rounded-lg border border-input bg-muted/32 px-5 py-4 shadow-xs/5"
               role="group"
-              aria-label={`Confirm deregistration of ${environment.label}`}
+              aria-label={gt`Confirm deregistration of ${{ environment: environment.label }}`}
             >
-              <h4 className="text-[0.8125rem] leading-[1.125rem] font-semibold text-foreground">
-                Deregister server
+              <h4 className="text-sm leading-4.5 font-semibold text-foreground">
+                <T>Deregister server</T>
               </h4>
-              <p className="mt-1 text-[0.8125rem] leading-[1.125rem] text-muted-foreground">
-                “{environment.label}” will be removed from this account.
+              <p className="mt-1 text-xs leading-4.5 text-muted-foreground">
+                <T>
+                  “<Var>{environment.label}</Var>” will be removed from this account.
+                </T>
               </p>
-              <p className="mt-4 max-w-xl text-[0.8125rem] leading-[1.125rem] text-muted-foreground">
-                Not Codex Connect access will be revoked, any managed tunnel will be removed, and a
-                host space will become available. Local connections on your devices are not changed.
+              <p className="mt-4 max-w-xl text-xs leading-4.5 text-muted-foreground">
+                <T>
+                  Not Codex Connect access will be revoked, any managed tunnel will be removed, and
+                  a host space will become available. Local connections on your devices are not
+                  changed.
+                </T>
               </p>
               <div className="mt-4 flex justify-end gap-2">
                 <Button
                   size="sm"
                   variant="ghost"
-                  className="text-[0.8125rem]"
                   disabled={props.mutationPending}
                   onClick={() => props.onConfirmationChange(false)}
                 >
-                  Cancel
+                  <T>Cancel</T>
                 </Button>
                 <Button
                   size="sm"
                   variant="destructive"
-                  className="text-[0.8125rem]"
                   disabled={props.mutationPending}
                   onClick={() => props.onDeregister(environment)}
                 >
-                  {props.mutationPending ? "Deregistering…" : "Deregister"}
+                  {props.mutationPending ? gt`Deregistering…` : gt`Deregister`}
                 </Button>
               </div>
             </div>
@@ -117,16 +136,72 @@ export function NotCodexConnectEnvironmentRow(props: {
   );
 }
 
+function NotCodexConnectTunnelUsage() {
+  const usage = useManagedTunnelUsage();
+  const notCodexChat = useT3ChatLink();
+  const gt = useGT();
+  const m = useMessages();
+  if (usage.used === null || usage.limit === null) return null;
+  return (
+    <div className="border-t py-4">
+      <TunnelUsageMeter used={usage.used} limit={usage.limit} />
+      {usage.upgrade ? (
+        <p className="mt-2 text-xs leading-4.5 text-muted-foreground">
+          {usage.upgrade === "link" && notCodexChat.linkUrl ? (
+            <T>
+              Confirm on{" "}
+              <a
+                className="underline"
+                href={notCodexChat.linkUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                t3.chat
+              </a>
+              , then select Refresh.
+            </T>
+          ) : (
+            <>
+              {tunnelUpgradeCopy(usage.upgrade, m)}{" "}
+              {usage.upgrade === "link" ? (
+                <InlineButton
+                  disabled={notCodexChat.pending !== null}
+                  onClick={() => void notCodexChat.link()}
+                >
+                  {notCodexChat.pending === "link" ? gt`Opening…` : gt`Link T3 Chat`}
+                </InlineButton>
+              ) : (
+                <a
+                  className="underline"
+                  href={T3CHAT_SUBSCRIPTION_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  <T>Upgrade on T3 Chat</T>
+                </a>
+              )}
+            </>
+          )}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 export function NotCodexConnectUserProfilePage() {
+  const m = useMessages();
   const environmentsState = useManagedRelayEnvironments();
+  const gt = useGT();
   const deregisterEnvironment = useAtomCommand(deregisterManagedRelayEnvironmentCommand, {
+    reportFailure: false,
+  });
+  const refreshRelayEnvironments = useAtomCommand(relayEnvironmentDiscovery.refreshAfterMutation, {
     reportFailure: false,
   });
   const [deregisteringEnvironmentId, setDeregisteringEnvironmentId] =
     useState<EnvironmentId | null>(null);
-  const [confirmingEnvironmentId, setConfirmingEnvironmentId] = useState<EnvironmentId | null>(
-    null,
-  );
+  // The link the user saw. A machine linked again meanwhile closes its confirmation.
+  const [confirming, setConfirming] = useState<RelayClientEnvironmentRecord | null>(null);
   const mutationPendingRef = useRef(false);
   const [removedEnvironments, setRemovedEnvironments] = useState<{
     readonly accountId: string | null;
@@ -142,29 +217,32 @@ export function NotCodexConnectUserProfilePage() {
     const result = await deregisterEnvironment({
       accountId,
       environmentId: environment.environmentId,
+      linkedAt: environment.linkedAt,
     });
     mutationPendingRef.current = false;
     setDeregisteringEnvironmentId(null);
+    setConfirming(null);
+    // Also after a failure: the relay may have removed it first, or another device did.
+    environmentsState.refresh();
+    void refreshRelayEnvironments();
 
     if (result._tag === "Success") {
-      setConfirmingEnvironmentId(null);
       setRemovedEnvironments((current) => {
         const linkedAtById = new Map(current.accountId === accountId ? current.linkedAtById : []);
         linkedAtById.set(environment.environmentId, environment.linkedAt);
         return { accountId, linkedAtById };
       });
-      environmentsState.refresh();
       toastManager.add({
         type: "success",
-        title: "Server deregistered",
-        description: "Not Codex Connect access was revoked and a host space is now available.",
+        title: gt`Server deregistered`,
+        description: gt`Not Codex Connect access was revoked and a host space is now available.`,
       });
       return;
     }
     if (isAtomCommandInterrupted(result)) return;
 
     const cause = squashAtomCommandFailure(result);
-    const message = cause instanceof Error ? cause.message : "Could not deregister the server.";
+    const message = thrownErrorMessage(cause, m) ?? gt`Could not deregister the server.`;
     const traceId = findErrorTraceId(cause);
     console.error("[notcodex-connect] Could not deregister environment", {
       environmentId: environment.environmentId,
@@ -172,19 +250,23 @@ export function NotCodexConnectUserProfilePage() {
       traceId,
       cause,
     });
-    toastManager.add({
-      type: "error",
-      title: "Could not deregister server",
-      description: message,
-      data: traceId
-        ? {
-            secondaryActionProps: {
-              children: "Copy trace ID",
-              onClick: () => void navigator.clipboard?.writeText(traceId),
-            },
-          }
-        : undefined,
-    });
+    toastManager.add(
+      stackedThreadToast({
+        type: "error",
+        title: gt`Could not deregister server`,
+        description: relayFailureReason(cause, m) ?? message,
+        ...(traceId
+          ? {
+              actionProps: {
+                children: gt`Copy trace ID`,
+                onClick: () => void navigator.clipboard?.writeText(traceId),
+              },
+              actionVariant: "outline",
+            }
+          : {}),
+        data: { hideCopyButton: true },
+      }),
+    );
   };
 
   const removedEnvironmentLinkedAt =
@@ -195,34 +277,42 @@ export function NotCodexConnectUserProfilePage() {
     (environment) =>
       removedEnvironmentLinkedAt.get(environment.environmentId) !== environment.linkedAt,
   );
+  const usage = useManagedTunnelUsage();
+  const hostRequests = useManagedRelayHostRequests();
+  const refreshAll = () => {
+    usage.refresh();
+    hostRequests.refresh();
+  };
   const isInitialLoad =
     !environmentsState.accountId || (environmentsState.data === null && !environmentsState.error);
 
   return (
     <ClerkUserProfilePage
       title="Not Codex Connect"
-      description="Environments registered to your account. Connections on this device are managed in Settings."
+      description={gt`Environments registered to your account. Connections on this device are managed in Settings.`}
       action={
         <ClerkUserProfileRefreshButton
           disabled={deregisteringEnvironmentId !== null}
           isPending={environmentsState.isPending}
-          onClick={environmentsState.refresh}
+          onClick={refreshAll}
         />
       }
     >
       <div>
+        <NotCodexConnectHostRequests />
+        <NotCodexConnectTunnelUsage />
         {environmentsState.error ? (
-          <div className="mb-4 border-t border-destructive/35 py-3 text-[0.8125rem]" role="alert">
+          <div className="mb-4 border-t border-destructive/35 py-3 text-xs" role="alert">
             <p className="font-medium text-destructive-foreground">
-              Could not load Not Codex Connect environments
+              <T>Could not load Not Codex Connect environments</T>
             </p>
             <p className="mt-1 text-xs text-muted-foreground">{environmentsState.error}</p>
           </div>
         ) : null}
 
         {isInitialLoad ? (
-          <p className="border-t py-4 text-[0.8125rem] text-muted-foreground" role="status">
-            Loading environments…
+          <p className="border-t py-4 text-xs text-muted-foreground" role="status">
+            <T>Loading environments…</T>
           </p>
         ) : environments.length > 0 ? (
           <ul className="border-t">
@@ -230,30 +320,35 @@ export function NotCodexConnectUserProfilePage() {
               <NotCodexConnectEnvironmentRow
                 key={environment.environmentId}
                 environment={environment}
-                confirmationOpen={confirmingEnvironmentId === environment.environmentId}
-                mutationPending={deregisteringEnvironmentId !== null}
-                onConfirmationChange={(open) =>
-                  setConfirmingEnvironmentId(open ? environment.environmentId : null)
+                confirmationOpen={
+                  confirming?.environmentId === environment.environmentId &&
+                  confirming.linkedAt === environment.linkedAt
                 }
+                mutationPending={deregisteringEnvironmentId !== null}
+                onConfirmationChange={(open) => setConfirming(open ? environment : null)}
                 onDeregister={(selected) => void handleDeregister(selected)}
               />
             ))}
           </ul>
         ) : environmentsState.error ? null : (
-          <Empty className="min-h-64 gap-4 border-t px-6 py-10 md:p-10">
-            <EmptyMedia className="mb-0" variant="icon">
-              <ServerIcon />
-            </EmptyMedia>
-            <EmptyHeader>
-              <EmptyTitle className="text-[1.0625rem] leading-6">
-                No Not Codex Connect environments
-              </EmptyTitle>
-              <EmptyDescription className="text-[0.8125rem] leading-[1.125rem]">
-                Link an environment from its local Settings to make it available through Not Codex
-                Connect.
-              </EmptyDescription>
-            </EmptyHeader>
-          </Empty>
+          <div className="border-t">
+            <Empty size="compact">
+              <EmptyMedia variant="icon">
+                <ServerIcon />
+              </EmptyMedia>
+              <EmptyHeader>
+                <EmptyTitle>
+                  <T>No Not Codex Connect environments</T>
+                </EmptyTitle>
+                <EmptyDescription>
+                  <T>
+                    Link an environment from its local Settings to make it available through Not
+                    Codex Connect.
+                  </T>
+                </EmptyDescription>
+              </EmptyHeader>
+            </Empty>
+          </div>
         )}
       </div>
     </ClerkUserProfilePage>

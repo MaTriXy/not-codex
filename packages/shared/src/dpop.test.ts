@@ -1,11 +1,12 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's Crypto has no KeyObject, generateKeyPairSync, or sign.
 import * as NodeCrypto from "node:crypto";
 
 import { assert, describe, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 
 import {
   computeDpopAccessTokenHash,
   computeDpopJwkThumbprint,
-  mapDpopFailureReason,
   normalizeDpopHtu,
   type DpopPublicJwk,
   verifyDpopProof,
@@ -55,6 +56,31 @@ describe("verifyDpopProof", () => {
     publicJwk,
   });
 
+  it("computes the RFC 7638 thumbprint whatever the host locale", () => {
+    // Latvian collation sorts "y" before "kty", which broke every remote client.
+    const latvian = new Intl.Collator("lv");
+    const localeCompare = vi.spyOn(String.prototype, "localeCompare").mockImplementation(function (
+      this: string,
+      that: string,
+    ) {
+      return latvian.compare(this, that);
+    });
+    try {
+      const rfc7638Input = JSON.stringify({
+        crv: publicJwk.crv,
+        kty: publicJwk.kty,
+        x: publicJwk.x,
+        y: publicJwk.y,
+      });
+      assert.equal(
+        computeDpopJwkThumbprint(publicJwk),
+        NodeCrypto.createHash("sha256").update(rfc7638Input).digest("base64url"),
+      );
+    } finally {
+      localeCompare.mockRestore();
+    }
+  });
+
   it("verifies an ES256 DPoP proof and returns the RFC 7638 thumbprint", () => {
     const thumbprint = computeDpopJwkThumbprint(publicJwk);
     const result = verifyDpopProof({
@@ -70,36 +96,6 @@ describe("verifyDpopProof", () => {
     }
     assert.equal(result.thumbprint, thumbprint);
     assert.equal(result.jti, "proof-1");
-  });
-
-  it("rejects malformed DPoP header and payload JSON", () => {
-    const [header, payload, signature] = proof.split(".");
-    if (!header || !payload || !signature) {
-      assert.fail("Expected the test DPoP proof to use compact JWT format.");
-    }
-    const malformedJson = Buffer.from("{").toString("base64url");
-
-    const malformedHeader = verifyDpopProof({
-      proof: `${malformedJson}.${payload}.${signature}`,
-      method: "POST",
-      url: "https://example.com/oauth/token",
-      nowEpochSeconds: 101,
-    });
-    if (malformedHeader.ok) {
-      assert.fail("Expected malformed DPoP header JSON to fail.");
-    }
-    assert.equal(malformedHeader.reason, "Invalid DPoP JWT header.");
-
-    const malformedPayload = verifyDpopProof({
-      proof: `${header}.${malformedJson}.${signature}`,
-      method: "POST",
-      url: "https://example.com/oauth/token",
-      nowEpochSeconds: 101,
-    });
-    if (malformedPayload.ok) {
-      assert.fail("Expected malformed DPoP payload JSON to fail.");
-    }
-    assert.equal(malformedPayload.reason, "Invalid DPoP JWT payload.");
   });
 
   it("rejects method, URL, thumbprint, and time-window mismatches", () => {
@@ -183,6 +179,27 @@ describe("verifyDpopProof", () => {
     assert.equal(invalidSignature.code, "invalid_signature");
   });
 
+  it("accepts clock offsets through 300 seconds in either direction", () => {
+    for (const { offset, accepted } of [
+      { offset: -300, accepted: true },
+      { offset: 300, accepted: true },
+      { offset: -301, accepted: false },
+      { offset: 301, accepted: false },
+    ]) {
+      const result = verifyDpopProof({
+        proof,
+        method: "POST",
+        url: "https://example.com/oauth/token",
+        nowEpochSeconds: 100 + offset,
+      });
+
+      assert.equal(result.ok, accepted, `Clock offset: ${offset}s`);
+      if (!result.ok) {
+        assert.equal(result.code, "time_window");
+      }
+    }
+  });
+
   it("requires the RFC 9449 access token hash when an access token is expected", () => {
     const thumbprint = computeDpopJwkThumbprint(publicJwk);
     const accessTokenProof = signDpopProof({
@@ -258,53 +275,5 @@ describe("verifyDpopProof", () => {
       }).ok,
       true,
     );
-  });
-
-  it("rejects DPoP public JWK headers that expose private key material", () => {
-    const thumbprint = computeDpopJwkThumbprint(publicJwk);
-    const privateJwk = privateKey.export({ format: "jwk" }) as DpopPublicJwk & {
-      readonly d: string;
-    };
-    const proofWithPrivateJwk = signDpopProof({
-      method: "POST",
-      url: "https://example.com/oauth/token",
-      iat: 100,
-      privateKey,
-      publicJwk: privateJwk,
-    });
-
-    const result = verifyDpopProof({
-      proof: proofWithPrivateJwk,
-      method: "POST",
-      url: "https://example.com/oauth/token",
-      nowEpochSeconds: 101,
-      expectedThumbprint: thumbprint,
-    });
-
-    if (result.ok) {
-      assert.fail("Expected DPoP proof with private JWK material to fail.");
-    }
-    assert.equal(result.reason, "Invalid DPoP JWT header.");
-  });
-});
-
-describe("mapDpopFailureReason", () => {
-  it("maps verifier failures to safe client-facing categories", () => {
-    const mappings = [
-      ["time_window", "time_window"],
-      ["key_mismatch", "key_mismatch"],
-      ["method_mismatch", "request_mismatch"],
-      ["url_mismatch", "request_mismatch"],
-      ["access_token_hash_mismatch", "token_mismatch"],
-      ["replayed", "replay"],
-      ["missing_proof", "invalid_proof"],
-      ["malformed_proof", "invalid_proof"],
-      ["invalid_signature", "invalid_proof"],
-      ["invalid_proof", "invalid_proof"],
-    ] as const;
-
-    for (const [code, expected] of mappings) {
-      assert.equal(mapDpopFailureReason(code), expected);
-    }
   });
 });

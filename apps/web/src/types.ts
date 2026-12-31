@@ -1,22 +1,34 @@
+import { imageMimeType } from "@notcodex/shared/image";
+import type {
+  MessageId,
+  PlanId,
+  RunId,
+  ScheduledTaskId,
+  ThreadId,
+} from "@notcodex/contracts/baseSchemas";
 import type {
   ChatFileAttachment as ContractChatFileAttachment,
   ChatImageAttachment as ContractChatImageAttachment,
   ChatUnknownAttachment as ContractChatUnknownAttachment,
-  OrchestrationCheckpointFile,
-  OrchestrationCheckpointSummary,
-  OrchestrationLatestTurn,
-  OrchestrationMessage,
-  OrchestrationProposedPlan,
-  OrchestrationSession,
-  ProjectScript as ContractProjectScript,
-  ProviderInteractionMode,
-  RuntimeMode,
-} from "@notcodex/contracts";
+} from "@notcodex/contracts/chatAttachment";
+import type {
+  OrchestrationV2Actor,
+  OrchestrationV2CreationSource,
+  OrchestrationV2PlanArtifact,
+  OrchestrationV2UserMessageInputIntent,
+  OrchestrationV2LinkedSender,
+} from "@notcodex/contracts/orchestrationV2";
+import type { ProjectScript as ContractProjectScript } from "@notcodex/contracts/project";
+import type { ProviderInteractionMode, RuntimeMode } from "@notcodex/contracts/providerPolicy";
 import type {
   EnvironmentProject,
-  EnvironmentThread,
   EnvironmentThreadShell,
+  ThreadRuntimeSummary,
 } from "@notcodex/client-runtime/state/shell";
+import type { ThreadCheckpointSummary } from "@notcodex/client-runtime/state/thread-checkpoints";
+import { videoMimeType } from "@notcodex/shared/video";
+
+export { videoMimeType } from "@notcodex/shared/video";
 
 export type SessionPhase = "disconnected" | "connecting" | "ready" | "running";
 export const DEFAULT_RUNTIME_MODE: RuntimeMode = "full-access";
@@ -40,40 +52,67 @@ export interface ChatImageAttachment extends ContractChatImageAttachment {
 export interface ChatFileAttachment extends ContractChatFileAttachment {
   readonly previewUrl?: string;
   readonly downloadable?: boolean;
+  readonly htmlRender?: boolean;
 }
 
-// Attachment types this build does not know pass through with the contract
-// shape. The UI renders them as inert rows so a newer server cannot crash an
-// older client.
+// Render unknown attachment contracts as inert rows so newer servers cannot crash older clients.
 export type ChatUnknownAttachment = ContractChatUnknownAttachment;
 
 export type ChatAttachment = ChatImageAttachment | ChatFileAttachment | ChatUnknownAttachment;
 
-// The union has an open member (`type: string`), so a literal comparison does
-// not narrow. Use these guards wherever type-specific fields are read.
 export function isImageAttachment(attachment: ChatAttachment): attachment is ChatImageAttachment {
-  return attachment.type === "image";
+  // Legacy file attachments can be images; unknown types must never be reclassified by name.
+  if (attachment.type === "image") return true;
+  return attachment.type === "file" && imageMimeType(attachment) !== null;
 }
 
 export function isFileAttachment(attachment: ChatAttachment): attachment is ChatFileAttachment {
-  return attachment.type === "file";
+  // Keep disjoint from isImageAttachment so independently filtered sets do not render legacy images twice.
+  return attachment.type === "file" && !isImageAttachment(attachment);
 }
 
-export interface ChatMessage extends Omit<OrchestrationMessage, "attachments"> {
+export function isVideoAttachment(attachment: ChatFileAttachment): boolean {
+  return videoMimeType(attachment) !== null;
+}
+
+export interface ChatMessage {
+  readonly context?:
+    | import("@notcodex/contracts/composerContext").OrchestrationMessageContext
+    | undefined;
+  readonly id: MessageId;
+  readonly role: "user" | "assistant" | "system";
+  readonly text: string;
   readonly attachments?: ReadonlyArray<ChatAttachment> | undefined;
+  readonly mediaSizes?:
+    | import("@notcodex/contracts/orchestrationV2").OrchestrationV2MessageMediaSizes
+    | undefined;
+  readonly runId: RunId | null;
+  readonly streaming: boolean;
+  readonly createdBy?: OrchestrationV2Actor;
+  readonly creationSource?: OrchestrationV2CreationSource;
+  readonly scheduledTaskId?: ScheduledTaskId;
+  readonly senderThreadId?: ThreadId;
+  readonly linkedSender?: OrchestrationV2LinkedSender;
+  readonly idleCompaction?: import("@notcodex/contracts/orchestrationV2").OrchestrationV2IdleCompaction;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  readonly inputIntent?: OrchestrationV2UserMessageInputIntent | undefined;
 }
 
-export type ProposedPlan = OrchestrationProposedPlan;
-export type TurnDiffFileChange = OrchestrationCheckpointFile;
-export type TurnDiffSummary = OrchestrationCheckpointSummary;
+export interface ProposedPlan {
+  readonly id: PlanId;
+  readonly runId: RunId | null;
+  readonly planMarkdown: string;
+  readonly status: OrchestrationV2PlanArtifact["status"];
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+export type TurnDiffFileChange = ThreadCheckpointSummary["files"][number];
+export type TurnDiffSummary = ThreadCheckpointSummary;
 
 export type Project = EnvironmentProject;
-export type Thread = EnvironmentThread;
+export type Thread = EnvironmentThreadShell;
 export type ThreadShell = EnvironmentThreadShell;
 
-export interface ThreadTurnState {
-  latestTurn: OrchestrationLatestTurn | null;
-}
-
 export type SidebarThreadSummary = EnvironmentThreadShell;
-export type ThreadSession = OrchestrationSession;
+export type ThreadSession = ThreadRuntimeSummary;

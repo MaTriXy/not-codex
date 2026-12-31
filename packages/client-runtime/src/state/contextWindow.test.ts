@@ -1,179 +1,201 @@
-import { describe, expect, it } from "vite-plus/test";
-import { EventId, type OrchestrationThreadActivity, TurnId } from "@notcodex/contracts";
-
+import { ProviderThreadId, RunId } from "@notcodex/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@notcodex/contracts/providerInstance";
+import type { ServerProvider } from "@notcodex/contracts/server";
+import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@notcodex/contracts/settings";
 import {
-  compactBeforeSendOffer,
-  deriveLatestContextWindowSnapshot,
-  effectiveContextLimit,
-  formatContextWindowTokens,
-} from "./contextWindow.ts";
+  CLAUDE_RESUME_COMPACTION_NEVER_ANSWER,
+  formatClaudeResumeCompactionQuestion,
+} from "@notcodex/shared/claudeCompaction";
+import * as DateTime from "effect/DateTime";
+import { describe, expect, it } from "vite-plus/test";
 
-function makeActivity(id: string, kind: string, payload: unknown): OrchestrationThreadActivity {
+import { compactBeforeSendTokens } from "./contextWindow.ts";
+import type { ThreadStructure } from "./models.ts";
+import { v2Projection } from "./orchestrationV2TestFixtures.ts";
+
+const claude = ProviderInstanceId.make("claudeAgent");
+const claudeWork = ProviderInstanceId.make("claude_work");
+const claudeOtherHome = ProviderInstanceId.make("claude_other_home");
+const codex = ProviderInstanceId.make("codex");
+const lastTurnAt = "2026-10-30T14:23:02.000Z";
+const returnedAt = "2026-10-30T23:03:21.000Z";
+
+function sendInput(
+  overrides: {
+    readonly usedTokens?: number;
+    readonly promptCacheTtlMs?: number;
+    readonly now?: string;
+    readonly settings?: Partial<ServerSettings>;
+    readonly source?: ProviderInstanceId;
+    readonly selected?: ProviderInstanceId;
+    readonly onlyEarlierConversationUsage?: boolean;
+    readonly unstartedFork?: boolean;
+    readonly slashCommands?: ReadonlyArray<string>;
+    readonly dismissed?: boolean;
+    readonly heldQueue?: boolean;
+    readonly pendingRequest?: boolean;
+    readonly onlyCompactMessages?: boolean;
+    readonly promptOutsideWindow?: boolean;
+    readonly text?: string;
+    readonly threadIdle?: boolean;
+    readonly rewound?: boolean;
+  } = {},
+) {
+  const source = overrides.source ?? claude;
+  const sourceSelection = {
+    instanceId: source,
+    model: source === codex ? "gpt-5.4" : "claude-opus-4-6",
+  };
+  const providers = [
+    { instanceId: claude, driver: "claudeAgent", groupKey: "claude:~/.claude" },
+    { instanceId: claudeWork, driver: "claudeAgent", groupKey: "claude:~/.claude" },
+    { instanceId: claudeOtherHome, driver: "claudeAgent", groupKey: "claude:~/.claude-other" },
+    { instanceId: codex, driver: "codex", groupKey: "codex:~/.codex" },
+  ].map(({ instanceId, driver, groupKey }) => ({
+    instanceId,
+    driver: ProviderDriverKind.make(driver),
+    continuation: { groupKey },
+    slashCommands: (overrides.slashCommands ?? ["compact"]).map((name) => ({ name })),
+  })) as unknown as ReadonlyArray<ServerProvider>;
+  const providerThread = (id: string) => ({
+    id: ProviderThreadId.make(id),
+    driver: providers.find((provider) => provider.instanceId === source)!.driver,
+    providerInstanceId: source,
+    contextUsage: null,
+    updatedAt: DateTime.makeUnsafe(lastTurnAt),
+  });
+  const visibleTurnItems =
+    overrides.promptOutsideWindow === true
+      ? [{ item: { type: "assistant_message", text: "Build fixed" } }]
+      : [
+          {
+            item: {
+              type: "user_message",
+              runId: RunId.make("run-1"),
+              text: overrides.onlyCompactMessages === true ? "/compact" : "Fix the build",
+              attachments: [],
+            },
+          },
+        ];
+  const projection = {
+    ...v2Projection,
+    thread: {
+      ...v2Projection.thread,
+      providerInstanceId: source,
+      modelSelection: sourceSelection,
+      activeProviderThreadId: ProviderThreadId.make("provider-thread-current"),
+    },
+    providerThreads: [
+      providerThread("provider-thread-earlier"),
+      providerThread("provider-thread-current"),
+    ],
+    providerTurns: [
+      {
+        providerThreadId: ProviderThreadId.make(
+          overrides.onlyEarlierConversationUsage === true
+            ? "provider-thread-earlier"
+            : "provider-thread-current",
+        ),
+        runAttemptId: "attempt-1",
+        tokenUsage: {
+          usedTokens: overrides.usedTokens ?? 293_611,
+          updatedAt: lastTurnAt,
+          ...(overrides.promptCacheTtlMs === undefined
+            ? {}
+            : { promptCacheTtlMs: overrides.promptCacheTtlMs }),
+        },
+      },
+    ],
+    runs: [
+      {
+        id: RunId.make("run-1"),
+        ordinal: 1,
+        providerInstanceId: source,
+        modelSelection: sourceSelection,
+        status: overrides.rewound === true ? "rolled_back" : "completed",
+        startedAt: "2026-10-30T14:20:00.000Z",
+        contextHandoffId: null,
+      },
+      ...(overrides.heldQueue === true
+        ? [{ id: RunId.make("queued-run"), status: "queued", queueHeld: true, startedAt: null }]
+        : []),
+    ],
+    attempts: [{ id: "attempt-1", runId: RunId.make("run-1") }],
+    runtimeRequests: [
+      ...(overrides.dismissed === true
+        ? [
+            {
+              kind: "user_input",
+              status: "resolved",
+              answers: {
+                [formatClaudeResumeCompactionQuestion({
+                  ageMinutes: 90,
+                  estimatedTokens: 250_000,
+                })]: CLAUDE_RESUME_COMPACTION_NEVER_ANSWER,
+              },
+            },
+          ]
+        : []),
+      ...(overrides.pendingRequest === true ? [{ kind: "approval", status: "pending" }] : []),
+    ],
+    visibleTurnItems,
+  } as unknown as ThreadStructure;
+  if (overrides.unstartedFork === true) {
+    Object.assign(projection, {
+      thread: {
+        ...projection.thread,
+        activeProviderThreadId: null,
+        forkedFrom: { type: "run", threadId: "source-thread", runId: "source-run" },
+      },
+      runs: [],
+      providerThreads: [],
+      providerTurns: [],
+      contextTransfers: [
+        {
+          type: "fork",
+          targetThreadId: projection.thread.id,
+          sourceThreadId: "source-thread",
+          sourcePoint: { runId: "source-run" },
+          sourceProviderInstanceId: source,
+          status: "pending",
+          sourceTokenUsage: { usedTokens: 293_611, updatedAt: lastTurnAt },
+        },
+      ],
+    });
+  }
+  const selected = overrides.selected ?? claude;
   return {
-    id: EventId.make(id),
-    tone: "info",
-    kind,
-    summary: kind,
-    payload,
-    turnId: TurnId.make("turn-1"),
-    createdAt: "2026-03-23T00:00:00.000Z",
+    projection,
+    visibleTurnItems: visibleTurnItems as never,
+    selection: {
+      instanceId: selected,
+      model: selected === codex ? "gpt-5.4" : "claude-opus-4-6",
+    },
+    providers,
+    settings: { ...DEFAULT_SERVER_SETTINGS, ...overrides.settings },
+    text: overrides.text ?? "back again",
+    threadIdle: overrides.threadIdle ?? true,
+    now: overrides.now ?? returnedAt,
   };
 }
 
-describe("contextWindow", () => {
-  it("keeps cache timing on its own usage report", () => {
-    const first = makeActivity("first", "context-window.updated", {
-      usedTokens: 180000,
-      promptCacheTtlMs: 300000,
-      promptCacheExpiresAt: "2026-03-23T00:05:00.000Z",
-    });
-    expect(deriveLatestContextWindowSnapshot([first])).toMatchObject({
-      promptCacheTtlMs: 300000,
-      promptCacheExpiresAt: "2026-03-23T00:05:00.000Z",
-    });
-    const next = makeActivity("next", "context-window.updated", { usedTokens: 120000 });
-    expect(deriveLatestContextWindowSnapshot([first, next])).toMatchObject({
-      promptCacheTtlMs: null,
-      promptCacheExpiresAt: null,
-    });
-  });
-  it.each(["context.fresh-session", "context.handoff"])(
-    "stops at %s and accepts its next usage update",
-    (kind) => {
-      const events = [
-        makeActivity("old", "context-window.updated", { usedTokens: 900 }),
-        makeActivity("new", kind, {}),
-      ];
-      expect(deriveLatestContextWindowSnapshot(events)).toBeNull();
-      expect(
-        deriveLatestContextWindowSnapshot([
-          ...events,
-          makeActivity("usage", "context-window.updated", { usedTokens: 20 }),
-        ])?.usedTokens,
-      ).toBe(20);
-    },
-  );
-
-  it("derives the latest valid context window snapshot", () => {
-    const snapshot = deriveLatestContextWindowSnapshot([
-      makeActivity("activity-1", "context-window.updated", {
-        usedTokens: 1000,
-      }),
-      makeActivity("activity-2", "tool.started", {}),
-      makeActivity("activity-3", "context-window.updated", {
-        usedTokens: 14_000,
-        maxTokens: 258_000,
-        compactsAutomatically: true,
-        autoCompactThreshold: 200_000,
-      }),
-    ]);
-
-    expect(snapshot).not.toBeNull();
-    expect(snapshot?.usedTokens).toBe(14_000);
-    expect(snapshot?.totalProcessedTokens).toBeNull();
-    expect(snapshot?.maxTokens).toBe(258_000);
-    expect(snapshot?.compactsAutomatically).toBe(true);
-    expect(snapshot?.autoCompactThreshold).toBe(200_000);
-  });
-
-  it("measures usage against the compaction point and keeps the model limit", () => {
-    const snapshot = deriveLatestContextWindowSnapshot([
-      makeActivity("activity-1", "context-window.updated", {
-        usedTokens: 330_300,
-        maxTokens: 1_000_000,
-        compactsAutomatically: true,
-        autoCompactThreshold: 367_000,
-      }),
-    ]);
-
-    expect(snapshot).toMatchObject({
-      maxTokens: 1_000_000,
-      effectiveMaxTokens: 367_000,
-      remainingTokens: 36_700,
-    });
-    expect(snapshot?.usedPercentage).toBeCloseTo(90, 5);
-  });
-
+describe("compactBeforeSendTokens", () => {
   it.each([
-    [1_000_000, 367_000, 367_000],
-    [200_000, 367_000, 200_000],
-    [200_000, null, 200_000],
-    [null, 167_000, 167_000],
-    [200_000, 0, 200_000],
-    [0, null, null],
-    [null, null, null],
-  ])("limits %s with compaction at %s to %s", (maxTokens, autoCompactThreshold, expected) => {
-    expect(effectiveContextLimit({ maxTokens, autoCompactThreshold })).toBe(expected);
-  });
-
-  it("ignores malformed payloads", () => {
-    const snapshot = deriveLatestContextWindowSnapshot([
-      makeActivity("activity-1", "context-window.updated", {}),
-    ]);
-
-    expect(snapshot).toBeNull();
-  });
-
-  it("keeps valid zero-usage snapshots", () => {
-    const snapshot = deriveLatestContextWindowSnapshot([
-      makeActivity("activity-1", "context-window.updated", {
-        usedTokens: 0,
-        maxTokens: 100_000,
-      }),
-    ]);
-
-    expect(snapshot).toMatchObject({
-      usedTokens: 0,
-      maxTokens: 100_000,
-      remainingTokens: 100_000,
-      usedPercentage: 0,
-      remainingPercentage: 100,
-    });
-  });
-
-  it("formats compact token counts", () => {
-    expect(formatContextWindowTokens(999)).toBe("999");
-    expect(formatContextWindowTokens(1400)).toBe("1.4k");
-    expect(formatContextWindowTokens(14_000)).toBe("14k");
-    expect(formatContextWindowTokens(258_000)).toBe("258k");
-  });
-
-  it("includes total processed tokens when available", () => {
-    const snapshot = deriveLatestContextWindowSnapshot([
-      makeActivity("activity-1", "context-window.updated", {
-        usedTokens: 81_659,
-        totalProcessedTokens: 748_126,
-        maxTokens: 258_400,
-        lastUsedTokens: 81_659,
-      }),
-    ]);
-
-    expect(snapshot?.usedTokens).toBe(81_659);
-    expect(snapshot?.totalProcessedTokens).toBe(748_126);
-  });
-});
-
-describe("compact before send", () => {
-  const usage = makeActivity("measured", "context-window.updated", {
-    usedTokens: 130000,
-    promptCacheTtlMs: 300000,
-  });
-  it("uses the active turn and its own cache lifetime", () => {
-    expect(compactBeforeSendOffer([usage], "continue", usage.turnId)).toEqual({
-      tokens: 130000,
-      deadline: Date.parse(usage.createdAt) + 300000,
-      turnId: usage.turnId,
-    });
-    expect(compactBeforeSendOffer([usage], "continue", TurnId.make("other"))).toBeNull();
-    expect(compactBeforeSendOffer([usage], " /compact notes", usage.turnId)).toBeNull();
-    expect(compactBeforeSendOffer([usage], undefined, usage.turnId)).toBeNull();
-  });
-  it.each(["context.fresh-session", "context.handoff", "context-compaction"])(
-    "respects %s",
-    (kind) => {
-      expect(
-        compactBeforeSendOffer([usage, makeActivity("reset", kind, {})], "continue", usage.turnId),
-      ).toBeNull();
+    { name: "a stale Claude thread over 200K", expected: true },
+    { name: "within the fallback TTL", now: "2026-10-30T15:23:02.000Z", expected: false },
+    { name: "under 200K", usedTokens: 150_000, expected: false },
+    { name: "with idle compaction off", settings: { idleCompaction: "off" }, expected: false },
+    { name: "on a Codex thread", source: codex, selected: codex, expected: false },
+    {
+      name: "after Claude's resume dialog was answered Don't ask again",
+      dismissed: true,
+      expected: false,
     },
-  );
+    { name: "while the thread is working", threadIdle: false, expected: false },
+    { name: "after the turn that filled it was rewound", rewound: true, expected: false },
+  ] as const)("$name", ({ name: _name, expected, ...overrides }) => {
+    expect(compactBeforeSendTokens(sendInput(overrides as Parameters<typeof sendInput>[0]))).toBe(
+      expected ? 293_611 : null,
+    );
+  });
 });

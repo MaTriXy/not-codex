@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 
-// @effect-diagnostics nodeBuiltinImport:off - node:os resolves the shared Not Codex home guard.
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeOS from "node:os";
@@ -12,15 +11,17 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import * as SqlClient from "effect/unstable/sql/SqlClient";
-import { Argument, Command, Flag } from "effect/unstable/cli";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as Argument from "effect/cli/Argument";
+import * as Command from "effect/cli/Command";
+import * as Flag from "effect/cli/Flag";
 
-import * as NodeSqliteClient from "../src/persistence/NodeSqliteClient.ts";
+import * as NodeSqliteClient from "@notcodex/shared/nodeSqliteClient";
 
 export const SqliteStateOperation = Schema.Literals(["query", "exec"]);
 export type SqliteStateOperation = typeof SqliteStateOperation.Type;
 
-export class SqliteStateMultipleSqlSourcesError extends Schema.TaggedErrorClass<SqliteStateMultipleSqlSourcesError>()(
+export class SqliteStateMultipleSqlSourcesError extends Schema.TaggedError<SqliteStateMultipleSqlSourcesError>()(
   "SqliteStateMultipleSqlSourcesError",
   {},
 ) {
@@ -29,7 +30,7 @@ export class SqliteStateMultipleSqlSourcesError extends Schema.TaggedErrorClass<
   }
 }
 
-export class SqliteStateMissingSqlSourceError extends Schema.TaggedErrorClass<SqliteStateMissingSqlSourceError>()(
+export class SqliteStateMissingSqlSourceError extends Schema.TaggedError<SqliteStateMissingSqlSourceError>()(
   "SqliteStateMissingSqlSourceError",
   {},
 ) {
@@ -38,7 +39,7 @@ export class SqliteStateMissingSqlSourceError extends Schema.TaggedErrorClass<Sq
   }
 }
 
-export class SqliteStateEmptySqlError extends Schema.TaggedErrorClass<SqliteStateEmptySqlError>()(
+export class SqliteStateEmptySqlError extends Schema.TaggedError<SqliteStateEmptySqlError>()(
   "SqliteStateEmptySqlError",
   {},
 ) {
@@ -47,16 +48,18 @@ export class SqliteStateEmptySqlError extends Schema.TaggedErrorClass<SqliteStat
   }
 }
 
-export class SqliteStateDatabaseMissingError extends Schema.TaggedErrorClass<SqliteStateDatabaseMissingError>()(
+export class SqliteStateDatabaseMissingError extends Schema.TaggedError<SqliteStateDatabaseMissingError>()(
   "SqliteStateDatabaseMissingError",
-  { databasePath: Schema.String },
+  {
+    databasePath: Schema.String,
+  },
 ) {
   override get message(): string {
     return `Database does not exist at '${this.databasePath}'. Start Not Codex once to run migrations.`;
   }
 }
 
-export class SqliteStateSharedHomeMutationError extends Schema.TaggedErrorClass<SqliteStateSharedHomeMutationError>()(
+export class SqliteStateSharedHomeMutationError extends Schema.TaggedError<SqliteStateSharedHomeMutationError>()(
   "SqliteStateSharedHomeMutationError",
   {},
 ) {
@@ -65,16 +68,19 @@ export class SqliteStateSharedHomeMutationError extends Schema.TaggedErrorClass<
   }
 }
 
-export class SqliteStateSqlFileError extends Schema.TaggedErrorClass<SqliteStateSqlFileError>()(
+export class SqliteStateSqlFileError extends Schema.TaggedError<SqliteStateSqlFileError>()(
   "SqliteStateSqlFileError",
-  { filePath: Schema.String, cause: Schema.Defect() },
+  {
+    filePath: Schema.String,
+    cause: Schema.Defect(),
+  },
 ) {
   override get message(): string {
     return `Failed to read SQL from '${this.filePath}'.`;
   }
 }
 
-export class SqliteStateDatabaseError extends Schema.TaggedErrorClass<SqliteStateDatabaseError>()(
+export class SqliteStateDatabaseError extends Schema.TaggedError<SqliteStateDatabaseError>()(
   "SqliteStateDatabaseError",
   {
     operation: SqliteStateOperation,
@@ -161,6 +167,9 @@ function normalizeSqliteValue(value: RawSqliteValue): typeof SqliteStateValue.Ty
   if (value instanceof Uint8Array) {
     return Array.from(value);
   }
+  if (typeof value === "number" && !Number.isFinite(value)) {
+    return String(value);
+  }
   return value;
 }
 
@@ -178,7 +187,7 @@ export const runSqliteState = Effect.fn("runSqliteState")(function* (
   const path = yield* Path.Path;
   const baseDir = path.resolve(input.baseDir);
   const sharedHome = path.resolve(options.sharedHome ?? path.join(NodeOS.homedir(), ".notcodex"));
-  const databasePath = path.join(baseDir, "userdata", "state.sqlite");
+  const databasePath = path.join(baseDir, "userdata", "statev2.sqlite");
   const source = yield* resolveSqlSource(input.sql, input.file);
 
   if (!(yield* fs.exists(databasePath))) {
@@ -197,13 +206,19 @@ export const runSqliteState = Effect.fn("runSqliteState")(function* (
   const program = Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     yield* sql.unsafe("PRAGMA busy_timeout = 5000").unprepared;
+    // This connection can checkpoint statev2.sqlite, so it needs Sqlite.ts's F_FULLFSYNC barrier.
+    yield* sql.unsafe("PRAGMA checkpoint_fullfsync = ON").unprepared;
 
     if (input.operation === "query") {
       const rows = yield* sql.unsafe<RawSqliteRow>(source).unprepared.pipe(
         Effect.provideService(SqlClient.SafeIntegers, true),
         Effect.map((rows) => rows.map(normalizeSqliteRow)),
       );
-      return { operation: "query", database: databasePath, rows } as const;
+      return {
+        operation: "query",
+        database: databasePath,
+        rows,
+      } as const;
     }
 
     const timestamp = DateTime.formatIso(yield* DateTime.now).replaceAll(":", "-");
@@ -212,7 +227,11 @@ export const runSqliteState = Effect.fn("runSqliteState")(function* (
     yield* fs.chmod(backupPath, 0o600);
     yield* sql.withTransaction(sql.unsafe(source).unprepared);
 
-    return { operation: "exec", database: databasePath, backup: backupPath } as const;
+    return {
+      operation: "exec",
+      database: databasePath,
+      backup: backupPath,
+    } as const;
   });
 
   return yield* program.pipe(
@@ -233,20 +252,20 @@ export const runSqliteState = Effect.fn("runSqliteState")(function* (
   );
 });
 
-export const notCodexSqliteStateCommand = Command.make(
+const notCodexSqliteStateCommand = Command.make(
   "notcodex-sqlite-state",
   {
-    operation: Argument.choice("operation", SqliteStateOperation.literals).pipe(
+    operation: Argument.Literals("operation", SqliteStateOperation.literals).pipe(
       Argument.withDescription("Run a read-only query or a backed-up fixture mutation."),
     ),
-    baseDir: Flag.string("base-dir").pipe(
-      Flag.withDescription("Explicit Not Codex base directory containing userdata/state.sqlite."),
+    baseDir: Flag.String("base-dir").pipe(
+      Flag.withDescription("Explicit Not Codex base directory containing userdata/statev2.sqlite."),
     ),
-    sql: Flag.string("sql").pipe(
+    sql: Flag.String("sql").pipe(
       Flag.optional,
       Flag.withDescription("SQL source supplied directly on the command line."),
     ),
-    file: Flag.string("file").pipe(
+    file: Flag.String("file").pipe(
       Flag.optional,
       Flag.withDescription("Path to a SQL source file."),
     ),

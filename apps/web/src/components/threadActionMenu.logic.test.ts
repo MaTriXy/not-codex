@@ -1,95 +1,117 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildThreadActionMenuItems, type ThreadActionMenuState } from "./threadActionMenu.logic";
+import type { ContextMenuItem } from "@notcodex/contracts/ipc";
+
+import {
+  buildSidebarThreadMenuItems,
+  buildThreadActionMenuItems,
+  type ThreadActionMenuState,
+} from "./threadActionMenu.logic";
 
 const baseState: ThreadActionMenuState = {
+  canOperate: true,
   branch: null,
   isPinned: false,
   isSettled: false,
+  autoSettleEnabled: true,
   isSnoozed: false,
   canSnoozeNow: true,
   isRegeneratingTitle: false,
   isRunning: false,
-  supports: { settlement: true, snooze: true, pinning: true, titleRegeneration: true },
+  hasCompletedRun: true,
+  supports: {
+    settlement: true,
+    autoSettleOptOut: true,
+    snooze: true,
+    pinning: true,
+    titleRegeneration: true,
+  },
   snoozePresets: [
     { id: "hour", label: "In 1 hour", whenLabel: "3:00 PM", snoozedUntil: "2026-08-07T15:00:00Z" },
   ],
 };
 
-function ids(state: ThreadActionMenuState): string[] {
-  return buildThreadActionMenuItems(state).map((item) => item.id);
-}
-
 describe("buildThreadActionMenuItems", () => {
-  it("offers a side chat without requiring a completed turn on a supported server", () => {
-    expect(ids(baseState)).not.toContain("side-chat");
-    const items = ids({ ...baseState, supports: { ...baseState.supports, sideChat: true } });
-    expect(items).toContain("side-chat");
-    expect(items).not.toContain("fork-thread");
-  });
-
-  it("only offers a fork with a supported source turn", () => {
-    expect(ids(baseState)).not.toContain("fork-thread");
-    expect(ids({ ...baseState, supports: { ...baseState.supports, fork: true } })).toContain(
-      "fork-thread",
-    );
-  });
-
-  it("offers workspace moves only on supporting environments", () => {
-    expect(ids(baseState)).not.toContain("move-workspace");
-    expect(
-      ids({ ...baseState, supports: { ...baseState.supports, workspaceMove: true } }),
-    ).toContain("move-workspace");
-  });
-
-  it("hides lifecycle items when the environment lacks the capabilities", () => {
-    expect(
-      ids({
+  it.each([false, true])(
+    "disables both lifecycle directions without permission (reversed: %s)",
+    (reversed) => {
+      const items = buildThreadActionMenuItems({
         ...baseState,
-        supports: { settlement: false, snooze: false, pinning: false, titleRegeneration: false },
-      }),
-    ).toEqual(["rename", "mark-unread", "copy-path", "copy-thread-id", "archive", "delete"]);
-  });
+        canOperate: false,
+        isPinned: reversed,
+        isSettled: reversed,
+        isSnoozed: reversed,
+      });
+      const expected = reversed
+        ? [
+            "unpin",
+            "unsettle",
+            "unsnooze",
+            "rename",
+            "regenerate-title",
+            "auto-settle",
+            "archive",
+            "delete",
+          ]
+        : [
+            "pin",
+            "settle",
+            "snooze",
+            "rename",
+            "regenerate-title",
+            "auto-settle",
+            "archive",
+            "delete",
+          ];
+      expect(items.filter((item) => item.disabled).map((item) => item.id)).toEqual(expected);
+      expect(
+        items.find((item) => item.id === "snooze")?.children?.every((child) => child.disabled) ??
+          true,
+      ).toBe(true);
+    },
+  );
 
-  it("includes branch items only for threads with a branch", () => {
-    const withBranch = ids({ ...baseState, branch: "feat/menu" });
-    expect(withBranch).toContain("new-thread-on-branch");
-    expect(withBranch).toContain("copy-branch");
-    expect(ids(baseState)).not.toContain("new-thread-on-branch");
-    expect(ids(baseState)).not.toContain("copy-branch");
+  it("disables archive, moving and turning into a project while the thread is running", () => {
+    const items = buildThreadActionMenuItems({
+      ...baseState,
+      isRunning: true,
+      canTurnIntoProject: true,
+      canContinueElsewhere: true,
+    });
+    expect(items.find((item) => item.id === "archive")?.disabled).toBe(true);
+    expect(items.find((item) => item.id === "turn-into-project")?.disabled).toBe(true);
+    expect(items.find((item) => item.id === "continue-elsewhere")?.disabled).toBe(true);
   });
+});
 
-  it("flips lifecycle labels with thread state", () => {
-    expect(ids({ ...baseState, isPinned: true, isSettled: true, isSnoozed: true })).toEqual(
-      expect.arrayContaining(["unpin", "unsettle", "unsnooze"]),
-    );
-    expect(ids(baseState)).toEqual(expect.arrayContaining(["pin", "settle", "snooze"]));
-  });
-
-  it("disables snooze when the thread cannot snooze, keeping presets visible", () => {
-    const snooze = buildThreadActionMenuItems({ ...baseState, canSnoozeNow: false }).find(
-      (item) => item.id === "snooze",
-    );
-    expect(snooze?.disabled).toBe(true);
-    expect(snooze?.children?.map((child) => child.id)).toEqual(["snooze:hour"]);
-  });
-
-  it("disables title regeneration while one is in flight", () => {
-    const item = buildThreadActionMenuItems({ ...baseState, isRegeneratingTitle: true }).find(
-      (candidate) => candidate.id === "regenerate-title",
-    );
-    expect(item).toMatchObject({ label: "Regenerating…", disabled: true });
-  });
-
-  it("disables archive while the thread runs", () => {
-    const archive = (isRunning: boolean) =>
-      buildThreadActionMenuItems({ ...baseState, isRunning }).find((item) => item.id === "archive");
-    expect(archive(false)).toMatchObject({ label: "Archive thread", disabled: false });
-    expect(archive(true)?.disabled).toBe(true);
-  });
-
-  it("marks delete as destructive and keeps it last", () => {
-    const items = buildThreadActionMenuItems({ ...baseState, branch: "main" });
-    expect(items.at(-1)).toMatchObject({ id: "delete", destructive: true });
+describe("buildSidebarThreadMenuItems", () => {
+  it("keeps guest sharing, copying and triage open to read-only clients", () => {
+    const items = buildSidebarThreadMenuItems({
+      ...baseState,
+      canOperate: false,
+      canTriage: true,
+      grouped: false,
+      branch: "main",
+      canShareWithGuest: true,
+      canContinueElsewhere: true,
+      canMoveWorkspace: true,
+      confirmsDelete: true,
+    });
+    const disabled = (list: ReadonlyArray<ContextMenuItem>): string[] =>
+      list.flatMap((item) => [
+        ...(item.disabled ? [item.id] : []),
+        ...disabled(item.children ?? []),
+      ]);
+    expect(disabled(items)).toEqual([
+      "pin",
+      "rename",
+      "regenerate-title",
+      "organize",
+      "group",
+      "move-workspace",
+      "continue-elsewhere",
+      "archive",
+      "delete",
+    ]);
   });
 });

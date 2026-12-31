@@ -1,222 +1,490 @@
-import { resolveDisabledSkills } from "@notcodex/shared/serverSettings";
-import type {
-  ServerProvider,
-  ServerSettings,
-  ProjectId,
-  ThreadToolOverrides,
-  ServerProviderSkill,
-} from "@notcodex/contracts";
+import type { EnvironmentId } from "@notcodex/contracts/baseSchemas";
+import type { ProjectReadFileResult } from "@notcodex/contracts/project";
+import type { ProviderInstanceId } from "@notcodex/contracts/providerInstance";
 import {
-  insertRankedSearchResult,
-  normalizeSearchQuery,
-  scoreQueryMatch,
-} from "@notcodex/shared/searchRanking";
+  isProviderWorkspaceSnapshotCurrent,
+  isProviderWorkspaceSnapshotPending,
+  PROVIDER_WORKSPACE_SNAPSHOT_TTL_MS,
+  type ServerProvider,
+  type ServerProviderSkill,
+  type ServerProviderSlashCommand,
+} from "@notcodex/contracts/server";
+import * as Atom from "effect/reactivity/Atom";
 
-function titleCaseWords(value: string): string {
-  const words: string[] = [];
-  for (const segment of value.split(/[\s:_-]+/)) {
-    if (segment.length === 0) continue;
-    words.push(segment.charAt(0).toUpperCase() + segment.slice(1));
-  }
-  return words.join(" ");
+import { deadlineStore } from "./clock.ts";
+import { maskMarkdownFrontmatter } from "@notcodex/shared/markdownFrontmatter";
+import { getProviderClient } from "./providerClients.ts";
+import type { RetainedSkillMentions } from "./state/environmentServers.ts";
+import { type AtomCommand, runAtomCommand } from "./state/runtime.ts";
+
+export function providerSkillInstructions(
+  file: Pick<ProjectReadFileResult, "contents" | "exists" | "truncated">,
+): string | null {
+  if (file.exists === false || file.truncated) return null;
+  return maskMarkdownFrontmatter(file.contents).trim() || null;
 }
+
+/** A provider names a skill it keeps in memory with a URI (`acp://`, OpenCode's `skill://`). */
+export function providerSkillHasFile(skill: Pick<ServerProviderSkill, "path">): boolean {
+  return !/^[a-z][a-z\d+.-]*:\/\//i.test(skill.path);
+}
+
+export type ProviderSkillSourceKind = "app" | "repo" | "project" | "personal" | "system" | "other";
 
 function normalizePathSeparators(pathValue: string): string {
   return pathValue.replaceAll("\\", "/");
 }
 
-export function formatProviderSkillDisplayName(
-  skill: Pick<ServerProviderSkill, "name" | "displayName">,
-): string {
-  const displayName = skill.displayName?.trim();
-  if (displayName) {
-    return displayName;
-  }
-  return titleCaseWords(skill.name);
+/** Lowercase before NFC: lowercasing can leave decomposed text, so composing comes last. */
+export function providerSkillSearchText(value: string | undefined): string {
+  return value?.toLowerCase().normalize("NFC") ?? "";
 }
 
-export function formatProviderSkillInstallSource(
-  skill: Pick<ServerProviderSkill, "path" | "scope">,
-): string | null {
-  const normalizedPath = normalizePathSeparators(skill.path);
-  if (normalizedPath.includes("/.codex/plugins/") || normalizedPath.includes("/.agents/plugins/")) {
-    return "App";
-  }
-
-  const normalizedScope = skill.scope?.trim().normalize("NFC").toLowerCase();
-  if (normalizedScope === "system") {
-    return "System";
-  }
-  if (
-    normalizedScope === "project" ||
-    normalizedScope === "workspace" ||
-    normalizedScope === "local"
-  ) {
-    return "Project";
-  }
-  if (normalizedScope === "user" || normalizedScope === "personal") {
-    return "Personal";
-  }
-  if (normalizedScope) {
-    return titleCaseWords(normalizedScope);
-  }
-
-  return null;
+function skillNameKey({ name }: { readonly name: string }) {
+  return providerSkillSearchText(name.trim());
 }
 
-// Name tiers are far apart, so position and length costs never lift a worse kind
-// of match over a better one, and no description outranks a name.
-const NAME_TIER = 10_000;
-const FUZZY_NAME_SCORE = 4 * NAME_TIER;
-const DESCRIPTION_SCORE = 5 * NAME_TIER;
-
-/** Scores a command or skill name. The part after a plugin prefix counts as a name too. */
-export function scoreCommandName(name: string, query: string): number | null {
-  const score = (value: string) =>
-    scoreQueryMatch({
-      value,
-      query,
-      exactBase: 0,
-      prefixBase: NAME_TIER,
-      boundaryBase: 2 * NAME_TIER,
-      includesBase: 3 * NAME_TIER,
-      fuzzyBase: FUZZY_NAME_SCORE,
-      boundaryMarkers: [" ", ":", "-", "_", "/"],
-    });
-  const full = score(name);
-  const separator = name.lastIndexOf(":");
-  const unprefixed = separator === -1 ? null : score(name.slice(separator + 1));
-  if (unprefixed === null) return full;
-  return full === null ? unprefixed + 1 : Math.min(full, unprefixed + 1);
-}
-
-/** Scores text about a command, always behind any name match. A lower rank wins ties. */
-export function scoreCommandDescription(
-  description: string,
-  query: string,
-  rank = 0,
-): number | null {
-  const base = DESCRIPTION_SCORE + rank * 10;
-  return scoreQueryMatch({
-    value: description,
-    query,
-    exactBase: base,
-    prefixBase: base + 2,
-    boundaryBase: base + 4,
-    includesBase: base + 6,
+export function dedupeProviderSkillsByName(
+  skills: ReadonlyArray<ServerProviderSkill>,
+): ServerProviderSkill[] {
+  const seenNames = new Set<string>();
+  return skills.filter((skill) => {
+    const normalizedName = skillNameKey(skill);
+    if (seenNames.has(normalizedName)) {
+      return false;
+    }
+    seenNames.add(normalizedName);
+    return true;
   });
 }
 
-/** Whether the query appears in the name itself, not only as scattered letters. */
-export const isDirectNameScore = (score: number) => score < FUZZY_NAME_SCORE;
-export const isDescriptionScore = (score: number) => score >= DESCRIPTION_SCORE;
+/**
+ * Exclude disabled and agent-only skills (Claude Code's `user-invocable: false`).
+ * Skills the agent cannot start on its own can still be invoked by users in the provider's native form.
+ */
+export function isProviderSkillUserInvocable(
+  skill: Pick<ServerProviderSkill, "enabled" | "userInvocable">,
+): boolean {
+  return skill.enabled && skill.userInvocable !== false;
+}
 
-function scoreProviderSkill(skill: ServerProviderSkill, query: string): number | null {
-  query = query.normalize("NFC");
-  const normalizedName = skill.name.normalize("NFC").toLowerCase();
-  const normalizedLabel = formatProviderSkillDisplayName(skill).normalize("NFC").toLowerCase();
-  const normalizedShortDescription = skill.shortDescription?.normalize("NFC").toLowerCase() ?? "";
-  const normalizedDescription = skill.description?.normalize("NFC").toLowerCase() ?? "";
-  const normalizedScope = skill.scope?.normalize("NFC").toLowerCase() ?? "";
+export function getProviderSkillsForSlashMenu(
+  skills: ReadonlyArray<ServerProviderSkill>,
+  showSkillsInSlashMenu: boolean,
+): ServerProviderSkill[] {
+  return showSkillsInSlashMenu
+    ? dedupeProviderSkillsByName(skills.filter(isProviderSkillUserInvocable))
+    : [];
+}
 
-  const labelScore = scoreCommandName(normalizedLabel, query);
-  const scores = [
-    scoreCommandName(normalizedName, query),
-    labelScore === null ? null : labelScore + 1,
-    scoreCommandDescription(normalizedShortDescription, query),
-    scoreCommandDescription(normalizedDescription, query, 1),
-    scoreCommandDescription(normalizedScope, query, 2),
-  ].filter((score): score is number => score !== null);
+/**
+ * Claude Code lists each user-invocable skill as a native command too; those stay hidden even when skills are.
+ * Providers whose same-named commands run natively keep them, and `dedupeSlashMenuItems` drops the skill instead.
+ * Pi can list an extension command and a prompt template under one name. It runs the first, and menus need unique rows.
+ */
+export function getProviderSlashCommandsForSlashMenu(
+  slashCommands: ReadonlyArray<ServerProviderSlashCommand>,
+  skills: ReadonlyArray<ServerProviderSkill>,
+  driver: ServerProvider["driver"],
+  showSkillsInSlashMenu = true,
+): ReadonlyArray<ServerProviderSlashCommand> {
+  const seenNames = new Set<string>();
+  const commands = slashCommands.filter(({ name }) => {
+    if (seenNames.has(name)) return false;
+    seenNames.add(name);
+    return true;
+  });
+  if (showSkillsInSlashMenu && getProviderClient(driver)?.nativeCommandsShadowSkills) {
+    return commands;
+  }
 
-  if (scores.length === 0) {
+  const skillNames = new Set(skills.filter(isProviderSkillUserInvocable).map(skillNameKey));
+  return commands.filter((command) => !skillNames.has(skillNameKey(command)));
+}
+
+export function dedupeSlashMenuItems<
+  T extends {
+    readonly type: string;
+    readonly command?: string | ServerProviderSlashCommand;
+    readonly skill?: ServerProviderSkill;
+  },
+>(items: T[]): T[] {
+  const commands = new Set<string>();
+  for (const item of items) {
+    if (item.type === "provider-slash-command" && typeof item.command === "object") {
+      commands.add(skillNameKey(item.command));
+    }
+  }
+  return items.filter((item) => !item.skill || !commands.has(skillNameKey(item.skill)));
+}
+
+export function resolveProviderSkillSourceKind(
+  skill: Pick<ServerProviderSkill, "path" | "scope">,
+): ProviderSkillSourceKind {
+  const normalizedPath = normalizePathSeparators(skill.path);
+  if (normalizedPath.includes("/.codex/plugins/") || normalizedPath.includes("/.agents/plugins/")) {
+    return "app";
+  }
+
+  const normalizedScope = skill.scope?.trim().toLowerCase();
+  switch (normalizedScope) {
+    case "repo":
+    case "repository":
+      return "repo";
+    case "project":
+    case "workspace":
+    case "local":
+      return "project";
+    case "user":
+    case "personal":
+      return "personal";
+    case "system":
+      return "system";
+    case undefined:
+    case "":
+      return "other";
+    default:
+      return "other";
+  }
+}
+
+function resolveProviderWorkspaceSnapshot(
+  provider: ServerProvider,
+  cwd: string | null | undefined,
+) {
+  if (!cwd) return undefined;
+  return provider.workspaceSnapshots?.find((snapshot) => snapshot.cwd === cwd);
+}
+
+function hasCompleteProviderWorkspaceSnapshot(
+  provider: ServerProvider | null | undefined,
+  cwd: string | null | undefined,
+): boolean {
+  const snapshot = provider && resolveProviderWorkspaceSnapshot(provider, cwd);
+  return Boolean(snapshot && !isProviderWorkspaceSnapshotPending(snapshot));
+}
+
+function hasCurrentProviderWorkspaceSnapshot(
+  provider: ServerProvider | null | undefined,
+  cwd: string | null | undefined,
+  nowMs: number,
+): boolean {
+  const snapshot = provider && resolveProviderWorkspaceSnapshot(provider, cwd);
+  return Boolean(
+    snapshot &&
+    !isProviderWorkspaceSnapshotPending(snapshot) &&
+    isProviderWorkspaceSnapshotCurrent(snapshot, nowMs),
+  );
+}
+
+// The agent reloads skills on these, but the composer's per-cwd skill list is cached separately.
+const SKILL_RELOAD_COMMANDS = new Set(["/reload-skills", "/reload-plugins"]);
+
+/** The provider refresh a sent message calls for, or null when it does not reload skills. */
+export function skillReloadRefresh(sent: {
+  readonly prompt: string;
+  readonly environmentId: EnvironmentId;
+  readonly instanceId: ProviderInstanceId | null | undefined;
+  readonly cwd: string | null | undefined;
+}) {
+  const { environmentId, instanceId, cwd } = sent;
+  if (!instanceId || !cwd || !SKILL_RELOAD_COMMANDS.has(sent.prompt.trim().toLowerCase())) {
     return null;
   }
-
-  return Math.min(...scores);
+  return { environmentId, input: { instanceId, cwd, fresh: true } };
 }
 
-/** The provider expands slash skills only at the start of the prompt. */
-export function slashCommandSkills(
-  skills: ReadonlyArray<ServerProviderSkill> | undefined,
-  rangeStart: number,
-) {
-  return rangeStart === 0 ? (skills ?? []) : [];
+export function resolveProviderSkillsForCwd(
+  provider: ServerProvider,
+  cwd: string | null | undefined,
+): ServerProvider["skills"] {
+  return resolveProviderWorkspaceSnapshot(provider, cwd)?.skills ?? provider.skills;
 }
 
-export function searchProviderSkills(
-  skills: ReadonlyArray<ServerProviderSkill>,
-  query: string,
-  limit = Number.POSITIVE_INFINITY,
-): ServerProviderSkill[] {
-  const enabledSkills = skills.filter((skill) => skill.enabled);
-  const normalizedQuery = normalizeSearchQuery(query, { trimLeadingPattern: /^\$+/ });
+/** A skill a sent message can name. Only the name is known until the thread's folder is scanned. */
+export type ProviderMentionSkill = Pick<ServerProviderSkill, "name"> &
+  Partial<Pick<ServerProviderSkill, "displayName" | "description" | "shortDescription" | "path">>;
 
-  if (!normalizedQuery) {
-    return enabledSkills.slice(0, limit);
-  }
-
-  const ranked: Array<{
-    item: ServerProviderSkill;
-    score: number;
-    tieBreaker: string;
-  }> = [];
-
-  for (const skill of enabledSkills) {
-    const score = scoreProviderSkill(skill, normalizedQuery);
-    if (score === null) {
-      continue;
-    }
-
-    insertRankedSearchResult(
-      ranked,
-      {
-        item: skill,
-        score,
-        tieBreaker: `${formatProviderSkillDisplayName(skill).normalize("NFC").toLowerCase()}\u0000${skill.name}`,
-      },
-      limit,
-    );
-  }
-
-  return ranked.map((entry) => entry.item);
-}
-
-export function slashSkillQuery(query: string): string {
-  const normalized = query.toLowerCase();
-  return normalized === "skill"
-    ? ""
-    : normalized.startsWith("skill:")
-      ? normalized.slice("skill:".length)
-      : normalized;
-}
-
-export function scoreSlashSkillQuery(skill: ServerProviderSkill, query: string): number | null {
-  if (!skill.enabled) return null;
-  const text = slashSkillQuery(query);
-  return text ? scoreProviderSkill(skill, text) : 0;
-}
-
-// Filter suggestions only. Keep the provider snapshot intact for historical messages.
-export function providerForSkillMenu(
-  provider: ServerProvider | undefined,
-  settings: Pick<ServerSettings, "disabledSkills" | "projectSettingsOverrides"> | undefined,
-  projectId: ProjectId | null,
-  overrides?: ThreadToolOverrides,
-): ServerProvider | null {
-  if (!provider || !settings) return provider ?? null;
-  const hidden = new Set(
-    resolveDisabledSkills(settings, projectId, overrides).map((name) => name.toLowerCase()),
+/**
+ * The skills sent messages show as chips. A provider that lists skills per folder has none before
+ * the folder's scan answers, so the names kept from its last scan stand in until then. Never offer
+ * these as commands: the folder's own skills and overrides are not known yet.
+ */
+export function resolveProviderMentionSkillsForCwd(
+  provider: ServerProvider,
+  cwd: string | null | undefined,
+  retained: ReadonlyArray<RetainedSkillMentions>,
+): ReadonlyArray<ProviderMentionSkill> {
+  const snapshot = resolveProviderWorkspaceSnapshot(provider, cwd);
+  if (snapshot !== undefined) return snapshot.skills;
+  if (provider.skills.length > 0) return provider.skills;
+  return (
+    retained.find((entry) => entry.instanceId === provider.instanceId)?.skills ?? provider.skills
   );
-  if (!hidden.size) return provider;
-  // Claude can advertise the same installed skill as a slash command.
-  const aliases = new Set(
-    provider.skills.map((skill) => skill.name.toLowerCase()).filter((name) => hidden.has(name)),
-  );
-  return {
-    ...provider,
-    slashCommands: provider.slashCommands.filter(
-      (command) => !aliases.has(command.name.toLowerCase()),
-    ),
-    skills: provider.skills.filter((skill) => !hidden.has(skill.name.toLowerCase())),
+}
+
+export function resolveProviderSlashCommandsForCwd(
+  provider: ServerProvider,
+  cwd: string | null | undefined,
+): ServerProvider["slashCommands"] {
+  return resolveProviderWorkspaceSnapshot(provider, cwd)?.slashCommands ?? provider.slashCommands;
+}
+
+/** A project's own provider config can add models that only its workspace snapshot lists. */
+function resolveProviderModelsForCwd(
+  provider: ServerProvider,
+  cwd: string | null | undefined,
+): ServerProvider["models"] {
+  return resolveProviderWorkspaceSnapshot(provider, cwd)?.models ?? provider.models;
+}
+
+/** Providers keep their identity unless the cwd has its own catalog. */
+export function resolveProvidersForCwd<P extends ServerProvider>(
+  providers: ReadonlyArray<P>,
+  cwd: string | null | undefined,
+): ReadonlyArray<P> {
+  const resolved = providers.map((provider) => {
+    const models = resolveProviderModelsForCwd(provider, cwd);
+    return models === provider.models ? provider : { ...provider, models };
+  });
+  return resolved.every((provider, index) => provider === providers[index]) ? providers : resolved;
+}
+
+const WORKSPACE_SNAPSHOT_RETRY_COOLDOWN_MS = 10_000;
+// A cwd that never scans, such as a deleted worktree, would otherwise retry forever.
+const WORKSPACE_SNAPSHOT_MAX_ATTEMPTS = 3;
+
+export interface ProviderWorkspaceSnapshotRefreshState {
+  /**
+   * When the last scan was requested. A request inside the TTL (the retry
+   * cooldown for a fallback snapshot) is not repeated, so a client clock
+   * ahead of the server's cannot loop rescans.
+   */
+  readonly requestedAt: number | null;
+  /** A failed scan is not retried before this time. */
+  readonly retryNotBefore: number | null;
+  /** Failed scans within the current request TTL. */
+  readonly failedAttempts: number;
+  readonly hadSnapshot: boolean;
+  /** The server published a partial snapshot and is still discovering. */
+  readonly snapshotPending: boolean;
+}
+
+const initialProviderWorkspaceSnapshotRefreshState: ProviderWorkspaceSnapshotRefreshState = {
+  requestedAt: null,
+  retryNotBefore: null,
+  failedAttempts: 0,
+  hadSnapshot: false,
+  snapshotPending: false,
+};
+
+/**
+ * Decides whether a composer looking at `cwd` should ask the server to rescan
+ * the provider's workspace, and when to look again if a retry is due while the
+ * server still reports the scan as pending.
+ */
+function planProviderWorkspaceSnapshotRefresh(
+  previous: ProviderWorkspaceSnapshotRefreshState,
+  provider: ServerProvider | null | undefined,
+  cwd: string,
+  now: number,
+): {
+  readonly state: ProviderWorkspaceSnapshotRefreshState;
+  readonly refresh: boolean;
+  readonly recheckAt: number | null;
+} {
+  const hasSnapshot = hasCompleteProviderWorkspaceSnapshot(provider, cwd);
+  const snapshot = provider && resolveProviderWorkspaceSnapshot(provider, cwd);
+  const pending = Boolean(snapshot && isProviderWorkspaceSnapshotPending(snapshot));
+  // Losing a snapshot (the server dropped it) lifts both the TTL and the retry
+  // cooldown so the scan happens at once.
+  const lost = previous.hadSnapshot && !hasSnapshot;
+  const requestedAt = lost ? null : previous.requestedAt;
+  const retryNotBefore =
+    lost || (previous.retryNotBefore !== null && now >= previous.retryNotBefore)
+      ? null
+      : previous.retryNotBefore;
+  const state = {
+    requestedAt,
+    retryNotBefore,
+    failedAttempts:
+      lost || (requestedAt !== null && now - requestedAt >= PROVIDER_WORKSPACE_SNAPSHOT_TTL_MS)
+        ? 0
+        : previous.failedAttempts,
+    hadSnapshot: hasSnapshot,
+    snapshotPending: pending,
   };
+  // A fallback snapshot lists another directory's skills because this cwd's folder was missing.
+  // Nothing announces the folder's return, so the next checks ask again; the server answers
+  // from its cached scan while the folder is still gone.
+  const fallback =
+    snapshot?.fallbackCwd !== undefined && state.failedAttempts < WORKSPACE_SNAPSHOT_MAX_ATTEMPTS;
+  const refresh =
+    (requestedAt === null ||
+      now - requestedAt >=
+        (fallback ? WORKSPACE_SNAPSHOT_RETRY_COOLDOWN_MS : PROVIDER_WORKSPACE_SNAPSHOT_TTL_MS)) &&
+    (fallback || !hasCurrentProviderWorkspaceSnapshot(provider, cwd, now)) &&
+    retryNotBefore === null;
+  if (refresh) {
+    return { state: { ...state, requestedAt: now }, refresh: true, recheckAt: null };
+  }
+  return { state, refresh: false, recheckAt: pending ? retryNotBefore : null };
+}
+
+/**
+ * A scan that failed, or finished without a complete snapshot, cools down
+ * before retrying. After the last attempt the request marker stays, so only
+ * the TTL (or a snapshot loss) lets the next scan through.
+ */
+function failProviderWorkspaceSnapshotRefresh(
+  state: ProviderWorkspaceSnapshotRefreshState,
+  requestedAt: number,
+  now: number,
+  cooldownMs = WORKSPACE_SNAPSHOT_RETRY_COOLDOWN_MS,
+): ProviderWorkspaceSnapshotRefreshState {
+  // A newer request, or a snapshot loss, already superseded this one.
+  if (state.requestedAt !== requestedAt) return state;
+  const failedAttempts = state.failedAttempts + 1;
+  if (failedAttempts >= WORKSPACE_SNAPSHOT_MAX_ATTEMPTS) return { ...state, failedAttempts };
+  return {
+    ...state,
+    requestedAt: null,
+    retryNotBefore: cooldownMs === 0 ? null : now + cooldownMs,
+    failedAttempts,
+  };
+}
+
+/**
+ * A scan is in flight, or the server is still discovering, for a cwd without a
+ * complete snapshot, so its skills and commands may still arrive. A failed scan
+ * clears `requestedAt`, and exhausted attempts end it, so this cannot stay true
+ * for a scan that will not finish.
+ */
+export function isProviderWorkspaceSnapshotScanning(
+  state: ProviderWorkspaceSnapshotRefreshState | undefined,
+): boolean {
+  return (
+    state !== undefined &&
+    (state.requestedAt !== null || state.snapshotPending) &&
+    !state.hadSnapshot &&
+    state.failedAttempts < WORKSPACE_SNAPSHOT_MAX_ATTEMPTS
+  );
+}
+
+type WorkspaceSnapshotStatus = "absent" | "pending" | "complete";
+
+function resolveWorkspaceSnapshotStatus(
+  provider: ServerProvider | undefined,
+  cwd: string,
+): WorkspaceSnapshotStatus {
+  const snapshot = provider && resolveProviderWorkspaceSnapshot(provider, cwd);
+  if (!snapshot) return "absent";
+  return isProviderWorkspaceSnapshotPending(snapshot) ? "pending" : "complete";
+}
+
+interface ProviderWorkspaceSnapshotRefreshTarget {
+  readonly environmentId: EnvironmentId;
+  readonly instanceId: ProviderInstanceId;
+  readonly cwd: string;
+}
+
+/**
+ * Keeps one environment/provider/cwd workspace snapshot fresh while mounted:
+ * reading scans when it is missing or stale, and refreshing re-checks (the
+ * composer does as the user types). It owns the retry timer, so the timer dies
+ * with the last subscriber.
+ */
+export function createProviderWorkspaceSnapshotRefreshAtomFamily(input: {
+  readonly providers: (
+    environmentId: EnvironmentId,
+  ) => Atom.Atom<ReadonlyArray<ServerProvider> | null>;
+  readonly refreshProviders: AtomCommand<
+    {
+      readonly environmentId: EnvironmentId;
+      readonly input: { readonly instanceId: ProviderInstanceId; readonly cwd: string };
+    },
+    { readonly providers: ReadonlyArray<ServerProvider> },
+    unknown
+  >;
+}) {
+  // Plain-object keys compare structurally (Effect `Equal`/`Hash`).
+  const family = Atom.family((target: ProviderWorkspaceSnapshotRefreshTarget) => {
+    const { environmentId, instanceId, cwd } = target;
+    const key = `${environmentId}:${instanceId}:${cwd}`;
+    const findProvider = (providers: ReadonlyArray<ServerProvider> | null) =>
+      providers?.find((provider) => provider.instanceId === instanceId);
+    const statusAtom = Atom.make((get) =>
+      resolveWorkspaceSnapshotStatus(findProvider(get(input.providers(environmentId))), cwd),
+    ).pipe(Atom.withLabel(`provider-workspace-snapshot-status:${key}`));
+    type Update = (
+      state: ProviderWorkspaceSnapshotRefreshState,
+    ) => ProviderWorkspaceSnapshotRefreshState;
+    const refreshAtom: Atom.Writable<ProviderWorkspaceSnapshotRefreshState, Update> = Atom.writable(
+      (get): ProviderWorkspaceSnapshotRefreshState => {
+        get(statusAtom);
+        // `once`: unrelated provider updates must not trigger a check.
+        const provider = findProvider(get.once(input.providers(environmentId)));
+        // oxlint-disable-next-line effecttsgo/global-date -- atom read functions are synchronous, so the refresh plan reads the wall clock directly
+        const now = Date.now();
+        const previous = get.self<ProviderWorkspaceSnapshotRefreshState>();
+        const plan = planProviderWorkspaceSnapshotRefresh(
+          previous._tag === "Some" ? previous.value : initialProviderWorkspaceSnapshotRefreshState,
+          provider,
+          cwd,
+          now,
+        );
+        if (plan.recheckAt !== null) {
+          get.addFinalizer(deadlineStore(plan.recheckAt).subscribe(() => get.refreshSelf()));
+        }
+        if (!plan.refresh) return plan.state;
+        const registry = get.registry;
+        // Outlives this build on purpose: a rebuild must not drop the retry.
+        // Once nothing subscribes, the retry state dies with the node; writing
+        // would recreate and rebuild it, which scans again with no subscriber.
+        const retry = (cooldownMs?: number) => {
+          const node = registry.getNodes().get(refreshAtom);
+          if (node === undefined || node.canBeRemoved) return;
+          registry.set(refreshAtom, (state) =>
+            // oxlint-disable-next-line effecttsgo/global-date -- the retry callback runs outside Effect and stamps when the failure happened
+            failProviderWorkspaceSnapshotRefresh(state, now, Date.now(), cooldownMs),
+          );
+        };
+        const retryLater = () => retry();
+        void runAtomCommand(
+          registry,
+          input.refreshProviders,
+          { environmentId, input: { instanceId, cwd } },
+          { reportFailure: false },
+        ).then((result) => {
+          const refreshedProvider =
+            result._tag === "Success" ? findProvider(result.value.providers) : undefined;
+          const snapshot =
+            refreshedProvider && resolveProviderWorkspaceSnapshot(refreshedProvider, cwd);
+          // A new server timestamp proves progress even when the client clock is ahead.
+          // oxlint-disable-next-line effecttsgo/global-date
+          const completedAt = Date.now();
+          const refreshed =
+            hasCompleteProviderWorkspaceSnapshot(refreshedProvider, cwd) &&
+            (hasCurrentProviderWorkspaceSnapshot(refreshedProvider, cwd, completedAt) ||
+              snapshot?.checkedAt !==
+                (provider && resolveProviderWorkspaceSnapshot(provider, cwd))?.checkedAt);
+          if (!refreshed) return retryLater();
+          // A reply is dropped when the provider changed while it was in flight, such as a
+          // SessionStart rescan; ask again at once for the snapshot that change produced.
+          const held = findProvider(registry.get(input.providers(environmentId)));
+          if (!hasCompleteProviderWorkspaceSnapshot(held, cwd)) retry(0);
+        }, retryLater);
+        return plan.state;
+      },
+      (ctx, update: Update) => {
+        ctx.setSelf(update(ctx.get(refreshAtom)));
+        ctx.refreshSelf();
+      },
+    ).pipe(Atom.withLabel(`provider-workspace-snapshot-refresh:${key}`));
+    return refreshAtom;
+  });
+  return (
+    target: ProviderWorkspaceSnapshotRefreshTarget,
+  ): Atom.Atom<ProviderWorkspaceSnapshotRefreshState> =>
+    family({ environmentId: target.environmentId, instanceId: target.instanceId, cwd: target.cwd });
 }

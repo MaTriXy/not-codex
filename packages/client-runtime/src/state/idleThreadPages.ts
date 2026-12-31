@@ -1,198 +1,92 @@
-import type {
-  OrchestrationShellSnapshot,
-  OrchestrationThread,
-  OrchestrationThreadShell,
-  ThreadId,
-} from "@notcodex/contracts";
-import * as DateTime from "effect/DateTime";
-import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
-import * as Queue from "effect/Queue";
-import * as SubscriptionRef from "effect/SubscriptionRef";
-import { EnvironmentSupervisor } from "../connection/supervisor.ts";
-import { EnvironmentCacheStore } from "../platform/persistence.ts";
-import { effectiveSnoozed } from "./threadSettled.ts";
-import { ThreadSnapshotLoader } from "./threadSnapshotHttp.ts";
+import type { EnvironmentId } from "@notcodex/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@notcodex/contracts/environment";
+import type * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
-export const INITIAL_THREAD_USER_TURN_LIMIT = 10;
+import { threadKey } from "./entities.ts";
+import type { EnvironmentThreadShell } from "./models.ts";
+import { isThreadRunWorking } from "./threadInbox.ts";
+import { effectiveSnoozed } from "./threadSettled.ts";
+
+// A reconnect after a long absence can report many finished threads at once.
 const MAX_IDLE_PAGES_PER_UPDATE = 8;
 
-export function shouldPersistThread(thread: Pick<OrchestrationThread, "session">): boolean {
-  const status = thread.session?.status;
-  return status !== "starting" && status !== "running";
+type ListedThread = Pick<EnvironmentThreadShell, "environmentId" | "id" | "settledOverride"> &
+  Parameters<typeof isThreadRunWorking>[0] &
+  Parameters<typeof effectiveSnoozed>[0];
+
+interface SeenThread {
+  readonly environmentId: EnvironmentId;
+  readonly working: boolean;
+  readonly runId: string | null;
+  readonly finished: boolean;
 }
 
-function working(row: OrchestrationThreadShell) {
-  return !shouldPersistThread(row) || row.latestTurn?.state === "running";
-}
-
-function eligible(row: OrchestrationThreadShell, now: string) {
-  return (
-    !row.archivedAt &&
-    row.settledOverride !== "settled" &&
-    !working(row) &&
-    !effectiveSnoozed(row, { now })
-  );
-}
-
-// Compare complete lists only. Replay can report thousands of old completions
-// and can include several starts and finishes for a single thread.
+/**
+ * The listed threads that stopped working since `seen`, newest first, and the next `seen`.
+ * An environment's first rows are never returned: at launch that is every row. A finished row that
+ * joins them later started and finished since, and one that leaves the list keeps its last state.
+ */
 export function threadsThatWentIdle(
-  before: OrchestrationShellSnapshot,
-  after: OrchestrationShellSnapshot,
+  seen: ReadonlyMap<string, SeenThread>,
+  threads: ReadonlyArray<ListedThread>,
   now: string,
-) {
-  if (
-    !after.eventLogId ||
-    before.eventLogId !== after.eventLogId ||
-    after.snapshotSequence <= before.snapshotSequence ||
-    before.threads === after.threads
-  )
-    return [];
-  const previous = new Map(before.threads.map((row) => [row.id, row]));
-  return after.threads
-    .filter((row) => {
-      const old = previous.get(row.id);
-      if (old === row || !eligible(row, now)) return false;
-      if (old && working(old)) return true;
-      const turn = row.latestTurn;
-      return (
-        !!turn?.completedAt &&
-        (old?.latestTurn?.turnId !== turn.turnId || !old.latestTurn.completedAt)
-      );
-    })
-    .sort((a, b) =>
-      (b.latestTurn?.completedAt ?? "").localeCompare(a.latestTurn?.completedAt ?? ""),
-    )
-    .slice(0, MAX_IDLE_PAGES_PER_UPDATE);
-}
-
-type Supervisor = EnvironmentSupervisor["Service"];
-// A reader owns its thread from before its first cache read through the final
-// save on eviction. A reader that opens and closes during HTTP also wins.
-const owners = new WeakMap<Supervisor, Map<ThreadId, { readers: number }>>();
-function threadOwners(supervisor: Supervisor) {
-  let held = owners.get(supervisor);
-  if (!held) {
-    held = new Map();
-    owners.set(supervisor, held);
+): {
+  readonly seen: ReadonlyMap<string, SeenThread>;
+  readonly idle: ReadonlyArray<ScopedThreadRef>;
+} {
+  const next = new Map(seen);
+  const listed = new Set(Array.from(seen.values(), (thread) => thread.environmentId));
+  const idle: ListedThread[] = [];
+  for (const thread of threads) {
+    const key = threadKey({ environmentId: thread.environmentId, threadId: thread.id });
+    // A guest request leaves the run going, so its finish must still save the page.
+    const working = isThreadRunWorking(thread);
+    const runId = thread.latestRun?.runId ?? null;
+    const finished = (thread.latestRun?.completedAt ?? null) !== null;
+    const previous = seen.get(key);
+    next.set(key, { environmentId: thread.environmentId, working, runId, finished });
+    if (working) continue;
+    // A run can start, or resume from a pause, and finish between two updates.
+    const unchanged =
+      previous === undefined
+        ? !finished || !listed.has(thread.environmentId)
+        : !previous.working && previous.runId === runId && previous.finished === finished;
+    if (unchanged) continue;
+    if (thread.settledOverride === "settled" || effectiveSnoozed(thread, { now })) continue;
+    idle.push(thread);
   }
-  return held;
-}
-export function holdThreadPage(supervisor: Supervisor, id: ThreadId) {
-  const held = threadOwners(supervisor);
-  return Effect.acquireRelease(
-    Effect.sync(() => {
-      const entry = held.get(id) ?? { readers: 0 };
-      entry.readers++;
-      held.set(id, entry);
-      return entry;
-    }),
-    (entry) =>
-      Effect.sync(() => {
-        if (--entry.readers === 0) held.delete(id);
-      }),
-  );
+  const finishedAt = (thread: ListedThread) => thread.latestRun?.completedAt ?? "";
+  return {
+    seen: next,
+    idle: idle
+      .sort((left, right) => finishedAt(right).localeCompare(finishedAt(left)))
+      .slice(0, MAX_IDLE_PAGES_PER_UPDATE)
+      .map((thread) => ({ environmentId: thread.environmentId, threadId: thread.id })),
+  };
 }
 
-// Run in the shell scope, never open a subscription or keep a provider session
-// alive for an unseen thread. Read one page at a time per environment.
-export const makeIdleThreadPageSaver = Effect.fn("IdleThreadPages.make")(function* (
-  cached: OrchestrationShellSnapshot | undefined,
-  live: () => OrchestrationShellSnapshot | undefined,
-) {
-  const loader = yield* Effect.serviceOption(ThreadSnapshotLoader);
-  if (Option.isNone(loader)) return (_: OrchestrationShellSnapshot) => Effect.void;
-  const supervisor = yield* EnvironmentSupervisor;
-  const cache = yield* EnvironmentCacheStore;
-  const held = threadOwners(supervisor);
-  const changes = yield* Queue.sliding<void>(1);
-  let previous = cached;
-  const refresh = Effect.fn("IdleThreadPages.refresh")(function* () {
-    yield* Queue.take(changes);
-    yield* Effect.sleep("150 millis");
-    const current = live();
-    if (!current) return;
-    const baseline = previous;
-    previous = current;
-    if (!baseline) return;
-    const now = DateTime.formatIso(yield* DateTime.now);
-    const rows = threadsThatWentIdle(baseline, current, now);
-    if (rows.length === 0) return;
-    const session = Option.getOrUndefined(yield* SubscriptionRef.get(supervisor.session));
-    const prepared = Option.getOrUndefined(yield* SubscriptionRef.get(supervisor.prepared));
-    if (!session || !prepared) return;
-    const config = yield* Effect.option(session.initialConfig);
-    if (!Option.exists(config, (value) => value.threadSnapshotPagination === true)) return;
-    yield* Effect.forEach(
-      rows,
-      (row) =>
-        Effect.gen(function* () {
-          if (held.has(row.id)) return;
-          const entry = { readers: 0 };
-          held.set(row.id, entry);
-          const wanted = () => {
-            if (
-              held.get(row.id) !== entry ||
-              entry.readers !== 0 ||
-              Option.getOrNull(SubscriptionRef.getUnsafe(supervisor.session)) !== session ||
-              Option.getOrNull(SubscriptionRef.getUnsafe(supervisor.prepared)) !== prepared
-            )
-              return false;
-            const latest = live();
-            if (!latest || latest.eventLogId !== current.eventLogId) return false;
-            const thread = latest.threads.find((t) => t.id === row.id);
-            return (
-              !!thread &&
-              thread.projectId === row.projectId &&
-              thread.createdAt === row.createdAt &&
-              thread.latestTurn?.turnId === row.latestTurn?.turnId &&
-              eligible(thread, now)
-            );
-          };
-          yield* Effect.gen(function* () {
-            if (!wanted()) return;
-            const result = yield* loader.value.load(prepared, row.id, {
-              turnLimit: INITIAL_THREAD_USER_TURN_LIMIT,
-            });
-            if (Option.isNone(result) || !wanted()) return;
-            const page = result.value;
-            if (
-              !page.page ||
-              page.page.snapshotSequence !== page.snapshotSequence ||
-              page.snapshotSequence < current.snapshotSequence ||
-              page.eventLogId !== current.eventLogId ||
-              page.thread.id !== row.id ||
-              page.thread.projectId !== row.projectId ||
-              page.thread.createdAt !== row.createdAt ||
-              page.thread.deletedAt ||
-              page.thread.archivedAt ||
-              page.thread.latestTurn?.turnId !== row.latestTurn?.turnId ||
-              page.thread.latestTurn?.state === "running" ||
-              !shouldPersistThread(page.thread)
-            )
-              return;
-            yield* cache.saveThread(supervisor.target.environmentId, page, wanted);
-          }).pipe(
-            Effect.ensuring(
-              Effect.sync(() => {
-                if (held.get(row.id) === entry && entry.readers === 0) held.delete(row.id);
-              }),
-            ),
-            Effect.ignore,
-          );
-        }),
-      { concurrency: 1, discard: true },
-    );
-  });
-  yield* refresh().pipe(Effect.forever, Effect.forkScoped);
-  return (snapshot: OrchestrationShellSnapshot) => {
-    if (!previous || previous.eventLogId !== snapshot.eventLogId) {
-      previous = snapshot;
-      return Effect.void;
-    }
-    return previous.threads === snapshot.threads
-      ? Effect.void
-      : Queue.offer(changes, undefined).pipe(Effect.asVoid);
+/**
+ * Calls `save` for each listed thread as it stops working, whatever screen shows, so its latest
+ * page is on the device before the user opens it. Returns the stop.
+ */
+export function startIdleThreadPageSaver(input: {
+  readonly registry: AtomRegistry.AtomRegistry;
+  /** The rows a thread list can show: no archived rows and no subagents shown under a parent. */
+  readonly threadsAtom: Atom.Atom<ReadonlyArray<EnvironmentThreadShell>>;
+  readonly save: (ref: ScopedThreadRef) => void;
+}): () => void {
+  let seen: ReadonlyMap<string, SeenThread> = new Map();
+  let previous: ReadonlyArray<EnvironmentThreadShell> = [];
+  const update = (listed: ReadonlyArray<EnvironmentThreadShell>) => {
+    // Streaming updates one row at a time, and a row that kept its object is already in `seen`.
+    const threads = listed.filter((thread, index) => thread !== previous[index]);
+    previous = listed;
+    if (threads.length === 0) return;
+    // oxlint-disable-next-line effecttsgo/global-date -- Atom subscriptions run outside an Effect runtime
+    const result = threadsThatWentIdle(seen, threads, new Date().toISOString());
+    seen = result.seen;
+    for (const ref of result.idle) input.save(ref);
   };
-});
+  return input.registry.subscribe(input.threadsAtom, update, { immediate: true });
+}

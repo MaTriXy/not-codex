@@ -1,98 +1,158 @@
-import type { OrchestrationShellSnapshot, OrchestrationShellResumable } from "@notcodex/contracts";
+import { EnvironmentHttpCommonError } from "@notcodex/contracts/environmentHttp";
+import { OrchestrationV2ShellResumable } from "@notcodex/contracts/orchestrationV2";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import { HttpClient } from "effect/unstable/http";
+import * as Predicate from "effect/Predicate";
+import * as Schema from "effect/Schema";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
+import type * as HttpClientResponse from "effect/http/HttpClientResponse";
 
+import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import type { PreparedConnection } from "../connection/model.ts";
-import { environmentEndpointUrl } from "../environment/endpoint.ts";
-import { ManagedRelayDpopSigner } from "../relay/managedRelay.ts";
-import { executeEnvironmentHttpRequest, makeEnvironmentHttpApiClient } from "../rpc/http.ts";
-import { buildEnvironmentAuthHeaders, withEnvironmentCredentials } from "./environmentHttpAuth.ts";
+import * as ManagedRelay from "../relay/managedRelay.ts";
+import {
+  executeAuthenticatedEnvironmentHttpRequest,
+  withOrchestrationProtocolHeader,
+} from "./environmentHttpAuth.ts";
+import {
+  decodeShellSnapshotDeferringPullRequests,
+  type DeferredShellSnapshot,
+} from "./shellPullRequests.ts";
 
-type ShellHttpAnswer = OrchestrationShellSnapshot | OrchestrationShellResumable;
-interface ShellResume {
-  readonly resumeFrom: number;
-  readonly eventLogId: string;
+export interface ShellSnapshotOptions {
+  readonly omitIdleSubagents?: boolean;
+  readonly omitOlderSettled?: boolean;
+  /** The cursor of held rows loaded with these omissions; the server may answer `resumable`. */
+  readonly resumeFrom?: number;
+  /** The `eventLogId` that came with that cursor. */
+  readonly eventLogId?: string;
+  readonly compactShell?: boolean;
+  readonly compactIds?: boolean;
 }
 
-// Bounded so a pathologically slow endpoint cannot block the (cheaper) socket
-// fallback for long. The cached shell renders while this runs.
-const DEFAULT_SHELL_SNAPSHOT_TIMEOUT_MS = 6_000;
+/** `projectIdentities` names the repository identities the snapshot carried. */
+export interface ShellHttpSnapshot extends DeferredShellSnapshot {
+  readonly projectIdentities?: string;
+}
 
-/**
- * Load the environment shell snapshot (projects + thread shells) over HTTP
- * instead of as the WebSocket subscription's first frame. The response is
- * gzip-compressible by the transport and keeps the (potentially large) list off
- * the socket.
- */
+export type ShellHttpAnswer = ShellHttpSnapshot | OrchestrationV2ShellResumable;
+
+// On timeout the socket asks the same server for the same full snapshot, so a
+// short deadline only throws the first build away. The socket fallback is for
+// setups where /api fails but /ws works, such as a proxy that blocks /api.
+const DEFAULT_SHELL_SNAPSHOT_TIMEOUT_MS = 20_000;
+
 export const fetchEnvironmentShellSnapshot = Effect.fn(
   "clientRuntime.state.fetchEnvironmentShellSnapshot",
-)(function* (input: {
-  readonly prepared: PreparedConnection;
-  readonly signer: Option.Option<ManagedRelayDpopSigner["Service"]>;
-  readonly timeoutMs?: number;
-  readonly resume?: ShellResume;
-}) {
-  const requestUrl = environmentEndpointUrl(input.prepared.httpBaseUrl, "/api/orchestration/shell");
-  const client = yield* makeEnvironmentHttpApiClient(input.prepared.httpBaseUrl);
-  const headers = yield* buildEnvironmentAuthHeaders(
-    input.prepared.httpAuthorization,
-    "GET",
-    requestUrl,
-    input.signer,
-  );
-  return yield* executeEnvironmentHttpRequest(
-    requestUrl,
-    input.timeoutMs ?? DEFAULT_SHELL_SNAPSHOT_TIMEOUT_MS,
-    withEnvironmentCredentials(
-      input.prepared.httpAuthorization,
-      client.orchestration.shellSnapshot({
-        headers,
-        payload: {
-          compactShell: "1",
-          compactIds: "1",
-          ...(input.resume
-            ? { resumeFrom: String(input.resume.resumeFrom), eventLogId: input.resume.eventLogId }
-            : {}),
-        },
-      }),
-    ),
-  );
+)(function* (
+  input: {
+    readonly prepared: PreparedConnection;
+    readonly signer: Option.Option<ManagedRelay.ManagedRelayDpopSigner["Service"]>;
+    readonly remoteAuthorization?: Option.Option<
+      RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization["Service"]
+    >;
+    readonly timeoutMs?: number;
+  } & ShellSnapshotOptions,
+) {
+  const endpoint = {
+    query: {
+      ...(input.omitIdleSubagents === true ? { omitIdleSubagents: "1" } : {}),
+      ...(input.omitOlderSettled === true ? { omitOlderSettled: "1" } : {}),
+      ...(input.resumeFrom === undefined ? {} : { resumeFrom: String(input.resumeFrom) }),
+      ...(input.eventLogId === undefined ? {} : { eventLogId: input.eventLogId }),
+      ...(input.compactShell === false ? {} : { compactShell: "1" }),
+      ...(input.compactIds === false ? {} : { compactIds: "1" }),
+    },
+  };
+  return yield* executeAuthenticatedEnvironmentHttpRequest({
+    ...input,
+    group: "orchestration",
+    method: "GET",
+    url: (urls) => urls.shellSnapshot(endpoint),
+    timeoutMs: input.timeoutMs ?? DEFAULT_SHELL_SNAPSHOT_TIMEOUT_MS,
+    request: ({ client, headers }) =>
+      client
+        .shellSnapshot({
+          headers: withOrchestrationProtocolHeader(headers),
+          ...endpoint,
+          responseMode: "response-only",
+        })
+        .pipe(Effect.flatMap(decodeShellSnapshotResponse)),
+  });
 });
 
-/**
- * Loads the environment shell snapshot over HTTP, returning `Option.none()` when
- * it cannot be loaded (so the caller falls back to the socket-embedded snapshot).
- * Decouples the shell state machine from the underlying HTTP + DPoP details and
- * keeps them out of test contexts.
- */
+const decodeEnvironmentHttpCommonError = Schema.decodeUnknownEffect(
+  Schema.toCodecJson(EnvironmentHttpCommonError),
+);
+
+const isShellResumable = Schema.is(OrchestrationV2ShellResumable);
+
+const decodeShellSnapshotResponse = (
+  response: HttpClientResponse.HttpClientResponse,
+): Effect.Effect<
+  ShellHttpAnswer,
+  HttpClientError.HttpClientError | Schema.SchemaError | EnvironmentHttpCommonError
+> => {
+  if (response.status === 200) {
+    return response.json.pipe(
+      Effect.flatMap((json): Effect.Effect<ShellHttpAnswer, Schema.SchemaError> => {
+        if (isShellResumable(json)) return Effect.succeed(json);
+        const projectIdentities =
+          Predicate.isObject(json) && typeof json.projectIdentities === "string"
+            ? json.projectIdentities
+            : undefined;
+        return decodeShellSnapshotDeferringPullRequests(json).pipe(
+          Effect.map((snapshot) =>
+            projectIdentities === undefined ? snapshot : { ...snapshot, projectIdentities },
+          ),
+        );
+      }),
+    );
+  }
+  const statusError = new HttpClientError.HttpClientError({
+    reason: new HttpClientError.StatusCodeError({ request: response.request, response }),
+  });
+  return response.json.pipe(
+    Effect.flatMap(decodeEnvironmentHttpCommonError),
+    Effect.matchEffect({
+      onFailure: () => Effect.fail(statusError),
+      onSuccess: Effect.fail,
+    }),
+  );
+};
+
 export class ShellSnapshotLoader extends Context.Service<
   ShellSnapshotLoader,
   {
     readonly load: (
       prepared: PreparedConnection,
-      resume?: ShellResume,
+      options?: ShellSnapshotOptions,
     ) => Effect.Effect<Option.Option<ShellHttpAnswer>>;
   }
 >()("@notcodex/client-runtime/state/shellSnapshotHttp/ShellSnapshotLoader") {}
 
-export const shellSnapshotLoaderLayer: Layer.Layer<
-  ShellSnapshotLoader,
-  never,
-  HttpClient.HttpClient
-> = Layer.effect(
+export const layer: Layer.Layer<ShellSnapshotLoader, never, HttpClient.HttpClient> = Layer.effect(
   ShellSnapshotLoader,
   Effect.gen(function* () {
     const httpClient = yield* HttpClient.HttpClient;
     // Resolve the DPoP signer optionally: it is only needed for relay/DPoP
     // connections, so the loader must not hard-require it.
-    const signer = yield* Effect.serviceOption(ManagedRelayDpopSigner);
+    const signer = yield* Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner);
+    const remoteAuthorization = yield* Effect.serviceOption(
+      RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization,
+    );
     return ShellSnapshotLoader.of({
-      load: (prepared: PreparedConnection, resume) =>
-        fetchEnvironmentShellSnapshot({ prepared, signer, ...(resume ? { resume } : {}) }).pipe(
+      load: Effect.fn("ShellSnapshotLoader.load")(function (prepared, options) {
+        return fetchEnvironmentShellSnapshot({
+          prepared,
+          signer,
+          remoteAuthorization,
+          ...options,
+        }).pipe(
           Effect.map(Option.some<ShellHttpAnswer>),
           Effect.provideService(HttpClient.HttpClient, httpClient),
           Effect.catchCause((cause) =>
@@ -103,7 +163,8 @@ export const shellSnapshotLoaderLayer: Layer.Layer<
               Effect.as(Option.none<ShellHttpAnswer>()),
             ),
           ),
-        ),
+        );
+      }),
     });
   }),
 );

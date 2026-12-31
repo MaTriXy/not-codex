@@ -4,6 +4,7 @@ included:
   - modules/notcodex-native-controls/ios
   - modules/notcodex-terminal/ios
   - modules/notcodex-review-diff/ios
+  - modules/notcodex-voice-transcription/ios
 
 excluded:
   - ios/Pods

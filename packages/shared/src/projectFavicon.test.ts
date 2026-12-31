@@ -1,28 +1,31 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { isProjectFaviconFallbackUrl, PROJECT_FAVICON_FALLBACK_MARKER } from "./projectFavicon.ts";
+import {
+  getProjectFaviconCacheKey,
+  isProjectFaviconFallbackUrl,
+  PROJECT_FAVICON_FALLBACK_MARKER,
+} from "./projectFavicon.ts";
 
-describe("project favicon", () => {
-  it("identifies fallback asset URLs by their dedicated filename", () => {
-    expect(
-      isProjectFaviconFallbackUrl(
-        `https://environment.example/api/assets/signed-token/${PROJECT_FAVICON_FALLBACK_MARKER}`,
-      ),
-    ).toBe(true);
-    expect(
-      isProjectFaviconFallbackUrl(`/api/assets/signed-token/${PROJECT_FAVICON_FALLBACK_MARKER}`),
-    ).toBe(true);
+describe("isProjectFaviconFallbackUrl", () => {
+  it.each([
+    [`https://host:3773/api/assets/favicons/${PROJECT_FAVICON_FALLBACK_MARKER}?token=abc`, true],
+    [`/api/assets/favicons/${PROJECT_FAVICON_FALLBACK_MARKER}#x`, true],
+    [`https://host/api/assets/favicons/${PROJECT_FAVICON_FALLBACK_MARKER}-old.svg`, false],
+    ["https://host/api/assets/favicons/favicon.svg?next=/project-favicon-missing", false],
+    ["data:image/svg+xml;base64,PHN2Zy8+", false],
+    [null, false],
+  ])("%s -> %s", (url, expected) => {
+    expect(isProjectFaviconFallbackUrl(url)).toBe(expected);
   });
+});
 
-  it("does not mistake real favicons or query parameters for fallbacks", () => {
-    expect(
-      isProjectFaviconFallbackUrl("https://environment.example/api/assets/token/favicon.svg"),
-    ).toBe(false);
-    expect(
-      isProjectFaviconFallbackUrl(
-        `https://environment.example/api/assets/token/favicon.svg?name=${PROJECT_FAVICON_FALLBACK_MARKER}`,
-      ),
-    ).toBe(false);
-    expect(isProjectFaviconFallbackUrl(null)).toBe(false);
+describe("getProjectFaviconCacheKey", () => {
+  it.each([
+    ["https://host:3773/api/assets/favicons/abc123.png?token=xyz", "abc123.png"],
+    ["/api/assets/favicons/abc123.png#frag", "abc123.png"],
+  ])("keys %s by its file name", (url, revision) => {
+    expect(getProjectFaviconCacheKey("env", "/repo", url)).toBe(
+      JSON.stringify(["env", "/repo", revision]),
+    );
   });
 });

@@ -1,10 +1,17 @@
+import type { EnvironmentId } from "@notcodex/contracts/baseSchemas";
+import type {
+  ServerInstallation,
+  ServerSelfUpdateCapability,
+} from "@notcodex/contracts/environment";
+import type { ServerConfig } from "@notcodex/contracts/server";
 import type { ServerUpdateState } from "@notcodex/client-runtime/state/server";
-import type { EnvironmentId, ServerConfig, ServerSelfUpdateCapability } from "@notcodex/contracts";
 import { compareSemverVersions, parseSemver } from "@notcodex/shared/semver";
 import * as Schema from "effect/Schema";
+import { mSource, msg } from "gt-react";
 
 import { APP_VERSION } from "./branding";
 import { getLocalStorageItem, setLocalStorageItem } from "./hooks/useLocalStorage";
+import type { MessageResolver } from "./i18n/messages";
 
 export interface VersionMismatch {
   readonly clientVersion: string;
@@ -12,10 +19,8 @@ export interface VersionMismatch {
   readonly hint: string;
 }
 
-export const VERSION_MISMATCH_DISMISSALS_STORAGE_KEY = "notcodex:version-mismatch-dismissals:v1";
+const VERSION_MISMATCH_DISMISSALS_STORAGE_KEY = "notcodex:version-mismatch-dismissals:v1";
 
-// Runtime failures retain their identity until the next attempt. Dismiss only
-// that attempt, across chat remounts, without clearing the error in Settings.
 const dismissedServerUpdateFailures = new WeakSet<ServerUpdateState>();
 
 export function isServerUpdateFailureDismissed(state: ServerUpdateState): boolean {
@@ -37,15 +42,16 @@ function normalizeVersion(version: string | null | undefined): string | null {
   return trimmed && trimmed.length > 0 ? trimmed : null;
 }
 
-/** Core `major.minor.patch`, dropping any prerelease or build suffix. */
 function versionCore(version: string): string {
   return version.replace(/[-+].*$/, "");
 }
 
 export function resolveVersionMismatch(
   serverVersion: string | null | undefined,
+  clientVersion: string = APP_VERSION,
+  resolve: MessageResolver = mSource,
 ): VersionMismatch | null {
-  const normalizedClientVersion = normalizeVersion(APP_VERSION);
+  const normalizedClientVersion = normalizeVersion(clientVersion);
   const normalizedServerVersion = normalizeVersion(serverVersion);
   if (!normalizedClientVersion || !normalizedServerVersion) {
     return null;
@@ -63,13 +69,24 @@ export function resolveVersionMismatch(
           compareNightlyBuilds ? normalizedClientVersion : clientCore,
         ) < 0
       : normalizedServerVersion !== normalizedClientVersion;
-  if (!serverIsBehind) return null;
+  if (!serverIsBehind) {
+    return null;
+  }
 
   return {
     clientVersion: normalizedClientVersion,
     serverVersion: normalizedServerVersion,
-    hint: "Version mismatch. Try syncing the client and server to the same Not Codex version.",
+    hint: resolve(
+      msg("Version mismatch. Try syncing the client and server to the same Not Codex version."),
+    ),
   };
+}
+
+export function resolveServerConfigVersionMismatch(
+  serverConfig: Pick<ServerConfig, "environment"> | null | undefined,
+  resolve: MessageResolver = mSource,
+): VersionMismatch | null {
+  return resolveVersionMismatch(serverConfig?.environment.serverVersion, APP_VERSION, resolve);
 }
 
 export function resolveServerSelfUpdateCapability(
@@ -78,29 +95,27 @@ export function resolveServerSelfUpdateCapability(
   return serverConfig?.environment.capabilities.serverSelfUpdate ?? null;
 }
 
-export function manualServerUpdateCommand(targetVersion: string): string {
-  return `npx notcodex@${targetVersion}`;
-}
-
-export function serverUpdateGuidance(
-  capability: ServerSelfUpdateCapability | null,
-  serverLabel: string,
-): string {
-  switch (capability) {
-    case "boot-service":
-    case "respawn":
-      return `Update the ${serverLabel} so they stay in sync.`;
-    case "desktop-managed":
-      return `Update the desktop app that runs the ${serverLabel}.`;
-    default:
-      return `Relaunch the ${serverLabel} with the copied command to sync them.`;
-  }
-}
-
-export function resolveServerConfigVersionMismatch(
+export function supportsDesktopAppUpdate(
   serverConfig: Pick<ServerConfig, "environment"> | null | undefined,
-): VersionMismatch | null {
-  return resolveVersionMismatch(serverConfig?.environment.serverVersion);
+): boolean {
+  return serverConfig?.environment.capabilities.desktopAppUpdate === true;
+}
+
+export function manualServerUpdateCommand(
+  targetVersion: string,
+  installation?: ServerInstallation,
+): string {
+  const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
+  if (installation?.kind === "npm-global") {
+    return `npm install --global --prefix ${quote(installation.prefix)} notcodex@${targetVersion}`;
+  }
+  if (installation?.kind === "notcodex-launcher") {
+    // An inherited NOT_CODEX_HOME would otherwise send the update to a home the launcher is not in.
+    return `${quote(installation.launcher)} update --base-dir ${quote(installation.baseDir)} ${targetVersion}`;
+  }
+  const runner =
+    installation?.kind === "pnpm-dlx" ? "pnpm dlx" : installation?.kind === "bunx" ? "bunx" : "npx";
+  return `${runner} notcodex@${targetVersion}`;
 }
 
 export function buildVersionMismatchDismissalKey(
@@ -154,18 +169,4 @@ export function dismissVersionMismatch(dismissalKey: string | null | undefined):
   writeVersionMismatchDismissals({
     keys: [...document.keys, dismissalKey],
   });
-}
-
-export function appendVersionMismatchHint(
-  message: string | null | undefined,
-  mismatch: VersionMismatch | null | undefined,
-): string | null {
-  const normalizedMessage = normalizeVersion(message);
-  if (!normalizedMessage) {
-    return mismatch?.hint ?? null;
-  }
-  if (!mismatch) {
-    return normalizedMessage;
-  }
-  return `${normalizedMessage} Hint: ${mismatch.hint}`;
 }

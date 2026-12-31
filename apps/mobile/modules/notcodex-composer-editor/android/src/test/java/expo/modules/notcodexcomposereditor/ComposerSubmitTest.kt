@@ -103,7 +103,7 @@ class ComposerSubmitTest {
     pressReturn()
     editor.submitEnabled = true
 
-    editor.isEnabled = false
+    editor.readOnly = true
     pressReturn()
 
     assertEquals(emptyList<Boolean>(), sends)

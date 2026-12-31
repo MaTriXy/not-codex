@@ -1,3 +1,4 @@
+import * as NodePath from "@effect/platform-node/NodePath";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -19,85 +20,44 @@ const defaultInput = {
   runningUnderArm64Translation: false,
 } satisfies DesktopEnvironment.MakeDesktopEnvironmentInput;
 
-const makeEnvironmentLayer = (
+const layerEnvironment = (
   overrides: Partial<DesktopEnvironment.MakeDesktopEnvironmentInput> = {},
   env: Record<string, string | undefined> = {},
 ) =>
   DesktopEnvironment.layer({
     ...defaultInput,
     ...overrides,
-  }).pipe(Layer.provide(Layer.mergeAll(NodeServices.layer, DesktopConfig.layerTest(env))));
+  }).pipe(
+    Layer.provide(
+      Layer.mergeAll(NodeServices.layer, NodePath.layerPosix, DesktopConfig.layerTest(env)),
+    ),
+  );
 
 const makeEnvironment = (
   overrides: Partial<DesktopEnvironment.MakeDesktopEnvironmentInput> = {},
   env: Record<string, string | undefined> = {},
-) =>
-  DesktopEnvironment.DesktopEnvironment.pipe(Effect.provide(makeEnvironmentLayer(overrides, env)));
+) => DesktopEnvironment.DesktopEnvironment.pipe(Effect.provide(layerEnvironment(overrides, env)));
 
 describe("DesktopEnvironment", () => {
-  it.effect("derives state paths and development identity inside Effect", () =>
+  it.effect("uses the packaged Windows server sidecar as the backend root", () =>
     Effect.gen(function* () {
-      const environment = yield* makeEnvironment(
-        {},
-        {
-          NOT_CODEX_HOME: " /tmp/notcodex ",
-          NOT_CODEX_COMMIT_HASH: " 0123456789abcdef ",
-          NOT_CODEX_PORT: "4949",
-          VITE_DEV_SERVER_URL: "http://localhost:5173",
-          NOT_CODEX_DEV_REMOTE_NOT_CODEX_SERVER_ENTRY_PATH: " /remote/server.mjs ",
-          NOT_CODEX_OTLP_TRACES_URL: " http://127.0.0.1:4318/v1/traces ",
-          NOT_CODEX_OTLP_EXPORT_INTERVAL_MS: "2500",
-        },
-      );
+      const environment = yield* makeEnvironment({
+        platform: "win32",
+        isPackaged: true,
+        appPath: "/install/resources/app.asar",
+        resourcesPath: "/install/resources",
+      });
 
-      assert.equal(environment.isDevelopment, true);
-      assert.equal(environment.appDataDirectory, "/Users/alice/Library/Application Support");
-      assert.equal(environment.baseDir, "/tmp/notcodex");
-      assert.equal(environment.stateDir, "/tmp/notcodex/userdata");
-      assert.equal(environment.desktopSettingsPath, "/tmp/notcodex/userdata/desktop-settings.json");
-      assert.equal(environment.clientSettingsPath, "/tmp/notcodex/userdata/client-settings.json");
+      assert.equal(environment.appRoot, "/install/resources/app.asar");
+      assert.equal(environment.serverRoot, "/install/resources/server.asar");
       assert.equal(
-        environment.savedEnvironmentRegistryPath,
-        "/tmp/notcodex/userdata/saved-environments.json",
+        environment.backendEntryPath,
+        "/install/resources/server.asar/apps/server/dist/bin.mjs",
       );
-      assert.equal(environment.serverSettingsPath, "/tmp/notcodex/userdata/settings.json");
-      assert.equal(environment.logDir, "/tmp/notcodex/userdata/logs");
-      assert.equal(environment.browserArtifactsDir, "/tmp/notcodex/userdata/browser-artifacts");
-      assert.equal(environment.rootDir, "/repo");
-      assert.equal(environment.appRoot, "/repo");
-      assert.equal(environment.backendEntryPath, "/repo/apps/server/dist/bin.mjs");
-      assert.equal(environment.backendCwd, "/repo");
-      assert.equal(environment.appUserModelId, "com.notcodex.notcodex.dev");
-      assert.equal(environment.linuxWmClass, "notcodex-dev");
-      assert.deepEqual(
-        Option.map(environment.devServerUrl, (url) => url.href),
-        Option.some("http://localhost:5173/"),
+      assert.equal(
+        environment.clientAssetsDir,
+        "/install/resources/server.asar/apps/server/dist/client",
       );
-      assert.deepEqual(
-        environment.devRemoteNotCodexServerEntryPath,
-        Option.some("/remote/server.mjs"),
-      );
-      assert.deepEqual(environment.configuredBackendPort, Option.some(4949));
-      assert.deepEqual(environment.commitHashOverride, Option.some("0123456789abcdef"));
-      assert.deepEqual(environment.otlpTracesUrl, Option.some("http://127.0.0.1:4318/v1/traces"));
-      assert.equal(environment.otlpExportIntervalMs, 2500);
-    }),
-  );
-
-  it.effect("stores production state under userdata in an explicit home", () =>
-    Effect.gen(function* () {
-      const environment = yield* makeEnvironment(
-        {},
-        {
-          NOT_CODEX_HOME: "/tmp/notcodex",
-        },
-      );
-
-      assert.equal(environment.isDevelopment, false);
-      assert.equal(environment.stateDir, "/tmp/notcodex/userdata");
-      assert.equal(environment.logDir, "/tmp/notcodex/userdata/logs");
-      assert.equal(environment.browserArtifactsDir, "/tmp/notcodex/userdata/browser-artifacts");
-      assert.equal(environment.serverSettingsPath, "/tmp/notcodex/userdata/settings.json");
     }),
   );
 
@@ -114,37 +74,41 @@ describe("DesktopEnvironment", () => {
     }),
   );
 
-  it.effect("uses a configured app user model id override", () =>
+  // regression: #67749
+  it.effect("expands a home-relative NOT_CODEX_HOME the way the server does", () =>
     Effect.gen(function* () {
-      const environment = yield* makeEnvironment(
-        {},
-        {
-          NOT_CODEX_DESKTOP_APP_USER_MODEL_ID: " com.notcodex.notcodex.dev.local ",
-          VITE_DEV_SERVER_URL: "http://localhost:5173",
-        },
-      );
+      const nested = yield* makeEnvironment({}, { NOT_CODEX_HOME: "~/notcodex-data" });
+      const bare = yield* makeEnvironment({}, { NOT_CODEX_HOME: "~" });
 
-      assert.equal(environment.appUserModelId, "com.notcodex.notcodex.dev.local");
+      assert.equal(nested.stateDir, "/Users/alice/notcodex-data/userdata");
+      assert.equal(bare.stateDir, "/Users/alice/userdata");
+      // The AppImage link handler starts the app with this one.
+      assert.deepEqual(nested.configuredNotCodexHome, Option.some("/Users/alice/notcodex-data"));
     }),
   );
 
-  it.effect("resolves picker defaults without nullish sentinels", () =>
+  it.effect("ignores a relative XDG_CONFIG_HOME", () =>
     Effect.gen(function* () {
-      const environment = yield* makeEnvironment();
+      const environment = yield* makeEnvironment(
+        { platform: "linux", homeDirectory: "/home/alice" },
+        { XDG_CONFIG_HOME: "config" },
+      );
 
-      assert.deepEqual(environment.resolvePickFolderDefaultPath(null), Option.none());
-      assert.deepEqual(
-        environment.resolvePickFolderDefaultPath({ initialPath: " " }),
-        Option.none(),
-      );
-      assert.deepEqual(
-        environment.resolvePickFolderDefaultPath({ initialPath: "~" }),
-        Option.some("/Users/alice"),
-      );
-      assert.deepEqual(
-        environment.resolvePickFolderDefaultPath({ initialPath: "~/project" }),
-        Option.some("/Users/alice/project"),
-      );
+      assert.equal(environment.appDataDirectory, "/home/alice/.config");
+    }),
+  );
+
+  it.effect("opens the folder picker in a folder whose name ends in a space", () =>
+    Effect.gen(function* () {
+      const { resolvePickFolderDefaultPath } = yield* makeEnvironment();
+
+      for (const [initialPath, expected] of [
+        ["/Users/alice/project ", Option.some("/Users/alice/project ")],
+        ["~/project ", Option.some("/Users/alice/project ")],
+        ["   ", Option.none()],
+      ] as const) {
+        assert.deepEqual(resolvePickFolderDefaultPath({ initialPath }), expected);
+      }
     }),
   );
 });

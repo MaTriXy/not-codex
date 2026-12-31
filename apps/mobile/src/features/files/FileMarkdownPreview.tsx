@@ -1,227 +1,349 @@
-import { useCallback, useMemo, useState } from "react";
-import {
-  Markdown,
-  type CustomRenderers,
-  type NodeStyleOverrides,
-  type PartialMarkdownTheme,
-} from "react-native-nitro-markdown";
-import { RefreshControl, ScrollView, Text as NativeText, View } from "react-native";
+import { settlePromise } from "@notcodex/client-runtime/state/runtime";
+import type { EnvironmentId, ThreadId } from "@notcodex/contracts/baseSchemas";
+import { resolveMobileMarkdownMediaSource } from "../../lib/markdownMediaSource";
+import { getBrowseDirectoryPath } from "@notcodex/client-runtime/state/projects";
+import { maskMarkdownFrontmatter } from "@notcodex/shared/markdownFrontmatter";
+import { useGT } from "gt-react-native";
+import { useEffect, useState } from "react";
+import { StackActions, useNavigation } from "@react-navigation/native";
+import { View } from "react-native";
+import { LegendList } from "@legendapp/list/react-native";
+import { splitMarkdown, withMarkdownDefinitions } from "@notcodex/shared/markdownChunks";
+import { NativeScrollView } from "../../native/NativeScrollViewMarker";
+import { RefreshControl } from "../../components/ui/RefreshControl";
+import { useUnadjustedBottomInset } from "../../components/ui/useBarInset";
 
-import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
-import { useFontFamily } from "../../lib/useFontFamily";
+import { tryOpenWebLink } from "../../lib/openExternalUrl";
+import { resolveNativeMarkdownTypography } from "../../lib/appearancePreferences";
+import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import {
-  resolveMarkdownFontSizes,
-  resolveNativeMarkdownTypography,
-} from "../../lib/appearancePreferences";
-import { useThemeColor } from "../../lib/useThemeColor";
+  ThreadMarkdownImage,
+  ThreadMarkdownImageView,
+  ThreadMarkdownImageUnavailable,
+} from "../threads/ThreadMarkdownImage";
+import { ThreadMarkdownVideo } from "../threads/ThreadMarkdownVideo";
+import {
+  markdownFileEmbedLabel,
+  resolveMarkdownMediaPreview,
+  retargetMarkdownMediaPreview,
+} from "../../lib/markdownMedia";
+import {
+  normalizeNativeMarkdownUrl,
+  resolveMarkdownLinkPresentation,
+} from "../../lib/markdownLinks";
+import { AppText as Text } from "../../components/ui/AppText";
+import { VideoPreviewModal, type VideoPreviewSource } from "../../components/ui/VideoPreviewModal";
+import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
+import { useMarkdownImageSource } from "../../native/useMarkdownImageSource";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import {
-  hasNativeSelectableMarkdownText,
   SelectableMarkdownText,
+  type MarkdownImageRenderer,
   type NativeMarkdownTextStyle,
 } from "../../native/SelectableMarkdownText";
+import {
+  fileRoutePathSegments,
+  resolveMarkdownFileLinkPath,
+  resolveWorkspaceFilePath,
+} from "./filePath";
+import { SourceFileSurface } from "./SourceFileSurface";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { serverEnvironment } from "../../state/server";
 
 interface MarkdownPreviewStyles {
-  readonly theme: PartialMarkdownTheme;
-  readonly styles: NodeStyleOverrides;
-  readonly renderers: CustomRenderers;
   readonly nativeTextStyle: NativeMarkdownTextStyle;
 }
 
-function useMarkdownPreviewStyles(): MarkdownPreviewStyles {
-  const { appearance } = useAppearancePreferences();
-  const markdownFontSizes = useMemo(
-    () => resolveMarkdownFontSizes(appearance.baseFontSize),
-    [appearance.baseFontSize],
-  );
-  const nativeMarkdownTypography = useMemo(
-    () => resolveNativeMarkdownTypography(appearance.baseFontSize),
-    [appearance.baseFontSize],
-  );
-  const body = String(useThemeColor("--color-md-body"));
-  const strong = String(useThemeColor("--color-md-strong"));
-  const link = String(useThemeColor("--color-md-link"));
-  const blockquoteBorder = String(useThemeColor("--color-md-blockquote-border"));
-  const blockquoteBackground = String(useThemeColor("--color-md-blockquote-bg"));
-  const codeBackground = String(useThemeColor("--color-md-code-bg"));
-  const codeText = String(useThemeColor("--color-md-code-text"));
-  const horizontalRule = String(useThemeColor("--color-md-hr"));
-  const regularFontFamily = useFontFamily("regular");
-  const mediumFontFamily = useFontFamily("medium");
-  const boldFontFamily = useFontFamily("bold");
+export function useMarkdownPreviewStyles(): MarkdownPreviewStyles {
+  const { appearance, fontFamilies, monoFontFamily } = useAppearancePreferences();
+  const nativeMarkdownTypography = resolveNativeMarkdownTypography(appearance.baseFontSize);
+  const theme = useUniwindTheme();
+  const body = theme["--color-md-body"];
+  const strong = theme["--color-md-strong"];
+  const link = theme["--color-md-link"];
+  const blockquoteBorder = theme["--color-md-blockquote-border"];
+  const codeBackground = theme["--color-md-code-bg"];
+  const codeText = theme["--color-md-code-text"];
+  const horizontalRule = theme["--color-md-hr"];
+  const regularFontFamily = fontFamilies.regular;
+  const boldFontFamily = fontFamilies.bold;
 
-  return useMemo(() => {
-    const renderers: CustomRenderers = {
-      link: ({ href, children }) => (
-        <NativeText
-          className="font-notcodex-medium"
-          onPress={() => {
-            if (href) {
-              void tryOpenExternalUrl(href, "markdown-link");
-            }
-          }}
-          style={{
-            color: link,
-            textDecorationLine: "none",
-          }}
-        >
-          {children}
-        </NativeText>
-      ),
-    };
+  return {
+    nativeTextStyle: {
+      color: body,
+      strongColor: strong,
+      mutedColor: body,
+      linkColor: link,
+      inlineCodeColor: codeText,
+      codeColor: codeText,
+      codeBackgroundColor: codeBackground,
+      codeBlockBackgroundColor: codeBackground,
+      fileTextColor: codeText,
+      quoteMarkerColor: blockquoteBorder,
+      dividerColor: horizontalRule,
+      fontSize: nativeMarkdownTypography.fontSize,
+      lineHeight: nativeMarkdownTypography.lineHeight,
+      headingFontSizes: nativeMarkdownTypography.headingFontSizes,
+      fontFamily: regularFontFamily,
+      headingFontFamily: boldFontFamily,
+      boldFontFamily,
+      monoFontFamily,
+    },
+  };
+}
 
-    return {
-      theme: {
-        colors: {
-          text: body,
-          heading: strong,
-          link,
-          blockquote: blockquoteBorder,
-          border: horizontalRule,
-          surface: "transparent",
-          surfaceLight: blockquoteBackground,
-          accent: link,
-          tableBorder: horizontalRule,
-          tableHeader: blockquoteBackground,
-          tableHeaderText: strong,
-          tableRowOdd: blockquoteBackground,
-          tableRowEven: "transparent",
-          code: codeText,
-          codeBackground,
-        },
-      },
-      styles: {
-        text: {
-          color: body,
-          fontFamily: regularFontFamily,
-          fontSize: markdownFontSizes.m,
-          lineHeight: markdownFontSizes.bodyLineHeight,
-        },
-        heading: {
-          color: strong,
-          fontFamily: boldFontFamily,
-        },
-        strong: {
-          color: strong,
-          fontFamily: boldFontFamily,
-        },
-        link: {
-          color: link,
-          fontFamily: mediumFontFamily,
-        },
-        blockquote: {
-          backgroundColor: blockquoteBackground,
-          borderLeftColor: blockquoteBorder,
-          borderLeftWidth: 3,
-          paddingLeft: 12,
-        },
-        code: {
-          backgroundColor: codeBackground,
-          color: codeText,
-          fontFamily: "ui-monospace",
-        },
-        codeBlock: {
-          backgroundColor: codeBackground,
-          borderRadius: 12,
-          color: codeText,
-          fontFamily: "ui-monospace",
-          padding: 12,
-        },
-        hr: {
-          backgroundColor: horizontalRule,
-        },
-      },
-      renderers,
-      nativeTextStyle: {
-        color: body,
-        strongColor: strong,
-        mutedColor: body,
-        linkColor: link,
-        inlineCodeColor: codeText,
-        codeColor: codeText,
-        codeBackgroundColor: codeBackground,
-        codeBlockBackgroundColor: codeBackground,
-        fileTextColor: codeText,
-        skillTextColor: codeText,
-        quoteMarkerColor: blockquoteBorder,
-        dividerColor: horizontalRule,
-        fontSize: nativeMarkdownTypography.fontSize,
-        lineHeight: nativeMarkdownTypography.lineHeight,
-        headingFontSizes: nativeMarkdownTypography.headingFontSizes,
-        fontFamily: regularFontFamily,
-        headingFontFamily: boldFontFamily,
-        boldFontFamily,
-      },
-    };
-  }, [
-    blockquoteBackground,
-    blockquoteBorder,
-    body,
-    codeBackground,
-    codeText,
-    horizontalRule,
-    link,
-    markdownFontSizes,
-    mediumFontFamily,
-    nativeMarkdownTypography,
-    regularFontFamily,
-    strong,
-    boldFontFamily,
-  ]);
+const SPLIT_SLICE_MS = 24;
+
+/** The file's pieces so far. Splitting megabytes takes seconds here, so later ones follow in slices. */
+function useMarkdownSplit(markdown: string) {
+  const [current, setCurrent] = useState(() => ({
+    markdown,
+    split: splitMarkdown(markdown, { budgetMs: SPLIT_SLICE_MS }),
+  }));
+  let { split } = current;
+  if (current.markdown !== markdown) {
+    split = splitMarkdown(markdown, { budgetMs: SPLIT_SLICE_MS });
+    setCurrent({ markdown, split });
+  }
+  const pending = !split.tooLarge && split.end < markdown.length;
+  // oxlint-disable-next-line notcodex/no-unreasoned-state-sync -- goes on splitting on a timer, so touches are handled between slices
+  useEffect(() => {
+    if (!pending) return;
+    const timer = setTimeout(() =>
+      setCurrent({
+        markdown,
+        split: splitMarkdown(markdown, { previous: split, budgetMs: SPLIT_SLICE_MS }),
+      }),
+    );
+    return () => clearTimeout(timer);
+  }, [markdown, split, pending]);
+  return split;
 }
 
 export function FileMarkdownPreview(props: {
+  readonly cwd: string;
+  readonly captured?: boolean;
+  readonly environmentId: EnvironmentId;
   readonly markdown: string;
+  readonly relativePath: string;
+  readonly threadId: ThreadId | null;
   readonly onRefresh?: () => Promise<void> | void;
 }) {
+  const navigation = useNavigation();
+  const gt = useGT();
+  const bottomInset = useUnadjustedBottomInset();
   const [isPullRefreshing, setIsPullRefreshing] = useState(false);
-  const handlePullToRefresh = useCallback(async () => {
+  const [expandedFile, setExpandedFile] = useState<FilePreviewSource | null>(null);
+  const [expandedVideo, setExpandedVideo] = useState<VideoPreviewSource | null>(null);
+  const handlePullToRefresh = async () => {
     if (!props.onRefresh) {
       return;
     }
     setIsPullRefreshing(true);
-    try {
-      await props.onRefresh();
-    } finally {
-      setIsPullRefreshing(false);
-    }
-  }, [props.onRefresh]);
-  const styles = useMarkdownPreviewStyles();
-  const onLinkPress = useCallback((href: string) => {
-    void tryOpenExternalUrl(href, "markdown-link");
-  }, []);
-
-  return (
-    <ScrollView
-      className="flex-1 bg-sheet"
-      contentContainerStyle={{ padding: 18 }}
-      refreshControl={
-        props.onRefresh ? (
-          <RefreshControl
-            refreshing={isPullRefreshing}
-            onRefresh={() => void handlePullToRefresh()}
-          />
-        ) : undefined
-      }
-    >
-      <View className="mx-auto w-full max-w-[760px]">
-        {hasNativeSelectableMarkdownText() ? (
-          <SelectableMarkdownText
-            markdown={props.markdown}
-            onLinkPress={onLinkPress}
-            textStyle={styles.nativeTextStyle}
-          />
-        ) : (
-          <Markdown
-            options={{ gfm: true }}
-            renderers={styles.renderers}
-            styles={styles.styles}
-            theme={styles.theme}
-          >
-            {props.markdown}
-          </Markdown>
-        )}
-      </View>
-    </ScrollView>
+    // RefreshControl only needs the spinner cleared; the caller surfaces its own errors.
+    await settlePromise(async () => props.onRefresh?.());
+    setIsPullRefreshing(false);
+  };
+  const markdownDirectory = getBrowseDirectoryPath(
+    resolveWorkspaceFilePath(props.cwd, props.relativePath),
   );
+  const mediaContext = {
+    environmentId: props.environmentId,
+    threadId: props.threadId ?? undefined,
+    workspaceRoot: markdownDirectory,
+    captured: props.captured,
+  };
+  const resolvePreview = (href: string, imageEmbed: boolean) => {
+    const preview = resolveMarkdownMediaPreview(href, { ...mediaContext, imageEmbed });
+    const reference = preview?.source.actionsSource?.reference;
+    // Links start at the document, but file actions use paths relative to the workspace.
+    return preview && reference?.kind === "file"
+      ? retargetMarkdownMediaPreview(preview, reference.path, props.cwd)
+      : preview;
+  };
+  const renderImage: MarkdownImageRenderer = (image) => {
+    const media = resolveMobileMarkdownMediaSource(image.href, {
+      ...mediaContext,
+      imageEmbed: true,
+    });
+    const preview = resolvePreview(image.href, true);
+    const fileLink = resolveMarkdownLinkPresentation(image.href);
+    if (
+      (preview && preview.kind !== "image" && preview.kind !== "video") ||
+      (!props.captured && fileLink.kind === "file" && fileLink.line !== undefined)
+    ) {
+      const name =
+        preview?.source.name ?? (fileLink.kind === "file" ? fileLink.label : gt`Open file`);
+      return (
+        <Text
+          accessibilityRole="link"
+          accessibilityLabel={gt`Open ${{ name }}`}
+          onPress={() => openMedia(image.href, true)}
+          style={{ color: styles.nativeTextStyle.linkColor }}
+        >
+          {name}
+        </Text>
+      );
+    }
+    if (media?.access === "direct") {
+      if (media.kind === "video") {
+        return (
+          <ThreadMarkdownVideo
+            source={{
+              type: "media",
+              name: media.name,
+              mimeType: media.mimeType,
+              uri: normalizeNativeMarkdownUrl(media.uri),
+              actionsSource: preview?.source.actionsSource,
+            }}
+            thumbnailVisible
+          />
+        );
+      }
+      return (
+        <ThreadMarkdownImageView
+          uri={normalizeNativeMarkdownUrl(media.uri)}
+          sourceKey={media.uri}
+          unavailable={false}
+          alt={image.alt}
+          format={media.mimeType === "image/svg+xml" ? "svg" : undefined}
+          actionsSource={preview?.source.actionsSource}
+          onPressPreview={setExpandedFile}
+        />
+      );
+    }
+    if (props.captured || media === null || media.access === "unavailable") {
+      return <ThreadMarkdownImageUnavailable alt={image.alt} />;
+    }
+    if (media.kind === "video") {
+      return preview?.kind === "video" ? (
+        <ThreadMarkdownVideo source={preview.source} thumbnailVisible />
+      ) : (
+        <ThreadMarkdownImageUnavailable alt={image.alt} />
+      );
+    }
+    return (
+      <ThreadMarkdownImage
+        environmentId={props.environmentId}
+        resource={media.resource}
+        alt={image.alt}
+        srcFragment={media.srcFragment}
+        actionsSource={preview?.source.actionsSource}
+        onPressPreview={setExpandedFile}
+      />
+    );
+  };
+  const styles = useMarkdownPreviewStyles();
+  const resolveImageSource = useMarkdownImageSource({
+    environmentId: props.environmentId,
+    threadId: props.threadId,
+    workspaceRoot: markdownDirectory,
+    captured: props.captured,
+  });
+  const openMedia = (href: string, imageEmbed = false) => {
+    const media = resolvePreview(href, imageEmbed);
+    if (!media || media.kind === "file") {
+      const fileLink = resolveMarkdownLinkPresentation(href);
+      if (props.captured || fileLink.kind !== "file") return false;
+      const target = resolveMarkdownFileLinkPath(
+        props.cwd,
+        markdownDirectory,
+        fileLink.path,
+        appAtomRegistry.get(serverEnvironment.configValueAtom(props.environmentId))?.homeDirectory,
+      );
+      if (target === null) return false;
+      const params = {
+        environmentId: String(props.environmentId),
+        path: fileRoutePathSegments(target),
+        ...(fileLink.line ? { line: String(fileLink.line) } : {}),
+      };
+      if (props.threadId) {
+        navigation.navigate("ThreadFile", { ...params, threadId: String(props.threadId) });
+      } else {
+        navigation.dispatch(StackActions.push("NewTaskFile", { ...params, cwd: props.cwd }));
+      }
+      return true;
+    }
+    if (media.kind === "video") setExpandedVideo(media.source);
+    else setExpandedFile(media.source);
+    return true;
+  };
+  const onImagePress = (href: string) => {
+    openMedia(href, true);
+  };
+  const onLinkPress = (href: string) => {
+    if (!openMedia(href)) void tryOpenWebLink(href, "markdown-link");
+  };
+
+  const refreshControl = props.onRefresh ? (
+    <RefreshControl refreshing={isPullRefreshing} onRefresh={() => void handlePullToRefresh()} />
+  ) : undefined;
+  const renderMarkdown = (markdown: string) => (
+    <SelectableMarkdownText
+      markdown={markdown}
+      {...(props.captured
+        ? {}
+        : { appLinkContext: { environmentId: props.environmentId, cwd: markdownDirectory } })}
+      fileEmbedLabel={(href) => markdownFileEmbedLabel(href, mediaContext, false)}
+      onLinkPress={onLinkPress}
+      renderImage={renderImage}
+      resolveImageSource={resolveImageSource}
+      onImagePress={onImagePress}
+      textStyle={styles.nativeTextStyle}
+    />
+  );
+  const modals = (
+    <>
+      <FilePreviewModal source={expandedFile} onRequestClose={() => setExpandedFile(null)} />
+      <VideoPreviewModal source={expandedVideo} onRequestClose={() => setExpandedVideo(null)} />
+    </>
+  );
+
+  // Only pieces near the viewport mount, so only they pay for the JS rewrites and native parse.
+  const { pieces, definitions, tooLarge } = useMarkdownSplit(
+    maskMarkdownFrontmatter(props.markdown),
+  );
+  if (tooLarge) {
+    return (
+      <SourceFileSurface
+        contents={props.markdown}
+        path={props.relativePath}
+        onRefresh={props.onRefresh}
+      />
+    );
+  }
+  return (
+    <View className="flex-1 bg-sheet">
+      <LegendList
+        renderScrollComponent={NativeScrollView}
+        contentInsetAdjustmentBehavior="automatic"
+        refreshControl={refreshControl}
+        data={pieces}
+        extraData={definitions}
+        keyExtractor={(_piece, index) => String(index)}
+        estimatedItemSize={
+          (styles.nativeTextStyle.lineHeight *
+            pieces.reduce((lines, piece) => lines + piece.lines, 0)) /
+          pieces.length
+        }
+        recycleItems={false}
+        contentContainerStyle={{
+          paddingHorizontal: 18,
+          paddingTop: 18,
+          paddingBottom: 18 + bottomInset,
+        }}
+        ItemSeparatorComponent={PieceSeparator}
+        renderItem={({ item }) => (
+          <View className="mx-auto w-full max-w-[760px]">
+            {renderMarkdown(withMarkdownDefinitions(item.text, definitions))}
+          </View>
+        )}
+      />
+      {modals}
+    </View>
+  );
+}
+
+function PieceSeparator() {
+  return <View className="h-5" />;
 }

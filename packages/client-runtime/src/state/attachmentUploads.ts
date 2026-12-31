@@ -1,5 +1,6 @@
-import { isTransportConnectionErrorMessage } from "../errors/transport.ts";
-import type { EnvironmentId } from "@notcodex/contracts";
+import { msg } from "gt-i18n";
+import { MarkedText, messageFromError, translatableMessage } from "../errors/translatable.ts";
+import type { EnvironmentId } from "@notcodex/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
@@ -10,9 +11,19 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 
-export class AttachmentUploadError extends Schema.TaggedErrorClass<AttachmentUploadError>()(
+import { setBackgroundUse } from "../connection/backgroundUse.ts";
+import { shouldRetryThreadOutboxDelivery } from "./threadOutbox.ts";
+
+/** What fixes a refused upload, or null when the status does not say. */
+export function attachmentUploadAdvice(status: number): string | null {
+  if (status === 413) return msg("File too large. Try a smaller file.");
+  if (status === 507) return msg("Not enough disk space. Free up space on the server and retry.");
+  return null;
+}
+
+export class AttachmentUploadError extends Schema.TaggedError<AttachmentUploadError>()(
   "AttachmentUploadError",
-  { message: Schema.String, cause: Schema.Defect() },
+  { message: Schema.String, i18nMessage: Schema.optionalKey(MarkedText), cause: Schema.Defect() },
 ) {}
 
 const isAttachmentUploadError = Schema.is(AttachmentUploadError);
@@ -20,7 +31,9 @@ const isAttachmentUploadError = Schema.is(AttachmentUploadError);
 export function attachmentUploadError(cause: unknown): AttachmentUploadError {
   if (isAttachmentUploadError(cause)) return cause;
   return new AttachmentUploadError({
-    message: cause instanceof Error ? cause.message : "Upload failed. Tap to retry.",
+    ...(cause instanceof Error
+      ? messageFromError(cause)
+      : translatableMessage(msg("Upload failed. Tap to retry."))),
     cause,
   });
 }
@@ -29,7 +42,7 @@ export type AttachmentUploadStatus =
   /** `retrying` marks an upload started again after it failed. */
   | { readonly status: "uploading"; readonly progress: number; readonly retrying?: true }
   | { readonly status: "ready" }
-  | { readonly status: "failed"; readonly reason: string };
+  | { readonly status: "failed"; readonly reason: string; readonly i18nMessage?: MarkedText };
 
 const uploading = (progress: number, retry: boolean): AttachmentUploadStatus =>
   retry ? { status: "uploading", progress, retrying: true } : { status: "uploading", progress };
@@ -115,7 +128,18 @@ export function createAttachmentUploadRegistry<Request>(options: {
     }
     return semaphore;
   };
-  const running = new Map<string, Fiber.Fiber<string, AttachmentUploadError>>();
+  const running = new Map<
+    string,
+    {
+      readonly fiber: Fiber.Fiber<string, AttachmentUploadError>;
+      readonly environmentId: EnvironmentId;
+    }
+  >();
+  const markUse = () =>
+    setBackgroundUse(
+      "uploads",
+      Array.from(running.values(), ({ environmentId }) => environmentId),
+    );
   // The entry that owns each key's status: an invalidated entry finishing or closing late must
   // not overwrite or clear the status of the entry that replaced it.
   const owners = new Map<string, Owner>();
@@ -148,11 +172,7 @@ export function createAttachmentUploadRegistry<Request>(options: {
           if (
             owner.lostConnection &&
             owners.get(key.id) === owner &&
-            (isTransportConnectionErrorMessage(error.message) ||
-              (typeof error.cause === "object" &&
-                error.cause !== null &&
-                "_tag" in error.cause &&
-                error.cause._tag === "ConnectionTransientError"))
+            shouldRetryThreadOutboxDelivery(error)
           ) {
             // It broke with its connection, so it starts over, now or on the next one.
             restart(key.id);
@@ -161,6 +181,7 @@ export function createAttachmentUploadRegistry<Request>(options: {
           setOwnStatus(owner, key.id, {
             status: "failed",
             reason: error.message,
+            ...(error.i18nMessage ? { i18nMessage: error.i18nMessage } : {}),
           });
         }),
       ),
@@ -185,9 +206,12 @@ export function createAttachmentUploadRegistry<Request>(options: {
           const fiber = yield* Effect.forkScoped(transfer(key, owner), {
             startImmediately: true,
           });
-          running.set(key.id, fiber);
+          running.set(key.id, { fiber, environmentId: options.environmentId(key.request!) });
+          markUse();
           fiber.addObserver(() => {
-            if (running.get(key.id) === fiber) running.delete(key.id);
+            if (running.get(key.id)?.fiber !== fiber) return;
+            running.delete(key.id);
+            markUse();
           });
           return fiber;
         }),
@@ -292,14 +316,14 @@ export function createAttachmentUploadRegistry<Request>(options: {
     },
     /** The key's running upload, to await it without holding it. */
     current(key: string): Fiber.Fiber<string, AttachmentUploadError> | undefined {
-      return running.get(key);
+      return running.get(key)?.fiber;
     },
     status(key: string): AttachmentUploadStatus | undefined {
       return statuses[key];
     },
     async settled() {
       while (running.size > 0) {
-        await Effect.runPromise(Fiber.awaitAll([...running.values()]));
+        await Effect.runPromise(Fiber.awaitAll(Array.from(running.values(), ({ fiber }) => fiber)));
       }
     },
     dispose() {

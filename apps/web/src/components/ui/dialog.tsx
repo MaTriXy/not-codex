@@ -1,16 +1,119 @@
-"use client";
-
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
+import { useRender } from "@base-ui/react/use-render";
+import { useGT } from "gt-react";
 import { XIcon } from "lucide-react";
+import {
+  type ComponentProps,
+  type CSSProperties,
+  createContext,
+  type ReactNode,
+  use,
+  useRef,
+  useState,
+} from "react";
 import { cn } from "~/lib/utils";
-import { Button } from "~/components/ui/button";
+import { useNativeTitlebarHeight } from "~/lib/windowControlsOverlay";
+import { Button, type ButtonSize, type ButtonVariant } from "~/components/ui/button";
+import {
+  DIALOG_BACKDROP_CLASS,
+  DIALOG_MEDIA_BACKDROP_CLASS,
+  DIALOG_MEDIA_POPUP_CLASS,
+  DIALOG_MOBILE_SHEET_CLASS,
+  DIALOG_POPUP_CLASS,
+} from "~/components/ui/dialog-styles";
 import { ScrollArea } from "~/components/ui/scroll-area";
+import { CloseOnBack, PopupActionsProvider, usePopupActionsRef } from "./open-popups";
+import { usePortalContainer } from "./portal-container";
 
-const DialogCreateHandle = DialogPrimitive.createHandle;
+const ControlledOpenContext = createContext<boolean | undefined>(undefined);
+const DialogOpenerContext = createContext<HTMLElement | null>(null);
 
-const Dialog = DialogPrimitive.Root;
+function captureDialogOpener(doc: Document | undefined): HTMLElement | null {
+  const active = doc?.activeElement;
+  return active instanceof HTMLElement && active !== doc?.body ? active : null;
+}
 
-const DialogPortal = DialogPrimitive.Portal;
+function RetainedWhileClosed({ open, children }: { open: boolean; children: ReactNode }) {
+  const controlledOpen = use(ControlledOpenContext);
+  const isOpen = open && controlledOpen !== false;
+  const [retained, setRetained] = useState(children);
+  if (isOpen && retained !== children) {
+    setRetained(children);
+  }
+  return isOpen ? children : retained;
+}
+
+function renderRetainedPopup(props: ComponentProps<"div">, state: { open: boolean }) {
+  return (
+    <div {...props}>
+      <CloseOnBack open={state.open} />
+      <RetainedWhileClosed open={state.open}>{props.children}</RetainedWhileClosed>
+    </div>
+  );
+}
+
+function ignoreHeldEscape(
+  onOpenChange: DialogPrimitive.Root.Props["onOpenChange"],
+): NonNullable<DialogPrimitive.Root.Props["onOpenChange"]> {
+  return (open, details) => {
+    // A nested popup may have closed on the first keydown of this same press.
+    if (!open && details.reason === "escape-key" && details.event.repeat) {
+      details.cancel();
+      return;
+    }
+    onOpenChange?.(open, details);
+  };
+}
+
+function Dialog<Payload>(props: DialogPrimitive.Root.Props<Payload>) {
+  const actionsRef = usePopupActionsRef(props.actionsRef);
+  const portalContainer = usePortalContainer();
+  const ownerDoc =
+    portalContainer?.ownerDocument ?? (typeof document !== "undefined" ? document : undefined);
+  const isOpen = props.open === true;
+  const [prevOpen, setPrevOpen] = useState(isOpen);
+  // Capture before commit so child autoFocus doesn't overwrite Base UI's return-focus target.
+  const [opener, setOpener] = useState<HTMLElement | null>(() =>
+    isOpen ? captureDialogOpener(ownerDoc) : null,
+  );
+  if (isOpen !== prevOpen) {
+    setPrevOpen(isOpen);
+    if (isOpen) {
+      setOpener(captureDialogOpener(ownerDoc));
+    }
+  }
+  return (
+    <ControlledOpenContext value={props.open}>
+      <DialogOpenerContext value={opener}>
+        <PopupActionsProvider value={actionsRef}>
+          <DialogPrimitive.Root
+            {...props}
+            actionsRef={actionsRef}
+            onOpenChange={ignoreHeldEscape(props.onOpenChange)}
+          />
+        </PopupActionsProvider>
+      </DialogOpenerContext>
+    </ControlledOpenContext>
+  );
+}
+
+function useDialogActionInitialFocus() {
+  const popupRef = useRef<HTMLDivElement>(null);
+  const initialFocus = (openType: string) => {
+    // Match Base UI: touch opens focus the popup to avoid opening the virtual keyboard.
+    if (openType === "touch") return popupRef.current;
+    return (
+      popupRef.current?.querySelector<HTMLElement>(
+        '[data-slot="dialog-action"]:not(:disabled):not([aria-disabled="true"])',
+      ) ?? true
+    );
+  };
+  return { popupRef, initialFocus };
+}
+
+function DialogPortal(props: DialogPrimitive.Portal.Props) {
+  return <DialogPrimitive.Portal container={usePortalContainer()} {...props} />;
+}
 
 function DialogTrigger(props: DialogPrimitive.Trigger.Props) {
   return <DialogPrimitive.Trigger data-slot="dialog-trigger" {...props} />;
@@ -20,12 +123,16 @@ function DialogClose(props: DialogPrimitive.Close.Props) {
   return <DialogPrimitive.Close data-slot="dialog-close" {...props} />;
 }
 
-function DialogBackdrop({ className, ...props }: DialogPrimitive.Backdrop.Props) {
+function DialogBackdrop({
+  className,
+  variant = "default",
+  ...props
+}: DialogPrimitive.Backdrop.Props & { variant?: "default" | "media" }) {
   return (
     <DialogPrimitive.Backdrop
       forceRender
       className={cn(
-        "fixed inset-0 z-50 bg-background/60 backdrop-blur-xs transition-all duration-200 data-ending-style:opacity-0 data-starting-style:opacity-0",
+        variant === "media" ? DIALOG_MEDIA_BACKDROP_CLASS : DIALOG_BACKDROP_CLASS,
         className,
       )}
       data-slot="dialog-backdrop"
@@ -37,8 +144,9 @@ function DialogBackdrop({ className, ...props }: DialogPrimitive.Backdrop.Props)
 function DialogViewport({ className, ...props }: DialogPrimitive.Viewport.Props) {
   return (
     <DialogPrimitive.Viewport
+      // Electron drag regions ignore z-index, so without no-drag a click over a header drag strip never reaches the page.
       className={cn(
-        "fixed inset-0 z-50 grid grid-rows-[1fr_auto_1fr] justify-items-center p-4",
+        "fixed inset-0 z-50 grid grid-rows-[1fr_auto_1fr] justify-items-center p-4 [-webkit-app-region:no-drag]",
         className,
       )}
       data-slot="dialog-viewport"
@@ -51,42 +159,101 @@ function DialogPopup({
   className,
   children,
   showCloseButton = true,
+  closeButtonSize = "icon",
   bottomStickOnMobile = true,
+  variant = "default",
+  mediaControlsPlacement = "outside",
   ...props
 }: DialogPrimitive.Popup.Props & {
   showCloseButton?: boolean;
+  closeButtonSize?: ButtonSize;
   bottomStickOnMobile?: boolean;
+  variant?: "default" | "media";
+  mediaControlsPlacement?: "inside" | "outside";
 }) {
+  const gt = useGT();
+  const opener = use(DialogOpenerContext);
+  const { popupRef, initialFocus } = useDialogActionInitialFocus();
+  const fallbackFinalFocus: DialogPrimitive.Popup.Props["finalFocus"] = () => {
+    const popup = popupRef.current;
+    const ownerDoc = popup?.ownerDocument ?? document;
+    const active = ownerDoc.activeElement;
+    // A function makes finalFocus explicit, which drops Base UI's check that focus has not
+    // already moved elsewhere; preserve that check for the default fallback.
+    if (active && active !== ownerDoc.body && !popup?.contains(active)) {
+      return false;
+    }
+    return opener?.isConnected && !popup?.contains(opener) ? opener : null;
+  };
+  const popup = useRender({
+    ref: popupRef,
+    render: (
+      <DialogPrimitive.Popup
+        className={cn(
+          variant === "media" ? DIALOG_MEDIA_POPUP_CLASS : DIALOG_POPUP_CLASS,
+          "row-start-2 text-popover-foreground",
+          variant === "default" && "max-h-full max-w-lg",
+          bottomStickOnMobile && DIALOG_MOBILE_SHEET_CLASS,
+          className,
+        )}
+        data-slot={variant === "media" ? "media-dialog-popup" : "dialog-popup"}
+        initialFocus={initialFocus}
+        finalFocus={fallbackFinalFocus}
+        render={renderRetainedPopup}
+        {...props}
+      >
+        {children}
+        {showCloseButton && (
+          <DialogPrimitive.Close
+            aria-label={gt({ context: "button, closes the dialog" })`Close`}
+            className="absolute end-2 top-2"
+            render={<Button size={closeButtonSize} variant="ghost" />}
+          >
+            <XIcon />
+          </DialogPrimitive.Close>
+        )}
+      </DialogPrimitive.Popup>
+    ),
+  });
+  // macOS has no CSS window-controls overlay, so use the platform titlebar height.
+  const nativeTitlebarHeight = useNativeTitlebarHeight();
   return (
     <DialogPortal>
-      <DialogBackdrop />
+      {/* Media opens from inside other overlays (a composer chip, a popover), so it sits above them. */}
+      <DialogBackdrop className={variant === "media" ? "z-[60]" : undefined} variant={variant} />
       <DialogViewport
-        className={cn(bottomStickOnMobile && "max-sm:grid-rows-[1fr_auto] max-sm:p-0 max-sm:pt-12")}
+        className={cn(
+          bottomStickOnMobile && "max-sm:grid-rows-[1fr_auto] max-sm:p-0 max-sm:pt-12",
+          variant === "media" &&
+            "z-[60] grid-rows-1 place-items-center px-4 max-[8rem]:px-0 pb-6 pt-[calc(var(--media-dialog-titlebar-height,0px)+1.5rem)] [-webkit-app-region:no-drag]",
+          variant === "media" &&
+            mediaControlsPlacement === "inside" &&
+            "pt-[min(calc(var(--media-dialog-titlebar-height,0px)+1.5rem),50dvh)]",
+        )}
+        style={
+          variant === "media"
+            ? ({ "--media-dialog-titlebar-height": `${nativeTitlebarHeight}px` } as CSSProperties)
+            : undefined
+        }
       >
-        <DialogPrimitive.Popup
-          className={cn(
-            "-translate-y-[calc(1.25rem*var(--nested-dialogs))] relative row-start-2 flex max-h-full min-h-0 w-full min-w-0 max-w-lg scale-[calc(1-0.1*var(--nested-dialogs))] flex-col rounded-2xl border bg-popover not-dark:bg-clip-padding text-popover-foreground opacity-[calc(1-0.1*var(--nested-dialogs))] shadow-lg/5 transition-[scale,opacity,translate] duration-200 ease-in-out will-change-transform before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-2xl)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)] data-nested:data-ending-style:translate-y-8 data-nested:data-starting-style:translate-y-8 data-nested-dialog-open:origin-top data-ending-style:scale-98 data-starting-style:scale-98 data-ending-style:opacity-0 data-starting-style:opacity-0 dark:before:shadow-[0_-1px_--theme(--color-white/6%)]",
-            bottomStickOnMobile &&
-              "max-sm:max-w-none max-sm:rounded-none max-sm:border-x-0 max-sm:border-t max-sm:border-b-0 max-sm:opacity-[calc(1-min(var(--nested-dialogs),1))] max-sm:data-ending-style:translate-y-4 max-sm:data-starting-style:translate-y-4 max-sm:before:hidden max-sm:before:rounded-none",
-            className,
-          )}
-          data-slot="dialog-popup"
-          {...props}
-        >
-          {children}
-          {showCloseButton && (
-            <DialogPrimitive.Close
-              aria-label="Close"
-              className="absolute end-2 top-2"
-              render={<Button size="icon" variant="ghost" />}
-            >
-              <XIcon />
-            </DialogPrimitive.Close>
-          )}
-        </DialogPrimitive.Popup>
+        {variant === "media" && mediaControlsPlacement === "inside" && nativeTitlebarHeight > 0 && (
+          <div
+            aria-hidden
+            className="absolute inset-x-0 top-0 h-(--media-dialog-titlebar-height) max-h-[50dvh] [-webkit-app-region:drag]"
+          />
+        )}
+        {popup}
       </DialogViewport>
     </DialogPortal>
   );
+}
+
+type DialogActionProps = Omit<React.ComponentProps<typeof Button>, "variant"> & {
+  variant?: Exclude<ButtonVariant, `${string}destructive${string}`>;
+};
+
+function DialogAction(props: DialogActionProps) {
+  return <Button data-slot="dialog-action" {...props} />;
 }
 
 function DialogHeader({ className, ...props }: React.ComponentProps<"div">) {
@@ -112,10 +279,9 @@ function DialogFooter({
   return (
     <div
       className={cn(
-        "flex flex-col-reverse gap-2 px-6 sm:flex-row sm:justify-end sm:rounded-b-[calc(var(--radius-2xl)-1px)]",
+        "flex flex-col-reverse gap-2 px-6 sm:flex-row sm:flex-wrap sm:justify-end sm:rounded-b-[calc(var(--radius-2xl)-1px)]",
         variant === "default" && "border-t bg-muted/72 py-4",
-        variant === "bare" &&
-          "in-[[data-slot=dialog-popup]:has([data-slot=dialog-panel])]:pt-3 pt-4 pb-6",
+        variant === "bare" && "py-4",
         className,
       )}
       data-slot="dialog-footer"
@@ -127,7 +293,7 @@ function DialogFooter({
 function DialogTitle({ className, ...props }: DialogPrimitive.Title.Props) {
   return (
     <DialogPrimitive.Title
-      className={cn("font-heading font-semibold text-xl leading-none", className)}
+      className={cn("wrap-anywhere font-semibold text-xl leading-snug", className)}
       data-slot="dialog-title"
       {...props}
     />
@@ -153,7 +319,7 @@ function DialogPanel({
     <ScrollArea scrollFade={scrollFade}>
       <div
         className={cn(
-          "p-6 in-[[data-slot=dialog-popup]:has([data-slot=dialog-header])]:pt-1 in-[[data-slot=dialog-popup]:has([data-slot=dialog-footer]:not(.border-t))]:pb-1",
+          "space-y-4 p-6 in-[[data-slot=dialog-popup]:has([data-slot=dialog-header])]:pt-1 in-[[data-slot=dialog-popup]:has([data-slot=dialog-footer]:not(.border-t))]:pb-1",
           className,
         )}
         data-slot="dialog-panel"
@@ -164,11 +330,15 @@ function DialogPanel({
 }
 
 export {
-  DialogCreateHandle,
+  ControlledOpenContext,
+  ignoreHeldEscape,
+  renderRetainedPopup,
   Dialog,
   DialogTrigger,
   DialogPortal,
   DialogClose,
+  DialogAction,
+  useDialogActionInitialFocus,
   DialogBackdrop,
   DialogBackdrop as DialogOverlay,
   DialogPopup,

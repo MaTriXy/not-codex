@@ -2,16 +2,24 @@ import type {
   AuthClientMetadata,
   AuthClientMetadataDeviceType,
   AuthClientPresentationMetadata,
-} from "@notcodex/contracts";
-import type * as HttpServerRequest from "effect/unstable/http/HttpServerRequest";
+} from "@notcodex/contracts/auth";
+import type * as HttpServerRequest from "effect/http/HttpServerRequest";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's Digest is effectful; the cookie name stays a plain function.
 import * as NodeCrypto from "node:crypto";
-import * as Encoding from "effect/Encoding";
+import * as NodeNet from "node:net";
+import {
+  isPrivateNetworkHost,
+  isSharedAddressSpaceHost,
+  isTailnetHost,
+  normalizeHostname,
+} from "@notcodex/shared/hostClassification";
+import * as Mac from "effect/crypto/Mac";
+import * as Base64Url from "effect/encoding/Base64Url";
 import * as Result from "effect/Result";
-import { isLoopbackHost } from "../serverBindHost.ts";
 
-export const SESSION_COOKIE_NAME = "notcodex_session";
+const SESSION_COOKIE_NAME = "notcodex_session";
 
-/** Browser cookies span ports. A remote production server can also move between ports. */
+/** Cookies span ports; use separate names for servers sharing a hostname. */
 export function resolveSessionCookieName(input: {
   readonly mode: "web" | "desktop";
   readonly port: number;
@@ -20,38 +28,73 @@ export function resolveSessionCookieName(input: {
   readonly environmentId: string;
   readonly development: boolean;
 }): string {
-  if (input.mode === "desktop") return `${SESSION_COOKIE_NAME}_${input.port}`;
-  const remote = !input.development && !isLoopbackHost(input.host);
+  if (input.mode === "desktop") {
+    return `${SESSION_COOKIE_NAME}_${input.port}`;
+  }
+
   const instanceHash = NodeCrypto.createHash("sha256")
-    .update(remote ? input.environmentId : input.instanceKey)
+    .update(
+      !input.development && isRemoteReachableHost(input.host)
+        ? input.environmentId
+        : input.instanceKey,
+    )
     .digest("hex")
     .slice(0, 12);
-  return remote
-    ? `${SESSION_COOKIE_NAME}_${instanceHash}`
-    : `${SESSION_COOKIE_NAME}_${input.port}_${instanceHash}`;
+
+  if (!input.development && isRemoteReachableHost(input.host)) {
+    return `${SESSION_COOKIE_NAME}_${instanceHash}`;
+  }
+
+  return `${SESSION_COOKIE_NAME}_${input.port}_${instanceHash}`;
 }
+
+export function resolveLegacySessionCookieName(input: {
+  readonly mode: "web" | "desktop";
+  readonly host: string | undefined;
+  readonly development: boolean;
+}): string | undefined {
+  return input.mode === "web" && !input.development && isRemoteReachableHost(input.host)
+    ? SESSION_COOKIE_NAME
+    : undefined;
+}
+
+/**
+ * The loopback address a server given `host` listens on, or undefined when it may listen beyond
+ * this machine. Unset means 127.0.0.1. Only a loopback literal or `localhost` counts: Node listens
+ * on every interface for an empty host, and any other name resolves through DNS.
+ */
+export function loopbackBindAddress(host: string | undefined): string | undefined {
+  if (host === undefined) return "127.0.0.1";
+  const address = normalizeHostname(host);
+  if (address === "localhost") return "127.0.0.1";
+  return (NodeNet.isIPv4(address) && address.startsWith("127.")) || address === "::1"
+    ? address
+    : undefined;
+}
+
+export const isRemoteReachableHost = (host: string | undefined): boolean =>
+  loopbackBindAddress(host) === undefined;
 
 export function base64UrlEncode(input: string | Uint8Array): string {
   return typeof input === "string"
-    ? Encoding.encodeBase64Url(new TextEncoder().encode(input))
-    : Encoding.encodeBase64Url(input);
+    ? Base64Url.encode(new TextEncoder().encode(input))
+    : Base64Url.encode(input);
 }
 
 export function base64UrlDecodeUtf8(input: string): string {
-  return Result.getOrThrow(Encoding.decodeBase64UrlString(input));
-}
-
-export function signPayload(payload: string, secret: Uint8Array): string {
-  return NodeCrypto.createHmac("sha256", Buffer.from(secret)).update(payload).digest("base64url");
+  return Result.getOrThrow(Base64Url.decodeString(input));
 }
 
 export function timingSafeEqualBase64Url(left: string, right: string): boolean {
-  const leftBuffer = Buffer.from(left, "base64url");
-  const rightBuffer = Buffer.from(right, "base64url");
-  if (leftBuffer.length !== rightBuffer.length) {
-    return false;
-  }
-  return NodeCrypto.timingSafeEqual(leftBuffer, rightBuffer);
+  const leftBytes = Base64Url.decode(left);
+  const rightBytes = Base64Url.decode(right);
+  return (
+    Result.isSuccess(leftBytes) &&
+    Result.isSuccess(rightBytes) &&
+    Base64Url.encode(leftBytes.success) === left &&
+    Base64Url.encode(rightBytes.success) === right &&
+    Mac.timingSafeEqual(leftBytes.success, rightBytes.success)
+  );
 }
 
 function normalizeNonEmptyString(value: string | null | undefined): string | undefined {
@@ -93,9 +136,9 @@ function inferBrowser(userAgent: string | undefined): string | undefined {
     return undefined;
   }
   const normalized = userAgent.toLowerCase();
-  if (/edg\//.test(normalized)) return "Edge";
-  if (/opr\//.test(normalized)) return "Opera";
-  if (/firefox\//.test(normalized)) return "Firefox";
+  if (/edg(?:e|a|ios)?\//.test(normalized)) return "Edge";
+  if (/opr\/|opios\//.test(normalized)) return "Opera";
+  if (/firefox\/|fxios\//.test(normalized)) return "Firefox";
   if (/electron\//.test(normalized)) return "Electron";
   if (/chrome\//.test(normalized) || /crios\//.test(normalized)) return "Chrome";
   if (/safari\//.test(normalized) && !/chrome\//.test(normalized)) return "Safari";
@@ -130,12 +173,56 @@ function readRemoteAddressFromSource(source: unknown): string | undefined {
   return normalizeIpAddress(candidate.socket?.remoteAddress ?? candidate.remoteAddress);
 }
 
+const isLoopbackIpAddress = (address: string): boolean =>
+  (NodeNet.isIPv4(address) && address.startsWith("127.")) || address === "::1";
+
+// A loopback peer is a local reverse proxy (Tailscale Serve); trust only the entry it appended.
+function resolveClientIpAddress(request: HttpServerRequest.HttpServerRequest): string | undefined {
+  const peer = readRemoteAddressFromSource(request.source);
+  if (!peer || !isLoopbackIpAddress(peer)) {
+    return peer;
+  }
+  const forwarded = normalizeIpAddress(request.headers["x-forwarded-for"]?.split(",").at(-1));
+  return forwarded && NodeNet.isIP(forwarded) !== 0 ? forwarded : peer;
+}
+
+function isForwarded(request: HttpServerRequest.HttpServerRequest): boolean {
+  return (
+    request.headers["x-forwarded-for"] !== undefined || request.headers["forwarded"] !== undefined
+  );
+}
+
+export function isDirectRouteRequest(request: HttpServerRequest.HttpServerRequest): boolean {
+  // Cloudflare tunnels can look like loopback even with no forwarded address.
+  if (request.headers["cf-ray"] !== undefined) return false;
+  const address = resolveClientIpAddress(request);
+  if (address === undefined || NodeNet.isIP(address) === 0) return false;
+  // A proxy can carry public traffic even on loopback. Tailscale Serve forwards a tailnet IP.
+  if (isForwarded(request)) {
+    return isTailnetHost(address) || isSharedAddressSpaceHost(address);
+  }
+  return isPrivateNetworkHost(address);
+}
+
+/**
+ * Whether the peer itself has a Tailscale address and nothing forwarded the request. The client
+ * is then on a direct Tailscale route whatever host name it dialed, such as a short MagicDNS name.
+ */
+export function isTailscalePeerRequest(request: HttpServerRequest.HttpServerRequest): boolean {
+  const peer = readRemoteAddressFromSource(request.source);
+  return (
+    peer !== undefined &&
+    (isTailnetHost(peer) || isSharedAddressSpaceHost(peer)) &&
+    !isForwarded(request)
+  );
+}
+
 export function deriveAuthClientMetadata(input: {
   readonly request: HttpServerRequest.HttpServerRequest;
   readonly presented?: AuthClientPresentationMetadata;
 }): AuthClientMetadata {
   const userAgent = normalizeNonEmptyString(input.request.headers["user-agent"]);
-  const ipAddress = readRemoteAddressFromSource(input.request.source);
+  const ipAddress = resolveClientIpAddress(input.request);
   const os = input.presented?.os ?? inferOs(userAgent);
   const browser = inferBrowser(userAgent);
   return {

@@ -1,237 +1,413 @@
-import { makeTaskGrant } from "../peer/TaskGrant.ts";
+import { AuthMcpClientAccess } from "@notcodex/contracts/auth";
+import { EnvironmentId } from "@notcodex/contracts/baseSchemas";
+import { ENVIRONMENT_NAME_MAX_LENGTH } from "@notcodex/contracts/environment";
 import {
   PeerLinkError,
-  ProjectId,
-  RuntimeMode,
-  EnvironmentId,
-  PeerAccess,
-  PeerLinkCreateInput,
-} from "@notcodex/contracts";
+  peerLinkFailureKind,
+  type PeerLinkSummary,
+} from "@notcodex/contracts/peerLink";
 import * as Console from "effect/Console";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as References from "effect/References";
-import * as Redacted from "effect/Redacted";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stdio from "effect/Stdio";
 import * as Stream from "effect/Stream";
-import { Argument, Command, Flag, GlobalFlag } from "effect/unstable/cli";
-import * as SqlClient from "effect/unstable/sql/SqlClient";
+import * as Argument from "effect/cli/Argument";
+import * as CliError from "effect/cli/CliError";
+import * as Command from "effect/cli/Command";
+import * as Flag from "effect/cli/Flag";
+import * as GlobalFlag from "effect/cli/GlobalFlag";
+
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
-import { storageLayer } from "../auth/EnvironmentAuth.ts";
-import { clientAdmin } from "../peer/PeerAuth.ts";
+import { resolveServerEnvironmentLabel } from "../environment/ServerEnvironmentLabel.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
-import { authLocationFlags, resolveCliAuthConfig, type CliAuthLocationFlags } from "./config.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { expandHomePath } from "../os-jank.ts";
+import * as ProcessRunner from "../processRunner.ts";
+import {
+  authLocationFlags,
+  baseDirFlag,
+  type CliAuthLocationFlags,
+  resolveCliAuthConfig,
+} from "./config.ts";
+import { readSettingsObject, resolveSettingsPaths, updateSettingsFile } from "./theme.ts";
 
-const encodeJson = Schema.encodeEffect(Schema.UnknownFromJsonString);
-const decodeLink = Schema.decodeUnknownEffect(PeerLinkCreateInput);
-const flags = { ...authLocationFlags, json: Flag.boolean("json").pipe(Flag.withDefault(false)) };
-const target = Argument.string("environment-id").pipe(Argument.withSchema(EnvironmentId));
-const run = <A, E>(
-  config: CliAuthLocationFlags & { json: boolean },
-  action: Effect.Effect<A, E, PeerLinks.PeerLinks | SqlClient.SqlClient>,
-  format: (result: A) => string,
-) =>
-  Effect.gen(function* () {
-    const settings = yield* resolveCliAuthConfig(config, yield* GlobalFlag.LogLevel);
-    const services = PeerLinks.layer.pipe(
-      Layer.provide(ServerEnvironment.layer),
-      Layer.provideMerge(storageLayer),
-      Layer.provide(ServerConfig.layer(settings)),
-      Layer.provide(
-        Layer.succeed(References.MinimumLogLevel, config.json ? "Error" : settings.logLevel),
+/**
+ * Links live in this environment's database and secret store, so these
+ * commands work whether or not its server is running.
+ */
+const runWithPeerLinks = Effect.fn("environment.runWithPeerLinks")(function* <A, E>(
+  flags: CliAuthLocationFlags,
+  run: (links: PeerLinks.PeerLinks["Service"]) => Effect.Effect<A, E>,
+  options?: { readonly quietLogs?: boolean },
+) {
+  const logLevel = yield* GlobalFlag.LogLevel;
+  const config = yield* resolveCliAuthConfig(flags, logLevel, options);
+  return yield* PeerLinks.PeerLinks.pipe(
+    Effect.flatMap(run),
+    // A refused or unreachable link is an expected outcome: print its message, not a stack.
+    Effect.catchIf(Schema.is(PeerLinkError), (error) =>
+      Effect.fail(new CliError.UserError({ cause: error, userMessage: error.message })),
+    ),
+    Effect.provide(
+      PeerLinks.layer.pipe(
+        Layer.provide(Layer.mergeAll(ServerSecretStore.layer, SqlitePersistence.layerCliConfig)),
+        Layer.provide(ServerEnvironment.layer.pipe(Layer.provide(ServerSecretStore.layer))),
+        Layer.provide(
+          ServerSettings.layer.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                ServerSecretStore.layer,
+                SqlitePersistence.layerCliConfig,
+                ManagedPolicy.layer,
+              ),
+            ),
+          ),
+        ),
+        Layer.provide(ServerConfig.layer(config)),
+        Layer.provide(
+          Layer.succeed(References.MinimumLogLevel, options?.quietLogs ? "Error" : config.logLevel),
+        ),
       ),
-    );
-    const result = yield* action.pipe(Effect.provide(services));
-    yield* Console.log(config.json ? yield* encodeJson(result) : format(result));
+    ),
+  );
+});
+
+const jsonFlag = Flag.Boolean("json").pipe(
+  Flag.withDescription("Emit JSON instead of human-readable output."),
+  Flag.withDefault(false),
+);
+
+const encodeLinks = Schema.encodeEffect(
+  Schema.fromJsonString(Schema.Array(Schema.toEncoded(Schema.Unknown))),
+);
+
+const formatLinks = (links: ReadonlyArray<PeerLinkSummary>) =>
+  links.length === 0
+    ? "No linked environments.\n"
+    : `${links
+        .map(
+          (link) =>
+            `${link.label} (${link.environmentId})\n  ${link.status}, access ${link.access}, expires ${DateTime.formatIso(link.expiresAt)}\n  ${link.urls.join(", ")}${link.lastError === null ? "" : `\n  last error: ${link.lastError}`}`,
+        )
+        .join("\n\n")}\n`;
+
+export class EnvironmentLinkUsageError extends Schema.TaggedError<EnvironmentLinkUsageError>()(
+  "EnvironmentLinkUsageError",
+  { detail: Schema.String },
+) {
+  override get message(): string {
+    return this.detail;
+  }
+
+  override get [CliError.userMessage]() {
+    return this.message;
+  }
+}
+
+export class EnvironmentLinkBatchError extends Schema.TaggedError<EnvironmentLinkBatchError>()(
+  "EnvironmentLinkBatchError",
+  { failed: Schema.Number, total: Schema.Number },
+) {
+  override get message(): string {
+    return `${this.failed} of ${this.total} environments were not linked.`;
+  }
+
+  override get [CliError.userMessage]() {
+    return this.message;
+  }
+}
+
+/** Pairings a batch opens at once, so a fleet is not signed in to all at the same moment. */
+const LINK_BATCH_CONCURRENCY = 4;
+
+const FAILURE_KIND_LABELS = {
+  unreachable: "unreachable",
+  code_refused: "code refused",
+  wrong_environment: "wrong environment answered",
+  other: "failed",
+} as const;
+
+/**
+ * How a result line names its entry: the address's origin, since a username,
+ * password, path or query in it may be a credential and stdout is kept in logs.
+ */
+const linkBatchEntryName = (entry: { readonly line: number; readonly url: string }) => {
+  const parsed = URL.parse(entry.url);
+  return parsed !== null && (parsed.protocol === "https:" || parsed.protocol === "http:")
+    ? parsed.origin
+    : `line ${entry.line}`;
+};
+
+/** One `<url> <pairing-code>` per line; blank lines and `#` comments are skipped. */
+const parseLinkBatch = (text: string) =>
+  text.split(/\r?\n/).flatMap((raw, index) => {
+    const fields = raw.trim().split(/\s+/);
+    if (raw.trim().length === 0 || raw.trim().startsWith("#")) return [];
+    const [url, pairingCode] = fields;
+    return [
+      url !== undefined && pairingCode !== undefined && fields.length === 2
+        ? { line: index + 1, url, pairingCode }
+        : { line: index + 1, url: url ?? "", pairingCode: null },
+    ];
   });
-const link = Command.make("link", {
-  ...flags,
-  url: Argument.string("url"),
-  alternateUrls: Flag.string("url").pipe(
+
+const linkBatch = Effect.fn("environment.linkBatch")(function* (
+  links: PeerLinks.PeerLinks["Service"],
+  text: string,
+  access: AuthMcpClientAccess,
+) {
+  const entries = parseLinkBatch(text);
+  if (entries.length === 0) {
+    return yield* new EnvironmentLinkUsageError({
+      detail: "Nothing to link: expected lines of `<url> <pairing-code>`.",
+    });
+  }
+  // Results never include a pairing code, only where it was sent.
+  const outcomes = yield* Effect.forEach(
+    entries,
+    (entry) =>
+      entry.pairingCode === null
+        ? Effect.succeed({
+            linked: false,
+            text: `line ${entry.line}: failed: expected \`<url> <pairing-code>\``,
+          })
+        : links.linkUnlessLinked({ url: entry.url, pairingCode: entry.pairingCode, access }).pipe(
+            Effect.map(({ link, alreadyLinked }) => ({
+              linked: true,
+              text: alreadyLinked
+                ? `${linkBatchEntryName(entry)}: already linked as ${link.label} (${link.environmentId}), left as it is`
+                : `${linkBatchEntryName(entry)}: linked ${link.label} (${link.environmentId}) with ${link.access} access`,
+            })),
+            Effect.catch((error) =>
+              Effect.succeed({
+                linked: false,
+                text: `${linkBatchEntryName(entry)}: ${FAILURE_KIND_LABELS[peerLinkFailureKind(error)]}: ${error.message}`,
+              }),
+            ),
+          ),
+    { concurrency: LINK_BATCH_CONCURRENCY },
+  );
+  const failed = outcomes.filter((outcome) => !outcome.linked).length;
+  yield* Console.log(
+    `${outcomes.map((outcome) => outcome.text).join("\n")}\n\n${outcomes.length - failed} of ${outcomes.length} linked.\n`,
+  );
+  if (failed > 0) {
+    return yield* new EnvironmentLinkBatchError({ failed, total: outcomes.length });
+  }
+});
+
+const readLinkBatch = Effect.fn("environment.readLinkBatch")(function* (from: string) {
+  if (from === "-") {
+    return yield* Stdio.Stdio.pipe(
+      Effect.flatMap((stdio) => stdio.stdin.pipe(Stream.decodeText(), Stream.mkString)),
+    );
+  }
+  const fs = yield* FileSystem.FileSystem;
+  return yield* fs.readFileString(yield* expandHomePath(from));
+});
+
+const environmentLinkCommand = Command.make("link", {
+  ...authLocationFlags,
+  url: Argument.String("url").pipe(
+    Argument.withDescription(
+      "Where the other environment answers: its Not Codex Connect, Tailscale, LAN or loopback address.",
+    ),
+    Argument.optional,
+  ),
+  alternateUrl: Flag.String("url").pipe(
+    Flag.withDescription(
+      "Another address for the same environment. An encrypted one is used instead of a plain http LAN address.",
+    ),
     Flag.atLeast(0),
-    Flag.withDescription("Another address for this environment."),
   ),
-  expected: Flag.string("environment-id").pipe(Flag.withSchema(EnvironmentId), Flag.optional),
-  pairingCode: Flag.redacted("pairing-code").pipe(
-    Flag.withDescription("Use - to read the pairing code from standard input."),
+  pairingCode: Flag.String("pairing-code").pipe(
+    Flag.withDescription("A pairing code from the other environment (`notcodex pair` there)."),
+    Flag.optional,
   ),
-  access: Flag.choice("access", PeerAccess.literals).pipe(
+  from: Flag.String("from").pipe(
+    Flag.withDescription(
+      "Link several environments: a file with one `<url> <pairing-code>` per line, or - for stdin. Environments already linked are left as they are.",
+    ),
+    Flag.optional,
+  ),
+  access: Flag.Literals("access", AuthMcpClientAccess.literals).pipe(
+    Flag.withDescription(
+      "What this environment's agents may do there: read-only, or the broadest runtime mode.",
+    ),
     Flag.withDefault("approval-required" as const),
   ),
 }).pipe(
-  Command.withDescription("Link a Not Codex environment using its one-time pairing code."),
-  Command.withHandler((input) =>
+  Command.withDescription(
+    "Link another Not Codex environment, so agents here can work there. It shows up there under Clients in Settings → Sharing & access, where it can be revoked.",
+  ),
+  Command.withHandler((flags) =>
     Effect.gen(function* () {
-      const code = Redacted.value(input.pairingCode);
-      const pairingCode =
-        code === "-"
-          ? yield* (yield* Stdio.Stdio).stdin.pipe(Stream.decodeText(), Stream.mkString)
-          : code;
-      const request = yield* decodeLink({
-        url: input.url,
-        alternateUrls: input.alternateUrls,
-        access: input.access,
-        pairingCode,
-        ...(Option.isSome(input.expected) ? { expectedEnvironmentId: input.expected.value } : {}),
-      }).pipe(Effect.mapError(() => new InvalidLinkInput({})));
-      yield* run(
-        input,
-        PeerLinks.PeerLinks.use((p) => p.link(request)),
-        (row) => "Linked " + row.environmentId + " (" + row.access + ").",
+      if (Option.isSome(flags.from)) {
+        if (
+          Option.isSome(flags.url) ||
+          Option.isSome(flags.pairingCode) ||
+          flags.alternateUrl.length > 0
+        ) {
+          return yield* new EnvironmentLinkUsageError({
+            detail: "--from takes its addresses and pairing codes from the file.",
+          });
+        }
+        const text = yield* readLinkBatch(flags.from.value);
+        return yield* runWithPeerLinks(flags, (links) => linkBatch(links, text, flags.access));
+      }
+      if (Option.isNone(flags.url) || Option.isNone(flags.pairingCode)) {
+        return yield* new EnvironmentLinkUsageError({
+          detail: "Give an address and --pairing-code, or --from <file>.",
+        });
+      }
+      const url = flags.url.value;
+      const pairingCode = flags.pairingCode.value;
+      return yield* runWithPeerLinks(flags, (links) =>
+        Effect.gen(function* () {
+          const linked = yield* links.link({
+            url,
+            alternateUrls: flags.alternateUrl,
+            pairingCode,
+            access: flags.access,
+          });
+          yield* Console.log(
+            `Linked ${linked.label} (${linked.environmentId}) with ${linked.access} access, until ${DateTime.formatIso(linked.expiresAt)}.\n`,
+          );
+        }),
       );
     }),
   ),
 );
-class InvalidLinkInput extends Schema.TaggedErrorClass<InvalidLinkInput>()("InvalidLinkInput", {}) {
-  override get message() {
-    return "Provide the environment address and a valid pairing code.";
+
+const environmentListCommand = Command.make("list", { ...authLocationFlags, json: jsonFlag }).pipe(
+  Command.withDescription("List linked environments and whether each answers now."),
+  Command.withHandler((flags) =>
+    runWithPeerLinks(
+      flags,
+      (links) =>
+        Effect.gen(function* () {
+          const listed = yield* links.list;
+          yield* Console.log(flags.json ? `${yield* encodeLinks(listed)}\n` : formatLinks(listed));
+        }),
+      { quietLogs: flags.json },
+    ),
+  ),
+);
+
+const environmentUnlinkCommand = Command.make("unlink", {
+  ...authLocationFlags,
+  environmentId: Argument.String("environment-id").pipe(
+    Argument.withDescription("The linked environment's id, from `notcodex environment list`."),
+    Argument.withSchema(Schema.String.pipe(Schema.decodeTo(Schema.toType(EnvironmentId)))),
+  ),
+}).pipe(
+  Command.withDescription(
+    "Forget a linked environment here, and end its session there when that environment answers.",
+  ),
+  Command.withHandler((flags) =>
+    runWithPeerLinks(flags, (links) =>
+      Effect.gen(function* () {
+        const { removed, endedThere } = yield* links.unlink(flags.environmentId);
+        yield* Console.log(
+          !removed
+            ? `No linked environment ${flags.environmentId}.\n`
+            : endedThere
+              ? `Forgot ${flags.environmentId} and ended its session there.\n`
+              : `Forgot ${flags.environmentId}. It did not answer, so revoke it in that environment's Sharing & access to end its session there.\n`,
+        );
+      }),
+    ),
+  ),
+);
+
+export class EnvironmentNameUsageError extends Schema.TaggedError<EnvironmentNameUsageError>()(
+  "EnvironmentNameUsageError",
+  { detail: Schema.String },
+) {
+  override get message(): string {
+    return this.detail;
+  }
+
+  override get [CliError.userMessage]() {
+    return this.message;
   }
 }
-const list = Command.make("list", flags).pipe(
-  Command.withDescription("Check linked environments."),
-  Command.withHandler((input) =>
-    run(
-      input,
-      PeerLinks.PeerLinks.use((p) => p.list),
-      (rows) =>
-        rows.map((r) => [r.environmentId, r.status, r.access, r.label].join("\t")).join("\n") ||
-        "No linked environments.",
-    ),
+
+/**
+ * Writes `environmentName` in settings.json, so it works with the server stopped; a running
+ * server reads the file as it is saved and renames itself on every connected client.
+ */
+const environmentNameCommand = Command.make("name", {
+  baseDir: baseDirFlag,
+  reset: Flag.Boolean("reset").pipe(
+    Flag.withDescription("Use the machine's name again."),
+    Flag.withDefault(false),
   ),
-);
-const inspect = Command.make("inspect", {
-  ...flags,
-  target,
-  search: Flag.string("search").pipe(Flag.optional),
-  refresh: Flag.boolean("refresh").pipe(Flag.withDefault(false)),
+  name: Argument.String("name").pipe(
+    Argument.withDescription("The new name. Leave it out to show the current one."),
+    Argument.optional,
+  ),
 }).pipe(
-  Command.withDescription("Show projects and providers available through a link."),
-  Command.withHandler((input) =>
-    run(
-      input,
-      PeerLinks.PeerLinks.use((p) =>
-        p.inspect(input.target, {
-          search: Option.getOrUndefined(input.search),
-          refresh: input.refresh,
-        }),
-      ),
-      (row) =>
-        [
-          row.label + " (" + row.access + ")",
-          ...(row.clientId ? ["Client ID: " + row.clientId] : []),
-          row.taskProjectId ? "Task project: " + row.taskProjectId : "Discovery only",
-          ...row.projects.map((p) => p.projectId + "\t" + p.title),
-          ...row.providers.map(
-            (p) => p.providerInstanceId + "\t" + p.models.map((m) => m.id).join(", "),
-          ),
-        ].join("\n"),
-    ),
+  Command.withDescription("Show or change this environment's name on every device."),
+  Command.withHandler((flags) =>
+    Effect.gen(function* () {
+      const { settingsPath } = yield* resolveSettingsPaths(flags.baseDir);
+      const name = Option.map(flags.name, (value) => value.trim());
+      if (flags.reset && Option.isSome(name)) {
+        return yield* new EnvironmentNameUsageError({
+          detail: "Pass a name or --reset, not both.",
+        });
+      }
+      if (flags.reset) {
+        yield* updateSettingsFile(settingsPath, ({ environmentName: _name, ...rest }) => rest);
+        yield* Console.log("This environment uses its machine name again.\n");
+        return;
+      }
+      if (Option.isNone(name)) {
+        const { settings } = yield* readSettingsObject(settingsPath);
+        const saved =
+          typeof settings.environmentName === "string" ? settings.environmentName.trim() : "";
+        if (saved.length > 0) {
+          yield* Console.log(`${saved}\n`);
+          return;
+        }
+        const machineName = yield* resolveServerEnvironmentLabel({ cwdBaseName: "" }).pipe(
+          Effect.provide(ProcessRunner.layer),
+        );
+        yield* Console.log(`${machineName} (the machine name)\n`);
+        return;
+      }
+      if (name.value.length === 0 || name.value.length > ENVIRONMENT_NAME_MAX_LENGTH) {
+        return yield* new EnvironmentNameUsageError({
+          detail: `Use a name of 1 to ${ENVIRONMENT_NAME_MAX_LENGTH} characters, or --reset for the machine name.`,
+        });
+      }
+      yield* updateSettingsFile(settingsPath, (settings) => ({
+        ...settings,
+        environmentName: name.value,
+      }));
+      yield* Console.log(`Renamed this environment to ${name.value}.\n`);
+    }),
   ),
 );
-const unlink = Command.make("unlink", { ...flags, target }).pipe(
-  Command.withDescription("Remove a link and end its remote session."),
-  Command.withHandler((input) =>
-    run(
-      input,
-      PeerLinks.PeerLinks.use((p) => p.unlink(input.target)),
-      (result) =>
-        !result.removed
-          ? "No matching link."
-          : result.endedThere
-            ? "Link removed on both environments."
-            : "Local link removed. Check the remote client list.",
-    ),
-  ),
-);
-const clients = Command.make("clients", flags).pipe(
-  Command.withDescription("List incoming links."),
-  Command.withHandler((input) =>
-    run(
-      input,
-      clientAdmin.pipe(Effect.flatMap((admin) => admin.list)),
-      (rows) =>
-        rows
-          .map((r) =>
-            [
-              r.id,
-              r.access,
-              r.name,
-              r.taskProjectId ?? "-",
-              r.taskAccess ?? "discovery only",
-              r.historyEnabled ? "thread history shared" : "history off",
-            ].join("\t"),
-          )
-          .join("\n") || "No linked clients.",
-    ),
-  ),
-);
-const allow = Command.make("allow", {
-  ...flags,
-  id: Argument.string("client-id"),
-  project: Argument.string("project-id").pipe(Argument.withSchema(ProjectId)),
-  access: Flag.choice("access", RuntimeMode.literals),
-}).pipe(
-  Command.withDescription(
-    "Allow one incoming client to start tasks in one project. Revoke and pair again to change this grant.",
-  ),
-  Command.withHandler((input) =>
-    run(
-      input,
-      makeTaskGrant.pipe(
-        Effect.flatMap((g) => g.allow(input.id, input.project, input.access)),
-        Effect.filterOrFail(
-          Boolean,
-          () =>
-            new PeerLinkError({
-              reason: "disabled",
-              message:
-                "Check the client, project and access level. Existing grants cannot be replaced.",
-            }),
-        ),
-      ),
-      () => "Task access granted.",
-    ),
-  ),
-);
-const history = Command.make("history", {
-  ...flags,
-  id: Argument.string("client-id"),
-  project: Argument.string("project-id").pipe(Argument.withSchema(ProjectId)),
-  sharing: Flag.choice("sharing", ["on", "off"]),
-}).pipe(
-  Command.withDescription(
-    "Share or hide all past and future messages, plans and activity summaries in threads delegated by this client.",
-  ),
-  Command.withHandler((input) =>
-    run(
-      input,
-      makeTaskGrant.pipe(
-        Effect.flatMap((g) => g.setHistory(input.id, input.project, input.sharing === "on")),
-        Effect.filterOrFail(
-          Boolean,
-          () =>
-            new PeerLinkError({
-              reason: "disabled",
-              message: "Check the client and project grant.",
-            }),
-        ),
-      ),
-      () => (input.sharing === "on" ? "Thread history shared." : "Thread history hidden."),
-    ),
-  ),
-);
-const revoke = Command.make("revoke", { ...flags, id: Argument.string("client-id") }).pipe(
-  Command.withDescription("End an incoming link."),
-  Command.withHandler((input) =>
-    run(input, clientAdmin.pipe(Effect.flatMap((admin) => admin.revoke(input.id))), (ok) =>
-      ok ? "Client revoked." : "No matching client.",
-    ),
-  ),
-);
+
 export const environmentCommand = Command.make("environment").pipe(
-  Command.withDescription("Manage linked Not Codex environments."),
-  Command.withSubcommands([link, list, inspect, unlink, clients, allow, history, revoke]),
+  Command.withDescription(
+    "Name this environment, or link other Not Codex environments so agents here can work there.",
+  ),
+  Command.withSubcommands([
+    environmentNameCommand,
+    environmentLinkCommand,
+    environmentListCommand,
+    environmentUnlinkCommand,
+  ]),
 );

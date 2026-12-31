@@ -1,334 +1,464 @@
-import {
-  decodeOutputLine,
-  peerOutputRoute,
-  type PeerOutputRequest,
-  peerQuestionsHeader,
-  PeerQuestionResult,
-  type PeerQuestion,
-  TaskResult,
-  type PeerTaskOperation,
-} from "./TaskProtocol.ts";
-import {
-  ExecutionEnvironmentDescriptor,
-  PeerLinkError,
-  PeerAccess,
-  type PeerLinkCreateInput,
-  TrimmedNonEmptyString,
-} from "@notcodex/contracts";
+import type { EnvironmentId } from "@notcodex/contracts/baseSchemas";
+import type { OrchestrationV2LinkedSender } from "@notcodex/contracts/orchestrationV2";
+import { OrchestratorMcpFailure } from "@notcodex/contracts/orchestratorMcp";
+import type { PeerLinkError } from "@notcodex/contracts/peerLink";
+import type { ProviderInteractionMode, RuntimeMode } from "@notcodex/contracts/providerPolicy";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import * as Redacted from "effect/Redacted";
-import * as Stream from "effect/Stream";
-import {
-  FetchHttpClient,
-  HttpBody,
-  HttpClient,
-  HttpClientRequest,
-  UrlParams,
-} from "effect/unstable/http";
-import { linkRedirect, linkSoftware, peerCrypto } from "./PeerAuth.ts";
-import { PeerCapabilities, type CapabilityInput } from "../orchestration-v2/DelegationCatalog.ts";
+import * as HttpBody from "effect/http/HttpBody";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
-export const failure = (reason: PeerLinkError["reason"], message: string) =>
-  new PeerLinkError({ reason, message });
-const isLinkError = Schema.is(PeerLinkError);
-const incompatible = failure(
-  "incompatible",
-  "The address did not return a compatible Not Codex environment.",
-);
-const unreachable = failure("unreachable", "Could not reach the linked environment.");
-const refused = failure(
-  "pairing_rejected",
-  "The environment refused the link. Check the code and access level.",
-);
-const expired = failure("expired", "The link expired or was revoked. Pair the environment again.");
-const local = (host: string) =>
-  host === "localhost" || host === "[::1]" || /^127\.\d+\.\d+\.\d+$/.test(host);
-export function peerOrigin(raw: string) {
-  const url = URL.parse(raw);
-  if (!url || url.username || url.password || url.pathname !== "/" || url.search || url.hash)
-    return;
-  const host = url.hostname;
-  if (
-    url.protocol === "https:" ||
-    (url.protocol === "http:" &&
-      (local(host) || host.endsWith(".ts.net") || host.startsWith("[fd7a:115c:a1e0:")))
-  )
-    return url.origin;
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ToolFailures from "../mcp/ToolFailures.ts";
+import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import * as PeerLinks from "./PeerLinks.ts";
+
+/** The only MCP protocol version a Not Codex `/mcp` registers. */
+const PROTOCOL_VERSION = "2025-06-18";
+
+/** A title can be any length; the header carrying it stays well under HTTP header limits. */
+const SENDER_TITLE_MAX_LENGTH = 200;
+
+/** The limits a call carries to the peer: the calling agent's modes here. */
+export interface PeerCallLimits {
+  readonly runtimeMode: RuntimeMode;
+  readonly interactionMode: ProviderInteractionMode;
 }
 
-const registered = Schema.Struct({ client_id: TrimmedNonEmptyString });
-const decision = Schema.Struct({ redirectTo: TrimmedNonEmptyString });
-const issued = Schema.Struct({
-  access_token: Schema.RedactedFromValue(TrimmedNonEmptyString),
-  token_type: Schema.Literal("Bearer"),
-  expires_in: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 31536000 })),
-  scope: PeerAccess,
+/**
+ * Calls a linked environment's Not Codex MCP tools as this environment's outside
+ * agent. Each call carries the calling agent's limits in `Not-Codex-Mode-Limit`, so
+ * the peer enforces the narrower of those and the link's own access.
+ */
+export class PeerMcpClient extends Context.Service<
+  PeerMcpClient,
+  {
+    /** Calls `tool` on the peer and decodes its structured result with `success`. */
+    readonly call: <S extends Schema.Decoder<unknown>>(input: {
+      readonly environmentId: EnvironmentId;
+      readonly tool: string;
+      readonly arguments: Record<string, unknown>;
+      readonly limits: PeerCallLimits;
+      readonly questionCursor?: string | undefined;
+      /** The thread here the call is made for, sent as `Not-Codex-Sender-Thread`. */
+      readonly sender?: OrchestrationV2LinkedSender;
+      readonly success: S;
+    }) => Effect.Effect<S["Type"], OrchestratorMcpFailure>;
+  }
+>()("notcodex/peer/PeerMcpClient") {}
+
+const ToolCallResponse = Schema.Struct({
+  result: Schema.optional(
+    Schema.Struct({
+      content: Schema.Array(
+        Schema.Struct({ type: Schema.String, text: Schema.optional(Schema.String) }),
+      ),
+      structuredContent: Schema.optional(Schema.Unknown),
+      isError: Schema.optional(Schema.Boolean),
+    }),
+  ),
+  error: Schema.optional(Schema.Struct({ code: Schema.Number, message: Schema.String })),
 });
-const capabilities = Schema.Struct({
-  result: Schema.Struct({ structuredContent: PeerCapabilities }),
-});
-const form = (values: Record<string, string>) => HttpBody.urlParams(UrlParams.fromInput(values));
-const decode = <A, I>(schema: Schema.Codec<A, I>) => {
-  const parse = Schema.decodeUnknownEffect(Schema.fromJsonString(schema));
-  return ({ text }: { text: string }) => parse(text).pipe(Effect.mapError(() => incompatible));
+const decodeToolCallResponse = Schema.decodeUnknownEffect(Schema.fromJsonString(ToolCallResponse));
+const decodeFailure = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({ code: OrchestratorMcpFailure.fields.code, message: Schema.String }),
+  ),
+);
+
+/** What is known about a lost transport. `unreachable` names the peer and the addresses that stayed silent. */
+const TransportLoss = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("unreachable"),
+    label: Schema.String,
+    urls: Schema.Array(Schema.String),
+  }),
+  Schema.Struct({ kind: Schema.Literal("sessionNotStarted") }),
+  Schema.Struct({ kind: Schema.Literal("replyLost") }),
+  Schema.Struct({
+    kind: Schema.Literal("gateway"),
+    status: Schema.Number,
+    toolRequestSent: Schema.Boolean,
+  }),
+]);
+type TransportLoss = typeof TransportLoss.Type;
+
+const NOT_RUN = "The call did not run there.";
+const MAY_HAVE_RUN = "The call may still have run there.";
+
+/** What happened and whether the call can have run there, in words a user reads too. */
+const diagnose = (loss: TransportLoss) => {
+  switch (loss.kind) {
+    case "unreachable":
+      return `${PeerLinks.didNotAnswer(loss)} It may be offline or asleep, or its address may have changed, and the call did not run there.`;
+    case "sessionNotStarted":
+      return `The linked environment answered a reachability check, then did not start a session. It may be waking up or restarting. ${NOT_RUN}`;
+    case "replyLost":
+      return `The connection to the linked environment dropped before its reply arrived. ${MAY_HAVE_RUN}`;
+    case "gateway":
+      return `The linked environment's address answered HTTP ${loss.status} instead of Not Codex. That is usually a tunnel or proxy in front of it reporting that Not Codex there is down, restarting, or took too long. ${loss.toolRequestSent ? MAY_HAVE_RUN : NOT_RUN}`;
+  }
 };
-const decodeExecutionEnvironmentDescriptor = decode(ExecutionEnvironmentDescriptor);
-const decodeRegistered = decode(registered);
-const decodeDecision = decode(decision);
-const decodeIssued = decode(issued);
-const decodeQuestion = decode(
-  Schema.Union([
-    Schema.Struct({ result: Schema.Struct({ structuredContent: PeerQuestionResult }) }),
-    Schema.Struct({ error: Schema.Struct({ code: Schema.Number }) }),
-  ]),
-);
-const decodeTask = decode(
-  Schema.Union([
-    Schema.Struct({ result: Schema.Struct({ structuredContent: TaskResult }) }),
-    Schema.Struct({ error: Schema.Struct({ code: Schema.Number }) }),
-  ]),
-);
-const decodeCapabilities = decode(capabilities);
 
-// Bound a line before splitting it. A peer may omit the newline or split a
-// UTF-8 character across chunks. A heartbeat is encoded as JSON null.
-export function decodeTaskOutput<E>(body: Stream.Stream<Uint8Array, E>, history = false) {
-  return Stream.suspend(() => {
-    const limit = history ? 1_310_720 : 196608;
-    let size = 0;
-    return body.pipe(
-      Stream.mapEffect((chunk) => {
-        for (const byte of chunk) {
-          if (byte === 10) size = 0;
-          else if (++size > limit) return Effect.fail(incompatible);
-        }
-        return Effect.succeed(chunk);
+/** What the agent that asked should do next. A user is never shown this. */
+const advise = (loss: TransportLoss) => {
+  if (loss.kind === "unreachable") {
+    return "Retrying right away rarely helps: go on with other work and try again later, or tell the user it is unreachable.";
+  }
+  return loss.kind === "replyLost" || (loss.kind === "gateway" && loss.toolRequestSent)
+    ? "Retry a read once. Do not repeat a send or launch unless reading there shows it did not arrive; if you cannot tell, tell the user the outcome is unknown."
+    : "Retry once in a moment; if it fails again, tell the user instead of retrying.";
+};
+
+/**
+ * A lost transport. Its `message` is for the agent that asked: what kind of failure it was,
+ * whether the call can have run there, and whether to retry. `diagnosis` is the same without
+ * the retry advice, for a user. All stay `orchestration_error`, which `RemoteDelegation`
+ * already follows again.
+ */
+export class PeerTransportFailure extends OrchestratorMcpFailure.extend<PeerTransportFailure>(
+  "PeerTransportFailure",
+)({ loss: TransportLoss, cause: Schema.optionalKey(Schema.Defect()) }) {
+  /** `cause` is the link error behind an unreachable peer; the other losses name no error. */
+  static from(loss: TransportLoss, cause?: PeerLinkError) {
+    return ToolFailures.atStage(
+      new PeerTransportFailure({
+        code: "orchestration_error",
+        message: `${diagnose(loss)} ${advise(loss)}`,
+        loss,
+        ...(cause === undefined ? {} : { cause }),
       }),
-      Stream.decodeText(),
-      Stream.splitLines,
-      Stream.mapEffect((line) => decodeOutputLine(line).pipe(Effect.mapError(() => incompatible))),
-      Stream.timeoutOrElse({ duration: "15 seconds", orElse: () => Stream.fail(unreachable) }),
-      Stream.mapError((cause) => (isLinkError(cause) ? cause : unreachable)),
+      loss.kind === "unreachable"
+        ? "discovery"
+        : loss.kind === "sessionNotStarted"
+          ? "handshake"
+          : loss.kind === "replyLost"
+            ? "reply_lost"
+            : loss.toolRequestSent
+              ? "gateway_after_send"
+              : "gateway_before_send",
     );
-  });
+  }
+  get diagnosis() {
+    return diagnose(this.loss);
+  }
 }
+export const isPeerTransportFailure = Schema.is(PeerTransportFailure);
 
-export const makePeerClient = Effect.gen(function* () {
-  const { random, digest } = yield* peerCrypto;
-  const http = yield* HttpClient.HttpClient;
-  const send = (
-    origin: string,
-    path: string,
-    body?: HttpBody.HttpBody,
-    headers?: Record<string, string>,
-  ) =>
-    Effect.gen(function* () {
-      const req = body
-        ? HttpClientRequest.post(origin + path, { body, ...(headers ? { headers } : {}) })
-        : HttpClientRequest.get(origin + path);
-      const response = yield* http.execute(req);
-      if (response.status === 401 || response.status === 403) return yield* expired;
-      if (response.status >= 400 && response.status < 500)
-        return yield* path.startsWith("/oauth/") ? refused : incompatible;
-      if (response.status < 200 || response.status > 299) return yield* unreachable;
-      // Bound the reply even if the peer sends a chunked response.
-      let size = 0;
-      const text = yield* response.stream.pipe(
-        Stream.mapEffect((chunk) => {
-          size += chunk.length;
-          return size > 2097152 ? Effect.fail(incompatible) : Effect.succeed(chunk);
+/** The handshake's own transport failure, kept apart from one after the tool request left. */
+class PeerSessionNotStarted extends Schema.TaggedError<PeerSessionNotStarted>()(
+  "PeerSessionNotStarted",
+  { cause: Schema.Defect() },
+) {}
+
+/** A 5xx from the peer's address, which says nothing lasting about the link. */
+class PeerGatewayError extends Schema.TaggedError<PeerGatewayError>()("PeerGatewayError", {
+  status: Schema.Number,
+  toolRequestSent: Schema.Boolean,
+}) {}
+
+/** A peer link problem, as the agent that asked hears it. */
+const fromLinkError = (error: PeerLinkError) =>
+  PeerLinks.isLinkedPeerSilent(error)
+    ? // No address answered as this peer, so the token never left.
+      PeerTransportFailure.from(
+        { kind: "unreachable", label: error.label, urls: error.urls },
+        error,
+      )
+    : ToolFailures.atStage(
+        new OrchestratorMcpFailure({
+          code:
+            error.reason === "unknown_link"
+              ? "invalid_request"
+              : error.reason === "expired" || error.reason === "incompatible"
+                ? "capability_denied"
+                : "orchestration_error",
+          message: error.message,
         }),
-        Stream.decodeText(),
-        Stream.mkString,
+        "discovery",
       );
-      return { text, sessionId: response.headers["mcp-session-id"] };
-    }).pipe(
-      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
-      Effect.timeout(local(new URL(origin).hostname) ? "3 seconds" : "10 seconds"),
-      Effect.mapError((e) => (isLinkError(e) ? e : unreachable)),
-    );
-  const probe = (origin: string) =>
-    send(origin, "/.well-known/notcodex/environment").pipe(
-      Effect.flatMap(decodeExecutionEnvironmentDescriptor),
-      Effect.filterOrFail(
-        (d) => d.capabilities.linkedEnvironments === true,
-        () => incompatible,
+
+/** A peer whose links are off, by policy or an older one's Labs beta. Not final: a task there resumes once they are on. */
+const linkedEnvironmentsOffThere = ToolFailures.orchestrationFailure(
+  "peer_refusal",
+  "The linked environment has linked environments turned off, by its organization's policy or, on an older version, in its Settings → Labs.",
+);
+
+/** The body of an MCP response: JSON, or a single server-sent event carrying JSON. */
+const responseJson = (contentType: string | undefined, text: string) =>
+  contentType?.includes("text/event-stream") === true
+    ? text
+        .split("\n")
+        .filter((line) => line.startsWith("data:"))
+        .map((line) => line.slice("data:".length).trim())
+        .join("")
+    : text;
+
+const make = Effect.gen(function* () {
+  const links = yield* PeerLinks.PeerLinks;
+  const httpClient = yield* HttpClient.HttpClient;
+  const environment = yield* ServerEnvironment.ServerEnvironment;
+  // One MCP session per peer and address, reused across calls. The peer keeps
+  // sessions in memory, so a restart there answers 404 and we start a new one.
+  const sessions = yield* Ref.make<ReadonlyMap<string, string>>(new Map());
+
+  const post = (url: string, token: string, body: unknown, headers: Record<string, string>) =>
+    httpClient.execute(
+      HttpClientRequest.post(`${url}/mcp`).pipe(
+        HttpClientRequest.setHeaders({
+          accept: "application/json, text/event-stream",
+          authorization: `Bearer ${token}`,
+          ...headers,
+        }),
+        HttpClientRequest.setBody(HttpBody.text(JSON.stringify(body), "application/json")),
       ),
     );
-  const pair = Effect.fn("PeerClient.pair")(function* (
-    origin: string,
-    input: PeerLinkCreateInput,
-    name: string,
-  ) {
-    const registration = yield* send(
-      origin,
-      "/oauth/mcp/register",
-      HttpBody.jsonUnsafe({
-        client_name: name,
-        software_id: linkSoftware,
-        redirect_uris: [linkRedirect],
-      }),
-    ).pipe(Effect.flatMap(decodeRegistered));
-    const verifier = yield* random;
-    const state = yield* random;
-    const client = {
-      client_id: registration.client_id,
-      redirect_uri: linkRedirect,
-      resource: origin + "/mcp",
-    };
-    const approval = yield* send(
-      origin,
-      "/oauth/mcp/decision",
-      HttpBody.jsonUnsafe({
-        authorization: {
-          ...client,
-          response_type: "code",
-          code_challenge_method: "S256",
-          code_challenge: yield* digest(verifier),
-          state,
-        },
-        decision: { _tag: "pairing-code", access: input.access, code: input.pairingCode },
-      }),
-    ).pipe(Effect.flatMap(decodeDecision));
-    const url = URL.parse(approval.redirectTo);
-    const code = url?.searchParams.get("code");
-    if (
-      !url ||
-      url.origin + url.pathname !== linkRedirect ||
-      url.searchParams.get("state") !== state ||
-      !code
-    )
-      return yield* refused;
-    const result = yield* send(
-      origin,
-      "/oauth/mcp/token",
-      form({ ...client, grant_type: "authorization_code", code, code_verifier: verifier }),
-    ).pipe(Effect.flatMap(decodeIssued));
-    if (result.scope !== input.access) return yield* refused;
-    return result;
-  });
-  const revoke = (origin: string, token: Redacted.Redacted<string>) =>
-    send(origin, "/oauth/mcp/revoke", form({ token: Redacted.value(token) })).pipe(Effect.asVoid);
-  const open = Effect.fn("PeerClient.open")(function* (
-    origin: string,
-    token: Redacted.Redacted<string>,
-  ) {
-    const post = (payload: object, sessionId?: string) =>
-      send(origin, "/mcp", HttpBody.jsonUnsafe({ jsonrpc: "2.0", ...payload }), {
-        [peerQuestionsHeader]: "1",
-        authorization: "Bearer " + Redacted.value(token),
-        accept: "application/json, text/event-stream",
-        ...(sessionId ? { "mcp-session-id": sessionId, "mcp-protocol-version": "2025-06-18" } : {}),
-      });
-    const { sessionId } = yield* post({
-      id: 1,
-      method: "initialize",
-      params: {
-        protocolVersion: "2025-06-18",
-        capabilities: {},
-        clientInfo: { name: "Not Codex", version: "1" },
+
+  // A peer that renews a used link says when it now ends; one that does not sends nothing.
+  const recordLinkExpiry = (
+    link: PeerLinks.ResolvedPeerLink["link"],
+    headers: Readonly<Record<string, string>>,
+  ) =>
+    Option.match(
+      Option.filter(
+        Option.flatMap(
+          Option.fromNullishOr(headers[McpInvocationContext.LINK_EXPIRES_AT_HEADER]),
+          DateTime.make,
+        ),
+        (expiresAt) => !DateTime.Equivalence(expiresAt, link.expiresAt),
+      ),
+      {
+        onNone: () => Effect.void,
+        onSome: (expiresAt) => links.recordExpiry(link.environmentId, expiresAt),
       },
-    });
-    if (!sessionId) return yield* incompatible;
-    yield* post({ method: "notifications/initialized" }, sessionId);
-    return (payload: object) => post(payload, sessionId);
-  });
-  const inspect = Effect.fn("PeerClient.inspect")(function* (
-    origin: string,
-    token: Redacted.Redacted<string>,
-    input: typeof CapabilityInput.Type,
-  ) {
-    const post = yield* open(origin, token);
-    const response = yield* post({
-      id: 2,
-      method: "tools/call",
-      params: { name: "orchestrator_capabilities", arguments: input },
-    }).pipe(Effect.flatMap(decodeCapabilities));
-    return response.result.structuredContent;
-  });
-  const task = Effect.fn("PeerClient.task")(function* (
-    origin: string,
-    token: Redacted.Redacted<string>,
-    operation: PeerTaskOperation,
-  ) {
-    const post = yield* open(origin, token);
-    const response = yield* post({ id: 2, method: "tools/call", params: operation }).pipe(
-      Effect.flatMap(decodeTask),
     );
-    if ("error" in response)
-      return yield* failure(
-        "disabled",
-        "The other server refused this task. Check the project, provider and link grant.",
+
+  const openSession = Effect.fn("PeerMcpClient.openSession")(
+    function* (
+      { link, url, token }: PeerLinks.ResolvedPeerLink,
+      limitHeader: Record<string, string>,
+    ) {
+      const initialized = yield* post(
+        url,
+        token,
+        {
+          jsonrpc: "2.0",
+          id: 0,
+          method: "initialize",
+          params: {
+            protocolVersion: PROTOCOL_VERSION,
+            capabilities: {},
+            clientInfo: { name: "notcodex-peer", version: "1" },
+          },
+        },
+        limitHeader,
       );
-    const value = response.result.structuredContent;
-    if (
-      value.taskId !== operation.arguments.taskId ||
-      (operation.name === "notcodex_thread_send" &&
-        (value.childThreadId !== operation.arguments.threadId ||
-          !value.delivery ||
-          !value.messageId)) ||
-      !/^peer-task-[A-Za-z0-9_-]{43}$/.test(value.childThreadId) ||
-      (value.pendingQuestionRequestIds &&
-        (value.workState !== "needs_input" ||
-          value.status !== "running" ||
-          value.liveOwnerTaskId ||
-          value.pendingQuestionRequestIds.length > 128 ||
-          value.pendingQuestionRequestIds.some((id) => id.length > 512))) ||
-      value.environmentId ||
-      (value.summary?.length ?? 0) > 32000
-    )
-      return yield* incompatible;
-    return value;
-  });
-  const question = Effect.fn("PeerClient.question")(function* (
-    origin: string,
-    token: Redacted.Redacted<string>,
-    input: PeerQuestion,
-  ) {
-    const post = yield* open(origin, token);
-    const reply = yield* post({
-      id: 2,
-      method: "tools/call",
-      params: { name: "notcodex_pending_request", arguments: input },
-    }).pipe(Effect.flatMap(decodeQuestion));
-    if ("error" in reply)
-      return yield* failure("disabled", "The question was closed or the link changed.");
-    const answer = reply.result.structuredContent;
-    if (
-      input.action === "read"
-        ? !("requestId" in answer) || answer.requestId !== input.requestId
-        : !("sequence" in answer)
-    )
-      return yield* incompatible;
-    return answer;
-  });
-  const output = (origin: string, token: Redacted.Redacted<string>, input: PeerOutputRequest) =>
-    Stream.unwrap(
-      Effect.gen(function* () {
-        const response = yield* http
-          .execute(
-            HttpClientRequest.post(origin + peerOutputRoute, {
-              body: HttpBody.jsonUnsafe(input),
-              headers: {
-                authorization: "Bearer " + Redacted.value(token),
-                accept: "application/x-ndjson",
-              },
-            }),
-          )
-          .pipe(
-            Effect.timeout("10 seconds"),
-            Effect.mapError(() => unreachable),
-          );
-        if (
-          response.status !== 200 ||
-          response.headers["content-type"]?.split(";")[0] !== "application/x-ndjson"
-        )
-          return yield* incompatible;
-        return decodeTaskOutput(response.stream, !!input.history).pipe(
-          Stream.concat(Stream.fail(unreachable)),
+      const sessionId = initialized.headers["mcp-session-id"];
+      if (initialized.status === 403) return yield* linkedEnvironmentsOffThere;
+      if (initialized.status >= 500) {
+        return yield* new PeerGatewayError({ status: initialized.status, toolRequestSent: false });
+      }
+      if (initialized.status !== 200 || sessionId === undefined) {
+        return yield* ToolFailures.atStage(
+          new OrchestratorMcpFailure({
+            code: initialized.status === 401 ? "capability_denied" : "orchestration_error",
+            message:
+              initialized.status === 401
+                ? "The linked environment no longer accepts this link. It may have been revoked there; link it again."
+                : `The linked environment refused to start an MCP session (HTTP ${initialized.status}).`,
+          }),
+          "handshake",
         );
-      }),
-    ).pipe(Stream.provideService(FetchHttpClient.RequestInit, { redirect: "error" }));
-  return { probe, pair, revoke, inspect, open, task, question, output };
-}).pipe(Effect.provide(FetchHttpClient.layer));
+      }
+      yield* recordLinkExpiry(link, initialized.headers);
+      const notified = yield* post(
+        url,
+        token,
+        { jsonrpc: "2.0", method: "notifications/initialized" },
+        { ...limitHeader, "mcp-session-id": sessionId, "mcp-protocol-version": PROTOCOL_VERSION },
+      );
+      if (notified.status >= 500) {
+        return yield* new PeerGatewayError({ status: notified.status, toolRequestSent: false });
+      }
+      return sessionId;
+    },
+    // Only the handshake is bounded: a forwarded tool call may wait for minutes.
+    (effect, { url }) =>
+      effect.pipe(
+        Effect.timeout(PeerLinks.probeTimeout(url)),
+        Effect.catchTags({
+          HttpClientError: (cause) => Effect.fail(new PeerSessionNotStarted({ cause })),
+          TimeoutError: (cause) => Effect.fail(new PeerSessionNotStarted({ cause })),
+        }),
+      ),
+  );
+
+  const call: PeerMcpClient["Service"]["call"] = Effect.fn("PeerMcpClient.call")(
+    function* (input) {
+      const resolved = yield* links.resolve(input.environmentId);
+      const limitHeader = {
+        [McpInvocationContext.MODE_LIMIT_HEADER]: `${input.limits.runtimeMode}/${input.limits.interactionMode}`,
+      };
+      const senderHeader =
+        input.sender === undefined
+          ? {}
+          : {
+              [McpInvocationContext.SENDER_THREAD_HEADER]: [
+                input.sender.environmentId,
+                input.sender.threadId,
+                // Whole code points, so a cut never leaves half an emoji for encodeURIComponent.
+                Array.from(input.sender.title).slice(0, SENDER_TITLE_MAX_LENGTH).join(""),
+              ]
+                // encodeURIComponent throws on an unpaired surrogate, which a title can hold.
+                .map((part) => encodeURIComponent(part.toWellFormed()))
+                .join("/"),
+            };
+      // The peer keeps the name this environment paired with; this one follows a rename.
+      const labelHeader = {
+        [McpInvocationContext.LINK_LABEL_HEADER]: encodeURIComponent(
+          `${PeerLinks.LINK_CLIENT_NAME_PREFIX}${(yield* environment.getDescriptor).label}`.toWellFormed(),
+        ),
+      };
+      const sessionKey = `${input.environmentId} ${resolved.url}`;
+      const callOnce = (sessionId: string) =>
+        post(
+          resolved.url,
+          resolved.token,
+          {
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: { name: input.tool, arguments: input.arguments },
+          },
+          {
+            ...limitHeader,
+            ...senderHeader,
+            ...(input.questionCursor === undefined
+              ? {}
+              : { [McpInvocationContext.QUESTION_CURSOR_HEADER]: input.questionCursor }),
+            ...labelHeader,
+            "mcp-session-id": sessionId,
+            "mcp-protocol-version": PROTOCOL_VERSION,
+          },
+        );
+      const existing = (yield* Ref.get(sessions)).get(sessionKey);
+      const sessionId = existing ?? (yield* openSession(resolved, limitHeader));
+      // The initialized session outlives a tool request, including a long wait or cancellation.
+      if (existing === undefined) {
+        yield* Ref.update(sessions, (current) => new Map(current).set(sessionKey, sessionId));
+      }
+      let response = yield* callOnce(sessionId);
+      if (response.status === 404) {
+        const renewed = yield* openSession(resolved, limitHeader);
+        yield* Ref.update(sessions, (current) => new Map(current).set(sessionKey, renewed));
+        response = yield* callOnce(renewed);
+      }
+      if (response.status === 401) {
+        return yield* new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message:
+            "The linked environment no longer accepts this link. It may have been revoked there; link it again.",
+        });
+      }
+      if (response.status === 403) return yield* linkedEnvironmentsOffThere;
+      if (response.status >= 500) {
+        return yield* new PeerGatewayError({ status: response.status, toolRequestSent: true });
+      }
+      if (response.status !== 200) {
+        return yield* ToolFailures.orchestrationFailure(
+          "peer_response",
+          `The linked environment answered HTTP ${response.status}.`,
+        );
+      }
+      yield* recordLinkExpiry(resolved.link, response.headers);
+      const body = yield* decodeToolCallResponse(
+        responseJson(response.headers["content-type"], yield* response.text),
+      ).pipe(
+        Effect.mapError(() =>
+          ToolFailures.orchestrationFailure(
+            "peer_response",
+            "The linked environment answered in an unexpected shape.",
+          ),
+        ),
+      );
+      if (body.error !== undefined) {
+        return Result.fail(
+          new OrchestratorMcpFailure({ code: "invalid_request", message: body.error.message }),
+        );
+      }
+      if (body.result === undefined) {
+        return yield* ToolFailures.orchestrationFailure(
+          "peer_response",
+          "The linked environment returned no result.",
+        );
+      }
+      const text = body.result.content.map((part) => part.text ?? "").join("");
+      if (body.result.isError === true) {
+        // A refusal keeps the peer's own code, so the agent sees why it was refused.
+        const refused = decodeFailure(text);
+        return Result.fail(
+          refused._tag === "Some"
+            ? ToolFailures.atStage(
+                new OrchestratorMcpFailure({
+                  code: refused.value.code,
+                  message: refused.value.message,
+                }),
+                "peer_refusal",
+              )
+            : ToolFailures.orchestrationFailure(
+                "peer_refusal",
+                text || "The linked environment refused the call.",
+              ),
+        );
+      }
+      const success = Schema.fromJsonString(input.success);
+      return yield* Schema.decodeEffect(success)(text).pipe(
+        Effect.map(Result.succeed),
+        Effect.mapError(() =>
+          ToolFailures.orchestrationFailure(
+            "peer_response",
+            "The linked environment's answer did not match this version. Update both environments.",
+          ),
+        ),
+      );
+    },
+    (effect, input) =>
+      effect.pipe(
+        Effect.tapError((error) =>
+          // Listing checks again whether the peer answers, so a stored
+          // "did not answer" would only outlast the peer waking up.
+          error._tag === "HttpClientError" ||
+          error._tag === "PeerSessionNotStarted" ||
+          error._tag === "PeerGatewayError" ||
+          (error._tag === "PeerLinkError" && error.reason === "unreachable")
+            ? Effect.void
+            : links.recordOutcome(input.environmentId, { error: error.message }),
+        ),
+        // A refusal is still an answer: the link works, so only this call fails.
+        Effect.tap(() => links.recordOutcome(input.environmentId, { error: null })),
+        Effect.catchTags({
+          PeerLinkError: (error) => Effect.fail(fromLinkError(error)),
+          // The peer answered the reachability check, then no session started.
+          PeerSessionNotStarted: () =>
+            Effect.fail(PeerTransportFailure.from({ kind: "sessionNotStarted" })),
+          // A 5xx is mostly a tunnel or proxy speaking for a peer behind it, such as Cloudflare's 524.
+          PeerGatewayError: ({ status, toolRequestSent }) =>
+            Effect.fail(PeerTransportFailure.from({ kind: "gateway", status, toolRequestSent })),
+          // Past the handshake, so the tool request left before the transport dropped.
+          HttpClientError: () => Effect.fail(PeerTransportFailure.from({ kind: "replyLost" })),
+        }),
+        Effect.flatMap(Effect.fromResult),
+      ),
+  );
+
+  return PeerMcpClient.of({ call });
+});
+
+export const layer = Layer.effect(PeerMcpClient, make);

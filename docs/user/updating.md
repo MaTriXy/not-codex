@@ -1,71 +1,90 @@
-# Keeping Not Codex in Sync
+# Updating Not Codex
 
-The Not Codex web or desktop app and the server it connects to work best when they use the same
-version. If they do not match, Not Codex shows a warning with the right update option for that server.
+On web or desktop hover over **Update** in the sidebar to preview affected apps, servers and providers. Check active threads before confirming. Choose **Later** to postpone desktop restart.
 
-## Where to Find the Update
+Use **Settings → Environments** for a single server or **Settings → Providers → Update** for one agent. Running chats keep their CLI until the session ends. On mobile use **Update all** in either section and the app store for the app itself.
 
-You may see the warning in either of these places:
+## Switch between Stable and Nightly
 
-- above the message box in the current conversation
-- **Settings** → **Connections**, beside the affected connection
+In the desktop app, change **Settings → About → Update track** to switch connected machines together.
 
-Dismissing the conversation warning only hides that reminder for those two versions. It does not
-update the server, and the version difference remains visible in Connections.
+- Moving a background service to an older Stable release requires running `notcodex update --channel stable --allow-downgrade` on that host.
+- A switch is blocked if the machine's database has schema changes the target track doesn't support yet. macOS desktop apps must switch on that Mac.
 
-## Before You Update
+## Continue threads after restarts
 
-Let active agent work and terminal commands finish first. Updating restarts the server, so the
-connection will disappear briefly and work that is still running may be interrupted.
+**Settings → Maintenance → Continue threads after restarts** is enabled by default. After an update, crash, or reboot (once Not Codex starts again), supported active threads automatically resume—and threads waiting on subagents or monitors are woken and notified that background work stopped.
 
-The update does not remove saved threads, settings, or project files.
+- Threads waiting for your approval/answer/secret—or archived, snoozed, or settled—are not auto-resumed.
+- After 3 consecutive crash recoveries of an unfinished turn, the thread waits for your next message.
 
-## Choose the Action You See
+## Update a connected server manually
 
-| Action                     | What to do                                                                                                                                                                    |
-| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Update server**          | Available for the Not Codex Linux background service. Select the button and leave Not Codex open while it prepares, tests, restarts, and reconnects.                          |
-| **Update the desktop app** | Open the Not Codex desktop app on the machine that runs the server and install the app update there. Reopen it if needed.                                                     |
-| **Copy update command**    | Copy the command, open a terminal on the server machine, stop the current Not Codex server, and relaunch it with the copied command and any startup options you normally use. |
+| Situation                           | Action                                                                                                            |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| Background service / desktop server | Click **Update server** in **Settings → Environments** (desktop hosts relaunch automatically).                    |
+| Installed `notcodex` CLI            | Run `notcodex update <version>` on the host (then `notcodex service restart` if you declined the restart prompt). |
+| `npx` server                        | Stop the server and relaunch with `npx notcodex@<version>` and your usual flags.                                  |
+| Package manager (Nix, AUR)          | Update via your package manager.                                                                                  |
 
-The available action depends on how that server was started. Not Codex does not update connected
-servers silently in the background.
+Each server checks npm/Homebrew/pnpm using its own local registry and proxy settings.
 
-An older background-service launcher may ask you to run the exact
-`npx notcodex@<version> service update` command on the server machine. That one local update installs the
-rollback support needed for later remote updates, including versions that change the database.
+## Troubleshooting
 
-After selecting **Update**, the notice becomes a live status line: **Downloading…** while the new
-version is fetched and verified, then **Restarting…** while the server restarts into it. The same
-status appears in the conversation and in Connections, so navigating between them does not lose the
-update. A failure remains visible with its error and an option to retry.
+For a version mismatch, update the side named in the notice. Reload the web app. Check that only one server owns the Not Codex home. If desktop reports incompatible migrations, use the last build that wrote the database or a compatible update.
 
-**Copy update command** gives you `npx notcodex@<client-version>`, which relaunches the server directly
-at the matching version. Add whatever startup options you normally use.
+### Update refused: old service launcher
 
-If the server instead runs as the Not Codex background service, update the service on the host and
-pin the same version:
+If the error gives a `notcodex service restart` command, run it on the host including any `--base-dir`, wait for reconnect and retry the app update. Otherwise, for an unverified launcher or database timeout directing you to update manually, follow these steps.
+
+**Manual updates make no automatic database backup.** Work from a terminal outside Not Codex. Stopping the service closes integrated terminals.
+
+1. Identify the home with `notcodex service status`. Check `NOT_CODEX_HOME` in the systemd unit or macOS LaunchAgent, or `--base-dir` in Windows Task Scheduler. Substitute that path throughout.
+2. Disconnect all desktop SSH environments for this home until recovery finishes. Stop the service without uninstalling it. Wait for both launcher and server to exit.
+   - If you ran `__service-launcher` in the foreground, press `Ctrl-C` in its terminal.
+   - Linux: `systemctl --user stop notcodex.service` then check `systemctl --user status notcodex.service` for inactive.
+   - macOS: `launchctl bootout gui/$(id -u)/com.notcodex.notcodex.service` then wait until `launchctl print gui/$(id -u)/com.notcodex.notcodex.service` reports no service.
+   - Windows: disable then end `notcodex-<domain>-<user>` in Task Scheduler. Verify no `notcodex.exe` for this home remains.
+3. Copy the database and any `-wal` and `-shm` files to a **new directory**. Verify all copies before proceeding. Before 0.1.0 use `state.sqlite`. For the default home on Linux or macOS:
+
+   ```sh
+   mkdir -m 700 ~/notcodex-backup && cp ~/.notcodex/userdata/statev2.sqlite* ~/notcodex-backup/
+   ```
+
+   On Windows use PowerShell:
+
+   ```powershell
+   New-Item -ItemType Directory "$HOME\notcodex-backup" -ErrorAction Stop | Out-Null
+   Copy-Item "$HOME\.notcodex\userdata\statev2.sqlite*" "$HOME\notcodex-backup\" -ErrorAction Stop
+   ```
+
+4. Run the host's update command, typically `notcodex update --yes --base-dir ~/.notcodex`. Use `"$HOME\.notcodex"` in PowerShell. Keep the correct home and add `--channel nightly` for Nightly. Follow database progress in `userdata/logs/boot-service.log`.
+5. Check `notcodex service status --base-dir <home>`. If stopped, disabled or missing, run `notcodex service install --base-dir <home>` with the updated CLI. Reconnect SSH once running.
+
+## Recover V1 threads
+
+First launch copies `state.sqlite` to `statev2.sqlite`. Later changes don't sync. Messages carry over, live sessions and checkpoints don't. Repeat key constraints on the next turn.
+
+Not Codex does not have a whole-thread export command. Before a major server update, stop the server and back up your `userdata` directory (`~/.notcodex/userdata` by default, or `<base-dir>/userdata`).
+
+If a migrated transcript is missing, inspect your backup read-only without pointing a server at it:
 
 ```sh
-npx notcodex@<client-version> service update
+sqlite3 -readonly /path/to/recovery-copy/state.sqlite
 ```
 
-`service update` installs the version of the CLI that invoked it, so `npx notcodex@latest service update`
-only resolves the skew when your client happens to be on the latest release. The exact version from
-the warning always works.
+```sql
+-- List legacy threads
+.headers on
+.mode tabs
+SELECT thread_id, title, updated_at
+FROM projection_threads
+ORDER BY updated_at DESC;
 
-See [Running Not Codex in the Background](./background-service.md) for install, status, and removal
-commands.
-
-## After the Update
-
-Keep the web or desktop app open while the server restarts. The update completes only after the
-service launcher reports that exact update committed and the replacement server is ready to accept
-commands. A rollback is reported immediately instead of waiting for a generic reconnect timeout.
-
-If a step fails:
-
-1. Retry the offered action once.
-2. Make sure you updated the machine named in the warning, not only the device you are using.
-3. For a command-line server, relaunch it with `npx notcodex@<client-version>`, replacing
-   `<client-version>` with the client version shown in the warning.
+-- Print one transcript
+SELECT role, text, created_at
+FROM projection_thread_messages
+WHERE thread_id = '<thread-id>'
+  AND role IN ('user', 'assistant')
+ORDER BY created_at, message_id;
+```

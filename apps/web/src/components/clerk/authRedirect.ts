@@ -5,17 +5,16 @@ export interface ClerkSignInProps {
 
 export function resolveClerkSignInProps(href: string, isElectron: boolean): ClerkSignInProps {
   if (isElectron) {
-    // Electron routes through the hash. Remove any Clerk virtual pathname and
-    // callback parameters without losing the Not Codex page behind the modal.
+    // Electron routes through the hash, so reset any Clerk virtual pathname without losing the Not Codex page.
     const redirectUrl = new URL(href);
     redirectUrl.pathname = "/";
     redirectUrl.search = "";
-    const normalizedRedirectUrl = redirectUrl.toString();
 
     return {
-      forceRedirectUrl: normalizedRedirectUrl,
-      signUpForceRedirectUrl: normalizedRedirectUrl,
+      forceRedirectUrl: redirectUrl.toString(),
+      signUpForceRedirectUrl: redirectUrl.toString(),
     };
   }
-  return { forceRedirectUrl: href };
+  // Set sign-up's redirect too; switching from sign-in otherwise falls back to the modal's opening URL.
+  return { forceRedirectUrl: href, signUpForceRedirectUrl: href };
 }

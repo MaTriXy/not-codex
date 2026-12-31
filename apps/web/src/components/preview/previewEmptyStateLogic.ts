@@ -1,8 +1,4 @@
-import type { PreviewSessionSnapshot, ProjectScript } from "@notcodex/contracts";
-
-export function shouldShowPreviewEmptyState(snapshot: PreviewSessionSnapshot | null): boolean {
-  return snapshot === null || snapshot.navStatus._tag === "Idle";
-}
+import type { ProjectScript } from "@notcodex/contracts/project";
 
 export function getConfiguredPreviewUrls(
   scripts: ReadonlyArray<ProjectScript> | undefined,

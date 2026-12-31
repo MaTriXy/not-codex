@@ -4,18 +4,23 @@ import {
   DEFAULT_HOSTED_APP_URL,
 } from "@notcodex/shared/connectAuth";
 import { clerkFrontendApiUrlFromPublishableKey } from "@notcodex/shared/relayAuth";
+import { isRelayTracingEnabled } from "@notcodex/shared/otelEnvironment";
 import { normalizeSecureRelayUrl } from "@notcodex/shared/relayUrl";
 import * as Config from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SchemaIssue from "effect/SchemaIssue";
 
-declare const __NOT_CODEX_BUILD_RELAY_URL__: string | undefined;
-declare const __NOT_CODEX_BUILD_CLERK_PUBLISHABLE_KEY__: string | undefined;
-declare const __NOT_CODEX_BUILD_CLERK_CLI_OAUTH_CLIENT_ID__: string | undefined;
-declare const __NOT_CODEX_BUILD_HOSTED_APP_URL__: string | undefined;
+import {
+  buildTimeClerkCliOAuthClientId,
+  buildTimeClerkPublishableKey,
+  buildTimeRelayUrl,
+  hasCloudPublicConfig,
+  readBuildTimeValue,
+} from "./hasCloudPublicConfig.ts";
+
+declare const __NOT_CODEX_BUILD_CHANNEL__: "nightly" | "latest" | undefined;
 declare const __NOT_CODEX_BUILD_RELAY_CLIENT_OTLP_TRACES_URL__: string | undefined;
 declare const __NOT_CODEX_BUILD_RELAY_CLIENT_OTLP_TRACES_DATASET__: string | undefined;
 declare const __NOT_CODEX_BUILD_RELAY_CLIENT_OTLP_TRACES_TOKEN__: string | undefined;
@@ -29,17 +34,13 @@ function validateRelayUrl(value: string) {
     ? Effect.fail(
         new Config.ConfigError(
           new Schema.SchemaError(
-            new SchemaIssue.InvalidValue(Option.some(value), {
+            new SchemaIssue.InvalidValue({
               message: "Relay URL must be a secure absolute HTTPS origin.",
             }),
           ),
         ),
       )
     : Effect.succeed(relayUrl);
-}
-
-function readBuildTimeValue(value: string | undefined): string {
-  return typeof value === "undefined" ? "" : value.trim();
 }
 
 function normalizeSecureUrl(value: string): string | null {
@@ -51,67 +52,7 @@ function normalizeSecureUrl(value: string): string | null {
   }
 }
 
-export const buildTimeRelayUrl =
-  typeof __NOT_CODEX_BUILD_RELAY_URL__ === "undefined"
-    ? ""
-    : (normalizeSecureRelayUrl(__NOT_CODEX_BUILD_RELAY_URL__) ?? "");
-export const buildTimeClerkPublishableKey = readBuildTimeValue(
-  typeof __NOT_CODEX_BUILD_CLERK_PUBLISHABLE_KEY__ === "undefined"
-    ? undefined
-    : __NOT_CODEX_BUILD_CLERK_PUBLISHABLE_KEY__,
-);
-export const buildTimeClerkCliOAuthClientId = readBuildTimeValue(
-  typeof __NOT_CODEX_BUILD_CLERK_CLI_OAUTH_CLIENT_ID__ === "undefined"
-    ? undefined
-    : __NOT_CODEX_BUILD_CLERK_CLI_OAUTH_CLIENT_ID__,
-);
-export const buildTimeHostedAppUrl = readBuildTimeValue(
-  typeof __NOT_CODEX_BUILD_HOSTED_APP_URL__ === "undefined"
-    ? undefined
-    : __NOT_CODEX_BUILD_HOSTED_APP_URL__,
-);
-
-export interface ConnectRuntimeEnvironmentFallbacks {
-  readonly relayUrl?: string;
-  readonly clerkPublishableKey?: string;
-  readonly clerkCliOAuthClientId?: string;
-  readonly hostedAppUrl?: string;
-}
-
-/**
- * Public runtime values that a detached `notcodex serve` process must inherit
- * from the CLI that authorized it. Omitting empty values preserves the
- * packaged defaults, while explicit staging or self-hosted overrides remain
- * pinned in the generated service unit.
- */
-export function resolveConnectRuntimeEnvironment(
-  env: Readonly<Record<string, string | undefined>> = process.env,
-  fallbacks: ConnectRuntimeEnvironmentFallbacks = {},
-): Readonly<Record<string, string>> {
-  const relayUrlOverride = env.NOT_CODEX_RELAY_URL?.trim() ?? "";
-  const values = {
-    NOT_CODEX_RELAY_URL:
-      relayUrlOverride === ""
-        ? (fallbacks.relayUrl ?? buildTimeRelayUrl)
-        : (normalizeSecureRelayUrl(relayUrlOverride) ?? relayUrlOverride),
-    NOT_CODEX_CLERK_PUBLISHABLE_KEY:
-      env.NOT_CODEX_CLERK_PUBLISHABLE_KEY?.trim() ||
-      fallbacks.clerkPublishableKey ||
-      buildTimeClerkPublishableKey,
-    NOT_CODEX_CLERK_CLI_OAUTH_CLIENT_ID:
-      env.NOT_CODEX_CLERK_CLI_OAUTH_CLIENT_ID?.trim() ||
-      fallbacks.clerkCliOAuthClientId ||
-      buildTimeClerkCliOAuthClientId,
-    NOT_CODEX_HOSTED_APP_URL:
-      env.NOT_CODEX_HOSTED_APP_URL?.trim() ||
-      fallbacks.hostedAppUrl ||
-      buildTimeHostedAppUrl ||
-      DEFAULT_HOSTED_APP_URL,
-  } as const;
-
-  return Object.fromEntries(Object.entries(values).filter(([, value]) => value !== ""));
-}
-export const buildTimeRelayClientTracing = {
+const buildTimeRelayClientTracing = {
   tracesUrl: readBuildTimeValue(
     typeof __NOT_CODEX_BUILD_RELAY_CLIENT_OTLP_TRACES_URL__ === "undefined"
       ? undefined
@@ -133,6 +74,10 @@ export function resolveRelayClientTracingConfig(
   env: Readonly<Record<string, string | undefined>> = process.env,
   fallback = buildTimeRelayClientTracing,
 ) {
+  if (!isRelayTracingEnabled(env)) {
+    return null;
+  }
+
   const tracesUrl = env.NOT_CODEX_RELAY_CLIENT_OTLP_TRACES_URL?.trim() || fallback.tracesUrl;
   const tracesDataset =
     env.NOT_CODEX_RELAY_CLIENT_OTLP_TRACES_DATASET?.trim() || fallback.tracesDataset;
@@ -143,27 +88,32 @@ export function resolveRelayClientTracingConfig(
     : null;
 }
 
-export function makeRelayUrlConfig(fallback = buildTimeRelayUrl) {
-  const runtimeConfig = Config.nonEmptyString("NOT_CODEX_RELAY_URL");
+function makeRelayUrlConfig(fallback = buildTimeRelayUrl) {
+  const runtimeConfig = Config.NonEmptyString("NOT_CODEX_RELAY_URL");
   return (fallback ? runtimeConfig.pipe(Config.withDefault(fallback)) : runtimeConfig).pipe(
-    Config.mapOrFail(validateRelayUrl),
+    Config.mapEffect(validateRelayUrl),
   );
 }
 
 export const relayUrlConfig = makeRelayUrlConfig();
 
-/**
- * Hosted app origin used for out-of-band OAuth on headless
- * machines. Overridable so staging/nightly builds can point their CLIs at a
- * matching hosted deployment.
- */
-export function makeHostedAppUrlConfig(fallback = buildTimeHostedAppUrl || DEFAULT_HOSTED_APP_URL) {
-  return makePublicValueConfig("NOT_CODEX_HOSTED_APP_URL", fallback).pipe(
-    Config.mapOrFail(validateHostedAppUrl),
-  );
-}
+export const hostedAppUrlConfig = makePublicValueConfig(
+  "NOT_CODEX_HOSTED_APP_URL",
+  DEFAULT_HOSTED_APP_URL,
+).pipe(Config.mapEffect(validateHostedAppUrl));
 
-export const hostedAppUrlConfig = makeHostedAppUrlConfig();
+const NIGHTLY_HOSTED_APP_URL = "https://nightly.app.notcodex.bpro.dev";
+
+/**
+ * Where agent sign-ins on the Not Codex Connect address are approved. A nightly build defaults to the
+ * nightly hosted app, which ships the same approval page; app.notcodex.bpro.dev serves stable.
+ */
+export const agentApprovalAppUrlConfig = makePublicValueConfig(
+  "NOT_CODEX_HOSTED_APP_URL",
+  typeof __NOT_CODEX_BUILD_CHANNEL__ !== "undefined" && __NOT_CODEX_BUILD_CHANNEL__ === "nightly"
+    ? NIGHTLY_HOSTED_APP_URL
+    : DEFAULT_HOSTED_APP_URL,
+).pipe(Config.mapEffect(validateHostedAppUrl));
 
 function validateHostedAppUrl(value: string) {
   try {
@@ -184,7 +134,7 @@ function validateHostedAppUrl(value: string) {
     return Effect.fail(
       new Config.ConfigError(
         new Schema.SchemaError(
-          new SchemaIssue.InvalidValue(Option.some(value), {
+          new SchemaIssue.InvalidValue({
             message: "Hosted app URL must be an absolute HTTPS origin (or HTTP loopback origin).",
           }),
         ),
@@ -194,20 +144,20 @@ function validateHostedAppUrl(value: string) {
 }
 
 function makePublicValueConfig(name: string, fallback: string) {
-  const runtimeConfig = Config.nonEmptyString(name);
+  const runtimeConfig = Config.NonEmptyString(name);
   return (fallback ? runtimeConfig.pipe(Config.withDefault(fallback)) : runtimeConfig).pipe(
     Config.map((value) => value.trim()),
   );
 }
 
-/**
- * The CLI never calls Clerk's /oauth/authorize itself: the browser leg goes
- * through the hosted /connect page, which builds the authorize URL after a
- * Clerk session exists (see CliTokenManager.login). Only the token endpoint
- * is contacted directly.
- */
+export const clerkPublishableKeyConfig = makePublicValueConfig(
+  "NOT_CODEX_CLERK_PUBLISHABLE_KEY",
+  buildTimeClerkPublishableKey,
+);
+
 export interface CloudCliOAuthConfig {
   readonly tokenEndpoint: string;
+  readonly deviceAuthorizationEndpoint: string;
   readonly clientId: string;
   readonly loopbackPort: number;
   readonly redirectUri: string;
@@ -231,7 +181,7 @@ export function makeCloudCliOAuthConfig({
       clerkCliOAuthClientIdFallback,
     ),
   }).pipe(
-    Config.mapOrFail(({ clerkPublishableKey, clientId }) =>
+    Config.mapEffect(({ clerkPublishableKey, clientId }) =>
       Effect.try({
         try: () => clerkFrontendApiUrlFromPublishableKey(clerkPublishableKey),
         catch: (cause) =>
@@ -246,6 +196,7 @@ export function makeCloudCliOAuthConfig({
           (clerkFrontendApiUrl) =>
             ({
               tokenEndpoint: `${clerkFrontendApiUrl}/oauth/token`,
+              deviceAuthorizationEndpoint: `${clerkFrontendApiUrl}/oauth/device_authorization`,
               clientId,
               loopbackPort: CLOUD_CLI_OAUTH_LOOPBACK_PORT,
               redirectUri: connectLoopbackRedirectUri(CLOUD_CLI_OAUTH_LOOPBACK_PORT),
@@ -259,8 +210,4 @@ export function makeCloudCliOAuthConfig({
 
 export const cloudCliOAuthConfig = makeCloudCliOAuthConfig();
 
-export const hasCloudPublicConfig = Boolean(
-  (normalizeSecureRelayUrl(process.env.NOT_CODEX_RELAY_URL ?? "") ?? buildTimeRelayUrl) &&
-  (process.env.NOT_CODEX_CLERK_PUBLISHABLE_KEY?.trim() || buildTimeClerkPublishableKey) &&
-  (process.env.NOT_CODEX_CLERK_CLI_OAUTH_CLIENT_ID?.trim() || buildTimeClerkCliOAuthClientId),
-);
+export { hasCloudPublicConfig };

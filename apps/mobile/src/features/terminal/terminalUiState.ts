@@ -1,6 +1,4 @@
-import type { EnvironmentId, ThreadId } from "@notcodex/contracts";
-
-import { DEFAULT_TERMINAL_FONT_SIZE, normalizeTerminalFontSize } from "./terminalPreferences";
+import type { EnvironmentId, ThreadId } from "@notcodex/contracts/baseSchemas";
 
 export interface TerminalGridSize {
   readonly cols: number;
@@ -14,20 +12,9 @@ export interface TerminalUiStateTarget {
 }
 
 const terminalGridSizeCache = new Map<string, TerminalGridSize>();
-let cachedTerminalFontSize: number | null = null;
 
 function terminalUiStateKey(target: TerminalUiStateTarget): string {
   return `${target.environmentId}:${target.threadId}:${target.terminalId}`;
-}
-
-export function getCachedTerminalFontSize(): number | null {
-  return cachedTerminalFontSize;
-}
-
-export function cacheTerminalFontSize(value: number | null | undefined): number {
-  const normalized = normalizeTerminalFontSize(value ?? DEFAULT_TERMINAL_FONT_SIZE);
-  cachedTerminalFontSize = normalized;
-  return normalized;
 }
 
 export function getCachedTerminalGridSize(target: TerminalUiStateTarget): TerminalGridSize | null {
@@ -44,9 +31,4 @@ export function cacheTerminalGridSize(
   };
   terminalGridSizeCache.set(terminalUiStateKey(target), normalized);
   return normalized;
-}
-
-export function resetTerminalUiStateCaches() {
-  cachedTerminalFontSize = null;
-  terminalGridSizeCache.clear();
 }

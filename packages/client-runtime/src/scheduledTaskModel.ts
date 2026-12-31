@@ -1,36 +1,47 @@
-import type { ModelSelection, ProviderInstanceId } from "@notcodex/contracts";
+import type { ProjectId } from "@notcodex/contracts/baseSchemas";
+import type { ModelSelection } from "@notcodex/contracts/modelSelection";
+import {
+  findProviderModel,
+  firstListedModel,
+  isModelHidden,
+  isProviderRunnable,
+  type ModelListSource,
+} from "@notcodex/shared/listedModels";
+import { normalizeSelectionOptions } from "@notcodex/shared/model";
+import {
+  resolveProjectSettings,
+  type LegacyProjectSettingsFields,
+} from "@notcodex/shared/projectSettings";
 
-export interface ScheduledTaskProvider {
-  readonly instanceId: ProviderInstanceId;
-  readonly models: ReadonlyArray<{
-    readonly slug: string;
-    readonly isDefault?: boolean | undefined;
-  }>;
-  readonly hiddenModels: readonly string[];
-}
+export type ScheduledTaskModelSource = ModelListSource;
 
-/** Use the same ordered, runnable choices as the picker. Never substitute a saved task model here. */
+/**
+ * The model a new scheduled task starts on: the project's default, then the environment's, then
+ * the first model the picker lists (its default first). Each must be one the task can run and
+ * the picker lists; a hidden default falls back within its own provider first.
+ */
 export function scheduledTaskDefaultModel(
-  providers: readonly ScheduledTaskProvider[],
-  project: ModelSelection | null,
-  device: ModelSelection | null,
+  source: ScheduledTaskModelSource | null,
+  project: (LegacyProjectSettingsFields & { readonly id: ProjectId }) | null,
 ): ModelSelection | null {
-  let hiddenDefault: ScheduledTaskProvider | undefined;
-  for (const selection of [project, device]) {
+  if (!source) return null;
+  const { settings, providers } = source;
+  const projectId = project?.id ?? null;
+
+  const configured = resolveProjectSettings(settings, projectId, project).settings
+    .defaultModelSelection;
+  let hiddenDefaultInstanceId: ModelSelection["instanceId"] | null = null;
+  for (const selection of [configured, settings.defaultModelSelection]) {
     if (!selection) continue;
-    const provider = providers.find((entry) => entry.instanceId === selection.instanceId);
-    if (!provider) continue;
-    if (provider.models.some((model) => model.slug === selection.model)) return selection;
-    if (provider.hiddenModels.includes(selection.model)) hiddenDefault ??= provider;
-  }
-  const candidates = hiddenDefault?.models.length ? [hiddenDefault] : providers;
-  let first: ModelSelection | null = null;
-  for (const { instanceId, models } of candidates) {
-    for (const model of models) {
-      const selection = { instanceId, model: model.slug };
-      if (model.isDefault) return selection;
-      first ??= selection;
+    const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
+    if (!provider || !isProviderRunnable(source, projectId, provider)) continue;
+    const model = findProviderModel(provider, selection.model);
+    if (model?.isLegacy || (!model && provider.driver === "antigravity")) continue;
+    if (isModelHidden(settings, provider, selection.model)) {
+      hiddenDefaultInstanceId ??= provider.instanceId;
+      continue;
     }
+    return normalizeSelectionOptions(selection, provider.driver, model?.capabilities);
   }
-  return first;
+  return firstListedModel(source, projectId, hiddenDefaultInstanceId);
 }

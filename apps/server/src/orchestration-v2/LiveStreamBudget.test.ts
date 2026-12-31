@@ -1,3 +1,4 @@
+import type { OrchestrationV2DomainEvent } from "@notcodex/contracts/orchestrationV2";
 import { it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -10,9 +11,10 @@ import { describe, expect } from "vite-plus/test";
 import {
   estimateSerializedBytes,
   makeLiveStreamBudget,
-  bufferLiveEvents,
+  replayAndBufferProjectedLiveEvents,
   type RetainedLiveItem,
 } from "./LiveStreamBudget.ts";
+import { makeStreamingTextLinker } from "./streamingText.ts";
 
 describe("LiveStreamBudget", () => {
   it.effect("closes the source without releasing a batch still waiting for an ACK", () =>
@@ -83,81 +85,142 @@ describe("estimateSerializedBytes", () => {
     for (const value of values) {
       expect(estimateSerializedBytes(value)).toBe(Buffer.byteLength(JSON.stringify(value)));
     }
+    // Text sized as it grows, with a surrogate pair split across two updates, then rewritten.
+    const link = makeStreamingTextLinker();
+    const texts = ['"\\\n\u0000é漢\ud83d'];
+    for (const delta of ["\ude00", "\udfff", "\ud800", "end"]) texts.push(texts.at(-1)! + delta);
+    for (const markdown of [...texts, "rewritten", "rewritten\n"]) {
+      const event = {
+        type: "plan.updated",
+        payload: { id: "plan", kind: "proposed_plan", status: "active", markdown },
+      } as OrchestrationV2DomainEvent;
+      link(event);
+      expect(estimateSerializedBytes(event)).toBe(Buffer.byteLength(JSON.stringify(event)));
+    }
+    const sharedEvent = {
+      type: "turn-item.updated",
+      payload: { id: "item-1", text: "hello\nworld\n".repeat(100) },
+    };
+    const first = { kind: "event", sequence: 1, event: sharedEvent };
+    const second = { kind: "event", sequence: 100, event: sharedEvent };
+    expect(estimateSerializedBytes(first)).toBe(Buffer.byteLength(JSON.stringify(first)));
+    expect(estimateSerializedBytes(second)).toBe(Buffer.byteLength(JSON.stringify(second)));
   });
 });
 
-describe("bufferLiveEvents", () => {
-  it.effect("releases replaced updates and keeps surviving calls in sequence order", () =>
-    Effect.gen(function* () {
-      const events = yield* bufferLiveEvents(
-        Effect.succeed(
-          Stream.fromIterable([
-            { sequence: 1, key: "first" },
-            { sequence: 2, key: "second" },
-            { sequence: 3, key: "first" },
-            { sequence: 4, key: undefined },
-            { sequence: 5, key: "first" },
-          ]),
-        ),
-        { maxItems: 4, latestKey: (row) => row.key },
-      );
-      const result = yield* Stream.runCollect(events);
-      expect(result.map((row) => row.sequence)).toEqual([2, 3, 4, 5]);
-    }),
-  );
-
-  it.effect("flushes long runs even before the time window expires", () =>
-    Effect.gen(function* () {
-      const events = yield* bufferLiveEvents(
-        Effect.succeed(
-          Stream.fromIterable(Array.from({ length: 513 }, (_, i) => ({ sequence: i + 1 }))),
-        ),
-        { maxItems: 2, latestKey: () => "same" },
-      );
-      expect(yield* Stream.runCollect(events)).toEqual([{ sequence: 512 }, { sequence: 513 }]);
-    }),
-  );
-
-  it.effect("charges distinct pending calls against the same byte budget", () =>
-    Effect.gen(function* () {
-      const first = { sequence: 1, text: "one" };
-      const events = yield* bufferLiveEvents(
-        Effect.succeed(Stream.make(first, { sequence: 2, text: "two" })),
-        { maxSerializedBytes: estimateSerializedBytes(first), latestKey: (row) => row.text },
-      );
-      expect(yield* Stream.runDrain(events).pipe(Effect.flip)).toMatchObject({
-        _tag: "LiveStreamBufferError",
-      });
-    }),
-  );
-
+describe("replayAndBufferProjectedLiveEvents", () => {
   it.effect.each(["items", "bytes"] as const)(
-    "releases a stalled subscription after exceeding the %s limit",
+    "replays the undelivered tail after a %s overflow without losing or duplicating events",
     (limit) =>
       Effect.gen(function* () {
         const pubsub = yield* PubSub.unbounded<Event>();
-        const closed = yield* Deferred.make<void>();
-        const attach = PubSub.subscribe(pubsub).pipe(Effect.map(Stream.fromSubscription));
-        const events = yield* bufferLiveEvents(
-          attach.pipe(
-            Effect.tap(() => Effect.addFinalizer(() => Deferred.succeed(closed, undefined))),
+        const subscribed = yield* Deferred.make<PubSub.Subscription<Event>>();
+        const events = [
+          { sequence: 1, text: "one" },
+          { sequence: 2, text: "two" },
+          { sequence: 3, text: "three" },
+        ];
+        const limits = limit === "items" ? { maxItems: 1 } : { maxSerializedBytes: 40 };
+        const pull = yield* Stream.toPull(
+          replayAndBufferProjectedLiveEvents(
+            {
+              project: (event: Event) => event,
+              subscribe: PubSub.subscribe(pubsub).pipe(
+                Effect.tap((subscription) => Deferred.succeed(subscribed, subscription)),
+              ),
+              latestSequence: Effect.succeed(1),
+              replay: () => Stream.succeed(events[0]!),
+            },
+            limits,
           ),
-          limit === "items" ? { maxItems: 1 } : { maxSerializedBytes: 60 },
         );
-        const first = { sequence: 1, text: "first" };
-        yield* PubSub.publish(pubsub, first);
-        yield* PubSub.publish(pubsub, { sequence: 2, text: "second".repeat(10) });
-        yield* Deferred.await(closed);
-        // Events published during a slow snapshot must not accumulate on the closed subscription.
-        yield* PubSub.publish(pubsub, first);
-        expect(yield* PubSub.size(pubsub)).toBe(0);
-        expect(yield* Stream.runDrain(events).pipe(Effect.flip)).toMatchObject({
-          _tag: "LiveStreamBufferError",
-        });
+        const received = [...(yield* pull)];
+        // Hold the ACK while more durable events arrive.
+        yield* PubSub.publishAll(pubsub, events.slice(1));
+        yield* (yield* Deferred.await(subscribed)).shutdownHook.await;
+        const overflow = yield* pull.pipe(Effect.result);
+        expect(overflow._tag).toBe("Failure");
+        if (overflow._tag === "Failure")
+          expect(overflow.failure._tag).toBe("LiveStreamBufferError");
 
-        const fresh = yield* bufferLiveEvents(attach, { maxItems: 1 });
-        yield* PubSub.publish(pubsub, first);
-        expect(yield* fresh.pipe(Stream.take(1), Stream.runCollect)).toEqual([first]);
+        const afterSequence = received.at(-1)!.sequence;
+        const resumed = yield* replayAndBufferProjectedLiveEvents(
+          {
+            project: (event: Event) => event,
+            subscribe: PubSub.subscribe(pubsub),
+            afterSequence,
+            latestSequence: Effect.succeed(3),
+            replay: (throughSequence) =>
+              Stream.fromIterable(
+                events.filter(
+                  (event) => event.sequence > afterSequence && event.sequence <= throughSequence,
+                ),
+              ),
+          },
+          limits,
+        ).pipe(Stream.take(2), Stream.runCollect);
+        expect([...received, ...resumed]).toEqual(events);
+        expect(yield* PubSub.size(pubsub)).toBe(0);
+      }),
+  );
+
+  it.effect("lets a fast reader replay a database page larger than both buffer limits", () =>
+    Effect.gen(function* () {
+      const pubsub = yield* PubSub.unbounded<Event>();
+      const events = Array.from({ length: 20 }, (_, index) => ({
+        sequence: index + 1,
+        text: "historical event",
+      }));
+      const replayed = yield* replayAndBufferProjectedLiveEvents(
+        {
+          project: (event: Event) => event,
+          subscribe: PubSub.subscribe(pubsub),
+          latestSequence: Effect.succeed(20),
+          replay: () => Stream.fromIterable(events),
+        },
+        { maxItems: 2, maxSerializedBytes: 100 },
+      ).pipe(Stream.take(20), Stream.runCollect);
+      expect(replayed).toEqual(events);
+      expect(yield* PubSub.size(pubsub)).toBe(0);
+    }),
+  );
+
+  it.effect(
+    "filters unrelated events before buffering and deduplicates the replay/live overlap",
+    () =>
+      Effect.gen(function* () {
+        const pubsub = yield* PubSub.unbounded<Event>();
+        const highWaterStarted = yield* Deferred.make<void>();
+        const highWater = yield* Deferred.make<number>();
+        const first = { sequence: 1, text: "first", threadId: "selected" };
+        const unrelatedReplay = { sequence: 0, text: "unrelated replay", threadId: "other" };
+        const overlap = { sequence: 2, text: "overlap", threadId: "selected" };
+        const last = { sequence: 10, text: "last", threadId: "selected" };
+        const reader = yield* replayAndBufferProjectedLiveEvents(
+          {
+            project: (event: Event) => event,
+            subscribe: PubSub.subscribe(pubsub),
+            latestSequence: Deferred.succeed(highWaterStarted, undefined).pipe(
+              Effect.andThen(Deferred.await(highWater)),
+            ),
+            replay: () => Stream.make(unrelatedReplay, first, overlap),
+            filter: (event) => event.threadId === "selected",
+          },
+          { maxItems: 4 },
+        ).pipe(Stream.take(3), Stream.runCollect, Effect.forkScoped);
+        yield* Deferred.await(highWaterStarted);
+        yield* PubSub.publishAll(pubsub, [
+          overlap,
+          ...Array.from({ length: 6 }, (_, index) => ({
+            sequence: index + 3,
+            text: "unrelated",
+            threadId: "other",
+          })),
+          last,
+        ]);
+        yield* Deferred.succeed(highWater, 2);
+        expect(yield* Fiber.join(reader)).toEqual([first, overlap, last]);
+        expect(yield* PubSub.size(pubsub)).toBe(0);
       }),
   );
 });

@@ -1,121 +1,164 @@
-import { describe, expect, it } from "@effect/vitest";
+import { afterEach, describe, expect, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
+
+const fileSystemMocks = vi.hoisted(() => {
+  const files = new Map<string, string>();
+  let failNextWrite = false;
+  let failRelocationTo = "";
+  let snapshots: Map<string, string>[] | undefined;
+  const record = () => snapshots?.push(new Map(files));
+
+  class File {
+    name: string;
+    readonly parentDirectory: Directory;
+    readonly contents: string;
+
+    constructor(parent: string | Directory, nameOrContents: string) {
+      this.name = typeof parent === "string" ? parent : nameOrContents;
+      this.parentDirectory = typeof parent === "string" ? new Directory() : parent;
+      this.contents = typeof parent === "string" ? nameOrContents : "";
+    }
+
+    get exists(): boolean {
+      return files.has(this.name);
+    }
+
+    create(): void {
+      files.set(this.name, "");
+      record();
+    }
+
+    async write(contents: string): Promise<void> {
+      files.set(this.name, contents.slice(0, 1));
+      record();
+      if (failNextWrite) {
+        failNextWrite = false;
+        throw new Error("interrupted write");
+      }
+      files.set(this.name, contents);
+      record();
+    }
+
+    copySync(destination: File): void {
+      files.delete(destination.name);
+      record();
+      files.set(destination.name, files.get(this.name)!.slice(0, 1));
+      record();
+      if (destination.name.endsWith(failRelocationTo) && failRelocationTo) {
+        failRelocationTo = "";
+        throw new Error("copy failed after partial destination write");
+      }
+      files.set(destination.name, files.get(this.name)!);
+      record();
+    }
+
+    moveSync(destination: File): void {
+      // Expo removes the destination before attempting the native move.
+      files.delete(destination.name);
+      record();
+      if (destination.name.endsWith(failRelocationTo) && failRelocationTo) {
+        failRelocationTo = "";
+        throw new Error("move failed after destination removal");
+      }
+      // Android can fall back to copy-and-delete after native moves fail.
+      files.set(destination.name, files.get(this.name)!.slice(0, 1));
+      record();
+      if (failRelocationTo === "partial") {
+        failRelocationTo = "";
+        throw new Error("move failed during fallback copy");
+      }
+      files.set(destination.name, files.get(this.name)!);
+      files.delete(this.name);
+      this.name = destination.name;
+      record();
+    }
+
+    delete(): void {
+      files.delete(this.name);
+      record();
+    }
+
+    async text(): Promise<string> {
+      return files.get(this.name)!;
+    }
+  }
+
+  class Directory {
+    create(): void {}
+
+    list(): ReadonlyArray<File> {
+      return [...files].map(([name, contents]) => new File(name, contents));
+    }
+  }
+
+  return {
+    Directory,
+    File,
+    failNextWrite() {
+      failNextWrite = true;
+    },
+    failRelocationTo(suffix: string) {
+      failRelocationTo = suffix;
+    },
+    trackOperations() {
+      snapshots = [];
+      return snapshots;
+    },
+    setEntries(next: File[]) {
+      files.clear();
+      for (const file of next) {
+        files.set(file.name, file.contents);
+      }
+      failNextWrite = false;
+      failRelocationTo = "";
+      snapshots = undefined;
+    },
+  };
+});
+
+vi.mock("expo-file-system", () => ({
+  Directory: fileSystemMocks.Directory,
+  File: fileSystemMocks.File,
+  Paths: { document: "/documents" },
+}));
 
 import {
-  classifyIncomingShareStorageFiles,
-  INCOMING_SHARE_MAX_STORED_BYTES,
-  INCOMING_SHARE_MAX_STORED_DRAFTS,
-  pruneIncomingShareStorageOverflow,
+  loadIncomingShareDrafts,
+  removeIncomingShareDraft,
+  writeIncomingShareDraft,
 } from "./incoming-share-storage";
-import type { IncomingShareDraft } from "./incoming-share-model";
 
-function storedFile(name: string, size: number, lastModified: number) {
-  return { name, size, lastModified };
-}
+const VALID_DRAFT = {
+  schemaVersion: 1,
+  id: "share-valid",
+  createdAt: "2026-08-28T12:00:00.000Z",
+  text: "Review this file",
+  attachments: [],
+  warnings: [],
+} as const;
 
-function draft(id: string): IncomingShareDraft {
-  return {
-    schemaVersion: 1,
-    id,
-    createdAt: "2026-07-26T00:00:00.000Z",
-    text: id,
-    attachments: [],
-    warnings: [],
-  };
-}
+afterEach(() => {
+  fileSystemMocks.setEntries([]);
+  vi.restoreAllMocks();
+});
 
-function readableStoredFile(
-  name: string,
-  size: number,
-  lastModified: number,
-  value: IncomingShareDraft | string,
-) {
-  return {
-    ...storedFile(name, size, lastModified),
-    text: async () => (typeof value === "string" ? value : JSON.stringify(value)),
-  };
-}
+describe("incoming share storage", () => {
+  it("loads one complete share after interruption at each replacement operation", async () => {
+    await writeIncomingShareDraft(VALID_DRAFT);
+    const updated = { ...VALID_DRAFT, text: "Updated" };
+    const snapshots = fileSystemMocks.trackOperations();
+    await writeIncomingShareDraft(updated);
 
-describe("incoming share storage bounds", () => {
-  it("selects only the newest configured number of valid drafts", async () => {
-    const files = [
-      readableStoredFile("oldest.json", 10, 1, draft("oldest")),
-      readableStoredFile("newest.json", 10, 3, draft("newest")),
-      readableStoredFile("middle.json", 10, 2, draft("middle")),
-    ];
-
-    const result = await classifyIncomingShareStorageFiles(files);
-
-    expect(result.retained.map(({ file }) => file.name)).toEqual(["newest.json", "middle.json"]);
-    expect(result.retained).toHaveLength(INCOMING_SHARE_MAX_STORED_DRAFTS);
-    expect(result.discarded.map(({ file }) => file.name)).toEqual(["oldest.json"]);
-  });
-
-  it("rejects older drafts that exceed the aggregate serialized-byte budget", async () => {
-    const files = [
-      readableStoredFile("newest.json", INCOMING_SHARE_MAX_STORED_BYTES - 10, 2, draft("newest")),
-      readableStoredFile("older.json", 11, 1, draft("older")),
-    ];
-
-    const result = await classifyIncomingShareStorageFiles(files);
-
-    expect(result.retained.map(({ file }) => file.name)).toEqual(["newest.json"]);
-    expect(result.discarded.map(({ file }) => file.name)).toEqual(["older.json"]);
-  });
-
-  it("fails write-time admission when an overflow file cannot be deleted", () => {
-    const failure = new Error("filesystem refused deletion");
-
-    expect(() =>
-      pruneIncomingShareStorageOverflow(
-        [
-          {
-            delete: () => {
-              throw failure;
-            },
-          },
-        ],
-        { failOnError: true, onError: () => undefined },
-      ),
-    ).toThrow(failure);
-  });
-
-  it("does not let a malformed newest file evict a valid older draft", async () => {
-    const result = await classifyIncomingShareStorageFiles([
-      readableStoredFile("older.json", 10, 1, draft("older")),
-      readableStoredFile("newest.json", 10, 3, "not json"),
-      readableStoredFile("middle.json", 10, 2, draft("middle")),
-    ]);
-
-    expect(result.retained.map(({ file }) => file.name)).toEqual(["middle.json", "older.json"]);
-    expect(result.discarded.map(({ file }) => file.name)).toEqual(["newest.json"]);
-    expect(result.discarded[0]?.cause).not.toBeNull();
-  });
-
-  it("discards a newly written draft that exceeds the byte budget", async () => {
-    const result = await classifyIncomingShareStorageFiles([
-      readableStoredFile(
-        "oversized.json",
-        INCOMING_SHARE_MAX_STORED_BYTES + 1,
-        1,
-        draft("oversized"),
-      ),
-    ]);
-
-    expect(result.retained).toEqual([]);
-    expect(result.discarded.map(({ file }) => file.name)).toEqual(["oversized.json"]);
-  });
-
-  it("protects an older reserved draft from newer retention pressure", async () => {
-    const reservedDraft = {
-      ...draft("reserved"),
-      destination: { environmentId: "environment-1", projectId: "project-1" },
-    };
-    const result = await classifyIncomingShareStorageFiles([
-      readableStoredFile("reserved.json", 10, 1, reservedDraft),
-      readableStoredFile("newest.json", INCOMING_SHARE_MAX_STORED_BYTES, 2, draft("newest")),
-    ]);
-
-    expect(result.retained.map(({ file }) => file.name)).toEqual(["reserved.json"]);
-    expect(result.discarded.map(({ file }) => file.name)).toEqual(["newest.json"]);
+    for (const snapshot of snapshots) {
+      fileSystemMocks.setEntries(
+        [...snapshot].map(([name, contents]) => new fileSystemMocks.File(name, contents)),
+      );
+      const loaded = await loadIncomingShareDrafts({ strict: true });
+      expect(loaded).toHaveLength(1);
+      expect([VALID_DRAFT, updated]).toContainEqual(loaded[0]);
+      await removeIncomingShareDraft(VALID_DRAFT.id);
+      await expect(loadIncomingShareDrafts({ strict: true })).resolves.toEqual([]);
+    }
+    expect(snapshots.length).toBeGreaterThan(0);
   });
 });

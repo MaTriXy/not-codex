@@ -1,41 +1,32 @@
-import type { ThreadId } from "@notcodex/contracts";
+import type { ThreadId } from "@notcodex/contracts/baseSchemas";
+import * as KeyedLock from "@notcodex/shared/KeyedLock";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import * as FiberSet from "effect/FiberSet";
+import * as Layer from "effect/Layer";
 import * as Semaphore from "effect/Semaphore";
 
-// Start each waiter immediately to retain FIFO order per thread. Take a global
-// permit only after acquiring the thread, so a busy session cannot starve others.
-export const makeThreadCommandExecutor = Effect.gen(function* () {
-  const fibers = yield* FiberSet.make<void, never>();
-  const capacity = yield* Semaphore.make(16);
-  const withThread = makeThreadLock();
-  const run = <R>(id: ThreadId, task: Effect.Effect<void, never, R>) =>
-    FiberSet.run(fibers, withThread(id, capacity.withPermit(task)), {
-      startImmediately: true,
-    }).pipe(Effect.asVoid);
-  return { run, drain: FiberSet.awaitEmpty(fibers) };
+export class ThreadCommandExecutor extends Context.Service<
+  ThreadCommandExecutor,
+  KeyedLock.KeyedLock<ThreadId> & {
+    /**
+     * One thread deletion plans and commits at a time: each decides what its deleted fork
+     * sources keep for the forks still alive. A fork takes it too, as it can add to what is kept.
+     * Take it before any thread lock.
+     */
+    readonly withDeletionLock: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
+  }
+>()("notcodex/orchestration-v2/ThreadCommandExecutor") {}
+
+export const make = Effect.gen(function* () {
+  const deletion = yield* Semaphore.make(1);
+  return ThreadCommandExecutor.of({
+    ...(yield* KeyedLock.make<ThreadId>()),
+    withDeletionLock: Effect.fn("ThreadCommandExecutor.withDeletionLock")(function* <A, E, R>(
+      effect: Effect.Effect<A, E, R>,
+    ) {
+      return yield* deletion.withPermit(effect);
+    }),
+  });
 });
 
-export function makeThreadLock() {
-  const locks = new Map<ThreadId, { semaphore: Semaphore.Semaphore; users: number }>();
-  const acquire = (id: ThreadId) =>
-    Effect.sync(() => {
-      const existing = locks.get(id);
-      if (existing) {
-        existing.users++;
-        return existing;
-      }
-      const entry = { semaphore: Semaphore.makeUnsafe(1), users: 1 };
-      locks.set(id, entry);
-      return entry;
-    });
-  return <A, E, R>(id: ThreadId, task: Effect.Effect<A, E, R>) =>
-    Effect.acquireUseRelease(
-      acquire(id),
-      ({ semaphore }) => semaphore.withPermit(task),
-      (entry) =>
-        Effect.sync(() => {
-          if (--entry.users === 0) locks.delete(id);
-        }),
-    );
-}
+export const layer = Layer.effect(ThreadCommandExecutor, make);

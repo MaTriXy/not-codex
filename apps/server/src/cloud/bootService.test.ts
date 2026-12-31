@@ -1,1160 +1,1570 @@
-// @effect-diagnostics nodeBuiltinImport:off - service fixtures materialize package trees.
-import * as NodeFS from "node:fs";
-import * as NodePath from "node:path";
-
+import { DESKTOP_UPDATE_RESTART_MARKER_FILE } from "@notcodex/contracts/desktopBootstrap";
+import * as NodeSqlite from "node:sqlite";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, it } from "@effect/vitest";
+import { expect, it } from "@effect/vitest";
+import * as HostProcess from "@notcodex/shared/HostProcess";
+import * as Clock from "effect/Clock";
 import * as ConfigProvider from "effect/ConfigProvider";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
-import * as PlatformError from "effect/PlatformError";
-import * as Schema from "effect/Schema";
-import * as TestClock from "effect/testing/TestClock";
-import * as ChildProcessSpawner from "effect/unstable/process/ChildProcessSpawner";
-
-import {
-  HostProcessExecutablePath,
-  HostProcessPlatform,
-  HostProcessUserId,
-} from "@notcodex/shared/hostProcess";
+import * as CliError from "effect/cli/CliError";
+import * as HttpClient from "effect/http/HttpClient";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ProcessRunner from "../processRunner.ts";
+import { restoreMarkerPath, serviceLauncherLockPath } from "../serviceLauncher.ts";
 import * as BootService from "./bootService.ts";
 import { pinnedRuntimePaths } from "./pinnedRuntime.ts";
-import { clearServiceRestartHandoff, serviceRestartHandoffExists } from "./serviceLifecycle.ts";
+import { runServicePreflight } from "./servicePreflight.ts";
+import { RESTORE_OOMD_WATCH_SCRIPT } from "./userManagerOom.ts";
+import {
+  decodeServiceUnit,
+  disabledServiceTask,
+  parseServiceState,
+  serviceTaskIsDisabled,
+  SERVICE_ENV_FILE,
+  SERVICE_LAUNCHER_PROTOCOL,
+  SERVICE_RESTART_PENDING_FILE,
+  serviceStateHasPendingUpdate,
+} from "./serviceProtocol.ts";
 
-const isUnsupportedError = Schema.is(BootService.BootServiceUnsupportedError);
-const isCommandError = Schema.is(BootService.BootServiceCommandError);
-const isInstallError = Schema.is(BootService.BootServiceInstallError);
-const isRuntimeBusyError = Schema.is(BootService.BootServiceRuntimeBusyError);
-const isProfileConflictError = Schema.is(BootService.BootServiceProfileConflictError);
+const SCHTASKS = "D:\\WinNT\\System32\\schtasks.exe";
+const TASKKILL = "D:\\WinNT\\System32\\taskkill.exe";
+const POWERSHELL = "D:\\WinNT\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
 
-interface RecordedCommand {
-  readonly command: string;
-  readonly args: ReadonlyArray<string>;
-}
+const windowsTaskOptions = {
+  userId: "PC\\theo",
+  homeDir: "C:\\Users\\theo",
+  conhostPath: "C:\\Windows\\System32\\conhost.exe",
+};
 
-const makeRecordingRunnerLayer = (
-  commands: Array<RecordedCommand>,
-  options?: {
-    readonly failCommand?: string;
-    readonly failWhen?: (command: string, args: ReadonlyArray<string>) => boolean;
-    readonly stdoutWhen?: (command: string, args: ReadonlyArray<string>) => string | undefined;
-    readonly pinnedRuntime?: {
-      readonly fs: FileSystem.FileSystem;
-      readonly path: Path.Path;
-      readonly version: string;
-    };
-  },
-) =>
-  Layer.succeed(
-    ProcessRunner.ProcessRunner,
-    ProcessRunner.ProcessRunner.of({
-      run: (input) =>
-        Effect.gen(function* () {
-          assert.isUndefined(input.env);
-          const runtimeCommand =
-            input.command === "npm" ||
-            (input.args.at(-1) === "--version" && input.args[0] !== undefined);
-          if (!runtimeCommand || options?.pinnedRuntime) {
-            commands.push({ command: input.command, args: input.args });
-          }
-          if (input.command === "npm") {
-            const prefixIndex = input.args.indexOf("--prefix");
-            const stagingDir = input.args[prefixIndex + 1];
-            if (stagingDir === undefined) {
-              return yield* Effect.die("missing npm --prefix");
-            }
-            const entryPath = NodePath.join(
-              stagingDir,
-              "node_modules",
-              "notcodex",
-              "dist",
-              "bin.mjs",
-            );
-            NodeFS.mkdirSync(NodePath.dirname(entryPath), { recursive: true });
-            NodeFS.writeFileSync(entryPath, "export {};\n");
-            NodeFS.writeFileSync(
-              NodePath.join(NodePath.dirname(entryPath), "service-launcher.mjs"),
-              "export {};\n",
-            );
-            NodeFS.writeFileSync(
-              NodePath.join(stagingDir, ".test-version"),
-              `${input.args.at(-1)?.replace(/^notcodex@/, "") ?? ""}\n`,
-            );
-          }
-          const failed =
-            input.command === options?.failCommand ||
-            options?.failWhen?.(input.command, input.args) === true;
-          const defaultStdout =
-            input.args.at(-1) === "--version" && input.args[0] !== undefined
-              ? `notcodex v${NodeFS.readFileSync(
-                  NodePath.join(
-                    NodePath.dirname(
-                      NodePath.dirname(NodePath.dirname(NodePath.dirname(input.args[0]))),
-                    ),
-                    ".test-version",
-                  ),
-                  "utf8",
-                ).trim()}\n`
-              : input.command === "id" && input.args.join(" ") === "-u"
-                ? "1000\n"
-                : input.command === "ps" && input.args[0] === "-o"
-                  ? "315360000\n"
-                  : input.command === "loginctl" && input.args[0] === "show-user"
-                    ? "yes\n"
-                    : "";
-          return {
-            stdout: options?.stdoutWhen?.(input.command, input.args) ?? defaultStdout,
-            stderr: failed ? `${input.command} exploded` : "",
-            code: ChildProcessSpawner.ExitCode(failed ? 1 : 0),
-            timedOut: false,
-            stdoutTruncated: false,
-            stderrTruncated: false,
-          };
-        }),
-    }),
-  );
-
-const makeHost = (
-  _entry: string,
-  isProcessRunning?: (pid: number) => boolean,
-): BootService.BootServiceHost => ({
-  execPath: "/usr/local/bin/node",
-  ...(isProcessRunning ? { isProcessRunning } : {}),
+it.each([
+  ["a unit", "/home/theo/Not Codex Data/100%$x", BootService.renderBootServiceUnit],
+  [
+    "a plist",
+    "/Users/theo/a&b <c>",
+    (plan: BootService.BootServicePlan) =>
+      BootService.renderBootServicePlist(plan, { homeDir: "/Users/theo", environmentPath: "" }),
+  ],
+  [
+    "a task",
+    "C:\\Users\\theo\\Not Codex a&b <c>",
+    (plan: BootService.BootServicePlan) =>
+      BootService.renderBootServiceTask(plan, windowsTaskOptions),
+  ],
+] as const)("reads the launcher back out of %s", (_, baseDir, render) => {
+  const program = `${baseDir}/runtime/versions/1.2.3/notcodex`;
+  expect(
+    BootService.bootServiceProgramOf(
+      render({ program: [program, "__service-launcher"], baseDir, logPath: "/log", unitPath: "" }),
+    ),
+  ).toBe(program);
 });
 
-const provideHostRefs = (
-  home: string,
-  platform: NodeJS.Platform = "linux",
-  uid: number | undefined = 501,
-) =>
-  Effect.provide(
-    Layer.mergeAll(
-      Layer.succeed(HostProcessPlatform, platform),
-      Layer.succeed(HostProcessUserId, uid),
-      ConfigProvider.layer(ConfigProvider.fromEnv({ env: { HOME: home } })),
-    ),
-  );
+const macInstallerPath =
+  "/opt/homebrew/bin:/Users/theo/.npm-global/bin:/Users/theo/.nvm/versions/node/v22.16.0/bin:/usr/bin:/bin";
 
-const makeTestContext = Effect.fn("test.makeTestContext")(function* () {
+const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
+  platform: NodeJS.Platform = "linux",
+  installerPath = macInstallerPath,
+  xdgConfigHome?: string,
+  managerXdgConfigHome = xdgConfigHome,
+  installerPwd?: string,
+) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const root = yield* fs.makeTempDirectoryScoped({ prefix: "notcodex-boot-service-test-" });
-  // A real file for the stable-entry cases so status can confirm the entry
-  // point exists.
-  const stableEntry = path.join(root, "bin.mjs");
-  yield* fs.writeFileString(stableEntry, "#!/usr/bin/env node\n");
-  return {
-    fs,
-    path,
-    dirs: {
-      home: root,
-      baseDir: path.join(root, ".notcodex"),
-      logsDir: path.join(root, ".notcodex", "userdata", "logs"),
-      stableEntry,
-    },
-  };
-});
-
-type TestContext = Effect.Success<ReturnType<typeof makeTestContext>>;
-
-const writeLiveRuntimeFixture = Effect.fn("test.writeLiveRuntimeFixture")(function* (
-  context: TestContext,
-  options?: { readonly withUnit?: boolean },
-) {
-  const { dirs, fs, path } = context;
-  yield* TestClock.setTime(Date.parse("2026-07-27T00:00:00.000Z"));
-  const runtimeStatePath = path.join(dirs.baseDir, "userdata", "server-runtime.json");
-  yield* fs.makeDirectory(path.dirname(runtimeStatePath), { recursive: true });
-  yield* fs.writeFileString(
-    runtimeStatePath,
-    '{"version":1,"pid":4242,"host":"127.0.0.1","port":3773,"origin":"http://127.0.0.1:3773","startedAt":"2026-07-26T00:00:00.000Z"}\n',
+  const home = yield* fs.makeTempDirectoryScoped({ prefix: "notcodex-boot-service-test-" });
+  const managerUnitDir = path.join(
+    managerXdgConfigHome !== undefined && path.isAbsolute(managerXdgConfigHome)
+      ? managerXdgConfigHome
+      : path.join(home, ".config"),
+    "systemd",
+    "user",
   );
-  if (options?.withUnit) {
-    const unitPath = path.join(dirs.home, ".config", "systemd", "user", "notcodex.service");
-    yield* fs.makeDirectory(path.dirname(unitPath), { recursive: true });
-    yield* fs.writeFileString(
-      unitPath,
-      `[Service]\nEnvironment=NOT_CODEX_HOME=${dirs.baseDir}\nExecStart=/old/notcodex serve\n`,
+  const baseDir = path.join(home, ".notcodex");
+  const statePath = path.join(baseDir, "runtime", "service-state.json");
+  const runtime = pinnedRuntimePaths(path, baseDir, "1.2.3", platform);
+  yield* fs.makeDirectory(path.dirname(runtime.entryPath), { recursive: true });
+  yield* fs.writeFileString(runtime.entryPath, "#!/bin/sh\n", { mode: 0o755 });
+  yield* fs.writeFileString(runtime.sentinelPath, "1.2.3\n");
+
+  const markersAtStop: boolean[] = [];
+  const markersAtPreparation: boolean[] = [];
+  const commands: string[] = [];
+  const invocations: ProcessRunner.ProcessRunInput[] = [];
+  const timeouts = new Map<string, unknown>();
+  const control: {
+    failCommand: string | undefined;
+    interruptCommand?: string;
+    stateAfterStop?: string;
+    /** `undefined` makes `loginctl show-user` fail, as when logind does not know the user. */
+    linger: string | undefined;
+    managerReachable: boolean;
+    lingerStartsManager: boolean;
+    enabled: boolean;
+    active: boolean;
+    /** A Windows launcher: it holds its lock until its task ends. */
+    launcher?: { readonly close: () => void };
+    /** Task Scheduler's own copy of the task. */
+    task?: { xml: string; enabled: boolean };
+    /** A task whose record is damaged reads as missing, yet fails `/Create /F` until `/Delete`. */
+    taskUnloadable?: boolean;
+    /** What Win32_Process lists for the launcher query. */
+    processes?: ReadonlyArray<object>;
+  } = {
+    failCommand: undefined,
+    linger: "yes",
+    managerReachable: true,
+    lingerStartsManager: true,
+    enabled: true,
+    active: true,
+  };
+  const runner = ProcessRunner.ProcessRunner.of({
+    run: Effect.fn("test.run_boot_service_command")(function* (
+      input: ProcessRunner.ProcessRunInput,
+    ) {
+      const command = `${input.command} ${input.args.join(" ")}`;
+      commands.push(command);
+      const marker = path.join(baseDir, "runtime", DESKTOP_UPDATE_RESTART_MARKER_FILE);
+      if (
+        command === "systemctl --user stop notcodex.service" ||
+        command === "systemctl --user disable --now notcodex.service" ||
+        command === "systemctl --user restart --no-block notcodex.service" ||
+        command.startsWith("launchctl bootout --wait ") ||
+        (input.command === SCHTASKS && input.args[0] === "/End")
+      ) {
+        markersAtStop.push(yield* fs.exists(marker));
+      }
+      if (
+        command === "systemctl --user daemon-reload" ||
+        (input.command === SCHTASKS && input.args[0] === "/Create")
+      ) {
+        markersAtPreparation.push(yield* fs.exists(marker));
+      }
+      if (command === control.interruptCommand) return yield* Effect.interrupt;
+      invocations.push(input);
+      timeouts.set(command, input.timeout);
+      const failed =
+        command === control.failCommand ||
+        (control.taskUnloadable === true &&
+          input.command === SCHTASKS &&
+          input.args[0] === "/Create");
+      if (!failed && command.startsWith("loginctl enable-linger --no-ask-password ")) {
+        control.linger = "yes";
+        control.managerReachable ||= control.lingerStartsManager;
+      }
+      if (
+        !failed &&
+        (command === "systemctl --user enable notcodex.service" ||
+          command.startsWith("launchctl enable "))
+      ) {
+        control.enabled = true;
+      }
+      const taskMissing =
+        input.command === SCHTASKS &&
+        input.args[0] !== "/Create" &&
+        control.task === undefined &&
+        !(input.args[0] === "/Delete" && control.taskUnloadable === true);
+      if (input.command === SCHTASKS && !failed) {
+        if (input.args[0] === "/Create") {
+          const xml = decodeServiceUnit(yield* fs.readFile(input.args[2] ?? ""));
+          control.task = { xml, enabled: !serviceTaskIsDisabled(xml) };
+        }
+        if (control.task !== undefined && input.args[0] === "/Change") {
+          control.task.enabled = input.args.includes("/ENABLE");
+        }
+        if (input.args[0] === "/Delete") {
+          delete control.task;
+          control.taskUnloadable = false;
+        }
+        // Ending a task that is not registered does not reach a launcher it started.
+        if (input.args[0] === "/End" && !taskMissing) control.launcher?.close();
+      }
+      if (command === `${TASKKILL} /PID 4242 /F`) control.launcher?.close();
+      if (
+        !failed &&
+        (command.startsWith("systemctl --user restart ") ||
+          command.startsWith("launchctl bootstrap "))
+      ) {
+        control.active = true;
+      }
+      // The manager loads units only from its own unit directory.
+      const unitOutsideManager =
+        command === "systemctl --user enable notcodex.service" &&
+        !(yield* fs.exists(path.join(managerUnitDir, "notcodex.service")));
+      // A timed-out stop may still stop the service.
+      if (
+        command === "systemctl --user stop notcodex.service" ||
+        command.startsWith("launchctl bootout --wait ")
+      ) {
+        control.active = false;
+      }
+      if (
+        control.stateAfterStop !== undefined &&
+        (command === "systemctl --user stop notcodex.service" ||
+          command.startsWith("launchctl bootout --wait "))
+      ) {
+        yield* fs.writeFileString(statePath, control.stateAfterStop);
+      }
+      return {
+        stdout:
+          input.command === POWERSHELL
+            ? JSON.stringify(control.processes ?? [])
+            : input.command === "busctl"
+              ? JSON.stringify({
+                  type: "as",
+                  data: [
+                    "/usr/lib/systemd/user",
+                    `${managerUnitDir}.control`,
+                    "/run/user/501/systemd/transient",
+                    managerUnitDir,
+                    "/etc/systemd/user",
+                  ],
+                })
+              : input.args[0] === "__service-preflight"
+                ? JSON.stringify(
+                    runServicePreflight({
+                      version: /versions[\\/]([^\\/]+)[\\/]/.exec(input.command)?.[1] ?? "1.2.3",
+                      databasePath: input.args[2]!,
+                      launcherProtocol: Number(input.args[4]),
+                    }),
+                  )
+                : input.command === SCHTASKS && input.args.includes("/XML")
+                  ? control.task?.enabled === false
+                    ? disabledServiceTask(control.task.xml)
+                    : (control.task?.xml ?? "")
+                  : input.command === "loginctl" && input.args[0] === "show-user"
+                    ? `${control.linger ?? ""}\n`
+                    : input.command === "launchctl" && input.args[0] === "print-disabled"
+                      ? `disabled services = {\n\t"${BootService.BOOT_SERVICE_LAUNCHD_LABEL}" => ${control.enabled ? "enabled" : "disabled"}\n}\n`
+                      : input.args[1] === "is-enabled"
+                        ? control.enabled
+                          ? "enabled\n"
+                          : "disabled\n"
+                        : "",
+        stderr: "",
+        code: ChildProcessSpawner.ExitCode(
+          taskMissing && input.args.includes("/HRESULT")
+            ? 0x80070002
+            : failed ||
+                taskMissing ||
+                unitOutsideManager ||
+                ((command === "systemctl --user show-environment" || input.command === "busctl") &&
+                  !control.managerReachable) ||
+                (input.command === "loginctl" &&
+                  input.args[0] === "show-user" &&
+                  control.linger === undefined) ||
+                (input.args[1] === "is-active" && !control.active) ||
+                (input.args[1] === "is-enabled" && !control.enabled)
+              ? 1
+              : input.command === "launchctl" && input.args[0] === "print" && !control.active
+                ? 113
+                : 0,
+        ),
+        timedOut: false,
+        stdoutTruncated: false,
+        stderrTruncated: false,
+        stdoutInvalidUtf8: false,
+        stderrInvalidUtf8: false,
+      };
+    }, Effect.orDie),
+  });
+  const makeService = (
+    environmentPath: string | undefined = installerPath,
+    cliVersion = "1.2.3",
+    serviceBaseDir = baseDir,
+    insideService = false,
+    hostExecPath = "/usr/bin/notcodex",
+    underSudo = false,
+  ) =>
+    Effect.gen(function* () {
+      const paths = pinnedRuntimePaths(path, serviceBaseDir, cliVersion, platform);
+      yield* fs.makeDirectory(path.dirname(paths.entryPath), { recursive: true });
+      yield* fs.writeFileString(paths.entryPath, "#!/bin/sh\n", { mode: 0o755 });
+      yield* fs.writeFileString(paths.sentinelPath, `${cliVersion}\n`);
+      return yield* BootService.make({
+        baseDir: serviceBaseDir,
+        logsDir: path.join(serviceBaseDir, "userdata", "logs"),
+        cliVersion,
+        host: { execPath: hostExecPath },
+      });
+    }).pipe(
+      Effect.provideService(ProcessRunner.ProcessRunner, runner),
+      Effect.provide(
+        Layer.mergeAll(
+          Layer.succeed(HostProcess.Platform, platform),
+          Layer.succeed(HostProcess.UserId, underSudo ? 0 : 501),
+          Layer.succeed(HostProcess.ExecutablePath, hostExecPath),
+          Layer.succeed(
+            HttpClient.HttpClient,
+            HttpClient.make(() => Effect.die("no release download expected")),
+          ),
+          ConfigProvider.layer(
+            ConfigProvider.fromEnv({
+              env: {
+                HOME: home,
+                ...(xdgConfigHome === undefined ? {} : { XDG_CONFIG_HOME: xdgConfigHome }),
+                USERPROFILE: home,
+                LOCALAPPDATA: path.join(home, "AppData", "Local"),
+                USERDOMAIN: "PC",
+                windir: "D:\\WinNT",
+                USERNAME: "theo",
+                ...(installerPwd === undefined ? {} : { PWD: installerPwd }),
+                ...(environmentPath === undefined || environmentPath === ""
+                  ? {}
+                  : { PATH: environmentPath }),
+                ...(insideService
+                  ? {
+                      NOT_CODEX_CORE_BOOT_SERVICE_UNIT:
+                        platform === "win32"
+                          ? "notcodex-task.xml"
+                          : platform === "darwin"
+                            ? "com.notcodex.notcodex.service.plist"
+                            : "notcodex.service",
+                    }
+                  : {}),
+                ...(underSudo ? { SUDO_USER: "julius" } : {}),
+              },
+            }),
+          ),
+        ),
+      ),
     );
-  }
-  return runtimeStatePath;
-});
-
-it("renders a systemd unit with absolute paths and append-mode logging", () => {
-  const unit = BootService.renderBootServiceUnit({
-    nodePath: "/usr/local/bin/node",
-    launcherPath: "/home/theo/.notcodex/runtime/service-launcher.mjs",
-    baseDir: "/home/theo/.notcodex",
-    logPath: "/home/theo/.notcodex/userdata/logs/boot-service.log",
-    unitPath: "/home/theo/.config/systemd/user/notcodex.service",
-    connectEnvironment: {
-      NOT_CODEX_RELAY_URL: "https://relay.example.test",
-      NOT_CODEX_CLERK_PUBLISHABLE_KEY: "pk_test_example",
-      NOT_CODEX_CLERK_CLI_OAUTH_CLIENT_ID: "oauth_example",
-      NOT_CODEX_HOSTED_APP_URL: "https://app.example.test",
-    },
-  });
-
-  assert.equal(
-    unit,
-    [
-      "[Unit]",
-      "Description=Not Codex server (Not Codex Connect)",
-      "StartLimitIntervalSec=300",
-      "StartLimitBurst=5",
-      "",
-      "[Service]",
-      "Type=simple",
-      "WorkingDirectory=%h",
-      "UMask=0077",
-      "Environment=NOT_CODEX_HOME=/home/theo/.notcodex",
-      "Environment=NOT_CODEX_RELAY_URL=https://relay.example.test",
-      "Environment=NOT_CODEX_CLERK_PUBLISHABLE_KEY=pk_test_example",
-      "Environment=NOT_CODEX_CLERK_CLI_OAUTH_CLIENT_ID=oauth_example",
-      "Environment=NOT_CODEX_HOSTED_APP_URL=https://app.example.test",
-      "ExecStart=/usr/local/bin/node /home/theo/.notcodex/runtime/service-launcher.mjs",
-      "KillMode=mixed",
-      "OOMPolicy=continue",
-      "Restart=always",
-      "RestartSec=5",
-      "StandardOutput=append:/home/theo/.notcodex/userdata/logs/boot-service.log",
-      "StandardError=append:/home/theo/.notcodex/userdata/logs/boot-service.log",
-      "",
-      "[Install]",
-      "WantedBy=default.target",
-      "",
-    ].join("\n"),
-  );
-});
-
-it("renders a launchd plist with escaped paths and connect environment", () => {
-  const plan: BootService.BootServicePlan = {
-    nodePath: "/Users/me/Node & Tools/node",
-    launcherPath: "/Users/me/Not Codex/service-launcher.mjs",
-    baseDir: "/Users/me/Not Codex <data>",
-    logPath: "/Users/me/Not Codex <data>/logs/boot.log",
-    unitPath: "/Users/me/Library/LaunchAgents/com.notcodex.notcodex.service.plist",
-    connectEnvironment: {
-      NOT_CODEX_RELAY_URL: "https://relay.example.test/?a=1&b=2",
-    },
+  const service = yield* makeService();
+  return {
+    service,
+    makeService,
+    fs,
+    home,
+    baseDir,
+    statePath,
+    commands,
+    invocations,
+    timeouts,
+    markersAtStop,
+    markersAtPreparation,
+    control,
+    runtime,
   };
-  const plist = BootService.renderBootServicePlist(plan, {
-    homeDir: "/Users/me",
-    environmentPath: "/Users/me/Tools & <Scripts>:/usr/bin",
-  });
-
-  assert.include(plist, "<string>/Users/me/Node &amp; Tools/node</string>");
-  assert.include(plist, "<string>/Users/me/Not Codex &lt;data&gt;</string>");
-  assert.include(plist, "<key>NOT_CODEX_RELAY_URL</key>");
-  assert.include(plist, "<key>PATH</key>");
-  assert.include(plist, "<string>/Users/me/Tools &amp; &lt;Scripts&gt;:/usr/bin</string>");
-  assert.include(plist, "<string>https://relay.example.test/?a=1&amp;b=2</string>");
-  assert.isTrue(BootService.bootServiceUnitBelongsToBaseDir(plist, plan.baseDir));
-  assert.isFalse(BootService.bootServiceUnitBelongsToBaseDir(plist, "/Users/me/other"));
 });
 
-it("quotes systemd values containing spaces and escapes percent specifiers", () => {
-  assert.equal(BootService.quoteSystemdValue("/plain/path"), "/plain/path");
-  assert.equal(
-    BootService.quoteSystemdValue("/home/me/Not Codex Data"),
-    '"/home/me/Not Codex Data"',
-  );
-  assert.equal(BootService.quoteSystemdValue("/opt/100%cpu"), "/opt/100%%cpu");
-
-  const unit = BootService.renderBootServiceUnit({
-    nodePath: "/home/me/my tools/node",
-    launcherPath: "/home/me/Not Codex Data/service-launcher.mjs",
-    baseDir: "/home/me/Not Codex Data",
-    logPath: "/home/me/100%logs/boot.log",
-    unitPath: "/home/me/.config/systemd/user/notcodex.service",
-  });
-  assert.include(
-    unit,
-    'ExecStart="/home/me/my tools/node" "/home/me/Not Codex Data/service-launcher.mjs"',
-  );
-  assert.include(unit, 'Environment="NOT_CODEX_HOME=/home/me/Not Codex Data"');
-  // append: paths take the rest of the line literally (spaces are fine,
-  // quoting is not), but % still goes through specifier expansion.
-  assert.include(unit, "StandardOutput=append:/home/me/100%%logs/boot.log");
-  assert.include(unit, "StandardError=append:/home/me/100%%logs/boot.log");
-});
-
-it("scopes systemd unit ownership to its NOT_CODEX_HOME profile", () => {
-  const ownedBaseDir = "/home/me/Not Codex 100%";
-  const unit = BootService.renderBootServiceUnit({
-    nodePath: "/usr/local/bin/node",
-    launcherPath: "/home/me/Not Codex 100%/runtime/service-launcher.mjs",
-    baseDir: ownedBaseDir,
-    logPath: `${ownedBaseDir}/userdata/logs/boot-service.log`,
-    unitPath: "/home/me/.config/systemd/user/notcodex.service",
-  });
-
-  assert.isTrue(BootService.bootServiceUnitBelongsToBaseDir(unit, ownedBaseDir));
-  assert.isFalse(
-    BootService.bootServiceUnitBelongsToBaseDir(unit, "/home/me/Another Not Codex Profile"),
-  );
-});
-
-it("flags package-manager cache entry points as ephemeral", () => {
-  assert.isTrue(
-    BootService.isEphemeralCacheEntry(
-      "/home/theo/.npm/_npx/abc123/node_modules/notcodex/dist/bin.mjs",
-    ),
-  );
-  assert.isTrue(
-    BootService.isEphemeralCacheEntry("C:\\Users\\theo\\AppData\\npm-cache\\_npx\\abc\\bin.mjs"),
-  );
-  assert.isTrue(
-    BootService.isEphemeralCacheEntry(
-      "/home/theo/.cache/pnpm/dlx/abc/node_modules/notcodex/dist/bin.mjs",
-    ),
-  );
-  assert.isTrue(
-    BootService.isEphemeralCacheEntry("/home/theo/.bun/install/cache/notcodex@0.0.27/dist/bin.mjs"),
-  );
-  assert.isFalse(
-    BootService.isEphemeralCacheEntry("/usr/local/lib/node_modules/notcodex/dist/bin.mjs"),
-  );
-  assert.isFalse(
-    BootService.isEphemeralCacheEntry(
-      "/home/theo/dev/pnpm/dlx-tools/notcodex/node_modules/notcodex/dist/bin.mjs",
-    ),
-  );
-  assert.isFalse(
-    BootService.isEphemeralCacheEntry(
-      "/home/theo/.notcodex/runtime/versions/0.0.27/node_modules/notcodex/dist/bin.mjs",
-    ),
-  );
-});
-
-it("rejects a process whose elapsed lifetime is newer than persisted runtime state", () => {
-  const nowEpochMs = Date.parse("2026-07-27T10:00:00.000Z");
-  assert.isTrue(
-    BootService.isRuntimeProcessAgeConsistent({
-      runtimeStartedAt: "2026-07-27T09:59:00.000Z",
-      nowEpochMs,
-      processElapsedSeconds: "61\n",
-    }),
-  );
-  assert.isFalse(
-    BootService.isRuntimeProcessAgeConsistent({
-      runtimeStartedAt: "2026-07-27T09:59:00.000Z",
-      nowEpochMs,
-      processElapsedSeconds: "5\n",
-    }),
-  );
-  assert.isFalse(
-    BootService.isRuntimeProcessAgeConsistent({
-      runtimeStartedAt: "invalid",
-      nowEpochMs,
-      processElapsedSeconds: "61\n",
-    }),
-  );
-});
-
-it.layer(NodeServices.layer)("BootService", (it) => {
-  it.effect("clears the handoff marker when systemd rejects a restart", () =>
+it.layer(NodeServices.layer)("boot service install", (it) => {
+  it.effect("refuses an incompatible runtime before stopping or replacing the service", () =>
     Effect.gen(function* () {
-      const { dirs } = yield* makeTestContext();
-      const installCommands: Array<RecordedCommand> = [];
-      const installedService = yield* BootService.make({
-        baseDir: dirs.baseDir,
-        logsDir: dirs.logsDir,
-        cliVersion: "0.0.27",
-        host: makeHost(dirs.stableEntry),
-      }).pipe(
-        Effect.provide(makeRecordingRunnerLayer(installCommands)),
-        provideHostRefs(dirs.home),
+      const { service, fs, baseDir, statePath, markersAtStop } = yield* makeHarness();
+      yield* service.install();
+      const state = yield* fs.readFileString(statePath);
+      const path = yield* Path.Path;
+      const db = new NodeSqlite.DatabaseSync(path.join(baseDir, "userdata", "statev2.sqlite"));
+      db.exec(
+        "CREATE TABLE effect_sql_migrations (migration_id INTEGER PRIMARY KEY, name TEXT); INSERT INTO effect_sql_migrations VALUES (9999, 'FutureLayout')",
       );
-      yield* installedService.install;
-      yield* clearServiceRestartHandoff(dirs.baseDir);
+      db.close();
 
-      const restartCommands: Array<RecordedCommand> = [];
-      const failingService = yield* BootService.make({
-        baseDir: dirs.baseDir,
-        logsDir: dirs.logsDir,
-        cliVersion: "0.0.27",
-        host: makeHost(dirs.stableEntry),
-      }).pipe(
-        Effect.provide(
-          makeRecordingRunnerLayer(restartCommands, {
-            failWhen: (command, args) =>
-              command === "systemctl" && args.join(" ") === "--user restart notcodex.service",
-          }),
-        ),
-        provideHostRefs(dirs.home),
-      );
-
-      const error = yield* failingService.restart.pipe(Effect.flip);
-      assert.isTrue(isCommandError(error));
-      assert.isFalse(yield* serviceRestartHandoffExists(dirs.baseDir));
-    }),
-  );
-
-  it.effect("installs the unit, enables the service, and enables linger", () =>
-    Effect.gen(function* () {
-      const { dirs, fs, path } = yield* makeTestContext();
-      yield* fs.makeDirectory(dirs.logsDir, { recursive: true });
-      const logPath = path.join(dirs.logsDir, "boot-service.log");
-      yield* fs.writeFileString(logPath, "existing private history\n", { mode: 0o644 });
-      const commands: Array<RecordedCommand> = [];
-      const service = yield* BootService.make({
-        baseDir: dirs.baseDir,
-        logsDir: dirs.logsDir,
-        cliVersion: "0.0.27",
-        host: makeHost(dirs.stableEntry),
-      }).pipe(Effect.provide(makeRecordingRunnerLayer(commands)), provideHostRefs(dirs.home));
-
-      const plan = yield* service.install;
-
-      assert.equal(plan.launcherPath, path.join(dirs.baseDir, "runtime", "service-launcher.mjs"));
-      assert.equal(yield* fs.readFileString(logPath), "existing private history\n");
-      const logInfo = yield* fs.stat(logPath);
-      assert.equal(logInfo.mode & 0o777, 0o600);
-      assert.deepEqual(
-        commands.map((entry) => [entry.command, ...entry.args].join(" ")),
-        [
-          "systemctl --user daemon-reload",
-          "systemctl --user enable notcodex.service",
-          "loginctl enable-linger",
-          "systemctl --user reset-failed notcodex.service",
-          // restart (not enable --now) so repairing a stale unit replaces a
-          // running process instead of leaving the old one until reboot.
-          "systemctl --user restart notcodex.service",
-        ],
-      );
-
-      const unitPath = path.join(dirs.home, ".config", "systemd", "user", "notcodex.service");
-      const unit = yield* fs.readFileString(unitPath);
-      assert.include(unit, `ExecStart=/usr/local/bin/node ${plan.launcherPath}`);
-      assert.include(unit, `Environment=NOT_CODEX_HOME=${dirs.baseDir}`);
-      assert.isFalse(yield* serviceRestartHandoffExists(dirs.baseDir));
-
-      commands.length = 0;
-      yield* service.restart;
-      assert.isFalse(yield* serviceRestartHandoffExists(dirs.baseDir));
-      assert.deepEqual(
-        commands.map((entry) => [entry.command, ...entry.args].join(" ")),
-        [
-          "systemctl --user reset-failed notcodex.service",
-          "systemctl --user restart notcodex.service",
-        ],
-      );
-
-      const status = yield* service.status;
-      assert.isTrue(status.supported);
-      assert.isTrue(status.installed);
-      assert.isTrue(status.current);
-
-      const removed = yield* service.uninstall;
-      assert.isTrue(removed);
-      assert.isFalse(yield* fs.exists(unitPath));
-      assert.isFalse(yield* serviceRestartHandoffExists(dirs.baseDir));
-      const statusAfter = yield* service.status;
-      assert.isFalse(statusAfter.installed);
-      const removedAgain = yield* service.uninstall;
-      assert.isFalse(removedAgain);
-    }),
-  );
-
-  it.effect("does not uninstall the global unit owned by another base directory", () =>
-    Effect.gen(function* () {
-      const { dirs, fs, path } = yield* makeTestContext();
-      const ownerCommands: Array<RecordedCommand> = [];
-      const ownerService = yield* BootService.make({
-        baseDir: dirs.baseDir,
-        logsDir: dirs.logsDir,
-        cliVersion: "0.0.27",
-        host: makeHost(dirs.stableEntry),
-      }).pipe(Effect.provide(makeRecordingRunnerLayer(ownerCommands)), provideHostRefs(dirs.home));
-      yield* ownerService.install;
-
-      const otherCommands: Array<RecordedCommand> = [];
-      const otherBaseDir = path.join(dirs.home, ".notcodex-other");
-      const otherService = yield* BootService.make({
-        baseDir: otherBaseDir,
-        logsDir: path.join(otherBaseDir, "userdata", "logs"),
-        cliVersion: "0.0.27",
-        // An ephemeral entry would normally trigger npm installation; the
-        // ownership conflict must be detected before that side effect too.
-        host: makeHost("/home/theo/.npm/_npx/other/node_modules/notcodex/dist/bin.mjs"),
-      }).pipe(Effect.provide(makeRecordingRunnerLayer(otherCommands)), provideHostRefs(dirs.home));
-
-      assert.isFalse(yield* otherService.uninstall);
-      assert.deepEqual(otherCommands, []);
-      const unitPath = path.join(dirs.home, ".config", "systemd", "user", "notcodex.service");
-      assert.isTrue(yield* fs.exists(unitPath));
-
-      assert.isTrue(yield* ownerService.uninstall);
-      assert.isFalse(yield* fs.exists(unitPath));
-    }),
-  );
-
-  it.effect("does not replace the global unit owned by another base directory", () =>
-    Effect.gen(function* () {
-      const { dirs, fs, path } = yield* makeTestContext();
-      const ownerService = yield* BootService.make({
-        baseDir: dirs.baseDir,
-        logsDir: dirs.logsDir,
-        cliVersion: "0.0.27",
-        host: makeHost(dirs.stableEntry),
-      }).pipe(Effect.provide(makeRecordingRunnerLayer([])), provideHostRefs(dirs.home));
-      yield* ownerService.install;
-
-      const unitPath = path.join(dirs.home, ".config", "systemd", "user", "notcodex.service");
-      const ownerUnit = yield* fs.readFileString(unitPath);
-      const otherCommands: Array<RecordedCommand> = [];
-      const otherBaseDir = path.join(dirs.home, ".notcodex-other");
-      const otherService = yield* BootService.make({
-        baseDir: otherBaseDir,
-        logsDir: path.join(otherBaseDir, "userdata", "logs"),
-        cliVersion: "0.0.27",
-        host: makeHost(dirs.stableEntry),
-      }).pipe(Effect.provide(makeRecordingRunnerLayer(otherCommands)), provideHostRefs(dirs.home));
-
-      const error = yield* otherService.install.pipe(Effect.flip);
-
-      assert.isTrue(isProfileConflictError(error));
-      assert.deepEqual(otherCommands, []);
-      assert.equal(yield* fs.readFileString(unitPath), ownerUnit);
-    }),
-  );
-
-  it.effect("preserves an existing unit when atomic replacement fails", () =>
-    Effect.gen(function* () {
-      const { dirs, fs, path } = yield* makeTestContext();
-      const ownerService = yield* BootService.make({
-        baseDir: dirs.baseDir,
-        logsDir: dirs.logsDir,
-        cliVersion: "0.0.27",
-        host: makeHost(dirs.stableEntry),
-      }).pipe(Effect.provide(makeRecordingRunnerLayer([])), provideHostRefs(dirs.home));
-      yield* ownerService.install;
-
-      const unitPath = path.join(dirs.home, ".config", "systemd", "user", "notcodex.service");
-      const previousUnit = yield* fs.readFileString(unitPath);
-      const renameError = PlatformError.systemError({
-        _tag: "PermissionDenied",
-        module: "FileSystem",
-        method: "rename",
-        description: "injected atomic replacement failure",
-        pathOrDescriptor: unitPath,
-      });
-      const failingFileSystem = FileSystem.FileSystem.of({
-        ...fs,
-        rename: (from, to) => (to === unitPath ? Effect.fail(renameError) : fs.rename(from, to)),
-      });
-      const commands: Array<RecordedCommand> = [];
-      const repairService = yield* BootService.make({
-        baseDir: dirs.baseDir,
-        logsDir: dirs.logsDir,
-        cliVersion: "0.0.27",
-        host: makeHost(dirs.stableEntry),
-      }).pipe(
-        Effect.provideService(FileSystem.FileSystem, failingFileSystem),
-        Effect.provide(makeRecordingRunnerLayer(commands)),
-        provideHostRefs(dirs.home),
-      );
-
-      const error = yield* repairService.install.pipe(Effect.flip);
-
-      assert.isTrue(isInstallError(error));
-      assert.deepEqual(
-        commands.map(({ command, args }) => [command, ...args].join(" ")),
-        [
-          "systemctl --user stop notcodex.service",
-          "systemctl --user daemon-reload",
-          "systemctl --user reset-failed notcodex.service",
-          "systemctl --user restart notcodex.service",
-        ],
-      );
-      assert.equal(yield* fs.readFileString(unitPath), previousUnit);
-    }),
-  );
-
-  it.effect("pins a runtime via npm install when running from the npx cache", () =>
-    Effect.gen(function* () {
-      const { dirs, fs, path } = yield* makeTestContext();
-      const commands: Array<RecordedCommand> = [];
-      const service = yield* BootService.make({
-        baseDir: dirs.baseDir,
-        logsDir: dirs.logsDir,
-        cliVersion: "0.0.27",
-        host: makeHost("/home/theo/.npm/_npx/abc/node_modules/notcodex/dist/bin.mjs"),
-      }).pipe(
-        Effect.provide(
-          makeRecordingRunnerLayer(commands, {
-            pinnedRuntime: { fs, path, version: "0.0.27" },
-          }),
-        ),
-        provideHostRefs(dirs.home),
-      );
-
-      const plan = yield* service.install;
-
-      const runtimeDir = path.join(dirs.baseDir, "runtime", "versions", "0.0.27");
-      assert.equal(plan.launcherPath, path.join(dirs.baseDir, "runtime", "service-launcher.mjs"));
-      assert.equal(commands[0]?.command, "npm");
-      assert.deepEqual(commands[0]?.args.slice(0, 2), ["install", "--prefix"]);
-      assert.include(
-        commands[0]?.args[2] ?? "",
-        `${runtimeDir.slice(0, runtimeDir.lastIndexOf("/"))}/.staging-`,
-      );
-      assert.deepEqual(commands[0]?.args.slice(3), ["--no-fund", "--no-audit", "notcodex@0.0.27"]);
-      // Success is recorded via a sentinel so interrupted installs re-run.
-      assert.isTrue(yield* fs.exists(path.join(runtimeDir, ".install-complete")));
-    }),
-  );
-
-  it.effect("reinstalls a pinned runtime when its entry point is missing", () =>
-    Effect.gen(function* () {
-      const { dirs, fs, path } = yield* makeTestContext();
-      const commands: Array<RecordedCommand> = [];
-      const service = yield* BootService.make({
-        baseDir: dirs.baseDir,
-        logsDir: dirs.logsDir,
-        cliVersion: "0.0.27",
-        host: makeHost("/home/theo/.npm/_npx/abc/node_modules/notcodex/dist/bin.mjs"),
-      }).pipe(
-        Effect.provide(
-          makeRecordingRunnerLayer(commands, {
-            pinnedRuntime: { fs, path, version: "0.0.27" },
-          }),
-        ),
-        provideHostRefs(dirs.home),
-      );
-
-      yield* service.install;
-      const runtimeEntryPath = path.join(
-        dirs.baseDir,
-        "runtime",
-        "versions",
-        "0.0.27",
-        "node_modules",
-        "notcodex",
-        "dist",
-        "bin.mjs",
-      );
-      yield* fs.remove(runtimeEntryPath);
-      commands.length = 0;
-
-      yield* service.install;
-
-      assert.isTrue(commands.some(({ command }) => command === "npm"));
-    }),
-  );
-
-  it.effect("reads executable metadata from host process references", () =>
-    Effect.gen(function* () {
-      const { dirs, path } = yield* makeTestContext();
-      const commands: Array<RecordedCommand> = [];
-      const service = yield* BootService.make({
-        baseDir: dirs.baseDir,
-        logsDir: dirs.logsDir,
-        cliVersion: "0.0.27",
-      }).pipe(
-        Effect.provide(makeRecordingRunnerLayer(commands)),
-        provideHostRefs(dirs.home),
-        Effect.provideService(HostProcessExecutablePath, "/opt/node/bin/node"),
-      );
-
-      const plan = yield* service.install;
-      assert.equal(plan.nodePath, "/opt/node/bin/node");
-      assert.equal(plan.launcherPath, path.join(dirs.baseDir, "runtime", "service-launcher.mjs"));
-    }),
-  );
-
-  it.effect("cleans up and fails when the pinned runtime install fails", () =>
-    Effect.gen(function* () {
-      const { dirs, fs, path } = yield* makeTestContext();
-      const commands: Array<RecordedCommand> = [];
-      const service = yield* BootService.make({
-        baseDir: dirs.baseDir,
-        logsDir: dirs.logsDir,
-        cliVersion: "0.0.27",
-        host: makeHost("/home/theo/.npm/_npx/abc/node_modules/notcodex/dist/bin.mjs"),
-      }).pipe(
-        Effect.provide(makeRecordingRunnerLayer(commands, { failCommand: "npm" })),
-        provideHostRefs(dirs.home),
-      );
-
-      const error = yield* service.install.pipe(Effect.flip);
-      assert.isTrue(isCommandError(error));
-      const runtimeDir = path.join(dirs.baseDir, "runtime", "versions", "0.0.27");
-      // The half-installed tree must not be reused by the next attempt.
-      assert.isFalse(yield* fs.exists(runtimeDir));
-      assert.isFalse(yield* fs.exists(path.join(runtimeDir, ".install-complete")));
-    }),
-  );
-
-  it.effect("reports an installed-but-stale unit so connect can offer a repair", () =>
-    Effect.gen(function* () {
-      const { dirs, fs, path } = yield* makeTestContext();
-      const commands: Array<RecordedCommand> = [];
-      const service = yield* BootService.make({
-        baseDir: dirs.baseDir,
-        logsDir: dirs.logsDir,
-        cliVersion: "0.0.27",
-        host: makeHost(dirs.stableEntry),
-      }).pipe(Effect.provide(makeRecordingRunnerLayer(commands)), provideHostRefs(dirs.home));
-
-      const unitDir = path.join(dirs.home, ".config", "systemd", "user");
-      yield* fs.makeDirectory(unitDir, { recursive: true });
-      yield* fs.writeFileString(
-        path.join(unitDir, "notcodex.service"),
-        "[Service]\nExecStart=/old/node /old/notcodex serve\n",
-      );
-
-      const status = yield* service.status;
-      assert.isTrue(status.supported);
-      assert.isTrue(status.installed);
-      assert.isFalse(status.current);
-    }),
-  );
-
-  it.effect("reports setup unsupported when systemd user or linger management is unavailable", () =>
-    Effect.gen(function* () {
-      const { dirs } = yield* makeTestContext();
-      const scenarios = [
-        {
-          name: "systemd user manager unavailable",
-          failWhen: (command: string, args: ReadonlyArray<string>) =>
-            command === "systemctl" && args.includes("show-environment"),
-        },
-        {
-          name: "loginctl unavailable",
-          failWhen: (command: string, args: ReadonlyArray<string>) =>
-            command === "loginctl" && args[0] === "show-user",
-        },
-      ] as const;
-
-      yield* Effect.forEach(scenarios, ({ name, failWhen }) =>
-        Effect.gen(function* () {
-          const commands: Array<RecordedCommand> = [];
-          const service = yield* BootService.make({
-            baseDir: dirs.baseDir,
-            logsDir: dirs.logsDir,
-            cliVersion: "0.0.27",
-            host: makeHost(dirs.stableEntry),
-          }).pipe(
-            Effect.provide(makeRecordingRunnerLayer(commands, { failWhen })),
-            provideHostRefs(dirs.home),
-          );
-
-          const status = yield* service.status;
-          assert.isFalse(status.supported, name);
-          assert.isFalse(status.installed, name);
-          assert.isFalse(status.current, name);
-        }),
-      );
-    }),
-  );
-
-  it.effect("reports a current unit as stale when its entry point is gone", () =>
-    Effect.gen(function* () {
-      const { dirs, fs, path } = yield* makeTestContext();
-      const commands: Array<RecordedCommand> = [];
-      const service = yield* BootService.make({
-        baseDir: dirs.baseDir,
-        logsDir: dirs.logsDir,
-        cliVersion: "0.0.27",
-        host: makeHost(dirs.stableEntry),
-      }).pipe(Effect.provide(makeRecordingRunnerLayer(commands)), provideHostRefs(dirs.home));
-
-      yield* service.install;
-      assert.isTrue((yield* service.status).current);
-
-      // The pinned runtime (or global bin) was deleted to reclaim space; the
-      // unit still matches byte-for-byte but would crashloop at boot.
-      const runtime = pinnedRuntimePaths(path, dirs.baseDir, "0.0.27");
-      yield* fs.remove(runtime.entryPath);
-      const status = yield* service.status;
-      assert.isTrue(status.installed);
-      assert.isFalse(status.current);
-    }),
-  );
-
-  it.effect("reports a matching unit as stale when activation or linger is unhealthy", () =>
-    Effect.gen(function* () {
-      const { dirs } = yield* makeTestContext();
-      const installCommands: Array<RecordedCommand> = [];
-      const installedService = yield* BootService.make({
-        baseDir: dirs.baseDir,
-        logsDir: dirs.logsDir,
-        cliVersion: "0.0.27",
-        host: makeHost(dirs.stableEntry),
-      }).pipe(
-        Effect.provide(makeRecordingRunnerLayer(installCommands)),
-        provideHostRefs(dirs.home),
-      );
-      yield* installedService.install;
-      assert.isTrue((yield* installedService.status).current);
-
-      const scenarios = [
-        {
-          name: "disabled",
-          runner: makeRecordingRunnerLayer([], {
-            failWhen: (command, args) => command === "systemctl" && args.includes("is-enabled"),
-          }),
-        },
-        {
-          name: "inactive",
-          runner: makeRecordingRunnerLayer([], {
-            failWhen: (command, args) => command === "systemctl" && args.includes("is-active"),
-          }),
-        },
-        {
-          name: "linger disabled",
-          runner: makeRecordingRunnerLayer([], {
-            stdoutWhen: (command, args) =>
-              command === "loginctl" && args[0] === "show-user" ? "no\n" : undefined,
-          }),
-        },
-      ] as const;
-
-      yield* Effect.forEach(scenarios, ({ name, runner }) =>
-        Effect.gen(function* () {
-          const service = yield* BootService.make({
-            baseDir: dirs.baseDir,
-            logsDir: dirs.logsDir,
-            cliVersion: "0.0.27",
-            host: makeHost(dirs.stableEntry),
-          }).pipe(Effect.provide(runner), provideHostRefs(dirs.home));
-
-          assert.isFalse((yield* service.status).current, name);
-        }),
-      );
+      const failure = yield* Effect.flip(service.install({ allowDowngrade: true }));
+      expect(failure.message).toContain("FutureLayout");
+      expect(CliError.getUserMessage(failure)).toBe(failure.message);
+      expect(markersAtStop).toEqual([]);
+      expect(yield* fs.readFileString(statePath)).toBe(state);
     }),
   );
 
   it.effect(
-    "refuses to start a second server for a live runtime using the same data directory",
+    "fails before installing files or validating a runtime when lingering needs an administrator",
     () =>
       Effect.gen(function* () {
-        const context = yield* makeTestContext();
-        const { dirs, fs, path } = context;
-        const commands: Array<RecordedCommand> = [];
-        const runtimeStatePath = yield* writeLiveRuntimeFixture(context);
-        const service = yield* BootService.make({
-          baseDir: dirs.baseDir,
-          logsDir: dirs.logsDir,
-          cliVersion: "0.0.27",
-          serverRuntimeStatePath: runtimeStatePath,
-          host: makeHost(dirs.stableEntry, (pid) => pid === 4242),
-        }).pipe(Effect.provide(makeRecordingRunnerLayer(commands)), provideHostRefs(dirs.home));
+        const { service, fs, statePath, commands, control, runtime } = yield* makeHarness();
+        const before = yield* service.status;
+        control.linger = "no";
+        control.failCommand = "loginctl enable-linger --no-ask-password 501";
+        yield* fs.remove(runtime.sentinelPath);
 
-        const error = yield* service.install.pipe(Effect.flip);
+        const error = yield* service.install().pipe(Effect.flip);
 
-        assert.isTrue(isRuntimeBusyError(error));
-        assert.isFalse(
-          yield* fs.exists(path.join(dirs.home, ".config", "systemd", "user", "notcodex.service")),
-        );
-        assert.isFalse(
-          commands.some(({ command, args }) => command === "systemctl" && args.includes("restart")),
-        );
+        expect(error).toMatchObject({
+          _tag: "BootServicePrerequisiteError",
+          problem: "linger-disabled",
+        });
+        expect(error.message).toContain('sudo loginctl enable-linger "$(id -un)"');
+        expect(error.message).toContain("last login session ends");
+        expect(CliError.getUserMessage(error)).toBe(error.message);
+        expect(yield* fs.exists(before.unitPath)).toBe(false);
+        expect(yield* fs.exists(statePath)).toBe(false);
+        expect(commands.some((command) => command.includes("__service-preflight"))).toBe(false);
+        expect(
+          commands.some(
+            (command) => command.includes("daemon-reload") || command.includes("restart"),
+          ),
+        ).toBe(false);
+        expect(yield* fs.readFileString(before.logPath)).toContain("[linger-disabled]");
       }),
   );
 
-  it.effect("does not trust an active service that owns a different runtime pid", () =>
+  it.effect("enables lingering before installing and repairs stopped or disabled services", () =>
     Effect.gen(function* () {
-      const context = yield* makeTestContext();
-      const { dirs } = context;
-      const commands: Array<RecordedCommand> = [];
-      const runtimeStatePath = yield* writeLiveRuntimeFixture(context, { withUnit: true });
-      const service = yield* BootService.make({
-        baseDir: dirs.baseDir,
-        logsDir: dirs.logsDir,
-        cliVersion: "0.0.27",
-        serverRuntimeStatePath: runtimeStatePath,
-        host: makeHost(dirs.stableEntry, (pid) => pid === 4242),
-      }).pipe(
-        Effect.provide(
-          makeRecordingRunnerLayer(commands, {
-            stdoutWhen: (command, args) =>
-              command === "systemctl" && args.includes("--property=MainPID") ? "3131\n" : undefined,
-          }),
-        ),
-        provideHostRefs(dirs.home),
+      const { service, commands, control } = yield* makeHarness();
+      control.linger = "no";
+      yield* service.install();
+      expect(control.linger).toBe("yes");
+      expect(commands.indexOf("loginctl enable-linger --no-ask-password 501")).toBeLessThan(
+        commands.indexOf("systemctl --user daemon-reload"),
       );
 
-      const error = yield* service.install.pipe(Effect.flip);
+      control.enabled = false;
+      control.active = false;
+      expect(yield* service.status).toMatchObject({
+        current: false,
+        problems: ["service-disabled", "service-stopped"],
+      });
+      yield* service.install();
+      expect((yield* service.status).current).toBe(true);
+    }),
+  );
 
-      assert.isTrue(isRuntimeBusyError(error));
-      assert.isFalse(
-        commands.some(({ command, args }) => command === "systemctl" && args.includes("restart")),
+  // regression: #29881
+  it.effect(
+    "enables lingering to bring up an unreachable user manager when logind does not know the user",
+    () =>
+      Effect.gen(function* () {
+        const { service, commands, control } = yield* makeHarness();
+        control.linger = undefined;
+        control.managerReachable = false;
+
+        yield* service.install();
+
+        expect(commands).toContain("loginctl enable-linger --no-ask-password 501");
+        expect((yield* service.status).current).toBe(true);
+      }),
+  );
+
+  it.effect("does not enable lingering for root under sudo", () =>
+    Effect.gen(function* () {
+      const { makeService, commands, control } = yield* makeHarness();
+      control.linger = undefined;
+      control.managerReachable = false;
+      const service = yield* makeService(undefined, "1.2.3", undefined, false, undefined, true);
+
+      expect(yield* service.install().pipe(Effect.flip)).toMatchObject({
+        _tag: "BootServicePrerequisiteError",
+        problem: "user-manager-unavailable",
+      });
+      expect(commands.filter((command) => command.includes("enable-linger"))).toEqual([]);
+    }),
+  );
+
+  // regression: #29881
+  it.effect(
+    "waits a bounded time for the user manager lingering starts when it starts after three probes",
+    () =>
+      Effect.gen(function* () {
+        const { service, control } = yield* makeHarness();
+        control.linger = "no";
+        control.managerReachable = false;
+        control.lingerStartsManager = false;
+        const clock = yield* Clock.Clock;
+        const waited: number[] = [];
+
+        yield* service.install().pipe(
+          Effect.provideService(Clock.Clock, {
+            ...clock,
+            sleep: (duration) =>
+              Effect.sync(() => {
+                if (waited.push(Duration.toMillis(duration)) === 3) {
+                  control.managerReachable = true;
+                }
+              }),
+          }),
+        );
+
+        expect(waited).toEqual([500, 500, 500]);
+        expect((yield* service.status).current).toBe(true);
+      }),
+  );
+
+  it.effect(
+    "reports failed prerequisite probes without installing: systemctl --user show-environment",
+    () =>
+      Effect.gen(function* () {
+        const { service, fs, statePath, control } = yield* makeHarness();
+        control.failCommand = "systemctl --user show-environment";
+        expect(yield* service.install().pipe(Effect.flip)).toMatchObject({
+          _tag: "BootServicePrerequisiteError",
+          problem: "user-manager-unavailable",
+        });
+        expect(yield* fs.exists(statePath)).toBe(false);
+      }),
+  );
+
+  it.effect.each([
+    "unset",
+    "empty",
+    "relative",
+    "relocated",
+    "shell-only",
+    "manager-only",
+    "manager-unavailable",
+  ] as const)("installs, discovers, restarts, and uninstalls with $XDG_CONFIG_HOME %s", (setting) =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const fs = yield* FileSystem.FileSystem;
+      const configRoot = yield* fs.makeTempDirectoryScoped({ prefix: "notcodex-xdg-config-" });
+      const xdgConfigHome = {
+        unset: undefined,
+        empty: "",
+        relative: "relative-config",
+        relocated: path.join(configRoot, "config root"),
+        "shell-only": path.join(configRoot, "config root"),
+        "manager-only": undefined,
+        "manager-unavailable": path.join(configRoot, "config root"),
+      }[setting];
+      const managerXdgConfigHome =
+        setting === "shell-only"
+          ? ""
+          : setting === "manager-only"
+            ? path.join(configRoot, "config root")
+            : undefined;
+      const { service, makeService, home, statePath, timeouts, runtime, control } =
+        yield* makeHarness("linux", undefined, xdgConfigHome, managerXdgConfigHome);
+      const unitPath = path.join(
+        setting === "relocated" || setting === "manager-only" || setting === "manager-unavailable"
+          ? path.join(configRoot, "config root")
+          : path.join(home, ".config"),
+        "systemd",
+        "user",
+        "notcodex.service",
+      );
+      expect(yield* service.status).toMatchObject({ installed: false, unitPath });
+      const plan = yield* service.install();
+      expect(plan.unitPath).toBe(unitPath);
+      if (setting === "manager-unavailable") {
+        control.failCommand =
+          "busctl --user --json=short get-property org.freedesktop.systemd1 /org/freedesktop/systemd1 org.freedesktop.systemd1.Manager UnitPath";
+      }
+      const discoveredService = yield* makeService();
+
+      expect(plan.logPath).toBe(path.join(plan.baseDir, "userdata", "logs", "boot-service.log"));
+      expect(parseServiceState(yield* fs.readFileString(statePath))).toEqual({
+        protocol: SERVICE_LAUNCHER_PROTOCOL,
+        activeVersion: "1.2.3",
+      });
+      expect(plan.program).toEqual([runtime.entryPath, "__service-launcher"]);
+      const unit = yield* fs.readFileString(plan.unitPath);
+      expect(unit).not.toContain("NOT_CODEX_INSTALL_BIN_DIR");
+      expect(unit).toContain(`ExecStart=${runtime.entryPath} __service-launcher`);
+      expect(unit).not.toContain("ManagedOOMPreference=");
+      expect(yield* service.status).toMatchObject({
+        current: true,
+        installedVersion: "1.2.3",
+      });
+      expect(yield* discoveredService.status).toMatchObject({
+        installed: true,
+        current: true,
+        unitPath,
+      });
+      expect(yield* discoveredService.restart).toBe("restarted");
+      const pendingState = JSON.stringify({
+        protocol: SERVICE_LAUNCHER_PROTOCOL,
+        activeVersion: "1.2.3",
+        update: {
+          id: "u",
+          fromVersion: "1.2.3",
+          targetVersion: "1.2.4",
+          dbPath: "/tmp/state.sqlite",
+          status: "pending",
+        },
+      });
+      yield* fs.writeFileString(statePath, pendingState);
+      expect((yield* service.status).current).toBe(false);
+      expect(yield* discoveredService.uninstall).toBe(true);
+      expect(yield* fs.exists(unitPath)).toBe(false);
+      expect((yield* discoveredService.status).installed).toBe(false);
+      // systemd can take 90s to stop, exceeding the runner's 60s default.
+      expect(timeouts.get("systemctl --user disable --now notcodex.service")).toEqual(
+        Duration.seconds(120),
       );
     }),
   );
 
-  it.effect("ignores a stale runtime state whose pid has been reused", () =>
+  it.effect("reports the installed version across launcher protocols on linux", () =>
     Effect.gen(function* () {
-      const context = yield* makeTestContext();
-      const { dirs } = context;
-      const commands: Array<RecordedCommand> = [];
-      const runtimeStatePath = yield* writeLiveRuntimeFixture(context);
-      const service = yield* BootService.make({
-        baseDir: dirs.baseDir,
-        logsDir: dirs.logsDir,
-        cliVersion: "0.0.27",
-        serverRuntimeStatePath: runtimeStatePath,
-        host: makeHost(dirs.stableEntry, (pid) => pid === 4242),
-      }).pipe(
-        Effect.provide(
-          makeRecordingRunnerLayer(commands, {
-            stdoutWhen: (command, args) =>
-              command === "ps" && args[0] === "-o" ? "0\n" : undefined,
+      const { service, fs, statePath } = yield* makeHarness();
+      yield* service.install();
+
+      for (const protocol of [SERVICE_LAUNCHER_PROTOCOL - 1, SERVICE_LAUNCHER_PROTOCOL + 1]) {
+        yield* fs.writeFileString(
+          statePath,
+          `{"protocol":${protocol},"activeVersion":"1.2.4-nightly.1","update":{"status":"unknown"}}`,
+        );
+        expect(yield* service.status).toMatchObject({
+          current: false,
+          installedVersion: "1.2.4-nightly.1",
+        });
+        yield* service.install({ allowDowngrade: true });
+        expect(parseServiceState(yield* fs.readFileString(statePath))).toEqual({
+          protocol: SERVICE_LAUNCHER_PROTOCOL,
+          activeVersion: "1.2.3",
+        });
+      }
+    }),
+  );
+
+  it.effect.each(["linux", "darwin"] as const)(
+    "installs an older CLI after the newer service was uninstalled on %s",
+    (platform) =>
+      Effect.gen(function* () {
+        const { service, fs, statePath } = yield* makeHarness(platform);
+        yield* service.install();
+        yield* fs.writeFileString(
+          statePath,
+          `{"protocol":${SERVICE_LAUNCHER_PROTOCOL},"activeVersion":"1.2.4"}`,
+        );
+        expect(yield* service.uninstall).toBe(true);
+        expect((yield* service.status).installed).toBe(false);
+
+        yield* service.install();
+
+        expect(parseServiceState(yield* fs.readFileString(statePath))).toEqual({
+          protocol: SERVICE_LAUNCHER_PROTOCOL,
+          activeVersion: "1.2.3",
+        });
+      }),
+  );
+
+  it.effect.each(["linux", "darwin"] as const)(
+    "installs again after the service was uninstalled during a pending update on %s",
+    (platform) =>
+      Effect.gen(function* () {
+        const { service, fs, statePath } = yield* makeHarness(platform);
+        yield* service.install();
+        yield* fs.writeFileString(
+          statePath,
+          JSON.stringify({
+            protocol: SERVICE_LAUNCHER_PROTOCOL,
+            activeVersion: "1.2.3",
+            update: {
+              id: "interrupted-update",
+              fromVersion: "1.2.3",
+              targetVersion: "1.2.4",
+              dbPath: "/state.sqlite",
+              status: "pending",
+            },
           }),
+        );
+        expect(yield* service.uninstall).toBe(true);
+
+        yield* service.install();
+
+        expect(parseServiceState(yield* fs.readFileString(statePath))).toEqual({
+          protocol: SERVICE_LAUNCHER_PROTOCOL,
+          activeVersion: "1.2.3",
+        });
+        expect((yield* service.status).installed).toBe(true);
+      }),
+  );
+
+  it.effect("keeps an interrupted rollback for the old launcher after uninstall on linux", () =>
+    Effect.gen(function* () {
+      const { service, fs, baseDir, statePath } = yield* makeHarness();
+      const path = yield* Path.Path;
+      yield* service.install();
+      const pendingState = JSON.stringify({
+        protocol: SERVICE_LAUNCHER_PROTOCOL,
+        activeVersion: "1.2.3",
+        update: {
+          id: "interrupted-rollback",
+          fromVersion: "1.2.3",
+          targetVersion: "1.2.4",
+          dbPath: "/state.sqlite",
+          status: "pending",
+        },
+      });
+      yield* fs.writeFileString(statePath, pendingState);
+      const marker = restoreMarkerPath(baseDir, "interrupted-rollback");
+      yield* fs.makeDirectory(path.dirname(marker), { recursive: true });
+      yield* fs.writeFileString(marker, "");
+      expect(yield* service.uninstall).toBe(true);
+
+      const error = yield* service.install().pipe(Effect.flip);
+
+      expect(error).toMatchObject({
+        _tag: "BootServiceUpdatePendingError",
+        recoveryCommand: expect.stringContaining(
+          "/runtime/versions/1.2.3/notcodex' __service-launcher",
         ),
-        provideHostRefs(dirs.home),
+      });
+      expect(CliError.getUserMessage(error)).toBe(error.message);
+      expect(yield* fs.readFileString(statePath)).toBe(pendingState);
+    }),
+  );
+
+  it.effect("preserves a newer version that finishes updating during stop on linux", () =>
+    Effect.gen(function* () {
+      const { service, fs, statePath, commands, control } = yield* makeHarness();
+      const plan = yield* service.install();
+      const unit = yield* fs.readFileString(plan.unitPath);
+      control.stateAfterStop = `{"protocol":${SERVICE_LAUNCHER_PROTOCOL + 1},"activeVersion":"1.2.4"}`;
+      commands.length = 0;
+
+      const error = yield* service.install().pipe(Effect.flip);
+
+      expect(error).toMatchObject({
+        _tag: "BootServiceDowngradeRefusedError",
+        installedVersion: "1.2.4",
+        targetVersion: "1.2.3",
+      });
+      expect(CliError.getUserMessage(error)).toBe(error.message);
+      expect(yield* fs.readFileString(statePath)).toBe(control.stateAfterStop);
+      expect(yield* fs.readFileString(plan.unitPath)).toBe(unit);
+      expect(
+        commands.filter(
+          (command) => command.startsWith("systemctl ") && !command.includes("show-environment"),
+        ),
+      ).toEqual([
+        "systemctl --user stop notcodex.service",
+        "systemctl --user reset-failed notcodex.service",
+        "systemctl --user restart notcodex.service",
+      ]);
+    }),
+  );
+
+  it.effect(
+    "install with start=false rewrites files, preserves service.env, and marks a restart pending on linux",
+    () =>
+      Effect.gen(function* () {
+        const { service, fs, baseDir, statePath, commands, makeService } = yield* makeHarness();
+        const path = yield* Path.Path;
+        const envPath = path.join(baseDir, SERVICE_ENV_FILE);
+        const envBytes = new TextEncoder().encode(
+          '# user configuration\r\nNOT_CODEX_TOKEN="literal $HOME # token"',
+        );
+        yield* fs.writeFile(envPath, envBytes);
+        yield* service.install();
+        expect(new Uint8Array(yield* fs.readFile(envPath))).toEqual(envBytes);
+        yield* service.install();
+        expect(new Uint8Array(yield* fs.readFile(envPath))).toEqual(envBytes);
+        commands.length = 0;
+
+        const newer = yield* makeService(undefined, "1.2.4");
+        const plan = yield* newer.install({ start: false });
+        expect(new Uint8Array(yield* fs.readFile(envPath))).toEqual(envBytes);
+
+        expect(parseServiceState(yield* fs.readFileString(statePath))).toEqual({
+          protocol: SERVICE_LAUNCHER_PROTOCOL,
+          activeVersion: "1.2.4",
+        });
+        expect(yield* fs.readFileString(plan.unitPath)).toContain("versions/1.2.4/notcodex");
+        expect(
+          commands.filter(
+            (command) => command.startsWith("systemctl ") && !command.includes("show-environment"),
+          ),
+        ).toEqual([]);
+        const status = yield* newer.status;
+        expect(status.current).toBe(false);
+        expect(status.problems).toContain("restart-pending");
+
+        commands.length = 0;
+        expect(yield* newer.restart).toBe("restarted");
+        expect((yield* newer.status).problems).not.toContain("restart-pending");
+        expect((yield* newer.status).current).toBe(true);
+
+        const latest = yield* makeService(undefined, "1.2.5");
+        yield* latest.install({ start: true });
+        expect(parseServiceState(yield* fs.readFileString(statePath))).toEqual({
+          protocol: SERVICE_LAUNCHER_PROTOCOL,
+          activeVersion: "1.2.5",
+        });
+        expect(yield* fs.readFileString(plan.unitPath)).toContain("versions/1.2.5/notcodex");
+        expect((yield* latest.status).current).toBe(true);
+        expect(
+          yield* fs.exists(path.join(path.dirname(statePath), SERVICE_RESTART_PENDING_FILE)),
+        ).toBe(false);
+      }),
+  );
+
+  it.effect("pauses only this home's running service for maintenance, even when it fails", () =>
+    Effect.gen(function* () {
+      const { service, commands, control, makeService, markersAtStop } = yield* makeHarness();
+      yield* service.install();
+      const failure = yield* service
+        .withStopped(Effect.failSync(() => (control.active ? "running" : "repair failed")))
+        .pipe(Effect.flip);
+      expect(failure).toBe("repair failed");
+      expect(markersAtStop).toEqual([false]);
+      expect(control.active).toBe(true);
+
+      control.failCommand = "systemctl --user stop notcodex.service";
+      let ran = false;
+      const stopFailure = yield* service
+        .withStopped(
+          Effect.sync(() => {
+            ran = true;
+          }),
+        )
+        .pipe(Effect.flip);
+      expect(stopFailure).toMatchObject({
+        _tag: "BootServiceCommandError",
+        step: "stopping the installed service",
+      });
+      expect(ran).toBe(false);
+      expect(control.active).toBe(true);
+      control.failCommand = undefined;
+
+      control.active = false;
+      commands.length = 0;
+      yield* service.withStopped(Effect.sync(() => commands.push("repair")));
+      expect(commands).toEqual([
+        "systemctl --user is-enabled notcodex.service",
+        "systemctl --user is-active notcodex.service",
+        "systemctl --user stop notcodex.service",
+        "repair",
+        "systemctl --user reset-failed notcodex.service",
+        "systemctl --user restart notcodex.service",
+      ]);
+      expect(control.active).toBe(true);
+      control.enabled = false;
+      yield* service.withStopped(Effect.void);
+      expect(control).toMatchObject({ active: true, enabled: false });
+      control.active = false;
+      control.enabled = false;
+      commands.length = 0;
+      yield* service.withStopped(Effect.sync(() => commands.push("repair")));
+      expect(commands).toContain("systemctl --user stop notcodex.service");
+      expect(commands).not.toContain("systemctl --user restart notcodex.service");
+      expect(control.active).toBe(false);
+      control.enabled = true;
+      control.active = true;
+
+      const fs = yield* FileSystem.FileSystem;
+      const otherHome = yield* fs.makeTempDirectoryScoped({ prefix: "notcodex-doctor-other-" });
+      const other = yield* makeService(undefined, "1.2.3", otherHome);
+      commands.length = 0;
+      expect(yield* other.withStopped(Effect.sync(() => control.active))).toBe(true);
+      expect(commands).toEqual([]);
+    }),
+  );
+
+  it.effect("restart and install leave a service that serves another Not Codex home alone", () =>
+    Effect.gen(function* () {
+      const { service, fs, baseDir, commands, makeService } = yield* makeHarness();
+      const plan = yield* service.install();
+      const unit = yield* fs.readFileString(plan.unitPath);
+      const path = yield* Path.Path;
+      const otherHome = yield* fs.makeTempDirectoryScoped({ prefix: "notcodex-other-home-" });
+
+      const other = yield* makeService(undefined, "1.2.3", path.join(otherHome, ".notcodex"));
+      commands.length = 0;
+      expect(yield* other.restart).toBe("skipped");
+      const refused = yield* other.install().pipe(Effect.flip);
+      expect(refused._tag).toBe("BootServiceOtherBaseDirError");
+      // The CLI prints a user message without a stack trace.
+      expect(CliError.getUserMessage(refused)).toBe(refused.message);
+      expect(yield* fs.readFileString(plan.unitPath)).toBe(unit);
+      expect(commands).toEqual([]);
+      expect((yield* other.status).otherBaseDir).toBe(baseDir);
+
+      const quoted = yield* makeService(undefined, "1.2.3", path.join(otherHome, 'T3 "Data"'));
+      commands.length = 0;
+      const unloadable = yield* quoted.install().pipe(Effect.flip);
+      expect(unloadable._tag).toBe("BootServiceBaseDirUnsupportedError");
+      expect(CliError.getUserMessage(unloadable)).toBe(unloadable.message);
+      expect(yield* fs.readFileString(plan.unitPath)).toBe(unit);
+      expect(commands).toEqual([]);
+    }),
+  );
+
+  it.effect("hands the whole install to systemd without changing the running service", () =>
+    Effect.gen(function* () {
+      const { fs, commands, invocations, control, makeService } = yield* makeHarness();
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "notcodex-handoff-" });
+      const baseDir = path.join(home, "Not Codex Data 100%", "${UNSET}", "$literal");
+      const outside = yield* makeService(undefined, "1.2.3", baseDir);
+      const plan = yield* outside.install();
+      const statePath = path.join(baseDir, "runtime", "service-state.json");
+      const state = yield* fs.readFileString(statePath);
+      const unit = yield* fs.readFileString(plan.unitPath);
+      const inside = yield* makeService(undefined, "1.2.4", baseDir, true);
+      commands.length = 0;
+      invocations.length = 0;
+
+      const result = yield* inside.install({ allowDowngrade: true });
+
+      expect(yield* fs.readFileString(statePath)).toBe(state);
+      expect(yield* fs.readFileString(plan.unitPath)).toBe(unit);
+      expect(commands).not.toContain("systemctl --user stop notcodex.service");
+      expect(result).toMatchObject({ handedOff: true, logPath: plan.logPath });
+      const handoffs = invocations.filter(({ command }) => command === "systemd-run");
+      expect(handoffs).toHaveLength(1);
+      expect(handoffs[0]?.args).toEqual([
+        "--user",
+        "--collect",
+        "--quiet",
+        `--property=StandardOutput=append:${plan.logPath}`,
+        `--property=StandardError=append:${plan.logPath}`,
+        "--setenv=NOT_CODEX_CORE_BOOT_SERVICE_UNIT=",
+        pinnedRuntimePaths(path, baseDir, "1.2.4", "linux").entryPath,
+        "service",
+        "install",
+        "--base-dir",
+        path.join(home, "Not Codex Data 100%", "$${UNSET}", "$$literal"),
+        "--allow-downgrade",
+      ]);
+
+      const handoff = handoffs[0]!;
+      control.failCommand = `${handoff.command} ${handoff.args.join(" ")}`;
+      const error = yield* inside.install({ allowDowngrade: true }).pipe(Effect.flip);
+      expect(error).toMatchObject({ _tag: "BootServiceCommandError", exitCode: 1 });
+      expect(yield* fs.readFileString(statePath)).toBe(state);
+      expect(yield* fs.readFileString(plan.unitPath)).toBe(unit);
+      expect(control.active).toBe(true);
+      expect(commands).not.toContain("systemctl --user stop notcodex.service");
+    }),
+  );
+
+  it.effect(
+    "queues an in-service restart without stopping the caller, even on handoff failure",
+    () =>
+      Effect.gen(function* () {
+        const {
+          service,
+          fs,
+          statePath,
+          commands,
+          control,
+          makeService,
+          markersAtStop,
+          markersAtPreparation,
+        } = yield* makeHarness();
+        const plan = yield* service.install();
+        const state = yield* fs.readFileString(statePath);
+        const relayMarker = `${plan.baseDir}/runtime/${DESKTOP_UPDATE_RESTART_MARKER_FILE}`;
+        const marker = `${plan.baseDir}/runtime/${SERVICE_RESTART_PENDING_FILE}`;
+        yield* fs.writeFileString(marker, "1.2.3\n");
+        const inside = yield* makeService(undefined, "1.2.3", undefined, true);
+        commands.length = 0;
+        control.failCommand = "systemctl --user daemon-reload";
+
+        const error = yield* inside.restart.pipe(Effect.flip);
+        expect(error).toMatchObject({ _tag: "BootServiceCommandError", exitCode: 1 });
+        expect(commands).toEqual(["systemctl --user daemon-reload"]);
+        expect(control.active).toBe(true);
+        expect(yield* fs.exists(relayMarker)).toBe(false);
+        expect(markersAtPreparation.at(-1)).toBe(false);
+        expect(markersAtStop).toEqual([]);
+
+        const queueCommand = "systemctl --user restart --no-block notcodex.service";
+        control.failCommand = queueCommand;
+        expect((yield* inside.restart.pipe(Effect.flip))._tag).toBe("BootServiceCommandError");
+        expect(markersAtStop).toEqual([true]);
+        expect(yield* fs.exists(relayMarker)).toBe(false);
+
+        control.failCommand = undefined;
+        control.interruptCommand = queueCommand;
+        const interrupted = yield* inside.restart.pipe(Effect.forkScoped);
+        expect((yield* Fiber.await(interrupted))._tag).toBe("Failure");
+        expect(markersAtStop).toEqual([true, true]);
+        expect(yield* fs.exists(relayMarker)).toBe(false);
+        delete control.interruptCommand;
+
+        control.failCommand = undefined;
+        commands.length = 0;
+        const outcome = yield* inside.restart;
+        expect(commands).toEqual([
+          "systemctl --user daemon-reload",
+          `/bin/sh -c ${RESTORE_OOMD_WATCH_SCRIPT}`,
+          "systemctl --user enable notcodex.service",
+          "systemctl --user reset-failed notcodex.service",
+          "systemctl --user restart --no-block notcodex.service",
+        ]);
+        expect(outcome).toBe("queued");
+        expect(markersAtStop).toEqual([true, true, true]);
+        expect(markersAtPreparation).not.toContain(true);
+        expect(yield* fs.exists(relayMarker)).toBe(true);
+        expect(yield* fs.readFileString(statePath)).toBe(state);
+        expect(yield* fs.readFileString(marker)).toBe("1.2.3\n");
+      }),
+  );
+
+  it.effect("restarts without overwriting a pending remote update", () =>
+    Effect.gen(function* () {
+      const { service, fs, statePath, commands } = yield* makeHarness();
+      yield* service.install();
+      const pendingState = JSON.stringify({
+        protocol: SERVICE_LAUNCHER_PROTOCOL - 1,
+        activeVersion: "1.2.3",
+        update: {
+          id: "remote-update",
+          fromVersion: "1.2.3",
+          targetVersion: "1.2.4",
+          status: "pending",
+        },
+      });
+      yield* fs.writeFileString(statePath, pendingState);
+      for (const allowDowngrade of [false, true]) {
+        commands.length = 0;
+
+        expect((yield* service.install({ allowDowngrade }).pipe(Effect.flip))._tag).toBe(
+          "BootServiceUpdatePendingError",
+        );
+        expect(serviceStateHasPendingUpdate(yield* fs.readFileString(statePath))).toBe(true);
+        expect(
+          commands.filter(
+            (command) => command.startsWith("systemctl ") && !command.includes("show-environment"),
+          ),
+        ).toEqual([
+          "systemctl --user stop notcodex.service",
+          "systemctl --user reset-failed notcodex.service",
+          "systemctl --user restart notcodex.service",
+        ]);
+      }
+    }),
+  );
+
+  it.effect("keeps macOS service logs in Library when the Not Codex home is elsewhere", () =>
+    Effect.gen(function* () {
+      const { makeService, fs, home } = yield* makeHarness("darwin");
+      const path = yield* Path.Path;
+      const volume = yield* fs.makeTempDirectoryScoped({ prefix: "notcodex-external-home-" });
+      const baseDir = path.join(volume, "NotCodex");
+      const service = yield* makeService(undefined, "1.2.3", baseDir);
+
+      const plan = yield* service.install();
+      const logDir = path.join(home, "Library", "Logs", "NotCodex");
+      const logPath = path.join(logDir, "boot-service.log");
+      expect(plan.logPath).toBe(logPath);
+      expect(yield* fs.exists(logDir)).toBe(true);
+      const plist = yield* fs.readFileString(plan.unitPath);
+      expect(plist).toContain(`<key>StandardOutPath</key>\n  <string>${logPath}</string>`);
+      expect(plist).toContain(`<key>StandardErrorPath</key>\n  <string>${logPath}</string>`);
+    }),
+  );
+
+  it.effect("repairs a macOS service whose logs are still in the Not Codex home", () =>
+    Effect.gen(function* () {
+      const { service, fs, home, baseDir } = yield* makeHarness("darwin");
+      const path = yield* Path.Path;
+      const logPath = path.join(home, "Library", "Logs", "NotCodex", "boot-service.log");
+      const plan = yield* service.install();
+      const plist = yield* fs.readFileString(plan.unitPath);
+      const legacyLogPath = path.join(baseDir, "userdata", "logs", "boot-service.log");
+      yield* fs.writeFileString(plan.unitPath, plist.replaceAll(logPath, legacyLogPath));
+
+      expect(yield* service.status).toMatchObject({ current: false, logPath: legacyLogPath });
+      yield* service.install();
+      expect(yield* fs.readFileString(plan.unitPath)).toBe(plist);
+      expect(yield* service.status).toMatchObject({ current: true, logPath });
+    }),
+  );
+
+  it.effect("installs, reports current state, and uninstalls on macOS", () =>
+    Effect.gen(function* () {
+      const { service, fs, baseDir, statePath, commands, timeouts, markersAtStop, control } =
+        yield* makeHarness("darwin");
+      const path = yield* Path.Path;
+      const launcherDir = path.join(baseDir, "runtime", "launcher");
+      const plan = yield* service.install();
+
+      expect(
+        plan.unitPath.endsWith(
+          path.join("Library", "LaunchAgents", "com.notcodex.notcodex.service.plist"),
+        ),
+      ).toBe(true);
+      expect(yield* fs.readFileString(plan.unitPath)).toContain(
+        `    <key>PATH</key>\n    <string>${macInstallerPath}:/usr/local/bin:/usr/sbin:/sbin</string>`,
+      );
+      expect(parseServiceState(yield* fs.readFileString(statePath))).toEqual({
+        protocol: SERVICE_LAUNCHER_PROTOCOL,
+        activeVersion: "1.2.3",
+      });
+      expect(yield* fs.readFileString(plan.unitPath)).toContain(
+        `    <string>${path.join(launcherDir, "notcodex")}</string>\n    <string>__service-launcher</string>`,
+      );
+      expect(yield* service.status).toMatchObject({
+        current: true,
+        installedVersion: "1.2.3",
+        problems: [],
+      });
+      yield* fs.writeFileString(path.join(launcherDir, ".install-complete"), "1.2.2\n");
+      expect((yield* service.status).current).toBe(false);
+      yield* service.install();
+      expect((yield* service.status).current).toBe(true);
+      control.active = false;
+      control.enabled = false;
+      expect(yield* service.status).toMatchObject({
+        current: false,
+        problems: ["service-disabled", "service-stopped"],
+      });
+      const relayMarker = path.join(plan.baseDir, "runtime", DESKTOP_UPDATE_RESTART_MARKER_FILE);
+      expect(yield* service.restart).toBe("restarted");
+      expect(markersAtStop).toEqual([true, true]);
+      expect(yield* fs.exists(relayMarker)).toBe(false);
+      expect(yield* service.uninstall).toBe(true);
+      expect(markersAtStop).toEqual([true, true, false]);
+      expect(yield* fs.exists(relayMarker)).toBe(false);
+      expect(yield* fs.exists(launcherDir)).toBe(false);
+      expect((yield* service.status).installed).toBe(false);
+      expect(commands.some((command) => command.startsWith("systemctl "))).toBe(false);
+      // launchd can take 90s to bootout; the runner's 60s default could let bootstrap race it.
+      expect(
+        timeouts.get("launchctl bootout --wait gui/501/com.notcodex.notcodex.service"),
+      ).toEqual(Duration.seconds(120));
+    }),
+  );
+
+  // regression: #17225 macOS privacy grants are keyed to the launch agent's program path
+  it.effect("keeps the launch agent program at one path across version updates", () =>
+    Effect.gen(function* () {
+      const { service, makeService, fs } = yield* makeHarness("darwin");
+      const path = yield* Path.Path;
+      const plan = yield* service.install();
+      const program = BootService.bootServiceProgramOf(yield* fs.readFileString(plan.unitPath));
+      const running = yield* fs.open(program ?? "", { flag: "r" });
+
+      const newer = yield* makeService(undefined, "1.2.4");
+      const newerEntry = path.join(plan.baseDir, "runtime", "versions", "1.2.4", "notcodex");
+      yield* fs.writeFileString(newerEntry, "#!/bin/sh\n# 1.2.4\n");
+      yield* newer.install();
+
+      expect(BootService.bootServiceProgramOf(yield* fs.readFileString(plan.unitPath))).toBe(
+        program,
+      );
+      expect(yield* fs.readFileString(program ?? "")).toBe("#!/bin/sh\n# 1.2.4\n");
+      expect((yield* fs.stat(program ?? "")).mode & 0o111).toBe(0o111);
+      // A running launcher keeps its own copy instead of being written into.
+      const buffer = new Uint8Array(64);
+      const read = yield* running.read(buffer);
+      expect(new TextDecoder().decode(buffer.subarray(0, Number(read)))).toBe("#!/bin/sh\n");
+      expect((yield* newer.status).current).toBe(true);
+    }),
+  );
+
+  it.effect("installs, reports a stopped launcher, and uninstalls on Windows", () =>
+    Effect.gen(function* () {
+      const { service, fs, statePath, commands, control, runtime } = yield* makeHarness("win32");
+      const path = yield* Path.Path;
+      const plan = yield* service.install();
+      const task = decodeServiceUnit(yield* fs.readFile(plan.unitPath));
+
+      expect(plan.unitPath).toBe(
+        path.join(path.dirname(plan.baseDir), "AppData", "Local", "notcodex", "notcodex-task.xml"),
+      );
+      expect(BootService.bootServiceProgramOf(task)).toBe(runtime.entryPath);
+      expect(BootService.bootServiceBaseDirOf(task)).toBe(plan.baseDir);
+      expect(task).toContain("<UserId>PC\\theo</UserId>");
+      expect(task).toContain("<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>");
+      // schtasks decodes undeclared UTF-8 with the ANSI code page; UTF-16LE with a BOM is read as is.
+      expect([...(yield* fs.readFile(plan.unitPath)).subarray(0, 2)]).toEqual([0xff, 0xfe]);
+      expect(parseServiceState(yield* fs.readFileString(statePath))).toEqual({
+        protocol: SERVICE_LAUNCHER_PROTOCOL,
+        activeVersion: "1.2.3",
+      });
+      expect(commands.filter((command) => command.startsWith(`${SCHTASKS} `))).toEqual([
+        `${SCHTASKS} /Create /XML ${plan.unitPath} /TN notcodex-PC-theo /F`,
+        `${SCHTASKS} /Run /TN notcodex-PC-theo`,
+      ]);
+      // No launcher holds the lock here.
+      expect(yield* service.status).toMatchObject({
+        installed: true,
+        current: false,
+        problems: ["service-stopped"],
+      });
+
+      // A task that Task Scheduler refuses to delete stays installed, so a retry finds it.
+      control.failCommand = `${SCHTASKS} /Delete /TN notcodex-PC-theo /F`;
+      expect((yield* service.uninstall.pipe(Effect.flip))._tag).toBe("BootServiceCommandError");
+      expect((yield* service.status).installed).toBe(true);
+      control.failCommand = undefined;
+
+      commands.length = 0;
+      expect(yield* service.uninstall).toBe(true);
+      expect(commands).toEqual([
+        `${SCHTASKS} /Change /TN notcodex-PC-theo /DISABLE`,
+        `${SCHTASKS} /End /TN notcodex-PC-theo`,
+        `${SCHTASKS} /Delete /TN notcodex-PC-theo /F`,
+      ]);
+      expect(control.task).toBeUndefined();
+      expect((yield* service.status).installed).toBe(false);
+
+      // One removed by hand leaves nothing to disable or delete.
+      yield* service.install();
+      delete control.task;
+      expect(yield* service.uninstall).toBe(true);
+    }),
+  );
+
+  it.effect("stops a Windows launcher by ending its task, and restarts one left disabled", () =>
+    Effect.gen(function* () {
+      const { service, commands, control, makeService } = yield* makeHarness("win32");
+      const plan = yield* service.install();
+      const launcher = new NodeSqlite.DatabaseSync(serviceLauncherLockPath(plan.baseDir));
+      launcher.exec("BEGIN EXCLUSIVE");
+      control.launcher = launcher;
+
+      // Task Scheduler runs its own copy of the task, so a deferred restart registers the new one.
+      const newer = yield* makeService(undefined, "1.2.4");
+      yield* newer.install({ start: false });
+      const newerRuntime = pinnedRuntimePaths(yield* Path.Path, plan.baseDir, "1.2.4", "win32");
+      expect(BootService.bootServiceProgramOf(control.task?.xml ?? "")).toBe(
+        newerRuntime.entryPath,
+      );
+      expect(control.task?.enabled).toBe(true);
+
+      // An interrupted stop disables the task and leaves its launcher running.
+      yield* service.install({ start: false, allowDowngrade: true });
+      control.task = { xml: control.task?.xml ?? "", enabled: false };
+      yield* newer.install({ start: false });
+      expect(control.task).toMatchObject({ enabled: false });
+      expect(BootService.bootServiceProgramOf(control.task.xml)).toBe(newerRuntime.entryPath);
+      expect((yield* service.status).problems).toEqual(["service-disabled", "restart-pending"]);
+
+      commands.length = 0;
+      yield* service.withStopped(Effect.sync(() => commands.push("repair")));
+      expect(commands.filter((command) => !command.includes("/Query"))).toEqual([
+        `${SCHTASKS} /Change /TN notcodex-PC-theo /DISABLE`,
+        `${SCHTASKS} /End /TN notcodex-PC-theo`,
+        "repair",
+        `${SCHTASKS} /Change /TN notcodex-PC-theo /ENABLE`,
+        `${SCHTASKS} /Run /TN notcodex-PC-theo`,
+      ]);
+    }),
+  );
+
+  it.effect("install stops a Windows launcher whose task was deleted while it ran", () =>
+    Effect.gen(function* () {
+      const { service, control, commands } = yield* makeHarness("win32");
+      const plan = yield* service.install();
+      const launcher = new NodeSqlite.DatabaseSync(serviceLauncherLockPath(plan.baseDir));
+      launcher.exec("BEGIN EXCLUSIVE");
+      control.launcher = launcher;
+      // As Win32_Process reports them: conhost quotes only the launcher arguments that need it.
+      const host = (baseDir: string) =>
+        `C:\\Windows\\System32\\conhost.exe --headless "C:\\notcodex\\notcodex.exe" "__service-launcher" "--base-dir" "${baseDir}" "--log-file" "C:\\notcodex\\x.log"`;
+      const launcherOf = (baseDir: string) =>
+        `C:\\notcodex\\notcodex.exe __service-launcher --base-dir ${baseDir} --log-file C:\\notcodex\\x.log`;
+      control.processes = [
+        {
+          ProcessId: 4242,
+          ParentProcessId: 8,
+          Name: "conhost.exe",
+          CommandLine: host(plan.baseDir),
+        },
+        {
+          ProcessId: 4243,
+          ParentProcessId: 4242,
+          Name: "notcodex.exe",
+          CommandLine: launcherOf(plan.baseDir),
+        },
+        // Another home's launcher keeps running.
+        {
+          ProcessId: 5252,
+          ParentProcessId: 8,
+          Name: "conhost.exe",
+          CommandLine: host(`${plan.baseDir}2`),
+        },
+        {
+          ProcessId: 5253,
+          ParentProcessId: 5252,
+          Name: "notcodex.exe",
+          CommandLine: launcherOf(`${plan.baseDir}2`),
+        },
+      ];
+      delete control.task;
+
+      const exit = yield* service.install().pipe(Effect.exit);
+      if (launcher.isOpen) launcher.close();
+
+      expect(exit).toMatchObject({ _tag: "Success" });
+      expect(commands.filter((command) => command.startsWith(TASKKILL))).toEqual([
+        `${TASKKILL} /PID 4242 /F`,
+      ]);
+    }),
+  );
+
+  it.effect("install replaces a Windows task that Task Scheduler cannot load", () =>
+    Effect.gen(function* () {
+      const { service, control } = yield* makeHarness("win32");
+      yield* service.install();
+      delete control.task;
+      control.taskUnloadable = true;
+
+      const exit = yield* service.install().pipe(Effect.exit);
+
+      expect(exit).toMatchObject({ _tag: "Success" });
+      expect(control.task).toMatchObject({ enabled: true });
+    }),
+  );
+
+  it.effect("repair starts again a Windows launcher whose task was deleted while it ran", () =>
+    Effect.gen(function* () {
+      const { service, control, commands } = yield* makeHarness("win32");
+      const plan = yield* service.install();
+      const launcher = new NodeSqlite.DatabaseSync(serviceLauncherLockPath(plan.baseDir));
+      launcher.exec("BEGIN EXCLUSIVE");
+      control.launcher = launcher;
+      control.processes = [
+        {
+          ProcessId: 4242,
+          ParentProcessId: 8,
+          Name: "conhost.exe",
+          CommandLine: `C:\\Windows\\System32\\conhost.exe --headless "C:\\notcodex\\notcodex.exe" "__service-launcher" "--base-dir" "${plan.baseDir}"`,
+        },
+        { ProcessId: 4243, ParentProcessId: 4242, Name: "notcodex.exe", CommandLine: null },
+      ];
+      delete control.task;
+      commands.length = 0;
+
+      const repaired = yield* service.withStopped(Effect.succeed("repaired")).pipe(Effect.exit);
+      if (launcher.isOpen) launcher.close();
+
+      expect(repaired).toMatchObject({ _tag: "Success", value: "repaired" });
+      expect(commands).toContain(`${TASKKILL} /PID 4242 /F`);
+      expect(control.task).toMatchObject({ enabled: true });
+      expect(commands.at(-1)).toBe(`${SCHTASKS} /Run /TN notcodex-PC-theo`);
+    }),
+  );
+
+  it.effect("hands an in-service install and restart to Task Scheduler on Windows", () =>
+    Effect.gen(function* () {
+      const {
+        service,
+        fs,
+        statePath,
+        commands,
+        control,
+        makeService,
+        markersAtStop,
+        markersAtPreparation,
+      } = yield* makeHarness("win32");
+      const plan = yield* service.install();
+      const inside = yield* makeService(undefined, "1.2.4", undefined, true);
+      const relayMarker = `${plan.baseDir}/runtime/${DESKTOP_UPDATE_RESTART_MARKER_FILE}`;
+      const handoff = [
+        `${SCHTASKS} /Create /XML ${plan.unitPath} /TN notcodex-PC-theo /F`,
+        `${SCHTASKS} /End /TN notcodex-PC-theo`,
+        `${SCHTASKS} /Run /TN notcodex-PC-theo`,
+      ];
+      commands.length = 0;
+
+      expect(yield* inside.install()).toMatchObject({ handedOff: true, logPath: plan.logPath });
+      expect(commands.filter((command) => command.startsWith(`${SCHTASKS} `))).toEqual(handoff);
+      expect(parseServiceState(yield* fs.readFileString(statePath))?.activeVersion).toBe("1.2.4");
+      expect(
+        yield* fs.readFileString(`${plan.baseDir}/runtime/${SERVICE_RESTART_PENDING_FILE}`),
+      ).toBe("1.2.4\n");
+
+      expect(markersAtStop).toEqual([true]);
+      expect(yield* fs.exists(relayMarker)).toBe(true);
+      yield* fs.remove(relayMarker);
+
+      commands.length = 0;
+      expect(yield* inside.restart).toBe("queued");
+      expect(commands).toEqual(handoff);
+      expect(markersAtStop).toEqual([true, true]);
+      expect(yield* fs.exists(relayMarker)).toBe(true);
+      yield* fs.remove(relayMarker);
+
+      expect(markersAtPreparation).not.toContain(true);
+      control.failCommand = handoff[0];
+      expect((yield* inside.restart.pipe(Effect.flip))._tag).toBe("BootServiceCommandError");
+      expect(yield* fs.exists(relayMarker)).toBe(false);
+      expect(markersAtPreparation.at(-1)).toBe(false);
+      expect(markersAtStop).toEqual([true, true]);
+    }),
+  );
+
+  it.effect("hands an in-service install and restart to launchd on macOS", () =>
+    Effect.gen(function* () {
+      const { service, fs, baseDir, statePath, commands, invocations, control, makeService } =
+        yield* makeHarness("darwin");
+      const path = yield* Path.Path;
+      const plan = yield* service.install();
+      const state = yield* fs.readFileString(statePath);
+      const inside = yield* makeService(undefined, "1.2.4", undefined, true);
+      const target = `gui/501/${BootService.BOOT_SERVICE_LAUNCHD_LABEL}`;
+      const bootout = `launchctl bootout --wait ${target}`;
+      const relayMarker = path.join(baseDir, "runtime", DESKTOP_UPDATE_RESTART_MARKER_FILE);
+      const readHandoff = Effect.gen(function* () {
+        expect(commands).not.toContain(bootout);
+        const plistPath = invocations.findLast(({ args }) => args[0] === "bootstrap")!.args[2]!;
+        expect(plistPath).not.toBe(plan.unitPath);
+        const plist = yield* fs.readFileString(plistPath);
+        return Array.from(plist.matchAll(/<string>([^<]*)<\/string>/g), (match) => match[1]);
+      });
+
+      commands.length = 0;
+      expect(yield* inside.install({ allowDowngrade: true })).toMatchObject({
+        handedOff: true,
+        logPath: plan.logPath,
+      });
+      expect(yield* fs.readFileString(statePath)).toBe(state);
+      expect((yield* readHandoff).join(" ")).toContain(
+        `${pinnedRuntimePaths(path, baseDir, "1.2.4", "darwin").entryPath} service install --base-dir ${baseDir} --allow-downgrade`,
       );
 
-      yield* service.install;
+      // A probe that fails without saying "not loaded" must not stop the job from inside it.
+      control.failCommand = `launchctl print ${target}`;
+      commands.length = 0;
+      expect(yield* inside.restart).toBe("queued");
+      expect((yield* readHandoff).join(" ")).toContain(`${target} gui/501 ${plan.unitPath}`);
+      expect(yield* fs.exists(relayMarker)).toBe(true);
+      control.failCommand = undefined;
 
-      assert.isTrue(
-        commands.some(({ command, args }) => command === "systemctl" && args.includes("restart")),
+      // A shell that outlived the service still carries its marker; nothing is left to protect.
+      control.active = false;
+      commands.length = 0;
+      expect(yield* inside.restart).toBe("restarted");
+      expect(commands).toContain(bootout);
+      expect(control.active).toBe(true);
+    }),
+  );
+
+  it.effect("keeps an installed launch agent current when the process PATH changes", () =>
+    Effect.gen(function* () {
+      const { service, makeService } = yield* makeHarness("darwin");
+      yield* service.install();
+
+      const restartedService = yield* makeService("/usr/local/bin:/usr/bin:/bin");
+      expect((yield* restartedService.status).current).toBe(true);
+    }),
+  );
+
+  // regression: #17532
+  it.effect("puts the runtime an update installs on the launch agent PATH", () =>
+    Effect.gen(function* () {
+      const { makeService, fs, baseDir, runtime } = yield* makeHarness("darwin");
+      const path = yield* Path.Path;
+      const previous = runtime.versionDir;
+      const installed = pinnedRuntimePaths(path, baseDir, "1.2.4", "darwin").versionDir;
+      // The 1.2.3 CLI, or the 1.2.3 service's own PATH, installs 1.2.4.
+      const updated = yield* makeService(
+        `/usr/bin:${previous}:/bin`,
+        "1.2.4",
+        undefined,
+        false,
+        runtime.entryPath,
+      );
+      const plan = yield* updated.install();
+
+      expect(yield* fs.readFileString(plan.unitPath)).toContain(
+        `    <key>PATH</key>\n    <string>/usr/bin:${installed}:/bin:/opt/homebrew/bin:/usr/local/bin:/usr/sbin:/sbin</string>`,
       );
     }),
   );
 
-  it.effect("allows repair when the active service owns the persisted runtime pid", () =>
+  it.effect("puts the runtime an update installs on PATH through a symlinked Not Codex home", () =>
     Effect.gen(function* () {
-      const context = yield* makeTestContext();
-      const { dirs } = context;
-      const commands: Array<RecordedCommand> = [];
-      const runtimeStatePath = yield* writeLiveRuntimeFixture(context, { withUnit: true });
-      const service = yield* BootService.make({
-        baseDir: dirs.baseDir,
-        logsDir: dirs.logsDir,
-        cliVersion: "0.0.27",
-        serverRuntimeStatePath: runtimeStatePath,
-        host: makeHost(dirs.stableEntry, (pid) => pid === 4242),
-      }).pipe(
-        Effect.provide(
-          makeRecordingRunnerLayer(commands, {
-            stdoutWhen: (command, args) =>
-              command === "systemctl" && args.includes("--property=MainPID") ? "4242\n" : undefined,
-          }),
-        ),
-        provideHostRefs(dirs.home),
+      const { makeService, fs, home, baseDir, runtime } = yield* makeHarness("darwin");
+      const path = yield* Path.Path;
+      const linkedBaseDir = path.join(home, "notcodex-link");
+      yield* fs.symlink(baseDir, linkedBaseDir);
+      const installed = pinnedRuntimePaths(path, linkedBaseDir, "1.2.4", "darwin").versionDir;
+      // The update runs through the link while PATH still names 1.2.3 by its physical path.
+      const updated = yield* makeService(
+        `/usr/bin:${runtime.versionDir}:/bin`,
+        "1.2.4",
+        linkedBaseDir,
+        false,
+        pinnedRuntimePaths(path, linkedBaseDir, "1.2.3", "darwin").entryPath,
       );
+      const plan = yield* updated.install();
 
-      yield* service.install;
-
-      assert.isTrue(
-        commands.some(({ command, args }) => command === "systemctl" && args.includes("restart")),
+      expect(yield* fs.readFileString(plan.unitPath)).toContain(
+        `    <key>PATH</key>\n    <string>/usr/bin:${installed}:/bin:/opt/homebrew/bin:/usr/local/bin:/usr/sbin:/sbin</string>`,
       );
     }),
   );
 
-  it.effect("installs a launch agent on macOS", () =>
+  it.effect("puts the custom home's runtime on PATH when the npm launcher installs it", () =>
     Effect.gen(function* () {
-      const { dirs, fs, path } = yield* makeTestContext();
-      const commands: Array<RecordedCommand> = [];
-      const service = yield* BootService.make({
-        baseDir: dirs.baseDir,
-        logsDir: dirs.logsDir,
-        cliVersion: "0.0.27",
-        host: makeHost(dirs.stableEntry),
-      }).pipe(
-        Effect.provide(makeRecordingRunnerLayer(commands)),
-        provideHostRefs(dirs.home, "darwin"),
+      const { makeService, fs, home, runtime } = yield* makeHarness("darwin");
+      const path = yield* Path.Path;
+      const serviceBaseDir = path.join(home, "service-home");
+      const installed = pinnedRuntimePaths(path, serviceBaseDir, "1.2.4", "darwin").versionDir;
+      // npx runs the default home's pinned runtime, whatever base directory it installs for.
+      const updated = yield* makeService(
+        "/usr/bin:/bin",
+        "1.2.4",
+        serviceBaseDir,
+        false,
+        runtime.entryPath,
       );
+      const plan = yield* updated.install();
 
-      const plan = yield* service.install;
-      assert.equal(
-        plan.unitPath,
-        path.join(dirs.home, "Library", "LaunchAgents", "com.notcodex.notcodex.service.plist"),
+      expect(yield* fs.readFileString(plan.unitPath)).toContain(
+        `    <key>PATH</key>\n    <string>/usr/bin:/bin:${installed}:/opt/homebrew/bin:/usr/local/bin:/usr/sbin:/sbin</string>`,
       );
-      assert.isTrue(yield* fs.exists(plan.unitPath));
-      assert.deepEqual(
-        commands.map(({ command, args }) => [command, ...args].join(" ")),
+    }),
+  );
+
+  it.effect("leaves project and package runner directories off the launch agent PATH", () =>
+    Effect.gen(function* () {
+      const project = yield* HostProcess.WorkingDirectory;
+      const { service, fs } = yield* makeHarness(
+        "darwin",
         [
-          "launchctl enable gui/501/com.notcodex.notcodex.service",
-          `launchctl bootstrap gui/501 ${plan.unitPath}`,
-        ],
+          "/opt/homebrew/bin",
+          `${project}/node_modules/.bin`,
+          "/Users/theo/node_modules/.bin",
+          "/Users/theo/.npm/_npx/0123abcd/node_modules/.bin",
+          `${project}/bin`,
+          "relative/bin",
+          "/usr/bin",
+        ].join(":"),
       );
+      const plan = yield* service.install();
 
-      const status = yield* service.status;
-      assert.isTrue(status.supported);
-      assert.isTrue(status.installed);
-      assert.isTrue(status.current);
-    }),
-  );
-
-  it.effect("rejects hosts without a supported service manager", () =>
-    Effect.gen(function* () {
-      const { dirs } = yield* makeTestContext();
-      const commands: Array<RecordedCommand> = [];
-      const service = yield* BootService.make({
-        baseDir: dirs.baseDir,
-        logsDir: dirs.logsDir,
-        cliVersion: "0.0.27",
-        host: makeHost("C:\\notcodex\\dist\\bin.mjs"),
-      }).pipe(
-        Effect.provide(makeRecordingRunnerLayer(commands)),
-        provideHostRefs(dirs.home, "win32", undefined),
-      );
-
-      const error = yield* service.install.pipe(Effect.flip);
-      assert.isTrue(isUnsupportedError(error));
-      assert.lengthOf(commands, 0);
-      assert.isFalse((yield* service.status).supported);
-    }),
-  );
-
-  it.effect("removes the unit file when an activation step fails", () =>
-    Effect.gen(function* () {
-      const { dirs, fs, path } = yield* makeTestContext();
-      const commands: Array<RecordedCommand> = [];
-      const service = yield* BootService.make({
-        baseDir: dirs.baseDir,
-        logsDir: dirs.logsDir,
-        cliVersion: "0.0.27",
-        host: makeHost("/usr/local/lib/node_modules/notcodex/dist/bin.mjs"),
-      }).pipe(
-        Effect.provide(makeRecordingRunnerLayer(commands, { failCommand: "loginctl" })),
-        provideHostRefs(dirs.home),
-      );
-
-      const error = yield* service.install.pipe(Effect.flip);
-      assert.isTrue(isCommandError(error));
-      // A leftover unit would make the next connect report "already set up"
-      // even though linger never happened.
-      assert.isFalse(
-        yield* fs.exists(path.join(dirs.home, ".config", "systemd", "user", "notcodex.service")),
-      );
-      const status = yield* service.status;
-      assert.isFalse(status.installed);
-      assert.isFalse(yield* serviceRestartHandoffExists(dirs.baseDir));
-      assert.isTrue(
-        commands.some(
-          ({ command, args }) =>
-            command === "systemctl" && args.join(" ") === "--user disable --now notcodex.service",
-        ),
+      expect(yield* fs.readFileString(plan.unitPath)).toContain(
+        "    <key>PATH</key>\n    <string>/opt/homebrew/bin:/usr/bin:/usr/local/bin:/bin:/usr/sbin:/sbin</string>",
       );
     }),
   );
 
-  it.effect("restores the previous unit when a repair cannot activate", () =>
+  it.effect("leaves the enclosing project off the launch agent PATH from a subdirectory", () =>
     Effect.gen(function* () {
-      const { dirs, fs, path } = yield* makeTestContext();
-      const initialCommands: Array<RecordedCommand> = [];
-      const initialService = yield* BootService.make({
-        baseDir: dirs.baseDir,
-        logsDir: dirs.logsDir,
-        cliVersion: "0.0.27",
-        host: makeHost(dirs.stableEntry),
-      }).pipe(
-        Effect.provide(makeRecordingRunnerLayer(initialCommands)),
-        provideHostRefs(dirs.home),
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "notcodex-boot-service-project-" });
+      const project = path.join(root, "project");
+      const linked = path.join(root, "linked");
+      yield* fs.makeDirectory(path.join(project, ".git"), { recursive: true });
+      yield* fs.makeDirectory(path.join(project, "packages", "app"), { recursive: true });
+      yield* fs.symlink(project, linked);
+      const { service } = yield* makeHarness(
+        "darwin",
+        [
+          "/opt/homebrew/bin",
+          `${project}/bin`,
+          `${project}/..tools`,
+          `${linked}/bin`,
+          `${root}/tools`,
+          "/usr/bin",
+        ].join(":"),
+        undefined,
+        undefined,
+        path.join(linked, "packages", "app"),
+      ).pipe(
+        Effect.provideService(HostProcess.WorkingDirectory, path.join(project, "packages", "app")),
       );
-      yield* initialService.install;
+      const plan = yield* service.install();
 
-      const unitPath = path.join(dirs.home, ".config", "systemd", "user", "notcodex.service");
-      const previousUnit = yield* fs.readFileString(unitPath);
-      const replacementEntry = path.join(dirs.home, "replacement-bin.mjs");
-      yield* fs.writeFileString(replacementEntry, "#!/usr/bin/env node\n");
-      const repairCommands: Array<RecordedCommand> = [];
-      const repairService = yield* BootService.make({
-        baseDir: dirs.baseDir,
-        logsDir: dirs.logsDir,
-        cliVersion: "0.0.28",
-        host: makeHost(replacementEntry),
-      }).pipe(
-        Effect.provide(makeRecordingRunnerLayer(repairCommands, { failCommand: "loginctl" })),
-        provideHostRefs(dirs.home),
-      );
-
-      const error = yield* repairService.install.pipe(Effect.flip);
-
-      assert.isTrue(isCommandError(error));
-      assert.equal(yield* fs.readFileString(unitPath), previousUnit);
-      const restartIndexes = repairCommands.flatMap(({ command, args }, index) =>
-        command === "systemctl" && args.join(" ") === "--user restart notcodex.service"
-          ? [index]
-          : [],
-      );
-      // Activation fails before the replacement starts; rollback must still
-      // escape any start-rate limit left by the previous service.
-      assert.deepEqual(restartIndexes, [6]);
-      assert.isTrue(
-        restartIndexes.every(
-          (index) =>
-            repairCommands[index - 1]?.command === "systemctl" &&
-            repairCommands[index - 1]?.args.join(" ") === "--user reset-failed notcodex.service",
-        ),
-      );
-      assert.isFalse(yield* serviceRestartHandoffExists(dirs.baseDir));
-    }),
-  );
-
-  it.effect("keeps the unit when stopping it during uninstall fails", () =>
-    Effect.gen(function* () {
-      const { dirs, fs, path } = yield* makeTestContext();
-      const installCommands: Array<RecordedCommand> = [];
-      const installedService = yield* BootService.make({
-        baseDir: dirs.baseDir,
-        logsDir: dirs.logsDir,
-        cliVersion: "0.0.27",
-        host: makeHost(dirs.stableEntry),
-      }).pipe(
-        Effect.provide(makeRecordingRunnerLayer(installCommands)),
-        provideHostRefs(dirs.home),
-      );
-      yield* installedService.install;
-
-      const uninstallCommands: Array<RecordedCommand> = [];
-      const failingService = yield* BootService.make({
-        baseDir: dirs.baseDir,
-        logsDir: dirs.logsDir,
-        cliVersion: "0.0.27",
-        host: makeHost(dirs.stableEntry),
-      }).pipe(
-        Effect.provide(
-          makeRecordingRunnerLayer(uninstallCommands, {
-            failWhen: (command, args) =>
-              command === "systemctl" && args.includes("disable") && args.includes("--now"),
-          }),
-        ),
-        provideHostRefs(dirs.home),
-      );
-
-      const error = yield* failingService.uninstall.pipe(Effect.flip);
-
-      assert.isTrue(isCommandError(error));
-      assert.isTrue(
-        yield* fs.exists(path.join(dirs.home, ".config", "systemd", "user", "notcodex.service")),
+      expect(yield* fs.readFileString(plan.unitPath)).toContain(
+        `    <key>PATH</key>\n    <string>/opt/homebrew/bin:${root}/tools:/usr/bin:/usr/local/bin:/bin:/usr/sbin:/sbin</string>`,
       );
     }),
   );
 
-  it.effect("appends failed steps to the boot-service log", () =>
+  it.effect("ignores a bootout for an agent that is not loaded", () =>
     Effect.gen(function* () {
-      const { dirs, fs, path } = yield* makeTestContext();
-      const commands: Array<RecordedCommand> = [];
-      const service = yield* BootService.make({
-        baseDir: dirs.baseDir,
-        logsDir: dirs.logsDir,
-        cliVersion: "0.0.27",
-        host: makeHost("/usr/local/lib/node_modules/notcodex/dist/bin.mjs"),
-      }).pipe(
-        Effect.provide(makeRecordingRunnerLayer(commands, { failCommand: "systemctl" })),
-        provideHostRefs(dirs.home),
-      );
+      const { service, control } = yield* makeHarness("darwin");
+      yield* service.install();
+      control.failCommand = "launchctl bootout --wait gui/501/com.notcodex.notcodex.service";
 
-      const error = yield* service.install.pipe(Effect.flip);
-      assert.isTrue(isCommandError(error));
-      if (!isCommandError(error)) return;
-      assert.equal(error.exitCode, 1);
-      assert.equal(error.stderrLength, "systemctl exploded".length);
-
-      const logPath = path.join(dirs.logsDir, "boot-service.log");
-      assert.isTrue(yield* fs.exists(logPath));
-      assert.include(yield* fs.readFileString(logPath), "exit code 1");
+      yield* service.install();
+      expect((yield* service.status).current).toBe(true);
     }),
   );
 });

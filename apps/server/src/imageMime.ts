@@ -1,6 +1,7 @@
-import Mime from "@effect/platform-node/Mime";
+import * as Option from "effect/Option";
+import * as Mime from "effect/http/Mime";
 
-export const IMAGE_EXTENSION_BY_MIME_TYPE: Record<string, string> = {
+const IMAGE_EXTENSION_BY_MIME_TYPE: Record<string, string> = {
   "image/avif": ".avif",
   "image/bmp": ".bmp",
   "image/gif": ".gif",
@@ -41,26 +42,53 @@ function isBase64Char(code: number): boolean {
 }
 
 function isBase64Whitespace(code: number): boolean {
-  return code === 0x0d || code === 0x0a || code === 0x20;
+  return code === 0x09 || code === 0x0a || code === 0x0c || code === 0x0d || code === 0x20;
 }
 
+const BASE64_CHUNK_CHARS = 65_536;
+const BASE64_SCRATCH = new Uint8Array((BASE64_CHUNK_CHARS / 4) * 3);
+
+// setFromBase64 skips whitespace and accepts padding at any chunk end, so exact read/written
+// counts are what prove the payload is contiguous base64. Node < 26 lacks it and falls back.
+function isPlainBase64(payload: string): boolean {
+  if (typeof BASE64_SCRATCH.setFromBase64 !== "function") return false;
+  const len = payload.length;
+  if (len === 0 || (len & 3) !== 0) return false;
+  const pad =
+    payload.charCodeAt(len - 1) === 0x3d ? (payload.charCodeAt(len - 2) === 0x3d ? 2 : 1) : 0;
+  for (let offset = 0; offset < len; offset += BASE64_CHUNK_CHARS) {
+    const end = Math.min(offset + BASE64_CHUNK_CHARS, len);
+    const chunkLen = end - offset;
+    const expected = (chunkLen >>> 2) * 3 - (end === len ? pad : 0);
+    try {
+      const { read, written } = BASE64_SCRATCH.setFromBase64(
+        offset === 0 && end === len ? payload : payload.slice(offset, end),
+        { lastChunkHandling: "loose" },
+      );
+      if (read !== chunkLen || written !== expected) return false;
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
+
+// V8 regexes use the JS stack; scanning image payloads can overflow a deep fiber stack.
 export function parseBase64DataUrl(
   dataUrl: string,
 ): { readonly mimeType: string; readonly base64: string } | null {
-  // Do not run a regular expression across the payload: multi-megabyte data URLs
-  // can make V8's RegExp engine exhaust the JavaScript call stack.
   const trimmed = dataUrl.trim();
-  if (trimmed.length < 6 || trimmed.slice(0, 5).toLowerCase() !== "data:") {
-    return null;
-  }
+  if (trimmed.slice(0, 5).toLowerCase() !== "data:") return null;
 
-  const commaIndex = trimmed.indexOf(",", 5);
-  if (commaIndex < 0) {
-    return null;
-  }
+  const commaIndex = trimmed.indexOf(",");
+  if (commaIndex === -1) return null;
+  const header = trimmed.slice(5, commaIndex);
+  if (header.length === 0) return null;
 
+  const rawHeaderParts = header.split(";");
+  if (!rawHeaderParts[0]?.trim()) return null;
   const headerParts: Array<string> = [];
-  for (const part of trimmed.slice(5, commaIndex).split(";")) {
+  for (const part of rawHeaderParts) {
     const partTrimmed = part.trim();
     if (partTrimmed.length > 0) {
       headerParts.push(partTrimmed);
@@ -75,52 +103,36 @@ export function parseBase64DataUrl(
   }
 
   const mimeType = headerParts[0]?.toLowerCase();
-  if (!mimeType) return null;
+  if (!mimeType || mimeType.includes("=")) return null;
 
   const payload = trimmed.slice(commaIndex + 1);
-  let base64Length = 0;
-  let hasWhitespace = false;
+  if (isPlainBase64(payload)) return { mimeType, base64: payload };
+  const runs: Array<string> = [];
+  let runStart = -1;
   for (let index = 0; index < payload.length; index += 1) {
     const code = payload.charCodeAt(index);
     if (isBase64Char(code)) {
-      base64Length += 1;
+      if (runStart === -1) runStart = index;
       continue;
     }
-    if (!isBase64Whitespace(code)) {
-      return null;
+    if (!isBase64Whitespace(code)) return null;
+    if (runStart !== -1) {
+      runs.push(payload.slice(runStart, index));
+      runStart = -1;
     }
-    hasWhitespace = true;
   }
-
-  if (base64Length === 0 || base64Length % 4 !== 0) {
-    return null;
+  if (runStart !== -1) {
+    runs.push(payload.slice(runStart));
   }
-
-  let base64 = payload;
-  if (hasWhitespace) {
-    const compacted = Buffer.allocUnsafe(base64Length);
-    let writeIndex = 0;
-    for (let readIndex = 0; readIndex < payload.length; readIndex += 1) {
-      const code = payload.charCodeAt(readIndex);
-      if (isBase64Char(code)) {
-        compacted[writeIndex] = code;
-        writeIndex += 1;
-      }
+  const base64 = runs.length === 1 ? runs[0]! : runs.join("");
+  if (base64.length === 0 || base64.length % 4 !== 0) return null;
+  const firstPad = base64.indexOf("=");
+  if (firstPad !== -1) {
+    // Node silently truncates at the first =; allow only one or two trailing padding characters.
+    if (base64.length - firstPad > 2) return null;
+    for (let index = firstPad; index < base64.length; index += 1) {
+      if (base64.charCodeAt(index) !== 0x3d) return null;
     }
-    base64 = compacted.toString("ascii");
-  }
-
-  const firstPaddingIndex = base64.indexOf("=");
-  if (
-    firstPaddingIndex >= 0 &&
-    (firstPaddingIndex < base64.length - 2 ||
-      base64.slice(firstPaddingIndex).length > 2 ||
-      !base64
-        .slice(firstPaddingIndex)
-        .split("")
-        .every((char) => char === "="))
-  ) {
-    return null;
   }
 
   return { mimeType, base64 };
@@ -135,9 +147,9 @@ export function inferImageExtension(input: { mimeType: string; fileName?: string
     return fromMime;
   }
 
-  const fromMimeExtension = Mime.getExtension(input.mimeType);
-  if (fromMimeExtension && SAFE_IMAGE_FILE_EXTENSIONS.has(fromMimeExtension)) {
-    return fromMimeExtension;
+  const fromMimeExtension = Option.map(Mime.getExtension(input.mimeType), (ext) => `.${ext}`);
+  if (Option.isSome(fromMimeExtension) && SAFE_IMAGE_FILE_EXTENSIONS.has(fromMimeExtension.value)) {
+    return fromMimeExtension.value;
   }
 
   const fileName = input.fileName?.trim() ?? "";

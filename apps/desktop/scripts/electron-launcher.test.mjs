@@ -1,81 +1,76 @@
-import { assert, describe, it } from "vite-plus/test";
+import * as NodeChildProcess from "node:child_process";
+import * as NodeEvents from "node:events";
+import * as NodeOS from "node:os";
 
-import {
-  makeDevelopmentLauncherScript,
-  resolveElectronBinaryPath,
-  resolveMacLauncherPaths,
-} from "./electron-launcher.mjs";
+import { assert, it } from "vite-plus/test";
 
-describe("electron development launcher", () => {
-  it("uses captured values only as fallbacks for a live runner environment", () => {
-    const script = makeDevelopmentLauncherScript({
-      electronBinaryPath: "/repo/node_modules/electron/Electron",
-      mainEntryPath: "/repo/apps/desktop/dist-electron/main.cjs",
-      desktopRoot: "/repo/apps/desktop",
-      environment: {
-        VITE_DEV_SERVER_URL: "http://127.0.0.1:8526",
-        NOT_CODEX_PORT: "16566",
-        NOT_CODEX_HOME: "/tmp/notcodex",
-      },
-    });
+import { devAppPattern } from "./dev-app-cleanup.ts";
+import { makeDevelopmentEnvironmentScript } from "./electron-launcher.mjs";
 
-    assert.include(
-      script,
-      "if [ -z \"${VITE_DEV_SERVER_URL:-}\" ]; then export VITE_DEV_SERVER_URL='http://127.0.0.1:8526'; fi",
+it
+  // oxlint-disable-next-line notcodex/no-global-process-runtime -- Native pgrep is unavailable on Windows.
+  .skipIf(NodeOS.platform() === "win32")
+  .each([
+    "/tmp/notcodex-feature.one/apps/desktop",
+    "/tmp/notcodex-feature.one [two](three)+?^${four}|back\\slash*/apps/desktop",
+  ])("dev cleanup matches only the literal root argument: %s", async (desktopDir) => {
+  const pattern = devAppPattern(desktopDir);
+  const flag = `--notcodex-dev-root=${desktopDir}`;
+  const argvCases = [
+    [flag],
+    [flag, "main.cjs"],
+    [flag.replace(".one", "Xone")],
+    [`${flag}-two`],
+    [`prefix${flag}`],
+    [`--notcodex-dev-root=/other${desktopDir}`],
+  ];
+  const children = [];
+  try {
+    for (const args of argvCases) {
+      const child = NodeChildProcess.spawn(
+        process.execPath,
+        ["-e", "process.send('ready'); setInterval(() => {}, 1000)", "--", ...args],
+        { stdio: ["ignore", "ignore", "inherit", "ipc"] },
+      );
+      children.push(child);
+      await Promise.race([
+        NodeEvents.once(child, "message"),
+        NodeEvents.once(child, "exit").then(() => {
+          throw new Error("Fixture exited before readiness");
+        }),
+      ]);
+    }
+    // Use the native ERE engine, but never execute the launcher's signal-producing command.
+    const result = NodeChildProcess.spawnSync(
+      "pgrep",
+      ["-P", String(process.pid), "-f", "--", pattern],
+      { encoding: "utf8" },
     );
-    assert.notInclude(script, "\nexport VITE_DEV_SERVER_URL=");
-    assert.include(
-      script,
-      "exec '/repo/node_modules/electron/Electron' --notcodex-dev-root='/repo/apps/desktop' '/repo/apps/desktop/dist-electron/main.cjs' \"$@\"",
+    assert.equal(result.status, 0, result.stderr);
+    const matches = result.stdout.trim().split(/\s+/).map(Number);
+    assert.sameMembers(
+      matches,
+      children.slice(0, 2).map((child) => child.pid),
     );
+  } finally {
+    await Promise.all(
+      children.map(async (child) => {
+        if (child.exitCode !== null || child.signalCode !== null) return;
+        const exited = NodeEvents.once(child, "exit");
+        child.kill("SIGTERM");
+        await exited;
+      }),
+    );
+  }
+});
+
+it("dev environment script carries the desktop user data override into link cold starts", () => {
+  const script = makeDevelopmentEnvironmentScript({
+    VITE_DEV_SERVER_URL: "http://127.0.0.1:5733",
+    NOT_CODEX_DESKTOP_USER_DATA_DIR: "/tmp/side-by-side-profile",
   });
-
-  it("repairs Electron before loading the package entrypoint", () => {
-    const calls = [];
-    const electronPath = resolveElectronBinaryPath({
-      ensureRuntime: () => {
-        calls.push("ensure");
-      },
-      createRequire: () => (specifier) => {
-        calls.push(`require:${specifier}`);
-        return "/repo/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron";
-      },
-      moduleUrl: import.meta.url,
-    });
-
-    assert.equal(
-      electronPath,
-      "/repo/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron",
-    );
-    assert.deepEqual(calls, ["ensure", "require:electron"]);
-  });
-
-  it("keeps the native Electron executable name inside the branded macOS bundle", () => {
-    const paths = resolveMacLauncherPaths(
-      "/repo/apps/desktop/.electron-runtime/Not Codex (Dev).app",
-      "Not Codex (Dev)",
-    );
-
-    assert.equal(paths.launcherExecutableName, "Not Codex (Dev) Launcher");
-    assert.equal(
-      paths.launcherBinaryPath,
-      "/repo/apps/desktop/.electron-runtime/Not Codex (Dev).app/Contents/MacOS/Not Codex (Dev) Launcher",
-    );
-    assert.equal(
-      paths.runtimeElectronBinaryPath,
-      "/repo/apps/desktop/.electron-runtime/Not Codex (Dev).app/Contents/MacOS/Electron",
-    );
-
-    const script = makeDevelopmentLauncherScript({
-      electronBinaryPath: paths.runtimeElectronBinaryPath,
-      mainEntryPath: "/repo/apps/desktop/dist-electron/main.cjs",
-      desktopRoot: "/repo/apps/desktop",
-      environment: {},
-    });
-    assert.include(
-      script,
-      "exec '/repo/apps/desktop/.electron-runtime/Not Codex (Dev).app/Contents/MacOS/Electron'",
-    );
-    assert.notInclude(script, "node_modules/electron");
-  });
+  assert.include(
+    script,
+    `if [ -z "\${NOT_CODEX_DESKTOP_USER_DATA_DIR:-}" ]; then export NOT_CODEX_DESKTOP_USER_DATA_DIR='/tmp/side-by-side-profile'; fi`,
+  );
 });

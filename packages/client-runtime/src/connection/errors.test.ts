@@ -1,97 +1,127 @@
-import { EnvironmentAuthInvalidError, EnvironmentInternalError } from "@notcodex/contracts";
-import { RelayAuthInvalidError } from "@notcodex/contracts/relay";
+import { EnvironmentAuthInvalidError } from "@notcodex/contracts/environmentHttp";
+import { RelayEnvironmentConnectNotAuthorizedError } from "@notcodex/contracts/relay";
 import { describe, expect, it } from "@effect/vitest";
 
 import {
+  isHostCredentialRefusal,
   mapManagedRelayError,
   mapRemoteDpopEnvironmentError,
   mapRemoteEnvironmentError,
 } from "./errors.ts";
-import { DPOP_RETRY_HINT, DPOP_UNKNOWN_HINT } from "../relay/errorPresentation.ts";
 import { ManagedRelayRequestFailedError } from "../relay/managedRelay.ts";
 
-it("reports a responding host's internal error with the trace id and retains retries", () => {
-  const mapped = mapRemoteEnvironmentError(
-    new EnvironmentInternalError({
-      code: "internal_error",
-      reason: "websocket_ticket_issuance_failed",
-      traceId: "trace-500",
-    }),
-  );
-  expect(mapped).toMatchObject({
-    _tag: "ConnectionTransientError",
-    reason: "server-error",
-    traceId: "trace-500",
-  });
-  expect(mapped.message).toContain("HTTP 500");
-  expect(mapped.message).toContain("Not Codex");
-  expect(mapped.message).not.toContain("websocket_ticket_issuance_failed");
-});
-
 describe("mapManagedRelayError", () => {
-  it("presents clock skew as one possible cause for a generic DPoP error", () => {
-    const mapped = mapManagedRelayError(
-      new ManagedRelayRequestFailedError({
-        action: "connect relay environment",
-        cause: new Error("request failed"),
-        relayError: new RelayAuthInvalidError({
-          code: "auth_invalid",
-          reason: "invalid_dpop",
-          traceId: "trace-1",
+  it("retries a tunnel that is still being set up, and blocks other refusals", () => {
+    const mapConnectRefusal = (reason: RelayEnvironmentConnectNotAuthorizedError["reason"]) => {
+      const relayError = new RelayEnvironmentConnectNotAuthorizedError({
+        code: "environment_connect_not_authorized",
+        reason,
+        traceId: "trace-connect-refused",
+      });
+      return mapManagedRelayError(
+        new ManagedRelayRequestFailedError({
+          action: "connect relay environment",
+          cause: relayError,
+          relayError,
         }),
-        traceId: "trace-1",
-      }),
-    );
+      );
+    };
 
-    expect(mapped).toMatchObject({
+    expect(mapConnectRefusal("managed_endpoint_allocation_not_ready")).toMatchObject({
+      _tag: "ConnectionTransientError",
+      reason: "endpoint-unavailable",
+      detail: "The environment's Not Codex Connect tunnel is still being set up.",
+      traceId: "trace-connect-refused",
+    });
+    expect(mapConnectRefusal("endpoint_provider_not_managed")).toMatchObject({
       _tag: "ConnectionBlockedError",
-      reason: "authentication",
-      detail: `Relay rejected the DPoP proof. ${DPOP_UNKNOWN_HINT}`,
-      traceId: "trace-1",
+      reason: "permission",
+      detail: expect.stringContaining("turn Not Codex Connect on"),
+    });
+    expect(mapConnectRefusal(undefined)).toMatchObject({
+      _tag: "ConnectionBlockedError",
+      reason: "permission",
     });
   });
-
-  it("uses a neutral hint when the relay identifies a non-clock DPoP error", () => {
-    const mapped = mapManagedRelayError(
-      new ManagedRelayRequestFailedError({
-        action: "connect relay environment",
-        cause: new Error("request failed"),
-        relayError: new RelayAuthInvalidError({
-          code: "auth_invalid",
-          reason: "invalid_dpop",
-          dpopFailureReason: "key_mismatch",
-          traceId: "trace-1",
-        }),
-      }),
-    );
-
-    expect(mapped.message).toBe(`Relay rejected the DPoP proof. ${DPOP_RETRY_HINT}`);
-  });
 });
 
-describe("mapRemoteDpopEnvironmentError", () => {
-  it("does not present a generic environment auth error as confirmed clock skew", () => {
-    const mapped = mapRemoteDpopEnvironmentError(
+describe("mapRemoteEnvironmentError / mapRemoteDpopEnvironmentError", () => {
+  it("maps expired and revoked sessions without adding a clock-skew hint", () => {
+    const expired = new EnvironmentAuthInvalidError({
+      code: "auth_invalid",
+      reason: "invalid_credential",
+      credentialFailureReason: "session_expired",
+      traceId: "trace-expired",
+    });
+    const mappedDirect = mapRemoteEnvironmentError(expired, "direct");
+    expect(mappedDirect).toMatchObject({
+      _tag: "ConnectionBlockedError",
+      reason: "authentication",
+      failureCause: "session_expired",
+      detail: "The environment session has expired.",
+      hop: "server",
+      via: "direct",
+    });
+    expect(isHostCredentialRefusal(mappedDirect)).toBe(true);
+
+    const mappedDpop = mapRemoteDpopEnvironmentError(expired, "direct");
+    expect(mappedDpop).toMatchObject({
+      _tag: "ConnectionBlockedError",
+      reason: "authentication",
+      failureCause: "session_expired",
+      detail: "The environment session has expired.",
+    });
+    expect(mappedDpop.detail).not.toContain("clock skew");
+
+    const revoked = mapRemoteDpopEnvironmentError(
       new EnvironmentAuthInvalidError({
         code: "auth_invalid",
         reason: "invalid_credential",
-        traceId: "trace-1",
+        credentialFailureReason: "session_revoked",
+        traceId: "trace-revoked",
       }),
+      "direct",
     );
-
-    expect(mapped.message).toBe(`The environment credential is invalid. ${DPOP_UNKNOWN_HINT}`);
+    expect(revoked).toMatchObject({
+      _tag: "ConnectionBlockedError",
+      reason: "authentication",
+      failureCause: "session_revoked",
+      detail: "The environment session was revoked.",
+    });
+    expect(isHostCredentialRefusal(revoked)).toBe(true);
   });
 
-  it("uses a neutral hint for a non-clock DPoP error from a new server", () => {
-    const mapped = mapRemoteDpopEnvironmentError(
-      new EnvironmentAuthInvalidError({
-        code: "auth_invalid",
-        reason: "invalid_credential",
-        dpopFailureReason: "key_mismatch",
-        traceId: "trace-1",
-      }),
-    );
+  it("maps missing credentials and non-clock DPoP proof failures to distinct causes", () => {
+    expect(
+      mapRemoteEnvironmentError(
+        new EnvironmentAuthInvalidError({
+          code: "auth_invalid",
+          reason: "missing_credential",
+          traceId: "trace-missing",
+        }),
+        "direct",
+      ),
+    ).toMatchObject({
+      _tag: "ConnectionBlockedError",
+      reason: "authentication",
+      failureCause: "missing_credential",
+      detail: "The environment did not receive credentials for this request.",
+    });
 
-    expect(mapped.message).toBe(`The environment credential is invalid. ${DPOP_RETRY_HINT}`);
+    expect(
+      mapRemoteDpopEnvironmentError(
+        new EnvironmentAuthInvalidError({
+          code: "auth_invalid",
+          reason: "invalid_credential",
+          dpopFailureReason: "request_mismatch",
+          traceId: "trace-dpop",
+        }),
+        "direct",
+      ),
+    ).toMatchObject({
+      _tag: "ConnectionBlockedError",
+      reason: "authentication",
+      failureCause: "dpop_proof_rejected",
+    });
   });
 });

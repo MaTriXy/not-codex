@@ -1,13 +1,18 @@
-import { isWindowsPlatform } from "./utils";
+import { useSyncExternalStore } from "react";
+
+import { isElectron } from "~/env";
+
+import { isMacPlatform, isWindowsPlatform } from "./utils";
 
 const WCO_CLASS_NAME = "wco";
 const ELECTRON_CLASS_NAME = "electron";
 const ELECTRON_WINDOWS_CLASS_NAME = "electron-windows";
-const ELECTRON_WINDOW_FULLSCREEN_CLASS_NAME = "electron-window-fullscreen";
-const ELECTRON_WINDOW_MAXIMIZED_CLASS_NAME = "electron-window-maximized";
+// macOS has no overlay API; traffic lights stay inside this topbar at every zoom level.
+const MACOS_TITLEBAR_HEIGHT = 52;
 
 interface WindowControlsOverlayLike {
   readonly visible: boolean;
+  getTitlebarAreaRect(): DOMRect;
   addEventListener(type: "geometrychange", listener: EventListener): void;
   removeEventListener(type: "geometrychange", listener: EventListener): void;
 }
@@ -16,12 +21,30 @@ interface NavigatorWithWindowControlsOverlay extends Navigator {
   readonly windowControlsOverlay?: WindowControlsOverlayLike;
 }
 
-function getWindowControlsOverlay(): WindowControlsOverlayLike | null {
-  if (typeof navigator === "undefined") {
-    return null;
+function getWindowControlsOverlay(view?: Window): WindowControlsOverlayLike | null {
+  const nav = view?.navigator ?? (typeof navigator === "undefined" ? undefined : navigator);
+  return (nav as NavigatorWithWindowControlsOverlay | undefined)?.windowControlsOverlay ?? null;
+}
+
+/** Height of the native caption strip drawn over the page, or 0 when the window has none. */
+export function windowControlsOverlayHeight(view?: Window): number {
+  const overlay = getWindowControlsOverlay(view);
+  return overlay?.visible ? overlay.getTitlebarAreaRect().height : 0;
+}
+
+export function onWindowControlsOverlayGeometryChange(
+  listener: () => void,
+  view?: Window,
+): () => void {
+  const overlay = getWindowControlsOverlay(view);
+  if (!overlay) {
+    return () => {};
   }
 
-  return (navigator as NavigatorWithWindowControlsOverlay).windowControlsOverlay ?? null;
+  overlay.addEventListener("geometrychange", listener);
+  return () => {
+    overlay.removeEventListener("geometrychange", listener);
+  };
 }
 
 export function syncDocumentWindowControlsOverlayClass(): () => void {
@@ -35,17 +58,26 @@ export function syncDocumentWindowControlsOverlayClass(): () => void {
   };
 
   update();
-  if (!overlay) {
-    return () => {};
-  }
-
-  overlay.addEventListener("geometrychange", update);
-  return () => {
-    overlay.removeEventListener("geometrychange", update);
-  };
+  return onWindowControlsOverlayGeometryChange(update);
 }
 
-export function getElectronPlatformClassNames(
+function subscribeTitlebarArea(listener: () => void): () => void {
+  const overlay = getWindowControlsOverlay();
+  overlay?.addEventListener("geometrychange", listener);
+  return () => overlay?.removeEventListener("geometrychange", listener);
+}
+
+function getNativeTitlebarHeight(): number {
+  if (isElectron && isMacPlatform(navigator.platform)) return MACOS_TITLEBAR_HEIGHT;
+  const overlay = getWindowControlsOverlay();
+  return overlay?.visible ? overlay.getTitlebarAreaRect().bottom : 0;
+}
+
+export function useNativeTitlebarHeight(): number {
+  return useSyncExternalStore(subscribeTitlebarArea, getNativeTitlebarHeight, () => 0);
+}
+
+function getElectronPlatformClassNames(
   platform: string,
 ):
   | readonly [typeof ELECTRON_CLASS_NAME]
@@ -64,59 +96,5 @@ export function syncDocumentElectronPlatformClasses(platform: string): () => voi
   document.documentElement.classList.add(...classNames);
   return () => {
     document.documentElement.classList.remove(...classNames);
-  };
-}
-
-interface ElectronWindowFullscreenBridgeLike {
-  getWindowFullscreenState(): boolean;
-  onWindowFullscreenStateChange(listener: (fullscreen: boolean) => void): () => void;
-}
-
-export function syncDocumentElectronWindowFullscreenClass(
-  bridge: ElectronWindowFullscreenBridgeLike | undefined,
-): () => void {
-  if (typeof document === "undefined" || bridge === undefined) {
-    return () => {};
-  }
-
-  const update = (fullscreen: boolean) => {
-    document.documentElement.classList.toggle(ELECTRON_WINDOW_FULLSCREEN_CLASS_NAME, fullscreen);
-  };
-
-  update(bridge.getWindowFullscreenState());
-  const unsubscribe = bridge.onWindowFullscreenStateChange(update);
-
-  return () => {
-    unsubscribe();
-    document.documentElement.classList.remove(ELECTRON_WINDOW_FULLSCREEN_CLASS_NAME);
-  };
-}
-
-interface ElectronWindowMaximizedBridgeLike {
-  getWindowMaximizedState?: () => boolean;
-  onWindowMaximizedStateChange?: (listener: (maximized: boolean) => void) => () => void;
-}
-
-export function syncDocumentElectronWindowMaximizedClass(
-  bridge: ElectronWindowMaximizedBridgeLike | undefined,
-): () => void {
-  if (
-    typeof document === "undefined" ||
-    bridge?.getWindowMaximizedState === undefined ||
-    bridge.onWindowMaximizedStateChange === undefined
-  ) {
-    return () => {};
-  }
-
-  const update = (maximized: boolean) => {
-    document.documentElement.classList.toggle(ELECTRON_WINDOW_MAXIMIZED_CLASS_NAME, maximized);
-  };
-
-  update(bridge.getWindowMaximizedState());
-  const unsubscribe = bridge.onWindowMaximizedStateChange(update);
-
-  return () => {
-    unsubscribe();
-    document.documentElement.classList.remove(ELECTRON_WINDOW_MAXIMIZED_CLASS_NAME);
   };
 }

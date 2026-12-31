@@ -2,7 +2,7 @@ import type { StaticScreenProps } from "@react-navigation/native";
 import { AddProjectSourceScreen } from "./AddProjectScreen";
 
 type AddProjectSourceRouteParams = {
-  readonly incomingShareId?: string | string[];
+  readonly environmentId?: string | string[];
 };
 
 export function AddProjectSourceRoute({

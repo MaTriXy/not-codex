@@ -1,12 +1,18 @@
+import { AuthFilesystemReadScope } from "@notcodex/contracts/auth";
+import type { EnvironmentId } from "@notcodex/contracts/baseSchemas";
+import { readEnvironmentScope } from "../../state/session";
 import { executeAtomQuery } from "@notcodex/client-runtime/state/runtime";
-import type { EnvironmentId } from "@notcodex/contracts";
+import {
+  isWorkspaceBrowserPreviewPath,
+  isWorkspaceImagePreviewPath,
+} from "@notcodex/shared/filePreview";
 
 import { appAtomRegistry } from "../../state/atom-registry";
 import { projectEnvironment } from "../../state/projects";
-import { isBrowserPreviewFile, isImagePreviewFile } from "./filePath";
+import { isVideoPreviewFile } from "./filePath";
 import { prepareSourceFileDocument } from "./source-file-document";
 import { sourceHighlightAtom } from "./sourceHighlightingState";
-import type { ReviewDiffTheme } from "../review/shikiReviewHighlighter";
+import type { HighlightScheme } from "../../lib/highlights";
 
 const inFlightPreloads = new Map<string, Promise<void>>();
 const MAX_HIGHLIGHT_PRELOAD_CHARACTERS = 256 * 1024;
@@ -23,9 +29,14 @@ export function preloadWorkspaceFileContents(input: {
   readonly cwd: string;
   readonly environmentId: EnvironmentId;
   readonly relativePath: string;
-  readonly theme: ReviewDiffTheme;
+  readonly theme: HighlightScheme;
 }): void {
-  if (isBrowserPreviewFile(input.relativePath) || isImagePreviewFile(input.relativePath)) {
+  if (
+    !readEnvironmentScope(input.environmentId, AuthFilesystemReadScope) ||
+    isWorkspaceBrowserPreviewPath(input.relativePath) ||
+    isWorkspaceImagePreviewPath(input.relativePath) ||
+    isVideoPreviewFile(input.relativePath)
+  ) {
     return;
   }
 

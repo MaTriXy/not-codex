@@ -1,242 +1,740 @@
-import { CommandId, type ProjectId, type ThreadId } from "@notcodex/contracts";
+import { CommandId, type ThreadId } from "@notcodex/contracts/baseSchemas";
+import type { OrchestrationProjectShell } from "@notcodex/contracts/orchestrationProject";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2ThreadShell,
+} from "@notcodex/contracts/orchestrationV2";
+import type { PullRequestSummary } from "@notcodex/contracts/pullRequest";
+import type { ThreadLinkedPullRequest } from "@notcodex/contracts/threadPullRequest";
 import { makeDrainableWorker } from "@notcodex/shared/DrainableWorker";
-import { parseChangeRequestUrl } from "@notcodex/shared/sourceControl";
 import * as Cause from "effect/Cause";
-import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
-import * as Crypto from "effect/Crypto";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
+import * as Schedule from "effect/Schedule";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import * as SqlClient from "effect/unstable/sql/SqlClient";
 
-import { GitManager } from "../git/GitManager.ts";
-import { OrchestrationEngineService } from "../orchestration/Services/OrchestrationEngine.ts";
-import { RepositoryIdentityResolver } from "../project/RepositoryIdentityResolver.ts";
+import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
+import * as GitManager from "../git/GitManager.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
+import * as ProjectStore from "./ProjectStore.ts";
+import * as PullRequestService from "../pullRequest/PullRequestService.ts";
+import { makeLinkedThreadsChangeDetector } from "../pullRequest/linkedThreads.ts";
+import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import { forkParked } from "../serverActivation.ts";
-
-import { makePullRequestSyncReactor } from "./PullRequestSyncReactor.ts";
+import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import { makeNoPullRequestRechecks } from "./noPullRequestRechecks.ts";
+import {
+  threadPullRequestKeyOf,
+  threadPullRequestKeysEqual,
+  threadPullRequestsOf,
+} from "../sourceControl/threadPullRequests.ts";
+import * as Orchestrator from "./Orchestrator.ts";
 
-interface Candidate {
-  threadId: ThreadId;
-  projectId: ProjectId;
-  workspaceRoot: string;
-  worktreePath: string | null;
-  branch: string;
-  createdAt: string;
-  updatedAt: string;
-  settled: number;
-  expectedUrl: string | null;
-}
-
-export class ThreadPullRequestService extends Context.Service<
-  ThreadPullRequestService,
+class ThreadPullRequestServiceV2 extends Context.Service<
+  ThreadPullRequestServiceV2,
   {
     readonly start: () => Effect.Effect<void, never, Scope.Scope>;
+    readonly drain: Effect.Effect<void>;
   }
->()("notcodex/orchestration-v2/ThreadPullRequestService") {}
+>()("notcodex/orchestration-v2/ThreadPullRequestService/ThreadPullRequestServiceV2") {}
 
-export const layer = Layer.effect(
-  ThreadPullRequestService,
-  Effect.gen(function* () {
-    const snapshots = yield* makePullRequestSyncReactor;
-    const engine = yield* OrchestrationEngineService;
-    const git = yield* GitManager;
-    const identities = yield* RepositoryIdentityResolver;
-    const sql = yield* SqlClient.SqlClient;
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const crypto = yield* Crypto.Crypto;
+function samePullRequest(
+  left: ThreadLinkedPullRequest | null | undefined,
+  right: ThreadLinkedPullRequest | null,
+): boolean {
+  if (left == null || right === null) return left == null && right === null;
+  return (
+    left.projectId === right.projectId &&
+    left.repository.toLowerCase() === right.repository.toLowerCase() &&
+    left.number === right.number &&
+    left.url === right.url
+  );
+}
 
-    const rechecks = makeNoPullRequestRechecks();
-    const protect = <E>(effect: Effect.Effect<void, E>) =>
+function pullRequestPredatesThread(
+  pullRequest: Pick<PullRequestSummary, "state" | "closedAt" | "mergedAt">,
+  createdAt: DateTime.Utc,
+): boolean {
+  const terminalAt =
+    pullRequest.state === "merged"
+      ? pullRequest.mergedAt
+      : pullRequest.state === "closed"
+        ? pullRequest.closedAt
+        : null;
+  return terminalAt != null && Date.parse(terminalAt) < DateTime.toEpochMillis(createdAt);
+}
+
+function pullRequestMatchesProject(
+  pullRequest: GitManager.GitBranchPullRequest,
+  project: OrchestrationProjectShell,
+): boolean {
+  return (
+    pullRequest.repositoryKey !== null &&
+    project.repositoryIdentity != null &&
+    sourceControlDefinitions.canonicalRepositoryKey(pullRequest.repositoryKey) ===
+      sourceControlDefinitions.canonicalRepositoryKey(project.repositoryIdentity.canonicalKey)
+  );
+}
+
+const resolveProjectForPullRequestDiscovery = Effect.fn(
+  "ThreadPullRequestServiceV2.resolveProject",
+)(function* (
+  project: OrchestrationProjectShell,
+  repositoryIdentities: RepositoryIdentityResolver.RepositoryIdentityResolver["Service"],
+  options?: { readonly refresh?: boolean },
+) {
+  // Post-turn discovery refreshes 15-minute identity caches because agents may add remotes.
+  const repositoryIdentity = yield* repositoryIdentities
+    .resolve(project.workspaceRoot, { refresh: options?.refresh ?? false })
+    .pipe(Effect.orElseSucceed(() => null));
+  return {
+    project: { ...project, repositoryIdentity },
+    repository: sourceControlDefinitions.repositorySelector(repositoryIdentity),
+  };
+});
+
+function projectWorkspaceMatchesSnapshot(
+  currentProject: Option.Option<Pick<OrchestrationProjectShell, "workspaceRoot">>,
+  expectedWorkspaceRoot: string,
+): boolean {
+  return (
+    Option.isSome(currentProject) && currentProject.value.workspaceRoot === expectedWorkspaceRoot
+  );
+}
+
+const BACKFILL_ATTEMPTS = 5;
+const BACKFILL_THREADS = 64;
+const REPOSITORY_LOOKUP_CONCURRENCY = 4;
+
+interface RefreshRequest {
+  readonly threadId: ThreadId | null;
+  readonly refresh: boolean;
+  readonly backfill?: boolean;
+  /** Checks only the thread's tracked repositories, not its own branch. */
+  readonly repositoriesOnly?: boolean;
+  /** Set when the thread's turn just ended: its agent may have switched the project folder's branch. */
+  readonly turnStartedAt?: DateTime.Utc | null;
+}
+
+export const make = Effect.gen(function* () {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const projectStore = yield* ProjectStore.ProjectStoreV2;
+  const git = yield* GitManager.GitManager;
+  const pullRequests = yield* PullRequestService.PullRequestService;
+  const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
+  const random = yield* SecureRandom.SecureRandom;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
+  const pendingBackfill = new Map<ThreadId, number>();
+  const noPullRequestRechecks = makeNoPullRequestRechecks();
+
+  const finishBackfill = (threads: ReadonlyArray<Pick<OrchestrationV2ThreadShell, "id">>) => {
+    for (const thread of threads) pendingBackfill.delete(thread.id);
+  };
+  const failBackfill = (threads: ReadonlyArray<Pick<OrchestrationV2ThreadShell, "id">>) => {
+    for (const thread of threads) {
+      const remaining = pendingBackfill.get(thread.id);
+      if (remaining === undefined) continue;
+      if (remaining <= 1) pendingBackfill.delete(thread.id);
+      else pendingBackfill.set(thread.id, remaining - 1);
+    }
+  };
+
+  // Subagents refresh after their own runs, so sweeps can skip their payloads.
+  const readThreadSnapshot = ({ threadId, backfill }: RefreshRequest) =>
+    orchestrator.getPullRequestSnapshot(
+      threadId === null
+        ? {
+            excludeSubagents: true,
+            settled: backfill
+              ? { recent: BACKFILL_THREADS }
+              : pendingBackfill.size > 0
+                ? { threadIds: [...pendingBackfill.keys()] }
+                : "none",
+          }
+        : { threadId },
+    );
+
+  // Tracked repositories checked out in a thread's own worktrees have their own branch, so an
+  // open pull request there is linked like one the thread opened. Shared project checkouts
+  // (cwd === repositoryPath) are skipped because another thread or user can move them at any time.
+  const linkRepositoryPullRequests = Effect.fn(
+    "ThreadPullRequestServiceV2.linkRepositoryPullRequests",
+  )(function* (
+    thread: Pick<
+      OrchestrationV2ThreadShell,
+      "id" | "worktreePath" | "branch" | "archivedAt" | "pullRequests" | "linkedPullRequest"
+    >,
+    project: OrchestrationProjectShell,
+    refresh: boolean,
+  ) {
+    const tracked = project.trackedFolders ?? [];
+    if (tracked.length === 0 || thread.archivedAt !== null) return;
+    const { checkpointScopes } = yield* orchestrator.getThreadRecords(thread.id, [
+      "checkpointScopes",
+    ]);
+    const cwds = new Set(
+      checkpointScopes.flatMap((scope) =>
+        typeof scope.repositoryPath === "string" &&
+        scope.cwd !== scope.repositoryPath &&
+        tracked.some((folder) => folder.path === scope.repositoryPath)
+          ? [scope.cwd]
+          : [],
+      ),
+    );
+    yield* Effect.forEach(
+      cwds,
+      (cwd) =>
+        Effect.gen(function* () {
+          const branch = yield* git.readNonDefaultBranch(cwd);
+          if (branch === null) return;
+          // A worktree thread's repositories follow its branch; skip checkouts switched elsewhere.
+          if (thread.worktreePath !== null && branch !== thread.branch) return;
+          const detected = yield* git.branchPullRequest(
+            { cwd, branch },
+            { refresh, confirmTerminal: false },
+          );
+          if (detected === null || detected.state !== "open") return;
+          const key = sourceControlDefinitions.parseChangeRequestUrl(detected.url)?.link;
+          // A link the user removed stays as a tombstone and is not added back.
+          if (
+            key === undefined ||
+            threadPullRequestsOf(thread).some((link) => threadPullRequestKeysEqual(link, key))
+          ) {
+            return;
+          }
+          yield* orchestrator.dispatch({
+            type: "thread.pull-request.link",
+            // Stable per thread and PR so discovery links it at most once and cannot race an unlink.
+            commandId: CommandId.make(
+              `server:thread-repository-pull-request:${thread.id}:${threadPullRequestKeyOf(key)}`,
+            ),
+            threadId: thread.id,
+            host: key.host,
+            repository: key.repository,
+            number: key.number,
+            url: detected.url,
+            source: "created",
+          });
+        }).pipe(
+          Effect.catchCauseIf(
+            (cause) => !Cause.hasInterruptsOnly(cause),
+            (cause) =>
+              Effect.logWarning("repository pull request lookup failed", {
+                threadId: thread.id,
+                cwd,
+                cause: Cause.pretty(cause),
+              }),
+          ),
+        ),
+      { concurrency: REPOSITORY_LOOKUP_CONCURRENCY, discard: true },
+    );
+  });
+
+  // Worktree threads follow WorktreeBranchSync. A return to the default branch keeps the thread's
+  // finished pull request. When an unrelated thread ran in the folder during the turn, either one
+  // may have switched it, so the branch stays.
+  const followProjectFolderBranch = Effect.fn(
+    "ThreadPullRequestServiceV2.followProjectFolderBranch",
+  )(
+    function* (
+      thread: Pick<OrchestrationV2ThreadShell, "id" | "branch" | "worktreePath">,
+      project: OrchestrationProjectShell,
+      turnStartedAt: DateTime.Utc,
+    ) {
+      if (thread.worktreePath !== null) return false;
+      const branch = yield* git.readNonDefaultBranch(project.workspaceRoot);
+      if (branch === null || branch === thread.branch) return false;
+      const shared = yield* orchestrator.hasOtherProjectFolderRun({
+        threadId: thread.id,
+        projectId: project.id,
+        workspaceRoot: project.workspaceRoot,
+        since: turnStartedAt,
+      });
+      if (shared) return false;
+      const currentProject = yield* projectStore.getShell(project.id);
+      if (!projectWorkspaceMatchesSnapshot(currentProject, project.workspaceRoot)) return false;
+      const uuid = yield* random.uuidV4();
+      yield* orchestrator.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make(`server:thread-project-folder-branch:${thread.id}:${uuid}`),
+        threadId: thread.id,
+        branch,
+        expectedBranch: thread.branch,
+        expectedWorktreePath: null,
+      });
+      return true;
+    },
+    (effect, thread) =>
       effect.pipe(
         Effect.catchCauseIf(
           (cause) => !Cause.hasInterruptsOnly(cause),
-          (cause) => Effect.logDebug("Thread pull request lookup failed", cause),
+          (cause) =>
+            Effect.logWarning("project folder branch update failed", {
+              threadId: thread.id,
+              cause: Cause.pretty(cause),
+            }).pipe(Effect.as(false)),
         ),
-      );
+      ),
+  );
 
-    const discover = Effect.fn("ThreadPullRequestService.discover")(function* (
-      key: string,
-      group: Candidate[],
-      cwd: string,
-      refresh: boolean,
+  const synchronize = Effect.fn("ThreadPullRequestServiceV2.synchronize")(function* (
+    request: RefreshRequest,
+  ) {
+    let snapshot = yield* readThreadSnapshot(request);
+    const findRequested = () =>
+      request.threadId === null
+        ? undefined
+        : snapshot.threads.find((thread) => thread.id === request.threadId);
+    let requested = findRequested();
+    // A thread without a branch can still link pull requests from its tracked folders.
+    const projectShells =
+      request.threadId === null
+        ? yield* projectStore.listShells()
+        : requested?.archivedAt === null
+          ? yield* projectStore.listShells({ projectIds: [requested.projectId] })
+          : [];
+    const projects = new Map(projectShells.map((project) => [project.id, project]));
+    const turnProject = requested && projects.get(requested.projectId);
+    if (
+      requested !== undefined &&
+      turnProject !== undefined &&
+      request.turnStartedAt != null &&
+      (yield* followProjectFolderBranch(requested, turnProject, request.turnStartedAt))
     ) {
-      const first = group[0]!;
-      const { branch, projectId, workspaceRoot } = first;
-      const identity = yield* identities.resolve(workspaceRoot, { refresh });
-      if (!identity) return;
-      const pr = yield* git.branchPullRequest({ cwd, branch, refresh });
-      rechecks.record(key, yield* Clock.currentTimeMillis, pr !== null);
-      // A missing remote ref or unavailable provider cannot disprove a saved association.
-      if (!pr) return;
-      const ref = parseChangeRequestUrl(pr.url);
-      if (
-        !ref ||
-        ref.number !== pr.number ||
-        ref.host + "/" + ref.repository !== identity.canonicalKey.toLowerCase()
-      )
-        return;
-      const changed = group.filter(
-        (row) =>
-          row.expectedUrl !== pr.url &&
-          (pr.state === "open" ||
-            !pr.terminalAt ||
-            Date.parse(pr.terminalAt) >= Date.parse(row.createdAt)),
-      );
-      if (!changed.length) return;
-
-      const current = yield* git.branchPullRequest({ cwd, branch, refresh: true });
-      if (current?.url !== pr.url || current.number !== pr.number || current.state !== pr.state)
-        return;
-      const confirmed = yield* identities.resolve(workspaceRoot, { refresh: true });
-      if (confirmed?.canonicalKey !== identity.canonicalKey) return;
-      for (const { threadId, worktreePath, expectedUrl } of changed) {
-        const commandId = CommandId.make("server:pr-sync:" + (yield* crypto.randomUUIDv4));
-        yield* protect(
-          engine
-            .dispatch({
-              type: "thread.pull-request.sync",
-              commandId,
-              threadId,
-              projectId,
-              workspaceRoot,
-              worktreePath,
-              branch,
-              expectedUrl,
-              branchPullRequest: {
-                projectId,
-                repository: ref.repository,
-                number: ref.number,
-                url: pr.url,
-              },
-            })
-            .pipe(Effect.asVoid),
-        );
+      snapshot = yield* readThreadSnapshot(request);
+      requested = findRequested();
+    }
+    const { threads: snapshotThreads, snapshotSequence } = snapshot;
+    const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+    if (request.backfill) {
+      for (const thread of snapshotThreads) {
+        if (thread.settledOverride === "settled" || thread.settledAt !== null) {
+          pendingBackfill.set(thread.id, BACKFILL_ATTEMPTS);
+        }
       }
-    });
-
-    const scan = Effect.fn("ThreadPullRequestService.scan")(function* (
-      id: ThreadId | null,
-      refresh: boolean,
-      initial: boolean,
-    ) {
-      const eligibility =
-        id !== null
-          ? sql`t.thread_id = ${id}`
-          : sql`(t.settled_at IS NULL AND t.settled_override IS NOT 'settled'
-        OR (${initial ? 1 : 0} AND t.thread_id IN (
-          SELECT thread_id FROM projection_threads WHERE deleted_at IS NULL AND archived_at IS NULL
-            AND branch IS NOT NULL AND (settled_at IS NOT NULL OR settled_override = 'settled')
-          ORDER BY updated_at DESC LIMIT 64
-        )))`;
-      const rows = yield* sql<Candidate>`
-      SELECT t.thread_id AS threadId,t.project_id AS projectId,p.workspace_root AS workspaceRoot,
-        t.worktree_path AS worktreePath,t.branch,t.created_at AS createdAt,t.updated_at AS updatedAt,
-        (t.settled_at IS NOT NULL OR t.settled_override IS 'settled') AS settled,
-        json_extract(t.pull_request_discovery_json,'$.branchPullRequest.url') AS expectedUrl
-      FROM projection_threads t JOIN projection_projects p ON p.project_id=t.project_id
-      WHERE t.deleted_at IS NULL AND p.deleted_at IS NULL AND t.archived_at IS NULL
-        AND t.branch IS NOT NULL AND ${eligibility}
-      ORDER BY t.updated_at DESC`;
-      const groups = new Map<string, { cwd: string; threads: Candidate[] }>();
-      for (const row of rows) {
-        const cwd =
-          row.worktreePath &&
-          (yield* fs
-            .exists(path.join(row.worktreePath, ".git"))
-            .pipe(Effect.orElseSucceed(() => true)))
-            ? row.worktreePath
-            : row.workspaceRoot;
-        const key = [row.projectId, row.workspaceRoot, cwd, row.branch].join("\u0000");
-        const existing = groups.get(key);
-        if (existing) existing.threads.push(row);
-        else groups.set(key, { cwd, threads: [row] });
-      }
-      const scheduled = new Map(
-        id === null
-          ? [...groups].filter(([, group]) =>
-              group.threads.every((row) => row.expectedUrl === null && !row.settled),
-            )
-          : [],
-      );
-      if (id === null) rechecks.retain(groups);
-      const selected = rechecks.select(
-        yield* Clock.currentTimeMillis,
-        // Rows arrive in most recently updated order.
-        Array.from(scheduled, ([key, group]) => ({
-          key,
-          activityAtMs: Date.parse(group.threads[0]!.updatedAt),
-        })),
-      );
-      yield* Effect.forEach(
-        groups,
-        ([key, { cwd, threads }]) =>
-          scheduled.has(key) && !selected.has(key)
-            ? Effect.void
-            : protect(discover(key, threads, cwd, refresh)),
-        { concurrency: 3, discard: true },
-      );
-    });
-
-    const start = Effect.fn("ThreadPullRequestService.start")(function* () {
-      yield* snapshots.start();
-      const pending = new Map<ThreadId, boolean>();
-      const worker = yield* makeDrainableWorker((id: ThreadId) =>
+    }
+    const visibleThreadIds = new Set(
+      snapshotThreads.filter((thread) => thread.branch !== null).map((thread) => thread.id),
+    );
+    const checkedIds = request.threadId === null ? [...pendingBackfill.keys()] : [request.threadId];
+    for (const threadId of checkedIds) {
+      if (!visibleThreadIds.has(threadId)) pendingBackfill.delete(threadId);
+    }
+    const threads = snapshotThreads.filter(
+      (thread) =>
+        request.repositoriesOnly !== true &&
+        thread.archivedAt === null &&
+        ((thread.settledOverride !== "settled" && thread.settledAt === null) ||
+          request.threadId !== null ||
+          pendingBackfill.has(thread.id)) &&
+        (thread.branch !== null || thread.branchPullRequest != null),
+    );
+    // Threads whose worktree is gone fall back to the project root, so they share its lookup.
+    // A worktree folder can outlive its .git, and git there fails with not_a_repository.
+    // An unreadable .git keeps the worktree rather than failing the whole group.
+    const lookupCwds = new Map<ThreadId, string | null>();
+    yield* Effect.forEach(
+      threads,
+      (thread) =>
         Effect.gen(function* () {
-          const refresh = pending.get(id) ?? false;
-          pending.delete(id);
-          yield* protect(scan(id, refresh, false));
+          const project = projects.get(thread.projectId);
+          const cwd =
+            thread.worktreePath !== null &&
+            (yield* fileSystem
+              .exists(path.join(thread.worktreePath, ".git"))
+              .pipe(Effect.orElseSucceed(() => true)))
+              ? thread.worktreePath
+              : (project?.workspaceRoot ?? null);
+          lookupCwds.set(thread.id, cwd);
         }),
-      );
-      const enqueue = (id: ThreadId, refresh: boolean) => {
-        const queued = pending.get(id);
-        pending.set(id, queued || refresh);
-        return queued === undefined ? worker.enqueue(id) : Effect.void;
-      };
-      const events = yield* engine.subscribeDomainEvents;
-      yield* forkParked(
-        Stream.runForEach(events, (event) => {
-          switch (event.type) {
-            case "thread.created":
-            case "thread.unarchived":
-              return enqueue(event.payload.threadId, false);
-            case "thread.meta-updated":
-              if (event.payload.branch !== undefined || event.payload.worktreePath !== undefined)
-                return enqueue(event.payload.threadId, false);
-              break;
-            case "thread.reverted":
-            case "thread.unsettled":
-              return enqueue(event.payload.threadId, true);
-            case "thread.session-set": {
-              const { session, threadId } = event.payload;
+      { concurrency: 32, discard: true },
+    );
+    const groups = Map.groupBy(threads, (thread) =>
+      JSON.stringify([thread.projectId, lookupCwds.get(thread.id), thread.branch]),
+    );
+
+    // A thread's own events and a backfill read at once; only scheduled sweeps wait.
+    const scheduled = new Map(
+      request.threadId !== null
+        ? []
+        : [...groups].filter(
+            ([, group]) =>
+              group[0]!.branch !== null &&
+              group.every(
+                (thread) => thread.branchPullRequest == null && !pendingBackfill.has(thread.id),
+              ),
+          ),
+    );
+    const scheduledLookups = noPullRequestRechecks.select(
+      nowMs,
+      Array.from(scheduled, ([key, group]) => ({
+        key,
+        activityAtMs: Math.max(...group.map((thread) => DateTime.toEpochMillis(thread.updatedAt))),
+      })),
+    );
+
+    yield* Effect.forEach(
+      groups,
+      ([key, group]) =>
+        Effect.gen(function* () {
+          const first = group[0]!;
+          const project = projects.get(first.projectId);
+          if (project === undefined) return finishBackfill(group);
+          if (scheduled.has(key) && !scheduledLookups.has(key)) return;
+          const { project: resolvedProject, repository } =
+            yield* resolveProjectForPullRequestDiscovery(project, repositoryIdentities, {
+              refresh: request.refresh,
+            });
+          if (first.branch !== null && repository === null) return finishBackfill(group);
+          const cwd = lookupCwds.get(first.id) ?? project.workspaceRoot;
+          // A detected PR is confirmed against fresh git state before it is saved.
+          const detected =
+            first.branch === null
+              ? null
+              : yield* git.branchPullRequest(
+                  { cwd, branch: first.branch },
+                  { refresh: request.refresh, confirmTerminal: false },
+                );
+          if (first.branch !== null) noPullRequestRechecks.record(key, nowMs, detected !== null);
+          if (detected !== null && !pullRequestMatchesProject(detected, resolvedProject)) {
+            return finishBackfill(group);
+          }
+          const detectedReference =
+            detected !== null && repository !== null
+              ? {
+                  projectId: project.id,
+                  repository,
+                  number: detected.number,
+                  url: detected.url,
+                }
+              : null;
+
+          // Only a new association is refused: a thread keeps a PR it already saved, and a PR the
+          // user checked out stays with the threads made for it, however long ago it closed.
+          const isHistoricalFor = (thread: (typeof group)[number]) =>
+            detected !== null &&
+            pullRequestPredatesThread(detected, thread.createdAt) &&
+            !samePullRequest(thread.branchPullRequest, detectedReference);
+          const dropsHistorical =
+            detected !== null &&
+            first.branch !== null &&
+            group.some(isHistoricalFor) &&
+            !(yield* git.checkedOutPullRequest({ cwd, branch: first.branch, url: detected.url }));
+
+          const plans = yield* Effect.forEach(group, (thread) =>
+            Effect.gen(function* () {
+              let branchPullRequest =
+                dropsHistorical && isHistoricalFor(thread) ? null : detectedReference;
               if (
-                !session.activeTurnId &&
-                session.status !== "starting" &&
-                session.status !== "running"
-              )
-                return enqueue(threadId, true);
-              break;
+                branchPullRequest === null &&
+                thread.branch !== null &&
+                thread.worktreePath === null &&
+                thread.branchPullRequest != null
+              ) {
+                const previous = yield* pullRequests.summary(thread.branchPullRequest, {
+                  recoverTransientFailure: false,
+                });
+                if (
+                  previous.headBranch === thread.branch &&
+                  (previous.state === "merged" || previous.state === "closed")
+                ) {
+                  branchPullRequest = thread.branchPullRequest;
+                }
+              }
+
+              let replacement: ThreadLinkedPullRequest | undefined;
+              if (
+                (thread.pullRequests ?? []).length === 0 &&
+                thread.linkedPullRequest != null &&
+                detected?.state === "open" &&
+                detectedReference !== null &&
+                !samePullRequest(thread.linkedPullRequest, detectedReference)
+              ) {
+                const linked = yield* pullRequests.summary(thread.linkedPullRequest, {
+                  recoverTransientFailure: false,
+                });
+                if (linked.state === "merged" || linked.state === "closed") {
+                  replacement = detectedReference;
+                }
+              }
+              if (
+                samePullRequest(thread.branchPullRequest, branchPullRequest) &&
+                replacement === undefined
+              ) {
+                pendingBackfill.delete(thread.id);
+                return null;
+              }
+              return { thread, branchPullRequest, replacement };
+            }).pipe(
+              Effect.catchCauseIf(
+                (cause) => !Cause.hasInterruptsOnly(cause),
+                (cause) =>
+                  Effect.logWarning("thread pull request discovery failed", {
+                    threadId: thread.id,
+                    cause: Cause.pretty(cause),
+                  }).pipe(
+                    Effect.tap(() => Effect.sync(() => failBackfill([thread]))),
+                    Effect.as(null),
+                  ),
+              ),
+            ),
+          );
+          const updates = plans.filter((plan) => plan !== null);
+          if (updates.length === 0) return;
+
+          if (detected !== null && first.branch !== null) {
+            const current = yield* git.branchPullRequest(
+              { cwd, branch: first.branch },
+              { freshGitState: true },
+            );
+            const currentIdentity = yield* repositoryIdentities
+              .resolve(project.workspaceRoot, { refresh: true })
+              .pipe(Effect.orElseSucceed(() => null));
+            if (
+              current === null ||
+              current.number !== detected.number ||
+              current.url !== detected.url ||
+              current.state !== detected.state ||
+              current.repositoryKey !== detected.repositoryKey ||
+              !pullRequestMatchesProject(current, {
+                ...project,
+                repositoryIdentity: currentIdentity,
+              })
+            ) {
+              return failBackfill(updates.map((update) => update.thread));
             }
           }
-          return Effect.void;
-        }),
-      );
-      yield* forkParked(
-        Effect.gen(function* () {
-          yield* protect(scan(null, false, true));
-          return yield* Effect.sleep("1 minute").pipe(
-            Effect.andThen(protect(scan(null, false, false))),
-            Effect.forever,
+
+          yield* Effect.forEach(
+            updates,
+            ({ thread, branchPullRequest, replacement }) =>
+              Effect.gen(function* () {
+                // Discovery yields to network I/O; recheck the project at commit to reject deleted projects or changed checkouts.
+                const currentProject = yield* projectStore.getShell(project.id);
+                if (!projectWorkspaceMatchesSnapshot(currentProject, project.workspaceRoot)) {
+                  return failBackfill([thread]);
+                }
+                const uuid = yield* random.uuidV4();
+                yield* orchestrator.dispatch({
+                  type: "thread.pull-request.sync",
+                  commandId: CommandId.make(`server:thread-pull-request:${thread.id}:${uuid}`),
+                  threadId: thread.id,
+                  projectId: project.id,
+                  snapshotSequence,
+                  expected: {
+                    workspaceRoot: project.workspaceRoot,
+                    branch: thread.branch,
+                    worktreePath: thread.worktreePath,
+                    linkedPullRequest: thread.linkedPullRequest ?? null,
+                    branchPullRequest: thread.branchPullRequest ?? null,
+                  },
+                  branchPullRequest,
+                  ...(replacement === undefined ? {} : { linkedPullRequest: replacement }),
+                });
+                pendingBackfill.delete(thread.id);
+              }).pipe(
+                Effect.catchCauseIf(
+                  (cause) => !Cause.hasInterruptsOnly(cause),
+                  (cause) =>
+                    Effect.logWarning("thread pull request update failed", {
+                      threadId: thread.id,
+                      cause: Cause.pretty(cause),
+                    }).pipe(Effect.tap(() => Effect.sync(() => failBackfill([thread])))),
+                ),
+              ),
+            { discard: true },
           );
-        }),
+        }).pipe(
+          Effect.catchCauseIf(
+            (cause) => !Cause.hasInterruptsOnly(cause),
+            (cause) =>
+              Effect.logWarning("thread branch pull request lookup failed", {
+                threadIds: group.map((thread) => thread.id),
+                cause: Cause.pretty(cause),
+              }).pipe(Effect.tap(() => Effect.sync(() => failBackfill(group)))),
+          ),
+        ),
+      // Batch concurrent branch lookups into one GitHub GraphQL document.
+      { concurrency: 32, discard: true },
+    );
+
+    const requestedProject =
+      requested === undefined ? undefined : projects.get(requested.projectId);
+    if (requested !== undefined && requestedProject !== undefined) {
+      yield* linkRepositoryPullRequests(requested, requestedProject, request.refresh).pipe(
+        Effect.catchCauseIf(
+          (cause) => !Cause.hasInterruptsOnly(cause),
+          (cause) =>
+            Effect.logWarning("repository pull request discovery failed", {
+              threadId: requested.id,
+              cause: Cause.pretty(cause),
+            }),
+        ),
       );
+    }
+    if (request.threadId === null) noPullRequestRechecks.retain(groups);
+  });
+
+  // At most one queued request per thread, so a turn end's events share one lookup.
+  // A request after that lookup starts queues another, so later host changes are still read.
+  const queuedThreadRequests = new Map<
+    ThreadId,
+    {
+      threadId: ThreadId;
+      refresh: boolean;
+      repositoriesOnly: boolean;
+      turnStartedAt: DateTime.Utc | null;
+    }
+  >();
+
+  const worker = yield* makeDrainableWorker((request: RefreshRequest) =>
+    Effect.suspend(() => {
+      if (request.threadId !== null) queuedThreadRequests.delete(request.threadId);
+      return synchronize(request);
+    }).pipe(
+      Effect.provideService(GitVcsDriver.BackgroundGitWork, true),
+      Effect.provideService(VcsProcess.Background, true),
+      Effect.catchCauseIf(
+        (cause) => !Cause.hasInterruptsOnly(cause),
+        (cause) =>
+          Effect.logWarning("thread pull request refresh failed", {
+            cause: Cause.pretty(cause),
+          }),
+      ),
+    ),
+  );
+
+  const enqueueThread = (
+    threadId: ThreadId,
+    refresh: boolean,
+    {
+      repositoriesOnly = false,
+      turnStartedAt = null,
+    }: { repositoriesOnly?: boolean; turnStartedAt?: DateTime.Utc | null } = {},
+  ) =>
+    Effect.suspend(() => {
+      const queued = queuedThreadRequests.get(threadId);
+      if (queued !== undefined) {
+        queued.refresh ||= refresh;
+        queued.repositoriesOnly &&= repositoriesOnly;
+        queued.turnStartedAt ??= turnStartedAt;
+        return Effect.void;
+      }
+      const request = { threadId, refresh, repositoriesOnly, turnStartedAt };
+      queuedThreadRequests.set(threadId, request);
+      return worker.enqueue(request);
     });
-    return { start };
-  }),
-);
+
+  const linkedThreadsChange = makeLinkedThreadsChangeDetector();
+  // A running linked thread can reorder its answers on every event, so reorders refresh readers at
+  // most once per 10s, the cadence clients used to poll at.
+  const linkedThreadReorders = yield* Queue.dropping<void>(1);
+
+  const notifyLinkedThreads = (event: OrchestrationV2DomainEvent) => {
+    switch (linkedThreadsChange(event)) {
+      case "changed":
+        return pullRequests.notifyLinkedThreadsChanged;
+      case "reordered":
+        return Queue.offer(linkedThreadReorders, undefined).pipe(Effect.asVoid);
+      case null:
+        return Effect.void;
+    }
+  };
+
+  const processEvent = (event: OrchestrationV2DomainEvent, listeningSince: DateTime.Utc) =>
+    Effect.andThen(notifyLinkedThreads(event), refreshForEvent(event, listeningSince));
+
+  const refreshForEvent = (event: OrchestrationV2DomainEvent, listeningSince: DateTime.Utc) => {
+    switch (event.type) {
+      case "thread.created":
+      case "thread.unarchived":
+      case "thread.metadata-updated":
+        return enqueueThread(event.threadId, false);
+      case "thread.unsettled":
+        return enqueueThread(event.threadId, true);
+      case "checkpoint.captured":
+        // A rollback marks checkpoints stale; a turn's own capture follows its run's lookup.
+        if (event.payload.status === "stale") return enqueueThread(event.threadId, true);
+        break;
+      case "checkpoint-scope.created":
+        // Capture records a tracked repository after the run's own lookup could have read it.
+        if (typeof event.payload.repositoryPath === "string") {
+          return enqueueThread(event.threadId, true, { repositoriesOnly: true });
+        }
+        break;
+      case "run.updated":
+        if (
+          event.payload.status === "completed" ||
+          event.payload.status === "failed" ||
+          event.payload.status === "cancelled" ||
+          event.payload.status === "interrupted"
+        ) {
+          // Capture repeats a settled run's update to add its checkpoint. A run from before this
+          // server listened may settle, or be seen settled, only there. Delegated task updates
+          // carry `delegatedCompletion`; capture omits it.
+          if (
+            event.payload.checkpointId !== null &&
+            event.payload.delegatedCompletion === undefined &&
+            DateTime.isGreaterThanOrEqualTo(event.payload.requestedAt, listeningSince)
+          ) {
+            return Effect.void;
+          }
+          // Only the update that ends a run happens at its completion. A delegated task can update
+          // the run long after its turn, when the folder may have moved.
+          const turnEnded =
+            event.payload.completedAt !== null &&
+            DateTime.Equivalence(event.occurredAt, event.payload.completedAt);
+          return enqueueThread(event.threadId, true, {
+            turnStartedAt: turnEnded ? event.payload.startedAt : null,
+          });
+        }
+        break;
+    }
+    return Effect.void;
+  };
+
+  const start: ThreadPullRequestServiceV2["Service"]["start"] = Effect.fn(
+    "ThreadPullRequestServiceV2.start",
+  )(function* () {
+    yield* forkParked(
+      Effect.gen(function* () {
+        const listeningSince = yield* DateTime.now;
+        yield* Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
+          processEvent(event, listeningSince),
+        );
+      }),
+    );
+    yield* forkParked(
+      Queue.take(linkedThreadReorders).pipe(
+        Effect.andThen(pullRequests.notifyLinkedThreadsChanged),
+        Effect.andThen(Effect.sleep("10 seconds")),
+        Effect.forever,
+      ),
+    );
+    yield* forkParked(
+      Effect.gen(function* () {
+        yield* worker.enqueue({ threadId: null, refresh: false, backfill: true });
+        yield* worker.drain;
+        yield* Effect.gen(function* () {
+          // The sweep only catches pull requests opened outside a turn, which
+          // nobody sees without a client. Thread events still refresh headless work.
+          if (!(yield* backgroundPolicy.shouldRunOpportunisticWork)) return;
+          yield* worker.enqueue({ threadId: null, refresh: false });
+          yield* worker.drain;
+        }).pipe(Effect.repeat(Schedule.spaced("1 minute")), Effect.delay("1 minute"));
+      }).pipe(Effect.asVoid),
+    );
+  });
+
+  return { start, drain: worker.drain } satisfies ThreadPullRequestServiceV2["Service"];
+});

@@ -1,168 +1,152 @@
+import { useAtomValue } from "@effect/atom-react";
 import { useAuth } from "@clerk/react";
-import { findErrorTraceId } from "@notcodex/client-runtime/errors";
+import { findErrorTraceId, thrownErrorMessage } from "@notcodex/client-runtime/errors";
+import type { EnvironmentId } from "@notcodex/contracts/baseSchemas";
 import {
-  isAtomCommandInterrupted,
-  settlePromise,
-  squashAtomCommandFailure,
-} from "@notcodex/client-runtime/state/runtime";
+  type CloudLinkDesiredState,
+  reconcileCloudLink,
+} from "@notcodex/client-runtime/cloud-link";
 import { useState } from "react";
+import { useMessages, msg } from "gt-react";
 
 import { toastManager } from "../components/ui/toast";
+
+import { stackedThreadToast } from "../components/ui/toastHelpers";
+import { relayFailureReason } from "@notcodex/client-runtime/relay";
 import { relayEnvironmentDiscovery } from "../state/relay";
-import { useAtomCommand } from "../state/use-atom-command";
 import {
-  linkPrimaryEnvironment as linkPrimaryEnvironmentAtom,
-  unlinkPrimaryEnvironment as unlinkPrimaryEnvironmentAtom,
-  updatePrimaryEnvironmentPreferences as updatePrimaryEnvironmentPreferencesAtom,
+  readEnvironmentCanConfigureRelay,
+  readEnvironmentScope,
+  useEnvironmentCanConfigureRelay,
+} from "../state/session";
+import { useAtomCommand } from "../state/use-atom-command";
+import { refreshManagedTunnelUsage } from "./managedRelayState";
+import {
+  linkEnvironment as linkEnvironmentAtom,
+  unlinkEnvironment as unlinkEnvironmentAtom,
+  updateEnvironmentPreferences as updateEnvironmentPreferencesAtom,
 } from "./linkEnvironmentAtoms";
-import { usePrimaryCloudLinkState } from "./primaryCloudLinkState";
+import { readCachedCloudLinkState, useCloudLinkState } from "./cloudLinkState";
+import {
+  cloudChangeReplacesLink,
+  isManagedTunnelActive,
+} from "@notcodex/client-runtime/notcodex-connect-state";
 import { resolveRelayClerkTokenOptions } from "./publicConfig";
 
-export interface CloudLinkDesiredState {
-  readonly managedTunnel: boolean;
-  readonly publish: boolean;
-}
-
-/**
- * Drives the primary environment's Not Codex Connect link. Not Codex Connect (managed
- * tunnel) and agent-activity publishing are independent capabilities backed by
- * a single relay link, so consumers express the full desired state and
- * `reconcileCloudState` applies it: unlink when neither is wanted, otherwise
- * (re)link with the mode the managed-tunnel bit implies and set the publish
- * preference. Re-linking only happens when the managed-tunnel mode actually
- * changes, so flipping publish alone is cheap.
- */
-export function useCloudLinkController() {
+export function useCloudLinkController(environmentId: EnvironmentId | null) {
+  const m = useMessages();
   const { getToken, isSignedIn } = useAuth();
   const refreshRelayEnvironments = useAtomCommand(relayEnvironmentDiscovery.refresh, {
     reportFailure: false,
   });
-  const linkPrimaryEnvironment = useAtomCommand(linkPrimaryEnvironmentAtom, {
+  const linkEnvironment = useAtomCommand(linkEnvironmentAtom, {
     reportFailure: false,
   });
-  const unlinkPrimaryEnvironment = useAtomCommand(unlinkPrimaryEnvironmentAtom, {
+  const unlinkEnvironment = useAtomCommand(unlinkEnvironmentAtom, {
     reportFailure: false,
   });
-  const updatePrimaryEnvironmentPreferences = useAtomCommand(
-    updatePrimaryEnvironmentPreferencesAtom,
-    { reportFailure: false },
-  );
-  const primaryCloudLinkState = usePrimaryCloudLinkState();
+  const updateEnvironmentPreferences = useAtomCommand(updateEnvironmentPreferencesAtom, {
+    reportFailure: false,
+  });
+  const cloudLinkState = useCloudLinkState(environmentId);
+  const relayEnvironments = useAtomValue(relayEnvironmentDiscovery.stateValueAtom).environments;
+  const relayProviderKind = environmentId
+    ? relayEnvironments.get(environmentId)?.environment.endpoint.providerKind
+    : undefined;
   const [operationError, setOperationError] = useState<string | null>(null);
+  const [tunnelLimit, setTunnelLimit] = useState<number | null>(null);
 
-  const reportUpdateFailure = (cause: unknown) => {
+  const reportUpdateFailure = (cause: unknown, reason?: string) => {
     const message =
-      cause instanceof Error ? cause.message : "Could not update Not Codex Connect access.";
+      thrownErrorMessage(cause, m) ?? m(msg("Could not update Not Codex Connect access."));
     const traceId = findErrorTraceId(cause);
-    console.error("[not-codex-connect] Could not update Not Codex Connect", {
+    console.error("[notcodex-connect] Could not update Not Codex Connect", {
       message,
       traceId,
       cause,
     });
-    setOperationError(traceId ? `${message} Trace ID: ${traceId}` : message);
-    toastManager.add({
-      type: "error",
-      title: "Could not update Not Codex Connect",
-      description: message,
-      data: traceId
-        ? {
-            secondaryActionProps: {
-              children: "Copy trace ID",
-              onClick: () => void navigator.clipboard?.writeText(traceId),
-            },
-          }
-        : undefined,
-    });
+    setOperationError(traceId ? m(msg`${{ message }} Trace ID: ${{ traceId }}`) : message);
+    toastManager.add(
+      stackedThreadToast({
+        type: "error",
+        title: m(msg("Could not update Not Codex Connect")),
+        description: reason ?? relayFailureReason(cause, m) ?? message,
+        ...(traceId
+          ? {
+              actionProps: {
+                children: m(msg("Copy trace ID")),
+                onClick: () => void navigator.clipboard?.writeText(traceId),
+              },
+              actionVariant: "outline",
+            }
+          : {}),
+        data: { hideCopyButton: true },
+      }),
+    );
   };
 
-  // Older environment servers predate the managedTunnelActive field; for them a
-  // link always implies a managed tunnel, so fall back to `linked`.
-  const managedTunnelActive =
-    primaryCloudLinkState.data?.managedTunnelActive ?? primaryCloudLinkState.data?.linked ?? false;
-  const publishAgentActivity = primaryCloudLinkState.data?.publishAgentActivity ?? false;
-  const linked = primaryCloudLinkState.data?.linked ?? false;
+  const linkData = cloudLinkState.data;
+  const linkRevoked = linkData?.linkRevoked ?? false;
+  const managedTunnelActive = linkData ? isManagedTunnelActive(linkData, relayProviderKind) : false;
+  const managedTunnelOutOfSync =
+    linkData !== null && !managedTunnelActive && isManagedTunnelActive(linkData, undefined);
+  const publishAgentActivity = cloudLinkState.data?.publishAgentActivity ?? false;
+  const holdWebhooksWhileOffline = cloudLinkState.data?.holdWebhooksWhileOffline ?? false;
+  const linked = !linkRevoked && (cloudLinkState.data?.linked ?? false);
+  const canConfigureRelay = useEnvironmentCanConfigureRelay(environmentId);
+  const needsRelayConfiguration = (desired: CloudLinkDesiredState) =>
+    !canConfigureRelay &&
+    linkData !== null &&
+    cloudChangeReplacesLink(linkData, relayProviderKind, desired);
 
-  const reconcileCloudState = async (desired: CloudLinkDesiredState): Promise<boolean> => {
+  const reconcileCloudState = async (
+    desired: CloudLinkDesiredState,
+    /** This client is connected through the tunnel that `desired` removes. */
+    throughTunnel = false,
+  ): Promise<boolean> => {
     setOperationError(null);
-    const target = primaryCloudLinkState.target;
+    setTunnelLimit(null);
+    const target = cloudLinkState.target;
     if (!target) {
-      reportUpdateFailure(new Error("Local environment is not ready yet."));
+      reportUpdateFailure(new Error(m(msg("Choose an environment first."))));
       return false;
     }
-    const tokenResult = await settlePromise(() => getToken(resolveRelayClerkTokenOptions()));
-    const wantsLink = desired.managedTunnel || desired.publish;
-
-    // A failure after this point may follow a partially applied mutation (e.g.
-    // the link succeeded but the preference update did not), so every exit —
-    // success or failure — refreshes the rendered state to whatever the server
-    // actually holds now.
-    if (!wantsLink) {
-      // Unlink works without a relay token — a failed token read must not
-      // leave the user unable to turn Not Codex Connect off.
-      const unlinkResult = await unlinkPrimaryEnvironment({
-        target,
-        clerkToken: tokenResult._tag === "Success" ? (tokenResult.value ?? null) : null,
-      });
-      if (unlinkResult._tag === "Failure") {
-        if (!isAtomCommandInterrupted(unlinkResult)) {
-          reportUpdateFailure(squashAtomCommandFailure(unlinkResult));
-        }
-        primaryCloudLinkState.refresh();
-        return false;
-      }
-    } else {
-      if (tokenResult._tag === "Failure") {
-        reportUpdateFailure(squashAtomCommandFailure(tokenResult));
-        return false;
-      }
-      const clerkToken = tokenResult.value;
-      if (!clerkToken) {
-        reportUpdateFailure(new Error("Sign in to Not Codex Connect before enabling this."));
-        return false;
-      }
-      if (!linked || managedTunnelActive !== desired.managedTunnel) {
-        const linkResult = await linkPrimaryEnvironment({
-          target,
-          clerkToken,
-          mode: desired.managedTunnel ? "managed" : "publish_only",
-        });
-        if (linkResult._tag === "Failure") {
-          if (!isAtomCommandInterrupted(linkResult)) {
-            reportUpdateFailure(squashAtomCommandFailure(linkResult));
-          }
-          primaryCloudLinkState.refresh();
-          return false;
-        }
-      }
-      const prefResult = await updatePrimaryEnvironmentPreferences({
-        target,
-        publishAgentActivity: desired.publish,
-      });
-      if (prefResult._tag === "Failure") {
-        if (!isAtomCommandInterrupted(prefResult)) {
-          reportUpdateFailure(squashAtomCommandFailure(prefResult));
-        }
-        primaryCloudLinkState.refresh();
-        return false;
-      }
+    const change = await reconcileCloudLink(
+      { environmentId: target.environmentId, desired, relayProviderKind, throughTunnel },
+      {
+        resolve: m,
+        hasScope: (scope) => readEnvironmentScope(target.environmentId, scope),
+        canConfigureRelay: () => readEnvironmentCanConfigureRelay(target.environmentId),
+        readState: () => readCachedCloudLinkState(target),
+        refreshState: cloudLinkState.refresh,
+        readClerkToken: () => getToken(resolveRelayClerkTokenOptions()),
+        link: linkEnvironment,
+        unlink: unlinkEnvironment,
+        updatePreferences: updateEnvironmentPreferences,
+        refreshRelayEnvironments,
+        onTunnelsChanged: refreshManagedTunnelUsage,
+      },
+    );
+    // The caller shows an upgrade prompt instead of an error.
+    if (change.kind === "tunnel-limit") setTunnelLimit(change.maxTunnels);
+    else if (change.kind === "failed") {
+      reportUpdateFailure(change.cause, change.reason === undefined ? undefined : m(change.reason));
     }
-
-    primaryCloudLinkState.refresh();
-    const refreshResult = await refreshRelayEnvironments();
-    if (refreshResult._tag === "Failure" && !isAtomCommandInterrupted(refreshResult)) {
-      reportUpdateFailure(squashAtomCommandFailure(refreshResult));
-      return false;
-    }
-    return true;
+    return change.kind === "saved";
   };
 
   return {
     isSignedIn,
-    linkState: primaryCloudLinkState,
+    linkState: cloudLinkState,
     linked,
+    linkRevoked,
     managedTunnelActive,
+    managedTunnelOutOfSync,
     publishAgentActivity,
+    holdWebhooksWhileOffline,
     operationError,
+    tunnelLimit,
+    needsRelayConfiguration,
     reconcileCloudState,
   };
 }

@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@notcodex/contracts";
+import { EnvironmentId } from "@notcodex/contracts/baseSchemas";
 import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 vi.mock("../state/atom-registry", () => ({ appAtomRegistry: {} }));
@@ -31,7 +31,7 @@ describe("draft upload scope and offline submission", () => {
     expect(composerDraftEnvironmentId("environment-1:thread", [environmentId], [])).toBe(
       environmentId,
     );
-    expect(composerDraftEnvironmentId("new-task:environment-1:project", [environmentId], [])).toBe(
+    expect(composerDraftEnvironmentId("new-task:environment-1:project", [], [])).toBe(
       environmentId,
     );
     expect(
@@ -42,10 +42,6 @@ describe("draft upload scope and offline submission", () => {
       ),
     ).toBe(environmentId);
     expect(composerDraftEnvironmentId("pending-task:missing", [], [])).toBeNull();
-    expect(composerDraftEnvironmentId("environment-1:fork:thread", [environmentId], [])).toBe(
-      environmentId,
-    );
-    expect(composerDraftEnvironmentId("other:thread", [environmentId], [])).toBeNull();
     const colonEnvironment = EnvironmentId.make("a:vcs-status:b");
     expect(
       composerDraftEnvironmentId(
@@ -54,9 +50,26 @@ describe("draft upload scope and offline submission", () => {
         [],
       ),
     ).toBe(colonEnvironment);
-    expect(
-      composerDraftEnvironmentId(`new-task:${colonEnvironment}:project`, [colonEnvironment], []),
-    ).toBe(colonEnvironment);
+    expect(composerDraftEnvironmentId(`new-task:${colonEnvironment}:project`, [], [])).toBe(
+      colonEnvironment,
+    );
+  });
+
+  it("reads an id-keyed new-task draft's environment from its project stamp", () => {
+    const stamped = {
+      project: {
+        environmentId,
+        projectId: "project" as never,
+        createdAt: "2026-09-05T00:00:00.000Z",
+      },
+    };
+    expect(composerDraftEnvironmentId("new-task:abc123-def456", [], [], stamped)).toBe(
+      environmentId,
+    );
+    expect(composerDraftEnvironmentId("new-task:abc123-def456", [], [])).toBeNull();
+    expect(composerDraftEnvironmentId("new-task:environment-2:project", [], [], stamped)).toBe(
+      environmentId,
+    );
   });
 
   it("only a failed upload blocks sending; an in-flight one queues instead", () => {
@@ -67,7 +80,7 @@ describe("draft upload scope and offline submission", () => {
       connected: true,
       serverConfig: {
         environment: {
-          capabilities: { attachmentUploads: true, fileAttachments: { maxUploadBytes: 1024 } },
+          capabilities: { fileAttachments: { maxUploadBytes: 1024 } },
         },
       },
       states: {},

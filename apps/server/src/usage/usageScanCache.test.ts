@@ -2,12 +2,19 @@ import { describe, expect, it } from "@effect/vitest";
 
 import {
   decodeScanCache,
-  dedupeWithinFile,
-  encodeScanCache,
-  pruneScanCache,
+  makeScanCacheWriter,
+  scanCacheBase,
+  ownRecords,
+  shareClaudeRecords,
+  type CachedFile,
   type ScanCache,
 } from "./usageScanCache.ts";
-import type { UsageRecord } from "./usageTranscripts.ts";
+import type { UsageRecord } from "@notcodex/provider-core/server/usage";
+
+import { TEST_FORMAT_MAP } from "./usageTestFormats.ts";
+import { initialCodexScanState, parseCodexLine } from "../provider/Drivers/codexUsage.ts";
+
+const parse = (parts: Iterable<string>) => JSON.parse([...parts].join(""));
 
 function record(overrides: Partial<UsageRecord> = {}): UsageRecord {
   return {
@@ -23,7 +30,18 @@ function record(overrides: Partial<UsageRecord> = {}): UsageRecord {
       reasoningTokens: 0,
     },
     reportedCostUsd: null,
+    speed: "standard",
     dedupeKey: "msg_1:",
+    ...overrides,
+  };
+}
+
+function position(overrides: Partial<CachedFile["position"]> = {}): CachedFile["position"] {
+  return {
+    resumeOffset: 120,
+    guardLength: 64,
+    guardHash: 0xdeadbeef,
+    state: null,
     ...overrides,
   };
 }
@@ -31,213 +49,424 @@ function record(overrides: Partial<UsageRecord> = {}): UsageRecord {
 function cacheWith(entries: readonly [string, number, readonly UsageRecord[]][]): ScanCache {
   const cache: ScanCache = new Map();
   for (const [path, mtimeMs, records] of entries) {
-    cache.set(path, { size: records.length * 10, mtimeMs, provider: "claude", records });
+    cache.set(path, {
+      size: records.length * 10,
+      mtimeMs,
+      provider: "claude",
+      records,
+      tailRecords: [],
+      malformedRecords: [],
+      position: position(),
+    });
   }
   return cache;
 }
 
 describe("scan cache round trip", () => {
-  it("discards synthetic Claude rows from cached transcripts and keeps real usage", () => {
-    const placeholder = record({ model: "<synthetic>" });
-    const real = record({ dedupeKey: "real" });
-    const original = cacheWith([
-      ["mixed", 1, [placeholder, real]],
-      ["empty", 2, [placeholder]],
+  it("compacts when removals reach a quarter of the snapshot rows", () => {
+    const files = cacheWith([
+      ["/small", 100, []],
+      ["/large", 100, [record(), record()]],
+      ["/kept", 100, Array.from({ length: 11 }, () => record())],
     ]);
-    const codex = record({ model: "<synthetic>", provider: "codex" });
-    original.set("codex", { size: 10, mtimeMs: 3, provider: "codex", records: [codex] });
-    const restored = decodeScanCache(encodeScanCache(original));
-    expect(restored.get("mixed")?.records).toEqual([real]);
-    expect(restored.get("empty")?.records).toEqual([]);
-    expect(restored.get("codex")?.records).toEqual([codex]);
+    const base = scanCacheBase("base", files);
+    files.delete("/small");
+    expect(base.changes(files)?.files.size).toBe(0);
+    const large = files.get("/large")!;
+    files.delete("/large");
+    files.set("/new", { ...large });
+    files.set("/large", large);
+    const delta = base.changes(files);
+    expect([...delta!.files.keys()]).toEqual(["/new"]);
+    expect(delta!.order).toEqual([
+      [2, 2],
+      [1, 1],
+    ]);
+    files.delete("/large");
+    expect(base.changes(files)).toBeUndefined();
   });
-  it("restores records unchanged", () => {
+
+  it("restores the saved file order and rejects one that does not fit the base", () => {
+    const files = cacheWith([
+      ["/a", 100, [record(), record()]],
+      ["/b", 100, []],
+      ["/c", 100, [record(), record()]],
+    ]);
+    const base = scanCacheBase("base", files);
+    const added = cacheWith([["/new", 200, []]]);
+    const overlaid = new Map([...files, ...added]);
+    const current = new Map([...added, ["/c", files.get("/c")!], ["/a", files.get("/a")!]]);
+    const delta = base.changes(current)!;
+    const paths = [...delta.files.keys()];
+    expect([...base.restoreOrder(overlaid, { ...delta, paths })!]).toEqual([...current]);
+    expect(base.changes(overlaid)!.order).toBeUndefined();
+    expect(base.restoreOrder(overlaid, { paths, order: [[3, 2]] })).toBeUndefined();
+    expect(base.restoreOrder(overlaid, { paths, order: "damaged" })).toBeUndefined();
+  });
+
+  it("shares only identical Claude usage and rejects a fork whose source is missing", () => {
+    const pool = new Map<string, UsageRecord>();
+    const original = [record(), record({ dedupeKey: "second" }), record({ dedupeKey: "third" })];
+    const fork = original.map((r, i) => ({
+      ...r,
+      sessionId: "fork",
+      timestampMs: r.timestampMs + (i === 2 ? 1 : 0),
+    }));
+    const files = cacheWith([
+      ["/a", 100, original],
+      ["/b", 200, fork],
+    ]);
+    for (const [path, file] of files)
+      files.set(path, { ...file, ...shareClaudeRecords(file.records, [], pool) });
+    const encoded = parse(makeScanCacheWriter()(files, {}));
+    expect(encoded.files["/b"].r).toHaveLength(2);
+    const reloaded = new Map<string, UsageRecord>();
+    const restored = decodeScanCache(encoded, TEST_FORMAT_MAP, reloaded);
+    const copy = restored.get("/b")!;
+    expect(ownRecords(copy)).toEqual(fork);
+    expect(copy.records[0]).toBe(restored.get("/a")!.records[0]);
+    // A standalone changes file writes the fork inline, then rejoins the base on load.
+    const changes = parse(makeScanCacheWriter()(new Map([["/b", copy]]), {}));
+    const updated = decodeScanCache(changes, TEST_FORMAT_MAP, reloaded).get("/b")!;
+    expect(ownRecords(updated)).toEqual(fork);
+    expect(updated.records[0]).toBe(restored.get("/a")!.records[0]);
+    delete encoded.files["/a"];
+    expect(decodeScanCache(encoded, TEST_FORMAT_MAP).has("/b")).toBe(false);
+  });
+
+  it("preserves mixed sessions when an earlier fork shares their first request", () => {
+    const first = record();
+    const mixed = [first, record({ dedupeKey: "second", sessionId: "session-b" })];
+    const files = cacheWith([
+      ["/fork", 200, [first]],
+      ["/original", 100, mixed],
+    ]);
+    files.set("/fork", { ...files.get("/fork")!, sessionId: "fork" });
+    const restored = decodeScanCache(parse(makeScanCacheWriter()(files, {})), TEST_FORMAT_MAP);
+    expect(ownRecords(restored.get("/original")!)).toEqual(mixed);
+  });
+
+  it("restores cached history unchanged except for synthetic rows", () => {
     const original = cacheWith([
-      ["/a.jsonl", 100, [record(), record({ dedupeKey: "msg_2:", model: "claude-opus-5" })]],
-      ["/b.jsonl", 200, [record({ sessionId: "session-b", reportedCostUsd: 1.5 })]],
+      [
+        "/a.jsonl",
+        100,
+        [
+          record(),
+          record({
+            dedupeKey: "msg_2:",
+            model: "claude-opus-5-5",
+            speed: "fast",
+            cacheCreation1hTokens: 8,
+          }),
+        ],
+      ],
+      [
+        "/b.jsonl",
+        200,
+        [
+          record({
+            sessionId: "session-b",
+            reportedCostUsd: 1.5,
+            totals: {
+              uncachedInputTokens: 0,
+              cachedInputTokens: 0,
+              cacheCreationTokens: 0,
+              outputTokens: 0,
+              reasoningTokens: 0,
+            },
+          }),
+        ],
+      ],
     ]);
     original.set("/grok.jsonl", {
       size: 40,
+      malformedRecords: [1, 2],
       mtimeMs: 300,
       provider: "grok",
       records: [
-        record({ provider: "grok", model: "grok-4.5-build", dedupeKey: "s:p:grok-4.5-build" }),
+        record({
+          provider: "grok",
+          model: "grok-4.5-build",
+          modelCalls: 8,
+          dedupeKey: "s:p:grok-4.5-build",
+        }),
+        record({ provider: "grok", model: "<synthetic>", dedupeKey: "s:p:<synthetic>" }),
       ],
+      tailRecords: [record({ provider: "grok", model: "<synthetic>", dedupeKey: null })],
+      position: position({ fileId: "2049:131", resumeOffset: 30, guardLength: 30, guardHash: 123 }),
+    });
+    const state = initialCodexScanState();
+    for (const line of [
+      { type: "session_meta", payload: { id: "session-c", model_provider: "openai" } },
+      { type: "turn_context", payload: { model: "gpt-6-astra", turn_id: "native-turn" } },
+      {
+        type: "event_msg",
+        timestamp: "2026-08-01T10:00:00Z",
+        payload: {
+          type: "token_count",
+          info: { last_token_usage: { input_tokens: 1, output_tokens: 2 } },
+        },
+      },
+    ])
+      parseCodexLine(JSON.stringify(line), state);
+    const pending = {
+      ...record({
+        provider: "codex",
+        model: "gpt-6-astra",
+        sessionId: "session-c",
+        dedupeKey: null,
+      }),
+      unresolvedServiceTierTurnId: "native-turn",
+    };
+    const pendingTail = { ...pending, unresolvedServiceTierTurnId: "native-tail" };
+    original.set("/codex.jsonl", {
+      size: 80,
+      malformedRecords: [1, 2, 3],
+      mtimeMs: 400,
+      provider: "codex",
+      records: [
+        record({
+          provider: "codex",
+          model: "gpt-6-astra",
+          rateModel: "gpt-6",
+          dedupeKey: null,
+          speed: "ultrafast",
+        }),
+        pending,
+      ],
+      tailRecords: [pendingTail],
+      position: position({ state }),
     });
 
-    const restored = decodeScanCache(JSON.parse(JSON.stringify(encodeScanCache(original))));
+    original.set("/a.jsonl", {
+      ...original.get("/a.jsonl")!,
+      tailRecords: [record({ dedupeKey: "msg_tail:" })],
+    });
+    original.set("/pi.jsonl", {
+      ...original.get("/a.jsonl")!,
+      provider: "pi",
+      records: [record({ provider: "pi", model: "Tools/summaries" })],
+      tailRecords: [],
+      position: position({ state: { sessionId: "session-a" } }),
+    });
+    const claude = original.get("/a.jsonl")!;
+    const pi = original.get("/pi.jsonl")!;
+    const cached = new Map(original);
+    cached.set("/pi.jsonl", {
+      ...pi,
+      records: [...pi.records, record({ provider: "pi", model: "faux/faux-1" })],
+    });
+    cached.set("/a.jsonl", {
+      ...claude,
+      records: [...claude.records, record({ model: "<synthetic>" })],
+      tailRecords: [
+        ...claude.tailRecords,
+        record({ model: "<synthetic>", dedupeKey: "msg_tail:" }),
+      ],
+    });
+    const restored = decodeScanCache(parse(makeScanCacheWriter()(cached, {})), TEST_FORMAT_MAP);
 
-    expect(restored.size).toBe(3);
-    expect(restored.get("/a.jsonl")).toEqual(original.get("/a.jsonl"));
-    expect(restored.get("/b.jsonl")).toEqual(original.get("/b.jsonl"));
-    expect(restored.get("/grok.jsonl")).toEqual(original.get("/grok.jsonl"));
+    expect(restored.size).toBe(5);
+    expect(restored).toEqual(original);
+    const encoded = parse(makeScanCacheWriter()(original, {}));
+    const { mt: _dates, ...undated } = encoded.files["/codex.jsonl"]!;
+    const reparsed = decodeScanCache(
+      { ...encoded, files: { ...encoded.files, "/codex.jsonl": undated } },
+      TEST_FORMAT_MAP,
+    ).get("/codex.jsonl")!;
+    expect(reparsed.size).toBe(-1);
+    expect(reparsed.position.resumeOffset).toBe(0);
+    expect(reparsed.records).toEqual(original.get("/codex.jsonl")!.records);
+    expect(reparsed.malformedRecords).toEqual([]);
   });
 
-  it("interns repeated model and session strings", () => {
-    const encoded = encodeScanCache(
-      cacheWith([["/a.jsonl", 100, [record(), record({ dedupeKey: "msg_2:" }), record()]]]),
-    );
+  it.each([5, 12, 13])(
+    "retains v%s history and compatible positions but invalidates obsolete state",
+    (version) => {
+      const original = cacheWith([["/gone.jsonl", 100, [record({ speed: "fast" })]]]);
+      original.set("/gone-codex.jsonl", {
+        ...original.get("/gone.jsonl")!,
+        provider: "codex",
+        malformedRecords: [1],
+        records: [record({ provider: "codex", speed: "fast", dedupeKey: null })],
+        position: position({
+          state: {
+            ...(version >= 6 ? initialCodexScanState() : {}),
+            model: "gpt-6-astra",
+            speed: "fast",
+            sessionId: "session-a",
+            lastUsageSignature: null,
+            sawSessionMeta: true,
+            suppressingForkCopies: false,
+            forkCopyAnchorMs: 0,
+          },
+        }),
+      });
+      original.set("/gone-pi.jsonl", {
+        ...original.get("/gone.jsonl")!,
+        size: 256,
+        provider: "pi",
+        records: [record({ provider: "pi", model: "anthropic/claude-fable-5" })],
+        malformedRecords: [1, 2, 3],
+        position: position({ state: { sessionId: "session-a" } }),
+      });
+      const cleanCodex = {
+        ...original.get("/gone-codex.jsonl")!,
+        malformedRecords: [],
+      };
+      original.set("/clean-codex.jsonl", cleanCodex);
+      const encoded = parse(makeScanCacheWriter()(original, {}));
+      const entry = encoded.files["/gone.jsonl"]!;
+      const legacy = {
+        ...encoded,
+        version,
+        piCacheWrite1h: undefined,
+        codexRepeatedSnapshot: undefined,
+        files: {
+          ...encoded.files,
+          "/gone.jsonl": {
+            s: entry.s,
+            m: entry.m,
+            p: entry.p,
+            r: entry.r,
+            t: entry.t,
+            o: entry.o,
+            gl: entry.gl,
+            gh: entry.gh,
+            cs: entry.cs,
+          },
+        },
+      };
 
-    expect(encoded.models).toEqual(["claude-fable-5"]);
-    expect(encoded.sessions).toEqual(["session-a"]);
+      const restored = decodeScanCache(JSON.parse(JSON.stringify(legacy)), TEST_FORMAT_MAP);
+      expect(restored.get("/gone.jsonl")).toEqual({
+        ...original.get("/gone.jsonl"),
+        size: -1,
+        position: { resumeOffset: 0, guardLength: 0, guardHash: 0, state: null },
+      });
+      expect(restored.get("/gone-codex.jsonl")).toEqual({
+        ...original.get("/gone-codex.jsonl"),
+        size: -1,
+        position: { resumeOffset: 0, guardLength: 0, guardHash: 0, state: null },
+      });
+      expect(restored.get("/clean-codex.jsonl")).toEqual({
+        ...cleanCodex,
+        size: -1,
+        position: { resumeOffset: 0, guardLength: 0, guardHash: 0, state: null },
+      });
+      expect(restored.get("/gone-pi.jsonl")).toEqual({
+        ...original.get("/gone-pi.jsonl"),
+        size: -1,
+        position: { resumeOffset: 0, guardLength: 0, guardHash: 0, state: null },
+      });
+      expect(decodeScanCache(encoded, TEST_FORMAT_MAP).get("/gone-pi.jsonl")).toEqual(
+        original.get("/gone-pi.jsonl"),
+      );
+    },
+  );
+
+  it("re-parses Codex entries saved before repeated snapshots kept their pending requests", () => {
+    const codex: CachedFile = {
+      size: 10,
+      mtimeMs: 100,
+      provider: "codex",
+      records: [record({ provider: "codex", model: "gpt-6-astra", dedupeKey: null })],
+      tailRecords: [],
+      malformedRecords: [],
+      position: position({
+        state: { ...initialCodexScanState(), model: "gpt-6-astra", sessionId: "session-a" },
+      }),
+    };
+    const older = {
+      ...parse(makeScanCacheWriter()(new Map([["/codex.jsonl", codex]]), {})),
+      codexRepeatedSnapshot: undefined,
+    };
+
+    const restored = decodeScanCache(older, TEST_FORMAT_MAP);
+    expect(restored.get("/codex.jsonl")).toEqual({
+      ...codex,
+      size: -1,
+      position: { resumeOffset: 0, guardLength: 0, guardHash: 0, state: null },
+    });
+    // The migrated entries persist without a state and load again under the current version.
+    expect(decodeScanCache(parse(makeScanCacheWriter()(restored, {})), TEST_FORMAT_MAP)).toEqual(
+      restored,
+    );
+  });
+
+  it.each(["s:p:grok-4.5"])("re-parses v16 Grok transcripts with key %s", (dedupeKey) => {
+    const original = cacheWith([
+      ["/grok/updates.jsonl", 100, [record({ provider: "grok", model: "grok-4.5", dedupeKey })]],
+    ]);
+    original.set("/grok/updates.jsonl", {
+      ...original.get("/grok/updates.jsonl")!,
+      provider: "grok",
+    });
+    const encoded = parse(makeScanCacheWriter()(original, {}));
+    const restored = decodeScanCache({ ...encoded, version: 16 }, TEST_FORMAT_MAP);
+    expect(restored.get("/grok/updates.jsonl")).toEqual({
+      ...original.get("/grok/updates.jsonl"),
+      size: -1,
+      position: { resumeOffset: 0, guardLength: 0, guardHash: 0, state: null },
+      records: [
+        record({ provider: "grok", model: "grok-4.5", dedupeKey: "s:p:1786000000000:grok-4.5" }),
+      ],
+    });
+  });
+
+  it.each([20, 21])("re-parses v%i Grok transcripts and keeps their saved usage", (version) => {
+    const original = cacheWith([
+      ["/grok/updates.jsonl", 100, [record({ provider: "grok", model: "grok-4.5" })]],
+    ]);
+    original.set("/grok/updates.jsonl", {
+      ...original.get("/grok/updates.jsonl")!,
+      provider: "grok",
+    });
+    const encoded = parse(makeScanCacheWriter()(original, {}));
+    expect(
+      decodeScanCache({ ...encoded, version, grokTurnFallback: undefined }, TEST_FORMAT_MAP),
+    ).toEqual(
+      new Map([
+        [
+          "/grok/updates.jsonl",
+          {
+            ...original.get("/grok/updates.jsonl"),
+            size: -1,
+            position: { resumeOffset: 0, guardLength: 0, guardHash: 0, state: null },
+          },
+        ],
+      ]),
+    );
+    expect(decodeScanCache(encoded, TEST_FORMAT_MAP)).toEqual(original);
+  });
+
+  it("rewrites only changed entries and still restores the whole cache", () => {
+    const write = makeScanCacheWriter();
+    const cache = cacheWith([
+      ["/a.jsonl", 100, [record()]],
+      ["/b.jsonl", 200, [record({ sessionId: "session-b", dedupeKey: "msg_2:" })]],
+    ]);
+    cache.set("/b.jsonl", { ...cache.get("/b.jsonl")!, malformedRecords: [1, 2] });
+    const sources = { "claude\u0000/projects": { dir: "/projects", volumeId: "1:2" } };
+    expect(decodeScanCache(parse(write(cache, { sources })), TEST_FORMAT_MAP)).toEqual(cache);
+
+    cache.set("/b.jsonl", {
+      ...cache.get("/b.jsonl")!,
+      size: 30,
+      malformedRecords: [1, 2, 3, 4],
+      records: [record({ sessionId: "session-c", model: "claude-opus-5-5", dedupeKey: "msg_3:" })],
+    });
+    const document = parse(write(cache, { sources }));
+    expect(decodeScanCache(document, TEST_FORMAT_MAP)).toEqual(cache);
+    expect(document.sources).toEqual(sources);
   });
 
   it("treats a corrupt or foreign document as an empty cache", () => {
-    // A bad cache should cost one cold scan, never a broken page.
-    expect(decodeScanCache(null).size).toBe(0);
-    expect(decodeScanCache("nonsense").size).toBe(0);
-    expect(decodeScanCache({ version: 999, models: [], sessions: [], files: {} }).size).toBe(0);
-  });
-
-  it("skips malformed file entries but keeps good ones", () => {
-    const encoded = encodeScanCache(cacheWith([["/good.jsonl", 100, [record()]]]));
-    const withJunk = {
-      ...encoded,
-      files: { ...encoded.files, "/bad.jsonl": { s: "nope", m: 1, p: "claude", r: [] } },
-    };
-
-    const restored = decodeScanCache(JSON.parse(JSON.stringify(withJunk)));
-    expect([...restored.keys()]).toEqual(["/good.jsonl"]);
-  });
-
-  it("rejects the whole cache when an intern table holds a non-string", () => {
-    // models: [1] would pass the undefined guard, put a number in a record's
-    // model, and crash lookupRate at aggregate time.
-    const encoded = encodeScanCache(cacheWith([["/a.jsonl", 100, [record()]]]));
-    const poisoned = { ...encoded, models: [1] };
-
-    expect(decodeScanCache(JSON.parse(JSON.stringify(poisoned))).size).toBe(0);
-  });
-
-  it("drops the whole entry when any row is corrupt, forcing a cold re-parse", () => {
-    // Keeping the surviving rows under the original (size, mtime) would read
-    // as a valid warm hit and the file would never be re-parsed.
-    const encoded = encodeScanCache(
-      cacheWith([["/a.jsonl", 100, [record(), record({ dedupeKey: "msg_2:" })]]]),
-    );
-    const rows = encoded.files["/a.jsonl"]!.r;
-    const poisoned = {
-      ...encoded,
-      files: {
-        "/a.jsonl": {
-          ...encoded.files["/a.jsonl"]!,
-          r: [rows[0]!, [...rows[1]!.slice(0, 3), "not-a-number", ...rows[1]!.slice(4)]],
-        },
-      },
-    };
-
-    const restored = decodeScanCache(JSON.parse(JSON.stringify(poisoned)));
-    expect(restored.has("/a.jsonl")).toBe(false);
-  });
-});
-
-describe("pruneScanCache", () => {
-  const retentionCutoffMs = 1000;
-
-  it("drops entries older than retention", () => {
-    const cache = cacheWith([["/old.jsonl", 500, [record()]]]);
-
-    const removed = pruneScanCache(cache, {
-      livePaths: new Set(),
-      walkedRoots: ["/"],
-      windowStartMs: 400,
-      retentionCutoffMs,
-    });
-
-    expect(removed).toBe(1);
-    expect(cache.size).toBe(0);
-  });
-
-  it("drops in-window entries whose file has disappeared", () => {
-    const cache = cacheWith([["/gone.jsonl", 5000, [record()]]]);
-
-    pruneScanCache(cache, {
-      livePaths: new Set(),
-      walkedRoots: ["/"],
-      windowStartMs: 4000,
-      retentionCutoffMs,
-    });
-
-    expect(cache.size).toBe(0);
-  });
-
-  it("keeps entries outside the walked window that are still within retention", () => {
-    // Viewing 7 days must not evict the 30-day entries, which that walk never
-    // looked for and so cannot prove are gone.
-    const cache = cacheWith([["/older-but-valid.jsonl", 2000, [record()]]]);
-
-    const removed = pruneScanCache(cache, {
-      livePaths: new Set(),
-      walkedRoots: ["/"],
-      windowStartMs: 4000,
-      retentionCutoffMs,
-    });
-
-    expect(removed).toBe(0);
-    expect(cache.size).toBe(1);
-  });
-
-  it("keeps entries the walk saw", () => {
-    const cache = cacheWith([["/live.jsonl", 5000, [record()]]]);
-
-    pruneScanCache(cache, {
-      livePaths: new Set(["/live.jsonl"]),
-      walkedRoots: ["/"],
-      windowStartMs: 4000,
-      retentionCutoffMs,
-    });
-
-    expect(cache.size).toBe(1);
-  });
-});
-
-describe("pruneScanCache with an unwalked root", () => {
-  it("keeps in-window entries for a provider whose directory was not walked", () => {
-    // A missing provider root or failed settings read leaves livePaths without
-    // that provider's files. Its warm entries must survive the pass.
-    const cache = cacheWith([["/codex/sessions/a.jsonl", 5000, [record()]]]);
-
-    const removed = pruneScanCache(cache, {
-      livePaths: new Set(),
-      walkedRoots: ["/claude/projects"],
-      windowStartMs: 4000,
-      retentionCutoffMs: 1000,
-    });
-
-    expect(removed).toBe(0);
-    expect(cache.size).toBe(1);
-  });
-
-  it("keeps entries under a sibling path that only shares the walked root prefix", () => {
-    const cache = cacheWith([["/claude/projects-copy/a.jsonl", 5000, [record()]]]);
-
-    const removed = pruneScanCache(cache, {
-      livePaths: new Set(),
-      walkedRoots: ["/claude/projects"],
-      windowStartMs: 4000,
-      retentionCutoffMs: 1000,
-    });
-
-    expect(removed).toBe(0);
-    expect(cache.size).toBe(1);
-  });
-});
-
-describe("dedupeWithinFile", () => {
-  it("keeps the first record per dedupe key", () => {
-    const kept = dedupeWithinFile([
-      record({ totals: { ...record().totals, outputTokens: 1 } }),
-      record({ totals: { ...record().totals, outputTokens: 999 } }),
-      record({ dedupeKey: "msg_2:" }),
-    ]);
-
-    expect(kept).toHaveLength(2);
-    expect(kept[0]?.totals.outputTokens).toBe(1);
-  });
-
-  it("keeps every record that has no dedupe key", () => {
+    expect(decodeScanCache(null, TEST_FORMAT_MAP).size).toBe(0);
+    expect(decodeScanCache("nonsense", TEST_FORMAT_MAP).size).toBe(0);
     expect(
-      dedupeWithinFile([record({ dedupeKey: null }), record({ dedupeKey: null })]),
-    ).toHaveLength(2);
+      decodeScanCache({ version: 999, models: [], sessions: [], files: {} }, TEST_FORMAT_MAP).size,
+    ).toBe(0);
   });
 });

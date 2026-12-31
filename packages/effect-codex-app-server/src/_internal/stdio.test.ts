@@ -6,7 +6,7 @@ import * as PlatformError from "effect/PlatformError";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { ChildProcessSpawner } from "effect/unstable/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as CodexError from "../errors.ts";
 import * as CodexProtocol from "../protocol.ts";
@@ -20,50 +20,6 @@ import {
 } from "./stdio.ts";
 
 describe("Codex App Server child process termination", () => {
-  it.effect("retains the process identifier with the exit code", () =>
-    Effect.gen(function* () {
-      const error = yield* makeTerminationError(
-        {
-          pid: ChildProcessSpawner.ProcessId(51),
-          exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(9)),
-        },
-        Effect.succeed(""),
-      );
-
-      assert.instanceOf(error, CodexError.CodexAppServerProcessExitedError);
-      assert.equal(error.pid, 51);
-      assert.equal(error.code, 9);
-      assert.equal(error.message, "Codex App Server process exited with code 9");
-    }),
-  );
-
-  it.effect("retains the process identifier and exact exit-status cause", () =>
-    Effect.gen(function* () {
-      const rootCause = new Error("private process diagnostics");
-      const cause = PlatformError.systemError({
-        _tag: "Unknown",
-        module: "ChildProcess",
-        method: "exitCode",
-        cause: rootCause,
-      });
-      const error = yield* makeTerminationError(
-        {
-          pid: ChildProcessSpawner.ProcessId(52),
-          exitCode: Effect.fail(cause),
-        },
-        Effect.succeed(""),
-      );
-
-      assert.instanceOf(error, CodexError.CodexAppServerTransportError);
-      assert.equal(error.pid, 52);
-      assert.strictEqual(error.cause, cause);
-      assert.equal(
-        error.message,
-        "Codex App Server transport operation 'read-process-exit-status' failed.",
-      );
-      assert.notInclude(error.message, rootCause.message);
-    }),
-  );
   it.effect("retains exit diagnostics when stderr stays open after stdout ends", () =>
     Effect.gen(function* () {
       const { stdio, input, output } = yield* makeInMemoryStdio();

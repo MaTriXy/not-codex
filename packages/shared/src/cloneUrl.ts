@@ -1,3 +1,4 @@
+import { decodeGitRemotePathSeparators } from "./git.ts";
 import { isWindowsDrivePath } from "./path.ts";
 
 export type CloneProtocol = "ssh" | "https";
@@ -7,7 +8,7 @@ const SCP_LIKE_URL = /^(?:[^@/\s]+@)?(\[[^\]@/\s]+\]|[^:/\s[\]]+):(?!\/\/)(.+)$/
 const SSH_URL = /^ssh:\/\/(?:[^/\s]*@)?(\[[^\]@/\s]+\]|[^@:/\s]+)(:\d+)?\/(.+)$/;
 const HTTPS_URL = /^https?:\/\/(?:[^/\s]*@)?(\[[^\]@/\s]+\]|[^@:/\s]+)(:\d+)?\/(.+)$/;
 
-// These hosts serve SSH on port 443. HTTPS uses the regular web host.
+// GitHub.com and GitLab.com serve SSH on port 443 from these hosts, so HTTPS fails there.
 const SSH_ONLY_HOSTS = new Map([
   ["ssh.github.com", "github.com"],
   ["altssh.gitlab.com", "gitlab.com"],
@@ -17,24 +18,25 @@ function parseCloneUrl(url: string): {
   protocol: CloneProtocol;
   host: string;
   path: string;
-  port: string | undefined;
+  customPort: boolean;
   scp: boolean;
 } | null {
-  const trimmed = url.trim();
-  if (isWindowsDrivePath(trimmed) || /^[a-z][a-z0-9+.-]*::/i.test(trimmed)) return null;
+  const trimmed = decodeGitRemotePathSeparators(url.trim());
+  if (isWindowsDrivePath(trimmed)) return null;
   const ssh = SSH_URL.exec(trimmed);
-  if (ssh) return { protocol: "ssh", host: ssh[1]!, path: ssh[3]!, port: ssh[2], scp: false };
+  if (ssh)
+    return { protocol: "ssh", host: ssh[1]!, path: ssh[3]!, customPort: !!ssh[2], scp: false };
   const https = HTTPS_URL.exec(trimmed);
   if (https)
     return {
       protocol: "https",
       host: https[1]!,
       path: https[3]!,
-      port: https[2],
+      customPort: !!https[2],
       scp: false,
     };
   const scp = SCP_LIKE_URL.exec(trimmed);
-  if (scp) return { protocol: "ssh", host: scp[1]!, path: scp[2]!, port: undefined, scp: true };
+  if (scp) return { protocol: "ssh", host: scp[1]!, path: scp[2]!, customPort: false, scp: true };
   return null;
 }
 
@@ -62,6 +64,11 @@ export function withoutRemoteUrlCredentials(url: string): string {
   return `${scheme}${user ? `${user}@` : ""}${address}`;
 }
 
+export function isScpLikeCloneUrl(url: string): boolean {
+  const trimmed = url.trim();
+  return !isWindowsDrivePath(trimmed) && SCP_LIKE_URL.test(trimmed);
+}
+
 export function cloneUrlProtocol(url: string): CloneProtocol | null {
   return parseCloneUrl(url)?.protocol ?? null;
 }
@@ -75,9 +82,13 @@ export function cloneUrlForProtocol(url: string, protocol: CloneProtocol): strin
   const parsed = parseCloneUrl(url);
   if (!parsed) return null;
   if (parsed.protocol === protocol) return url.trim();
-  const webHost = protocol === "https" ? SSH_ONLY_HOSTS.get(parsed.host.toLowerCase()) : undefined;
-  if (parsed.port && !(webHost && parsed.port === ":443")) return null;
-  if ((parsed.scp && parsed.path.startsWith("/")) || /[?#@\\]/.test(parsed.host)) return null;
+  if (parsed.customPort || (parsed.scp && parsed.path.startsWith("/"))) return null;
+  // SCP paths start in the login's home, so HTTPS would resolve `..` to another repository.
+  if (parsed.scp && /(^|\/)\.\.?(\/|$)/.test(parsed.path)) return null;
+  // `~/repo` and `~user/repo.git` are in a home folder on the SSH host. SourceHut and Launchpad
+  // use `~owner/repo` on both transports, without `.git`. Only ssh:// paths decode `%7E`.
+  const home = parsed.scp ? parsed.path : parsed.path.replace(/^%7e/i, "~");
+  if (parsed.protocol === "ssh" && /^~(\/|.*\.git\/*$)/.test(home)) return null;
   // SCP treats a raw URL query or fragment as part of the host or repository path.
   if (parsed.protocol === "https" && /[?#]/.test(url)) return null;
   // Azure's transports use different hosts and put the repository marker in
@@ -113,14 +124,12 @@ export function cloneUrlForProtocol(url: string, protocol: CloneProtocol): strin
     ? protocol === "ssh"
       ? "ssh.bitbucket.org"
       : "bitbucket.org"
-    : (webHost ?? parsed.host);
+    : protocol === "https"
+      ? (SSH_ONLY_HOSTS.get(parsed.host.toLowerCase()) ?? parsed.host)
+      : parsed.host;
   // SCP paths are literal; URI paths use percent escapes.
   try {
-    if (protocol === "ssh") {
-      const decoded = decodeURIComponent(parsed.path);
-      if (/\p{Cc}/u.test(decoded)) return null;
-      return `git@${host}:${decoded}`;
-    }
+    if (protocol === "ssh") return `git@${host}:${decodeURIComponent(parsed.path)}`;
     const path = parsed.scp
       ? parsed.path.split("/").map(encodeURIComponent).join("/")
       : // Git sends an ssh:// path's space, `#`, `?` and lone `%` as typed.
@@ -129,4 +138,53 @@ export function cloneUrlForProtocol(url: string, protocol: CloneProtocol): strin
   } catch {
     return null;
   }
+}
+
+/**
+ * Git sends SCP paths verbatim. For folder suggestions, a `?key=` after a slash, after the
+ * first `.git` leaf, or as the first repository-page key (`ref`, `branch`, or `view`) starts
+ * a pasted query, whose value may itself end in `.git`.
+ */
+export function withoutScpQuery(path: string): string {
+  const withoutSeparatedQuery = path.replace(/(?<=\/)\?[^/?=]+=.*$/, "");
+  if (withoutSeparatedQuery !== path) return withoutSeparatedQuery;
+
+  const query =
+    /^(.*?\.git\/*)\?[^/?=]+=/i.exec(path) ?? /^(.*?[^/?])\?(?:ref|branch|view)=/.exec(path);
+  return query ? query[1]! : path.replace(/\?[^/]*\/*$/, "");
+}
+
+const UNSAFE_SEGMENT = /^\.{1,2}$|[\\:*?"<>|\p{Cc}]|[ .]$/u;
+const WINDOWS_DEVICE_NAME =
+  /^(?:con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³])(?: *\.| *$)/i;
+
+/**
+ * The `<host>/<owner>/<repo>` folders ghq clones a URL into, or null for local paths and
+ * anything with a folder that could leave the root.
+ */
+export function cloneUrlRepositoryPath(url: string): string | null {
+  const parsed = parseCloneUrl(url);
+  if (!parsed) return null;
+  let repositoryPath = parsed.scp
+    ? withoutScpQuery(parsed.path)
+    : parsed.protocol === "ssh"
+      ? // Git sends `#` in an ssh:// path and keeps a `%` that starts no escape as typed.
+        parsed.path.split("?", 1)[0]!.replace(/%(?![\da-f]{2})/gi, "%25")
+      : parsed.path.split(/[?#]/, 1)[0]!;
+  try {
+    if (!parsed.scp) repositoryPath = decodeURIComponent(repositoryPath);
+  } catch {
+    return null;
+  }
+  const segments = [parsed.host, ...repositoryPath.split("/").filter(Boolean)];
+  // `~/.git` is the home folder itself, so it keeps the `.git` that is rejected below.
+  if (segments.length > 1 && segments.at(-1) === ".git" && segments.at(-2) !== "~") segments.pop();
+  const last = segments.at(-1)!;
+  if (last.endsWith(".git")) segments[segments.length - 1] = last.slice(0, -".git".length);
+  if (
+    segments.length < 2 ||
+    segments.some((s) => s === "" || UNSAFE_SEGMENT.test(s) || WINDOWS_DEVICE_NAME.test(s))
+  )
+    return null;
+  return segments.join("/");
 }

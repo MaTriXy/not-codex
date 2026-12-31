@@ -1,16 +1,10 @@
-import type {
-  ModelSelection,
-  ProviderDriverKind,
-  ProviderInteractionMode,
-  RuntimeMode,
-} from "@notcodex/contracts";
+import type { ModelSelection } from "@notcodex/contracts/modelSelection";
+import type { ProviderDriverKind } from "@notcodex/contracts/providerInstance";
+import type { ProviderInteractionMode, RuntimeMode } from "@notcodex/contracts/providerPolicy";
 import { modelSelectionsEqual } from "@notcodex/shared/model";
 
-import type { ProviderContinuationIdentity } from "../provider/ProviderDriver.ts";
-
-type ProviderSelectionTransitionPlan =
-  | { readonly type: "apply_on_next_turn" | "restart_session" | "create_with_handoff" }
-  | { readonly type: "reject"; readonly reason: string };
+import type { ProviderContinuationIdentity } from "@notcodex/provider-core/server/driver";
+import type { ProviderSelectionTransitionPlan } from "@notcodex/provider-core/server/selectionTransition";
 
 export type ProviderSessionTransition =
   | { readonly type: "reuse" }
@@ -25,7 +19,7 @@ export interface ProviderSessionTransitionState {
   readonly modelSelection: ModelSelection;
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
-  readonly workspace: string | undefined;
+  readonly workspace: string;
 }
 
 export interface ProviderSessionTransitionTarget extends ProviderSessionTransitionState {
@@ -88,21 +82,4 @@ export function decideProviderSessionTransition(input: {
 
   // Apply interaction mode on the next turn.
   return { type: "reuse" };
-}
-
-// Legacy sessions without an instance id remain readable. Once a replacement
-// owns a thread, events already in flight from its predecessor are stale.
-export function isRetiredProviderEvent(
-  session: {
-    readonly providerInstanceId?: string | undefined;
-    readonly providerName: string | null;
-  } | null,
-  event: { readonly providerInstanceId?: string | undefined; readonly provider: string },
-): boolean {
-  return (
-    session?.providerInstanceId !== undefined &&
-    event.providerInstanceId !== undefined &&
-    (session.providerInstanceId !== event.providerInstanceId ||
-      (session.providerName !== null && session.providerName !== event.provider))
-  );
 }

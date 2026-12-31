@@ -1,9 +1,22 @@
 {
   "platforms": ["apple", "android"],
   "apple": {
-    "modules": ["NotCodexNativeControlsModule", "NotCodexKeyboardCommandsModule"]
+    "modules": ["NotCodexNativeControlsModule", "NotCodexKeyboardCommandsModule"],
+    "appDelegateSubscribers": [
+      "NotCodexWorkspaceOrientationSubscriber",
+      "NotCodexMenuDismissTouchGateSubscriber",
+      "NotCodexBackgroundGraceSubscriber"
+    ]
   },
   "android": {
-    "modules": ["expo.modules.notcodexnativecontrols.NotCodexNativeControlsModule"]
+    "modules": [
+      "expo.modules.notcodexnativecontrols.NotCodexNativeControlsModule",
+      "expo.modules.notcodexnativecontrols.NotCodexWorkspaceNavigationModule",
+      "expo.modules.notcodexnativecontrols.NotCodexKeyboardCommandsModule",
+      "expo.modules.notcodexnativecontrols.NotCodexFoldPostureModule",
+      "expo.modules.notcodexnativecontrols.NotCodexSecretInputModule",
+      "expo.modules.notcodexnativecontrols.NotCodexStoreUpdateModule",
+      "expo.modules.notcodexnativecontrols.NotCodexBackgroundDownloadsModule"
+    ]
   }
 }

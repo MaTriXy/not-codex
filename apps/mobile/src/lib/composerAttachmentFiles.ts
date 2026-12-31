@@ -2,10 +2,16 @@ export const COMPOSER_ATTACHMENT_DIRECTORY = "notcodex-composer-attachments";
 
 const UUID_PATTERN = "[a-f\\d]{8}-[a-f\\d]{4}-[a-f\\d]{4}-[a-f\\d]{4}-[a-f\\d]{12}";
 const GENERATED_FILE_NAME = new RegExp(`^${UUID_PATTERN}-`, "i");
+// Expo stages picks as `<uuid>.<ext>`, or `<uuid>.` or `<uuid>` without an extension.
+const PICKER_CACHE_FILE = new RegExp(
+  `^(?:DocumentPicker|ImagePicker)/${UUID_PATTERN}(?:\\.[^/]*)?$`,
+  "i",
+);
 const IOS_DOCUMENTS_PATH = new RegExp(
   `^(.*/Containers/Data/Application/)${UUID_PATTERN}/Documents$`,
   "i",
 );
+const retainedFiles = new Map<string, number>();
 
 function fileUriPath(uri: string): string | null {
   try {
@@ -37,7 +43,6 @@ function ownedFileLocation(uri: string) {
   return { documentPath: path.slice(0, index), name };
 }
 
-/** Compares references across iOS data-container moves without rewriting saved drafts. */
 export function composerAttachmentFileReferenceKey(uri: string): string {
   const location = ownedFileLocation(uri);
   if (!location) {
@@ -52,11 +57,30 @@ export function composerAttachmentFileReferenceKey(uri: string): string {
   return `file://${documentPath}/${COMPOSER_ATTACHMENT_DIRECTORY}/${encodeURIComponent(location.name)}`;
 }
 
-/**
- * Resolves only our saved attachment copies. iOS preserves Documents on updates
- * but can change its container UUID. Picker and open-in-place source URIs must
- * bypass this resolver so another app's document keeps its original location.
- */
+export function retainComposerAttachmentFile(uri: string, onLastRelease: () => void): () => void {
+  const key = composerAttachmentFileReferenceKey(uri);
+  retainedFiles.set(key, (retainedFiles.get(key) ?? 0) + 1);
+  let released = false;
+  return () => {
+    if (released) {
+      return;
+    }
+    released = true;
+    const remaining = (retainedFiles.get(key) ?? 1) - 1;
+    if (remaining > 0) {
+      retainedFiles.set(key, remaining);
+      return;
+    }
+    retainedFiles.delete(key);
+    onLastRelease();
+  };
+}
+
+export function isComposerAttachmentFileRetained(uri: string): boolean {
+  return retainedFiles.has(composerAttachmentFileReferenceKey(uri));
+}
+
+/** iOS updates can change the Documents container UUID. Bypass source URIs from pickers or other apps. */
 export function resolveOwnedComposerAttachmentFileUri(
   uri: string,
   documentDirectoryUri: string,
@@ -79,4 +103,15 @@ export function resolveOwnedComposerAttachmentFileUri(
   const resolved = new URL(documentDirectoryUri);
   resolved.pathname = `${resolved.pathname.replace(/\/+$/, "")}/${COMPOSER_ATTACHMENT_DIRECTORY}/${encodeURIComponent(location.name)}`;
   return resolved.href;
+}
+
+/** Only copies Expo's pickers staged in our cache are ours to delete; picks can be external files. */
+export function isPickerCacheFile(uri: string, cacheDirectoryUri: string): boolean {
+  const path = fileUriPath(uri);
+  const cachePath = fileUriPath(cacheDirectoryUri)?.replace(/\/+$/, "");
+  if (!path || !cachePath) {
+    return false;
+  }
+  const prefix = `${cachePath}/`;
+  return path.startsWith(prefix) && PICKER_CACHE_FILE.test(path.slice(prefix.length));
 }

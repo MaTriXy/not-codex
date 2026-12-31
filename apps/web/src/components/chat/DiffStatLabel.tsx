@@ -1,47 +1,63 @@
+import { useGT } from "gt-react";
 import { memo } from "react";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { cn } from "~/lib/utils";
 
-export function hasNonZeroStat(stat: { additions: number; deletions: number }): boolean {
-  return stat.additions > 0 || stat.deletions > 0;
+let compactFormat: { locale: string | undefined; format: Intl.NumberFormat } | undefined;
+function compactDiffFormat(locale: string | undefined): Intl.NumberFormat {
+  if (compactFormat === undefined || compactFormat.locale !== locale) {
+    compactFormat = { locale, format: new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }) };
+  }
+  return compactFormat.format;
 }
 
-function formatCompactDiffCount(value: number): string {
-  if (value < 1000) return String(value);
-  if (value < 1_000_000) {
+function formatCompactDiffCount(value: number, decimal: Intl.NumberFormat): string {
+  if (value < 1000) return decimal.format(value);
+  if (value < 999_500) {
     const k = value / 1000;
-    return `${k < 10 ? k.toFixed(1).replace(/\.0$/, "") : Math.round(k)}k`;
+    return `${decimal.format(k < 10 ? Math.round(value / 100) / 10 : Math.round(k))}k`;
   }
-  if (value < 1_000_000_000) {
+  if (value < 999_500_000) {
     const m = value / 1_000_000;
-    return `${m < 10 ? m.toFixed(1).replace(/\.0$/, "") : Math.round(m)}m`;
+    return `${decimal.format(m < 10 ? Math.round(value / 100_000) / 10 : Math.round(m))}m`;
   }
   const b = value / 1_000_000_000;
-  return `${b < 10 ? b.toFixed(1).replace(/\.0$/, "") : Math.round(b)}b`;
+  return `${decimal.format(b < 10 ? Math.round(value / 100_000_000) / 10 : Math.round(b))}b`;
+}
+
+/** Keep four-digit totals exact while leaving room for the label beside them. */
+export function useDiffTotalFormat(): (count: number) => string {
+  const decimal = compactDiffFormat(useFormattingLocale());
+  return (count) =>
+    count < 10_000 ? decimal.format(count) : formatCompactDiffCount(count, decimal);
 }
 
 export const DiffStatLabel = memo(function DiffStatLabel(props: {
   additions: number;
   deletions: number;
   className?: string;
-  showParentheses?: boolean;
   layout?: "aligned" | "inline";
 }) {
-  const { additions, deletions, className, showParentheses = false, layout = "aligned" } = props;
+  const { additions, deletions, className, layout = "aligned" } = props;
+  const gt = useGT();
+  const decimal = compactDiffFormat(useFormattingLocale());
   return (
-    <>
-      {showParentheses && <span className="text-muted-foreground/70">(</span>}
-      <span
-        className={cn(
-          layout === "inline"
-            ? "inline-flex items-center gap-1 tabular-nums align-middle"
-            : "inline-grid grid-cols-[4ch_4ch] gap-2 text-right tabular-nums align-middle",
-          className,
-        )}
-      >
-        <span className="font-mono text-success">+{formatCompactDiffCount(additions)}</span>
-        <span className="font-mono text-destructive">-{formatCompactDiffCount(deletions)}</span>
+    <span
+      role="group"
+      aria-label={gt`${{ additions }} additions, ${{ deletions }} deletions`}
+      className={cn(
+        layout === "inline"
+          ? "inline-flex items-center gap-1 tabular-nums align-middle"
+          : "inline-grid grid-cols-[4ch_4ch] gap-2 text-right tabular-nums align-middle",
+        className,
+      )}
+    >
+      <span aria-hidden="true" className="font-mono text-diff-addition-foreground">
+        +{formatCompactDiffCount(additions, decimal)}
       </span>
-      {showParentheses && <span className="text-muted-foreground/70">)</span>}
-    </>
+      <span aria-hidden="true" className="font-mono text-diff-deletion-foreground">
+        -{formatCompactDiffCount(deletions, decimal)}
+      </span>
+    </span>
   );
 });

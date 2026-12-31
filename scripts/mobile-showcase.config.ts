@@ -1,5 +1,8 @@
-import { HostProcessArchitecture } from "@notcodex/shared/hostProcess";
-import * as Effect from "effect/Effect";
+import {
+  MOBILE_DEFAULT_THEME_ID,
+  MOBILE_THEME_IDS,
+  type MobileThemeId,
+} from "@notcodex/shared/themePalettes";
 
 import { SHOWCASE_SCENES, type ShowcaseScene } from "./mobile-showcase-environment.ts";
 
@@ -8,9 +11,12 @@ export type { ShowcaseScene };
 
 export type ShowcaseAppearance = "light" | "dark";
 
+export const SHOWCASE_THEMES = MOBILE_THEME_IDS;
+const DEFAULT_SHOWCASE_THEME = MOBILE_DEFAULT_THEME_ID;
+export type ShowcaseTheme = MobileThemeId;
+
 export interface ShowcaseStoreAssetSpec {
   readonly store: "apple" | "google-play";
-  /** Device directory relative to ShowcaseConfig.outputDirectory. */
   readonly directory: string;
   readonly width: number;
   readonly height: number;
@@ -22,12 +28,12 @@ export interface ShowcaseStoreAssetSpec {
 export interface ShowcaseIosDevice {
   readonly id: string;
   readonly platform: "ios";
-  /** Name prefix for a newly created simulator, or an exact installed name when reuse is enabled. */
   readonly simulator: string;
-  /** Device type used to create the simulator. */
   readonly simulatorDeviceType?: string;
-  /** Must be false: showcase captures require disposable Keychain-isolated simulators. */
-  readonly reuseExistingSimulator: boolean;
+  readonly appearance: ShowcaseAppearance;
+  readonly theme: ShowcaseTheme;
+  readonly orientation?: "portrait" | "landscape";
+  readonly fold?: "closed" | "open";
   readonly scenes: ReadonlyArray<ShowcaseScene>;
   readonly storeAsset: ShowcaseStoreAssetSpec;
 }
@@ -35,12 +41,11 @@ export interface ShowcaseIosDevice {
 export interface ShowcaseAndroidDevice {
   readonly id: string;
   readonly platform: "android";
-  /** Exact name from `emulator -list-avds`. */
   readonly avd: string;
-  /** Native ABI used by the AVD, from its config.ini `abi.type`. */
+  readonly appearance: ShowcaseAppearance;
+  readonly theme: ShowcaseTheme;
   readonly abi?: "arm64-v8a" | "x86_64" | "x86" | "armeabi-v7a";
   readonly scenes: ReadonlyArray<ShowcaseScene>;
-  /** Optional capture viewport. Omit to use the AVD's native size and density. */
   readonly viewport?: {
     readonly width: number;
     readonly height: number;
@@ -60,57 +65,32 @@ export interface ShowcaseConfig {
 
 const ANDROID_ABIS = ["arm64-v8a", "x86_64", "x86", "armeabi-v7a"] as const;
 
-export function resolveShowcaseAndroidAbi(
+function resolveShowcaseAndroidAbi(
   value: string | undefined,
-  hostArchitecture: string,
 ): NonNullable<ShowcaseAndroidDevice["abi"]> {
-  if (value) {
-    if (ANDROID_ABIS.some((abi) => abi === value)) {
-      return value as NonNullable<ShowcaseAndroidDevice["abi"]>;
-    }
-    throw new Error(
-      `Unsupported NOT_CODEX_SHOWCASE_ANDROID_ABI '${value}'. Use ${ANDROID_ABIS.join(", ")}.`,
-    );
+  if (!value) return "arm64-v8a";
+  if (ANDROID_ABIS.some((abi) => abi === value)) {
+    return value as NonNullable<ShowcaseAndroidDevice["abi"]>;
   }
-
-  switch (hostArchitecture) {
-    case "arm64":
-      return "arm64-v8a";
-    case "x64":
-      return "x86_64";
-    case "ia32":
-      return "x86";
-    case "arm":
-      return "armeabi-v7a";
-    default:
-      throw new Error(
-        `Cannot infer an Android ABI for host architecture '${hostArchitecture}'. Set NOT_CODEX_SHOWCASE_ANDROID_ABI to one of ${ANDROID_ABIS.join(", ")}.`,
-      );
-  }
+  throw new Error(
+    `Unsupported NOT_CODEX_CORE_SHOWCASE_ANDROID_ABI '${value}'. Use ${ANDROID_ABIS.join(", ")}.`,
+  );
 }
-
-/**
- * The defaults cover every App Store Connect and Google Play upload slot used
- * by the mobile app. Edit this matrix (or pass --device / --scene) without
- * changing the runner. Every target declares and validates its exact upload
- * dimensions so SDK or emulator changes cannot silently produce invalid files.
- */
-const hostProcessArchitecture = Effect.runSync(HostProcessArchitecture);
 
 const config: ShowcaseConfig = {
   outputDirectory: "artifacts/app-store/screenshots",
-  // Dedicated port so the harness cannot attach to a normal mobile dev server
-  // (or a second worktree) and capture the wrong bundle.
+  // A dedicated port prevents captures from attaching to another dev server's bundle.
   metroPort: 8199,
   settleDelayMs: 2_500,
   devices: [
     {
       id: "iphone-6.9",
       platform: "ios",
-      simulator: "iPhone 17 Pro Max",
+      simulator: "Not Codex Showcase iPhone 17 Pro Max",
       simulatorDeviceType: "com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro-Max",
-      reuseExistingSimulator: false,
-      scenes: ["thread", "terminal", "review", "threads", "environments"],
+      appearance: "dark",
+      theme: DEFAULT_SHOWCASE_THEME,
+      scenes: ["thread", "terminal", "review", "threads", "environments", "agent-activity"],
       storeAsset: {
         store: "apple",
         directory: "apple/iphone-6.9",
@@ -125,8 +105,9 @@ const config: ShowcaseConfig = {
       platform: "ios",
       simulator: "Not Codex Showcase iPhone 14 Plus",
       simulatorDeviceType: "com.apple.CoreSimulator.SimDeviceType.iPhone-14-Plus",
-      reuseExistingSimulator: false,
-      scenes: ["thread", "terminal", "review", "threads", "environments"],
+      appearance: "dark",
+      theme: DEFAULT_SHOWCASE_THEME,
+      scenes: ["thread", "terminal", "review", "threads", "environments", "agent-activity"],
       storeAsset: {
         store: "apple",
         directory: "apple/iphone-6.5",
@@ -136,18 +117,41 @@ const config: ShowcaseConfig = {
         maximumUploadCount: 10,
       },
     },
+    ...(["closed", "open"] as const).map((fold): ShowcaseIosDevice => ({
+      id: `iphone-duo-${fold}`,
+      platform: "ios",
+      simulator: `Not Codex Showcase iPhone Duo ${fold}`,
+      simulatorDeviceType: "com.apple.CoreSimulator.SimDeviceType.iPhone-Duo",
+      appearance: "dark",
+      theme: DEFAULT_SHOWCASE_THEME,
+      orientation: fold === "closed" ? "portrait" : "landscape",
+      fold,
+      // Both poses share one ten-image App Store slot.
+      scenes: ["thread", "terminal", "review", "threads", "environments"],
+      storeAsset: {
+        store: "apple",
+        directory: `apple/iphone-duo-${fold}`,
+        width: fold === "closed" ? 1398 : 2853,
+        height: fold === "closed" ? 2034 : 2007,
+        minimumUploadCount: 1,
+        maximumUploadCount: 5,
+      },
+    })),
     {
       id: "ipad-13",
       platform: "ios",
       simulator: "iPad Pro 13-inch (M5)",
       simulatorDeviceType: "com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M5-16GB",
-      reuseExistingSimulator: false,
+      appearance: "dark",
+      theme: DEFAULT_SHOWCASE_THEME,
+      orientation: "landscape",
+      // Lock screens ignore app rotation; headless landscape captures would be sideways.
       scenes: ["thread", "terminal", "review", "threads", "environments"],
       storeAsset: {
         store: "apple",
         directory: "apple/ipad-13",
-        width: 2064,
-        height: 2752,
+        width: 2752,
+        height: 2064,
         minimumUploadCount: 1,
         maximumUploadCount: 10,
       },
@@ -156,18 +160,16 @@ const config: ShowcaseConfig = {
       id: "pixel",
       platform: "android",
       avd: "Pixel_10_Pro",
-      // Match the host by default so Apple Silicon and x86_64 workstations
-      // build native libraries for their usual hardware-accelerated AVD.
-      abi: resolveShowcaseAndroidAbi(
-        process.env.NOT_CODEX_SHOWCASE_ANDROID_ABI,
-        hostProcessArchitecture,
-      ),
+      // Apple Silicon defaults to ARM64; Blacksmith Linux CI overrides to x86_64 for KVM.
+      abi: resolveShowcaseAndroidAbi(process.env.NOT_CODEX_CORE_SHOWCASE_ANDROID_ABI),
+      appearance: "dark",
+      theme: DEFAULT_SHOWCASE_THEME,
       viewport: {
         width: 1080,
         height: 1920,
         density: 420,
       },
-      scenes: ["thread", "terminal", "review", "threads", "environments"],
+      scenes: ["thread", "terminal", "review", "threads", "environments", "agent-activity"],
       storeAsset: {
         store: "google-play",
         directory: "google-play/phone",
@@ -182,16 +184,15 @@ const config: ShowcaseConfig = {
       id: "android-tablet-7",
       platform: "android",
       avd: "Pixel_10_Pro",
-      abi: resolveShowcaseAndroidAbi(
-        process.env.NOT_CODEX_SHOWCASE_ANDROID_ABI,
-        hostProcessArchitecture,
-      ),
+      abi: resolveShowcaseAndroidAbi(process.env.NOT_CODEX_CORE_SHOWCASE_ANDROID_ABI),
+      appearance: "dark",
+      theme: DEFAULT_SHOWCASE_THEME,
       viewport: {
         width: 1080,
         height: 1920,
         density: 288,
       },
-      scenes: ["thread", "terminal", "review", "threads", "environments"],
+      scenes: ["thread", "terminal", "review", "threads", "environments", "agent-activity"],
       storeAsset: {
         store: "google-play",
         directory: "google-play/tablet-7",
@@ -206,16 +207,15 @@ const config: ShowcaseConfig = {
       id: "android-tablet-10",
       platform: "android",
       avd: "Pixel_10_Pro",
-      abi: resolveShowcaseAndroidAbi(
-        process.env.NOT_CODEX_SHOWCASE_ANDROID_ABI,
-        hostProcessArchitecture,
-      ),
+      abi: resolveShowcaseAndroidAbi(process.env.NOT_CODEX_CORE_SHOWCASE_ANDROID_ABI),
+      appearance: "dark",
+      theme: DEFAULT_SHOWCASE_THEME,
       viewport: {
         width: 1440,
         height: 2560,
         density: 288,
       },
-      scenes: ["thread", "terminal", "review", "threads", "environments"],
+      scenes: ["thread", "terminal", "review", "threads", "environments", "agent-activity"],
       storeAsset: {
         store: "google-play",
         directory: "google-play/tablet-10",

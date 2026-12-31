@@ -1,12 +1,10 @@
 import type { EnvironmentProject } from "@notcodex/client-runtime/state/shell";
+import { CommandId, MessageId, ThreadId } from "@notcodex/contracts/baseSchemas";
+import { ProviderInstanceId } from "@notcodex/contracts/providerInstance";
 import {
-  CommandId,
   DEFAULT_PROVIDER_INTERACTION_MODE,
   DEFAULT_RUNTIME_MODE,
-  MessageId,
-  ProviderInstanceId,
-  ThreadId,
-} from "@notcodex/contracts";
+} from "@notcodex/contracts/providerPolicy";
 
 import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
 
@@ -14,6 +12,7 @@ export const SHOWCASE_PENDING_TASK_DEFINITIONS = [
   {
     projectId: "notcodex",
     id: "offline-launch-checklist",
+    // oxlint-disable-next-line notcodex/no-untranslated-copy -- showcase fixture data
     text: "Ship the offline launch checklist before touchdown ✈️",
     branch: "feat/offline-launchpad",
     minutesAgo: 8,
@@ -21,6 +20,7 @@ export const SHOWCASE_PENDING_TASK_DEFINITIONS = [
   {
     projectId: "react",
     id: "train-tunnel-suspense",
+    // oxlint-disable-next-line notcodex/no-untranslated-copy -- showcase fixture data
     text: "Polish the Suspense handoff for the train tunnel 🚇",
     branch: "perf/tunnel-handoff",
     minutesAgo: 27,

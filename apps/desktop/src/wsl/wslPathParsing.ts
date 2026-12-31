@@ -8,9 +8,9 @@ export interface WslConfig {
   readonly distro: string | null;
 }
 
-// Literal space — \s would also match \n/\t/\r and corrupt UNC paths like \\wsl.localhost\<distro>\...
-// Trailing char must also be \w so hand-edited config like "Ubuntu " / "Ubuntu-" / "Ubuntu." rejects.
-export const DISTRO_NAME_PATTERN = /^\w(?:[\w \-.]*\w)?$/;
+// Literal spaces only; \s would accept controls and corrupt UNC distro paths.
+// "." and ".." would be path segments in a UNC path, not distro names.
+const DISTRO_NAME_PATTERN = /^(?!\.{1,2}$)[\w.-](?:[\w .-]*[\w.-])?$/;
 
 export function parseWslDistroList(stdout: Buffer): readonly WslDistro[] {
   const hasUtf16Bom = stdout.length >= 2 && stdout[0] === 0xff && stdout[1] === 0xfe;
@@ -38,9 +38,7 @@ export function parseWslDistroList(stdout: Buffer): readonly WslDistro[] {
   return distros;
 }
 
-// Recognizes \\wsl.localhost\<distro>\... and the legacy \\wsl$\<distro>\... so
-// `wslpath` can be invoked inside the distro that actually owns the path,
-// rather than whichever distro is configured for the desktop backend.
+// Resolve UNC paths in their owning distro, which can differ from the configured desktop backend.
 export function extractDistroFromUncPath(windowsPath: string): string | null {
   const match = /^\\\\(?:wsl\.localhost|wsl\$)\\([^\\]+)/i.exec(windowsPath);
   if (!match) return null;
@@ -48,8 +46,11 @@ export function extractDistroFromUncPath(windowsPath: string): string | null {
   return DISTRO_NAME_PATTERN.test(candidate) ? candidate : null;
 }
 
+// Trailing whitespace belongs to the picked folder's name; trimming it would name a sibling.
 export function wslUncPathToLinuxPath(windowsPath: string): string | null {
-  const match = /^\\\\(?:wsl\.localhost|wsl\$)\\([^\\]+)(?:\\(.*))?$/i.exec(windowsPath.trim());
+  const match = /^\\\\(?:wsl\.localhost|wsl\$)\\([^\\]+)(?:\\(.*))?$/i.exec(
+    windowsPath.trimStart(),
+  );
   if (!match) return null;
 
   const distro = match[1]!;
@@ -61,10 +62,7 @@ export function wslUncPathToLinuxPath(windowsPath: string): string | null {
   return `/${rest.split("\\").filter(Boolean).join("/")}`;
 }
 
-export function resolveWslHomeUncPath(
-  config: WslConfig,
-  distros: readonly WslDistro[],
-): string | null {
+function resolveWslHomeUncPath(config: WslConfig, distros: readonly WslDistro[]): string | null {
   const distroName = config.distro ?? distros.find((distro) => distro.isDefault)?.name ?? null;
   return distroName ? `\\\\wsl.localhost\\${distroName}\\home` : null;
 }
@@ -73,10 +71,6 @@ export function resolveWslPickFolderDefaultPath(
   rawOptions: unknown,
   config: WslConfig,
   distros: readonly WslDistro[],
-  // Absolute Linux path of the user's home dir inside the chosen distro
-  // (e.g. "/home/josh"). When known, `~` and `~/...` expand against this so
-  // we don't open the picker at a non-existent `/home/<rest>`. When null we
-  // fall back to the `/home` parent — wrong directory but at least it exists.
   userHome: string | null = null,
 ): string | null {
   const homePath = resolveWslHomeUncPath(config, distros);
@@ -89,12 +83,11 @@ export function resolveWslPickFolderDefaultPath(
     return homePath;
   }
 
-  const trimmedPath = initialPath.trim();
-  if (trimmedPath.length === 0) {
+  if (initialPath.trim().length === 0) {
     return homePath;
   }
-  if (trimmedPath.startsWith("\\\\")) {
-    return trimmedPath;
+  if (initialPath.startsWith("\\\\")) {
+    return initialPath;
   }
 
   const distroName = config.distro ?? distros.find((distro) => distro.isDefault)?.name ?? null;
@@ -107,18 +100,18 @@ export function resolveWslPickFolderDefaultPath(
 
   const normalizedUserHome = userHome && userHome.startsWith("/") ? userHome : null;
 
-  if (trimmedPath === "~") {
+  if (initialPath === "~") {
     return normalizedUserHome ? toUncPath(normalizedUserHome) : homePath;
   }
-  if (trimmedPath.startsWith("~/")) {
-    const remainder = trimmedPath.slice(2);
+  if (initialPath.startsWith("~/")) {
+    const remainder = initialPath.slice(2);
     if (normalizedUserHome) {
       return toUncPath(`${normalizedUserHome}/${remainder}`);
     }
     return homePath ? `${homePath}\\${remainder.replaceAll("/", "\\")}` : null;
   }
-  if (trimmedPath.startsWith("/")) {
-    return toUncPath(trimmedPath);
+  if (initialPath.startsWith("/")) {
+    return toUncPath(initialPath);
   }
 
   return homePath;

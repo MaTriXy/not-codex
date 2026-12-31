@@ -1,21 +1,15 @@
 package expo.modules.notcodexcomposereditor
 
 import android.app.Activity
-import android.content.Context
 import android.os.Looper
 import android.os.SystemClock
 import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.ViewConfiguration
 import android.view.ViewGroup
-import android.view.inputmethod.EditorInfo
-import android.view.inputmethod.InputMethodManager
-import android.widget.EditText
-import android.widget.LinearLayout
 import java.time.Duration
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
-import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -78,59 +72,6 @@ class ComposerTouchTest {
 
     assertEquals(bottom, editor.scrollY)
     assertEquals(editor.selectionStart, editor.selectionEnd)
-  }
-
-  @Test
-  fun releasingAScrollPreservesTheCaret() {
-    scrolledToBottom()
-    val bottom = editor.scrollY
-    val caret = editor.selectionStart
-    touch(MotionEvent.ACTION_DOWN, 40f, 40f)
-    touch(MotionEvent.ACTION_MOVE, 40f, 220f)
-    touch(MotionEvent.ACTION_UP, 40f, 220f)
-    shadowOf(Looper.getMainLooper()).idle()
-
-    assertTrue(editor.scrollY < bottom)
-    assertEquals(caret, editor.selectionStart)
-    assertEquals(caret, editor.selectionEnd)
-  }
-
-  @Test
-  fun brailleDoneDoesNotAdvanceToTheNextField() {
-    val other = EditText(activity)
-    activity.setContentView(
-      LinearLayout(activity).apply {
-        orientation = LinearLayout.VERTICAL
-        addView(editor, 600, 300)
-        addView(other, 600, 100)
-      }
-    )
-    shadowOf(Looper.getMainLooper()).idle()
-    editor.requestFocus()
-    val info = EditorInfo()
-    editor.onCreateInputConnection(info)
-    assertEquals(EditorInfo.IME_ACTION_DONE, info.imeOptions and EditorInfo.IME_MASK_ACTION)
-    editor.onEditorAction(EditorInfo.IME_ACTION_DONE)
-    assertTrue(editor.hasFocus())
-  }
-
-  @Test
-  fun delayedBlurKeepsTheOtherFieldsKeyboard() {
-    val other = EditText(activity)
-    activity.setContentView(
-      LinearLayout(activity).apply {
-        addView(editor, 300, 200)
-        addView(other, 300, 200)
-      }
-    )
-    shadowOf(Looper.getMainLooper()).idle()
-    other.requestFocus()
-    val imm = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-    imm.showSoftInput(other, 0)
-    assertTrue(shadowOf(imm).isSoftInputVisible)
-    editor.blurEditor()
-    assertTrue(other.hasFocus())
-    assertTrue(shadowOf(imm).isSoftInputVisible)
   }
 
   @Test

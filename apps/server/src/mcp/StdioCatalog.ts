@@ -1,6 +1,8 @@
+// oxlint-disable effecttsgo/node-builtin-import -- Synchronous fingerprint and session identifiers.
 import * as NodeCrypto from "node:crypto";
 
-import type { McpProviderSessionConfig } from "./McpProviderSession.ts";
+import type { McpStdioTransport } from "@notcodex/contracts/agentTools";
+import type { McpProviderSessionConfig } from "@notcodex/provider-core/server/mcpSession";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -41,7 +43,7 @@ const trivialEnvValue = /^(?:0|1|true|false|trace|debug|info|warn|error|off)$/i;
 const credentialName =
   /(?:TOKEN|KEY|PASSWORD|SECRET|AUTH|AUTHORIZATION|AUTH_CONFIG|DATABASE_URL|CONNECTION_STRING|DSN)$/i;
 const volatileName =
-  /^(?:PWD|OLDPWD|SHLVL|_|JOURNAL_STREAM|INVOCATION_ID|SYSTEMD_EXEC_PID|NOT_CODEX_(?:THREAD_ID|CLAUDE_CLI)|CLAUDE_PROJECT_DIR|CLAUDE_CODE_(?:SESSION_ID|TASK_LIST_ID|PROMPT_CACHE_TTL|RESUME_REASON|RESUME_INTERRUPTED_TURN)|MCP_CONNECTION_NONBLOCKING)$/i;
+  /^(?:PWD|OLDPWD|SHLVL|_|JOURNAL_STREAM|INVOCATION_ID|SYSTEMD_EXEC_PID|NOT_CODEX_(?:THREAD_ID|LISTENER_OWNER|CLAUDE_CLI)|CLAUDE_PROJECT_DIR|CLAUDE_CODE_(?:SESSION_ID|TASK_LIST_ID|PROMPT_CACHE_TTL|RESUME_REASON|RESUME_INTERRUPTED_TURN)|MCP_CONNECTION_NONBLOCKING)$/i;
 
 /** The variables a server's tools can depend on, for a key that threads with equal ones share. */
 export const lastingVariables = (environment: NodeJS.ProcessEnv) =>
@@ -57,29 +59,22 @@ export const digest = (value: unknown) =>
 export const openCatalogRoute = Effect.fn("StdioCatalog.openCatalogRoute")(function* (input: {
   readonly server: StdioServer;
   readonly session: McpProviderSessionConfig;
-  readonly stateDir: string;
+  readonly directory: string;
   readonly environment: NodeJS.ProcessEnv;
   /** What else the list depends on, such as the provider instance and the project. */
   readonly key: ReadonlyArray<string | undefined>;
   readonly connect: Connect;
   readonly startupMs?: number;
 }) {
-  const { server, session, stateDir, environment, connect } = input;
+  const { server, session, directory, environment, connect } = input;
   const { name, transport } = server;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const directory = path.join(stateDir, "mcp-catalogs");
   const now = yield* Clock.currentTimeMillis;
   const runFork = Effect.runForkWith(yield* Effect.context<never>());
   const ensureDirectory = fs.makeDirectory(directory, { recursive: true, mode: 0o700 });
   // Account, backend and tool selection can depend on arbitrary inherited variables.
-  const { NOT_CODEX_THREAD_ID: _threadId, ...stableEnv } = transport.env;
-  const hash = digest([
-    ...input.key,
-    lastingVariables(environment),
-    name,
-    { ...transport, env: stableEnv },
-  ]);
+  const hash = digest([...input.key, lastingVariables(environment), name, transport]);
   const file = path.join(directory, hash);
   const stale = file + ".stale";
   const readMarker = fs.readFileString(stale).pipe(Effect.orElseSucceed(() => undefined));
@@ -164,7 +159,7 @@ export const openCatalogRoute = Effect.fn("StdioCatalog.openCatalogRoute")(funct
 
 function exposesSecret(
   text: string,
-  transport: StdioServer["transport"],
+  transport: McpStdioTransport,
   env: NodeJS.ProcessEnv,
   session: McpProviderSessionConfig,
 ) {
@@ -187,13 +182,13 @@ function exposesSecret(
     }),
     session.authorizationHeader.replace(/^Bearer /, ""),
     env.CLAUDE_CODE_SESSION_ID,
-    ...(session.servers?.flatMap((s) =>
-      s.type === "http"
-        ? Object.values(s.headers).flatMap((value) => [value, value.replace(/^Bearer /i, "")])
+    ...(session.tools?.servers.flatMap((s) =>
+      s.transport.type === "http"
+        ? s.transport.headers.flatMap(({ value }) => [value, value.replace(/^Bearer /i, "")])
         : [],
     ) ?? []),
-    ...Object.entries(transport.env).flatMap(([key, value]) =>
-      key === "NOT_CODEX_MCP_SERVER" ? [] : [value],
+    ...transport.env.flatMap(({ value, sensitive }) =>
+      trivialEnvValue.test(value) || (!sensitive && /^[a-z]{1,12}$/i.test(value)) ? [] : [value],
     ),
     ...Object.entries(env).flatMap(([key, s]) =>
       s && !trivialEnvValue.test(s) && (credentialName.test(key) || credentialUrl.test(s))
@@ -201,5 +196,5 @@ function exposesSecret(
         : [],
     ),
   ];
-  return secrets.some((s) => s && text.includes(stringify(s).slice(1, -1)));
+  return secrets.some((s) => s && text.includes(JSON.stringify(s).slice(1, -1)));
 }

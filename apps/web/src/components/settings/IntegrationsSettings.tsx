@@ -1,1447 +1,1743 @@
-import { searchableSetting } from "./settingsSearch";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { managedCapabilityDenial } from "@notcodex/client-runtime/contract-labels";
+import { DeviceHostUpdates } from "../device/DeviceHostUpdates";
+import { DeviceToolVersions } from "../device/DeviceToolVersions";
+import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
+import { ScopedSwitch } from "./ScopedSwitch";
+import { DeviceSourcesSettings } from "./DeviceSourcesSettings";
+import { AuthSettingsWriteScope } from "@notcodex/contracts/auth";
+import type { EnvironmentId } from "@notcodex/contracts/baseSchemas";
 import {
-  ProviderInstanceId,
-  type EnvironmentId,
-  type IntegrationDescriptor,
-  type IntegrationState,
-  type MonkeyLoopyValidateResult,
-  type RuntimeMode,
-} from "@notcodex/contracts";
-import { useNavigate } from "@tanstack/react-router";
-import * as Cause from "effect/Cause";
+  BrowserImportFailureReason,
+  type BrowserImportSource,
+} from "@notcodex/contracts/browserImport";
 import {
-  BlocksIcon,
-  BookOpenIcon,
-  CheckCircle2Icon,
-  FlaskConicalIcon,
-  LoaderCircleIcon,
-  PlayIcon,
-  RefreshCwIcon,
-  ShieldCheckIcon,
-} from "lucide-react";
+  BROWSER_PROFILE_MAX_COUNT,
+  BROWSER_PROFILE_NAME_MAX_LENGTH,
+  DEFAULT_BROWSER_PROFILE_ID,
+  findBrowserProfile,
+  isBuiltInBrowserProfileId,
+  resolveBrowserProfiles,
+  type BrowserProfile,
+} from "@notcodex/contracts/browserProfile";
+import {
+  BROWSER_RECORDING_FRAME_RATES,
+  DEFAULT_BROWSER_RECORDING_FRAME_RATE,
+  DEFAULT_PREVIEW_APPEARANCE,
+  DEFAULT_PREVIEW_ZOOM_FACTOR,
+  FILL_PREVIEW_VIEWPORT,
+  PREVIEW_VIEWPORT_MAX_AREA,
+  PREVIEW_VIEWPORT_MAX_DIMENSION,
+  PREVIEW_VIEWPORT_MIN_DIMENSION,
+  PREVIEW_ZOOM_LEVELS,
+  type PreviewAppearancePreference,
+  type PreviewViewportSetting,
+} from "@notcodex/contracts/preview";
+import {
+  type BrowserLinkTarget,
+  BrowserSearchEngine,
+  BROWSER_CUSTOM_SEARCH_URL_MAX_LENGTH,
+  DEFAULT_BROWSER_AUTO_SHOW_FLOATING_PREVIEW,
+  DEFAULT_BROWSER_LINK_TARGET,
+  DEFAULT_BROWSER_SEARCH_ENGINE,
+  DEFAULT_BROWSER_VIEWPORT,
+  DEFAULT_SERVER_SETTINGS,
+} from "@notcodex/contracts/settings";
+import { usePrimaryManagedPolicy } from "~/state/managedPolicy";
+import { isValidSearchUrlTemplate } from "@notcodex/shared/preview";
+import { PREVIEW_VIEWPORT_PRESETS } from "@notcodex/shared/previewViewport";
+import { MoreVertical, Plus as PlusIcon } from "lucide-react";
+import * as Schema from "effect/Schema";
+import { useRef, useState } from "react";
+import { getMessages, msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
+import { type MessageResolver } from "../../i18n/messages";
 
-import { usePrimarySettings } from "../../hooks/useSettings";
-import { integrationEnvironment } from "../../state/integrations";
-import { useEnvironments, usePrimaryEnvironment } from "../../state/environments";
-import { useProjects } from "../../state/entities";
-import { randomUUID } from "../../lib/utils";
-import { useAtomCommand } from "../../state/use-atom-command";
-import { useEnvironmentQuery } from "../../state/query";
+import { ScreenRotationIcon } from "~/browser/ScreenRotationIcon";
+import { resolveEnvironmentOptionLabel } from "~/components/BranchToolbar.logic";
+import { previewBridge } from "~/components/preview/previewBridge";
+import { cn, randomUUID } from "~/lib/utils";
+import { useEnvironments, usePrimaryEnvironment } from "~/state/environments";
+import { deviceEnvironment, useDeviceState } from "~/state/device";
+import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
+import { useAtomCommand } from "~/state/use-atom-command";
+import { formatEnvironmentQueryError } from "~/state/query";
+import { previewEnvironment } from "~/state/preview";
+import { useServerConfigs } from "~/state/entities";
+import { squashAtomCommandFailure } from "@notcodex/client-runtime/state/runtime";
+import {
+  AgentDeviceSetupStatus,
+  DeviceHubSetupStatus,
+  deviceHubReadiness,
+} from "~/components/device/DeviceSetup";
+import { isElectron } from "../../env";
+
 import { Badge } from "../ui/badge";
-import { Button } from "../ui/button";
-import { Input } from "../ui/input";
-import { Switch } from "../ui/switch";
-import { Textarea } from "../ui/textarea";
-import { LoopAnyDiagnosticsPanel } from "../integrations/LoopAnyDiagnosticsPanel";
 import {
-  DEFAULT_MONKEY_LOOPY_SPEC,
-  isCurrentLoopSpecExecutionReady,
-  isCurrentLoopSpecRequest,
-  LOOPY_RUNTIME_MODE_OPTIONS,
-  normalizeIntegrationRunTimeout,
-  parseRunInputsJson,
-  resolveRunEnvironmentSelection,
-} from "./IntegrationsRun.logic";
-import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
+  Menu,
+  MenuGroup,
+  MenuGroupLabel,
+  MenuItem,
+  MenuPopup,
+  MenuSeparator,
+  MenuTrigger,
+} from "../ui/menu";
+import { readLocalApi } from "~/localApi";
 
-type Notice = { readonly tone: "success" | "error" | "info"; readonly message: string };
+import { toastManager } from "../ui/toast";
+import {
+  AlertDialog,
+  AlertDialogClose,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogPopup,
+  AlertDialogTitle,
+} from "../ui/alert-dialog";
+import { Button } from "../ui/button";
+import { DraftInput } from "../ui/draft-input";
+import { NumberField, NumberFieldGroup, NumberFieldInput } from "../ui/number-field";
+import {
+  Select,
+  SelectGroup,
+  SelectGroupLabel,
+  SelectItem,
+  SelectPopup,
+  SelectTrigger,
+  SelectValue,
+} from "../ui/select";
+import { Switch } from "../ui/switch";
+import {
+  getClientSettings,
+  persistClientSettingsUpdate,
+  useClientSettings,
+  useClientSettingsHydrated,
+  useUpdatePrimarySettings,
+} from "~/hooks/useSettings";
 
-export type OpenKrittSettingsCardInput = {
-  readonly enabled: boolean;
-  readonly tokenConfigured: boolean;
-  readonly serverUrl: string;
-  readonly health: string;
+import {
+  SettingsUnavailableGroup,
+  SettingResetButton,
+  SettingsPageContainer,
+  SettingsRow,
+  SettingsSection,
+} from "./settingsLayout";
+import { useSearchableSetting, useSettingsSubsection } from "./settingsSearch";
+import { AdvancedSettings } from "./AdvancedSettings";
+import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
+import { useSettingsScope } from "./SettingsScopeContext";
+import { BrowserImportWizard, type WizardTarget } from "./BrowserImportWizard";
+import type { ImportOutcome } from "./browserImportWizard.logic";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+
+const FILL_VALUE = "fill";
+const RESPONSIVE_VALUE = "responsive";
+
+type BrowserProfileDataBridge = Pick<
+  NonNullable<typeof previewBridge>,
+  "clearCookies" | "clearCache"
+>;
+
+export interface ServerProfileData {
+  readonly environmentIds: ReadonlyArray<EnvironmentId>;
+  readonly clear: (environmentId: EnvironmentId, profileId: string) => Promise<void>;
+}
+
+export async function clearBrowserProfileData(
+  bridge: BrowserProfileDataBridge | null,
+  environmentIds: ReadonlyArray<EnvironmentId>,
+  profileId: string,
+  server?: ServerProfileData,
+): Promise<void> {
+  const desktopEnvironmentIds = bridge === null ? [] : environmentIds;
+  const serverEnvironmentIds = server?.environmentIds ?? [];
+  if (desktopEnvironmentIds.length === 0 && serverEnvironmentIds.length === 0) {
+    throw new Error((await getMessages())(msg("Browser profile data is not available to clear.")));
+  }
+  await Promise.all([
+    ...desktopEnvironmentIds.flatMap((environmentId) => [
+      bridge!.clearCookies(environmentId, profileId),
+      bridge!.clearCache(environmentId, profileId),
+    ]),
+    ...serverEnvironmentIds.map((environmentId) => server!.clear(environmentId, profileId)),
+  ]);
+}
+
+function browserProfileRemovalAvailable(
+  bridgeAvailable: boolean,
+  environmentsReady: boolean,
+  environmentCount: number,
+  serverBrowserCount = 0,
+): boolean {
+  return (bridgeAvailable || serverBrowserCount > 0) && environmentsReady && environmentCount > 0;
+}
+
+const RESPONSIVE_SEED_SIZE = { width: 1280, height: 800 } as const;
+
+const NO_GROUPING: Intl.NumberFormatOptions = { useGrouping: false };
+
+const APPEARANCE_LABELS: Readonly<Record<PreviewAppearancePreference, string | Msg>> = {
+  system: msg({ context: "appearance follows the system" })`System`,
+  light: msg({ context: "appearance" })`Light`,
+  dark: msg({ context: "appearance" })`Dark`,
 };
 
-export function deriveOpenKrittSettingsCard(input: OpenKrittSettingsCardInput) {
-  return {
-    title: "Open Kritt",
-    enabled: input.enabled,
-    tokenConfigured: input.tokenConfigured,
-    health: input.health,
-    links: [
-      { label: "Source and AGPL license", href: "https://github.com/Kritt-ai/open-kritt" },
-      { label: "Official documentation", href: "https://docs.kritt.ai" },
-    ],
-    warning:
-      "Open Kritt is a separately installed AGPL service. Keep it private behind operator network authentication and review model-provider data egress before enabling it.",
-  } as const;
+const zoomLabel = (zoomFactor: number) => `${Math.round(zoomFactor * 100)}%`;
+
+/** IPC carries reason tokens inside messages; treat unknown tokens as read failures without exposing raw
+ * text. */
+class ProfileLimitReachedError extends Schema.TaggedError<ProfileLimitReachedError>()(
+  "ProfileLimitReachedError",
+  {},
+) {
+  override get message(): string {
+    return "Browser profile limit reached.";
+  }
 }
 
-export type OpenKrittSettingsDraft = {
-  readonly enabled: boolean;
-  readonly serverUrl: string;
-  readonly authMode: "none" | "bearer";
-  readonly tokenConfigured: boolean;
-  readonly replacementToken: string;
-  readonly acknowledgeNonLoopbackWarning: boolean;
-  readonly snapshotRoot?: string | null;
-  /** Bounded operator allowlist of private IPs/CIDRs; empty means loopback only. */
-  readonly allowedPrivateAddresses?: readonly string[];
-  readonly pollIntervalSeconds?: number;
-  readonly pollConcurrency?: number;
-  readonly defaultWorkflowId?: string | null;
-  readonly defaultProviderId?: string | null;
-  readonly defaultModelId?: string | null;
+const isProfileLimitReachedError = Schema.is(ProfileLimitReachedError);
+
+const importFailureReason = (cause: unknown): BrowserImportFailureReason => {
+  const message = String((cause as { message?: unknown } | undefined)?.message ?? "");
+  return (
+    BrowserImportFailureReason.literals.find((reason) => message.includes(`failed: ${reason}.`)) ??
+    "readFailed"
+  );
 };
 
-/** Splits the operator textarea into bounded literal address entries. */
-export function parseOpenKrittAllowedAddressesInput(value: string): readonly string[] {
-  return value
-    .split(/[\s,]+/)
-    .map((entry) => entry.trim())
-    .filter((entry) => entry.length > 0);
-}
+/**
+ * The desktop's refusal when the machine's managed policy forbids cookie import. IPC wraps the
+ * message in its own prefixes, so the sentence is matched on the contract's wording.
+ */
+const importPolicyRefusal = (cause: unknown): string | undefined => {
+  const message = String((cause as { message?: unknown } | undefined)?.message ?? "");
+  return (
+    /The managed policy at .* importing browser cookies is not allowed\./u.exec(message)?.[0] ??
+    /(?:^|: )([^:]*'s policy does not allow importing browser cookies\.)/u.exec(message)?.[1]
+  );
+};
 
-/** Mirrors the server contract: literal IPv4/IPv6 addresses or CIDR ranges only. */
-const OPEN_KRITT_PRIVATE_ADDRESS = /^[0-9A-Fa-f.:]+(?:\/\d{1,3})?$/;
-
-function isOpenKrittAuthMode(value: string): value is OpenKrittSettingsDraft["authMode"] {
-  return value === "none" || value === "bearer";
-}
-
-function isLoopbackOpenKrittUrl(serverUrl: string): boolean {
+async function importBrowserCookiesIntoTarget(
+  bridge: NonNullable<typeof previewBridge>,
+  source: BrowserImportSource,
+  environmentId: EnvironmentId,
+  input: { readonly sourceProfileDirectory: string; readonly target: WizardTarget },
+): Promise<ImportOutcome> {
   try {
-    const url = new URL(serverUrl.trim());
-    const hostname = url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
-    // Mirrors isOpenKrittLoopbackHostname on the server, including all of
-    // 127.0.0.0/8 rather than only the canonical address.
-    return (
-      hostname === "localhost" ||
-      hostname === "::1" ||
-      /^127\.(?:\d{1,3}\.){2}\d{1,3}$/.test(hostname)
-    );
-  } catch {
-    return false;
-  }
-}
-
-export function validateOpenKrittSettingsDraft(draft: OpenKrittSettingsDraft):
-  | {
-      readonly ok: true;
-      readonly settings: Omit<
-        OpenKrittSettingsDraft,
-        "replacementToken" | "acknowledgeNonLoopbackWarning"
-      >;
-    }
-  | { readonly ok: false; readonly message: string } {
-  const serverUrl = draft.serverUrl.trim();
-  if (draft.enabled && serverUrl.length === 0)
-    return {
-      ok: false,
-      message: "Enter a private Open Kritt server URL before enabling the connector.",
-    };
-  if (serverUrl.length > 0) {
-    let url: URL;
-    try {
-      url = new URL(serverUrl);
-    } catch {
-      return { ok: false, message: "Enter a valid Open Kritt server URL." };
-    }
-    if (url.protocol !== "https:" && url.protocol !== "http:") {
-      return { ok: false, message: "Open Kritt server URLs must use HTTP or HTTPS." };
-    }
-    if (url.protocol === "http:" && !isLoopbackOpenKrittUrl(serverUrl)) {
-      return { ok: false, message: "Open Kritt requires HTTPS for non-loopback endpoints." };
-    }
-    if (url.username || url.password || url.search || url.hash) {
-      return {
-        ok: false,
-        message: "The Open Kritt URL cannot contain credentials, queries, or fragments.",
-      };
-    }
-    // Mirrors normalizeOpenKrittBasePath on the server: a reverse-proxy base path
-    // is supported, but only as bounded literal segments with no traversal or
-    // percent-encoding, so the client and server agree on the approved prefix.
-    if (url.pathname !== "" && url.pathname !== "/") {
-      const segments = url.pathname.split("/").filter((segment) => segment.length > 0);
-      const valid =
-        !url.pathname.includes("%") &&
-        segments.length > 0 &&
-        segments.length <= 8 &&
-        segments.every(
-          (segment) =>
-            segment !== "." && segment !== ".." && /^[A-Za-z0-9._~-]{1,64}$/.test(segment),
-        );
-      if (!valid) {
-        return {
-          ok: false,
-          message:
-            "The Open Kritt URL base path may only contain simple path segments, such as /kritt.",
-        };
-      }
-    }
+    const result = await bridge.importBrowserCookies({
+      environmentId,
+      sourceId: source.id,
+      sourceProfileDirectory: input.sourceProfileDirectory,
+      targetProfileId: input.target.profileId,
+    });
     if (
-      !isLoopbackOpenKrittUrl(serverUrl) &&
-      draft.enabled &&
-      !draft.acknowledgeNonLoopbackWarning
+      input.target.kind === "existing" &&
+      !resolveBrowserProfiles(getClientSettings().browserProfiles).some(
+        (profile) => profile.id === input.target.profileId,
+      )
     ) {
-      return {
-        ok: false,
-        message:
-          "Acknowledge that the non-loopback Open Kritt service is private and protected by authentication/network policy.",
-      };
+      return { kind: "blocked", reason: "readFailed" };
     }
-  }
-  const allowedPrivateAddresses = draft.allowedPrivateAddresses ?? [];
-  if (allowedPrivateAddresses.length > 8) {
-    return { ok: false, message: "At most 8 allowed private Open Kritt addresses are supported." };
-  }
-  if (allowedPrivateAddresses.some((entry) => !OPEN_KRITT_PRIVATE_ADDRESS.test(entry))) {
+    let targetName: string;
+    if (input.target.kind === "new") {
+      if (result.imported > 0) {
+        try {
+          const persisted = await persistClientSettingsUpdate((current) => {
+            const existing = current.browserProfiles.find(
+              (profile) => profile.id === input.target.profileId,
+            );
+            if (existing) return current;
+            // The profile cap may be reached during import; enforce it against the updater's latest settings.
+            if (current.browserProfiles.length >= BROWSER_PROFILE_MAX_COUNT) {
+              throw new ProfileLimitReachedError();
+            }
+            const taken = new Set(
+              resolveBrowserProfiles(current.browserProfiles).map((profile) => profile.name),
+            );
+            let name = source.name;
+            for (let index = 2; taken.has(name); index += 1) name = `${source.name} ${index}`;
+            return {
+              ...current,
+              browserProfiles: [
+                ...current.browserProfiles,
+                { id: input.target.profileId, name, kind: "persistent" as const },
+              ],
+            };
+          });
+          targetName =
+            persisted.browserProfiles.find((profile) => profile.id === input.target.profileId)
+              ?.name ?? source.name;
+        } catch (cause) {
+          // Clear the new target's partition on registration failure so imported cookies cannot outlive its
+          // profile.
+          await clearBrowserProfileData(bridge, [environmentId], input.target.profileId).catch(
+            () => undefined,
+          );
+          const reason = isProfileLimitReachedError(cause)
+            ? "profileLimitReached"
+            : "profileNotSaved";
+          throw new Error(`Importing cookies from ${source.id} failed: ${reason}.`, { cause });
+        }
+      } else {
+        targetName = source.name;
+      }
+    } else {
+      targetName = input.target.name;
+    }
     return {
-      ok: false,
-      message:
-        "Allowed private addresses must be literal IP addresses or CIDR ranges, such as 192.168.10.20 or 10.1.0.0/24.",
+      kind: "imported",
+      imported: result.imported,
+      skipped: result.skipped,
+      skippedDomains: result.skippedDomains,
+      targetName,
     };
+  } catch (cause) {
+    const policyRefusal = importPolicyRefusal(cause);
+    return policyRefusal !== undefined
+      ? { kind: "blocked", reason: "readFailed", message: policyRefusal }
+      : { kind: "blocked", reason: importFailureReason(cause) };
   }
-  if (
-    draft.enabled &&
-    draft.authMode === "bearer" &&
-    !draft.tokenConfigured &&
-    draft.replacementToken.trim().length === 0
-  ) {
-    return { ok: false, message: "Enter a bearer token before enabling authenticated Open Kritt." };
-  }
-  return {
-    ok: true,
-    settings: {
-      enabled: draft.enabled,
-      serverUrl,
-      authMode: draft.authMode,
-      tokenConfigured: draft.tokenConfigured,
-    },
-  };
 }
 
-Object.defineProperty(validateOpenKrittSettingsDraft, "toJSON", {
-  value: () => "Open Kritt settings validator",
-  enumerable: false,
+const viewportSelectValue = (viewport: PreviewViewportSetting): string => {
+  if (viewport._tag === "fill") return FILL_VALUE;
+  if (
+    viewport._tag === "preset" &&
+    PREVIEW_VIEWPORT_PRESETS.some((preset) => preset.id === viewport.presetId)
+  ) {
+    return viewport.presetId;
+  }
+  return RESPONSIVE_VALUE;
+};
+
+/** Inline options lack an items map; bare SelectValue would display the stored fill token. */
+const viewportSelectLabel = (
+  viewport: PreviewViewportSetting,
+  resolve: MessageResolver,
+): string => {
+  const value = viewportSelectValue(viewport);
+  if (value === FILL_VALUE) return resolve(msg("Fill panel"));
+  if (value === RESPONSIVE_VALUE) return resolve(msg("Responsive"));
+  return (
+    PREVIEW_VIEWPORT_PRESETS.find((preset) => preset.id === value)?.label ??
+    resolve(msg("Responsive"))
+  );
+};
+
+const isValidDimension = (value: number) =>
+  Number.isInteger(value) &&
+  value >= PREVIEW_VIEWPORT_MIN_DIMENSION &&
+  value <= PREVIEW_VIEWPORT_MAX_DIMENSION;
+
+const rotateViewport = (
+  viewport: Exclude<PreviewViewportSetting, { readonly _tag: "fill" }>,
+): PreviewViewportSetting => ({
+  ...viewport,
+  width: viewport.height,
+  height: viewport.width,
 });
 
-function FieldLabel({ children }: { readonly children: ReactNode }) {
+function BrowserViewportSetting({ disabled }: { readonly disabled: boolean }) {
+  const searchableSetting = useSearchableSetting();
+  const gt = useGT();
+  const m = useMessages();
+  const viewport = useClientSettings((settings) => settings.browserDefaultViewport);
+  const updateSettings = useUpdateScopedSettings();
+
+  const sized = viewport._tag === "fill" ? null : viewport;
+  const presentedSize = {
+    width: sized?.width ?? RESPONSIVE_SEED_SIZE.width,
+    height: sized?.height ?? RESPONSIVE_SEED_SIZE.height,
+  };
+
+  const selectViewport = (value: string | null) => {
+    if (value === FILL_VALUE) {
+      updateSettings({ browserDefaultViewport: FILL_PREVIEW_VIEWPORT });
+      return;
+    }
+    if (value === RESPONSIVE_VALUE) {
+      updateSettings({
+        browserDefaultViewport: {
+          _tag: "freeform",
+          width: sized?.width ?? RESPONSIVE_SEED_SIZE.width,
+          height: sized?.height ?? RESPONSIVE_SEED_SIZE.height,
+        },
+      });
+      return;
+    }
+    const preset = PREVIEW_VIEWPORT_PRESETS.find((candidate) => candidate.id === value);
+    if (!preset) return;
+    updateSettings({
+      browserDefaultViewport: {
+        _tag: "preset",
+        width: preset.width,
+        height: preset.height,
+        presetId: preset.id,
+      },
+    });
+  };
+
+  // Commit on blur to avoid persisting valid intermediate dimensions and rewriting settings per keystroke.
+  const commitDimension = (axis: "width" | "height", value: number | null) => {
+    if (value === null || !isValidDimension(value)) return;
+    const next = { ...presentedSize, [axis]: value };
+    if (next.width * next.height > PREVIEW_VIEWPORT_MAX_AREA) return;
+    if (sized && next.width === sized.width && next.height === sized.height) return;
+    updateSettings({ browserDefaultViewport: { _tag: "freeform", ...next } });
+  };
+
   return (
-    <label className="mb-1.5 block text-xs font-medium text-muted-foreground">{children}</label>
+    <SettingsRow
+      {...searchableSetting("browser-default-viewport")}
+      devicePreference
+      description={gt`Tab size for you and agents. Fill fits the panel; other sizes show the device toolbar.`}
+      resetAction={
+        !disabled && viewport._tag !== DEFAULT_BROWSER_VIEWPORT._tag ? (
+          <SettingResetButton
+            ariaLabel={gt`Reset default browser viewport to default`}
+            onClick={() => updateSettings({ browserDefaultViewport: DEFAULT_BROWSER_VIEWPORT })}
+          />
+        ) : null
+      }
+      control={
+        <div className="flex w-full flex-wrap items-center justify-end gap-2 sm:w-auto">
+          <Select
+            value={viewportSelectValue(viewport)}
+            onValueChange={selectViewport}
+            disabled={disabled}
+          >
+            <SelectTrigger
+              size="sm"
+              className="w-full min-w-0 sm:w-44"
+              aria-label={gt`Default browser viewport`}
+            >
+              <SelectValue>{viewportSelectLabel(viewport, m)}</SelectValue>
+            </SelectTrigger>
+            <SelectPopup align="end" alignItemWithTrigger={false}>
+              <SelectItem value={FILL_VALUE}>
+                <T>Fill panel</T>
+              </SelectItem>
+              <SelectItem value={RESPONSIVE_VALUE}>
+                <T>Responsive</T>
+              </SelectItem>
+              <SelectGroup>
+                <SelectGroupLabel>
+                  {gt({ context: "standard viewport sizes" })`Standard`}
+                </SelectGroupLabel>
+                {PREVIEW_VIEWPORT_PRESETS.map((preset) => (
+                  <SelectItem key={preset.id} value={preset.id}>
+                    <span className="flex w-full items-center justify-between gap-5">
+                      <span>{preset.label}</span>
+                      <span className="text-xs tabular-nums text-muted-foreground">
+                        {preset.detail}
+                      </span>
+                    </span>
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectPopup>
+          </Select>
+
+          {sized ? (
+            <div className="flex min-w-0 items-center gap-1">
+              <NumberField
+                value={presentedSize.width}
+                min={PREVIEW_VIEWPORT_MIN_DIMENSION}
+                max={PREVIEW_VIEWPORT_MAX_DIMENSION}
+                disabled={disabled}
+                format={NO_GROUPING}
+                size="sm"
+                className="w-20"
+                onValueCommitted={(value) => commitDimension("width", value)}
+              >
+                <NumberFieldGroup>
+                  <NumberFieldInput
+                    aria-label={gt`Default viewport width`}
+                    onKeyDown={commitNumberFieldOnEnter}
+                  />
+                </NumberFieldGroup>
+              </NumberField>
+              <span className="text-xs text-muted-foreground">×</span>
+              <NumberField
+                value={presentedSize.height}
+                min={PREVIEW_VIEWPORT_MIN_DIMENSION}
+                max={PREVIEW_VIEWPORT_MAX_DIMENSION}
+                disabled={disabled}
+                format={NO_GROUPING}
+                size="sm"
+                className="w-20"
+                onValueCommitted={(value) => commitDimension("height", value)}
+              >
+                <NumberFieldGroup>
+                  <NumberFieldInput
+                    aria-label={gt`Default viewport height`}
+                    onKeyDown={commitNumberFieldOnEnter}
+                  />
+                </NumberFieldGroup>
+              </NumberField>
+              <SharedTooltipTrigger
+                render={
+                  <Button
+                    size="icon-sm"
+                    variant="ghost-muted"
+                    disabled={disabled}
+                    aria-label={
+                      presentedSize.height >= presentedSize.width
+                        ? gt`Rotate to landscape`
+                        : gt`Rotate to portrait`
+                    }
+                    onClick={() =>
+                      updateSettings({ browserDefaultViewport: rotateViewport(sized) })
+                    }
+                  >
+                    <ScreenRotationIcon />
+                  </Button>
+                }
+                label={
+                  <>
+                    <T>Rotate</T>
+                  </>
+                }
+              />
+            </div>
+          ) : null}
+        </div>
+      }
+    />
   );
 }
 
-function RunSelect({
-  label,
-  value,
-  onChange,
-  children,
-}: {
-  readonly label: string;
-  readonly value: string;
-  readonly onChange: (value: string) => void;
-  readonly children: ReactNode;
-}) {
+function BrowserZoomSetting({ disabled }: { readonly disabled: boolean }) {
+  const searchableSetting = useSearchableSetting();
+  const gt = useGT();
+  const zoomFactor = useClientSettings((settings) => settings.browserDefaultZoomFactor);
+  const updateSettings = useUpdateScopedSettings();
+
   return (
-    <select
-      aria-label={label}
-      value={value}
-      onChange={(event) => onChange(event.currentTarget.value)}
-      className="h-9 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground outline-none focus:border-ring focus:ring-2 focus:ring-ring/20"
-    >
-      {children}
-    </select>
+    <SettingsRow
+      {...searchableSetting("browser-default-zoom")}
+      devicePreference
+      description={gt`Page zoom applied to new browser tabs.`}
+      resetAction={
+        !disabled && zoomFactor !== DEFAULT_PREVIEW_ZOOM_FACTOR ? (
+          <SettingResetButton
+            ariaLabel={gt`Reset default browser zoom to default`}
+            onClick={() =>
+              updateSettings({ browserDefaultZoomFactor: DEFAULT_PREVIEW_ZOOM_FACTOR })
+            }
+          />
+        ) : null
+      }
+      control={
+        <Select
+          disabled={disabled}
+          value={String(zoomFactor)}
+          onValueChange={(value) => {
+            const next = PREVIEW_ZOOM_LEVELS.find((level) => String(level) === value);
+            if (next !== undefined) updateSettings({ browserDefaultZoomFactor: next });
+          }}
+        >
+          <SelectTrigger size="sm" className="w-full sm:w-40" aria-label={gt`Default browser zoom`}>
+            <SelectValue>{zoomLabel(zoomFactor)}</SelectValue>
+          </SelectTrigger>
+          <SelectPopup align="end" alignItemWithTrigger={false}>
+            {PREVIEW_ZOOM_LEVELS.map((level) => (
+              <SelectItem hideIndicator key={level} value={String(level)}>
+                {zoomLabel(level)}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+      }
+    />
   );
 }
 
-const STATE_VARIANTS: Record<
-  IntegrationState,
-  "success" | "error" | "warning" | "outline" | "secondary"
-> = {
-  ready: "success",
-  error: "error",
-  connecting: "warning",
-  disconnected: "outline",
-  disabled: "secondary",
+function BrowserAppearanceSetting({ disabled }: { readonly disabled: boolean }) {
+  const searchableSetting = useSearchableSetting();
+  const gt = useGT();
+  const m = useMessages();
+  const appearance = useClientSettings((settings) => settings.browserDefaultAppearance);
+  const updateSettings = useUpdateScopedSettings();
+
+  return (
+    <SettingsRow
+      {...searchableSetting("browser-default-appearance")}
+      devicePreference
+      description={gt`The color scheme pages are told to prefer. System follows your OS setting.`}
+      resetAction={
+        !disabled && appearance !== DEFAULT_PREVIEW_APPEARANCE ? (
+          <SettingResetButton
+            ariaLabel={gt`Reset default browser appearance to default`}
+            onClick={() => updateSettings({ browserDefaultAppearance: DEFAULT_PREVIEW_APPEARANCE })}
+          />
+        ) : null
+      }
+      control={
+        <Select
+          disabled={disabled}
+          value={appearance}
+          onValueChange={(value) => {
+            if (value === "system" || value === "light" || value === "dark") {
+              updateSettings({ browserDefaultAppearance: value });
+            }
+          }}
+        >
+          <SelectTrigger
+            size="sm"
+            className="w-full sm:w-40"
+            aria-label={gt`Default browser appearance`}
+          >
+            <SelectValue>{m(APPEARANCE_LABELS[appearance])}</SelectValue>
+          </SelectTrigger>
+          <SelectPopup align="end" alignItemWithTrigger={false}>
+            {Object.entries(APPEARANCE_LABELS).map(([value, label]) => (
+              <SelectItem hideIndicator key={value} value={value}>
+                {m(label)}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+      }
+    />
+  );
+}
+
+function BrowserRecordingInputSettings({ disabled }: { readonly disabled: boolean }) {
+  const searchableSetting = useSearchableSetting();
+  const gt = useGT();
+  const showKeys = useClientSettings((settings) => settings.browserRecordingShowKeyPresses);
+  const showMouse = useClientSettings((settings) => settings.browserRecordingShowMousePresses);
+  const updateSettings = useUpdateScopedSettings();
+  return (
+    <>
+      <SettingsRow
+        {...searchableSetting("browser-recording-key-presses")}
+        devicePreference
+        description={gt`Show pressed keys and shortcuts in new recordings. Password fields are excluded.`}
+        control={
+          <Switch
+            disabled={disabled}
+            checked={showKeys}
+            aria-label={gt`Show key presses in recordings`}
+            onCheckedChange={(checked) =>
+              updateSettings({ browserRecordingShowKeyPresses: Boolean(checked) })
+            }
+          />
+        }
+      />
+      <SettingsRow
+        {...searchableSetting("browser-recording-mouse-presses")}
+        devicePreference
+        description={gt`Highlight mouse presses and held buttons in new recordings.`}
+        control={
+          <Switch
+            disabled={disabled}
+            checked={showMouse}
+            aria-label={gt`Show mouse presses in recordings`}
+            onCheckedChange={(checked) =>
+              updateSettings({ browserRecordingShowMousePresses: Boolean(checked) })
+            }
+          />
+        }
+      />
+    </>
+  );
+}
+
+function BrowserRecordingFrameRateSetting({ disabled }: { readonly disabled: boolean }) {
+  const searchableSetting = useSearchableSetting();
+  const gt = useGT();
+  const frameRate = useClientSettings((settings) => settings.browserRecordingFrameRate);
+  const updateSettings = useUpdateScopedSettings();
+
+  return (
+    <SettingsRow
+      {...searchableSetting("browser-recording-frame-rate")}
+      devicePreference
+      description={gt`Maximum recording rate. 30 fps saves CPU and storage; 60 fps is smoother.`}
+      resetAction={
+        !disabled && frameRate !== DEFAULT_BROWSER_RECORDING_FRAME_RATE ? (
+          <SettingResetButton
+            ariaLabel={gt`Reset browser recording frame rate to default`}
+            onClick={() =>
+              updateSettings({ browserRecordingFrameRate: DEFAULT_BROWSER_RECORDING_FRAME_RATE })
+            }
+          />
+        ) : null
+      }
+      control={
+        <Select
+          disabled={disabled}
+          value={String(frameRate)}
+          onValueChange={(value) => {
+            const next = BROWSER_RECORDING_FRAME_RATES.find((rate) => String(rate) === value);
+            if (next !== undefined) {
+              updateSettings({ browserRecordingFrameRate: next });
+            }
+          }}
+        >
+          <SelectTrigger
+            size="sm"
+            className="w-full sm:w-40"
+            aria-label={gt`Browser recording frame rate`}
+          >
+            <SelectValue>{frameRate} fps</SelectValue>
+          </SelectTrigger>
+          <SelectPopup align="end" alignItemWithTrigger={false}>
+            {BROWSER_RECORDING_FRAME_RATES.map((rate) => (
+              <SelectItem hideIndicator key={rate} value={String(rate)}>
+                {rate} fps
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+      }
+    />
+  );
+}
+
+const LINK_TARGET_LABELS: Readonly<Record<BrowserLinkTarget, string>> = {
+  system: msg("Your default browser"),
+  app: "Not Codex",
 };
 
-function commandFailureMessage(result: { readonly cause: Cause.Cause<unknown> }): string {
-  const failure = Cause.squash(result.cause);
-  return failure instanceof Error && failure.message.trim().length > 0
-    ? failure.message
-    : "The integration request failed.";
-}
+function BrowserLinkTargetSetting({ disabled }: { readonly disabled: boolean }) {
+  const searchableSetting = useSearchableSetting();
+  const gt = useGT();
+  const m = useMessages();
+  const linkTarget = useClientSettings((settings) => settings.browserLinkTarget);
+  const updateSettings = useUpdateScopedSettings();
 
-function IntegrationHeader({ integration }: { readonly integration: IntegrationDescriptor }) {
   return (
-    <div className="flex min-w-0 items-center gap-2">
-      <span className="truncate">{integration.name}</span>
-      <Badge variant={STATE_VARIANTS[integration.state]}>{integration.state}</Badge>
-      <span className="text-[11px] font-normal text-muted-foreground">v{integration.version}</span>
-    </div>
+    <SettingsRow
+      {...searchableSetting("browser-link-target")}
+      devicePreference
+      description={gt`Where links in the chat and terminal open. Hold ⌘ or Ctrl while clicking a link to open it in your default browser either way.`}
+      resetAction={
+        !disabled && linkTarget !== DEFAULT_BROWSER_LINK_TARGET ? (
+          <SettingResetButton
+            ariaLabel={gt`Reset link target to default`}
+            onClick={() => updateSettings({ browserLinkTarget: DEFAULT_BROWSER_LINK_TARGET })}
+          />
+        ) : null
+      }
+      control={
+        <Select
+          disabled={disabled}
+          value={linkTarget}
+          onValueChange={(value) => {
+            if (value === "system" || value === "app") {
+              updateSettings({ browserLinkTarget: value });
+            }
+          }}
+        >
+          <SelectTrigger
+            size="sm"
+            className="w-full sm:w-auto sm:min-w-40"
+            aria-label={gt`Open links in`}
+          >
+            <SelectValue>{m(LINK_TARGET_LABELS[linkTarget])}</SelectValue>
+          </SelectTrigger>
+          <SelectPopup align="end" alignItemWithTrigger={false}>
+            {(Object.keys(LINK_TARGET_LABELS) as ReadonlyArray<BrowserLinkTarget>).map((target) => (
+              <SelectItem hideIndicator key={target} value={target}>
+                {m(LINK_TARGET_LABELS[target])}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+      }
+    />
   );
 }
 
-function NoticeLine({ notice }: { readonly notice: Notice | null }) {
-  if (!notice) return null;
+const SEARCH_ENGINE_LABELS: Readonly<Record<BrowserSearchEngine, string | Msg>> = {
+  duckduckgo: "DuckDuckGo",
+  google: "Google",
+  bing: "Bing",
+  brave: "Brave Search",
+  kagi: "Kagi",
+  ecosia: "Ecosia",
+  custom: msg({ context: "custom search engine" })`Custom`,
+};
+
+function BrowserSearchEngineSetting() {
+  const searchableSetting = useSearchableSetting();
+  const gt = useGT();
+  const m = useMessages();
+  const engine = useClientSettings((settings) => settings.browserSearchEngine);
+  const customUrl = useClientSettings((settings) => settings.browserCustomSearchUrl);
+  const updateSettings = useUpdateScopedSettings();
+
   return (
-    <p
-      role={notice.tone === "error" ? "alert" : "status"}
-      className={
-        notice.tone === "error"
-          ? "text-xs text-destructive-foreground"
-          : notice.tone === "success"
-            ? "text-xs text-success-foreground"
-            : "text-xs text-muted-foreground"
+    <>
+      <SettingsRow
+        {...searchableSetting("browser-search-engine")}
+        devicePreference
+        description={gt`What the address bar searches when you type something that isn't a URL.`}
+        resetAction={
+          engine !== DEFAULT_BROWSER_SEARCH_ENGINE || customUrl !== "" ? (
+            <SettingResetButton
+              ariaLabel={gt`Reset search engine to default`}
+              onClick={() =>
+                updateSettings({
+                  browserSearchEngine: DEFAULT_BROWSER_SEARCH_ENGINE,
+                  browserCustomSearchUrl: "",
+                })
+              }
+            />
+          ) : null
+        }
+        control={
+          <Select
+            value={engine}
+            onValueChange={(value) => {
+              const next = BrowserSearchEngine.literals.find((literal) => literal === value);
+              if (next !== undefined) {
+                updateSettings({ browserSearchEngine: next });
+              }
+            }}
+          >
+            <SelectTrigger size="sm" className="w-full sm:w-40" aria-label={gt`Search engine`}>
+              <SelectValue>{m(SEARCH_ENGINE_LABELS[engine])}</SelectValue>
+            </SelectTrigger>
+            <SelectPopup align="end" alignItemWithTrigger={false}>
+              {BrowserSearchEngine.literals.map((literal) => (
+                <SelectItem hideIndicator key={literal} value={literal}>
+                  {m(SEARCH_ENGINE_LABELS[literal])}
+                </SelectItem>
+              ))}
+            </SelectPopup>
+          </Select>
+        }
+      />
+      {engine === "custom" ? (
+        <SettingsRow
+          title={gt`Custom search URL`}
+          devicePreference
+          description={gt`Use %s where the search terms go.`}
+          status={
+            isValidSearchUrlTemplate(customUrl)
+              ? undefined
+              : gt`Enter an http or https URL containing %s. Searches use DuckDuckGo until then.`
+          }
+          control={
+            <DraftInput
+              nativeInput
+              size="sm"
+              className="w-full sm:w-64"
+              aria-label={gt`Custom search URL`}
+              placeholder="https://example.com/search?q=%s"
+              autoCapitalize="none"
+              spellCheck={false}
+              maxLength={BROWSER_CUSTOM_SEARCH_URL_MAX_LENGTH}
+              value={customUrl}
+              onCommit={(next) => updateSettings({ browserCustomSearchUrl: next.trim() })}
+            />
+          }
+        />
+      ) : null}
+    </>
+  );
+}
+
+export function PullRequestLinksOpenInAppSetting() {
+  const searchableSetting = useSearchableSetting();
+  const gt = useGT();
+  const openInApp = useClientSettings((settings) => settings.pullRequestLinksOpenInApp);
+  const updateSettings = useUpdatePrimarySettings();
+
+  return (
+    <SettingsRow
+      {...searchableSetting("pull-request-links-open-in-app")}
+      description={gt`Clicking a pull request link opens it in Not Codex. Turn off to open pull request links like any other link, on your git host.`}
+      resetAction={
+        openInApp ? null : (
+          <SettingResetButton
+            ariaLabel={gt`Reset open pull requests in Not Codex to default`}
+            onClick={() => updateSettings({ pullRequestLinksOpenInApp: true })}
+          />
+        )
+      }
+      control={
+        <Switch
+          checked={openInApp}
+          onCheckedChange={(checked) =>
+            updateSettings({ pullRequestLinksOpenInApp: Boolean(checked) })
+          }
+          aria-label={gt`Open pull requests in Not Codex`}
+        />
+      }
+    />
+  );
+}
+
+function DeviceIntegrationSettings() {
+  const gt = useGT();
+  const { search, environment: selected } = useSettingsScope();
+  const settings = useScopedSettings();
+  const connected = selected?.connection.phase === "connected" && selected.serverConfig !== null;
+  const environmentId = connected ? selected.environmentId : null;
+
+  const { state } = useDeviceState(environmentId);
+
+  return (
+    <>
+      <SettingsSection id="devices" title={gt`Devices`}>
+        <DeviceIntegrationControls
+          key={`${environmentId}:${JSON.stringify(search)}`}
+          environmentId={environmentId}
+          enabled={settings.enableDeviceSupport}
+          agentAccessEnabled={settings.enableAgentDeviceAccess}
+        />
+      </SettingsSection>
+      <DeviceSourcesSettings
+        supportsEas={state.supportsEasHosts === true}
+        supportsSimlock={state.supportsSimlockHosts === true}
+      />
+    </>
+  );
+}
+
+function DeviceIntegrationControls({
+  environmentId,
+  enabled,
+  agentAccessEnabled,
+}: {
+  environmentId: EnvironmentId | null;
+  enabled: boolean;
+  agentAccessEnabled: boolean;
+}) {
+  const searchableSetting = useSearchableSetting();
+  const gt = useGT();
+  const canConfigure = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
+  const { state, loaded } = useDeviceState(environmentId);
+  const { scope, environments, connectedEnvironments } = useSettingsScope();
+  const updateSettings = useUpdateScopedSettings();
+  const projectScope = scope.kind === "project" || scope.kind === "checkout";
+  const anyHubEnabled = connectedEnvironments.some(
+    (environment) => environment.serverConfig?.settings.enableDeviceSupport,
+  );
+  const configure = useAtomCommand(deviceEnvironment.configure, { reportFailure: false });
+  const list = useAtomCommand(deviceEnvironment.list, { reportFailure: false });
+  const [pending, setPending] = useState<
+    "hub" | "check" | "agent" | "update-hub" | "update-agent" | null
+  >(null);
+  const { busy } = deviceHubReadiness(state);
+
+  const update = async (
+    kind: NonNullable<typeof pending>,
+    input: { enabled?: boolean; agentAccessEnabled?: boolean },
+  ) => {
+    if (!environmentId || !readEnvironmentScope(environmentId, AuthSettingsWriteScope)) return;
+    setPending(kind);
+    const results = await Promise.allSettled(
+      environments.map(async (environment) => {
+        if (environment.connection.phase !== "connected" || !environment.serverConfig) {
+          throw new Error("Environment disconnected");
+        }
+        if (!readEnvironmentScope(environment.environmentId, AuthSettingsWriteScope)) {
+          throw new Error("This connection cannot change device settings.");
+        }
+        return configure({
+          environmentId: environment.environmentId,
+          input: { ...input, ...(input.enabled ? { onboardingCompleted: true } : {}) },
+        });
+      }),
+    );
+    setPending(null);
+    const failed = environments.filter((_, index) => {
+      const result = results[index];
+      return result?.status !== "fulfilled" || result.value._tag === "Failure";
+    });
+    if (failed.length > 0) {
+      toastManager.add({
+        type: "error",
+        title: gt`Device settings not saved on all environments`,
+        description: gt`Could not update ${{ environments: failed.map((environment) => environment.label).join(", ") }}.`,
+      });
+    }
+  };
+
+  const messages = useMessages();
+  const [updateError, setUpdateError] = useState<{ tool: "hub" | "agent"; message: string } | null>(
+    null,
+  );
+  const localTools = state.hosts.find((host) => host.kind === "local")?.tools;
+  const versionActions = (tool: "hub" | "agent") => {
+    const version = localTools?.[tool];
+    const needsUpdate = version && !version.installedVersions.includes(version.requiredVersion);
+    return (
+      <div className="space-y-2">
+        <div className="flex flex-wrap gap-2">
+          {state.supportsToolUpdate && needsUpdate ? (
+            <Button
+              size="sm"
+              disabled={!environmentId || pending !== null || busy}
+              onClick={() => {
+                if (!environmentId) return;
+                setUpdateError(null);
+                setPending(`update-${tool}`);
+                void list({ environmentId, input: { updateTool: tool } })
+                  .then((result) => {
+                    if (result._tag === "Failure")
+                      setUpdateError({
+                        tool,
+                        message: formatEnvironmentQueryError(result.cause, messages),
+                      });
+                  })
+                  .finally(() => setPending(null));
+              }}
+            >
+              {pending === `update-${tool}` ? gt`Updating…` : gt({ context: "verb" })`Update`}
+            </Button>
+          ) : null}
+          {state.supportsToolInspection ? (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!environmentId || pending !== null || busy}
+              onClick={() => {
+                if (!environmentId) return;
+                setPending("check");
+                void list({ environmentId, input: { inspectOnly: true } }).finally(() =>
+                  setPending(null),
+                );
+              }}
+            >
+              {pending === "check" ? gt`Checking…` : gt`Check versions`}
+            </Button>
+          ) : null}
+        </div>
+        {updateError?.tool === tool ? (
+          <p role="alert" className="text-xs text-destructive">
+            {updateError.message}
+          </p>
+        ) : null}
+      </div>
+    );
+  };
+
+  return (
+    <>
+      <SettingsRow
+        {...searchableSetting("device-hub")}
+        serverScoped
+        settingKeys={["enableDeviceSupport"]}
+        description={
+          <T>
+            Open simulators and emulators in the Device panel. Hub:{" "}
+            <DeviceToolVersions
+              action={versionActions("hub")}
+              kind="hub"
+              tools={state.hosts.find((host) => host.kind === "local")?.tools}
+            />
+          </T>
+        }
+        control={
+          <>
+            {pending === "hub" ? <DeviceHubSetupStatus state={state} pending compact /> : null}
+            <ScopedSwitch
+              settingKeys={["enableDeviceSupport"]}
+              checked={enabled}
+              disabled={
+                !canConfigure ||
+                projectScope ||
+                !loaded ||
+                !environmentId ||
+                busy ||
+                pending !== null
+              }
+              aria-label={gt`Device hub`}
+              onCheckedChange={(checked) =>
+                void update("hub", {
+                  enabled: Boolean(checked),
+                  ...(checked ? {} : { agentAccessEnabled: false }),
+                })
+              }
+            />
+          </>
+        }
+      />
+      <SettingsRow
+        {...searchableSetting("agent-device-access")}
+        serverScoped
+        settingKeys={["enableAgentDeviceAccess"]}
+        description={
+          <T>
+            New agent sessions can open and drive these devices. agent-device:{" "}
+            <DeviceToolVersions
+              action={versionActions("agent")}
+              kind="agent"
+              tools={state.hosts.find((host) => host.kind === "local")?.tools}
+            />
+          </T>
+        }
+        control={
+          <>
+            {pending === "agent" ? <AgentDeviceSetupStatus state={state} pending compact /> : null}
+            <ScopedSwitch
+              settingKeys={["enableAgentDeviceAccess"]}
+              checked={agentAccessEnabled}
+              disabled={
+                !canConfigure ||
+                connectedEnvironments.length === 0 ||
+                (!projectScope && (!loaded || !anyHubEnabled || busy)) ||
+                pending !== null
+              }
+              aria-label={gt`Agent device access`}
+              onCheckedChange={(checked) =>
+                projectScope
+                  ? updateSettings({ enableAgentDeviceAccess: Boolean(checked) })
+                  : void update("agent", { agentAccessEnabled: Boolean(checked) })
+              }
+            />
+          </>
+        }
+      />
+      {environmentId ? (
+        <DeviceHostUpdates
+          state={{ ...state, hosts: state.hosts.filter((host) => host.kind === "local") }}
+          environmentId={environmentId}
+        />
+      ) : null}
+    </>
+  );
+}
+
+function AgentBrowserAccessSetting() {
+  const searchableSetting = useSearchableSetting();
+  const gt = useGT();
+  const { scope } = useSettingsScope();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const isProjectScope = scope.kind === "project" || scope.kind === "checkout";
+
+  return (
+    <SettingsRow
+      serverScoped
+      settingKeys={["enableAgentBrowserAccess"]}
+      {...searchableSetting("agent-browser-access")}
+      description={
+        isProjectScope
+          ? gt`Allow agents in this project to use the shared browser. Applies when the agent session next starts.`
+          : gt`Allow agents to use the shared browser. Projects can override it.`
+      }
+      resetAction={
+        settings.enableAgentBrowserAccess !== DEFAULT_SERVER_SETTINGS.enableAgentBrowserAccess ? (
+          <SettingResetButton
+            ariaLabel={gt`Reset default browser access to default`}
+            onClick={() =>
+              updateSettings({
+                enableAgentBrowserAccess: DEFAULT_SERVER_SETTINGS.enableAgentBrowserAccess,
+              })
+            }
+          />
+        ) : null
+      }
+      control={
+        <ScopedSwitch
+          settingKeys={["enableAgentBrowserAccess"]}
+          aria-label={gt`Agent browser access`}
+          checked={settings.enableAgentBrowserAccess}
+          onCheckedChange={(enabled) => updateSettings({ enableAgentBrowserAccess: enabled })}
+        />
+      }
+    />
+  );
+}
+
+function BrowserAutoShowFloatingPreviewSetting({ disabled }: { readonly disabled: boolean }) {
+  const searchableSetting = useSearchableSetting();
+  const gt = useGT();
+  const autoShow = useClientSettings((settings) => settings.browserAutoShowFloatingPreview);
+  const updateSettings = useUpdateScopedSettings();
+
+  return (
+    <SettingsRow
+      {...searchableSetting("browser-auto-show-floating-preview")}
+      devicePreference
+      description={gt`Show the floating preview when an agent opens a browser or device unless the agent says otherwise, and when you close the right panel.`}
+      resetAction={
+        !disabled && autoShow !== DEFAULT_BROWSER_AUTO_SHOW_FLOATING_PREVIEW ? (
+          <SettingResetButton
+            ariaLabel={gt`Reset auto-show floating preview to default`}
+            onClick={() =>
+              updateSettings({
+                browserAutoShowFloatingPreview: DEFAULT_BROWSER_AUTO_SHOW_FLOATING_PREVIEW,
+              })
+            }
+          />
+        ) : null
+      }
+      control={
+        <Switch
+          disabled={disabled}
+          checked={autoShow}
+          onCheckedChange={(checked) =>
+            updateSettings({ browserAutoShowFloatingPreview: Boolean(checked) })
+          }
+          aria-label={gt`Auto-show floating preview`}
+        />
+      }
+    />
+  );
+}
+
+function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
+  const searchableSetting = useSearchableSetting();
+  const gt = useGT();
+  const userProfiles = useClientSettings((settings) => settings.browserProfiles);
+  const defaultProfileId = useClientSettings((settings) => settings.browserDefaultProfileId);
+  const settingsHydrated = useClientSettingsHydrated();
+  // Profile edits pair with profile data on disk, so they save for this device in every scope.
+  const updateSettings = useUpdatePrimarySettings();
+  const updateDefaultProfile = useUpdateScopedSettings();
+  const { scope } = useSettingsScope();
+  // The default profile is a device preference, which a project cannot override.
+  const defaultProfileReadOnly = scope.kind === "project" || scope.kind === "checkout";
+  const { environments, isReady: environmentsReady } = useEnvironments();
+  const primaryEnvironment = usePrimaryEnvironment();
+  // Cookie import runs on this desktop, whose policy the primary environment reports.
+  const messages = useMessages();
+  const cookieImportDenial = managedCapabilityDenial(
+    usePrimaryManagedPolicy(),
+    "browserCookieImport",
+    messages,
+  );
+  const [sources, setSources] = useState<ReadonlyArray<BrowserImportSource> | null>(null);
+  const [importSession, setImportSession] = useState<{
+    readonly source: BrowserImportSource;
+    readonly environmentId: EnvironmentId;
+    readonly environmentName: string;
+  } | null>(null);
+  const [profilePendingRemoval, setProfilePendingRemoval] = useState<BrowserProfile | null>(null);
+  const [profilePendingClear, setProfilePendingClear] = useState<BrowserProfile | null>(null);
+  const [profileRemovalError, setProfileRemovalError] = useState<string | null>(null);
+  const [profileRemovalInFlight, setProfileRemovalInFlight] = useState(false);
+  const serverConfigs = useServerConfigs();
+  const runClearServerProfile = useAtomCommand(previewEnvironment.clearProfile, {
+    reportFailure: false,
+  });
+  const serverProfileData: ServerProfileData = {
+    environmentIds: environments
+      .map((environment) => environment.environmentId)
+      .filter(
+        (environmentId) =>
+          serverConfigs.get(environmentId)?.environment.capabilities.serverBrowser === true,
+      ),
+    clear: async (environmentId, profileId) => {
+      const result = await runClearServerProfile({ environmentId, input: { profileId } });
+      if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+    },
+  };
+  const removalAvailable = browserProfileRemovalAvailable(
+    previewBridge !== null,
+    environmentsReady,
+    environments.length,
+    serverProfileData.environmentIds.length,
+  );
+  const importInFlightRef = useRef(false);
+  const [importInFlight, setImportInFlight] = useState(false);
+  const profileWritesDisabled = disabled || !settingsHydrated;
+
+  const profiles = resolveBrowserProfiles(userProfiles);
+  const listedProfiles = profiles.filter((profile) => profile.kind !== "incognito");
+  const resolvedDefaultId =
+    findBrowserProfile(listedProfiles, defaultProfileId)?.id ?? DEFAULT_BROWSER_PROFILE_ID;
+
+  const createProfile = (baseName: string) => {
+    if (!settingsHydrated || importInFlightRef.current) return undefined;
+    const currentProfiles = getClientSettings().browserProfiles;
+    // Check live settings; repeated clicks before render can bypass the disabled control.
+    if (currentProfiles.length >= BROWSER_PROFILE_MAX_COUNT) return undefined;
+    const resolvedProfiles = resolveBrowserProfiles(currentProfiles);
+    const taken = new Set(resolvedProfiles.map((profile) => profile.name));
+    let name = baseName;
+    for (let index = 2; taken.has(name); index += 1) name = `${baseName} ${index}`;
+    const profile = { id: `profile-${randomUUID()}`, name, kind: "persistent" as const };
+    updateSettings({ browserProfiles: [...currentProfiles, profile] });
+    return profile;
+  };
+
+  const renameProfile = (id: string, next: string) => {
+    if (!settingsHydrated || importInFlightRef.current) return;
+    const name = next.trim().slice(0, BROWSER_PROFILE_NAME_MAX_LENGTH);
+    if (name === "") return;
+    const currentProfiles = getClientSettings().browserProfiles;
+    updateSettings({
+      browserProfiles: currentProfiles.map((profile) =>
+        profile.id === id ? { ...profile, name } : profile,
+      ),
+    });
+  };
+
+  const clearProfileData = (id: string, name: string) => {
+    if (!settingsHydrated || importInFlightRef.current) return;
+    if (!removalAvailable) {
+      toastManager.add({
+        type: "error",
+        title: gt`Could not clear ${{ name }}'s data`,
+        description: gt`You're not connected to a server yet.`,
+      });
+      return;
+    }
+    void clearBrowserProfileData(
+      previewBridge,
+      environments.map((environment) => environment.environmentId),
+      id,
+      serverProfileData,
+    )
+      .then(() => {
+        toastManager.add({
+          type: "success",
+          title: gt`Cleared ${{ name }}'s cookies and cache`,
+        });
+      })
+      .catch(() => {
+        toastManager.add({ type: "error", title: gt`Could not clear ${{ name }}'s data` });
+      });
+  };
+
+  const removeProfile = async (id: string) => {
+    if (!settingsHydrated || importInFlightRef.current) return;
+    if (!removalAvailable) {
+      setProfileRemovalError(gt`Connect to an environment before removing this profile.`);
+      return;
+    }
+    setProfileRemovalError(null);
+    setProfileRemovalInFlight(true);
+    try {
+      await clearBrowserProfileData(
+        previewBridge,
+        environmentsReady ? environments.map((environment) => environment.environmentId) : [],
+        id,
+        serverProfileData,
+      );
+    } catch {
+      setProfileRemovalError(gt`Profile data could not be deleted. Try again.`);
+      setProfileRemovalInFlight(false);
+      return;
+    }
+    const currentSettings = getClientSettings();
+    updateSettings({
+      browserProfiles: currentSettings.browserProfiles.filter((profile) => profile.id !== id),
+      ...(currentSettings.browserDefaultProfileId === id
+        ? { browserDefaultProfileId: DEFAULT_BROWSER_PROFILE_ID }
+        : {}),
+    });
+    setProfileRemovalInFlight(false);
+    setProfilePendingRemoval(null);
+  };
+
+  const importableSources = (sources ?? []).filter(
+    (source) =>
+      source.unavailable !== "notInstalled" && source.unavailable !== "unsupportedPlatform",
+  );
+
+  const loadSources = () => {
+    if (!previewBridge) return;
+    void previewBridge
+      .listBrowserImportSources()
+      .then(setSources)
+      .catch(() => setSources((previous) => previous ?? []));
+  };
+
+  const runWizardImport = async (
+    source: BrowserImportSource,
+    environmentId: EnvironmentId,
+    input: { readonly sourceProfileDirectory: string; readonly target: WizardTarget },
+  ): Promise<ImportOutcome> => {
+    if (!previewBridge) return { kind: "blocked", reason: "sessionUnavailable" };
+    if (!settingsHydrated) return { kind: "blocked", reason: "sessionUnavailable" };
+    if (
+      input.target.kind === "existing" &&
+      !resolveBrowserProfiles(getClientSettings().browserProfiles).some(
+        (profile) => profile.id === input.target.profileId,
+      )
+    ) {
+      return { kind: "blocked", reason: "readFailed" };
+    }
+    if (importInFlightRef.current) return { kind: "blocked", reason: "readFailed" };
+    importInFlightRef.current = true;
+    setImportInFlight(true);
+    return importBrowserCookiesIntoTarget(previewBridge, source, environmentId, input).finally(
+      () => {
+        importInFlightRef.current = false;
+        setImportInFlight(false);
+      },
+    );
+  };
+
+  const refreshImportSource = async (
+    sourceId: BrowserImportSource["id"],
+  ): Promise<BrowserImportSource | undefined> => {
+    if (!previewBridge) return undefined;
+    try {
+      const latest = await previewBridge.listBrowserImportSources();
+      setSources(latest);
+      return latest.find((source) => source.id === sourceId);
+    } catch {
+      return undefined;
+    }
+  };
+
+  const atProfileLimit = userProfiles.length >= BROWSER_PROFILE_MAX_COUNT;
+
+  return (
+    <SettingsRow
+      {...searchableSetting("browser-profiles")}
+      description={gt`Profiles separate cookies and logins. Incognito data is cleared when the app closes.`}
+      control={
+        <Menu onOpenChange={(open) => open && loadSources()}>
+          <MenuTrigger
+            render={
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={profileWritesDisabled || importInFlight}
+              />
+            }
+          >
+            <PlusIcon />
+            <T>Add profile</T>
+          </MenuTrigger>
+          <MenuPopup align="end">
+            <MenuItem
+              disabled={!settingsHydrated || atProfileLimit}
+              onClick={() => createProfile(gt`New profile`)}
+            >
+              <T>Blank profile</T>
+            </MenuItem>
+            {atProfileLimit ? (
+              <MenuItem disabled>
+                <T>You&rsquo;ve reached the profile limit</T>
+              </MenuItem>
+            ) : null}
+            <MenuSeparator />
+            <MenuGroup>
+              <MenuGroupLabel>
+                <T>Import from</T>
+              </MenuGroupLabel>
+              {cookieImportDenial !== undefined ? (
+                <MenuItem disabled>{cookieImportDenial}</MenuItem>
+              ) : sources === null ? (
+                <MenuItem disabled>
+                  <T>Looking for browsers…</T>
+                </MenuItem>
+              ) : importableSources.length === 0 ? (
+                <MenuItem disabled>
+                  <T>No supported browsers found</T>
+                </MenuItem>
+              ) : (
+                <>
+                  {importableSources.map((source) => (
+                    <MenuItem
+                      key={source.id}
+                      disabled={!settingsHydrated || primaryEnvironment == null}
+                      onClick={() => {
+                        if (!settingsHydrated || primaryEnvironment == null) return;
+                        setImportSession({
+                          source,
+                          environmentId: primaryEnvironment.environmentId,
+                          environmentName: resolveEnvironmentOptionLabel(
+                            {
+                              isPrimary: true,
+                              environmentId: primaryEnvironment.environmentId,
+                              runtimeLabel: primaryEnvironment.label,
+                            },
+                            messages,
+                          ),
+                        });
+                      }}
+                    >
+                      {source.name}
+                    </MenuItem>
+                  ))}
+                  {primaryEnvironment == null ? (
+                    <MenuItem disabled>
+                      <T>Connect to an environment to import cookies</T>
+                    </MenuItem>
+                  ) : null}
+                </>
+              )}
+            </MenuGroup>
+          </MenuPopup>
+        </Menu>
       }
     >
-      {notice.message}
-    </p>
+      <div className="mt-2 mb-2 overflow-hidden rounded-lg border border-border/60">
+        {listedProfiles.map((profile, index) => {
+          const builtIn = isBuiltInBrowserProfileId(profile.id);
+          const isDefault = profile.id === resolvedDefaultId;
+          return (
+            <div
+              key={profile.id}
+              className={cn(
+                "flex items-center gap-3 px-3 py-2",
+                index > 0 && "border-t border-border/60",
+              )}
+            >
+              <span className="flex min-w-0 flex-1 items-center gap-2">
+                {builtIn ? (
+                  <span
+                    dir="auto"
+                    className={cn(
+                      "truncate text-sm text-foreground",
+                      profileWritesDisabled && "opacity-64",
+                    )}
+                  >
+                    {profile.name}
+                  </span>
+                ) : (
+                  <DraftInput
+                    nativeInput
+                    size="sm"
+                    className="w-full max-w-56"
+                    aria-label={gt`Rename ${{ name: profile.name }}`}
+                    disabled={profileWritesDisabled || importInFlight}
+                    maxLength={BROWSER_PROFILE_NAME_MAX_LENGTH}
+                    value={profile.name}
+                    onCommit={(next) => renameProfile(profile.id, next)}
+                  />
+                )}
+                {isDefault ? (
+                  <span className={cn("flex", profileWritesDisabled && "opacity-64")}>
+                    <Badge>{gt({ context: "default browser profile badge" })`Default`}</Badge>
+                  </span>
+                ) : null}
+              </span>
+              <Menu>
+                <MenuTrigger
+                  render={
+                    <Button
+                      size="icon-xs"
+                      variant="ghost-muted"
+                      disabled={profileWritesDisabled || importInFlight}
+                      aria-label={gt`${{ name: profile.name }} options`}
+                    />
+                  }
+                >
+                  <MoreVertical />
+                </MenuTrigger>
+                <MenuPopup align="end">
+                  <MenuItem
+                    disabled={!settingsHydrated || isDefault || defaultProfileReadOnly}
+                    onClick={() => {
+                      if (settingsHydrated) {
+                        updateDefaultProfile({ browserDefaultProfileId: profile.id });
+                      }
+                    }}
+                  >
+                    <T>Set as default</T>
+                  </MenuItem>
+                  <MenuItem
+                    disabled={!settingsHydrated || !removalAvailable}
+                    onClick={() => {
+                      if (serverProfileData.environmentIds.length > 0) {
+                        setProfilePendingClear(profile);
+                      } else clearProfileData(profile.id, profile.name);
+                    }}
+                  >
+                    <T>Clear cookies and cache</T>
+                  </MenuItem>
+                  {builtIn ? null : (
+                    <MenuItem
+                      variant="destructive"
+                      disabled={!settingsHydrated || !removalAvailable}
+                      onClick={() => {
+                        if (settingsHydrated) setProfilePendingRemoval(profile);
+                      }}
+                    >
+                      <T>Remove profile and data</T>
+                    </MenuItem>
+                  )}
+                  {!removalAvailable ? (
+                    <>
+                      <MenuSeparator />
+                      <MenuItem disabled>
+                        {environmentsReady
+                          ? gt`Connect to an environment to clear profile data`
+                          : gt`Checking environments…`}
+                      </MenuItem>
+                    </>
+                  ) : null}
+                </MenuPopup>
+              </Menu>
+            </div>
+          );
+        })}
+      </div>
+      <AlertDialog
+        open={profilePendingRemoval !== null}
+        onOpenChange={(open) => {
+          if (!open && !profileRemovalInFlight) {
+            setProfilePendingRemoval(null);
+            setProfileRemovalError(null);
+          }
+        }}
+      >
+        <AlertDialogPopup>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              <T>
+                Remove “<Var>{profilePendingRemoval?.name}</Var>”?
+              </T>
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              <T>
+                Its cookies and logins are deleted. Desktop tabs already open in this profile stay
+                open until you close them; server browser tabs close now.
+              </T>
+            </AlertDialogDescription>
+            {profileRemovalError ? (
+              <p aria-live="polite" className="text-sm text-destructive">
+                {profileRemovalError}
+              </p>
+            ) : null}
+            {!removalAvailable ? (
+              <p className="text-sm text-muted-foreground">
+                <T>Connect to an environment to remove this profile and its data.</T>
+              </p>
+            ) : null}
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogClose
+              disabled={profileRemovalInFlight}
+              render={<Button variant="outline" disabled={profileRemovalInFlight} />}
+            >
+              <T>Cancel</T>
+            </AlertDialogClose>
+            <Button
+              variant="destructive"
+              disabled={profileRemovalInFlight || !settingsHydrated || !removalAvailable}
+              onClick={() => {
+                if (profilePendingRemoval && settingsHydrated && removalAvailable) {
+                  void removeProfile(profilePendingRemoval.id);
+                }
+              }}
+            >
+              {profileRemovalInFlight ? gt`Removing…` : gt`Remove profile`}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogPopup>
+      </AlertDialog>
+      <AlertDialog
+        open={profilePendingClear !== null}
+        onOpenChange={(open) => {
+          if (!open) setProfilePendingClear(null);
+        }}
+      >
+        <AlertDialogPopup>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              <T>
+                Clear “<Var>{profilePendingClear?.name}</Var>”’s cookies and cache?
+              </T>
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              <T>
+                You are signed out of its sites. Server browser tabs open in this profile close now.
+              </T>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogClose render={<Button variant="outline" />}>
+              <T>Cancel</T>
+            </AlertDialogClose>
+            <Button
+              variant="destructive"
+              onClick={() => {
+                if (profilePendingClear)
+                  clearProfileData(profilePendingClear.id, profilePendingClear.name);
+                setProfilePendingClear(null);
+              }}
+            >
+              <T>Clear data</T>
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogPopup>
+      </AlertDialog>
+      {importSession ? (
+        <BrowserImportWizard
+          source={importSession.source}
+          destinationEnvironmentName={importSession.environmentName}
+          targetProfiles={listedProfiles.map((profile) => ({ id: profile.id, name: profile.name }))}
+          canCreateProfile={settingsHydrated && !atProfileLimit}
+          onImport={(input) =>
+            runWizardImport(importSession.source, importSession.environmentId, input)
+          }
+          onRefreshSource={() => refreshImportSource(importSession.source.id)}
+          onCheckFullDiskAccess={
+            window.desktopBridge
+              ? () => window.desktopBridge!.checkSystemPermission("full-disk-access")
+              : undefined
+          }
+          onOpenFullDiskAccessSettings={async () => {
+            await readLocalApi()
+              ?.shell.openSystemSettings("full-disk-access")
+              .catch(() => {
+                toastManager.add({
+                  type: "error",
+                  title: gt`Could not open System Settings`,
+                  description: gt`Open Privacy & Security → Full Disk Access manually.`,
+                });
+              });
+          }}
+          onClose={() => setImportSession(null)}
+        />
+      ) : null}
+    </SettingsRow>
   );
 }
 
-export function IntegrationsSettingsPanel() {
-  const navigate = useNavigate();
-  const environment = usePrimaryEnvironment();
-  const environmentId = environment?.environmentId ?? null;
-  const { environments } = useEnvironments();
-  const projects = useProjects();
-  const [runEnvironmentId, setRunEnvironmentId] = useState<EnvironmentId | null>(environmentId);
-  const authoringEnvironmentId = runEnvironmentId ?? environmentId;
-  const savedLoopAny = usePrimarySettings((settings) => settings.integrations.loopAny);
-  const savedOpenKritt = usePrimarySettings((settings) => settings.integrations.openKritt);
-  const integrationsQuery = useEnvironmentQuery(
-    environmentId ? integrationEnvironment.list({ environmentId, input: null }) : null,
-  );
-  const monkeyAuthoringQuery = useEnvironmentQuery(
-    authoringEnvironmentId
-      ? integrationEnvironment.getMonkeyLoopyAuthoringContext({
-          environmentId: authoringEnvironmentId,
-          input: null,
-        })
-      : null,
-  );
-  const configureLoopAny = useAtomCommand(integrationEnvironment.configureLoopAny, {
-    reportFailure: false,
-  });
-  const testLoopAny = useAtomCommand(integrationEnvironment.testLoopAny, {
-    reportFailure: false,
-  });
-  const configureOpenKritt = useAtomCommand(integrationEnvironment.configureOpenKritt, {
-    reportFailure: false,
-  });
-  const testOpenKritt = useAtomCommand(integrationEnvironment.testOpenKritt, {
-    reportFailure: false,
-  });
-  const refreshOpenKrittCatalog = useAtomCommand(integrationEnvironment.refreshOpenKrittCatalog, {
-    reportFailure: false,
-  });
-  const validateMonkeyLoopy = useAtomCommand(integrationEnvironment.validateMonkeyLoopy, {
-    reportFailure: false,
-  });
-  const scaffoldMonkeyLoopy = useAtomCommand(integrationEnvironment.scaffoldMonkeyLoopy, {
-    reportFailure: false,
-  });
-  const runMonkeyLoopy = useAtomCommand(integrationEnvironment.runMonkeyLoopy, {
-    reportFailure: false,
-  });
-
-  const [enabled, setEnabled] = useState(savedLoopAny.enabled);
-  const [serverUrl, setServerUrl] = useState(savedLoopAny.serverUrl);
-  const [allowedRootsText, setAllowedRootsText] = useState(savedLoopAny.allowedRoots.join("\n"));
-  const [pollWaitSeconds, setPollWaitSeconds] = useState(savedLoopAny.pollWaitSeconds);
-  const [token, setToken] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [clearingToken, setClearingToken] = useState(false);
-  const [testing, setTesting] = useState(false);
-  const [loopAnyNotice, setLoopAnyNotice] = useState<Notice | null>(null);
-  const [openKrittEnabled, setOpenKrittEnabled] = useState(savedOpenKritt.enabled);
-  const [openKrittServerUrl, setOpenKrittServerUrl] = useState(savedOpenKritt.serverUrl);
-  const [openKrittAuthMode, setOpenKrittAuthMode] = useState(savedOpenKritt.authMode);
-  const [openKrittSnapshotRoot, setOpenKrittSnapshotRoot] = useState(
-    savedOpenKritt.snapshotRoot ?? "",
-  );
-  const [openKrittAllowedPrivateAddresses, setOpenKrittAllowedPrivateAddresses] = useState(
-    (savedOpenKritt.allowedPrivateAddresses ?? []).join("\n"),
-  );
-  const [openKrittPollIntervalSeconds, setOpenKrittPollIntervalSeconds] = useState(
-    savedOpenKritt.pollIntervalSeconds,
-  );
-  const [openKrittPollConcurrency, setOpenKrittPollConcurrency] = useState(
-    savedOpenKritt.pollConcurrency,
-  );
-  const [openKrittDefaultWorkflowId, setOpenKrittDefaultWorkflowId] = useState(
-    savedOpenKritt.defaultWorkflowId ?? "",
-  );
-  const [openKrittDefaultProviderId, setOpenKrittDefaultProviderId] = useState(
-    savedOpenKritt.defaultProviderId ?? "",
-  );
-  const [openKrittDefaultModelId, setOpenKrittDefaultModelId] = useState(
-    savedOpenKritt.defaultModelId ?? "",
-  );
-  const [openKrittToken, setOpenKrittToken] = useState("");
-  const [openKrittAcknowledgeWarning, setOpenKrittAcknowledgeWarning] = useState(false);
-  const [openKrittSaving, setOpenKrittSaving] = useState(false);
-  const [openKrittTesting, setOpenKrittTesting] = useState(false);
-  const [openKrittRefreshing, setOpenKrittRefreshing] = useState(false);
-  const [openKrittClearingToken, setOpenKrittClearingToken] = useState(false);
-  const [openKrittNotice, setOpenKrittNotice] = useState<Notice | null>(null);
-  const [openKrittCatalogSummary, setOpenKrittCatalogSummary] = useState<string | null>(null);
-  const [monkeyYaml, setMonkeyYaml] = useState(DEFAULT_MONKEY_LOOPY_SPEC);
-  const [monkeyValidation, setMonkeyValidation] = useState<MonkeyLoopyValidateResult | null>(null);
-  const [validatedYaml, setValidatedYaml] = useState<string | null>(null);
-  const [validating, setValidating] = useState(false);
-  const [scaffolding, setScaffolding] = useState<string | null>(null);
-  const [monkeyNotice, setMonkeyNotice] = useState<Notice | null>(null);
-  const [runProjectId, setRunProjectId] = useState("");
-  const [runProviderId, setRunProviderId] = useState("");
-  const [runModel, setRunModel] = useState("");
-  const [runRuntimeMode, setRunRuntimeMode] = useState<RuntimeMode>("auto-accept-edits");
-  const [runTimeoutMinutes, setRunTimeoutMinutes] = useState(30);
-  const [runInputsJson, setRunInputsJson] = useState("{}");
-  const [launchRequestId, setLaunchRequestId] = useState<string | null>(null);
-  const [launching, setLaunching] = useState(false);
-  const [launchNotice, setLaunchNotice] = useState<Notice | null>(null);
-  const launchNoticeRef = useRef<HTMLParagraphElement>(null);
-  const validationRequestSequenceRef = useRef(0);
-
-  useEffect(() => {
-    setEnabled(savedLoopAny.enabled);
-    setServerUrl(savedLoopAny.serverUrl);
-    setAllowedRootsText(savedLoopAny.allowedRoots.join("\n"));
-    setPollWaitSeconds(savedLoopAny.pollWaitSeconds);
-  }, [savedLoopAny]);
-
-  useEffect(() => {
-    setOpenKrittEnabled(savedOpenKritt.enabled);
-    setOpenKrittServerUrl(savedOpenKritt.serverUrl);
-    setOpenKrittAuthMode(savedOpenKritt.authMode);
-    setOpenKrittSnapshotRoot(savedOpenKritt.snapshotRoot ?? "");
-    setOpenKrittPollIntervalSeconds(savedOpenKritt.pollIntervalSeconds);
-    setOpenKrittPollConcurrency(savedOpenKritt.pollConcurrency);
-    setOpenKrittDefaultWorkflowId(savedOpenKritt.defaultWorkflowId ?? "");
-    setOpenKrittDefaultProviderId(savedOpenKritt.defaultProviderId ?? "");
-    setOpenKrittDefaultModelId(savedOpenKritt.defaultModelId ?? "");
-  }, [savedOpenKritt]);
-
-  useEffect(() => {
-    const selection = resolveRunEnvironmentSelection({
-      currentEnvironmentId: runEnvironmentId,
-      primaryEnvironmentId: environmentId,
-      availableEnvironmentIds: environments.map((candidate) => candidate.environmentId),
-    });
-    if (!selection.changed) return;
-    validationRequestSequenceRef.current += 1;
-    setValidating(false);
-    setRunEnvironmentId(selection.environmentId);
-    setMonkeyValidation(null);
-    setValidatedYaml(null);
-    setLaunchRequestId(null);
-    setMonkeyNotice({
-      tone: "info",
-      message: "The execution environment changed. Validate the LoopSpec again before launching.",
-    });
-    setLaunchNotice(null);
-  }, [environmentId, environments, runEnvironmentId]);
-
-  const runProjects = useMemo(
-    () => projects.filter((project) => project.environmentId === authoringEnvironmentId),
-    [authoringEnvironmentId, projects],
-  );
-  const selectedRunProject = runProjects.find((project) => project.id === runProjectId) ?? null;
-
-  useEffect(() => {
-    if (selectedRunProject) return;
-    const nextProject = runProjects.find((project) => project.defaultModelSelection !== null);
-    setRunProjectId(nextProject?.id ?? "");
-    setRunProviderId(nextProject?.defaultModelSelection?.instanceId ?? "");
-    setRunModel(nextProject?.defaultModelSelection?.model ?? "");
-  }, [runProjects, selectedRunProject]);
-
-  const descriptors = integrationsQuery.data?.integrations ?? [];
-  const monkey = descriptors.find((item) => item.id === "monkey-d-loopy") ?? null;
-  const loopAny = descriptors.find((item) => item.id === "loopany") ?? null;
-  const openKritt = descriptors.find((item) => item.id === "open-kritt") ?? null;
-  const currentSpecExecutionReady = isCurrentLoopSpecExecutionReady({
-    yaml: monkeyYaml,
-    validatedYaml,
-    validation: monkeyValidation,
-  });
-  const allowedRoots = useMemo(
-    () => [
-      ...new Set(
-        allowedRootsText
-          .split("\n")
-          .map((root) => root.trim())
-          .filter(Boolean),
-      ),
-    ],
-    [allowedRootsText],
-  );
-
-  const handleSave = async () => {
-    if (!environmentId) return;
-    setSaving(true);
-    setLoopAnyNotice(null);
-    const result = await configureLoopAny({
-      environmentId,
-      input: {
-        settings: { enabled, serverUrl, allowedRoots, pollWaitSeconds },
-        ...(token.trim().length > 0 ? { token: token.trim() } : {}),
-      },
-    });
-    setSaving(false);
-    if (result._tag === "Success") {
-      setToken("");
-      setLoopAnyNotice({ tone: "success", message: "LoopAny settings saved." });
-      integrationsQuery.refresh();
-      return;
-    }
-    setLoopAnyNotice({ tone: "error", message: commandFailureMessage(result) });
-  };
-
-  const handleTest = async () => {
-    if (!environmentId) return;
-    setTesting(true);
-    setLoopAnyNotice(null);
-    const result = await testLoopAny({ environmentId, input: null });
-    setTesting(false);
-    if (result._tag === "Success") {
-      setLoopAnyNotice({ tone: "success", message: result.value.message });
-      integrationsQuery.refresh();
-      return;
-    }
-    setLoopAnyNotice({ tone: "error", message: commandFailureMessage(result) });
-  };
-
-  const handleOpenKrittSave = async () => {
-    if (!environmentId) return;
-    const validation = validateOpenKrittSettingsDraft({
-      enabled: openKrittEnabled,
-      serverUrl: openKrittServerUrl,
-      authMode: openKrittAuthMode,
-      tokenConfigured: openKritt?.tokenConfigured ?? false,
-      replacementToken: openKrittToken,
-      acknowledgeNonLoopbackWarning: openKrittAcknowledgeWarning,
-      snapshotRoot: openKrittSnapshotRoot,
-      allowedPrivateAddresses: parseOpenKrittAllowedAddressesInput(
-        openKrittAllowedPrivateAddresses,
-      ),
-    });
-    if (!validation.ok) {
-      setOpenKrittNotice({ tone: "error", message: validation.message });
-      return;
-    }
-    setOpenKrittSaving(true);
-    setOpenKrittNotice(null);
-    const result = await configureOpenKritt({
-      environmentId,
-      input: {
-        settings: {
-          enabled: validation.settings.enabled,
-          serverUrl: validation.settings.serverUrl,
-          authMode: validation.settings.authMode,
-          snapshotRoot:
-            openKrittSnapshotRoot.trim().length === 0 ? null : openKrittSnapshotRoot.trim(),
-          allowedPrivateAddresses: parseOpenKrittAllowedAddressesInput(
-            openKrittAllowedPrivateAddresses,
-          ),
-          pollIntervalSeconds: Math.max(5, Math.min(300, Math.trunc(openKrittPollIntervalSeconds))),
-          pollConcurrency: Math.max(1, Math.min(64, Math.trunc(openKrittPollConcurrency))),
-          defaultWorkflowId:
-            openKrittDefaultWorkflowId.trim().length === 0
-              ? null
-              : openKrittDefaultWorkflowId.trim(),
-          defaultProviderId:
-            openKrittDefaultProviderId.trim().length === 0
-              ? null
-              : openKrittDefaultProviderId.trim(),
-          defaultModelId:
-            openKrittDefaultModelId.trim().length === 0 ? null : openKrittDefaultModelId.trim(),
-        },
-        acknowledgeNonLoopbackWarning: openKrittAcknowledgeWarning,
-        ...(openKrittToken.trim().length > 0 ? { token: openKrittToken.trim() } : {}),
-      },
-    });
-    setOpenKrittSaving(false);
-    if (result._tag === "Success") {
-      setOpenKrittToken("");
-      setOpenKrittNotice({ tone: "success", message: "Open Kritt settings saved." });
-      integrationsQuery.refresh();
-      return;
-    }
-    setOpenKrittNotice({ tone: "error", message: commandFailureMessage(result) });
-  };
-
-  const handleOpenKrittTest = async () => {
-    if (!environmentId) return;
-    setOpenKrittTesting(true);
-    setOpenKrittNotice(null);
-    const result = await testOpenKritt({ environmentId, input: null });
-    setOpenKrittTesting(false);
-    if (result._tag === "Success") {
-      setOpenKrittNotice({ tone: "success", message: result.value.message });
-      integrationsQuery.refresh();
-      return;
-    }
-    setOpenKrittNotice({ tone: "error", message: commandFailureMessage(result) });
-  };
-
-  const handleOpenKrittCatalogRefresh = async () => {
-    if (!environmentId) return;
-    setOpenKrittRefreshing(true);
-    setOpenKrittNotice(null);
-    const result = await refreshOpenKrittCatalog({ environmentId, input: null });
-    setOpenKrittRefreshing(false);
-    if (result._tag === "Success") {
-      setOpenKrittCatalogSummary(
-        `${result.value.workflows.length} workflows · ${result.value.postScripts.length} post-scripts · ${result.value.modelProviders.length} model providers`,
-      );
-      setOpenKrittNotice({ tone: "success", message: "Open Kritt catalog refreshed." });
-      return;
-    }
-    setOpenKrittNotice({ tone: "error", message: commandFailureMessage(result) });
-  };
-
-  const handleOpenKrittClearToken = async () => {
-    if (!environmentId) return;
-    setOpenKrittClearingToken(true);
-    setOpenKrittNotice(null);
-    const result = await configureOpenKritt({
-      environmentId,
-      input: { settings: { enabled: false }, clearToken: true },
-    });
-    setOpenKrittClearingToken(false);
-    if (result._tag === "Success") {
-      setOpenKrittEnabled(false);
-      setOpenKrittToken("");
-      setOpenKrittNotice({
-        tone: "success",
-        message: "Open Kritt was disabled and its token removed.",
-      });
-      integrationsQuery.refresh();
-      return;
-    }
-    setOpenKrittNotice({ tone: "error", message: commandFailureMessage(result) });
-  };
-
-  const handleClearToken = async () => {
-    if (!environmentId) return;
-    setClearingToken(true);
-    setLoopAnyNotice(null);
-    const result = await configureLoopAny({
-      environmentId,
-      input: { settings: { enabled: false }, clearToken: true },
-    });
-    setClearingToken(false);
-    if (result._tag === "Success") {
-      setEnabled(false);
-      setToken("");
-      setLoopAnyNotice({ tone: "success", message: "LoopAny was disabled and its token removed." });
-      integrationsQuery.refresh();
-      return;
-    }
-    setLoopAnyNotice({ tone: "error", message: commandFailureMessage(result) });
-  };
-
-  const handleValidate = async () => {
-    if (!authoringEnvironmentId) return;
-    const requestSequence = validationRequestSequenceRef.current + 1;
-    validationRequestSequenceRef.current = requestSequence;
-    const validationEnvironmentId = authoringEnvironmentId;
-    const validationYaml = monkeyYaml;
-    setValidating(true);
-    setMonkeyNotice(null);
-    const result = await validateMonkeyLoopy({
-      environmentId: validationEnvironmentId,
-      input: { yaml: validationYaml },
-    });
-    if (
-      !isCurrentLoopSpecRequest({
-        requestSequence,
-        currentRequestSequence: validationRequestSequenceRef.current,
-      })
-    ) {
-      return;
-    }
-    setValidating(false);
-    if (result._tag === "Success") {
-      setMonkeyValidation(result.value);
-      setValidatedYaml(validationYaml);
-      setLaunchRequestId(result.value.executionReady ? randomUUID() : null);
-      setLaunchNotice(null);
-      setMonkeyNotice({
-        tone: result.value.executionReady ? "success" : "info",
-        message: result.value.executionReady
-          ? "LoopSpec passes authoring validation and is verified for the Not Codex executor."
-          : result.value.valid
-            ? "The LoopSpec is valid for authoring but is not execution-ready in Not Codex."
-            : "The LoopSpec needs authoring fixes before it can continue.",
-      });
-      return;
-    }
-    setValidatedYaml(null);
-    setLaunchRequestId(null);
-    setMonkeyNotice({ tone: "error", message: commandFailureMessage(result) });
-  };
-
-  const handleScaffoldRecipe = async (recipe: string) => {
-    if (!authoringEnvironmentId) return;
-    setScaffolding(recipe);
-    setMonkeyNotice(null);
-    const result = await scaffoldMonkeyLoopy({
-      environmentId: authoringEnvironmentId,
-      input: { id: `not-codex-${recipe}`, recipe },
-    });
-    setScaffolding(null);
-    if (result._tag === "Success") {
-      validationRequestSequenceRef.current += 1;
-      setValidating(false);
-      setMonkeyYaml(result.value.yaml);
-      setMonkeyValidation(null);
-      setValidatedYaml(null);
-      setLaunchRequestId(null);
-      setLaunchNotice(null);
-      setMonkeyNotice({
-        tone: "info",
-        message: `Loaded ${recipe} from the canonical v${result.value.factoryVersion} catalog. Review its effects and harness, then validate it.`,
-      });
-      return;
-    }
-    setMonkeyNotice({ tone: "error", message: commandFailureMessage(result) });
-  };
-
-  const handleMonkeyYamlChange = (value: string) => {
-    validationRequestSequenceRef.current += 1;
-    setValidating(false);
-    setMonkeyYaml(value);
-    setMonkeyValidation(null);
-    setValidatedYaml(null);
-    setLaunchRequestId(null);
-    setLaunchNotice(null);
-  };
-
-  const handleRunProjectChange = (projectId: string) => {
-    const project = runProjects.find((candidate) => candidate.id === projectId) ?? null;
-    setRunProjectId(projectId);
-    setRunProviderId(project?.defaultModelSelection?.instanceId ?? "");
-    setRunModel(project?.defaultModelSelection?.model ?? "");
-    setLaunchNotice(null);
-  };
-
-  const handleRunEnvironmentChange = (nextEnvironmentId: string) => {
-    validationRequestSequenceRef.current += 1;
-    setValidating(false);
-    setRunEnvironmentId(nextEnvironmentId as EnvironmentId);
-    setRunProjectId("");
-    setRunProviderId("");
-    setRunModel("");
-    setMonkeyValidation(null);
-    setValidatedYaml(null);
-    setLaunchRequestId(null);
-    setMonkeyNotice({
-      tone: "info",
-      message: "Validate the LoopSpec against the selected execution environment.",
-    });
-    setLaunchNotice(null);
-  };
-
-  const handleLaunch = async () => {
-    if (
-      !authoringEnvironmentId ||
-      !currentSpecExecutionReady ||
-      !selectedRunProject ||
-      !launchRequestId
-    ) {
-      setLaunchNotice({
-        tone: "error",
-        message: "Validate the current LoopSpec and choose an execution environment and project.",
-      });
-      return;
-    }
-    const parsedInputs = parseRunInputsJson(runInputsJson);
-    if (!parsedInputs.ok) {
-      setLaunchNotice({ tone: "error", message: parsedInputs.message });
-      requestAnimationFrame(() => launchNoticeRef.current?.focus());
-      return;
-    }
-    if (runProviderId.trim().length === 0 || runModel.trim().length === 0) {
-      setLaunchNotice({
-        tone: "error",
-        message: "Choose a configured provider instance and model before running.",
-      });
-      requestAnimationFrame(() => launchNoticeRef.current?.focus());
-      return;
-    }
-    setLaunching(true);
-    setLaunchNotice(null);
-    let providerInstanceId: ReturnType<typeof ProviderInstanceId.make>;
-    try {
-      providerInstanceId = ProviderInstanceId.make(runProviderId.trim());
-    } catch {
-      setLaunching(false);
-      setLaunchNotice({
-        tone: "error",
-        message: "The provider instance id is invalid. Choose a configured provider.",
-      });
-      requestAnimationFrame(() => launchNoticeRef.current?.focus());
-      return;
-    }
-    const result = await runMonkeyLoopy({
-      environmentId: authoringEnvironmentId,
-      input: {
-        requestId: launchRequestId,
-        projectId: selectedRunProject.id,
-        yaml: monkeyYaml,
-        inputs: parsedInputs.value,
-        modelSelection: { instanceId: providerInstanceId, model: runModel.trim() },
-        runtimeMode: runRuntimeMode,
-        timeoutMinutes: normalizeIntegrationRunTimeout(runTimeoutMinutes),
-      },
-    });
-    setLaunching(false);
-    if (result._tag === "Failure") {
-      setLaunchNotice({ tone: "error", message: commandFailureMessage(result) });
-      requestAnimationFrame(() => launchNoticeRef.current?.focus());
-      return;
-    }
-    await navigate({
-      to: "/runs/$environmentId/$runId",
-      params: { environmentId: authoringEnvironmentId, runId: result.value.run.id },
-    });
-  };
+export function BrowserSettingsPanel() {
+  const subsection = useSettingsSubsection();
+  const searchableSetting = useSearchableSetting();
+  const gt = useGT();
+  const desktopOnly = !isElectron;
+  const desktopOnlyMessage = desktopOnly ? gt`Only available in the desktop app.` : undefined;
 
   return (
     <SettingsPageContainer>
-      <div className="space-y-1 px-1">
-        <h1 className="text-xl font-semibold tracking-tight">Integrations</h1>
-        <p className="text-sm text-muted-foreground">
-          Run bounded loops through the Not Codex harness or connect an optional external control
-          plane. Tokens stay server-side and are never returned to the browser.
-        </p>
-      </div>
-
-      {integrationsQuery.error ? (
-        <p role="alert" className="px-1 text-sm text-destructive-foreground">
-          {integrationsQuery.error}
-        </p>
-      ) : null}
-
-      <SettingsSection
-        {...searchableSetting("loopy")}
-        icon={<BlocksIcon className="size-3.5" />}
-        headerAction={monkey ? <IntegrationHeader integration={monkey} /> : null}
-      >
-        <SettingsRow
-          title="Verified agent workflow"
-          description="Start from canonical context and verified recipes; keep external completion evidence and every cap explicit."
-          status={
-            monkeyAuthoringQuery.data
-              ? `authoring v${monkeyAuthoringQuery.data.factoryVersion} · execution v${monkeyAuthoringQuery.data.executionVersion}`
-              : "Loading the embedded catalog…"
-          }
-        >
-          <div className="space-y-3 pb-4 pt-3 text-xs text-muted-foreground">
-            {monkeyAuthoringQuery.data ? (
-              <>
-                <p>{monkeyAuthoringQuery.data.executionNotice}</p>
-                <div className="flex flex-wrap gap-2">
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    render={
-                      <a
-                        href={monkeyAuthoringQuery.data.guideUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                      />
-                    }
-                  >
-                    <BookOpenIcon /> Agent guide
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    render={
-                      <a
-                        href={monkeyAuthoringQuery.data.llmsUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                      />
-                    }
-                  >
-                    llms.txt
-                  </Button>
-                </div>
-                <div>
-                  <p className="mb-2 font-medium text-foreground">Verified recipes</p>
-                  <div className="flex flex-wrap gap-2">
-                    {monkeyAuthoringQuery.data.recipes.map((recipe) => (
-                      <Button
-                        key={recipe.name}
-                        size="sm"
-                        variant="outline"
-                        disabled={scaffolding !== null}
-                        title={`${recipe.summary} Minimum score ${recipe.minimumScore}. ${recipe.safety}`}
-                        onClick={() => handleScaffoldRecipe(recipe.name)}
-                      >
-                        {scaffolding === recipe.name ? "Loading…" : recipe.title}
-                      </Button>
-                    ))}
-                  </div>
-                </div>
-              </>
-            ) : monkeyAuthoringQuery.error ? (
-              <p role="alert" className="text-destructive-foreground">
-                {monkeyAuthoringQuery.error}
-              </p>
-            ) : null}
-          </div>
-        </SettingsRow>
-        <SettingsRow
-          {...searchableSetting("validate-loop")}
-          description="Only the not-codex agent harness is accepted. Shell and HTTP effects are disabled."
-          status={
-            monkey
-              ? `${monkey.capabilities.join(" · ")} · journals are stored outside projects`
-              : null
-          }
-        >
-          <div className="space-y-3 pb-4 pt-3">
-            <Textarea
-              aria-label="Monkey.D.Loopy YAML LoopSpec"
-              className="font-mono text-xs"
-              rows={16}
-              value={monkeyYaml}
-              onChange={(event) => handleMonkeyYamlChange(event.target.value)}
-            />
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                size="sm"
-                onClick={handleValidate}
-                disabled={!authoringEnvironmentId || validating}
-              >
-                <FlaskConicalIcon />
-                {validating ? "Validating…" : "Validate safely"}
-              </Button>
-              {monkeyValidation?.score !== null && monkeyValidation?.score !== undefined ? (
-                <Badge variant="outline">score {monkeyValidation.score}</Badge>
-              ) : null}
-              {currentSpecExecutionReady ? (
-                <Badge variant="success">
-                  <CheckCircle2Icon /> execution-ready
-                </Badge>
-              ) : null}
-            </div>
-            <NoticeLine notice={monkeyNotice} />
-            {monkeyValidation && monkeyValidation.diagnostics.length > 0 ? (
-              <ul className="space-y-1 rounded-lg border bg-muted/30 p-3 text-xs">
-                {monkeyValidation.diagnostics.map((diagnostic) => (
-                  <li key={`${diagnostic.level}:${diagnostic.path ?? ""}:${diagnostic.message}`}>
-                    <span className="font-medium">{diagnostic.level}:</span> {diagnostic.message}
-                    {diagnostic.path ? ` (${diagnostic.path})` : ""}
-                  </li>
-                ))}
-              </ul>
-            ) : null}
-          </div>
-        </SettingsRow>
-        <SettingsRow
-          {...searchableSetting("run-loop")}
-          description="Launch the validated spec durably and follow each agent step as an ordinary Not Codex thread."
-          status={
-            currentSpecExecutionReady
-              ? "Ready to queue"
-              : "Validate the current LoopSpec before launching."
-          }
-        >
-          <div className="space-y-4 pb-5 pt-3">
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div>
-                <FieldLabel>Execution environment</FieldLabel>
-                <RunSelect
-                  label="LoopSpec execution environment"
-                  value={authoringEnvironmentId ?? ""}
-                  onChange={handleRunEnvironmentChange}
-                >
-                  <option value="" disabled>
-                    Choose an environment
-                  </option>
-                  {environments.map((candidate) => (
-                    <option key={candidate.environmentId} value={candidate.environmentId}>
-                      {candidate.label}
-                    </option>
-                  ))}
-                </RunSelect>
-              </div>
-              <div>
-                <FieldLabel>Project</FieldLabel>
-                <RunSelect
-                  label="LoopSpec project"
-                  value={runProjectId}
-                  onChange={handleRunProjectChange}
-                >
-                  <option value="">Choose a project</option>
-                  {runProjects.map((project) => (
-                    <option key={project.id} value={project.id}>
-                      {project.title}
-                    </option>
-                  ))}
-                </RunSelect>
-              </div>
-              <div>
-                <FieldLabel>Provider instance</FieldLabel>
-                <Input
-                  aria-label="LoopSpec provider instance"
-                  value={runProviderId}
-                  onChange={(event) => {
-                    setRunProviderId(event.currentTarget.value);
-                    setLaunchNotice(null);
-                  }}
-                  placeholder="Configured provider id"
-                />
-              </div>
-              <div>
-                <FieldLabel>Model</FieldLabel>
-                <Input
-                  aria-label="LoopSpec model"
-                  value={runModel}
-                  onChange={(event) => {
-                    setRunModel(event.currentTarget.value);
-                    setLaunchNotice(null);
-                  }}
-                  placeholder="Model id"
-                />
-              </div>
-              <div>
-                <FieldLabel>Permission mode</FieldLabel>
-                <RunSelect
-                  label="LoopSpec permission mode"
-                  value={runRuntimeMode}
-                  onChange={(value) => {
-                    setRunRuntimeMode(value as RuntimeMode);
-                    setLaunchNotice(null);
-                  }}
-                >
-                  {LOOPY_RUNTIME_MODE_OPTIONS.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </RunSelect>
-              </div>
-              <div>
-                <FieldLabel>Timeout (minutes)</FieldLabel>
-                <Input
-                  aria-label="LoopSpec timeout in minutes"
-                  type="number"
-                  min={1}
-                  max={240}
-                  value={runTimeoutMinutes}
-                  onChange={(event) => {
-                    setRunTimeoutMinutes(Number(event.currentTarget.value));
-                    setLaunchNotice(null);
-                  }}
-                />
-              </div>
-            </div>
-            <div>
-              <FieldLabel>Input values (JSON object)</FieldLabel>
-              <Textarea
-                aria-label="LoopSpec input values JSON"
-                className="min-h-24 font-mono text-xs"
-                value={runInputsJson}
-                onChange={(event) => {
-                  setRunInputsJson(event.currentTarget.value);
-                  setLaunchNotice(null);
-                }}
-                spellCheck={false}
-              />
-            </div>
-            <div className="rounded-lg border bg-muted/30 p-3 text-xs text-muted-foreground">
-              <p className="flex items-start gap-2">
-                <ShieldCheckIcon className="mt-0.5 size-4 shrink-0 text-success-foreground" />
-                Agent steps use normal Not Codex threads. Journals stay in server-managed storage
-                outside project roots; direct shell and HTTP effects remain disabled. Interactive
-                approvals are not supported from a Loopy receipt yet.
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-3">
-              <Button
-                onClick={handleLaunch}
-                disabled={
-                  launching ||
-                  !currentSpecExecutionReady ||
-                  !selectedRunProject ||
-                  runProviderId.trim().length === 0 ||
-                  runModel.trim().length === 0
-                }
-              >
-                {launching ? (
-                  <LoaderCircleIcon className="animate-spin motion-reduce:animate-none" />
-                ) : (
-                  <PlayIcon />
-                )}
-                {launching ? "Queuing…" : "Run this LoopSpec"}
-              </Button>
-              {launchNotice ? (
-                <p
-                  ref={launchNoticeRef}
-                  tabIndex={-1}
-                  role={launchNotice.tone === "error" ? "alert" : "status"}
-                  className={
-                    launchNotice.tone === "error"
-                      ? "text-xs text-destructive-foreground outline-none"
-                      : "text-xs text-muted-foreground outline-none"
-                  }
-                >
-                  {launchNotice.message}
-                </p>
-              ) : null}
-            </div>
-          </div>
-        </SettingsRow>
+      <SettingsSection id="browser-agent-access" title={gt`Agent access`}>
+        <AgentBrowserAccessSetting />
       </SettingsSection>
-
-      <SettingsSection
-        {...searchableSetting("kritt")}
-        icon={<ShieldCheckIcon className="size-3.5" />}
-        headerAction={openKritt ? <IntegrationHeader integration={openKritt} /> : null}
-      >
-        <SettingsRow
-          title="Enable connector"
-          description="Run scans through the server-only HTTP connector. Open Kritt remains separately installed and licensed."
-          status={openKritt?.error ?? "Disabled by default."}
-          control={
-            <Switch
-              aria-label="Enable Open Kritt connector"
-              checked={openKrittEnabled}
-              onCheckedChange={setOpenKrittEnabled}
-            />
-          }
-        />
-        <div className="space-y-2 border-b border-border/60 px-4 py-3 text-xs text-muted-foreground sm:px-5">
-          <p>
-            Open Kritt is an AGPL service maintained and licensed separately from Not Codex. Keep it
-            on a private, operator-controlled network; its scan jobs may send source contents to the
-            model provider configured in that installation.
-          </p>
-          <div className="flex flex-wrap gap-2">
-            <Button
-              size="sm"
-              variant="outline"
-              render={
-                <a href="https://github.com/Kritt-ai/open-kritt" target="_blank" rel="noreferrer" />
-              }
-            >
-              Source / AGPL
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              render={<a href="https://docs.kritt.ai" target="_blank" rel="noreferrer" />}
-            >
-              Official docs
-            </Button>
-          </div>
-        </div>
-        <SettingsRow
-          title="Server URL"
-          description="HTTPS is required for non-loopback endpoints; plain HTTP is restricted to localhost."
+      <SettingsSection {...subsection("browser")}>
+        <SettingsUnavailableGroup message={desktopOnlyMessage}>
+          <BrowserProfilesSetting disabled={desktopOnly} />
+          <BrowserLinkTargetSetting disabled={desktopOnly} />
+          <BrowserAutoShowFloatingPreviewSetting disabled={desktopOnly} />
+        </SettingsUnavailableGroup>
+        {/* Not desktop-only: web clients search from server-run browser tabs too. */}
+        <BrowserSearchEngineSetting />
+        <AdvancedSettings
+          targetIds={[
+            searchableSetting("browser-default-viewport").id,
+            searchableSetting("browser-default-zoom").id,
+            searchableSetting("browser-default-appearance").id,
+          ]}
         >
-          <div className="pb-4 pt-3">
-            <Input
-              aria-label="Open Kritt server URL"
-              placeholder="https://open-kritt.internal.example"
-              value={openKrittServerUrl}
-              onChange={(event) => setOpenKrittServerUrl(event.currentTarget.value)}
-            />
-          </div>
-        </SettingsRow>
-        <SettingsRow
-          title="Authentication"
-          description="Bearer tokens are write-only and stored in the server secret store."
-        >
-          <div className="space-y-3 pb-4 pt-3">
-            <RunSelect
-              label="Open Kritt authentication mode"
-              value={openKrittAuthMode}
-              onChange={(value) => {
-                if (isOpenKrittAuthMode(value)) setOpenKrittAuthMode(value);
-              }}
-            >
-              <option value="none">Operator network policy only</option>
-              <option value="bearer">Bearer token / reverse proxy</option>
-            </RunSelect>
-            {openKrittAuthMode === "bearer" ? (
-              <Input
-                aria-label="Open Kritt bearer token"
-                type="password"
-                autoComplete="off"
-                placeholder={
-                  openKritt?.tokenConfigured ? "Saved — enter a replacement" : "Bearer token"
-                }
-                value={openKrittToken}
-                onChange={(event) => setOpenKrittToken(event.currentTarget.value)}
-              />
-            ) : null}
-            {openKritt?.tokenConfigured ? (
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={
-                  !environmentId || openKrittSaving || openKrittTesting || openKrittClearingToken
-                }
-                onClick={handleOpenKrittClearToken}
-              >
-                {openKrittClearingToken ? "Removing…" : "Disable and remove saved token"}
-              </Button>
-            ) : null}
-          </div>
-        </SettingsRow>
-        {!isLoopbackOpenKrittUrl(openKrittServerUrl) && openKrittServerUrl.trim().length > 0 ? (
-          <div className="border-b border-border/60 px-4 py-3 text-xs text-muted-foreground sm:px-5">
-            <label className="flex items-start gap-2">
-              <input
-                aria-label="Acknowledge private non-loopback Open Kritt service"
-                type="checkbox"
-                checked={openKrittAcknowledgeWarning}
-                onChange={(event) => setOpenKrittAcknowledgeWarning(event.currentTarget.checked)}
-                className="mt-0.5"
-              />
-              <span>
-                I confirm this non-loopback service is private and protected by operator
-                authentication/network policy, and I understand its Docker privileges and model
-                provider data egress.
-              </span>
-            </label>
-          </div>
-        ) : null}
-        <SettingsRow
-          title="Local snapshot root"
-          description="Optional dedicated host directory mounted read-only to Open Kritt as /local_repos; never use a live project directory."
-        >
-          <div className="pb-4 pt-3">
-            <Input
-              aria-label="Open Kritt local snapshot root"
-              placeholder="/srv/open-kritt-snapshots"
-              value={openKrittSnapshotRoot}
-              onChange={(event) => setOpenKrittSnapshotRoot(event.currentTarget.value)}
-            />
-          </div>
-        </SettingsRow>
-        <SettingsRow
-          title="Allowed private addresses"
-          description="Literal IP addresses or CIDR ranges this server may connect to for a private Open Kritt host. Leave empty to allow loopback only. Link-local, metadata, multicast and reserved ranges are always refused."
-        >
-          <div className="pb-4 pt-3">
-            <Input
-              aria-label="Open Kritt allowed private addresses"
-              placeholder="192.168.10.20, 10.1.0.0/24"
-              value={openKrittAllowedPrivateAddresses}
-              onChange={(event) => setOpenKrittAllowedPrivateAddresses(event.currentTarget.value)}
-            />
-          </div>
-        </SettingsRow>
-        <SettingsRow
-          title="Polling and rescan defaults"
-          description="Polling is server-owned; these bounded defaults are used for durable refreshes and rescans."
-        >
-          <div className="grid gap-3 pb-4 pt-3 sm:grid-cols-2">
-            <label className="text-xs font-medium">
-              Poll interval (seconds)
-              <Input
-                className="mt-1"
-                type="number"
-                min={5}
-                max={300}
-                value={openKrittPollIntervalSeconds}
-                onChange={(event) =>
-                  setOpenKrittPollIntervalSeconds(Number(event.currentTarget.value))
-                }
-                aria-label="Open Kritt poll interval seconds"
-              />
-            </label>
-            <label className="text-xs font-medium">
-              Poll concurrency
-              <Input
-                className="mt-1"
-                type="number"
-                min={1}
-                max={64}
-                value={openKrittPollConcurrency}
-                onChange={(event) => setOpenKrittPollConcurrency(Number(event.currentTarget.value))}
-                aria-label="Open Kritt poll concurrency"
-              />
-            </label>
-            <label className="text-xs font-medium">
-              Default workflow ID
-              <Input
-                className="mt-1"
-                value={openKrittDefaultWorkflowId}
-                onChange={(event) => setOpenKrittDefaultWorkflowId(event.currentTarget.value)}
-                aria-label="Open Kritt default workflow ID"
-              />
-            </label>
-            <label className="text-xs font-medium">
-              Default provider ID
-              <Input
-                className="mt-1"
-                value={openKrittDefaultProviderId}
-                onChange={(event) => setOpenKrittDefaultProviderId(event.currentTarget.value)}
-                aria-label="Open Kritt default provider ID"
-              />
-            </label>
-            <label className="text-xs font-medium sm:col-span-2">
-              Default model ID
-              <Input
-                className="mt-1"
-                value={openKrittDefaultModelId}
-                onChange={(event) => setOpenKrittDefaultModelId(event.currentTarget.value)}
-                aria-label="Open Kritt default model ID"
-              />
-            </label>
-          </div>
-        </SettingsRow>
-        <div className="flex flex-wrap items-center gap-2 border-t border-border/60 px-4 py-4 sm:px-5">
-          <Button
-            onClick={handleOpenKrittSave}
-            disabled={!environmentId || openKrittSaving || openKrittTesting || openKrittRefreshing}
-          >
-            {openKrittSaving ? "Saving…" : "Save connector"}
-          </Button>
-          <Button
-            variant="outline"
-            onClick={handleOpenKrittTest}
-            disabled={!environmentId || openKrittSaving || openKrittTesting || openKrittRefreshing}
-          >
-            {openKrittTesting ? "Testing…" : "Test connection"}
-          </Button>
-          <Button
-            variant="outline"
-            onClick={handleOpenKrittCatalogRefresh}
-            disabled={!environmentId || openKrittSaving || openKrittTesting || openKrittRefreshing}
-          >
-            <RefreshCwIcon
-              className={
-                openKrittRefreshing ? "animate-spin motion-reduce:animate-none" : undefined
-              }
-            />
-            {openKrittRefreshing ? "Refreshing…" : "Refresh catalog"}
-          </Button>
-          {openKrittCatalogSummary ? (
-            <span className="text-xs text-muted-foreground">{openKrittCatalogSummary}</span>
-          ) : null}
-          <NoticeLine notice={openKrittNotice} />
-        </div>
+          <SettingsUnavailableGroup message={desktopOnlyMessage}>
+            <BrowserViewportSetting disabled={desktopOnly} />
+            <BrowserZoomSetting disabled={desktopOnly} />
+            <BrowserAppearanceSetting disabled={desktopOnly} />
+          </SettingsUnavailableGroup>
+        </AdvancedSettings>
       </SettingsSection>
-
-      <SettingsSection
-        {...searchableSetting("loopany")}
-        icon={<RefreshCwIcon className="size-3.5" />}
-        headerAction={loopAny ? <IntegrationHeader integration={loopAny} /> : null}
-      >
-        <SettingsRow
-          title="Enable connector"
-          description="Poll LoopAny for work and route accepted agent calls through ordinary Not Codex threads."
-          status={loopAny?.error ?? "Disabled by default."}
-          control={
-            <Switch
-              aria-label="Enable LoopAny connector"
-              checked={enabled}
-              onCheckedChange={setEnabled}
-            />
-          }
-        />
-        <SettingsRow title="Server URL" description="The HTTPS base URL of your LoopAny server.">
-          <div className="pb-4 pt-3">
-            <Input
-              aria-label="LoopAny server URL"
-              placeholder="https://loopany.example.com"
-              value={serverUrl}
-              onChange={(event) => setServerUrl(event.target.value)}
-            />
-          </div>
-        </SettingsRow>
-        <SettingsRow
-          title="Device token"
-          description="Write-only. Leave blank to keep the saved token."
-          status={
-            loopAny?.tokenConfigured
-              ? "A device token is stored on this server."
-              : "No token stored."
-          }
-        >
-          <div className="space-y-2 pb-4 pt-3">
-            <Input
-              aria-label="LoopAny device token"
-              type="password"
-              autoComplete="off"
-              placeholder={
-                loopAny?.tokenConfigured ? "Saved — enter a replacement" : "Device token"
-              }
-              value={token}
-              onChange={(event) => setToken(event.target.value)}
-            />
-            {loopAny?.tokenConfigured ? (
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={!environmentId || saving || testing || clearingToken}
-                onClick={handleClearToken}
-              >
-                {clearingToken ? "Removing…" : "Disable and remove saved token"}
-              </Button>
-            ) : null}
-          </div>
-        </SettingsRow>
-        <SettingsRow
-          title="Allowed project roots"
-          description="One absolute directory per line. Deliveries outside these roots are rejected, including symlink escapes."
-        >
-          <div className="pb-4 pt-3">
-            <Textarea
-              aria-label="LoopAny allowed project roots"
-              className="font-mono text-xs"
-              rows={4}
-              placeholder="/Users/you/Projects"
-              value={allowedRootsText}
-              onChange={(event) => setAllowedRootsText(event.target.value)}
-            />
-          </div>
-        </SettingsRow>
-        <SettingsRow
-          title="Long-poll wait"
-          description="How long LoopAny may hold each delivery poll, from 5 to 60 seconds."
-          control={
-            <Input
-              aria-label="LoopAny poll wait seconds"
-              className="w-24"
-              type="number"
-              min={5}
-              max={60}
-              value={pollWaitSeconds}
-              onChange={(event) => setPollWaitSeconds(Number(event.target.value))}
-            />
-          }
-        />
-        {loopAny?.diagnostics && "protocolVersion" in loopAny.diagnostics ? (
-          <LoopAnyDiagnosticsPanel
-            diagnostics={loopAny.diagnostics}
-            environmentId={environmentId}
-          />
-        ) : null}
-        <div className="flex flex-wrap items-center gap-2 border-t border-border/60 px-4 py-4 sm:px-5">
-          <Button
-            onClick={handleSave}
-            disabled={!environmentId || saving || testing || clearingToken}
-          >
-            {saving ? "Saving…" : "Save connector"}
-          </Button>
-          <Button
-            variant="outline"
-            onClick={handleTest}
-            disabled={!environmentId || saving || testing || clearingToken}
-          >
-            {testing ? "Testing…" : "Test saved connection"}
-          </Button>
-          <NoticeLine notice={loopAnyNotice} />
-        </div>
+      <SettingsSection {...subsection("browser-recordings")}>
+        <SettingsUnavailableGroup message={desktopOnlyMessage}>
+          <BrowserRecordingFrameRateSetting disabled={desktopOnly} />
+          <BrowserRecordingInputSettings disabled={desktopOnly} />
+        </SettingsUnavailableGroup>
       </SettingsSection>
+    </SettingsPageContainer>
+  );
+}
+
+export function DevicesSettingsPanel() {
+  return (
+    <SettingsPageContainer>
+      <DeviceIntegrationSettings />
     </SettingsPageContainer>
   );
 }

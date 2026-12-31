@@ -1,4 +1,7 @@
-import { getPairingTokenFromUrl, setPairingTokenOnUrl } from "./pairingUrl";
+import { DEFAULT_HOSTED_APP_URL } from "@notcodex/shared/connectAuth";
+
+import { getPairingTokenFromUrl } from "@notcodex/shared/remote";
+
 export interface HostedPairingRequest {
   readonly host: string;
   readonly token: string;
@@ -7,15 +10,8 @@ export interface HostedPairingRequest {
 
 export type HostedAppChannel = "latest" | "nightly";
 
-export function configuredHostedAppUrl(): string | null {
-  const value = import.meta.env.VITE_HOSTED_APP_URL?.trim();
-  if (!value) return null;
-  try {
-    const url = new URL(value);
-    return url.protocol === "https:" ? url.toString() : null;
-  } catch {
-    return null;
-  }
+export function configuredHostedAppUrl(): string {
+  return import.meta.env.VITE_HOSTED_APP_URL?.trim() || DEFAULT_HOSTED_APP_URL;
 }
 
 function configuredBackendUrl(): string {
@@ -35,20 +31,21 @@ function originFromUrl(value: string): string | null {
   }
 }
 
-export function isHostedStaticApp(url: URL = new URL(window.location.href)): boolean {
+export function isHostedStaticApp(url?: URL): boolean {
   if (configuredBackendUrl()) {
     return false;
   }
-
-  const hostedAppUrl = configuredHostedAppUrl();
-  if (hostedAppUrl === null) return false;
 
   if (configuredHostedAppChannel()) {
     return true;
   }
 
-  const hostedOrigin = originFromUrl(hostedAppUrl);
-  return hostedOrigin !== null && url.origin === hostedOrigin;
+  if (url === undefined && (typeof window === "undefined" || window.location === undefined)) {
+    return false;
+  }
+
+  const hostedOrigin = originFromUrl(configuredHostedAppUrl());
+  return hostedOrigin !== null && (url ?? new URL(window.location.href)).origin === hostedOrigin;
 }
 
 export function readHostedPairingRequest(url: URL = new URL(window.location.href)) {
@@ -71,30 +68,10 @@ export function hasHostedPairingRequest(url: URL = new URL(window.location.href)
   return readHostedPairingRequest(url) !== null;
 }
 
-export function buildHostedPairingUrl(input: {
-  readonly host: string;
-  readonly token: string;
-  readonly label?: string | null;
-}): string | null {
-  const hostedAppUrl = configuredHostedAppUrl();
-  if (hostedAppUrl === null) return null;
-  const url = new URL("/pair", hostedAppUrl);
-  url.searchParams.set("host", input.host);
-
-  const label = input.label?.trim();
-  if (label) {
-    url.searchParams.set("label", label);
-  }
-
-  return setPairingTokenOnUrl(url, input.token).toString();
-}
-
 export function buildHostedChannelSelectionUrl(input: {
   readonly channel: HostedAppChannel;
-}): string | null {
-  const hostedAppUrl = configuredHostedAppUrl();
-  if (hostedAppUrl === null) return null;
-  const url = new URL("/__notcodex/channel", hostedAppUrl);
+}): string {
+  const url = new URL("/__t3code/channel", configuredHostedAppUrl());
   url.searchParams.set("channel", input.channel);
   return url.toString();
 }

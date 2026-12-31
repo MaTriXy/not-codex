@@ -1,16 +1,12 @@
-import { EnvironmentId, ProjectId, ProviderInstanceId } from "@notcodex/contracts";
+import { EnvironmentId, ProjectId } from "@notcodex/contracts/baseSchemas";
+import { ProviderInstanceId } from "@notcodex/contracts/providerInstance";
 import { describe, expect, it } from "vite-plus/test";
-
-import {
-  deriveLogicalProjectKey,
-  deriveLogicalProjectKeyFromSettings,
-  derivePhysicalProjectKey,
-  resolveProjectGroupingMode,
-} from "./logicalProject";
 import {
   buildPhysicalToLogicalProjectKeyMap,
-  buildProjectGroupingWinnersByPhysicalKey,
+  buildSidebarProjectPickerEntries,
   buildSidebarProjectSnapshots,
+  filterSidebarProjectScopeKeysByEnvironment,
+  resolveSidebarProjectScope,
 } from "./sidebarProjectGrouping";
 import type { Project } from "./types";
 
@@ -48,147 +44,80 @@ function makeProject(overrides: Partial<Project> = {}): Project {
 }
 
 describe("environment grouping", () => {
-  it("groups matching repository identities across environments", () => {
-    const primary = makeProject({ repositoryIdentity });
-    const remote = makeProject({
-      id: ProjectId.make("project-remote"),
-      environmentId: remoteEnvironmentId,
-      repositoryIdentity,
+  it("reuses a grouping index only for the same project snapshot and grouping inputs", () => {
+    const projects = [
+      makeProject({ repositoryIdentity }),
+      makeProject({ repositoryIdentity, environmentId: remoteEnvironmentId }),
+    ];
+    const input = { projects, settings: defaultGroupingSettings, primaryEnvironmentId };
+    const initial = buildPhysicalToLogicalProjectKeyMap(input);
+    expect(new Set(initial.values()).size).toBe(1);
+    expect(buildPhysicalToLogicalProjectKeyMap({ ...input, settings: { ...input.settings } })).toBe(
+      initial,
+    );
+    const split = buildPhysicalToLogicalProjectKeyMap({
+      ...input,
+      settings: { ...input.settings, sidebarProjectGroupingMode: "separate" },
     });
-
-    expect(deriveLogicalProjectKey(primary)).toBe(repositoryIdentity.canonicalKey);
-    expect(deriveLogicalProjectKey(remote)).toBe(repositoryIdentity.canonicalKey);
-  });
-
-  it("keeps projects without repository identity physically scoped", () => {
-    const primary = makeProject();
-    const remote = makeProject({
-      id: ProjectId.make("project-remote"),
-      environmentId: remoteEnvironmentId,
-    });
-
-    expect(deriveLogicalProjectKey(primary)).toBe(derivePhysicalProjectKey(primary));
-    expect(deriveLogicalProjectKey(remote)).toBe(derivePhysicalProjectKey(remote));
-    expect(deriveLogicalProjectKey(primary)).not.toBe(deriveLogicalProjectKey(remote));
-  });
-
-  it("uses the physical key when repository grouping is disabled", () => {
-    const project = makeProject({ repositoryIdentity });
-
+    expect(new Set(split.values()).size).toBe(2);
     expect(
-      deriveLogicalProjectKeyFromSettings(project, {
-        sidebarProjectGroupingMode: "separate",
-        sidebarProjectGroupingOverrides: {},
-      }),
-    ).toBe(derivePhysicalProjectKey(project));
-  });
-
-  it("allows a per-project override to separate an otherwise grouped repository", () => {
-    const project = makeProject({ repositoryIdentity });
-    const physicalKey = derivePhysicalProjectKey(project);
-
+      buildPhysicalToLogicalProjectKeyMap({ ...input, projects: projects.slice(0, 1) }).size,
+    ).toBe(1);
+    const current = buildPhysicalToLogicalProjectKeyMap(input);
+    const differentOptions = {
+      ...input,
+      settings: { ...input.settings, sidebarProjectGroupingOverrides: {} },
+    };
+    const changed = buildPhysicalToLogicalProjectKeyMap(differentOptions);
+    expect(changed).not.toBe(current);
     expect(
-      deriveLogicalProjectKeyFromSettings(project, {
-        ...defaultGroupingSettings,
-        sidebarProjectGroupingOverrides: {
-          [physicalKey]: "separate",
-        },
-      }),
-    ).toBe(physicalKey);
+      buildPhysicalToLogicalProjectKeyMap({ ...differentOptions, primaryEnvironmentId: null }),
+    ).not.toBe(changed);
   });
 
-  it("allows a per-project override to group a repository while the global mode is separate", () => {
-    const project = makeProject({ repositoryIdentity });
-
-    expect(
-      deriveLogicalProjectKeyFromSettings(project, {
-        sidebarProjectGroupingMode: "separate",
-        sidebarProjectGroupingOverrides: {
-          [derivePhysicalProjectKey(project)]: "repository",
-        },
-      }),
-    ).toBe(repositoryIdentity.canonicalKey);
-  });
-
-  it("reports the effective grouping mode after applying an override", () => {
-    const project = makeProject({ repositoryIdentity });
-    const physicalKey = derivePhysicalProjectKey(project);
-
-    expect(resolveProjectGroupingMode(project, defaultGroupingSettings)).toBe("repository");
-    expect(
-      resolveProjectGroupingMode(project, {
-        ...defaultGroupingSettings,
-        sidebarProjectGroupingOverrides: {
-          [physicalKey]: "separate",
-        },
-      }),
-    ).toBe("separate");
-  });
-
-  it("dedupes stale project rows with the same environment and workspace path", () => {
-    const duplicate = makeProject({
-      id: ProjectId.make("project-duplicate"),
-      workspaceRoot: "/tmp/shared-repo/",
-      repositoryIdentity,
-      updatedAt: "2026-01-01T00:00:00.000Z",
-    });
-    const primary = makeProject({
-      id: ProjectId.make("project-primary"),
-      repositoryIdentity,
-      updatedAt: "2026-01-02T00:00:00.000Z",
-    });
-    const remote = makeProject({
-      id: ProjectId.make("project-remote"),
-      environmentId: remoteEnvironmentId,
-      workspaceRoot: "/tmp/shared-repo",
-      repositoryIdentity,
-    });
-
-    const snapshots = buildSidebarProjectSnapshots({
-      projects: [primary, duplicate, remote],
+  it("keeps the project when switching hosts through an empty selection", () => {
+    const input = {
+      projects: [
+        makeProject({ repositoryIdentity }),
+        makeProject({ environmentId: remoteEnvironmentId, repositoryIdentity }),
+      ],
       settings: defaultGroupingSettings,
       primaryEnvironmentId,
-      resolveEnvironmentLabel: (environmentId) =>
-        environmentId === remoteEnvironmentId ? "remote" : "primary",
+      resolveEnvironmentLabel: () => null,
+    };
+    const environmentIds = [primaryEnvironmentId, remoteEnvironmentId];
+    const groups = buildSidebarProjectSnapshots({
+      ...input,
+      excludedEnvironmentIds: new Set([remoteEnvironmentId]),
     });
-
-    expect(snapshots).toHaveLength(1);
-    expect(snapshots[0]?.groupedProjectCount).toBe(2);
-    expect(snapshots[0]?.memberProjects.map((project) => project.id)).toEqual([
-      primary.id,
-      remote.id,
-    ]);
-    expect(snapshots[0]?.memberProjectRefs.map((projectRef) => projectRef.projectId)).toEqual([
-      primary.id,
-      duplicate.id,
-      remote.id,
-    ]);
-  });
-
-  it("prefers the fresher project row when duplicate stale rows are ordered first", () => {
-    const staleDuplicate = makeProject({
-      id: ProjectId.make("project-stale"),
-      workspaceRoot: "/tmp/shared-repo/",
-      repositoryIdentity,
-      updatedAt: "2026-01-01T00:00:00.000Z",
+    const keys = [groups[0]!.projectKey];
+    const change = { groups, keys, environmentIds, settings: defaultGroupingSettings };
+    expect(
+      filterSidebarProjectScopeKeysByEnvironment({
+        ...change,
+        excludedEnvironmentIds: new Set([primaryEnvironmentId]),
+      }),
+    ).toEqual([]);
+    const empty = new Set(environmentIds);
+    const saved = filterSidebarProjectScopeKeysByEnvironment({
+      ...change,
+      excludedEnvironmentIds: empty,
     });
-    const canonical = makeProject({
-      id: ProjectId.make("project-canonical"),
-      workspaceRoot: "/tmp/shared-repo",
-      repositoryIdentity,
-      updatedAt: "2026-01-02T00:00:00.000Z",
+    expect(saved).toEqual(keys);
+    const hidden = buildSidebarProjectSnapshots({ ...input, excludedEnvironmentIds: empty });
+    const remoteOnly = new Set([primaryEnvironmentId]);
+    const restored = filterSidebarProjectScopeKeysByEnvironment({
+      ...change,
+      groups: hidden,
+      keys: saved,
+      excludedEnvironmentIds: remoteOnly,
     });
-
-    const snapshots = buildSidebarProjectSnapshots({
-      projects: [staleDuplicate, canonical],
-      settings: defaultGroupingSettings,
-      primaryEnvironmentId,
-      resolveEnvironmentLabel: () => "primary",
+    const scope = resolveSidebarProjectScope({
+      groups: buildSidebarProjectSnapshots({ ...input, excludedEnvironmentIds: remoteOnly }),
+      keys: restored,
     });
-
-    expect(snapshots).toHaveLength(1);
-    expect(snapshots[0]?.memberProjects.map((project) => project.id)).toEqual([canonical.id]);
-    expect(snapshots[0]?.id).toBe(canonical.id);
+    expect(scope.projectScopeKeys).toEqual(keys);
+    expect(scope.scopedProjectKeys).toEqual(new Set(["env-remote:project-1"]));
   });
 
   it("dedupes stale project rows before logical grouping", () => {
@@ -222,38 +151,103 @@ describe("environment grouping", () => {
       canonical.id,
       remote.id,
     ]);
+    expect(snapshots[0]?.memberProjectRefs).toEqual([
+      {
+        environmentId: primaryEnvironmentId,
+        projectId: staleWithoutRepositoryIdentity.id,
+      },
+      { environmentId: primaryEnvironmentId, projectId: canonical.id },
+      { environmentId: remoteEnvironmentId, projectId: remote.id },
+    ]);
+
+    const [pickerEntry] = buildSidebarProjectPickerEntries({
+      groups: snapshots,
+      preferredProjectRef: {
+        environmentId: primaryEnvironmentId,
+        projectId: staleWithoutRepositoryIdentity.id,
+      },
+    });
+    expect(pickerEntry?.isPreferred).toBe(true);
+    expect(pickerEntry?.targetProject.id).toBe(canonical.id);
   });
 
-  it("routes duplicate physical project keys to the winning logical group", () => {
-    const staleWithoutRepositoryIdentity = makeProject({
-      id: ProjectId.make("project-stale"),
-      repositoryIdentity: null,
-      updatedAt: "2026-01-01T00:00:00.000Z",
-    });
-    const canonical = makeProject({
-      id: ProjectId.make("project-canonical"),
+  it("keeps the current environment when available and falls back otherwise", () => {
+    const currentPrimary = makeProject({ repositoryIdentity });
+    const currentRemote = makeProject({
+      id: ProjectId.make("current-remote"),
+      environmentId: remoteEnvironmentId,
       repositoryIdentity,
-      updatedAt: "2026-01-02T00:00:00.000Z",
     });
-
-    const physicalToLogicalKey = buildPhysicalToLogicalProjectKeyMap({
-      projects: [staleWithoutRepositoryIdentity, canonical],
+    const destinationRepositoryIdentity = {
+      canonicalKey: "github.com/example/destination",
+      locator: {
+        source: "git-remote" as const,
+        remoteName: "origin",
+        remoteUrl: "https://github.com/example/destination.git",
+      },
+    };
+    const destinationPrimary = makeProject({
+      id: ProjectId.make("destination-primary"),
+      title: "destination",
+      workspaceRoot: "/tmp/destination",
+      repositoryIdentity: destinationRepositoryIdentity,
+    });
+    const destinationRemoteIdentity = {
+      ...destinationRepositoryIdentity,
+      rootPath: "/remote/destination",
+    };
+    const destinationRemoteSubfolder = makeProject({
+      id: ProjectId.make("destination-remote-subfolder"),
+      environmentId: remoteEnvironmentId,
+      title: "destination-app",
+      workspaceRoot: "/remote/destination/app",
+      repositoryIdentity: destinationRemoteIdentity,
+    });
+    const destinationRemote = makeProject({
+      id: ProjectId.make("destination-remote"),
+      environmentId: remoteEnvironmentId,
+      title: "destination",
+      workspaceRoot: "/remote/destination",
+      repositoryIdentity: destinationRemoteIdentity,
+    });
+    const fallbackPrimary = makeProject({
+      id: ProjectId.make("fallback-primary"),
+      title: "fallback",
+      workspaceRoot: "/tmp/fallback",
+    });
+    const groups = buildSidebarProjectSnapshots({
+      projects: [
+        currentPrimary,
+        currentRemote,
+        destinationPrimary,
+        destinationRemoteSubfolder,
+        destinationRemote,
+        fallbackPrimary,
+      ],
       settings: defaultGroupingSettings,
       primaryEnvironmentId,
+      resolveEnvironmentLabel: () => null,
     });
 
-    expect(physicalToLogicalKey.get(derivePhysicalProjectKey(staleWithoutRepositoryIdentity))).toBe(
-      repositoryIdentity.canonicalKey,
+    const entries = buildSidebarProjectPickerEntries({
+      groups,
+      preferredProjectRef: {
+        environmentId: remoteEnvironmentId,
+        projectId: currentRemote.id,
+      },
+    });
+    const destination = entries.find(
+      (entry) => entry.group.projectKey === destinationRepositoryIdentity.canonicalKey,
     );
+    const fallback = entries.find((entry) => entry.group.displayName === "fallback");
 
-    const winnersByPhysicalKey = buildProjectGroupingWinnersByPhysicalKey({
-      projects: [staleWithoutRepositoryIdentity, canonical],
-      settings: defaultGroupingSettings,
-      primaryEnvironmentId,
+    expect(destination?.targetProject).toMatchObject({
+      environmentId: remoteEnvironmentId,
+      id: destinationRemote.id,
     });
-    expect(
-      winnersByPhysicalKey.get(derivePhysicalProjectKey(staleWithoutRepositoryIdentity))?.project
-        .id,
-    ).toBe(canonical.id);
+    expect(fallback?.targetProject).toMatchObject({
+      environmentId: primaryEnvironmentId,
+      id: fallbackPrimary.id,
+    });
   });
 });

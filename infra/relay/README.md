@@ -1,82 +1,45 @@
 # Not Codex Connect Relay
 
-> [!WARNING]
-> Not Codex Connect is currently in private beta. Join the waitlist in the app under Settings > Not Codex Connect.
-
-The relay is the hosted control plane for Not Codex Connect. It helps clients discover and connect to
-remote environments, manages the cloud-side records needed for those connections, and delivers
-optional mobile notifications and Live Activities.
-
-The relay is intentionally not in the hot path for normal Not Codex traffic. After a client connects,
-regular API and WebSocket traffic goes directly between that client and the selected environment.
-See the [Not Codex Connect architecture overview](../../docs/cloud/not-codex-connect-auth-flow.html) for the larger system
-design.
-
-## Responsibilities
-
-The relay currently owns:
-
-- Linking Not Codex environments to a cloud account.
-- Provisioning and tracking managed environment endpoints.
-- Issuing short-lived credentials used to connect clients to linked environments.
-- Listing linked environments and registered mobile devices for an account.
-- Registering mobile notification preferences and APNs tokens.
-- Receiving published agent activity and delivering notifications or Live Activity updates.
-- Persisting relay state and exposing relay-specific traces for diagnostics.
-
-The environment server and relay have separate credentials and trust boundaries. Read
-[Environment Authentication Profile](../../docs/cloud/environment-auth.md) before changing token,
-credential, or authorization behavior.
-
-## Code Map
-
-- [`alchemy.run.ts`](./alchemy.run.ts) defines the deployed Alchemy stack.
-- [`src/worker.ts`](./src/worker.ts) wires Cloudflare bindings, runtime layers, queues, and HTTP APIs.
-- [`src/http/Api.ts`](./src/http/Api.ts) contains the relay HTTP handlers and authentication
-  boundaries.
-- [`src/environments`](./src/environments) contains environment linking, credentials, endpoint
-  provisioning, and connection flows.
-- [`src/agentActivity`](./src/agentActivity) contains mobile device registration, activity state,
-  APNs delivery, and queue processing.
-- [`src/auth`](./src/auth) contains relay token and DPoP proof handling.
-- [`src/persistence/schema.ts`](./src/persistence/schema.ts) defines persisted relay state. Keep
-  schema and migration changes together.
-
-Shared request and response schemas live in
-[`packages/contracts/src/relay.ts`](../../packages/contracts/src/relay.ts). Shared client-side relay
-calls live in
-[`packages/client-runtime/src/relay/managedRelay.ts`](../../packages/client-runtime/src/relay/managedRelay.ts).
+The [relay](../../docs/internals/06_notcodex-connect.md) brokers access and delivers notifications.
+Regular API and WebSocket traffic goes through the tunnel to the host. Check the
+[authorization boundaries](../../docs/internals/04_environment-auth.md) before changing
+credentials. Change the [database schema](src/persistence/schema.ts) and migrations together.
 
 ## Working Locally
 
-Install dependencies from the repository root, then run relay-focused checks from this directory:
+After `vp i` at the repository root, run `vp test run` in `infra/relay` or focus on one story:
 
 ```sh
-vp install
-cd infra/relay
-vp test run
-vp run typecheck
+vp test run stories/AuthAndLinking.story.ts
 ```
 
-To run a smaller test set while iterating:
+Story suites (`stories/*.story.ts`) boot the real relay runtime (`src/runtime.ts`) via
+`testkit/story/Story.ts` against migrated in-memory Postgres (`PGlite`) and real SQLite
+`HookInboxStore`, faking only external boundaries (`IdentityProvider`, Cloudflare,
+APNs/FCM/T3 Chat/Axiom HTTP).
+
+To run the opt-in live E2E suite against a real deployed personal/preview stage (Cloudflare +
+PlanetScale + Clerk, hard-guarded against `prod`):
 
 ```sh
-vp test run src/environments/EnvironmentLinker.test.ts
+RELAY_LIVE_URL=https://relay-dev-$USER.<your-zone> CLERK_SECRET_KEY=sk_test_... \
+  vp run --filter notcodex-relay test:live
 ```
 
-Before considering a change complete, run the repository-wide checks from the root:
+Pass `RELAY_LIVE_CLERK_USER_ID` (required when `CLERK_SECRET_KEY` is a `sk_live_*` key, so live
+Clerk never receives ephemeral user create/delete webhooks) or `RELAY_LIVE_CLERK_TOKEN`. With a
+`sk_test_*` key, omitting both mints and deletes an ephemeral Clerk user. Set `RELAY_LIVE_DEPLOY=1`
+(with Alchemy stage env configured) to run a full Alchemy deploy → verify → destroy cycle
+(`NO_DESTROY=1` keeps the stage for debugging).
 
-```sh
-vp check
-vp run typecheck
-```
-
-Backend changes should include tests. Prefer testing the real business logic with external
-dependencies represented at their boundary rather than mocking internal behavior.
+Use your own user, never the one the deploy workflow uses: a tunnel your run leaves behind counts
+against that user's limit and can block deploys. Local runs all link the same environment, so run one
+at a time per user and stage.
 
 ## Deployment
 
-The relay deploys through Alchemy:
+The relay deploys with the Alchemy CLI (`vp run --filter notcodex-relay deploy` is `alchemy deploy`
+in this directory):
 
 ```sh
 vp run --filter notcodex-relay deploy
@@ -85,9 +48,15 @@ vp run --filter notcodex-relay deploy
 The stack provisions the Cloudflare Worker and queues, managed endpoint resources, database
 connectivity, and relay tracing resources. Copy [`infra/relay/.env.example`](./.env.example) to
 `infra/relay/.env` and fill in the deployment-specific values before deploying. Alchemy loads that
-file from the relay directory. Runtime secrets include Clerk and APNs credentials. Production adopts
+file from the relay directory. Runtime secrets include Clerk, APNs, and optional FCM credentials. Set
+`APNS_ENABLED=false` for an Android-only development deployment without Apple credentials. Production adopts
 the configured API and tunnel DNS zones as retained Cloudflare resources. Personal stages reference
 the production-owned zones.
+
+Secrets in the stack's Alchemy state are sealed with the KMS key from
+[`infra/state-key`](../state-key/README.md), so deploying or reading them needs AWS credentials
+allowed to use it: your AWS SSO session locally, and in CI the role named by each GitHub
+environment's `ALCHEMY_STATE_ROLE_ARN` variable.
 
 The `prod` Alchemy stage owns the retained PlanetScale database and is the shared hosted relay for
 stable and nightly clients. Every other stage references that database and provisions an isolated
@@ -101,24 +70,29 @@ vp run --filter notcodex-relay deploy -- --env-file .env.local
 
 Alchemy defaults personal deployments to the `dev_$USER` stage. Relay custom domains apply the same
 DNS-safe sanitization as Alchemy physical resource names, so `prod` uses
-`relay.<RELAY_API_ZONE_NAME>` and `dev_collaborator` uses
-`relay-dev-collaborator.<RELAY_API_ZONE_NAME>`. Managed environment endpoints are provisioned below
+`relay.<RELAY_API_ZONE_NAME>` and `dev_julius` uses
+`relay-dev-julius.<RELAY_API_ZONE_NAME>`. Managed environment endpoints are provisioned below
 `RELAY_TUNNEL_ZONE_NAME`, which may be a different Cloudflare zone. Production tunnel hostnames use
 `prod-<digest>.<RELAY_TUNNEL_ZONE_NAME>`; personal stages use
 `<stage>-<digest>.<RELAY_TUNNEL_ZONE_NAME>`. `RELAY_DOMAIN` remains available as an explicit API
 domain override.
 
-After a successful deploy, the wrapper updates the repository-root `.env` file with the derived relay
-URL. That makes subsequent source builds point at the relay that was just deployed without copying
-the URL manually.
+The stack's `PublishClientConfig` action ([`src/clientConfig.ts`](./src/clientConfig.ts)) writes the
+deployed relay URL and tracing configuration into the repository-root `.env`, so subsequent source
+builds point at the relay that was just deployed without copying values manually. It runs only when
+one of those outputs changed, and `NOT_CODEX_RELAY_CLIENT_CONFIG_ENV` redirects it to another file.
 
 ### Deployment CI
 
-The relay is versioned separately from client releases. `.github/workflows/deploy-relay.yml` deploys
-the shared Alchemy `prod` stage on every push to `main`. Stable and nightly release builds both
-resolve their static public config from the same
-`production` GitHub environment. Pull requests do not deploy relay stages. Developers can
-deploy personal non-production stages locally with any stage name other than `prod`.
+The relay is versioned separately from client releases. `.github/workflows/deploy-relay.yml` plans
+the `prod` stage on every push to `main`; when Alchemy detects changes (or `force` is set on
+`workflow_dispatch`), it deploys the persistent `staging` stage (using the un-gated `relay-staging`
+GitHub environment) and runs `test:live` against it before deploying `prod`. Stable and nightly
+release builds both resolve their static public config from the `production` GitHub environment.
+Labeling a same-repository PR `relay:preview` deploys a `pr-<number>` stage, verifies it with
+`test:live`, and the cleanup workflow tears it down; see
+[`relay-preview.yml`](../../.github/workflows/relay-preview.yml). Developers can deploy personal
+non-production stages locally with any stage name other than `prod`.
 
 The repository must define these Actions variables shared by relay deployments:
 
@@ -135,9 +109,15 @@ The repository must define these Actions secrets shared by relay deployments:
 
 The `production` GitHub environment must define these Actions variables:
 
+- `ALCHEMY_STATE_ROLE_ARN`, the `production` role from `infra/state-key` (also set on
+  `relay-staging`, `relay-preview` and `relay-preview-cleanup` with their own roles)
 - `RELAY_API_ZONE_NAME`
 - `RELAY_TUNNEL_ZONE_NAME`
 - `RELAY_DOMAIN` if overriding the derived production relay domain
+- `RELAY_ALERT_NOTIFIER_ID`, the Axiom notifier that relay alerts page. Without it the deployment
+  creates no monitors or health dashboard. See
+  [Relay alerts](../../docs/operations/05_relay-observability.md#alerts).
+- `RELAY_WARNING_NOTIFIER_ID`, optional, the Axiom notifier for relay warnings
 - `CLERK_PUBLISHABLE_KEY`
 - `CLERK_JWT_AUDIENCE`
 - `CLERK_JWT_TEMPLATE`
@@ -150,6 +130,10 @@ The `production` GitHub environment must define these Actions secrets:
 
 - `CLERK_SECRET_KEY`
 - `APNS_PRIVATE_KEY`
+- `FCM_SERVICE_ACCOUNT` when Android push is enabled
+- `T3CHAT_LINK_SECRET`, optional, shared with T3 Chat's `NOT_CODEX_LINK_SECRET`. Without it the
+  T3 Chat account link is off. Local and preview stages can set `T3CHAT_URL` to point
+  at another T3 Chat deployment; production uses `https://t3.chat`.
 
 The account-scoped repository credentials are consumed by Alchemy while provisioning relay stages; they
 are not bound into the relay Worker. The production deployment uses an Axiom personal access token,
@@ -159,8 +143,6 @@ and hosted web builds.
 
 See:
 
-- [Not Codex Connect Clerk Setup](../../docs/cloud/notcodex-connect-clerk.md) for Clerk keys, JWT templates, and waitlist
-  setup.
-- [Relay Observability](../../docs/operations/relay-observability.md) for deployment tracing and diagnostics.
-- [Not Codex Connect Architecture Overview](../../docs/cloud/not-codex-connect-auth-flow.html) for the full link,
-  connect, endpoint, and notification flows.
+- [Not Codex Connect setup](../../docs/operations/02_connect-setup.md) for Clerk keys, JWT templates, and sign-up restrictions.
+- [Relay Observability](../../docs/operations/05_relay-observability.md) for deployment tracing and diagnostics.
+- [Not Codex Connect architecture](../../docs/internals/06_notcodex-connect.md) for environment linking and trust boundaries.

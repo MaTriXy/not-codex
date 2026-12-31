@@ -1,18 +1,18 @@
+// oxlint-disable effecttsgo/node-builtin-import -- realpathSync.native resolves Windows 8.3 short names, which the Effect realPath does not.
+import * as NodeFS from "node:fs";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
-import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
-import * as ChildProcessSpawner from "effect/unstable/process/ChildProcessSpawner";
-import { TestClock } from "effect/testing";
+import * as TestClock from "effect/testing/TestClock";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ProcessRunner from "../processRunner.ts";
 import * as RepositoryIdentityResolver from "./RepositoryIdentityResolver.ts";
 
-const normalizePathSeparators = (value: string) => value.replaceAll("\\", "/");
-const normalizeResolvedPath = (value: string) => normalizePathSeparators(value);
+const normalizeResolvedPath = (value: string) => value.replaceAll("\\", "/");
 
 const git = (cwd: string, args: ReadonlyArray<string>) =>
   Effect.gen(function* () {
@@ -23,109 +23,11 @@ const git = (cwd: string, args: ReadonlyArray<string>) =>
     });
   }).pipe(Effect.provide(ProcessRunner.layer));
 
-const makeRepositoryIdentityResolverTestLayer = (options: {
-  readonly positiveCacheTtl?: Duration.Input;
-  readonly negativeCacheTtl?: Duration.Input;
-}) =>
-  Layer.effect(
-    RepositoryIdentityResolver.RepositoryIdentityResolver,
-    RepositoryIdentityResolver.make({
-      cacheCapacity: 16,
-      ...options,
-    }),
-  ).pipe(Layer.provide(ProcessRunner.layer));
-
 it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
-  it.effect("reuses the cached Git root for repeated workspace lookups", () => {
-    const calls: Array<ReadonlyArray<string>> = [];
-    const processRunner = Layer.succeed(ProcessRunner.ProcessRunner, {
-      run: (input) =>
-        Effect.sync(() => {
-          calls.push(input.args);
-          return {
-            stdout: input.args.includes("rev-parse")
-              ? "/repo\n"
-              : "origin\tgit@github.com:NotCodex/notcodex.git (fetch)\n",
-            stderr: "",
-            code: ChildProcessSpawner.ExitCode(0),
-            timedOut: false,
-            stdoutTruncated: false,
-            stderrTruncated: false,
-            stdoutInvalidUtf8: false,
-            stderrInvalidUtf8: false,
-          };
-        }),
-    });
-    const resolverLayer = Layer.effect(
-      RepositoryIdentityResolver.RepositoryIdentityResolver,
-      RepositoryIdentityResolver.make(),
-    ).pipe(Layer.provide(processRunner));
-
-    return Effect.gen(function* () {
-      const resolver = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
-      const first = yield* resolver.resolve("/repo/packages/web");
-      const second = yield* resolver.resolve("/repo/packages/web");
-
-      expect(first?.canonicalKey).toBe("github.com/notcodex/notcodex");
-      expect(second).toEqual(first);
-      expect(calls).toHaveLength(2);
-      expect(yield* resolver.resolve("/repo/packages/web", { refresh: true })).toEqual(first);
-      expect(calls).toEqual([
-        ["-C", "/repo/packages/web", "rev-parse", "--show-toplevel"],
-        ["-C", "/repo", "remote", "-v"],
-        ["-C", "/repo/packages/web", "rev-parse", "--show-toplevel"],
-        ["-C", "/repo", "remote", "-v"],
-      ]);
-    }).pipe(Effect.provide(resolverLayer));
-  });
-
-  it.effect("retries Git root discovery after a failed lookup", () => {
-    const calls: Array<ReadonlyArray<string>> = [];
-    let rootAttempts = 0;
-    const processRunner = Layer.succeed(ProcessRunner.ProcessRunner, {
-      run: (input) =>
-        Effect.sync(() => {
-          calls.push(input.args);
-          const rootLookup = input.args.includes("rev-parse");
-          const failed = rootLookup && rootAttempts++ === 0;
-          return {
-            stdout: rootLookup
-              ? failed
-                ? ""
-                : "/repo\n"
-              : "origin\tgit@github.com:NotCodex/notcodex.git (fetch)\n",
-            stderr: failed ? "temporary Git failure" : "",
-            code: ChildProcessSpawner.ExitCode(failed ? 1 : 0),
-            timedOut: false,
-            stdoutTruncated: false,
-            stderrTruncated: false,
-            stdoutInvalidUtf8: false,
-            stderrInvalidUtf8: false,
-          };
-        }),
-    });
-    const resolverLayer = Layer.effect(
-      RepositoryIdentityResolver.RepositoryIdentityResolver,
-      RepositoryIdentityResolver.make(),
-    ).pipe(Layer.provide(processRunner));
-
-    return Effect.gen(function* () {
-      const resolver = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
-      expect(yield* resolver.resolve("/repo/packages/web")).toBeNull();
-
-      const recovered = yield* resolver.resolve("/repo/packages/web");
-      expect(recovered?.rootPath).toBe("/repo");
-      expect(calls).toEqual([
-        ["-C", "/repo/packages/web", "rev-parse", "--show-toplevel"],
-        ["-C", "/repo/packages/web", "rev-parse", "--show-toplevel"],
-        ["-C", "/repo", "remote", "-v"],
-      ]);
-    }).pipe(Effect.provide(resolverLayer));
-  });
-
   it.effect("normalizes equivalent GitHub remotes into a stable repository identity", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
       const cwd = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "notcodex-repository-identity-test-",
       });
@@ -135,17 +37,123 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
 
       const resolver = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
       const identity = yield* resolver.resolve(cwd);
+      // Native realpath matches git's long paths when Windows temp dirs use 8.3 names.
       const resolvedIdentityRoot =
-        identity?.rootPath === undefined ? "" : yield* fileSystem.realPath(identity.rootPath);
-      const resolvedCwd = yield* fileSystem.realPath(cwd);
+        identity?.rootPath === undefined ? "" : NodeFS.realpathSync.native(identity.rootPath);
+      const resolvedCwd = NodeFS.realpathSync.native(cwd);
 
-      expect(identity).not.toBeNull();
       expect(identity?.canonicalKey).toBe("github.com/notcodex/notcodex");
       expect(normalizeResolvedPath(resolvedIdentityRoot)).toBe(normalizeResolvedPath(resolvedCwd));
-      expect(identity?.displayName).toBe("notcodex/notcodex");
+      expect(identity?.displayName).toBe("NotCodex/notcodex");
       expect(identity?.provider).toBe("github");
-      expect(identity?.owner).toBe("notcodex");
+      expect(identity?.owner).toBe("NotCodex");
       expect(identity?.name).toBe("notcodex");
+      expect(yield* resolver.resolve(path.join(cwd, ".git"))).toBeNull();
+    }).pipe(Effect.provide(RepositoryIdentityResolver.layer)),
+  );
+
+  it.effect("keys a remote behind an SSH host alias by the host ssh config resolves it to", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const aliasDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "notcodex-repository-identity-ssh-alias-test-",
+      });
+      const plainDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "notcodex-repository-identity-ssh-plain-test-",
+      });
+
+      yield* git(aliasDir, ["init"]);
+      yield* git(aliasDir, ["remote", "add", "origin", "git@github.com-personal:owner/repo.git"]);
+      yield* git(plainDir, ["init"]);
+      yield* git(plainDir, ["remote", "add", "origin", "git@github.com:owner/repo.git"]);
+
+      const runner = yield* ProcessRunner.ProcessRunner;
+      // Stands in for `Host github.com-personal` / `HostName github.com` in ~/.ssh/config.
+      const resolver = yield* RepositoryIdentityResolver.make().pipe(
+        Effect.provideService(ProcessRunner.ProcessRunner, {
+          run: (input) =>
+            input.command === "ssh" && input.args.includes("-G")
+              ? Effect.succeed({
+                  stdout: input.args.some((arg) => arg.includes("github.com-personal"))
+                    ? "user git\nhostname github.com\nport 22\n"
+                    : `hostname ${input.args.at(-1) ?? ""}\nport 22\n`,
+                  stderr: "",
+                  code: ChildProcessSpawner.ExitCode(0),
+                  timedOut: false,
+                  stdoutTruncated: false,
+                  stderrTruncated: false,
+                  stdoutInvalidUtf8: false,
+                  stderrInvalidUtf8: false,
+                })
+              : runner.run(input),
+        }),
+      );
+
+      const aliasIdentity = yield* resolver.resolve(aliasDir);
+      const plainIdentity = yield* resolver.resolve(plainDir);
+
+      expect(plainIdentity?.canonicalKey).toBe("github.com/owner/repo");
+      expect(aliasIdentity?.canonicalKey).toBe(plainIdentity?.canonicalKey);
+      expect(aliasIdentity?.locator.remoteUrl).toBe("git@github.com-personal:owner/repo.git");
+    }).pipe(Effect.provide(ProcessRunner.layer)),
+  );
+
+  it.effect("keeps a login embedded in a remote URL out of the identity", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "notcodex-repository-identity-credentials-test-",
+      });
+
+      yield* git(cwd, ["init"]);
+      yield* git(cwd, [
+        "remote",
+        "add",
+        "origin",
+        "https://me:origin-secret@github.com/me/notcodex.git",
+      ]);
+      yield* git(cwd, [
+        "remote",
+        "add",
+        "upstream",
+        "https://x-access-token:upstream-secret@github.com/NotCodex/notcodex.git?token=query-secret",
+      ]);
+
+      const resolver = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
+      const identity = yield* resolver.resolve(cwd);
+      expect(identity?.locator.remoteUrl).toBe("https://github.com/NotCodex/notcodex.git");
+      expect(identity?.origin?.remoteUrl).toBe("https://github.com/me/notcodex.git");
+      expect(JSON.stringify(identity)).not.toContain("secret");
+    }).pipe(Effect.provide(RepositoryIdentityResolver.layer)),
+  );
+
+  it.effect("follows Git past remote URLs that an empty url value cleared", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "notcodex-repository-identity-cleared-url-test-",
+      });
+
+      yield* git(cwd, ["init"]);
+      yield* git(cwd, ["remote", "add", "origin", "https://github.com/old-owner/old-repo.git"]);
+      yield* git(cwd, ["config", "--add", "remote.origin.url", ""]);
+      yield* git(cwd, [
+        "config",
+        "--add",
+        "remote.origin.url",
+        "https://github.com/NotCodex/notcodex.git",
+      ]);
+      yield* git(cwd, ["config", "url.https://mirror.example/.insteadOf", "https://github.com/"]);
+      // Git 2.46+ treats the empty value as a reset; older Git still fetches from the first URL.
+      const fetchUrl = (yield* git(cwd, ["remote", "get-url", "origin"])).stdout;
+
+      const resolver = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
+      const identity = yield* resolver.resolve(cwd);
+      expect(identity?.canonicalKey).toBe(
+        fetchUrl.includes("/old-owner/")
+          ? "github.com/old-owner/old-repo"
+          : "github.com/notcodex/notcodex",
+      );
     }).pipe(Effect.provide(RepositoryIdentityResolver.layer)),
   );
 
@@ -153,9 +161,10 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const repoRoot = yield* fileSystem.makeTempDirectoryScoped({
+      const tempDir = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "notcodex-repository-identity-nested-root-test-",
       });
+      const repoRoot = path.join(tempDir, "repo");
       const nestedWorkspace = path.join(repoRoot, "packages", "web");
 
       yield* fileSystem.makeDirectory(nestedWorkspace, { recursive: true });
@@ -165,10 +174,9 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
       const resolver = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
       const identity = yield* resolver.resolve(nestedWorkspace);
       const resolvedIdentityRoot =
-        identity?.rootPath === undefined ? "" : yield* fileSystem.realPath(identity.rootPath);
-      const resolvedRepoRoot = yield* fileSystem.realPath(repoRoot);
+        identity?.rootPath === undefined ? "" : NodeFS.realpathSync.native(identity.rootPath);
+      const resolvedRepoRoot = NodeFS.realpathSync.native(repoRoot);
 
-      expect(identity).not.toBeNull();
       expect(identity?.canonicalKey).toBe("github.com/notcodex/notcodex");
       expect(normalizeResolvedPath(resolvedIdentityRoot)).toBe(
         normalizeResolvedPath(resolvedRepoRoot),
@@ -176,45 +184,258 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
     }).pipe(Effect.provide(RepositoryIdentityResolver.layer)),
   );
 
-  it.effect("returns null for non-git folders and repos without remotes", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const nonGitDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "notcodex-repository-identity-non-git-",
-      });
-      const gitDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "notcodex-repository-identity-no-remote-",
-      });
+  it.effect(
+    "returns null for non-git, missing and no-remote folders, probing only what can exist",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const nonGitDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "notcodex-repository-identity-non-git-",
+        });
+        const gitDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "notcodex-repository-identity-no-remote-",
+        });
 
-      yield* git(gitDir, ["init"]);
+        yield* git(gitDir, ["init"]);
 
-      const resolver = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
-      const nonGitIdentity = yield* resolver.resolve(nonGitDir);
-      const noRemoteIdentity = yield* resolver.resolve(gitDir);
+        const runner = yield* ProcessRunner.ProcessRunner;
+        const runs: Array<ReadonlyArray<string>> = [];
+        const resolver = yield* RepositoryIdentityResolver.make().pipe(
+          Effect.provideService(ProcessRunner.ProcessRunner, {
+            run: (input) =>
+              Effect.suspend(() => {
+                runs.push(input.args);
+                return runner.run(input);
+              }),
+          }),
+        );
+        const bareProbes = () =>
+          runs.filter((args) => args.some((arg) => arg.startsWith("--git-dir=")));
 
-      expect(nonGitIdentity).toBeNull();
-      expect(noRemoteIdentity).toBeNull();
-    }).pipe(Effect.provide(RepositoryIdentityResolver.layer)),
+        expect(yield* resolver.resolve(path.join(nonGitDir, "deleted"))).toBeNull();
+        expect(runs).toEqual([]);
+
+        const child = path.join(nonGitDir, "child");
+        yield* fileSystem.makeDirectory(child);
+        expect(yield* resolver.resolve(child)).toBeNull();
+        expect(bareProbes()).toEqual([]);
+
+        // Git already found nothing here, so an expired miss does not start it again.
+        runs.length = 0;
+        yield* TestClock.adjust("2 minutes");
+        expect(yield* resolver.resolve(child)).toBeNull();
+        expect(runs).toEqual([]);
+
+        // Git before 2.38 also finds a Git directory in a parent, which has a HEAD but no .git.
+        const parentHead = path.join(nonGitDir, "HEAD");
+        yield* fileSystem.writeFileString(parentHead, "ref: refs/heads/main\n");
+        yield* TestClock.adjust("2 minutes");
+        expect(yield* resolver.resolve(child)).toBeNull();
+        expect(runs).toEqual([["-C", child, "rev-parse", "--show-toplevel"]]);
+        yield* fileSystem.remove(parentHead);
+
+        yield* git(nonGitDir, ["init"]);
+        yield* git(nonGitDir, ["remote", "add", "origin", "https://github.com/me/new.git"]);
+        yield* TestClock.adjust("2 minutes");
+        expect((yield* resolver.resolve(child))?.canonicalKey).toBe("github.com/me/new");
+
+        expect(yield* resolver.resolve(gitDir)).toBeNull();
+      }).pipe(Effect.provide(ProcessRunner.layer)),
   );
 
-  it.effect("prefers upstream over origin when both remotes are configured", () =>
+  it.effect("keeps a no-remote miss across sweeps until a config file behind it changes", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const makeRepository = Effect.fnUntraced(function* (name: string) {
+        const dir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: `notcodex-repository-identity-${name}-`,
+        });
+        yield* git(dir, ["init"]);
+        return dir;
+      });
+      const localDir = yield* makeRepository("local");
+      const worktreeConfigDir = yield* makeRepository("worktree-config");
+      yield* git(worktreeConfigDir, ["config", "extensions.worktreeConfig", "true"]);
+      const globalDir = yield* makeRepository("global");
+      const includedDir = yield* makeRepository("included");
+      const includedConfig = path.join(includedDir, "remotes.gitconfig");
+      yield* fileSystem.writeFileString(includedConfig, "");
+      yield* git(includedDir, ["config", "include.path", includedConfig]);
+      // Keeps the developer's own Git config out; the global file starts out missing.
+      const globalConfig = path.join(globalDir, "home.gitconfig");
+
+      const runner = yield* ProcessRunner.ProcessRunner;
+      const runs: Array<ReadonlyArray<string>> = [];
+      const resolver = yield* RepositoryIdentityResolver.make().pipe(
+        Effect.provideService(ProcessRunner.ProcessRunner, {
+          run: (input) =>
+            Effect.suspend(() => {
+              runs.push(input.args);
+              return runner.run({
+                ...input,
+                env: { ...input.env, GIT_CONFIG_GLOBAL: globalConfig, GIT_CONFIG_NOSYSTEM: "1" },
+              });
+            }),
+        }),
+      );
+      const repositories = [localDir, worktreeConfigDir, globalDir, includedDir];
+      const sweep = Effect.forEach(repositories, (dir) => resolver.resolve(dir));
+
+      expect(yield* sweep).toEqual([null, null, null, null]);
+
+      // The stamp cannot cover an included file, so that repository alone asks Git again, with
+      // the same two processes as before.
+      runs.length = 0;
+      yield* TestClock.adjust("2 minutes");
+      expect(yield* sweep).toEqual([null, null, null, null]);
+      expect(runs.map((args) => args[2])).toEqual(["remote", "config"]);
+
+      yield* git(localDir, ["remote", "add", "origin", "git@github.com:NotCodex/local.git"]);
+      yield* git(worktreeConfigDir, [
+        "config",
+        "--worktree",
+        "remote.origin.url",
+        "git@github.com:NotCodex/worktree.git",
+      ]);
+      yield* git(globalDir, [
+        "config",
+        "--file",
+        globalConfig,
+        `includeIf.gitdir:${path.join(yield* fileSystem.realPath(globalDir), ".git")}.path`,
+        includedConfig,
+      ]);
+      yield* git(includedDir, [
+        "config",
+        "--file",
+        includedConfig,
+        "remote.origin.url",
+        "git@github.com:NotCodex/included.git",
+      ]);
+      yield* TestClock.adjust("2 minutes");
+      expect((yield* sweep).map((identity) => identity?.canonicalKey)).toEqual([
+        "github.com/notcodex/local",
+        "github.com/notcodex/worktree",
+        "github.com/notcodex/included",
+        "github.com/notcodex/included",
+      ]);
+    }).pipe(Effect.provide(ProcessRunner.layer)),
+  );
+
+  it.effect("retries a no-remote miss when Git names a relative global config file", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const cwd = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "notcodex-repository-identity-upstream-test-",
+        prefix: "notcodex-repository-identity-relative-global-",
+      });
+      yield* git(cwd, ["init"]);
+
+      // Git reads a relative path from the folder it runs in, not from the server's.
+      const env = { GIT_CONFIG_GLOBAL: "custom.gitconfig", GIT_CONFIG_NOSYSTEM: "1" };
+      const runner = yield* ProcessRunner.ProcessRunner;
+      const resolver = yield* RepositoryIdentityResolver.make().pipe(
+        Effect.provideService(ProcessRunner.ProcessRunner, {
+          run: (input) => runner.run({ ...input, env: { ...input.env, ...env } }),
+        }),
+      );
+      expect(yield* resolver.resolve(cwd)).toBeNull();
+
+      yield* runner.run({
+        command: "git",
+        args: [
+          "-C",
+          cwd,
+          "config",
+          "--global",
+          "remote.origin.url",
+          "git@github.com:NotCodex/notcodex.git",
+        ],
+        env: { ...process.env, ...env },
+      });
+      yield* TestClock.adjust("2 minutes");
+      expect((yield* resolver.resolve(cwd))?.canonicalKey).toBe("github.com/notcodex/notcodex");
+    }).pipe(Effect.provide(ProcessRunner.layer)),
+  );
+
+  it.effect.each(["add", "replace"] as const)(
+    "refreshes the primary upstream after %s before cache expiry",
+    (change) =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const cwd = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "notcodex-repository-identity-upstream-test-",
+        });
+
+        yield* git(cwd, ["init"]);
+        yield* git(cwd, ["remote", "add", "origin", "git@github.com:julius/notcodex.git"]);
+        if (change === "replace") {
+          yield* git(cwd, ["remote", "add", "upstream", "git@github.com:NotCodex/previous.git"]);
+        }
+
+        const resolver = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
+        const initialIdentity = yield* resolver.resolve(cwd);
+        expect(initialIdentity?.canonicalKey).toBe(
+          change === "add" ? "github.com/julius/notcodex" : "github.com/notcodex/previous",
+        );
+
+        yield* git(cwd, [
+          "remote",
+          change === "add" ? "add" : "set-url",
+          "upstream",
+          "git@github.com:NotCodex/notcodex.git",
+        ]);
+        expect(yield* resolver.resolve(cwd)).toEqual(initialIdentity);
+        const identity = yield* resolver.resolve(cwd, { refresh: true });
+
+        expect(identity?.locator.remoteName).toBe("upstream");
+        expect(identity?.canonicalKey).toBe("github.com/notcodex/notcodex");
+        expect(identity?.displayName).toBe("NotCodex/notcodex");
+        expect(yield* resolver.resolve(cwd)).toEqual(identity);
+      }).pipe(Effect.provide(RepositoryIdentityResolver.layer)),
+  );
+
+  it.effect("reports a fork's own remote as origin next to the upstream identity", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "notcodex-repository-identity-fork-test-",
       });
 
       yield* git(cwd, ["init"]);
-      yield* git(cwd, ["remote", "add", "origin", "git@github.com:collaborator/notcodex.git"]);
+      yield* git(cwd, ["remote", "add", "origin", "git@github.com:julius/notcodex-fork.git"]);
       yield* git(cwd, ["remote", "add", "upstream", "git@github.com:NotCodex/notcodex.git"]);
 
       const resolver = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
       const identity = yield* resolver.resolve(cwd);
 
-      expect(identity).not.toBeNull();
-      expect(identity?.locator.remoteName).toBe("upstream");
       expect(identity?.canonicalKey).toBe("github.com/notcodex/notcodex");
-      expect(identity?.displayName).toBe("notcodex/notcodex");
+      expect(identity?.displayName).toBe("NotCodex/notcodex");
+      expect(identity?.origin).toEqual({
+        canonicalKey: "github.com/julius/notcodex-fork",
+        remoteUrl: "git@github.com:julius/notcodex-fork.git",
+        displayName: "julius/notcodex-fork",
+      });
+    }).pipe(Effect.provide(RepositoryIdentityResolver.layer)),
+  );
+
+  it.effect("uses the fork as the identity when gh repo set-default points at it", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "notcodex-repository-identity-gh-default-test-",
+      });
+
+      yield* git(cwd, ["init"]);
+      yield* git(cwd, ["remote", "add", "origin", "git@github.com:julius/notcodex-fork.git"]);
+      yield* git(cwd, ["remote", "add", "upstream", "git@github.com:NotCodex/notcodex.git"]);
+      yield* git(cwd, ["config", "remote.origin.gh-resolved", "base"]);
+
+      const resolver = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
+      const identity = yield* resolver.resolve(cwd);
+
+      expect(identity?.canonicalKey).toBe("github.com/julius/notcodex-fork");
+      expect(identity?.locator.remoteName).toBe("origin");
     }).pipe(Effect.provide(RepositoryIdentityResolver.layer)),
   );
 
@@ -231,93 +452,56 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
       const resolver = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
       const identity = yield* resolver.resolve(cwd);
 
-      expect(identity).not.toBeNull();
       expect(identity?.canonicalKey).toBe("gitlab.com/notcodex/platform/notcodex");
-      expect(identity?.displayName).toBe("notcodex/platform/notcodex");
-      expect(identity?.owner).toBe("notcodex");
+      expect(identity?.displayName).toBe("NotCodex/platform/notcodex");
+      expect(identity?.owner).toBe("NotCodex");
       expect(identity?.name).toBe("notcodex");
     }).pipe(Effect.provide(RepositoryIdentityResolver.layer)),
   );
 
-  it.effect(
-    "keeps null identities cached across repeated resolves until the negative TTL expires",
-    () =>
+  // A stalled filesystem (a FUSE mount, a slow disk) makes Git time out. That says nothing about
+  // the repository, so it must not read as a confirmed "no identity" that splits a project group.
+  it.effect.each([["rev-parse"], ["remote"]] as const)(
+    "does not report a timed-out git %s as a resolved folder without a repository",
+    ([stalledCommand]) =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const cwd = yield* fileSystem.makeTempDirectoryScoped({
-          prefix: "notcodex-repository-identity-late-remote-test-",
+          prefix: "notcodex-repository-identity-timeout-test-",
         });
-
         yield* git(cwd, ["init"]);
-
-        const resolver = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
-        const initialIdentity = yield* resolver.resolve(cwd);
-        expect(initialIdentity).toBeNull();
-
         yield* git(cwd, ["remote", "add", "origin", "git@github.com:NotCodex/notcodex.git"]);
 
-        for (const _attempt of [1, 2, 3]) {
-          const cachedIdentity = yield* resolver.resolve(cwd);
-          expect(cachedIdentity).toBeNull();
-        }
-
-        yield* TestClock.adjust(Duration.millis(120));
-
-        const refreshedIdentity = yield* resolver.resolve(cwd);
-        expect(refreshedIdentity).not.toBeNull();
-        expect(refreshedIdentity?.canonicalKey).toBe("github.com/notcodex/notcodex");
-        expect(refreshedIdentity?.name).toBe("notcodex");
-      }).pipe(
-        Effect.provide(
-          Layer.merge(
-            TestClock.layer(),
-            makeRepositoryIdentityResolverTestLayer({
-              negativeCacheTtl: Duration.millis(50),
-              positiveCacheTtl: Duration.seconds(1),
-            }),
-          ),
-        ),
-      ),
-  );
-
-  it.effect("refreshes cached identities after the positive TTL when a remote changes", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const cwd = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "notcodex-repository-identity-remote-change-test-",
-      });
-
-      yield* git(cwd, ["init"]);
-      yield* git(cwd, ["remote", "add", "origin", "git@github.com:NotCodex/notcodex.git"]);
-
-      const resolver = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
-      const initialIdentity = yield* resolver.resolve(cwd);
-      expect(initialIdentity).not.toBeNull();
-      expect(initialIdentity?.canonicalKey).toBe("github.com/notcodex/notcodex");
-
-      yield* git(cwd, ["remote", "set-url", "origin", "git@github.com:NotCodex/notcodex-next.git"]);
-
-      const cachedIdentity = yield* resolver.resolve(cwd);
-      expect(cachedIdentity).not.toBeNull();
-      expect(cachedIdentity?.canonicalKey).toBe("github.com/notcodex/notcodex");
-
-      yield* TestClock.adjust(Duration.millis(180));
-
-      const refreshedIdentity = yield* resolver.resolve(cwd);
-      expect(refreshedIdentity).not.toBeNull();
-      expect(refreshedIdentity?.canonicalKey).toBe("github.com/notcodex/notcodex-next");
-      expect(refreshedIdentity?.displayName).toBe("notcodex/notcodex-next");
-      expect(refreshedIdentity?.name).toBe("notcodex-next");
-    }).pipe(
-      Effect.provide(
-        Layer.merge(
-          TestClock.layer(),
-          makeRepositoryIdentityResolverTestLayer({
-            negativeCacheTtl: Duration.millis(50),
-            positiveCacheTtl: Duration.millis(100),
+        const runner = yield* ProcessRunner.ProcessRunner;
+        let stalled = false;
+        const resolver = yield* RepositoryIdentityResolver.make().pipe(
+          Effect.provideService(ProcessRunner.ProcessRunner, {
+            run: (input) =>
+              stalled && input.command === "git" && input.args.includes(stalledCommand)
+                ? Effect.succeed({
+                    stdout: "",
+                    stderr: "",
+                    code: null,
+                    timedOut: true,
+                    stdoutTruncated: false,
+                    stderrTruncated: false,
+                    stdoutInvalidUtf8: false,
+                    stderrInvalidUtf8: false,
+                  })
+                : runner.run(input),
           }),
-        ),
-      ),
-    ),
+        );
+
+        const resolved = yield* resolver.resolve(cwd);
+        expect(resolved?.canonicalKey).toBe("github.com/notcodex/notcodex");
+
+        stalled = true;
+        const exit = yield* Effect.exit(resolver.resolve(cwd, { refresh: true }));
+
+        expect(
+          Exit.isSuccess(exit) && exit.value === null,
+          "a Git timeout should not succeed as a confirmed null identity",
+        ).toBe(false);
+      }).pipe(Effect.provide(ProcessRunner.layer)),
   );
 });

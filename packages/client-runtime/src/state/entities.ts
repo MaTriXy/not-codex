@@ -1,13 +1,8 @@
-import {
-  EnvironmentId,
-  ProjectId,
-  ThreadId,
-  type ScopedProjectRef,
-  type ScopedThreadRef,
-} from "@notcodex/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@notcodex/contracts/baseSchemas";
+import type { ScopedProjectRef, ScopedThreadRef } from "@notcodex/contracts/environment";
 import * as Schema from "effect/Schema";
 
-export class InvalidScopedProjectKeyError extends Schema.TaggedErrorClass<InvalidScopedProjectKeyError>()(
+export class InvalidScopedProjectKeyError extends Schema.TaggedError<InvalidScopedProjectKeyError>()(
   "InvalidScopedProjectKeyError",
   {
     key: Schema.String,
@@ -18,7 +13,7 @@ export class InvalidScopedProjectKeyError extends Schema.TaggedErrorClass<Invali
   }
 }
 
-export class InvalidScopedThreadKeyError extends Schema.TaggedErrorClass<InvalidScopedThreadKeyError>()(
+export class InvalidScopedThreadKeyError extends Schema.TaggedError<InvalidScopedThreadKeyError>()(
   "InvalidScopedThreadKeyError",
   {
     key: Schema.String,
@@ -29,7 +24,7 @@ export class InvalidScopedThreadKeyError extends Schema.TaggedErrorClass<Invalid
   }
 }
 
-export class InvalidScopedProjectRefCollectionKeyError extends Schema.TaggedErrorClass<InvalidScopedProjectRefCollectionKeyError>()(
+export class InvalidScopedProjectRefCollectionKeyError extends Schema.TaggedError<InvalidScopedProjectRefCollectionKeyError>()(
   "InvalidScopedProjectRefCollectionKeyError",
   {
     key: Schema.String,

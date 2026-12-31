@@ -1,68 +1,32 @@
+import { mSource } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
 
-import type { EnvironmentId, ReviewDiffPreviewSource, ThreadId } from "@notcodex/contracts";
-import { Atom } from "effect/unstable/reactivity";
+import type { EnvironmentId, ThreadId } from "@notcodex/contracts/baseSchemas";
+import { createReviewDiffCache } from "@notcodex/client-runtime/review-diff-reuse";
+import * as Atom from "effect/reactivity/Atom";
 
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { clearReviewCommentTarget } from "./reviewCommentSelection";
+import type { MessageResolver } from "../../i18n/messages";
 import { buildReviewParsedDiff, type ReviewParsedDiff } from "./reviewModel";
 
-const EMPTY_GIT_REVIEW_SECTIONS = Object.freeze<ReadonlyArray<ReviewDiffPreviewSource>>([]);
-const EMPTY_REVIEW_TURN_DIFFS = Object.freeze<Readonly<Record<string, string>>>({});
-const EMPTY_REVIEW_LOADING_TURN_IDS = Object.freeze<Readonly<Record<string, boolean>>>({});
-const EMPTY_REVIEW_ASYNC_STATE = Object.freeze<ReviewAsyncState>({
-  loadingTurnIds: EMPTY_REVIEW_LOADING_TURN_IDS,
-  error: null,
-});
 const EMPTY_REVIEW_SECTION_FILE_IDS = Object.freeze<
   Readonly<Record<string, ReadonlyArray<string> | undefined>>
 >({});
-const EMPTY_REVIEW_GIT_SECTIONS_ATOM = Atom.make(EMPTY_GIT_REVIEW_SECTIONS).pipe(
-  Atom.keepAlive,
-  Atom.withLabel("mobile:review:git-sections:null"),
-);
-const EMPTY_REVIEW_TURN_DIFFS_ATOM = Atom.make(EMPTY_REVIEW_TURN_DIFFS).pipe(
-  Atom.keepAlive,
-  Atom.withLabel("mobile:review:turn-diffs:null"),
-);
 const EMPTY_REVIEW_SELECTED_SECTION_ID_ATOM = Atom.make<string | null>(null).pipe(
   Atom.keepAlive,
   Atom.withLabel("mobile:review:selected-section-id:null"),
-);
-const EMPTY_REVIEW_ASYNC_STATE_ATOM = Atom.make(EMPTY_REVIEW_ASYNC_STATE).pipe(
-  Atom.keepAlive,
-  Atom.withLabel("mobile:review:async-state:null"),
 );
 const EMPTY_REVIEW_SECTION_FILE_IDS_ATOM = Atom.make(EMPTY_REVIEW_SECTION_FILE_IDS).pipe(
   Atom.keepAlive,
   Atom.withLabel("mobile:review:section-file-ids:null"),
 );
 
-const reviewGitSectionsByThreadKeyAtom = Atom.family((threadKey: string) =>
-  Atom.make(EMPTY_GIT_REVIEW_SECTIONS).pipe(
-    Atom.keepAlive,
-    Atom.withLabel(`mobile:review:git-sections:${threadKey}`),
-  ),
-);
-
-const reviewTurnDiffByThreadKeyAtom = Atom.family((threadKey: string) =>
-  Atom.make(EMPTY_REVIEW_TURN_DIFFS).pipe(
-    Atom.keepAlive,
-    Atom.withLabel(`mobile:review:turn-diffs:${threadKey}`),
-  ),
-);
-
 const reviewSelectedSectionIdByThreadKeyAtom = Atom.family((threadKey: string) =>
   Atom.make<string | null>(null).pipe(
     Atom.keepAlive,
     Atom.withLabel(`mobile:review:selected-section-id:${threadKey}`),
-  ),
-);
-
-const reviewAsyncStateByThreadKeyAtom = Atom.family((threadKey: string) =>
-  Atom.make(EMPTY_REVIEW_ASYNC_STATE).pipe(
-    Atom.keepAlive,
-    Atom.withLabel(`mobile:review:async-state:${threadKey}`),
   ),
 );
 
@@ -87,29 +51,26 @@ const reviewViewedFileIdsByThreadKeyAtom = Atom.family((threadKey: string) =>
   ),
 );
 
-const reviewParsedDiffBySectionCacheKeyAtom = Atom.family((cacheKey: string) =>
-  Atom.make<{ readonly diff: string | null; readonly parsed: ReviewParsedDiff } | null>(null).pipe(
-    Atom.keepAlive,
-    Atom.withLabel(`mobile:review:parsed-diffs:${cacheKey}`),
-  ),
-);
+export const MAX_CACHED_REVIEW_DIFFS = 8;
+// This bounds source string length, not the parsed or native heap size.
+export const MAX_CACHED_REVIEW_SOURCE_CHARACTERS = 4 * 1024 * 1024;
+
+const reviewParsedDiffCacheAtom = Atom.make(() =>
+  createReviewDiffCache<ReviewParsedDiff>({
+    empty: { kind: "empty" },
+    maxDiffs: MAX_CACHED_REVIEW_DIFFS,
+    maxCharacters: MAX_CACHED_REVIEW_SOURCE_CHARACTERS,
+  }),
+).pipe(Atom.keepAlive, Atom.withLabel("mobile:review:parsed-diffs"));
 
 export interface ReviewCacheForThread {
   readonly threadKey: string | null;
-  readonly gitSections: ReadonlyArray<ReviewDiffPreviewSource>;
-  readonly turnDiffById: Readonly<Record<string, string>>;
   readonly selectedSectionId: string | null;
-  readonly asyncState: ReviewAsyncState;
   readonly expandedFileIdsBySection: Readonly<Record<string, ReadonlyArray<string> | undefined>>;
   readonly revealedLargeFileIdsBySection: Readonly<
     Record<string, ReadonlyArray<string> | undefined>
   >;
   readonly viewedFileIdsBySection: Readonly<Record<string, ReadonlyArray<string> | undefined>>;
-}
-
-export interface ReviewAsyncState {
-  readonly loadingTurnIds: Readonly<Record<string, boolean>>;
-  readonly error: string | null;
 }
 
 function buildThreadKey(input: {
@@ -130,19 +91,10 @@ export function useReviewCacheForThread(input: {
   readonly threadId?: ThreadId;
 }): ReviewCacheForThread {
   const threadKey = buildThreadKey(input);
-  const gitSections = useAtomValue(
-    threadKey ? reviewGitSectionsByThreadKeyAtom(threadKey) : EMPTY_REVIEW_GIT_SECTIONS_ATOM,
-  );
-  const turnDiffById = useAtomValue(
-    threadKey ? reviewTurnDiffByThreadKeyAtom(threadKey) : EMPTY_REVIEW_TURN_DIFFS_ATOM,
-  );
   const selectedSectionId = useAtomValue(
     threadKey
       ? reviewSelectedSectionIdByThreadKeyAtom(threadKey)
       : EMPTY_REVIEW_SELECTED_SECTION_ID_ATOM,
-  );
-  const asyncState = useAtomValue(
-    threadKey ? reviewAsyncStateByThreadKeyAtom(threadKey) : EMPTY_REVIEW_ASYNC_STATE_ATOM,
   );
   const expandedFileIdsBySection = useAtomValue(
     threadKey
@@ -160,72 +112,27 @@ export function useReviewCacheForThread(input: {
 
   return {
     threadKey,
-    gitSections,
-    turnDiffById,
     selectedSectionId,
-    asyncState,
     expandedFileIdsBySection,
     revealedLargeFileIdsBySection,
     viewedFileIdsBySection,
   };
 }
 
-export function setReviewGitSections(
-  threadKey: string,
-  sections: ReadonlyArray<ReviewDiffPreviewSource>,
+/** Opens the thread's review on a section, as a file link's Open diff does before navigating. */
+export function setReviewSelectedSectionIdForThread(
+  ref: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId },
+  sectionId: string,
 ): void {
-  appAtomRegistry.set(reviewGitSectionsByThreadKeyAtom(threadKey), sections);
-}
-
-export function setReviewTurnDiff(threadKey: string, sectionId: string, diff: string): void {
-  const atom = reviewTurnDiffByThreadKeyAtom(threadKey);
-  const current = appAtomRegistry.get(atom);
-  appAtomRegistry.set(atom, {
-    ...current,
-    [sectionId]: diff,
-  });
+  const threadKey = buildThreadKey(ref);
+  if (threadKey) setReviewSelectedSectionId(threadKey, sectionId);
 }
 
 export function setReviewSelectedSectionId(threadKey: string, sectionId: string | null): void {
+  // A line selection belongs to the section it was made in; switching away drops it, so
+  // switching back does not bring back a range over lines that may have changed.
+  clearReviewCommentTarget();
   appAtomRegistry.set(reviewSelectedSectionIdByThreadKeyAtom(threadKey), sectionId);
-}
-
-function updateReviewAsyncState(
-  threadKey: string,
-  update: (current: ReviewAsyncState) => ReviewAsyncState,
-): void {
-  const atom = reviewAsyncStateByThreadKeyAtom(threadKey);
-  appAtomRegistry.set(atom, update(appAtomRegistry.get(atom)));
-}
-
-export function setReviewTurnDiffLoading(
-  threadKey: string,
-  sectionId: string,
-  isLoading: boolean,
-): void {
-  updateReviewAsyncState(threadKey, (current) => {
-    const loadingTurnIds = { ...current.loadingTurnIds };
-    if (isLoading) {
-      loadingTurnIds[sectionId] = true;
-    } else {
-      delete loadingTurnIds[sectionId];
-    }
-    return {
-      ...current,
-      loadingTurnIds,
-    };
-  });
-}
-
-export function setReviewAsyncError(threadKey: string, error: string | null): void {
-  updateReviewAsyncState(threadKey, (current) => ({
-    ...current,
-    error,
-  }));
-}
-
-export function getReviewAsyncStateSnapshot(threadKey: string): ReviewAsyncState {
-  return appAtomRegistry.get(reviewAsyncStateByThreadKeyAtom(threadKey));
 }
 
 export function updateReviewExpandedFileIds(
@@ -234,20 +141,6 @@ export function updateReviewExpandedFileIds(
   update: (current: ReadonlyArray<string> | undefined) => ReadonlyArray<string> | undefined,
 ): void {
   const atom = reviewExpandedFileIdsByThreadKeyAtom(threadKey);
-  const current = appAtomRegistry.get(atom);
-  const nextValue = update(current[sectionId]);
-  appAtomRegistry.set(atom, {
-    ...current,
-    [sectionId]: nextValue,
-  });
-}
-
-export function updateReviewRevealedLargeFileIds(
-  threadKey: string,
-  sectionId: string,
-  update: (current: ReadonlyArray<string> | undefined) => ReadonlyArray<string> | undefined,
-): void {
-  const atom = reviewRevealedLargeFileIdsByThreadKeyAtom(threadKey);
   const current = appAtomRegistry.get(atom);
   const nextValue = update(current[sectionId]);
   appAtomRegistry.set(atom, {
@@ -274,23 +167,19 @@ export function getCachedReviewParsedDiff(input: {
   readonly threadKey: string | null;
   readonly sectionId: string | null;
   readonly diff: string | null | undefined;
+  readonly resolve?: MessageResolver;
+  readonly locale: string;
 }): ReviewParsedDiff {
+  const resolve = input.resolve ?? mSource;
   if (!input.threadKey || !input.sectionId) {
-    return buildReviewParsedDiff(input.diff, input.sectionId ?? "mobile-review");
+    return buildReviewParsedDiff(input.diff, input.sectionId ?? "mobile-review", resolve);
   }
 
-  const cacheKey = buildSectionCacheKey(input.threadKey, input.sectionId);
-  const normalizedDiff = input.diff?.trim() ?? null;
-  const atom = reviewParsedDiffBySectionCacheKeyAtom(cacheKey);
-  const cached = appAtomRegistry.get(atom);
-  if (cached && cached.diff === normalizedDiff) {
-    return cached.parsed;
-  }
-
-  const parsed = buildReviewParsedDiff(input.diff, input.sectionId);
-  appAtomRegistry.set(atom, {
-    diff: normalizedDiff,
-    parsed,
+  const sectionId = input.sectionId;
+  return appAtomRegistry.get(reviewParsedDiffCacheAtom).getOrParse({
+    key: buildSectionCacheKey(input.threadKey, sectionId),
+    text: input.diff,
+    locale: input.locale,
+    parse: () => buildReviewParsedDiff(input.diff, sectionId, resolve),
   });
-  return parsed;
 }

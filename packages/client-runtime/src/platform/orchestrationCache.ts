@@ -1,68 +1,54 @@
+import { EnvironmentId, ThreadId } from "@notcodex/contracts/baseSchemas";
 import {
-  EnvironmentId,
-  OrchestrationShellSnapshot,
-  OrchestrationThreadDetailSnapshot,
-  ThreadId,
-} from "@notcodex/contracts";
+  OrchestrationV2ShellSnapshotJson,
+  OrchestrationV2ThreadDetailSnapshot,
+  OrchestrationV2ThreadProjectionJson,
+} from "@notcodex/contracts/orchestrationV2";
+import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-// V1 snapshots without an origin are still useful offline. Only a complete
-// server snapshot can establish an origin. A replay never renews its age.
-export const SHELL_SNAPSHOT_CACHE_SCHEMA_VERSION = 1;
+// 3 can hold rows whose thread `group` an older decoder dropped; replay never resends it.
+export const ORCHESTRATION_CACHE_SCHEMA_VERSION = 4 as const;
+// Older caches may contain human turns that bypassed server history budgets.
+// 7 can hold deferred-turn folds, which a client that reads only 5 would open as work-only folds.
+export const ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION = 7 as const;
+
+/**
+ * The server snapshot the cached rows descend from. Written only for rows that have one, so a
+ * cache from before it existed decodes and never resumes.
+ */
 export const ShellCacheOrigin = Schema.Struct({
   serverVersion: Schema.String,
-  databaseMigration: Schema.Int,
-  snapshotAt: Schema.Int,
+  databaseMigration: Schema.NullOr(Schema.Int),
+  omitIdleSubagents: Schema.Boolean,
+  omitOlderSettled: Schema.Boolean,
+  /** Epoch milliseconds of that snapshot; replay does not renew it. */
+  snapshotAt: Schema.Number,
 });
 export type ShellCacheOrigin = typeof ShellCacheOrigin.Type;
-export type CachedShellSnapshot = OrchestrationShellSnapshot & {
-  readonly origin?: ShellCacheOrigin;
-};
 
-const StoredShellSnapshot = Schema.Struct({
-  schemaVersion: Schema.Literal(SHELL_SNAPSHOT_CACHE_SCHEMA_VERSION),
+export const StoredOrchestrationShellSnapshot = Schema.Struct({
+  schemaVersion: Schema.Literal(ORCHESTRATION_CACHE_SCHEMA_VERSION),
   environmentId: EnvironmentId,
-  snapshot: OrchestrationShellSnapshot,
+  snapshot: OrchestrationV2ShellSnapshotJson,
   origin: Schema.optionalKey(ShellCacheOrigin),
 });
-const StoredShellSnapshotJson = Schema.fromJsonString(StoredShellSnapshot);
-export const decodeStoredShellSnapshot = Schema.decodeUnknownEffect(StoredShellSnapshotJson);
-export const encodeStoredShellSnapshot = Schema.encodeEffect(StoredShellSnapshotJson);
-export function cachedShellForEnvironment(
-  stored: typeof StoredShellSnapshot.Type,
-  environmentId: EnvironmentId,
-): Option.Option<CachedShellSnapshot> {
-  if (stored.environmentId !== environmentId) return Option.none();
-  return Option.some(
-    stored.origin ? { ...stored.snapshot, origin: stored.origin } : stored.snapshot,
-  );
-}
 
-export const THREAD_SNAPSHOT_CACHE_SCHEMA_VERSION = 3;
-const StoredThreadSnapshot = Schema.Struct({
-  schemaVersion: Schema.Literal(THREAD_SNAPSHOT_CACHE_SCHEMA_VERSION),
+export const StoredOrchestrationThreadSnapshot = Schema.Struct({
+  // 5 predates deferred-turn folds, so it still reads.
+  schemaVersion: Schema.Literals([5, ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION]),
   environmentId: EnvironmentId,
   threadId: ThreadId,
-  snapshot: OrchestrationThreadDetailSnapshot,
+  snapshot: OrchestrationV2ThreadDetailSnapshot.mapFields((fields) => ({
+    ...fields,
+    projection: OrchestrationV2ThreadProjectionJson,
+  })),
 });
-const StoredThreadSnapshotJson = Schema.fromJsonString(StoredThreadSnapshot);
-export const decodeStoredThreadSnapshot = Schema.decodeUnknownEffect(StoredThreadSnapshotJson);
-export const encodeStoredThreadSnapshot = Schema.encodeEffect(StoredThreadSnapshotJson);
 
-// Both stores encode this header before the thread body. Avoid decoding an entire
-// conversation on the UI thread or comparing cursors from different event logs.
-// Leave unknown layouts to the foreground reader.
-export function canSaveIdlePage(
-  raw: unknown,
-  environmentId: EnvironmentId,
-  snapshot: OrchestrationThreadDetailSnapshot,
+export function decodeOrDiscardOrchestrationCache<A, E, R, E2, R2>(
+  decode: Effect.Effect<Option.Option<A>, E, R>,
+  discard: Effect.Effect<void, E2, R2>,
 ) {
-  if (!snapshot.eventLogId) return false;
-  if (raw === undefined) return true;
-  if (typeof raw !== "string") return false;
-  const header = `{"schemaVersion":${THREAD_SNAPSHOT_CACHE_SCHEMA_VERSION},"environmentId":${JSON.stringify(environmentId)},"threadId":${JSON.stringify(snapshot.thread.id)},"snapshot":{"eventLogId":${JSON.stringify(snapshot.eventLogId)},"snapshotSequence":`;
-  if (!raw.startsWith(header)) return false;
-  const sequence = /^(\d+),/.exec(raw.slice(header.length, header.length + 18));
-  return sequence !== null && Number(sequence[1]) < snapshot.snapshotSequence;
+  return decode.pipe(Effect.catch(() => discard.pipe(Effect.as(Option.none<A>()))));
 }

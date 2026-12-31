@@ -1,0 +1,14 @@
+{
+  "applinks": {
+    "details": [
+      {
+        "appIDs": [
+          "XXXXXXXXXX.com.notcodex.notcodex",
+          "XXXXXXXXXX.com.notcodex.notcodex.preview",
+          "XXXXXXXXXX.com.notcodex.notcodex.dev"
+        ],
+        "components": [{ "/": "/threads/*" }]
+      }
+    ]
+  }
+}

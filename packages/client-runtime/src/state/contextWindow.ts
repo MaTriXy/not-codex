@@ -1,19 +1,30 @@
+import type { ModelSelection } from "@notcodex/contracts/modelSelection";
+import type {
+  OrchestrationV2ProviderTurn,
+  OrchestrationV2ProviderTurnTokenUsage,
+  OrchestrationV2ProviderThread,
+} from "@notcodex/contracts/orchestrationV2";
+import type { ThreadTokenUsageSnapshot } from "@notcodex/contracts/providerRuntime";
+import type { ServerProvider } from "@notcodex/contracts/server";
+import { resolveIdleCompaction, type ServerSettings } from "@notcodex/contracts/settings";
 import {
-  hasDismissedResumeCompaction,
+  CLAUDE_RESUME_COMPACTION_NEVER_ANSWER,
+  isClaudeResumeCompactionQuestion,
   resumeCompactionAvailableAtMs,
 } from "@notcodex/shared/claudeCompaction";
-import type { OrchestrationThreadActivity, ThreadTokenUsageSnapshot } from "@notcodex/contracts";
+import * as DateTime from "effect/DateTime";
 
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return value && typeof value === "object" ? (value as Record<string, unknown>) : null;
-}
+import { resolvePendingHandoff } from "../handoff.ts";
+import type { ThreadStructure, ThreadStructureTurnItem } from "./models.ts";
+
+export { resumeCompactionAvailableAtMs };
+
+// A typed `/compact`, with or without instructions, is already the compaction. Queueing a
+// bare one ahead of it would run an uninstructed compaction first and charge for two.
+export const COMPACT_COMMAND_PATTERN = /^\/compact(?:\s|$)/i;
 
 function asFiniteNumber(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
-}
-
-function asBoolean(value: unknown): boolean | null {
-  return typeof value === "boolean" ? value : null;
 }
 
 type NullableContextWindowUsage = {
@@ -23,141 +34,344 @@ type NullableContextWindowUsage = {
 };
 
 export type ContextWindowSnapshot = NullableContextWindowUsage & {
-  /** Tokens that fit before the agent compacts, or the model limit when it does not say. */
-  readonly effectiveMaxTokens: number | null;
   readonly remainingTokens: number | null;
   readonly usedPercentage: number | null;
   readonly remainingPercentage: number | null;
   readonly updatedAt: string;
 };
 
-/**
- * The limit that ends the current context: the automatic compaction point when
- * the provider reports one below the model limit, otherwise the model limit.
- */
-export function effectiveContextLimit(usage: {
-  readonly maxTokens: number | null;
-  readonly autoCompactThreshold: number | null;
-}): number | null {
-  const limits = [usage.maxTokens, usage.autoCompactThreshold].filter(
-    (limit): limit is number => limit !== null && limit > 0,
+/** Provider turns outside rewound runs, whose usage describes context the conversation dropped. */
+export function keptProviderTurns(
+  projection: Pick<ThreadStructure, "providerTurns" | "runs" | "attempts">,
+): ThreadStructure["providerTurns"] {
+  const rolledBackRuns = new Set(
+    projection.runs.filter((run) => run.status === "rolled_back").map((run) => run.id),
   );
-  return limits.length > 0 ? Math.min(...limits) : null;
+  if (rolledBackRuns.size === 0) return projection.providerTurns;
+  const discardedAttempts = new Set(
+    projection.attempts
+      .filter((attempt) => rolledBackRuns.has(attempt.runId))
+      .map((attempt) => attempt.id),
+  );
+  return projection.providerTurns.filter(
+    (turn) => turn.runAttemptId === null || !discardedAttempts.has(turn.runAttemptId),
+  );
 }
 
-/** Map a provider driver kind to a user-facing display name. */
-export function formatProviderDisplayName(provider: string | null | undefined): string {
-  if (!provider) return "This agent";
-  switch (provider) {
-    case "claudeAgent":
-    case "claude":
-      return "Claude";
-    case "codex":
-      return "Codex";
-    case "cursor":
-      return "Cursor";
-    case "opencode":
-      return "OpenCode";
-    case "pi":
-      return "Pi";
-    default: {
-      // Title-case unknown driver kinds so they read reasonably.
-      const trimmed = provider.replace(/Agent$/i, "").trim();
-      if (trimmed.length === 0) return provider;
-      return trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
+/**
+ * Newest report by timestamp among the active provider thread's turns, since a provider switch leaves
+ * the previous provider's report behind. Without an active provider thread, every turn is a candidate.
+ */
+export function latestProviderTurnTokenUsage(
+  turns: ReadonlyArray<Pick<OrchestrationV2ProviderTurn, "providerThreadId" | "tokenUsage">>,
+  projection?: Pick<ThreadStructure, "thread" | "contextTransfers"> | null,
+  providerThread?: Pick<OrchestrationV2ProviderThread, "id" | "contextUsage"> | null,
+): OrchestrationV2ProviderTurnTokenUsage | null {
+  let latest: OrchestrationV2ProviderTurnTokenUsage | null = null;
+  let latestMs = 0;
+  for (const { providerThreadId, tokenUsage } of turns) {
+    if (tokenUsage === undefined) continue;
+    if (providerThread != null && providerThreadId !== providerThread.id) continue;
+    const ms = Date.parse(tokenUsage.updatedAt);
+    // Ties go to the later entry, since live upserts append.
+    if (latest === null || ms >= latestMs) {
+      latest = tokenUsage;
+      latestMs = ms;
     }
   }
+  if (latest !== null || projection == null || providerThread?.contextUsage != null) return latest;
+  const forkedFrom = projection.thread.forkedFrom;
+  if (forkedFrom?.type !== "run") return null;
+  return (
+    projection.contextTransfers.find(
+      (transfer) =>
+        transfer.type === "fork" &&
+        transfer.targetThreadId === projection.thread.id &&
+        transfer.sourceThreadId === forkedFrom.threadId &&
+        transfer.sourcePoint.runId === forkedFrom.runId &&
+        transfer.sourceProviderInstanceId === projection.thread.modelSelection.instanceId &&
+        (transfer.status === "pending" || transfer.resolution?.strategy === "native_fork"),
+    )?.sourceTokenUsage ?? null
+  );
+}
+
+type CompactionItem = Extract<ThreadStructureTurnItem, { readonly type: "compaction" }>;
+
+// A retired provider thread's items say nothing about the active conversation.
+function isRetiredProviderThreadItem(
+  item: CompactionItem,
+  providerThread: Pick<OrchestrationV2ProviderThread, "id"> | null | undefined,
+): boolean {
+  return (
+    providerThread != null &&
+    item.providerThreadId != null &&
+    item.providerThreadId !== providerThread.id
+  );
+}
+
+function compactionSnapshot(
+  item: CompactionItem,
+  maxTokens: number | null,
+  updatedAt: string,
+): ContextWindowSnapshot | null {
+  const usedTokens = asFiniteNumber(item.afterTokenCount);
+  if (usedTokens === null || usedTokens < 0) return null;
+  const usedPercentage =
+    maxTokens !== null && maxTokens > 0 ? Math.min(100, (usedTokens / maxTokens) * 100) : null;
+  return {
+    usedTokens,
+    totalProcessedTokens: asFiniteNumber(item.beforeTokenCount),
+    maxTokens,
+    remainingTokens: maxTokens !== null ? Math.max(0, Math.round(maxTokens - usedTokens)) : null,
+    usedPercentage,
+    remainingPercentage: usedPercentage !== null ? Math.max(0, 100 - usedPercentage) : null,
+    inputTokens: null,
+    cachedInputTokens: null,
+    outputTokens: null,
+    reasoningOutputTokens: null,
+    lastUsedTokens: null,
+    lastInputTokens: null,
+    lastCachedInputTokens: null,
+    lastOutputTokens: null,
+    lastReasoningOutputTokens: null,
+    toolUses: null,
+    durationMs: null,
+    compactsAutomatically: true,
+    autoCompactThreshold: null,
+    cost: null,
+    updatedAt,
+  };
 }
 
 export function deriveLatestContextWindowSnapshot(
-  activities: ReadonlyArray<OrchestrationThreadActivity>,
+  entries: ReadonlyArray<{
+    readonly item: ThreadStructureTurnItem;
+  }>,
+  liveUsage?: OrchestrationV2ProviderTurnTokenUsage | null,
+  providerThread?: Pick<OrchestrationV2ProviderThread, "id" | "contextUsage" | "updatedAt"> | null,
 ): ContextWindowSnapshot | null {
-  for (let index = activities.length - 1; index >= 0; index -= 1) {
-    const activity = activities[index];
-    if (activity?.kind === "context.fresh-session" || activity?.kind === "context.handoff")
-      return null;
-    if (!activity || activity.kind !== "context-window.updated") {
-      continue;
+  const latestCompletedCompaction = entries.findLast(
+    (entry): entry is { readonly item: CompactionItem } =>
+      entry.item.type === "compaction" &&
+      entry.item.status === "completed" &&
+      !isRetiredProviderThreadItem(entry.item, providerThread),
+  )?.item;
+  const usageUpdatedAt =
+    liveUsage?.updatedAt ??
+    (providerThread?.contextUsage != null ? DateTime.formatIso(providerThread.updatedAt) : null);
+  if (latestCompletedCompaction !== undefined) {
+    const compactedAt = DateTime.formatIso(
+      latestCompletedCompaction.completedAt ?? latestCompletedCompaction.updatedAt,
+    );
+    // Usage reported before the compaction describes the context it just discarded; usage at
+    // the same instant is the provider's own post-compaction report.
+    if (usageUpdatedAt === null || Date.parse(compactedAt) > Date.parse(usageUpdatedAt)) {
+      return compactionSnapshot(
+        latestCompletedCompaction,
+        liveUsage?.maxTokens ?? asFiniteNumber(providerThread?.contextUsage?.maxTokens),
+        compactedAt,
+      );
     }
+  }
 
-    const payload = asRecord(activity.payload);
-    const usedTokens = asFiniteNumber(payload?.usedTokens);
-    if (usedTokens === null || usedTokens < 0) {
-      continue;
-    }
-
-    const maxTokens = asFiniteNumber(payload?.maxTokens);
-    const autoCompactThreshold = asFiniteNumber(payload?.autoCompactThreshold);
-    const effectiveMaxTokens = effectiveContextLimit({ maxTokens, autoCompactThreshold });
+  if (liveUsage != null) {
+    const usedTokens = Math.max(0, liveUsage.usedTokens);
+    const maxTokens = liveUsage.maxTokens ?? null;
     const usedPercentage =
-      effectiveMaxTokens !== null ? Math.min(100, (usedTokens / effectiveMaxTokens) * 100) : null;
+      maxTokens !== null && maxTokens > 0 ? Math.min(100, (usedTokens / maxTokens) * 100) : null;
     const remainingTokens =
-      effectiveMaxTokens !== null ? Math.max(0, Math.round(effectiveMaxTokens - usedTokens)) : null;
+      maxTokens !== null ? Math.max(0, Math.round(maxTokens - usedTokens)) : null;
     const remainingPercentage = usedPercentage !== null ? Math.max(0, 100 - usedPercentage) : null;
-
     return {
       usedTokens,
-      totalProcessedTokens: asFiniteNumber(payload?.totalProcessedTokens),
+      totalProcessedTokens: null,
       maxTokens,
-      effectiveMaxTokens,
       remainingTokens,
       usedPercentage,
       remainingPercentage,
-      inputTokens: asFiniteNumber(payload?.inputTokens),
-      cachedInputTokens: asFiniteNumber(payload?.cachedInputTokens),
-      outputTokens: asFiniteNumber(payload?.outputTokens),
-      reasoningOutputTokens: asFiniteNumber(payload?.reasoningOutputTokens),
-      lastUsedTokens: asFiniteNumber(payload?.lastUsedTokens),
-      lastInputTokens: asFiniteNumber(payload?.lastInputTokens),
-      lastCachedInputTokens: asFiniteNumber(payload?.lastCachedInputTokens),
-      lastOutputTokens: asFiniteNumber(payload?.lastOutputTokens),
-      lastReasoningOutputTokens: asFiniteNumber(payload?.lastReasoningOutputTokens),
-      toolUses: asFiniteNumber(payload?.toolUses),
-      durationMs: asFiniteNumber(payload?.durationMs),
-      compactsAutomatically: asBoolean(payload?.compactsAutomatically) ?? false,
-      autoCompactThreshold,
-      promptCacheTtlMs: asFiniteNumber(payload?.promptCacheTtlMs),
-      promptCacheExpiresAt:
-        typeof payload?.promptCacheExpiresAt === "string" ? payload.promptCacheExpiresAt : null,
-      updatedAt: activity.createdAt,
+      inputTokens: liveUsage.inputTokens ?? null,
+      cachedInputTokens: liveUsage.cachedInputTokens ?? null,
+      outputTokens: liveUsage.outputTokens ?? null,
+      reasoningOutputTokens: liveUsage.reasoningOutputTokens ?? null,
+      lastUsedTokens: null,
+      lastInputTokens: null,
+      lastCachedInputTokens: null,
+      lastOutputTokens: null,
+      lastReasoningOutputTokens: null,
+      toolUses: null,
+      durationMs: null,
+      compactsAutomatically: true,
+      autoCompactThreshold: liveUsage.autoCompactThreshold ?? null,
+      cost: null,
+      updatedAt: liveUsage.updatedAt,
     };
+  }
+  const providerUsage = providerThread?.contextUsage;
+  const providerUsageUpdatedAt = providerThread?.updatedAt;
+  if (
+    providerUsage !== null &&
+    providerUsage !== undefined &&
+    providerUsageUpdatedAt !== undefined
+  ) {
+    const maxTokens = asFiniteNumber(providerUsage.maxTokens);
+    const usedTokens = providerUsage.usedTokens;
+    const usedPercentage =
+      maxTokens !== null && maxTokens > 0 ? Math.min(100, (usedTokens / maxTokens) * 100) : null;
+    return {
+      usedTokens,
+      totalProcessedTokens: asFiniteNumber(providerUsage.totalProcessedTokens),
+      maxTokens,
+      remainingTokens: maxTokens === null ? null : Math.max(0, Math.round(maxTokens - usedTokens)),
+      usedPercentage,
+      remainingPercentage: usedPercentage === null ? null : Math.max(0, 100 - usedPercentage),
+      inputTokens: asFiniteNumber(providerUsage.inputTokens),
+      cachedInputTokens: asFiniteNumber(providerUsage.cachedInputTokens),
+      outputTokens: asFiniteNumber(providerUsage.outputTokens),
+      reasoningOutputTokens: asFiniteNumber(providerUsage.reasoningOutputTokens),
+      lastUsedTokens: asFiniteNumber(providerUsage.lastUsedTokens),
+      lastInputTokens: asFiniteNumber(providerUsage.lastInputTokens),
+      lastCachedInputTokens: asFiniteNumber(providerUsage.lastCachedInputTokens),
+      lastOutputTokens: asFiniteNumber(providerUsage.lastOutputTokens),
+      lastReasoningOutputTokens: asFiniteNumber(providerUsage.lastReasoningOutputTokens),
+      toolUses: asFiniteNumber(providerUsage.toolUses),
+      durationMs: asFiniteNumber(providerUsage.durationMs),
+      compactsAutomatically: providerUsage.compactsAutomatically ?? null,
+      cost: providerUsage.cost ?? null,
+      autoCompactThreshold: providerUsage.autoCompactThreshold ?? null,
+      updatedAt: DateTime.formatIso(providerUsageUpdatedAt),
+    };
+  }
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    const item = entries[index]?.item;
+    if (item?.type !== "compaction" || isRetiredProviderThreadItem(item, providerThread)) {
+      continue;
+    }
+    const snapshot = compactionSnapshot(
+      item,
+      null,
+      DateTime.formatIso(item.startedAt ?? item.updatedAt),
+    );
+    if (snapshot !== null) return snapshot;
   }
 
   return null;
 }
 
-export function formatContextWindowTokens(value: number | null): string {
-  if (value === null || !Number.isFinite(value)) {
-    return "0";
-  }
-  if (value < 1_000) {
-    return `${Math.round(value)}`;
-  }
-  if (value < 10_000) {
-    return `${(value / 1_000).toFixed(1).replace(/\.0$/, "")}k`;
-  }
-  if (value < 1_000_000) {
-    return `${Math.round(value / 1_000)}k`;
-  }
-  return `${(value / 1_000_000).toFixed(1).replace(/\.0$/, "")}m`;
+export function hasDismissedResumeCompaction(
+  activities: ReadonlyArray<{ readonly kind: string; readonly payload: unknown }>,
+): boolean {
+  return activities.some((activity) => {
+    if (activity.kind !== "user-input.resolved") return false;
+    const payload = activity.payload;
+    if (!payload || typeof payload !== "object") return false;
+    const answers = (payload as { readonly answers?: unknown }).answers;
+    if (!answers || typeof answers !== "object" || Array.isArray(answers)) return false;
+
+    return Object.entries(answers).some(
+      ([question, answer]) =>
+        isClaudeResumeCompactionQuestion(question) &&
+        answer === CLAUDE_RESUME_COMPACTION_NEVER_ANSWER,
+    );
+  });
 }
 
-/** Determine the deadline once per idle history, independent of composer keystrokes. */
-export function compactBeforeSendOffer(
-  activities: ReadonlyArray<OrchestrationThreadActivity>,
-  lastUserText: string | undefined,
-  turnId: OrchestrationThreadActivity["turnId"],
-) {
-  if (!turnId || !lastUserText || /^\/compact(?:\s|$)/iu.test(lastUserText.trim())) return null;
-  const usage = deriveLatestContextWindowSnapshot(activities);
-  if (!usage) return null;
-  const deadline = resumeCompactionAvailableAtMs({ provider: "claudeAgent", ...usage });
-  if (deadline === null || hasDismissedResumeCompaction(activities)) return null;
-  const report = activities.findLast(
-    (activity) =>
-      activity.kind === "context-window.updated" || activity.kind === "context-compaction",
+export function shouldOfferResumeCompaction(input: {
+  readonly provider: string | null | undefined;
+  readonly usedTokens: number | null | undefined;
+  readonly updatedAt: string | null | undefined;
+  readonly promptCacheTtlMs?: number | undefined;
+  readonly now: string;
+}): boolean {
+  const availableAt = resumeCompactionAvailableAtMs(input);
+  const now = Date.parse(input.now);
+  return availableAt !== null && Number.isFinite(now) && now >= availableAt;
+}
+
+/**
+ * The tokens a plain send into an idle thread compacts first, as web's composer does under
+ * "When you return", or null when it sends as is. Web reads the same state for its "Compact and
+ * send" button. A send that hands off to another conversation starts that one fresh, so only the
+ * resumed one counts.
+ */
+export function compactBeforeSendTokens(input: {
+  readonly projection: Pick<
+    ThreadStructure,
+    | "thread"
+    | "contextTransfers"
+    | "providerThreads"
+    | "providerTurns"
+    | "runtimeRequests"
+    | "runs"
+    | "attempts"
+    | "visibleTurnItems"
+  >;
+  readonly visibleTurnItems: ReadonlyArray<{ readonly item: ThreadStructureTurnItem }>;
+  readonly selection: ModelSelection;
+  readonly providers: ReadonlyArray<ServerProvider>;
+  readonly settings: Pick<
+    ServerSettings,
+    "providerInstances" | "compactIdleThreads" | "idleCompaction"
+  >;
+  readonly text: string;
+  readonly threadIdle: boolean;
+  readonly now: string;
+}): number | null {
+  const { projection } = input;
+  const provider = input.providers.find((entry) => entry.instanceId === input.selection.instanceId);
+  if (
+    provider === undefined ||
+    !input.threadIdle ||
+    COMPACT_COMMAND_PATTERN.test(input.text) ||
+    resolveIdleCompaction(input.settings, provider.instanceId) === "off" ||
+    !provider.slashCommands.some((command) => command.name === "compact") ||
+    resolvePendingHandoff(projection, input.selection, input.providers) !== null ||
+    projection.runtimeRequests.some((request) => request.status === "pending") ||
+    projection.runs.some((run) => run.status === "queued" && run.queueHeld === true) ||
+    (!input.visibleTurnItems.some(
+      ({ item }) =>
+        item.type === "user_message" &&
+        (item.text.trim().toLowerCase() !== "/compact" || item.attachments.length > 0),
+    ) &&
+      !projection.runs.some(
+        (run) =>
+          run.status !== "rolled_back" &&
+          run.startedAt !== null &&
+          !input.visibleTurnItems.some(
+            ({ item }) => item.type === "user_message" && item.runId === run.id,
+          ),
+      )) ||
+    hasDismissedResumeCompaction(
+      projection.runtimeRequests
+        .filter((request) => request.kind === "user_input" && request.status === "resolved")
+        .map((request) => ({ kind: "user-input.resolved", payload: { answers: request.answers } })),
+    )
+  ) {
+    return null;
+  }
+  const activeProviderThreadId = projection.thread.activeProviderThreadId;
+  const providerThread = projection.providerThreads.find(
+    (thread) => thread.id === activeProviderThreadId,
   );
-  if (report?.kind !== "context-window.updated") return null;
-  if (report?.turnId !== turnId) return null;
-  return { tokens: usage.usedTokens, deadline, turnId };
+  const liveUsage = latestProviderTurnTokenUsage(
+    keptProviderTurns(projection).filter(
+      (turn) => turn.providerThreadId === activeProviderThreadId,
+    ),
+    input.selection.instanceId === projection.thread.modelSelection.instanceId ? projection : null,
+    providerThread,
+  );
+  const contextWindow = deriveLatestContextWindowSnapshot(
+    input.visibleTurnItems,
+    liveUsage,
+    providerThread,
+  );
+  return contextWindow !== null &&
+    shouldOfferResumeCompaction({
+      provider: provider.driver,
+      usedTokens: contextWindow.usedTokens,
+      updatedAt: contextWindow.updatedAt,
+      promptCacheTtlMs: liveUsage?.promptCacheTtlMs,
+      now: input.now,
+    })
+    ? contextWindow.usedTokens
+    : null;
 }

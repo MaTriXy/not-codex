@@ -1,136 +1,120 @@
+import type { EnvironmentTheme } from "@notcodex/contracts/server";
+import * as Equal from "effect/Equal";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import "culori/css";
-import { converter, parse } from "culori/fn";
+import * as Atom from "effect/reactivity/Atom";
+import { msg } from "gt-react";
 
-export const NOT_CODEX_THEME_ID = "not-codex" as const;
-export const NOT_CODEX_THEME_LABEL = "Not Codex";
-export const GROVE_THEME_ID = "grove" as const;
-export const GROVE_THEME_LABEL = "Grove";
-export const OCEAN_THEME_ID = "ocean" as const;
-export const OCEAN_THEME_LABEL = "Ocean";
-export const EMBER_THEME_ID = "ember" as const;
-export const EMBER_THEME_LABEL = "Ember";
-export const IRIS_THEME_ID = "iris" as const;
-export const IRIS_THEME_LABEL = "Iris";
-export const THEME_FILE_VERSION = 1 as const;
+import type { MessageResolver } from "./i18n/messages";
+import {
+  canonicalizeThemeDefinition as canonicalizeSharedThemeDefinition,
+  createVividThemeColors,
+  formatThemeColorNumber,
+  getDefaultThemeColors,
+  getStandardThemeColors,
+  isThemeColor,
+  mixThemeRgbColors,
+  parseThemeColor,
+  solveOklchLightness,
+  themeContrastRatio,
+  themeOklchToRgb,
+  themeRelativeLuminance,
+  themeRgbToHexColor,
+  toCanonicalThemeColor,
+  THEME_BLACK_FOREGROUND,
+  THEME_WHITE_FOREGROUND,
+  type ThemeRgbColor,
+} from "@notcodex/shared/themeColors";
+import {
+  getThemeColorsForMode,
+  getThemeModes,
+  isRecord,
+  isReservedThemeId,
+  isThemeAppearance,
+  isThemeCss,
+  isThemeId,
+  isThemeLabel,
+  parseThemeCollection,
+  parseThemeFile as parseSharedThemeFile,
+  parseThemeSyntax,
+  THEME_FILE_VERSION,
+  type ThemeFile,
+} from "@notcodex/shared/themeFile";
+import {
+  BUILT_IN_THEMES,
+  EMBER_THEME,
+  GROVE_THEME,
+  IRIS_THEME,
+  OCEAN_THEME,
+  PLUM_THEME,
+  RESERVED_THEME_IDS,
+  APP_THEME_VARIABLES,
+  THEME_COLOR_ROLES,
+  type ThemeAppearance,
+  type ThemeColorRole,
+  type ThemeColors,
+  type ThemeDefinition,
+  type ThemeSyntax,
+  type ThemeVariants,
+} from "@notcodex/shared/themePalettes";
+import {
+  CONTEXT_CHIP_ACCENTS,
+  contextChipColorVariable,
+  type ContextChipAccentKind,
+} from "./lib/contextChipAccents";
+
+import {
+  markedTextEnglish,
+  translatableError,
+  type MarkedText,
+} from "@notcodex/client-runtime/errors";
+import { appAtomRegistry, subscribeAtomChanges } from "./rpc/atomRegistry";
+import { applyThemeBackground } from "./themeBackground";
+import { applyThemeCss } from "./themeCss";
+import { themeServerEnvironmentThemesAtom } from "./state/server";
+
+export { EMBER_THEME, GROVE_THEME, IRIS_THEME, OCEAN_THEME, PLUM_THEME, THEME_COLOR_ROLES };
+export type { ThemeAppearance, ThemeColorRole, ThemeColors, ThemeDefinition, ThemeVariants };
+export {
+  createVividThemeColors,
+  getStandardThemeColors,
+  isThemeColor,
+  themeColorToHex,
+  toCanonicalThemeColor,
+  updateThemeColorFamily,
+} from "@notcodex/shared/themeColors";
+export {
+  getThemeColorsForMode,
+  getThemeModes,
+  themeIdFromName,
+  THEME_FILE_VERSION,
+  withInstalledThemeId,
+} from "@notcodex/shared/themeFile";
+export type {
+  ThemeCollection,
+  ThemeColorOverrides,
+  ThemeFile,
+  ThemeVariantOverrides,
+} from "@notcodex/shared/themeFile";
+
+const PLUM_THEME_ID = "plum" as const;
+const GROVE_THEME_ID = "grove" as const;
+const OCEAN_THEME_ID = "ocean" as const;
+const EMBER_THEME_ID = "ember" as const;
+const IRIS_THEME_ID = "iris" as const;
 export const CUSTOM_THEMES_STORAGE_KEY = "notcodex:themes:v1";
 export const THEME_FOLLOW_SYSTEM_STORAGE_KEY = "notcodex:theme-follow-system";
 export const THEME_APPEARANCE_MODE_STORAGE_KEY = "notcodex:theme-appearance-mode";
 export const THEME_HALVES_STORAGE_KEY = "notcodex:theme-halves:v1";
+const ENVIRONMENT_THEMES_STORAGE_KEY = "notcodex:environment-themes:v1";
 
-const LEGACY_T3_CHAT_DARK_THEME_ID = "t3-chat-dark";
+const LEGACY_PLUM_DARK_THEME_ID = "plum-dark";
 
 export const ThemePreference = Schema.String;
 export type ThemePreference = typeof ThemePreference.Type;
 
-export const THEME_COLOR_ROLES = [
-  "canvas",
-  "chrome",
-  "toolbar",
-  "toolbarForeground",
-  "toolbarBorder",
-  "toolbarControl",
-  "toolbarControlForeground",
-  "toolbarControlHover",
-  "surface",
-  "surfaceRaised",
-  "surfaceOverlay",
-  "text",
-  "textMuted",
-  "border",
-  "input",
-  "focus",
-  "accent",
-  "accentForeground",
-  "secondary",
-  "secondaryForeground",
-  "muted",
-  "mutedForeground",
-  "placeholder",
-  "secondaryLabel",
-  "iconMuted",
-  "error",
-  "errorForeground",
-  "errorSurface",
-  "warning",
-  "warningForeground",
-  "warningSurface",
-  "update",
-  "updateForeground",
-  "updateSurface",
-  "accentSurface",
-  "accentSurfaceForeground",
-  "messageSurface",
-  "messageForeground",
-  "messageAction",
-  "messageActionForeground",
-  "messageActionHover",
-  "codeBackground",
-  "codeForeground",
-  "sidebar",
-  "sidebarForeground",
-  "sidebarMutedForeground",
-  "sidebarControlSurface",
-  "sidebarRowHover",
-  "sidebarRowActive",
-  "sidebarRowSelected",
-  "sidebarBorder",
-  "terminalBackground",
-  "terminalForeground",
-  "terminalCursor",
-  "terminalSelection",
-  "terminalScrollbar",
-  "terminalScrollbarHover",
-] as const;
-
-export type ThemeColorRole = (typeof THEME_COLOR_ROLES)[number];
 const THEME_COLOR_ROLE_SET: ReadonlySet<string> = new Set(THEME_COLOR_ROLES);
-export type ThemeAppearance = "light" | "dark";
-
-export type ThemeColors = Readonly<Record<ThemeColorRole, string>>;
-export type ThemeColorOverrides = Readonly<Partial<Record<ThemeColorRole, string>>>;
-export type ThemeVariants = Readonly<Partial<Record<ThemeAppearance, ThemeColors>>>;
-export type ThemeVariantOverrides = Readonly<Partial<Record<ThemeAppearance, ThemeColorOverrides>>>;
 export type ThemePreferenceMode = ThemeAppearance | "system";
-export type ThemeCollection = Readonly<{ id: string; label: string }>;
-export type ThemeDefinition = Readonly<{
-  id: string;
-  label: string;
-  appearance: ThemeAppearance;
-  colors: ThemeColors;
-  variants?: ThemeVariants;
-  /** Groups related imported variants into one library card. */
-  collection?: ThemeCollection;
-  /** True when the palette was generated by the guided editor from its
-   * canvas and accent; such themes reopen in guided mode. */
-  managed?: boolean;
-}>;
-export type ThemeFile = Readonly<{
-  version: typeof THEME_FILE_VERSION;
-  id: string;
-  name: string;
-  appearance: ThemeAppearance;
-  colors: ThemeColorOverrides;
-  variants?: ThemeVariantOverrides;
-  collection?: ThemeCollection;
-  managed?: boolean;
-}>;
-
-const RESERVED_THEME_IDS = new Set([
-  "system",
-  "light",
-  "dark",
-  NOT_CODEX_THEME_ID,
-  GROVE_THEME_ID,
-  OCEAN_THEME_ID,
-  EMBER_THEME_ID,
-  IRIS_THEME_ID,
-  LEGACY_T3_CHAT_DARK_THEME_ID,
-  "t3-grove",
-  "t3-ocean",
-  "t3-ember",
-  "t3-iris",
-]);
 
 const customThemeListeners = new Set<() => void>();
 type CustomThemeLibrarySnapshot =
@@ -143,51 +127,66 @@ type CustomThemeLibrarySnapshot =
   | Readonly<{ status: "unavailable"; reason: "storage-unavailable"; cause: unknown }>;
 
 let customThemeLibrarySnapshot: CustomThemeLibrarySnapshot | null = null;
+const themePreviewListeners = new Set<() => void>();
+let themePreviewAppearance: ThemeAppearance | null = null;
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+const themeSyntaxListeners = new Set<() => void>();
+let appliedThemeSyntax: ThemeDefinition["syntax"];
+
+export function getAppliedThemeSyntax(appearance: ThemeAppearance): ThemeSyntax | undefined {
+  return appliedThemeSyntax?.[appearance];
 }
 
-function isThemeAppearance(value: unknown): value is ThemeAppearance {
-  return value === "light" || value === "dark";
+export function subscribeToThemeSyntax(listener: () => void): () => void {
+  themeSyntaxListeners.add(listener);
+  return () => themeSyntaxListeners.delete(listener);
 }
 
-export function isThemeColor(value: unknown): value is string {
-  return typeof value === "string" && toCanonicalThemeColor(value) !== null;
+export function notifyThemeSyntaxListeners(): void {
+  for (const listener of themeSyntaxListeners) listener();
 }
 
-function isThemeId(value: unknown): value is string {
-  return typeof value === "string" && /^[a-z0-9](?:[a-z0-9-]{0,47})$/.test(value);
+function setAppliedThemeSyntax(syntax: ThemeDefinition["syntax"]): void {
+  if (appliedThemeSyntax === syntax) return;
+  appliedThemeSyntax = syntax;
+  notifyThemeSyntaxListeners();
 }
 
-function isThemeLabel(value: unknown): value is string {
-  return typeof value === "string" && value.trim().length > 0 && value.trim().length <= 48;
+export function getThemePreviewAppearance(): ThemeAppearance | null {
+  return themePreviewAppearance;
 }
 
-function parseThemeCollection(value: unknown): ThemeCollection | undefined {
-  return isRecord(value) &&
-    typeof value.id === "string" &&
-    /^[a-z0-9][a-z0-9.:-]{0,127}$/i.test(value.id) &&
-    isThemeLabel(value.label)
-    ? { id: value.id, label: value.label.trim() }
-    : undefined;
+export function getThemePreviewSidebarArtwork(): boolean | null {
+  return themePreviewAppearance === null ? null : false;
+}
+
+export function subscribeToThemePreview(listener: () => void): () => void {
+  themePreviewListeners.add(listener);
+  return () => themePreviewListeners.delete(listener);
+}
+
+function setThemePreviewAppearance(appearance: ThemeAppearance | null): void {
+  if (themePreviewAppearance === appearance) return;
+  themePreviewAppearance = appearance;
+  for (const listener of themePreviewListeners) listener();
+}
+
+function lenientThemeColorOverrides(
+  value: Readonly<Record<string, unknown>>,
+): Partial<Record<ThemeColorRole, string>> {
+  const overrides: Partial<Record<ThemeColorRole, string>> = {};
+  for (const [role, color] of Object.entries(value)) {
+    const normalized = toCanonicalThemeColor(color);
+    if (THEME_COLOR_ROLE_SET.has(role) && normalized) {
+      overrides[role as ThemeColorRole] = normalized;
+    }
+  }
+  return overrides;
 }
 
 function parseStoredThemeColors(value: unknown, appearance: ThemeAppearance): ThemeColors | null {
   if (!isRecord(value)) return null;
-
-  const colors: Partial<Record<ThemeColorRole, string>> = {
-    ...getDefaultThemeColors(appearance),
-  };
-  // Tolerate unknown roles and malformed values so themes saved by other
-  // builds (for example one that adds a new role) keep their remaining colors.
-  for (const [role, color] of Object.entries(value)) {
-    const normalized = toCanonicalThemeColor(color);
-    if (THEME_COLOR_ROLE_SET.has(role) && normalized) {
-      colors[role as ThemeColorRole] = normalized;
-    }
-  }
-  return colors as ThemeColors;
+  return { ...getDefaultThemeColors(appearance), ...lenientThemeColorOverrides(value) };
 }
 
 function parseStoredThemeVariants(
@@ -200,8 +199,7 @@ function parseStoredThemeVariants(
   const variants: Partial<Record<ThemeAppearance, ThemeColors>> = {};
   for (const [appearance, colors] of Object.entries(value)) {
     if (!isThemeAppearance(appearance)) return null;
-    // A variant matching the base appearance would be shadowed by the base
-    // colors; drop it so the theme round-trips through parseThemeFile.
+    // Base colors shadow a matching variant; drop it for parseThemeFile round-trips.
     if (appearance === baseAppearance) continue;
     const parsedColors = parseStoredThemeColors(colors, appearance);
     if (!parsedColors) return null;
@@ -219,6 +217,7 @@ function parseStoredTheme(value: unknown): ThemeDefinition | null {
   const variants = parseStoredThemeVariants(value.variants, value.appearance);
   if (value.variants !== undefined && variants === null) return null;
   const collection = parseThemeCollection(value.collection);
+  const syntax = parseThemeSyntax(value.syntax);
 
   return {
     id: value.id,
@@ -226,8 +225,10 @@ function parseStoredTheme(value: unknown): ThemeDefinition | null {
     appearance: value.appearance,
     colors,
     ...(variants ? { variants } : {}),
+    ...(syntax ? { syntax } : {}),
     ...(collection ? { collection } : {}),
     ...(value.managed === true ? { managed: true } : {}),
+    ...(isThemeCss(value.css) && value.css.length > 0 ? { css: value.css } : {}),
   };
 }
 
@@ -282,9 +283,124 @@ export function invalidateCustomThemes() {
   notifyCustomThemeListeners();
 }
 
+const EMPTY_CUSTOM_THEMES: ReadonlyArray<ThemeDefinition> = [];
+
 export function getCustomThemes(): ReadonlyArray<ThemeDefinition> {
   const snapshot = getCustomThemeLibrarySnapshot();
-  return snapshot.status === "ready" ? snapshot.themes : [];
+  return snapshot.status === "ready" ? snapshot.themes : EMPTY_CUSTOM_THEMES;
+}
+
+function publishedThemeColors(
+  theme: EnvironmentTheme,
+  appearance: ThemeAppearance,
+  colors: Readonly<Record<string, string>> | undefined,
+): ThemeColors {
+  // A variant builds on that appearance's stock defaults: the generator follows
+  // the seed canvas's luminance, so dark seeds would give a light variant
+  // unreadable colors.
+  const base =
+    appearance === theme.appearance && theme.canvas !== undefined && theme.accent !== undefined
+      ? createVividThemeColors(appearance, theme.canvas, theme.accent)
+      : getStandardPaintedThemeColors(appearance);
+  return { ...base, ...lenientThemeColorOverrides(colors ?? {}) };
+}
+
+function environmentThemeDefinition(theme: EnvironmentTheme): ThemeDefinition {
+  const variants: Partial<Record<ThemeAppearance, ThemeColors>> = {};
+  for (const [variantAppearance, variantColors] of Object.entries(theme.variants ?? {})) {
+    if (variantAppearance === theme.appearance) continue;
+    variants[variantAppearance as ThemeAppearance] = publishedThemeColors(
+      theme,
+      variantAppearance as ThemeAppearance,
+      variantColors,
+    );
+  }
+
+  return {
+    id: theme.id,
+    label: theme.name,
+    appearance: theme.appearance,
+    colors: publishedThemeColors(theme, theme.appearance, theme.colors),
+    ...(Object.keys(variants).length > 0 ? { variants } : {}),
+    // Only the pure seeded form is guided-generator output. An exported file,
+    // or seeds carrying explicit role overrides, must open Duplicate in the
+    // advanced editor -- the guided one regenerates from canvas and accent and
+    // would discard whatever the machine hand-tuned.
+    ...(theme.canvas !== undefined &&
+    theme.accent !== undefined &&
+    theme.colors === undefined &&
+    theme.variants === undefined
+      ? { managed: true }
+      : {}),
+    ...(theme.css ? { css: theme.css } : {}),
+  };
+}
+
+/**
+ * Published palettes this client can render. Reserved ids are dropped here rather
+ * than rendered: a published `notcodex-iris.json` would show this palette on its
+ * card while "Use" resolved the built-in, and a published `dark.json` would
+ * capture everyone whose stored preference is the stock `"dark"`.
+ */
+export function publishedThemeDefinitions(
+  themes: ReadonlyArray<EnvironmentTheme>,
+): ReadonlyArray<ThemeDefinition> {
+  return themes
+    .filter((theme) => {
+      if (isReservedThemeId(theme.id)) return false;
+      if (theme.canvas !== undefined && theme.accent !== undefined) return true;
+      const otherAppearance = theme.appearance === "dark" ? "light" : "dark";
+      return [theme.colors, theme.variants?.[otherAppearance]].some(
+        (colors) =>
+          colors !== undefined && Object.keys(lenientThemeColorOverrides(colors)).length > 0,
+      );
+    })
+    .map(environmentThemeDefinition);
+}
+
+// Every reconnect snapshot delivers a fresh but usually identical array; keeping the
+// previous one skips regenerating palettes and repainting the document for it.
+const publishedThemesAtom = Atom.make((get): ReadonlyArray<EnvironmentTheme> | null => {
+  const next = get(themeServerEnvironmentThemesAtom);
+  const previous = Option.getOrNull(get.self<ReadonlyArray<EnvironmentTheme> | null>());
+  return previous !== null && Equal.equals(previous, next) ? previous : next;
+}).pipe(Atom.withLabel("web-published-environment-themes"));
+
+function readStoredEnvironmentThemes(): ReadonlyArray<ThemeDefinition> {
+  try {
+    const parsed: unknown = JSON.parse(
+      window.localStorage.getItem(ENVIRONMENT_THEMES_STORAGE_KEY) ?? "null",
+    );
+    return Array.isArray(parsed) ? parseStoredThemes(parsed) : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Falls back to the last published set while the server connects, so boot and the
+ * first render paint the selected palette. Kept alive because theme lookups read it
+ * outside React on every repaint.
+ */
+export const environmentThemeDefinitionsAtom = Atom.make((get) => {
+  const published = get(publishedThemesAtom);
+  const definitions =
+    published === null ? readStoredEnvironmentThemes() : publishedThemeDefinitions(published);
+  const previous = Option.getOrNull(get.self<ReadonlyArray<ThemeDefinition>>());
+  return previous !== null && Equal.equals(previous, definitions) ? previous : definitions;
+}).pipe(Atom.keepAlive, Atom.withLabel("web-environment-theme-definitions"));
+
+export function storePublishedEnvironmentThemes(definitions: ReadonlyArray<ThemeDefinition>) {
+  if (appAtomRegistry.get(publishedThemesAtom) === null) return;
+  try {
+    window.localStorage.setItem(ENVIRONMENT_THEMES_STORAGE_KEY, JSON.stringify(definitions));
+  } catch {
+    // Without the stored copy the next launch paints stock colors until connect.
+  }
+}
+
+function getEnvironmentThemes(): ReadonlyArray<ThemeDefinition> {
+  return appAtomRegistry.get(environmentThemeDefinitionsAtom);
 }
 
 export function getStoredCustomThemeCollection(
@@ -297,8 +413,14 @@ export function getStoredCustomThemeCollection(
 
 export function subscribeToCustomThemes(listener: () => void): () => void {
   customThemeListeners.add(listener);
+  const unsubscribeEnvironment = subscribeAtomChanges(environmentThemeDefinitionsAtom, () =>
+    listener(),
+  );
   if (typeof window === "undefined") {
-    return () => customThemeListeners.delete(listener);
+    return () => {
+      customThemeListeners.delete(listener);
+      unsubscribeEnvironment();
+    };
   }
   const handleStorage = (event: StorageEvent) => {
     if (event.key === CUSTOM_THEMES_STORAGE_KEY || event.key === null) {
@@ -309,1270 +431,141 @@ export function subscribeToCustomThemes(listener: () => void): () => void {
 
   return () => {
     customThemeListeners.delete(listener);
+    unsubscribeEnvironment();
     window.removeEventListener("storage", handleStorage);
   };
 }
 
-// Earlier builds shipped every maintainer theme under a t3- prefix. Stored
-// preferences and mixes with the old ids stay readable through this alias table.
 const LEGACY_THEME_ID_ALIASES: Readonly<Record<string, string>> = {
-  "t3-chat": NOT_CODEX_THEME_ID,
-  [LEGACY_T3_CHAT_DARK_THEME_ID]: NOT_CODEX_THEME_ID,
-  "t3-grove": GROVE_THEME_ID,
-  "t3-ocean": OCEAN_THEME_ID,
-  "t3-ember": EMBER_THEME_ID,
-  "t3-iris": IRIS_THEME_ID,
+  [LEGACY_PLUM_DARK_THEME_ID]: PLUM_THEME_ID,
+  "notcodex-grove": GROVE_THEME_ID,
+  "notcodex-ocean": OCEAN_THEME_ID,
+  "notcodex-ember": EMBER_THEME_ID,
+  "notcodex-iris": IRIS_THEME_ID,
 };
 
 function normalizeThemeId(themeId: string): string {
-  return LEGACY_THEME_ID_ALIASES[themeId] ?? themeId;
+  return Object.hasOwn(LEGACY_THEME_ID_ALIASES, themeId)
+    ? (LEGACY_THEME_ID_ALIASES[themeId] ?? themeId)
+    : themeId;
 }
 
-/**
- * Map a stored preference onto the id the runtime applies, so selection state
- * matches the theme cards. The legacy dark-variant id stays as-is because it
- * still carries the appearance hint getThemePreferenceMode reads.
- */
 export function canonicalThemePreference(theme: string): string {
-  return theme === LEGACY_T3_CHAT_DARK_THEME_ID ? theme : normalizeThemeId(theme);
+  return theme === LEGACY_PLUM_DARK_THEME_ID ? theme : normalizeThemeId(theme);
 }
 
 function themeIdFromPreference(theme: ThemePreference): string {
   return normalizeThemeId(theme);
 }
 
-// Older builds stored the dark flagship palette as a separate theme. Keep
-// those preferences readable while mapping them to the dark variant.
 function legacyThemeMode(theme: ThemePreference): ThemeAppearance | null {
-  return theme === LEGACY_T3_CHAT_DARK_THEME_ID ? "dark" : null;
+  return theme === LEGACY_PLUM_DARK_THEME_ID ? "dark" : null;
 }
 
-/**
- * Maintainer palettes use product color roles rather than Tailwind or component
- * names so the same definitions can feed other clients and native surfaces.
- */
-// Adapted from the original flagship palette. Translucent chat surfaces are
-// flattened over --chat-background so this opaque palette reproduces the
-// intended pixels after Not Codex's blur and noise layers are composited.
-// Foreground pairs deviate where necessary to keep normal text at WCAG AA.
-const NOT_CODEX_LIGHT_COLORS: ThemeColors = {
-  canvas: "#fdf7fd",
-  // The workspace header belongs to the chat panel, so keep it seamless
-  // with the light chat canvas rather than mapping it to the outer shell.
-  chrome: "#fdf7fd",
-  toolbar: "#fdf7fd",
-  toolbarForeground: "#501854",
-  toolbarBorder: "#efbdeb",
-  // The light chrome controls sit on the pale gradient-noise surface,
-  // not the substantially darker solid accent token.
-  toolbarControl: "#f3e6f5",
-  toolbarControlForeground: "#501854",
-  toolbarControlHover: "#eccfe3",
-  surface: "#faf3fb",
-  surfaceRaised: "#fdfafd",
-  surfaceOverlay: "#ffffff",
-  text: "#501854",
-  textMuted: "#ac1668",
-  border: "#eee1ed",
-  input: "#e7c1dc",
-  focus: "#db2777",
-  accent: "#db2777",
-  accentForeground: "#ffffff",
-  secondary: "#f1c4e6",
-  secondaryForeground: "#77347c",
-  muted: "#eaa7cb",
-  mutedForeground: "#8d1255",
-  placeholder: "#8b5f90",
-  secondaryLabel: "#ac1668",
-  iconMuted: "#ac1668",
-  error: "#f7086c",
-  errorForeground: "#9d174d",
-  errorSurface: "#fde4f1",
-  warning: "#f59e0b",
-  warningForeground: "#b05109",
-  warningSurface: "#fcf0ea",
-  update: "#db2777",
-  updateForeground: "#ac1668",
-  updateSurface: "#fadfef",
-  accentSurface: "#f3e6f5",
-  accentSurfaceForeground: "#454554",
-  messageSurface: "#f7def2",
-  messageForeground: "#492c61",
-  messageAction: "#db2777",
-  messageActionForeground: "#ffffff",
-  messageActionHover: "#c12269",
-  // The flagship palette uses a light lavender code surface in light mode. Keeping the
-  // dark plum pair here also leaked the dark palette into Not Codex's diffs.
-  codeBackground: "#f5ecf9",
-  codeForeground: "#673c8b",
-  // The live sidebar is transparent over the outer shell. Use that
-  // rendered shell color rather than its unused, darker sidebar token.
-  sidebar: "#f2e1f4",
-  sidebarForeground: "#454554",
-  sidebarMutedForeground: "#ac1668",
-  sidebarControlSurface: "#f8f8f7",
-  sidebarRowHover: "#f8f8f7",
-  sidebarRowActive: "#f8f8f7",
-  sidebarRowSelected: "#f8f8f7",
-  sidebarBorder: "#eceae9",
-  terminalBackground: "#fdf7fd",
-  terminalForeground: "#501854",
-  terminalCursor: "#db2777",
-  terminalSelection: "#f1c4e6",
-  terminalScrollbar: "#e7c1dc",
-  terminalScrollbarHover: "#eaa7cb",
-};
-
-const NOT_CODEX_DARK_COLORS: ThemeColors = {
-  canvas: "#1f1a24",
-  // Not Codex's workspace header belongs to the chat panel, so keep it seamless
-  // with the canvas rather than mapping it to the outer shell.
-  chrome: "#1f1a24",
-  toolbar: "#1f1a24",
-  toolbarForeground: "#f9f8fb",
-  toolbarBorder: "#27242c",
-  toolbarControl: "#362d3d",
-  toolbarControlForeground: "#d4c7e1",
-  toolbarControlHover: "#463753",
-  // Cards and panels stay in the flagship plum surface family. Near-black here
-  // made the right-panel surface picker look unrelated to the chat canvas.
-  surface: "#29232d",
-  // Pre-composited for the composer's 80% glass layer; this resolves to the
-  // measured #29232d input fill over the canvas.
-  surfaceRaised: "#2c2631",
-  surfaceOverlay: "#100a0e",
-  text: "#f9f8fb",
-  textMuted: "#e7d0dd",
-  border: "#27242c",
-  input: "#302029",
-  focus: "#db2777",
-  accent: "#a3004c",
-  accentForeground: "#fbd0e8",
-  secondary: "#362d3d",
-  secondaryForeground: "#d4c7e1",
-  muted: "#423a45",
-  mutedForeground: "#e7d0dd",
-  placeholder: "#968d9f",
-  secondaryLabel: "#e7d0dd",
-  iconMuted: "#d4c7e1",
-  error: "#9d174d",
-  errorForeground: "#fbd0e8",
-  errorSurface: "#331a2b",
-  warning: "#f59e0b",
-  warningForeground: "#fbbf24",
-  warningSurface: "#412f20",
-  update: "#a3004c",
-  updateForeground: "#fbd0e8",
-  updateSurface: "#37152b",
-  accentSurface: "#463753",
-  accentSurfaceForeground: "#f8f1f5",
-  messageSurface: "#2b2431",
-  messageForeground: "#f2ebfa",
-  messageAction: "#a3004c",
-  messageActionForeground: "#fbd0e8",
-  messageActionHover: "#a2004c",
-  // Diffs and file previews are full workspace surfaces in Not Codex. Keep them
-  // continuous with the themed canvas instead of dropping to near-black.
-  codeBackground: "#1f1a24",
-  codeForeground: "#d8c3ef",
-  // The live sidebar starts from #131314, then gains its hue from a pink
-  // gradient/noise stack. This pre-grain base lands on the same #1a131a
-  // visible shell color after our surface-grain layer is composited.
-  sidebar: "#171018",
-  sidebarForeground: "#f4f4f5",
-  sidebarMutedForeground: "#e7d0dd",
-  sidebarControlSurface: "#261922",
-  sidebarRowHover: "#261922",
-  sidebarRowActive: "#261922",
-  sidebarRowSelected: "#261922",
-  // The flagship palette draws the chat panel edge in this muted pink. The resize rail uses
-  // the same role on hover, so it stays pink instead of falling back to black.
-  sidebarBorder: "#322028",
-  terminalBackground: "#1f1a24",
-  terminalForeground: "#f9f8fb",
-  terminalCursor: "#db2777",
-  terminalSelection: "#362d3d",
-  terminalScrollbar: "#302029",
-  terminalScrollbarHover: "#423a45",
-};
-
-/**
- * The palette Not Codex wears with no theme installed, captured from the app's
- * stock tokens (index.css) so a draft seeded from the default look paints the
- * pixels the user is already seeing. Alpha-bearing tokens are flattened over
- * their real backdrops (canvas, or the sidebar for its rows) because theme
- * colors are stored as opaque OKLCH tokens.
- */
-const NOT_CODEX_LIGHT_THEME_COLORS: ThemeColors = {
-  canvas: "#fcfcfc",
-  chrome: "#fcfcfc",
-  toolbar: "#fcfcfc",
-  toolbarForeground: "#27272a",
-  toolbarBorder: "#e4e4e7",
-  toolbarControl: "#ffffff",
-  toolbarControlForeground: "#27272a",
-  toolbarControlHover: "#f4f4f5",
-  surface: "#ffffff",
-  surfaceRaised: "#fcfcfc",
-  surfaceOverlay: "#ffffff",
-  text: "#27272a",
-  textMuted: "#71717b",
-  border: "#e4e4e7",
-  input: "#d4d4d8",
-  focus: "#1b4ed8",
-  accent: "#1b4ed8",
-  accentForeground: "#ffffff",
-  secondary: "#fafafa",
-  secondaryForeground: "#27272a",
-  muted: "#fafafa",
-  mutedForeground: "#71717b",
-  placeholder: "#71717b",
-  secondaryLabel: "#71717b",
-  iconMuted: "#71717b",
-  error: "#fb2c36",
-  errorForeground: "#c10007",
-  errorSurface: "#fcebec",
-  warning: "#fe9a00",
-  warningForeground: "#bb4d00",
-  warningSurface: "#fcf4e8",
-  update: "#1b4ed8",
-  updateForeground: "#1b4ed8",
-  updateSurface: "#e0e6f7",
-  // The stock highlight inside menus; page hovers are fainter.
-  accentSurface: "#e4e4e7",
-  accentSurfaceForeground: "#18181b",
-  messageSurface: "#f4f4f5",
-  messageForeground: "#27272a",
-  messageAction: "#1b4ed8",
-  messageActionForeground: "#ffffff",
-  messageActionHover: "#3160db",
-  codeBackground: "#ffffff",
-  codeForeground: "#27272a",
-  sidebar: "#fafafa",
-  sidebarForeground: "#27272a",
-  sidebarMutedForeground: "#71717b",
-  sidebarControlSurface: "#f4f4f5",
-  sidebarRowHover: "#fcfcfc",
-  sidebarRowActive: "#ffffff",
-  sidebarRowSelected: "#ffffff",
-  sidebarBorder: "#e4e4e7",
-  terminalBackground: "#fcfcfc",
-  terminalForeground: "#27272a",
-  terminalCursor: "#26384e",
-  terminalSelection: "#d0d6dd",
-  terminalScrollbar: "#d6d6d6",
-  terminalScrollbarHover: "#bdbdbd",
-};
-
-const NOT_CODEX_DARK_THEME_COLORS: ThemeColors = {
-  canvas: "#0a0a0a",
-  chrome: "#0a0a0a",
-  toolbar: "#0a0a0a",
-  toolbarForeground: "#f5f5f5",
-  toolbarBorder: "#191919",
-  toolbarControl: "#191919",
-  toolbarControlForeground: "#f5f5f5",
-  toolbarControlHover: "#141414",
-  surface: "#111111",
-  surfaceRaised: "#141414",
-  surfaceOverlay: "#191919",
-  text: "#f5f5f5",
-  textMuted: "#818181",
-  border: "#191919",
-  input: "#1e1e1e",
-  focus: "#346bf1",
-  accent: "#346bf1",
-  accentForeground: "#ffffff",
-  secondary: "#141414",
-  secondaryForeground: "#f5f5f5",
-  muted: "#141414",
-  mutedForeground: "#818181",
-  placeholder: "#818181",
-  secondaryLabel: "#818181",
-  iconMuted: "#818181",
-  error: "#fb414a",
-  errorForeground: "#ff6467",
-  errorSurface: "#301214",
-  warning: "#fe9a00",
-  warningForeground: "#ffb900",
-  warningSurface: "#312108",
-  update: "#346bf1",
-  updateForeground: "#51a2ff",
-  updateSurface: "#121b34",
-  // White at 10% over the stock menu surface; page hovers are fainter.
-  accentSurface: "#303030",
-  accentSurfaceForeground: "#f5f5f5",
-  messageSurface: "#141414",
-  messageForeground: "#f5f5f5",
-  messageAction: "#346bf1",
-  messageActionForeground: "#ffffff",
-  messageActionHover: "#3061d9",
-  codeBackground: "#111111",
-  codeForeground: "#f5f5f5",
-  sidebar: "#000000",
-  sidebarForeground: "#f1f3f7",
-  sidebarMutedForeground: "#a3a3a3",
-  sidebarControlSurface: "#0a0a0a",
-  sidebarRowHover: "#131313",
-  sidebarRowActive: "#1a1b1b",
-  sidebarRowSelected: "#111111",
-  sidebarBorder: "#141414",
-  terminalBackground: "#0a0a0a",
-  terminalForeground: "#f5f5f5",
-  terminalCursor: "#b4cbff",
-  terminalSelection: "#343a47",
-  terminalScrollbar: "#222222",
-  terminalScrollbarHover: "#363636",
-};
-
-/**
- * The standard Not Codex look as a theme palette, for seeding a new theme when
- * no theme is installed. Distinct from {@link getDefaultThemeColors}, which
- * carries the flagship Not Codex palette used to fill roles omitted by theme
- * files.
- */
-export function getStandardThemeColors(appearance: ThemeAppearance): ThemeColors {
-  if (appearance === "dark") {
-    return (standardDarkThemeColors ??= decodeThemeColors(NOT_CODEX_DARK_THEME_COLORS));
-  }
-  return (standardLightThemeColors ??= decodeThemeColors(NOT_CODEX_LIGHT_THEME_COLORS));
-}
-
-type ThemeRgbColor = {
-  r: number;
-  g: number;
-  b: number;
-};
-
-type ThemeHslColor = {
-  h: number;
-  s: number;
-  l: number;
-};
-
-type ThemeOklch = { L: number; C: number; h: number };
-type ParsedThemeColor = { color: ThemeOklch; alpha: number };
-
-let standardLightThemeColors: ThemeColors | undefined;
-let standardDarkThemeColors: ThemeColors | undefined;
-
-const THEME_LIGHT_FOREGROUND: ThemeRgbColor = { r: 255, g: 250, b: 255 };
-const THEME_DARK_FOREGROUND: ThemeRgbColor = { r: 36, g: 21, b: 35 };
-const THEME_WHITE_FOREGROUND: ThemeRgbColor = { r: 255, g: 255, b: 255 };
-const THEME_BLACK_FOREGROUND: ThemeRgbColor = { r: 0, g: 0, b: 0 };
-
-const convertToOklch = converter("oklch");
-
-function parseThemeColor(value: unknown): ParsedThemeColor | null {
-  if (typeof value !== "string") return null;
-  const input = value.trim();
-  const parsed = parse(input);
-  if (!parsed) return null;
-  const color = convertToOklch(parsed);
-  const lightness = color.l ?? 0;
-  const chroma = color.c ?? 0;
-  const hue = color.h ?? 0;
-  // CSS missing components behave as zero outside interpolation. Culori omits
-  // a `none` alpha from its parsed object, so distinguish it from omitted alpha.
-  const alpha = /\/\s*none\s*\)$/i.test(input) ? 0 : (color.alpha ?? 1);
-  if (![lightness, chroma, hue, alpha].every(Number.isFinite)) return null;
-  return {
-    color: {
-      L: Math.min(1, Math.max(0, lightness)),
-      C: Math.max(0, chroma),
-      h: hue,
-    },
-    alpha: Math.min(1, Math.max(0, alpha)),
-  };
-}
-
-function formatThemeColorNumber(value: number, precision: number): string {
-  const rounded = Math.abs(value) < 10 ** -precision / 2 ? 0 : value;
-  return rounded.toFixed(precision).replace(/(?:\.0+|(?:(\.[0-9]*?)0+))$/, "$1");
-}
-
-function formatOklchThemeColor(color: ThemeOklch, alpha = 1): string {
-  const normalizedHue = color.C < 0.0000005 ? 0 : ((color.h % 360) + 360) % 360;
-  const body = `${formatThemeColorNumber(color.L, 6)} ${formatThemeColorNumber(color.C, 6)} ${formatThemeColorNumber(normalizedHue, 3)}`;
-  return alpha < 1 ? `oklch(${body} / ${formatThemeColorNumber(alpha, 4)})` : `oklch(${body})`;
-}
-
-/**
- * Decode a literal CSS color into the runtime's canonical OKLCH form. Stored
- * values use this path in memory without mutating localStorage.
- */
-export function toCanonicalThemeColor(value: unknown): string | null {
-  const parsed = parseThemeColor(value);
-  return parsed ? formatOklchThemeColor(parsed.color, parsed.alpha) : null;
-}
-
-/** Convert a runtime theme color for hex-only editor and import adapters. */
-export function themeColorToHex(value: string): string | null {
-  const color = parseThemeColor(value);
-  const parsed = color ? { rgb: themeOklchToRgb(color.color), alpha: color.alpha } : null;
-  if (!parsed) return null;
-
-  const opaque = themeRgbToHexColor(parsed.rgb);
-  if (parsed.alpha >= 1) return opaque;
-  const alpha = Math.round(parsed.alpha * 255)
-    .toString(16)
-    .padStart(2, "0");
-  return `${opaque}${alpha}`;
-}
-
-function parseThemeRgbColor(value: string, fallback: ThemeRgbColor): ThemeRgbColor {
-  const parsed = parseThemeColor(value);
-  return parsed ? themeOklchToRgb(parsed.color) : fallback;
-}
-
-function themeRgbToHexColor(color: ThemeRgbColor): string {
-  return `#${[color.r, color.g, color.b]
-    .map((channel) =>
-      Math.round(Math.min(255, Math.max(0, channel)))
-        .toString(16)
-        .padStart(2, "0"),
-    )
-    .join("")}`;
-}
-
-function themeRgbToThemeColor(color: ThemeRgbColor): string {
-  return formatOklchThemeColor(themeRgbToOklch(color));
-}
-
-function decodeThemeColors(colors: ThemeColors): ThemeColors {
-  return Object.fromEntries(
-    THEME_COLOR_ROLES.map((role) => {
-      const color = toCanonicalThemeColor(colors[role]);
-      if (!color) {
-        throw new Error(
-          `The color for "${role}" must be a literal CSS color such as oklch(0.62 0.2 280).`,
-        );
-      }
-      return [role, color];
-    }),
-  ) as Record<ThemeColorRole, string>;
-}
-
-function canonicalizeThemeDefinition(theme: ThemeDefinition): ThemeDefinition {
-  return {
-    ...theme,
-    colors: decodeThemeColors(theme.colors),
-    ...(theme.variants
-      ? {
-          variants: Object.fromEntries(
-            Object.entries(theme.variants).map(([appearance, colors]) => [
-              appearance,
-              decodeThemeColors(colors),
-            ]),
-          ) as ThemeVariants,
-        }
-      : {}),
-  };
-}
-
-function themeRgbToHsl(color: ThemeRgbColor): ThemeHslColor {
-  const red = color.r / 255;
-  const green = color.g / 255;
-  const blue = color.b / 255;
-  const max = Math.max(red, green, blue);
-  const min = Math.min(red, green, blue);
-  const delta = max - min;
-  const lightness = (max + min) / 2;
-
-  if (delta === 0) return { h: 0, s: 0, l: lightness };
-
-  const saturation = delta / (1 - Math.abs(2 * lightness - 1));
-  let hue = 0;
-  if (max === red) hue = ((green - blue) / delta) % 6;
-  else if (max === green) hue = (blue - red) / delta + 2;
-  else hue = (red - green) / delta + 4;
-
-  return { h: (hue * 60 + 360) % 360, s: saturation, l: lightness };
-}
-
-function themeHslToRgb(color: ThemeHslColor): ThemeRgbColor {
-  const hue = ((color.h % 360) + 360) % 360;
-  const chroma = (1 - Math.abs(2 * color.l - 1)) * color.s;
-  const hueSector = hue / 60;
-  const secondary = chroma * (1 - Math.abs((hueSector % 2) - 1));
-  const match = color.l - chroma / 2;
-  const [red, green, blue] =
-    hueSector < 1
-      ? [chroma, secondary, 0]
-      : hueSector < 2
-        ? [secondary, chroma, 0]
-        : hueSector < 3
-          ? [0, chroma, secondary]
-          : hueSector < 4
-            ? [0, secondary, chroma]
-            : hueSector < 5
-              ? [secondary, 0, chroma]
-              : [chroma, 0, secondary];
-
-  return { r: (red + match) * 255, g: (green + match) * 255, b: (blue + match) * 255 };
-}
-
-function mixThemeRgbColors(
-  base: ThemeRgbColor,
-  overlay: ThemeRgbColor,
-  amount: number,
-): ThemeRgbColor {
-  return {
-    r: base.r + (overlay.r - base.r) * amount,
-    g: base.g + (overlay.g - base.g) * amount,
-    b: base.b + (overlay.b - base.b) * amount,
-  };
-}
-
-function themeRelativeLuminance(color: ThemeRgbColor): number {
-  const linearize = (channel: number) => {
-    const normalized = channel / 255;
-    return normalized <= 0.03928 ? normalized / 12.92 : ((normalized + 0.055) / 1.055) ** 2.4;
-  };
-
-  return 0.2126 * linearize(color.r) + 0.7152 * linearize(color.g) + 0.0722 * linearize(color.b);
-}
-
-// ---------------------------------------------------------------------------
-// Vivid palette engine: perceptual (OKLCH) derivation for user-created themes.
-
-function srgbChannelToLinear(channel: number): number {
-  const c = channel / 255;
-  return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-}
-
-function linearChannelToSrgb(channel: number): number {
-  const c = channel <= 0.0031308 ? channel * 12.92 : 1.055 * channel ** (1 / 2.4) - 0.055;
-  return Math.round(Math.min(1, Math.max(0, c)) * 255);
-}
-
-function themeRgbToOklch(color: ThemeRgbColor): ThemeOklch {
-  const r = srgbChannelToLinear(color.r);
-  const g = srgbChannelToLinear(color.g);
-  const b = srgbChannelToLinear(color.b);
-  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
-  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
-  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
-  const L = 0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s;
-  const a = 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s;
-  const bb = 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s;
-  return { L, C: Math.hypot(a, bb), h: (Math.atan2(bb, a) * 180) / Math.PI };
-}
-
-function oklchToRgbUnclamped({ L, C, h }: ThemeOklch): { r: number; g: number; b: number } {
-  const hr = (h * Math.PI) / 180;
-  const a = C * Math.cos(hr);
-  const bb = C * Math.sin(hr);
-  const l = (L + 0.3963377774 * a + 0.2158037573 * bb) ** 3;
-  const m = (L - 0.1055613458 * a - 0.0638541728 * bb) ** 3;
-  const s = (L - 0.0894841775 * a - 1.291485548 * bb) ** 3;
-  return {
-    r: 4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
-    g: -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
-    b: -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
-  };
-}
-
-/** Find the greatest chroma along the same lightness and hue that fits in sRGB. */
-function mapThemeOklchToSrgbGamut(color: ThemeOklch): ThemeOklch {
-  const isInGamut = (C: number) => {
-    const linear = oklchToRgbUnclamped({ ...color, C });
-    return [linear.r, linear.g, linear.b].every(
-      (channel) => channel >= -0.0001 && channel <= 1.0001,
-    );
-  };
-  if (isInGamut(color.C)) return color;
-
-  let low = 0;
-  let high = color.C;
-  const steps = Math.max(1, Math.ceil(Math.log2(Math.max(color.C, 0.000001) / 0.000001)));
-  for (let step = 0; step < steps; step += 1) {
-    const mid = (low + high) / 2;
-    if (isInGamut(mid)) low = mid;
-    else high = mid;
-  }
-  return { ...color, C: low };
-}
-
-/** Convert to sRGB after applying the palette engine's gamut mapping. */
-function themeOklchToRgb(color: ThemeOklch): ThemeRgbColor {
-  const linear = oklchToRgbUnclamped(mapThemeOklchToSrgbGamut(color));
-  return {
-    r: linearChannelToSrgb(linear.r),
-    g: linearChannelToSrgb(linear.g),
-    b: linearChannelToSrgb(linear.b),
-  };
-}
-
-function themeOklchToThemeColor(color: ThemeOklch): string {
-  return formatOklchThemeColor(mapThemeOklchToSrgbGamut(color));
-}
-
-/** Binary-search the lightness that reaches the contrast target against a background. */
-function solveOklchLightness(
-  base: ThemeOklch,
-  against: ThemeRgbColor,
-  minContrast: number,
-  direction: "lighter" | "darker",
-): ThemeOklch {
-  let low = direction === "lighter" ? base.L : 0;
-  let high = direction === "lighter" ? 1 : base.L;
-  let candidate = { ...base };
-  if (themeContrastRatio(themeOklchToRgb(candidate), against) >= minContrast) return candidate;
-  for (let step = 0; step < 18; step += 1) {
-    const mid = (low + high) / 2;
-    candidate = { ...base, L: mid };
-    const contrast = themeContrastRatio(themeOklchToRgb(candidate), against);
-    if (contrast >= minContrast) {
-      if (direction === "lighter") high = mid;
-      else low = mid;
-    } else {
-      if (direction === "lighter") low = mid;
-      else high = mid;
-    }
-  }
-  return { ...base, L: direction === "lighter" ? high : low };
-}
-
-/**
- * The lowest contrast between the highlighted row and the menu it sits in.
- * Below this, keyboard users lose track of the active item.
- */
-export const MIN_SELECTION_CONTRAST = 1.2;
-
-/**
- * Move a generated highlight away from its menu surface until it is visible.
- * Keeps the hue, and leaves highlights that already stand out unchanged.
- */
-function visibleSelectionSurface(selection: ThemeOklch, overlay: ThemeRgbColor): ThemeOklch {
-  return solveOklchLightness(
-    selection,
-    overlay,
-    // Leave a little headroom for color rounding at render time.
-    MIN_SELECTION_CONTRAST + 0.02,
-    themeRelativeLuminance(overlay) < 0.179 ? "lighter" : "darker",
-  );
-}
-
-/** {@link visibleSelectionSurface} for theme colors, when a highlight moves to another menu surface. */
-export function visibleSelectionColor(selection: string, overlay: string): string {
-  const parsed = parseThemeColor(selection);
-  const surface = parseThemeColor(overlay);
-  if (!parsed || !surface) return selection;
-  return themeOklchToThemeColor(
-    visibleSelectionSurface(parsed.color, themeOklchToRgb(surface.color)),
-  );
-}
-
-/**
- * The status colors Not Codex shows without a theme, read from the app's own
- * tokens (red-500 / amber-500 families). Generated palettes fall back to
- * these instead of the flagship theme's, so an imported or created theme
- * never inherits a brand tint on destructive buttons and warnings.
- */
-const STANDARD_STATUS_COLORS = {
-  light: {
-    error: "#fb2c36",
-    errorForeground: "#c10007",
-    warning: "#fe9a00",
-    warningForeground: "#bb4d00",
-  },
+// Roles where index.css visibly differs from the shared palette mobile uses: the message
+// bubbles, and the true black dark canvas, chrome, toolbar and terminal.
+const STANDARD_WEB_PAINTED_COLORS: Record<ThemeAppearance, Partial<ThemeColors>> = {
+  light: { messageSurface: "#ebebed" },
   dark: {
-    error: "#fb414a",
-    errorForeground: "#ff6467",
-    warning: "#fe9a00",
-    warningForeground: "#ffb900",
+    canvas: "#000000",
+    chrome: "#000000",
+    toolbar: "#000000",
+    terminalBackground: "#000000",
+    messageSurface: "#1e1e1e",
   },
-} as const;
+};
 
-/**
- * Status surfaces are the standard color laid over the theme's own canvas
- * (the unthemed app uses 8% in light and 16% in dark), so alerts still sit on
- * the palette while the signal color stays standard.
- */
-function standardStatusColors(canvas: ThemeRgbColor): {
-  error: string;
-  errorForeground: string;
-  errorSurface: string;
-  warning: string;
-  warningForeground: string;
-  warningSurface: string;
-} {
-  // Keyed off the canvas rather than the appearance slot: a dark canvas saved
-  // as a light theme still needs the dark pair, or the alert foreground lands
-  // on a dark surface unreadable.
-  const appearance: ThemeAppearance = themeRelativeLuminance(canvas) < 0.179 ? "dark" : "light";
-  const standard = STANDARD_STATUS_COLORS[appearance];
-  const surfaceMix = appearance === "dark" ? 0.16 : 0.08;
-  const surfaceOf = (value: string) =>
-    mixThemeRgbColors(canvas, parseThemeRgbColor(value, canvas), surfaceMix);
-  // The standard foregrounds are tuned against the unthemed canvas; on a
-  // tinted one they can fall just short, so lightness is nudged until the
-  // pair clears 4.5 while the hue stays standard.
-  const readableOn = (foreground: string, surface: ThemeRgbColor) =>
-    themeOklchToThemeColor(
-      solveOklchLightness(
-        themeRgbToOklch(parseThemeRgbColor(foreground, canvas)),
-        surface,
-        // Leave a little headroom for browser color conversion at render time.
-        4.6,
-        appearance === "dark" ? "lighter" : "darker",
-      ),
-    );
-  const errorSurface = surfaceOf(standard.error);
-  const warningSurface = surfaceOf(standard.warning);
-  return {
-    error: toCanonicalThemeColor(standard.error)!,
-    errorForeground: readableOn(standard.errorForeground, errorSurface),
-    errorSurface: themeRgbToThemeColor(errorSurface),
-    warning: toCanonicalThemeColor(standard.warning)!,
-    warningForeground: readableOn(standard.warningForeground, warningSurface),
-    warningSurface: themeRgbToThemeColor(warningSurface),
-  };
+/** Close to what index.css paints with no theme selected; other roles, like muted text, differ. */
+function getStandardPaintedThemeColors(appearance: ThemeAppearance): ThemeColors {
+  return { ...getStandardThemeColors(appearance), ...STANDARD_WEB_PAINTED_COLORS[appearance] };
 }
 
-/**
- * Derive a full palette from two exact seed colors, in OKLCH. Surfaces climb a
- * perceptually even lightness ramp that carries the accent hue at low chroma,
- * a companion action color is rotated off the accent, and every foreground is
- * contrast-solved against its own surface.
- */
-export function createVividThemeColors(
-  appearance: ThemeAppearance,
-  backgroundValue: string,
-  accentValue: string,
-): ThemeColors {
-  const defaults = getDefaultThemeColors(appearance);
-  const canvasRgb = parseThemeRgbColor(
-    backgroundValue,
-    appearance === "dark" ? { r: 24, g: 15, b: 27 } : { r: 250, g: 245, b: 250 },
+/** A chip kind's per-theme contrast-solved lightness with `color`'s hue and chroma. */
+export function contextChipAccentWithHueOf(
+  kind: ContextChipAccentKind,
+  color: string,
+): string | null {
+  const parsed = parseThemeColor(color);
+  if (!parsed) return null;
+  const { C, h } = parsed.color;
+  return `oklch(from var(${contextChipColorVariable(kind)}) l ${formatThemeColorNumber(C, 4)} ${formatThemeColorNumber(h, 2)})`;
+}
+
+const CONTEXT_CHIP_CONTRAST = 5;
+const CONTEXT_CHIP_MESSAGE_VARIABLE = "--context-chip-message";
+const CONTEXT_CHIP_INVALID_VARIABLE = "--context-chip-invalid";
+
+function contextChipVariables(colors: ThemeColors): Readonly<Record<string, string>> {
+  // CSS paints surfaces from their unrounded OKLCH, so measure them unrounded.
+  const parsedCanvas = parseThemeColor(colors.canvas);
+  const canvas = parsedCanvas ? themeOklchToRgb(parsedCanvas.color, false) : THEME_WHITE_FOREGROUND;
+  const onCanvas = (value: string) => {
+    const parsed = parseThemeColor(value);
+    return parsed
+      ? mixThemeRgbColors(canvas, themeOklchToRgb(parsed.color, false), parsed.alpha)
+      : canvas;
+  };
+  const isDark = (color: ThemeRgbColor) => themeRelativeLuminance(color) < 0.179;
+  const messageMatchesCanvas = isDark(onCanvas(colors.messageSurface)) === isDark(canvas);
+  const surfaces = [canvas, onCanvas(colors.surface), onCanvas(colors.surfaceRaised)];
+  if (messageMatchesCanvas) surfaces.push(onCanvas(colors.messageSurface));
+  const contrastOnSurfaces = (color: ThemeRgbColor) =>
+    Math.min(...surfaces.map((surface) => themeContrastRatio(color, surface)));
+  const blackContrast = contrastOnSurfaces(THEME_BLACK_FOREGROUND);
+  const whiteContrast = contrastOnSurfaces(THEME_WHITE_FOREGROUND);
+  const direction = blackContrast >= whiteContrast ? "darker" : "lighter";
+  const minContrast = Math.min(CONTEXT_CHIP_CONTRAST, Math.max(blackContrast, whiteContrast));
+  const accents: Array<[string, string]> = [
+    ...(Object.entries(CONTEXT_CHIP_ACCENTS) as Array<[ContextChipAccentKind, string]>).map(
+      ([kind, accent]): [string, string] => [contextChipColorVariable(kind), accent],
+    ),
+    [CONTEXT_CHIP_INVALID_VARIABLE, colors.errorForeground],
+  ];
+  const variables: Record<string, string> = Object.fromEntries(
+    accents.flatMap(([variable, accent]) => {
+      const parsed = parseThemeColor(accent);
+      if (!parsed) return [];
+      const solved = solveOklchLightness(parsed.color, surfaces, minContrast, direction);
+      return [[variable, themeRgbToHexColor(themeOklchToRgb(solved))]];
+    }),
   );
-  const accentRgb = parseThemeRgbColor(accentValue, { r: 168, g: 67, b: 112 });
-  const canvas = themeRgbToOklch(canvasRgb);
-  const accent = themeRgbToOklch(accentRgb);
-  // The ramp and every contrast search follow the canvas the user actually
-  // picked, not the appearance slot, so a dark canvas saved as a light theme
-  // still gets light text and raised surfaces. 0.179 is the relative
-  // luminance where white and black text have equal contrast headroom.
-  const dark = themeRelativeLuminance(canvasRgb) < 0.179;
-  const hue = accent.C < 0.02 ? canvas.h : accent.h;
-  const tintC = Math.min(0.045, Math.max(0.008, accent.C * 0.22));
-  const step = dark ? 1 : -1;
-
-  const surfaceAt = (deltaL: number, chroma = tintC): ThemeOklch => ({
-    L: Math.min(0.98, Math.max(0.05, canvas.L + step * deltaL)),
-    C: chroma,
-    h: hue,
-  });
-  const themeColor = (color: ThemeOklch) => themeOklchToThemeColor(color);
-
-  // Text carries a whisper of the accent hue instead of falling back to a
-  // fixed foreground, and is solved to WCAG AAA against the canvas.
-  const textBase: ThemeOklch = {
-    L: dark ? 0.95 : 0.2,
-    C: Math.min(0.035, accent.C * 0.25),
-    h: hue,
-  };
-  const text = solveOklchLightness(textBase, canvasRgb, 7, dark ? "lighter" : "darker");
-  const textRgb = themeOklchToRgb(text);
-  const textMutedRgb = standardMutedThemeText(canvasRgb, textRgb);
-
-  // The companion action rotates off the accent so a two-color theme still
-  // gets the dual-voice character of the hand-tuned palettes.
-  const action: ThemeOklch = {
-    L: Math.min(0.85, Math.max(0.35, accent.L + (dark ? 0.06 : -0.02))),
-    C: Math.max(accent.C * 0.9, 0.06),
-    h: (hue + 50) % 360,
-  };
-  const actionRgb = themeOklchToRgb(action);
-  const actionForeground = readableThemeForeground(actionRgb);
-  const accentForeground = readableThemeForeground(accentRgb);
-
-  const sidebar = surfaceAt(0.045, tintC * 1.4);
-  const sidebarRgb = themeOklchToRgb(sidebar);
-  const surface = surfaceAt(0.015);
-  const surfaceRaised = surfaceAt(0.05);
-  const surfaceRaisedRgb = themeOklchToRgb(surfaceRaised);
-  const surfaceOverlay = surfaceAt(0.075);
-  const border = surfaceAt(dark ? 0.16 : 0.12, Math.min(0.07, accent.C * 0.35));
-  const input = surfaceAt(dark ? 0.21 : 0.16, Math.min(0.08, accent.C * 0.4));
-  const secondary = surfaceAt(dark ? 0.1 : 0.06, Math.min(0.09, accent.C * 0.5));
-  const secondaryRgb = themeOklchToRgb(secondary);
-  const muted = surfaceAt(dark ? 0.06 : 0.04, Math.min(0.06, accent.C * 0.35));
-  const mutedRgb = themeOklchToRgb(muted);
-  const accentSurface = visibleSelectionSurface(
-    surfaceAt(dark ? 0.13 : 0.08, Math.min(0.11, accent.C * 0.55)),
-    themeOklchToRgb(surfaceOverlay),
-  );
-  const accentSurfaceRgb = themeOklchToRgb(accentSurface);
-  const messageSurface = surfaceAt(dark ? 0.16 : 0.1, Math.min(0.13, accent.C * 0.6));
-  const messageSurfaceRgb = themeOklchToRgb(messageSurface);
-  const codeBackground = surfaceAt(0.035, tintC * 0.8);
-  const updateSurface = surfaceAt(dark ? 0.14 : 0.09, Math.min(0.12, accent.C * 0.55));
-
-  const foregroundOn = (surfaceRgb: ThemeRgbColor): string =>
-    themeOklchToThemeColor(
-      solveOklchLightness(textBase, surfaceRgb, 4.6, dark ? "lighter" : "darker"),
-    );
-  const mutedForeground = foregroundOn(mutedRgb);
-  const placeholder = foregroundOn(surfaceRaisedRgb);
-
-  const actionHover: ThemeOklch = { ...action, L: action.L + (dark ? 0.06 : -0.06) };
-
-  return {
-    ...defaults,
-    ...standardStatusColors(canvasRgb),
-    canvas: themeRgbToThemeColor(canvasRgb),
-    // The top bar shares the canvas so the main panel reads as one surface.
-    chrome: themeRgbToThemeColor(canvasRgb),
-    toolbar: themeRgbToThemeColor(canvasRgb),
-    toolbarForeground: themeRgbToThemeColor(textRgb),
-    toolbarBorder: themeColor(surfaceAt(dark ? 0.14 : 0.1, Math.min(0.08, accent.C * 0.4))),
-    toolbarControl: themeColor(surfaceAt(dark ? 0.09 : 0.05, tintC * 1.3)),
-    toolbarControlForeground: themeRgbToThemeColor(textRgb),
-    toolbarControlHover: themeColor(surfaceAt(dark ? 0.14 : 0.09, tintC * 1.6)),
-    surface: themeColor(surface),
-    surfaceRaised: themeColor(surfaceRaised),
-    surfaceOverlay: themeColor(surfaceOverlay),
-    text: themeRgbToThemeColor(textRgb),
-    textMuted: themeRgbToThemeColor(textMutedRgb),
-    border: themeColor(border),
-    input: themeColor(input),
-    focus: themeRgbToThemeColor(accentRgb),
-    accent: themeRgbToThemeColor(accentRgb),
-    accentForeground: themeRgbToThemeColor(accentForeground),
-    secondary: themeColor(secondary),
-    secondaryForeground: foregroundOn(secondaryRgb),
-    muted: themeColor(muted),
-    mutedForeground,
-    placeholder,
-    secondaryLabel: themeRgbToThemeColor(textMutedRgb),
-    iconMuted: themeRgbToThemeColor(textMutedRgb),
-    update: themeRgbToThemeColor(accentRgb),
-    updateForeground: foregroundOn(themeOklchToRgb(updateSurface)),
-    updateSurface: themeColor(updateSurface),
-    accentSurface: themeColor(accentSurface),
-    accentSurfaceForeground: foregroundOn(accentSurfaceRgb),
-    messageSurface: themeColor(messageSurface),
-    messageForeground: foregroundOn(messageSurfaceRgb),
-    messageAction: themeRgbToThemeColor(actionRgb),
-    messageActionForeground: themeRgbToThemeColor(actionForeground),
-    messageActionHover: themeColor(actionHover),
-    codeBackground: themeColor(codeBackground),
-    codeForeground: themeRgbToThemeColor(textRgb),
-    sidebar: themeColor(sidebar),
-    sidebarForeground: foregroundOn(sidebarRgb),
-    sidebarMutedForeground: themeRgbToThemeColor(standardMutedThemeText(sidebarRgb, textRgb)),
-    sidebarControlSurface: themeColor(surfaceAt(dark ? 0.1 : 0.07, tintC * 1.5)),
-    sidebarRowHover: themeColor(surfaceAt(dark ? 0.08 : 0.06, Math.min(0.08, accent.C * 0.45))),
-    sidebarRowActive: themeColor(surfaceAt(dark ? 0.12 : 0.09, Math.min(0.1, accent.C * 0.55))),
-    sidebarRowSelected: themeColor(surfaceAt(dark ? 0.14 : 0.1, Math.min(0.11, accent.C * 0.6))),
-    sidebarBorder: themeColor(surfaceAt(dark ? 0.17 : 0.12, Math.min(0.08, accent.C * 0.4))),
-    terminalBackground: themeRgbToThemeColor(canvasRgb),
-    terminalForeground: themeRgbToThemeColor(textRgb),
-    terminalCursor: themeRgbToThemeColor(accentRgb),
-    terminalSelection: themeColor(surfaceAt(dark ? 0.18 : 0.12, Math.min(0.12, accent.C * 0.55))),
-    terminalScrollbar: themeColor(surfaceAt(dark ? 0.22 : 0.16, tintC)),
-    terminalScrollbarHover: themeColor(surfaceAt(dark ? 0.3 : 0.22, tintC)),
-  };
+  if (!messageMatchesCanvas) variables[CONTEXT_CHIP_MESSAGE_VARIABLE] = colors.messageForeground;
+  return variables;
 }
 
-function themeContrastRatio(first: ThemeRgbColor, second: ThemeRgbColor): number {
-  const firstLuminance = themeRelativeLuminance(first);
-  const secondLuminance = themeRelativeLuminance(second);
-  const lighter = Math.max(firstLuminance, secondLuminance);
-  const darker = Math.min(firstLuminance, secondLuminance);
-  return (lighter + 0.05) / (darker + 0.05);
-}
-
-function readableThemeForeground(background: ThemeRgbColor): ThemeRgbColor {
-  const lightContrast = themeContrastRatio(background, THEME_LIGHT_FOREGROUND);
-  const darkContrast = themeContrastRatio(background, THEME_DARK_FOREGROUND);
-  if (Math.max(lightContrast, darkContrast) >= 4.5) {
-    return lightContrast >= darkContrast ? THEME_LIGHT_FOREGROUND : THEME_DARK_FOREGROUND;
+function applyContextChipVariables(root: HTMLElement, colors: ThemeColors): void {
+  const variables = contextChipVariables(colors);
+  root.style.removeProperty(CONTEXT_CHIP_MESSAGE_VARIABLE);
+  root.style.removeProperty(CONTEXT_CHIP_INVALID_VARIABLE);
+  for (const [variable, value] of Object.entries(variables)) {
+    root.style.setProperty(variable, value);
   }
-
-  return themeContrastRatio(background, THEME_WHITE_FOREGROUND) >=
-    themeContrastRatio(background, THEME_BLACK_FOREGROUND)
-    ? THEME_WHITE_FOREGROUND
-    : THEME_BLACK_FOREGROUND;
 }
 
-function readableThemeText(
-  background: ThemeRgbColor,
-  foreground: ThemeRgbColor,
-  amount: number,
-  minimumRatio: number,
-): ThemeRgbColor {
-  const softened = mixThemeRgbColors(foreground, background, amount);
-  if (themeContrastRatio(softened, background) >= minimumRatio) return softened;
-
-  // Find the quietest point between the requested mix and the primary
-  // foreground that still clears the contrast floor. Returning the primary
-  // foreground here made secondary labels jump from slightly too dim to full
-  // brightness, which is especially conspicuous in dark custom themes.
-  let readable = foreground;
-  let lowerAmount = 0;
-  let upperAmount = amount;
-  for (let index = 0; index < 12; index += 1) {
-    const candidateAmount = (lowerAmount + upperAmount) / 2;
-    const candidate = mixThemeRgbColors(foreground, background, candidateAmount);
-    if (themeContrastRatio(candidate, background) >= minimumRatio) {
-      readable = candidate;
-      lowerAmount = candidateAmount;
-    } else {
-      upperAmount = candidateAmount;
-    }
-  }
-  return readable;
-}
-
-// Match the perceived strength of the stock palettes rather than choosing an
-// arbitrary foreground mix. These are the measured contrast ratios of zinc-500
-// on the standard light canvas and #818181 on the standard dark canvas.
-const STANDARD_LIGHT_MUTED_CONTRAST = 4.705;
-const STANDARD_DARK_MUTED_CONTRAST = 5.082;
-
-function standardMutedThemeText(
-  background: ThemeRgbColor,
-  foreground: ThemeRgbColor,
-): ThemeRgbColor {
-  const target =
-    themeRelativeLuminance(background) < 0.179
-      ? STANDARD_DARK_MUTED_CONTRAST
-      : STANDARD_LIGHT_MUTED_CONTRAST;
-  return readableThemeText(background, foreground, 1, target);
-}
-
-function managedThemeBackground(value: string, appearance: ThemeAppearance): ThemeRgbColor {
-  const selected = parseThemeRgbColor(
-    value,
-    appearance === "dark" ? { r: 24, g: 15, b: 27 } : { r: 250, g: 245, b: 250 },
-  );
-  const hsl = themeRgbToHsl(selected);
-  return themeHslToRgb({
-    h: hsl.h,
-    // A background tint should support the selected mode, not turn the whole
-    // app into a high-saturation surface.
-    s: Math.min(hsl.s, appearance === "dark" ? 0.3 : 0.2),
-    l:
-      appearance === "dark"
-        ? Math.min(0.13, Math.max(0.07, hsl.l))
-        : Math.min(0.985, Math.max(0.94, hsl.l)),
-  });
-}
-
-function managedThemeAccent(
-  value: string,
-  appearance: ThemeAppearance,
-  background: ThemeRgbColor,
-): ThemeRgbColor {
-  const selected = parseThemeRgbColor(value, { r: 168, g: 67, b: 112 });
-  const hsl = themeRgbToHsl(selected);
-  const preferredLightness =
-    appearance === "dark"
-      ? Math.min(0.72, Math.max(0.42, hsl.l))
-      : Math.min(0.58, Math.max(0.35, hsl.l));
-  const lightnessRange: readonly [number, number] =
-    appearance === "dark" ? [0.42, 0.82] : [0.22, 0.58];
-  const saturation = Math.min(hsl.s, 0.82);
-  const candidates = Array.from({ length: 61 }, (_, index) => {
-    const lightness =
-      lightnessRange[0] + ((lightnessRange[1] - lightnessRange[0]) * index) / (61 - 1);
-    const color = themeHslToRgb({ h: hsl.h, s: saturation, l: lightness });
-    return { color, lightness, contrast: themeContrastRatio(color, background) };
-  });
-  // Leave a little room for browser color conversion at render time.
-  const readableCandidates = candidates.filter((candidate) => candidate.contrast >= 4.7);
-  const pool = readableCandidates.length > 0 ? readableCandidates : candidates;
-
-  return pool.reduce((best, candidate) => {
-    const distance = Math.abs(candidate.lightness - preferredLightness);
-    const bestDistance = Math.abs(best.lightness - preferredLightness);
-    return distance < bestDistance ||
-      (distance === bestDistance && candidate.contrast > best.contrast)
-      ? candidate
-      : best;
-  }).color;
-}
-
-/**
- * Creates the guided palette used by the basic theme editor. The two user
- * colors control the mood, while dependent roles are generated together so
- * text, surfaces, message actions, code, and terminal UI stay coherent.
- */
-export function createManagedThemeColors(
-  appearance: ThemeAppearance,
-  backgroundValue: string,
-  accentValue: string,
-  options?: {
-    /** Use the seeds exactly as given instead of nudging them into the
-     * readability envelope. Derived foregrounds still adapt for contrast. */
-    exactSeeds?: boolean;
-  },
-): ThemeColors {
-  const defaults = getDefaultThemeColors(appearance);
-  const canvas = options?.exactSeeds
-    ? parseThemeRgbColor(
-        backgroundValue,
-        appearance === "dark" ? { r: 24, g: 15, b: 27 } : { r: 250, g: 245, b: 250 },
-      )
-    : managedThemeBackground(backgroundValue, appearance);
-  const accent = options?.exactSeeds
-    ? parseThemeRgbColor(accentValue, { r: 168, g: 67, b: 112 })
-    : managedThemeAccent(accentValue, appearance, canvas);
-  const text = readableThemeForeground(canvas);
-  const textMuted = standardMutedThemeText(canvas, text);
-  // The top bar is part of the main panel, not a separate chrome layer: it
-  // shares the canvas, and its controls sit on the panel's own surfaces.
-  const chrome = canvas;
-  const sidebar = mixThemeRgbColors(canvas, accent, 0.08);
-  const surfaceRaised = mixThemeRgbColors(canvas, text, appearance === "dark" ? 0.12 : 0.035);
-  const surfaceOverlay = mixThemeRgbColors(canvas, text, appearance === "dark" ? 0.18 : 0.06);
-  const secondary = mixThemeRgbColors(canvas, accent, appearance === "dark" ? 0.2 : 0.08);
-  const muted = mixThemeRgbColors(canvas, accent, appearance === "dark" ? 0.13 : 0.06);
-  const mutedForeground = readableThemeText(muted, text, 1, 4.6);
-  const placeholder = readableThemeText(surfaceRaised, text, 1, 4.6);
-  const accentTint = mixThemeRgbColors(canvas, accent, appearance === "dark" ? 0.3 : 0.14);
-  const accentSurface = themeOklchToRgb(
-    visibleSelectionSurface(themeRgbToOklch(accentTint), surfaceOverlay),
-  );
-  const messageSurface = mixThemeRgbColors(canvas, accent, appearance === "dark" ? 0.36 : 0.18);
-  const toolbarControl = mixThemeRgbColors(chrome, accent, appearance === "dark" ? 0.2 : 0.08);
-  const toolbarBorder = mixThemeRgbColors(chrome, accent, appearance === "dark" ? 0.35 : 0.14);
-  const accentForeground = readableThemeForeground(accent);
-  // Code and terminal are large surfaces: they keep the canvas hue instead of
-  // drifting toward the foreground grey. Code sits just above the canvas —
-  // a whisper of the text tint — and the terminal sits on the canvas itself.
-  const codeBackground = mixThemeRgbColors(canvas, text, appearance === "dark" ? 0.06 : 0.025);
-  const terminalBackground = canvas;
-  const messageActionHover = mixThemeRgbColors(
-    accent,
-    accentForeground === THEME_LIGHT_FOREGROUND || accentForeground === THEME_WHITE_FOREGROUND
-      ? THEME_BLACK_FOREGROUND
-      : THEME_WHITE_FOREGROUND,
-    0.12,
-  );
-
-  // The update family follows the accent instead of inheriting the default
-  // palette's brand color, so generated themes carry their own identity in
-  // update pills and banners. Error and warning stay semantic defaults.
-  const updateSurface = mixThemeRgbColors(canvas, accent, appearance === "dark" ? 0.32 : 0.16);
-  const updateForeground = mixThemeRgbColors(
-    accent,
-    appearance === "dark" ? THEME_WHITE_FOREGROUND : THEME_BLACK_FOREGROUND,
-    0.35,
-  );
-
-  return {
-    ...defaults,
-    ...standardStatusColors(canvas),
-    update: themeRgbToThemeColor(accent),
-    updateForeground: themeRgbToThemeColor(updateForeground),
-    updateSurface: themeRgbToThemeColor(updateSurface),
-    canvas: themeRgbToThemeColor(canvas),
-    chrome: themeRgbToThemeColor(chrome),
-    toolbar: themeRgbToThemeColor(chrome),
-    toolbarForeground: themeRgbToThemeColor(text),
-    toolbarBorder: themeRgbToThemeColor(toolbarBorder),
-    toolbarControl: themeRgbToThemeColor(toolbarControl),
-    toolbarControlForeground: themeRgbToThemeColor(text),
-    toolbarControlHover: themeRgbToThemeColor(accentTint),
-    surface: themeRgbToThemeColor(canvas),
-    surfaceRaised: themeRgbToThemeColor(surfaceRaised),
-    surfaceOverlay: themeRgbToThemeColor(surfaceOverlay),
-    text: themeRgbToThemeColor(text),
-    textMuted: themeRgbToThemeColor(textMuted),
-    // Borders blend through the accent before lightening so control chrome
-    // carries the theme hue like the hand-tuned palettes (#5c345b, #e0d3e1)
-    // instead of flattening to grey.
-    border: themeRgbToThemeColor(
-      mixThemeRgbColors(
-        mixThemeRgbColors(canvas, accent, appearance === "dark" ? 0.22 : 0.1),
-        text,
-        0.1,
-      ),
-    ),
-    input: themeRgbToThemeColor(
-      mixThemeRgbColors(
-        mixThemeRgbColors(canvas, accent, appearance === "dark" ? 0.3 : 0.14),
-        text,
-        appearance === "dark" ? 0.14 : 0.13,
-      ),
-    ),
-    focus: themeRgbToThemeColor(accent),
-    accent: themeRgbToThemeColor(accent),
-    accentForeground: themeRgbToThemeColor(accentForeground),
-    secondary: themeRgbToThemeColor(secondary),
-    secondaryForeground: themeRgbToThemeColor(readableThemeForeground(secondary)),
-    muted: themeRgbToThemeColor(muted),
-    mutedForeground: themeRgbToThemeColor(mutedForeground),
-    placeholder: themeRgbToThemeColor(placeholder),
-    secondaryLabel: themeRgbToThemeColor(textMuted),
-    iconMuted: themeRgbToThemeColor(textMuted),
-    accentSurface: themeRgbToThemeColor(accentSurface),
-    accentSurfaceForeground: themeRgbToThemeColor(readableThemeForeground(accentSurface)),
-    messageSurface: themeRgbToThemeColor(messageSurface),
-    messageForeground: themeRgbToThemeColor(readableThemeForeground(messageSurface)),
-    messageAction: themeRgbToThemeColor(accent),
-    messageActionForeground: themeRgbToThemeColor(accentForeground),
-    messageActionHover: themeRgbToThemeColor(messageActionHover),
-    codeBackground: themeRgbToThemeColor(codeBackground),
-    codeForeground: themeRgbToThemeColor(readableThemeForeground(codeBackground)),
-    sidebar: themeRgbToThemeColor(sidebar),
-    sidebarForeground: themeRgbToThemeColor(readableThemeForeground(sidebar)),
-    sidebarMutedForeground: themeRgbToThemeColor(standardMutedThemeText(sidebar, text)),
-    sidebarControlSurface: themeRgbToThemeColor(
-      mixThemeRgbColors(sidebar, text, appearance === "dark" ? 0.16 : 0.08),
-    ),
-    sidebarRowHover: themeRgbToThemeColor(mixThemeRgbColors(sidebar, accent, 0.12)),
-    sidebarRowActive: themeRgbToThemeColor(mixThemeRgbColors(sidebar, accent, 0.2)),
-    sidebarRowSelected: themeRgbToThemeColor(mixThemeRgbColors(sidebar, accent, 0.24)),
-    sidebarBorder: themeRgbToThemeColor(
-      mixThemeRgbColors(sidebar, text, appearance === "dark" ? 0.35 : 0.12),
-    ),
-    terminalBackground: themeRgbToThemeColor(terminalBackground),
-    terminalForeground: themeRgbToThemeColor(readableThemeForeground(terminalBackground)),
-    terminalCursor: themeRgbToThemeColor(accent),
-    terminalSelection: themeRgbToThemeColor(
-      mixThemeRgbColors(canvas, accent, appearance === "dark" ? 0.35 : 0.18),
-    ),
-    terminalScrollbar: themeRgbToThemeColor(
-      mixThemeRgbColors(canvas, text, appearance === "dark" ? 0.42 : 0.22),
-    ),
-    terminalScrollbarHover: themeRgbToThemeColor(
-      mixThemeRgbColors(canvas, text, appearance === "dark" ? 0.55 : 0.32),
-    ),
-  };
-}
-
-export const NOT_CODEX_THEME: ThemeDefinition = {
-  id: NOT_CODEX_THEME_ID,
-  label: NOT_CODEX_THEME_LABEL,
-  appearance: "light",
-  colors: decodeThemeColors(NOT_CODEX_LIGHT_COLORS),
-  variants: {
-    dark: decodeThemeColors(NOT_CODEX_DARK_COLORS),
-  },
-};
-
-/** Theme-file defaults follow the flagship palette for the requested mode. */
-export function getDefaultThemeColors(appearance: ThemeAppearance): ThemeColors {
-  return appearance === "dark" ? NOT_CODEX_THEME.variants!.dark! : NOT_CODEX_THEME.colors;
-}
-
-/**
- * A companion action color in the flagship mold. This gives send buttons,
- * status pills, and theme previews a second voice; foreground and hover follow
- * the same rules as the managed generator.
- */
-function themeActionColors(
-  action: string,
-): Pick<ThemeColors, "messageAction" | "messageActionForeground" | "messageActionHover"> {
-  const rgb = parseThemeRgbColor(action, THEME_DARK_FOREGROUND);
-  const foreground = readableThemeForeground(rgb);
-  const towardOpposite =
-    foreground === THEME_LIGHT_FOREGROUND || foreground === THEME_WHITE_FOREGROUND
-      ? THEME_BLACK_FOREGROUND
-      : THEME_WHITE_FOREGROUND;
-  return {
-    messageAction: toCanonicalThemeColor(action) ?? themeRgbToThemeColor(rgb),
-    messageActionForeground: themeRgbToThemeColor(foreground),
-    messageActionHover: themeRgbToThemeColor(mixThemeRgbColors(rgb, towardOpposite, 0.12)),
-  };
-}
-
-export const GROVE_THEME: ThemeDefinition = {
-  id: GROVE_THEME_ID,
-  label: GROVE_THEME_LABEL,
-  appearance: "light",
-  colors: {
-    ...createManagedThemeColors("light", "#f2f8f4", "#19734a"),
-    ...themeActionColors("#8f6410"),
-  },
-  variants: {
-    dark: {
-      ...createManagedThemeColors("dark", "#1d2b24", "#69d69a"),
-      ...themeActionColors("#e3b34e"),
-    },
-  },
-};
-
-export const OCEAN_THEME: ThemeDefinition = {
-  id: OCEAN_THEME_ID,
-  label: OCEAN_THEME_LABEL,
-  appearance: "light",
-  colors: {
-    ...createManagedThemeColors("light", "#f2f7fb", "#2878b8"),
-    ...themeActionColors("#0a6f75"),
-  },
-  variants: {
-    dark: {
-      ...createManagedThemeColors("dark", "#1b2938", "#70b9ee"),
-      ...themeActionColors("#5bd0d6"),
-    },
-  },
-};
-
-export const EMBER_THEME: ThemeDefinition = {
-  id: EMBER_THEME_ID,
-  label: EMBER_THEME_LABEL,
-  appearance: "light",
-  colors: {
-    ...createManagedThemeColors("light", "#fff6ef", "#c4602f"),
-    ...themeActionColors("#b23535"),
-  },
-  variants: {
-    dark: {
-      ...createManagedThemeColors("dark", "#30231e", "#f39a62"),
-      ...themeActionColors("#f78a7a"),
-    },
-  },
-};
-
-export const IRIS_THEME: ThemeDefinition = {
-  id: IRIS_THEME_ID,
-  label: IRIS_THEME_LABEL,
-  appearance: "light",
-  colors: {
-    ...createManagedThemeColors("light", "#f7f4fc", "#7254b9"),
-    ...themeActionColors("#a82c87"),
-  },
-  variants: {
-    dark: {
-      ...createManagedThemeColors("dark", "#29243b", "#ad92f5"),
-      ...themeActionColors("#f099d8"),
-    },
-  },
-};
-
-const BUILT_IN_THEME_DEFINITIONS: ReadonlyArray<ThemeDefinition> = [
-  NOT_CODEX_THEME,
-  GROVE_THEME,
-  OCEAN_THEME,
-  EMBER_THEME,
-  IRIS_THEME,
-];
+const BUILT_IN_THEME_DEFINITIONS: ReadonlyArray<ThemeDefinition> = BUILT_IN_THEMES;
 
 export function getThemeDefinition(theme: ThemePreference): ThemeDefinition | null {
   const themeId = themeIdFromPreference(theme);
   return (
     BUILT_IN_THEME_DEFINITIONS.find((definition) => definition.id === themeId) ??
     getCustomThemes().find((definition) => definition.id === themeId) ??
+    getEnvironmentThemes().find((definition) => definition.id === themeId) ??
     null
   );
 }
 
-export function getThemeColorsForMode(
-  theme: ThemeDefinition,
-  mode: ThemeAppearance,
-): ThemeColors | null {
-  if (mode === theme.appearance) return theme.colors;
-  return theme.variants?.[mode] ?? null;
+export function themeAllowsSidebarArtwork(theme: ThemePreference): boolean {
+  const themeId = themeIdFromPreference(theme);
+  return (
+    BUILT_IN_THEME_DEFINITIONS.find((definition) => definition.id === themeId)?.sidebarArtwork ===
+    true
+  );
 }
 
-export function getThemeModes(theme: ThemeDefinition): ReadonlyArray<ThemeAppearance> {
-  return (["light", "dark"] as const).filter((mode) => getThemeColorsForMode(theme, mode) !== null);
+/** Every selection path must check single-appearance themes to keep mix and appearance tiles in sync. */
+export function singleAppearanceOf(theme: ThemeDefinition): ThemeAppearance | null {
+  const modes = getThemeModes(theme);
+  return modes.length === 1 ? modes[0]! : null;
 }
 
 export function getThemePreferenceMode(theme: ThemePreference): ThemeAppearance | null {
@@ -1583,17 +576,7 @@ export function getThemePreferenceMode(theme: ThemePreference): ThemeAppearance 
   return getThemeDefinition(theme)?.appearance ?? null;
 }
 
-export function themeIdFromName(name: string): string {
-  const normalized = name
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 48);
-  return normalized || "custom-theme";
-}
-
-export class ThemeLibraryStorageError extends Schema.TaggedErrorClass<ThemeLibraryStorageError>()(
+export class ThemeLibraryStorageError extends Schema.TaggedError<ThemeLibraryStorageError>()(
   "ThemeLibraryStorageError",
   {
     storageKey: Schema.String,
@@ -1603,12 +586,17 @@ export class ThemeLibraryStorageError extends Schema.TaggedErrorClass<ThemeLibra
   },
 ) {
   override get message(): string {
-    const direction = this.operation === "read" ? "from" : "to";
-    return `Failed to ${this.operation} the theme library ${direction} ${this.storageKey}.`;
+    return markedTextEnglish(this.i18nMessage);
+  }
+
+  get i18nMessage(): MarkedText {
+    return [
+      this.operation === "read"
+        ? msg`Failed to read the theme library from ${{ storageKey: this.storageKey }}.`
+        : msg`Failed to write the theme library to ${{ storageKey: this.storageKey }}.`,
+    ];
   }
 }
-
-export const isThemeLibraryStorageError = Schema.is(ThemeLibraryStorageError);
 
 function saveCustomThemes(
   storedThemes: ReadonlyArray<unknown>,
@@ -1668,14 +656,14 @@ function storedThemeHasCollectionId(storedTheme: unknown, collectionId: string):
 
 export function installCustomTheme(theme: ThemeDefinition): ThemeDefinition {
   if (RESERVED_THEME_IDS.has(theme.id)) {
-    throw new Error(`The theme id "${theme.id}" is reserved.`);
+    throw translatableError(msg`The theme id "${{ id: theme.id }}" is reserved.`);
   }
   const library = getWritableCustomThemeLibrary();
   if (
     BUILT_IN_THEME_DEFINITIONS.some((existing) => existing.id === theme.id) ||
     library.storedThemes.some((storedTheme) => storedThemeHasId(storedTheme, theme.id))
   ) {
-    throw new Error(`A theme named "${theme.label}" is already installed.`);
+    throw translatableError(msg`A theme named "${{ label: theme.label }}" is already installed.`);
   }
   const canonicalTheme = canonicalizeThemeDefinition(theme);
   const themes = [...library.themes, canonicalTheme];
@@ -1685,14 +673,14 @@ export function installCustomTheme(theme: ThemeDefinition): ThemeDefinition {
 
 export function updateCustomTheme(theme: ThemeDefinition): ThemeDefinition {
   if (RESERVED_THEME_IDS.has(theme.id)) {
-    throw new Error(`The theme id "${theme.id}" is reserved.`);
+    throw translatableError(msg`The theme id "${{ id: theme.id }}" is reserved.`);
   }
 
   const library = getWritableCustomThemeLibrary();
   const themes = library.themes;
   const themeIndex = themes.findIndex((existing) => existing.id === theme.id);
   if (themeIndex === -1) {
-    throw new Error(`The theme "${theme.label}" is not installed.`);
+    throw translatableError(msg`The theme "${{ label: theme.label }}" is not installed.`);
   }
 
   const canonicalTheme = canonicalizeThemeDefinition(theme);
@@ -1718,14 +706,14 @@ export function replaceCustomThemeCollection(
   themes: ReadonlyArray<ThemeDefinition>,
   options?: { expectedCollection?: ReadonlyArray<ThemeDefinition> },
 ): ReadonlyArray<ThemeDefinition> {
-  if (themes.length === 0) throw new Error("A theme collection cannot be empty.");
+  if (themes.length === 0) throw translatableError(msg("A theme collection cannot be empty."));
 
   const validated = themes.map((theme) => parseStoredTheme(theme));
   if (
     validated.some((theme) => theme === null || theme.collection?.id !== collectionId) ||
     new Set(validated.map((theme) => theme?.id)).size !== validated.length
   ) {
-    throw new Error("That theme collection is invalid.");
+    throw translatableError(msg("That theme collection is invalid."));
   }
   const replacement = validated as ThemeDefinition[];
   const library = readWritableCustomThemeLibrary();
@@ -1735,7 +723,9 @@ export function replaceCustomThemeCollection(
     options?.expectedCollection &&
     JSON.stringify(currentCollection) !== JSON.stringify(options.expectedCollection)
   ) {
-    throw new Error("Your installed themes changed while this package was downloading. Try again.");
+    throw translatableError(
+      msg("Your installed themes changed while this package was downloading. Try again."),
+    );
   }
   const occupiedIds = new Set(BUILT_IN_THEME_DEFINITIONS.map((theme) => theme.id));
   for (const storedTheme of library.storedThemes) {
@@ -1751,7 +741,9 @@ export function replaceCustomThemeCollection(
     (theme) => RESERVED_THEME_IDS.has(theme.id) || occupiedIds.has(theme.id),
   );
   if (conflictingTheme) {
-    throw new Error(`A theme named "${conflictingTheme.label}" is already installed.`);
+    throw translatableError(
+      msg`A theme named "${{ label: conflictingTheme.label }}" is already installed.`,
+    );
   }
 
   const nextStoredThemes: unknown[] = [];
@@ -1791,87 +783,12 @@ export function removeCustomThemes(themeIds: ReadonlyArray<string>): void {
   );
 }
 
-function parseThemeColorOverrides(value: unknown): ThemeColorOverrides {
-  if (!isRecord(value)) throw new Error("Theme colors must be objects.");
-
-  const overrides: Partial<Record<ThemeColorRole, string>> = {};
-  for (const [role, color] of Object.entries(value)) {
-    if (!THEME_COLOR_ROLE_SET.has(role)) {
-      throw new Error(`"${role}" is not a supported theme color role.`);
-    }
-    const normalized = toCanonicalThemeColor(color);
-    if (!normalized) {
-      throw new Error(
-        `The color for "${role}" must be a literal CSS color such as oklch(0.62 0.2 280).`,
-      );
-    }
-    overrides[role as ThemeColorRole] = normalized;
-  }
-  if (Object.keys(overrides).length === 0) {
-    throw new Error("Add at least one color role to the theme file.");
-  }
-  return overrides;
+export function parseThemeFile(value: unknown, resolve?: MessageResolver): ThemeDefinition {
+  return parseSharedThemeFile(value, resolve);
 }
 
-export function parseThemeFile(value: unknown): ThemeDefinition {
-  if (!isRecord(value)) {
-    throw new Error("Theme files must contain a JSON object.");
-  }
-  if (value.version !== THEME_FILE_VERSION) {
-    throw new Error(`This theme file uses an unsupported version. Expected ${THEME_FILE_VERSION}.`);
-  }
-
-  const name = value.name;
-  const appearance = value.appearance;
-  const rawColors = value.colors;
-  if (!isThemeLabel(name)) throw new Error("Theme files need a name (48 characters or fewer).");
-  if (!isThemeAppearance(appearance)) {
-    throw new Error('Theme files need an appearance of "light" or "dark".');
-  }
-  if (!isRecord(rawColors)) throw new Error("Theme files need a colors object.");
-
-  const id = value.id === undefined ? themeIdFromName(name) : value.id;
-  if (!isThemeId(id)) {
-    throw new Error("Theme ids may only contain lowercase letters, numbers, and hyphens.");
-  }
-  if (RESERVED_THEME_IDS.has(id)) {
-    throw new Error(`The theme id "${id}" is reserved.`);
-  }
-
-  const overrides = parseThemeColorOverrides(rawColors);
-  const collection = parseThemeCollection(value.collection);
-  if (value.collection !== undefined && !collection) {
-    throw new Error("Theme collections need a valid id and label.");
-  }
-
-  const fallback = getDefaultThemeColors(appearance);
-  const variants: Partial<Record<ThemeAppearance, ThemeColors>> = {};
-  if (value.variants !== undefined) {
-    if (!isRecord(value.variants)) throw new Error("Theme variants must be an object.");
-    for (const [variantAppearance, variantColors] of Object.entries(value.variants)) {
-      if (!isThemeAppearance(variantAppearance)) {
-        throw new Error('Theme variants may only be named "light" or "dark".');
-      }
-      if (variantAppearance === appearance) {
-        throw new Error(`Theme variants must not repeat the base appearance "${appearance}".`);
-      }
-      const variantFallback = getDefaultThemeColors(variantAppearance);
-      variants[variantAppearance] = {
-        ...variantFallback,
-        ...parseThemeColorOverrides(variantColors),
-      };
-    }
-  }
-
-  return {
-    id,
-    label: name.trim(),
-    appearance,
-    colors: { ...fallback, ...overrides },
-    ...(Object.keys(variants).length > 0 ? { variants } : {}),
-    ...(collection ? { collection } : {}),
-    ...(value.managed === true ? { managed: true } : {}),
-  };
+function canonicalizeThemeDefinition(theme: ThemeDefinition): ThemeDefinition {
+  return canonicalizeSharedThemeDefinition(theme);
 }
 
 export function serializeThemeFile(theme: ThemeDefinition): string {
@@ -1885,83 +802,25 @@ export function serializeThemeFile(theme: ThemeDefinition): string {
     ...(canonicalTheme.variants ? { variants: canonicalTheme.variants } : {}),
     ...(canonicalTheme.collection ? { collection: canonicalTheme.collection } : {}),
     ...(canonicalTheme.managed ? { managed: true } : {}),
+    ...(canonicalTheme.css ? { css: canonicalTheme.css } : {}),
+    ...(canonicalTheme.syntax ? { syntax: canonicalTheme.syntax } : {}),
   };
   return `${JSON.stringify(file, null, 2)}\n`;
 }
-
-const APP_THEME_VARIABLES: Readonly<Record<ThemeColorRole, string>> = {
-  canvas: "--app-theme-canvas",
-  chrome: "--app-theme-chrome",
-  toolbar: "--app-theme-toolbar",
-  toolbarForeground: "--app-theme-toolbar-foreground",
-  toolbarBorder: "--app-theme-toolbar-border",
-  toolbarControl: "--app-theme-toolbar-control",
-  toolbarControlForeground: "--app-theme-toolbar-control-foreground",
-  toolbarControlHover: "--app-theme-toolbar-control-hover",
-  surface: "--app-theme-surface",
-  surfaceRaised: "--app-theme-surface-raised",
-  surfaceOverlay: "--app-theme-surface-overlay",
-  text: "--app-theme-text",
-  textMuted: "--app-theme-text-muted",
-  border: "--app-theme-border",
-  input: "--app-theme-input",
-  focus: "--app-theme-focus",
-  accent: "--app-theme-accent",
-  accentForeground: "--app-theme-accent-foreground",
-  secondary: "--app-theme-secondary",
-  secondaryForeground: "--app-theme-secondary-foreground",
-  muted: "--app-theme-muted",
-  mutedForeground: "--app-theme-muted-foreground",
-  placeholder: "--app-theme-placeholder",
-  secondaryLabel: "--app-theme-secondary-label",
-  iconMuted: "--app-theme-icon-muted",
-  error: "--app-theme-error",
-  errorForeground: "--app-theme-error-foreground",
-  errorSurface: "--app-theme-error-surface",
-  warning: "--app-theme-warning",
-  warningForeground: "--app-theme-warning-foreground",
-  warningSurface: "--app-theme-warning-surface",
-  update: "--app-theme-update",
-  updateForeground: "--app-theme-update-foreground",
-  updateSurface: "--app-theme-update-surface",
-  accentSurface: "--app-theme-accent-surface",
-  accentSurfaceForeground: "--app-theme-accent-surface-foreground",
-  messageSurface: "--app-theme-message-surface",
-  messageForeground: "--app-theme-message-foreground",
-  messageAction: "--app-theme-message-action",
-  messageActionForeground: "--app-theme-message-action-foreground",
-  messageActionHover: "--app-theme-message-action-hover",
-  codeBackground: "--app-theme-code-background",
-  codeForeground: "--app-theme-code-foreground",
-  sidebar: "--app-theme-sidebar",
-  sidebarForeground: "--app-theme-sidebar-foreground",
-  sidebarMutedForeground: "--app-theme-sidebar-muted-foreground",
-  sidebarControlSurface: "--app-theme-sidebar-control-surface",
-  sidebarRowHover: "--app-theme-sidebar-row-hover",
-  sidebarRowActive: "--app-theme-sidebar-row-active",
-  sidebarRowSelected: "--app-theme-sidebar-row-selected",
-  sidebarBorder: "--app-theme-sidebar-border",
-  terminalBackground: "--app-theme-terminal-background",
-  terminalForeground: "--app-theme-terminal-foreground",
-  terminalCursor: "--app-theme-terminal-cursor",
-  terminalSelection: "--app-theme-terminal-selection-background",
-  terminalScrollbar: "--app-theme-terminal-scrollbar",
-  terminalScrollbarHover: "--app-theme-terminal-scrollbar-hover",
-};
 
 export function getThemeColorVariable(role: ThemeColorRole): string {
   return APP_THEME_VARIABLES[role];
 }
 
-/** Marks the document as wearing an unsaved draft rather than a stored theme. */
 export const THEME_PREVIEW_ID = "__preview";
 
-/**
- * Paint a draft palette onto the live app without installing it, so the editor
- * can be judged against the real interface instead of a miniature. Callers
- * restore the stored theme (refreshTheme) when the draft goes away.
- */
-export function applyThemeColorPreview(colors: ThemeColors, appearance: ThemeAppearance): void {
+/** Callers must restore the stored theme with refreshTheme when the draft closes. */
+export function applyThemeColorPreview(
+  colors: ThemeColors,
+  appearance: ThemeAppearance,
+  syntax: ThemeDefinition["syntax"],
+  css?: string,
+): void {
   if (typeof document === "undefined") return;
   const root = document.documentElement;
   if (!root?.style) return;
@@ -1969,9 +828,14 @@ export function applyThemeColorPreview(colors: ThemeColors, appearance: ThemeApp
   root.dataset.themeId = THEME_PREVIEW_ID;
   root.classList.toggle("dark", appearance === "dark");
   for (const [role, value] of Object.entries(colors) as Array<[ThemeColorRole, string]>) {
-    // A half-typed hex keeps the last good value instead of blanking the role.
     if (isThemeColor(value)) root.style.setProperty(APP_THEME_VARIABLES[role], value);
   }
+  applyContextChipVariables(root, colors);
+  applyThemeCss(css);
+  // A draft has no published wallpaper, so the stored theme's must not show under it.
+  applyThemeBackground(undefined);
+  setAppliedThemeSyntax(syntax);
+  setThemePreviewAppearance(appearance);
 }
 
 export function applyThemePalette(theme: ThemePreference, appearance?: ThemeAppearance): void {
@@ -1980,7 +844,11 @@ export function applyThemePalette(theme: ThemePreference, appearance?: ThemeAppe
   const root = document.documentElement;
   if (!root?.style) return;
 
+  setThemePreviewAppearance(null);
   const palette = getThemeDefinition(theme);
+  setAppliedThemeSyntax(palette?.syntax);
+  applyThemeCss(palette?.css);
+  applyThemeBackground(palette?.id);
 
   if (palette) {
     root.dataset.themeId = palette.id;
@@ -1989,6 +857,7 @@ export function applyThemePalette(theme: ThemePreference, appearance?: ThemeAppe
     for (const [role, value] of Object.entries(colors) as Array<[ThemeColorRole, string]>) {
       root.style.setProperty(APP_THEME_VARIABLES[role], value);
     }
+    applyContextChipVariables(root, colors);
     return;
   }
 
@@ -1996,6 +865,7 @@ export function applyThemePalette(theme: ThemePreference, appearance?: ThemeAppe
   for (const variable of Object.values(APP_THEME_VARIABLES)) {
     root.style.removeProperty(variable);
   }
+  applyContextChipVariables(root, getStandardPaintedThemeColors(appearance ?? "light"));
 }
 
 export function resolveThemeAppearance(
@@ -2008,8 +878,6 @@ export function resolveThemeAppearance(
   const systemAppearance = systemDark ? "dark" : "light";
   const mode = appearanceMode ?? ((followSystem ?? theme === "system") ? "system" : null);
   if (mode === "system") {
-    // A configured half guarantees the appearance is renderable even when the
-    // base theme lacks that mode.
     if (halves?.[systemAppearance]) return systemAppearance;
     const definition = getThemeDefinition(theme);
     return definition && getThemeColorsForMode(definition, systemAppearance) === null
@@ -2035,7 +903,6 @@ export function resolveDesktopTheme(
   const mode = appearanceMode ?? ((followSystem ?? theme === "system") ? "system" : null);
   if (mode === "system") {
     const definition = getThemeDefinition(theme);
-    // A configured half fills in an appearance the base theme cannot render.
     const hasLightMode =
       halves?.light !== undefined ||
       (definition !== null && getThemeColorsForMode(definition, "light") !== null);
@@ -2059,11 +926,6 @@ export function isKnownThemePreference(theme: string): boolean {
   return getThemeDefinition(theme) !== null;
 }
 
-/**
- * An automatic-mode mix: a different theme per resolved appearance. Halves
- * only name real themes that can render their half; anything else is dropped
- * so a stale mix degrades to the base preference.
- */
 export type ThemeHalves = Readonly<{ light?: string; dark?: string }>;
 
 export function parseThemeHalves(raw: string | null): ThemeHalves | null {
@@ -2077,8 +939,6 @@ export function parseThemeHalves(raw: string | null): ThemeHalves | null {
       if (typeof themeId !== "string") continue;
       const definition = getThemeDefinition(themeId);
       if (definition && getThemeColorsForMode(definition, appearance) !== null) {
-        // Store the definition's id so legacy aliases resolve to the same
-        // value the runtime applies to the document.
         halves[appearance] = definition.id;
       }
     }
@@ -2088,7 +948,6 @@ export function parseThemeHalves(raw: string | null): ThemeHalves | null {
   }
 }
 
-/** The theme that should render the given appearance under a mix, if any. */
 export function resolveThemeHalf(
   theme: ThemePreference,
   halves: ThemeHalves | null,

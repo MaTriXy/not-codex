@@ -1,3 +1,5 @@
+import { THREAD_SEARCH_QUERY_MAX_LENGTH } from "@notcodex/contracts/threadSearch";
+
 // Thai/Lao AM vowels (U+0E33, U+0EB3) are Lo letters with SpacingMark grapheme-break class.
 const EXTENDER = /[\p{M}\p{Grapheme_Extend}\p{Emoji_Modifier}\u0e33\u0eb3]/u;
 const EMOJI_EXTENDER = /[\p{Grapheme_Extend}\p{Emoji_Modifier}]/u;
@@ -7,7 +9,7 @@ const PREPEND =
 const CONTROL = /^(?:[\p{Cc}\p{Zl}\p{Zp}\p{Cf}]|(?=\p{Cn})\p{Default_Ignorable_Code_Point})$/u;
 const ZWJ = "\u200d";
 const SINHALA_CONSONANT = /^[\u0D9A-\u0DC6]$/;
-const NON_ASCII = /[^\p{ASCII}]/u;
+const NON_ASCII = /[^\x00-\x7f]/;
 // UAX #29 GB9c: Linker and Consonant come from Unicode 17.0 DerivedCoreProperties.txt.
 const CONJUNCT_LINKER =
   /[\u094D\u09CD\u0ACD\u0B4D\u0C4D\u0D4D\u1039\u17D2\u1A60\u1B44\u1BAB\uA9C0\uAAF6\u{10A3F}\u{11133}\u{113D0}\u{1193E}\u{11A47}\u{11A99}\u{11F42}]/u;
@@ -144,19 +146,31 @@ export function graphemeCutIndex(characters: readonly string[], end: number): nu
   return end;
 }
 
-/** Restrict a label to a UTF-16 field limit while preserving complete characters. */
-export function graphemePrefix(query: string, limit: number): string {
-  const trimmed = query.trim();
-  if (trimmed.length <= limit) return trimmed;
+/** Cuts `text` to at most `maxLength` UTF-16 code units without splitting a grapheme. */
+export function sliceCodeUnits(text: string, maxLength: number): string {
+  if (text.length <= maxLength) return text;
   const characters: string[] = [];
   let units = 0;
   let end = 0;
-  for (const character of trimmed) {
+  for (const character of text) {
     characters.push(character);
-    if (units + character.length > limit) break;
+    if (units + character.length > maxLength) break;
     units += character.length;
     end += 1;
   }
   end = graphemeCutIndex(characters, end);
-  return trimCutPrefix(characters.slice(0, end).join(""), characters[end] ?? "");
+  return characters.slice(0, end).join("");
+}
+
+/** Trims `text` and cuts it to at most `maxLength` UTF-16 code units without splitting a grapheme. */
+export function trimToCodeUnits(text: string, maxLength: number): string {
+  const trimmed = text.trim();
+  if (trimmed.length <= maxLength) return trimmed;
+  const prefix = sliceCodeUnits(trimmed, maxLength);
+  return trimCutPrefix(prefix, trimmed.slice(prefix.length));
+}
+
+/** Trims a thread search query and cuts it to the contract limit without splitting a grapheme. */
+export function normalizeThreadSearchQuery(query: string): string {
+  return trimToCodeUnits(query, THREAD_SEARCH_QUERY_MAX_LENGTH);
 }

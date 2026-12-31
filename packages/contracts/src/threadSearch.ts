@@ -18,7 +18,6 @@ export const THREAD_SEARCH_QUERY_MAX_LENGTH = 200;
 // The server's SQLite client is synchronous and single-connection. Bound both
 // scan input and response size so a search cannot monopolize that connection.
 export const OrchestrationSearchThreadsInput = Schema.Struct({
-  projectId: Schema.optionalKey(ProjectId),
   query: TrimmedString.check(
     Schema.isMinLength(2),
     Schema.isMaxLength(THREAD_SEARCH_QUERY_MAX_LENGTH),
@@ -52,7 +51,7 @@ export const OrchestrationSearchThreadsResult = Schema.Struct({
 });
 export type OrchestrationSearchThreadsResult = typeof OrchestrationSearchThreadsResult.Type;
 
-export class OrchestrationSearchThreadsError extends Schema.TaggedErrorClass<OrchestrationSearchThreadsError>()(
+export class OrchestrationSearchThreadsError extends Schema.TaggedError<OrchestrationSearchThreadsError>()(
   "OrchestrationSearchThreadsError",
   {
     message: TrimmedNonEmptyString,

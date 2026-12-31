@@ -1,54 +1,52 @@
-import { Image, View } from "react-native";
+import Constants from "expo-constants";
+import { Image } from "expo-image";
+import { msg, T, useMessages } from "gt-react-native";
+import { View } from "react-native";
 
-import { AppText as Text } from "./AppText";
+import { AppText as Text } from "./ui/AppText";
+import { NOT_CODEX_APP_BRAND_MARK_SOURCE } from "./brandAssets";
 
-// Keep the in-app wordmark tied to the release mobile asset. Development builds may
-// use a channel-specific launcher icon, but product UI should always show the canonical mark.
-const BRAND_MARK_SOURCE = require("../../assets/icon-composer-prod.icon/Assets/NotCodex.png");
+const appVariant = Constants.expoConfig?.extra?.appVariant;
+const DEFAULT_STAGE_LABEL =
+  appVariant === "development"
+    ? msg({ context: "app release stage badge" })`Dev`
+    : appVariant === "preview"
+      ? msg({ context: "app release stage badge" })`Preview`
+      : null;
 
-export function BrandMark(props: {
-  readonly compact?: boolean;
-  readonly navigation?: boolean;
-  readonly stageLabel?: string;
-}) {
-  const navigation = props.navigation ?? false;
-  const compact = (props.compact ?? false) || navigation;
-  const iconSize = navigation ? 22 : compact ? 32 : 44;
-  const stageLabel = props.stageLabel ?? "Alpha";
+export function BrandMark(props: { readonly compact?: boolean; readonly stageLabel?: string }) {
+  const m = useMessages();
+  const compact = props.compact ?? false;
+  const iconSize = compact ? 32 : 44;
+  const stageLabel = props.stageLabel ?? (DEFAULT_STAGE_LABEL ? m(DEFAULT_STAGE_LABEL) : null);
 
   return (
-    <View className={navigation ? "flex-row items-center gap-2" : "flex-row items-center gap-3"}>
+    <View className="flex-row items-center gap-3">
       <Image
-        source={BRAND_MARK_SOURCE}
+        source={NOT_CODEX_APP_BRAND_MARK_SOURCE}
         accessibilityIgnoresInvertColors
         style={{
           width: iconSize,
           height: iconSize,
-          borderRadius: navigation ? 7 : compact ? 10 : 14,
+          borderRadius: compact ? 10 : 14,
         }}
       />
       <View className="gap-1">
         <View className="flex-row items-center gap-2">
-          <Text
-            className={
-              navigation
-                ? "text-sm font-notcodex-bold tracking-[-0.3px] text-foreground"
-                : "text-lg font-notcodex-bold tracking-[-0.4px] text-foreground"
-            }
-          >
+          <Text className="text-lg font-notcodex-bold tracking-[-0.4px] text-foreground">
             Not Codex
           </Text>
-          {!navigation ? (
+          {stageLabel ? (
             <View className="rounded-full bg-subtle px-2 py-1">
-              <Text className="text-3xs font-notcodex-bold tracking-[1.1px] uppercase text-foreground-muted">
-                {stageLabel}
+              <Text className="text-3xs font-notcodex-bold tracking-[1.1px] text-foreground-muted">
+                {stageLabel.toUpperCase()}
               </Text>
             </View>
           ) : null}
         </View>
         {!compact ? (
           <Text className="text-xs font-medium text-foreground-muted">
-            Mobile control surface for your live coding environments
+            <T>Mobile control surface for your live coding environments</T>
           </Text>
         ) : null}
       </View>

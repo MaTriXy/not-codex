@@ -2,8 +2,27 @@ export function isWindowsDrivePath(value: string): boolean {
   return /^[a-zA-Z]:([/\\]|$)/.test(value);
 }
 
+/** Git Bash, which runs Claude Code's Bash tool on Windows, writes `C:\x` as `/c/x`. */
+export function gitBashPathToWindows(path: string): string {
+  return path.replace(/^\/([a-zA-Z])(?:\/|$)/, (_, drive: string) => `${drive.toUpperCase()}:/`);
+}
+
 export function isUncPath(value: string): boolean {
   return value.startsWith("\\\\");
+}
+
+/**
+ * Windows treats `/` and `\` alike, so any two leading separators name a UNC
+ * or device path. Touching one makes Windows sign in to that host with the
+ * user's NTLM credentials, so agent-authored paths must not reach one.
+ */
+export function isNetworkPath(value: string): boolean {
+  return /^[\\/]{2}/.test(value);
+}
+
+/** A `\\wsl.localhost\<distro>` or `\\wsl$\<distro>` share: a WSL distro's files seen from Windows over 9P. */
+export function isWslSharePath(value: string): boolean {
+  return /^[\\/]{2}(?:[?.][\\/]UNC[\\/])?wsl(?:\.localhost|\$)[\\/]/i.test(value.trim());
 }
 
 export function isWindowsAbsolutePath(value: string): boolean {
@@ -22,15 +41,12 @@ export function isExplicitRelativePath(value: string): boolean {
 }
 
 function isRootPath(value: string): boolean {
-  // The drive separator is required: a bare `C:` is not the drive root (it
-  // means "current directory on C:"), and treating it as already-canonical
-  // would leave it as `C:` while `C:\` and `C:/` normalize to the drive root,
-  // so the same location would fail project identity/dedup comparisons.
+  // Bare C: means the current directory on C, not its root; require the drive separator.
   return value === "/" || value === "\\" || /^[a-zA-Z]:[/\\]$/.test(value);
 }
 
-function trimTrailingPathSeparators(value: string): string {
-  if (value.length === 0 || isRootPath(value)) {
+export function trimTrailingPathSeparators(value: string): string {
+  if (value.length === 0 || isRootPath(value) || /^[a-zA-Z]:$/.test(value)) {
     return value;
   }
   const trimmed = value.startsWith("/")
@@ -53,6 +69,25 @@ export function normalizeProjectPathForComparison(value: string): string {
   }
   return normalized;
 }
+
+/** Whether `target` is `root` or a path inside it, under {@link normalizeProjectPathForComparison}. */
+export function isSameOrInsideProjectPath(root: string, target: string): boolean {
+  const rootKey = normalizeProjectPathForComparison(root);
+  const targetKey = normalizeProjectPathForComparison(target);
+  if (targetKey === rootKey) return true;
+  const separator = isWindowsAbsolutePath(rootKey) ? "\\" : "/";
+  return targetKey.startsWith(rootKey.endsWith(separator) ? rootKey : `${rootKey}${separator}`);
+}
+
+export function normalizeFileMetadataPath(value: string): string {
+  const trimmed = value.trim();
+  return isWindowsDrivePath(trimmed) || isUncPath(trimmed)
+    ? normalizeProjectPathForComparison(trimmed)
+    : trimTrailingPathSeparators(value);
+}
+
+// Windows refuses these as file names, with or without an extension.
+const WINDOWS_RESERVED_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/;
 
 // Latin letters NFKD leaves whole (ł, ø, ß) or splits with a spacing mark (Ŀ, ŉ).
 const LATIN_FOLDS: Record<string, string> = {
@@ -88,7 +123,7 @@ const LATIN_FOLD_PATTERN = new RegExp(`[${Object.keys(LATIN_FOLDS).join("")}]`, 
 
 /** Folds accented Latin letters to ASCII ("tìm" -> "tim"); other scripts pass through. */
 export function foldLatinDiacritics(text: string): string {
-  if (/^\p{ASCII}*$/u.test(text)) return text;
+  if (!/[^\x00-\x7f]/.test(text)) return text;
   return text
     .replace(LATIN_FOLD_PATTERN, (letter) => LATIN_FOLDS[letter] ?? letter)
     .normalize("NFKD")
@@ -97,36 +132,155 @@ export function foldLatinDiacritics(text: string): string {
 
 /** Lowercases and folds accented Latin letters, leaving marks on other scripts intact. */
 export function foldLatinLowercase(text: string): string {
-  if (/^\p{ASCII}*$/u.test(text)) return text.toLowerCase();
+  if (!/[^\x00-\x7f]/.test(text)) return text.toLowerCase();
   return text
     .toLowerCase()
     .normalize("NFC")
     .replace(/\p{Script=Latin}\p{M}*/gu, (letter) => foldLatinDiacritics(letter));
 }
 
-/** `foldLatinLowercase` for matching: a query ending in Σ lowercases to final ς, names keep σ. */
+/**
+ * `foldLatinLowercase` for matching: a query ending in Σ lowercases to final ς, names keep σ, and
+ * smart punctuation types a curly apostrophe where a name has a straight one.
+ */
 export function foldSearchText(text: string): string {
-  return foldLatinLowercase(text).replace(/ς/g, "σ");
+  return foldLatinLowercase(text)
+    .replace(/ς/g, "σ")
+    .replace(/[\u2018\u2019]/g, "'");
 }
 
-// Keep the complete path in session errors so older clients can show it too.
-const MISSING_WORKSPACE_PREFIX =
-  "This thread's workspace folder no longer exists or is not a directory: ";
-
-export function missingWorkspaceMessage(path: string): string {
-  return MISSING_WORKSPACE_PREFIX + path;
+export function newProjectFolderName(name: string): string {
+  const slug = foldLatinDiacritics(name)
+    .toLowerCase()
+    .replace(/['‘’]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+/, "")
+    .slice(0, 64)
+    .replace(/-+$/, "");
+  if (slug.length === 0) return "project";
+  return WINDOWS_RESERVED_NAME.test(slug) ? `${slug}-project` : slug;
 }
 
-export function isMissingWorkspaceError(message: string | null | undefined, path: string): boolean {
-  const expected = missingWorkspaceMessage(path);
-  return message === expected || message?.startsWith(expected + "\n") === true;
+const SLASH_PREFIXED_WINDOWS_DRIVE_PATTERN = /^\/[A-Za-z]:[\\/]/;
+
+/** Browser URL parsers write `C:/foo` as `/C:/foo` for file URLs. */
+export function stripSlashPrefixedWindowsDrive(path: string): string {
+  return SLASH_PREFIXED_WINDOWS_DRIVE_PATTERN.test(path) ? path.slice(1) : path;
 }
 
-// Project titles can change. Only the server provisions projects in this
-// namespace, and it also verifies the managed directory on each allocation.
-export const SCRATCH_PROJECT_PREFIX = "notcodex-scratch-";
-export const isScratchProjectId = (id: string | null | undefined) =>
-  id?.startsWith(SCRATCH_PROJECT_PREFIX) === true &&
-  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
-    id.slice(SCRATCH_PROJECT_PREFIX.length),
+export function isPosixAbsolutePath(path: string): boolean {
+  return (
+    path.startsWith("/") && !isNetworkPath(path) && !SLASH_PREFIXED_WINDOWS_DRIVE_PATTERN.test(path)
   );
+}
+
+export function fileBasename(path: string): string {
+  const isPosix = isPosixAbsolutePath(path);
+  const trimmed = path.replace(isPosix ? /\/+$/ : /[/\\]+$/, "");
+  if (trimmed.length === 0) return path;
+  const separatorIndex = isPosix
+    ? trimmed.lastIndexOf("/")
+    : Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
+  return separatorIndex >= 0 ? trimmed.slice(separatorIndex + 1) : trimmed;
+}
+
+/** A path's last segment composed to NFC for display: macOS stores many names in NFD. */
+export function fileDisplayName(path: string): string {
+  return fileBasename(path).normalize("NFC");
+}
+
+export function workspaceRelativeFilePath(
+  path: string,
+  workspaceRoot: string | null | undefined,
+): string | null {
+  if (!workspaceRoot) return null;
+  const caseInsensitive =
+    isWindowsAbsolutePath(stripSlashPrefixedWindowsDrive(workspaceRoot)) ||
+    (isNetworkPath(workspaceRoot) && isUncPath(path));
+  const normalizedPath = caseInsensitive
+    ? stripSlashPrefixedWindowsDrive(path.replaceAll("\\", "/"))
+    : path;
+  const normalizedRoot = (
+    caseInsensitive
+      ? stripSlashPrefixedWindowsDrive(workspaceRoot.replaceAll("\\", "/"))
+      : workspaceRoot
+  ).replace(/\/+$/, "");
+  const pathForCompare = caseInsensitive ? normalizedPath.toLowerCase() : normalizedPath;
+  const rootForCompare = caseInsensitive ? normalizedRoot.toLowerCase() : normalizedRoot;
+  if (pathForCompare.replace(/\/+$/, "") === rootForCompare) return ".";
+  if (!pathForCompare.startsWith(`${rootForCompare}/`)) return null;
+  const relativePath = normalizedPath.slice(normalizedRoot.length + 1).replace(/^\/+/, "");
+  // `/repo/../x` starts with the root but escapes it; the server rejects that as a workspace path.
+  let depth = 0;
+  for (const segment of relativePath.split("/")) {
+    if (segment === "..") depth -= 1;
+    else if (segment.length > 0 && segment !== ".") depth += 1;
+    if (depth < 0) return null;
+  }
+  return relativePath;
+}
+
+export function isAbsolutePath(value: string): boolean {
+  return value.startsWith("/") || isWindowsAbsolutePath(value);
+}
+
+/** Both ~/ and ~\ home prefixes are expanded by the destination server. */
+export function isHostPath(value: string): boolean {
+  return isAbsolutePath(value) || value.startsWith("~/") || value.startsWith("~\\");
+}
+
+// Finder and Explorer copy a path ready for a shell: `'/a b'`, `/a\'s\ b`, or `"C:\a b"`.
+// Explorer's `"C:\"` ends in a backslash, so Windows paths are matched before shell escapes are.
+const QUOTED_PATH_AT_END =
+  /(?:'((?:[^']|'\\'')+)'|"([a-zA-Z]:[^"]*|\\\\[^"]*)"|"((?:[^"\\]|\\[\s\S])+)")\s*$/;
+const SHELL_ESCAPE = /\\([\s'"\\()[\]{}<>|&;$`!*?#~^=,])/g;
+// Inside POSIX double quotes a backslash only escapes these; `"\q"` keeps its backslash.
+const DOUBLE_QUOTED_ESCAPE = /\\(["\\$`])/g;
+
+// Folder browsers only navigate `~/` home paths, so a pasted `~\` path is not a replacement.
+function isPastedFolderPath(value: string): boolean {
+  return isAbsolutePath(value) || value.startsWith("~/");
+}
+
+/**
+ * What a folder box holds after a change. A full path pasted into it replaces the box, even after
+ * the text already there, because `~/'/a b'` would create that nested folder.
+ */
+export function resolvePastedPath(previous: string, next: string): string {
+  const isTyping = next.startsWith(previous)
+    ? next.length === previous.length + 1
+    : previous.startsWith(next);
+  if (isTyping) return next;
+
+  const match = QUOTED_PATH_AT_END.exec(next);
+  // Text before the quote that wasn't in the box is a search, not a folder to paste after.
+  if (match && previous.startsWith(next.slice(0, match.index).trimEnd())) {
+    const quoted =
+      match[1]?.replaceAll("'\\''", "'") ??
+      match[2] ??
+      match[3]?.replace(DOUBLE_QUOTED_ESCAPE, "$1") ??
+      "";
+    if (isPastedFolderPath(quoted)) return quoted;
+  }
+
+  // Without a trailing separator, `/a` then `/a/b` is a longer path, not one pasted after a folder.
+  const afterFolder = /[/\\]$/.test(previous) && next.startsWith(previous);
+  const path = afterFolder ? next.slice(previous.length) : next;
+  if (!isPastedFolderPath(path)) return next;
+  // `\` separates folders in Windows paths, so it only escapes in `/` and `~/` paths.
+  if (isWindowsAbsolutePath(path)) return path;
+  // A //host/share (or /\host/share, as Windows reads either separator) is ambiguous without the
+  // destination platform, so keep its `\,` rather than strip a possible Windows separator.
+  // Host names cannot contain a comma, which keeps the POSIX `/\,dir` escape decoding.
+  const hasNetworkShare = /^\/[/\\][^/\\,]+[/\\]+[^/\\]+(?:[/\\]|$)/.test(path);
+  return path.replace(SHELL_ESCAPE, (match, char: string) =>
+    char === "," && hasNetworkShare ? match : char,
+  );
+}
+
+export function resolveWorkspaceFilePath(path: string, workspaceRoot: string): string {
+  if (isAbsolutePath(path) || path.startsWith("~/") || path.startsWith("~\\")) return path;
+  const isWindows = isWindowsAbsolutePath(workspaceRoot);
+  const base = workspaceRoot.replace(isWindows ? /[/\\]+$/ : /\/+$/, "");
+  return isWindows ? `${base}\\${path.replaceAll("/", "\\")}` : `${base}/${path}`;
+}

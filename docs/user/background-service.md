@@ -1,73 +1,79 @@
-# Running Not Codex in the Background
+# Running Not Codex in the background
 
-On Linux and macOS, Not Codex can run as a background service for your user, so it is ready without
-keeping a terminal open.
+## Manage the service
 
-## Manage the Service
+Install the `notcodex` CLI first ([Command line](./install.md#command-line)), then run these commands on the host machine:
 
-Install it with the latest Not Codex release:
+| Task                                    | Command                                                               |
+| --------------------------------------- | --------------------------------------------------------------------- |
+| Set up access from other devices        | `notcodex up`                                                         |
+| Check how other devices reach it        | `notcodex status`                                                     |
+| Install and start (or repair)           | `notcodex service install`                                            |
+| Check status and log path               | `notcodex service status`                                             |
+| Update to a newer release               | `notcodex update`                                                     |
+| Restart                                 | `notcodex service restart`                                            |
+| Stop and remove from startup            | `notcodex service uninstall`                                          |
+| Remove service, launcher, and downloads | `notcodex uninstall` (keeps `~/.notcodex/userdata` and `service.env`) |
 
-```sh
-npx notcodex@latest service install
+- Pairing codes are never written to logs; run `notcodex pair` or `notcodex up` on the host to connect a device.
+- `notcodex update` asks before restarting (pass `--yes` in scripts). Pin a version with `notcodex update 0.0.42`, switch tracks with `--channel nightly`, or downgrade with `--allow-downgrade`.
+
+## Use the desktop app on the same computer
+
+Only one server can use a Not Codex home at a time. If the service is already running when you open the desktop app, choose **Turn off and open**. This turns off **Settings → Environments → Local environment** and leaves the service running.
+
+If your projects don't appear, sign in to Not Codex Connect, or run `notcodex pair` and add the link in **Settings → Environments**. To go back to the app's own server, run `notcodex service uninstall`, then turn **Local environment** back on.
+
+## Local network access
+
+See [remote pairing](./remote-access.md#pair-over-a-lan-or-private-network). Linux VMs automatically expose only Tailscale for direct access. Use `notcodex up --lan` to enable LAN or `notcodex up --no-lan` to stop. On untrusted networks set `NOT_CODEX_HOST=127.0.0.1` in `service.env` to keep traffic inside Connect. It overrides `NOT_CODEX_LAN`.
+
+## Configure the service environment
+
+Add `KEY=VALUE` entries to `service.env` in your Not Codex home directory (`~/.notcodex/service.env` by default). Values are literal (quote spaces or `#`; no shell expansion) and survive installs and updates.
+
+```dotenv
+NOT_CODEX_PORT=3773
+NOT_CODEX_HOST=127.0.0.1
 ```
 
-Check whether it is installed:
+- `PATH`, `NOT_CODEX_HOME`, `NOT_CODEX_CORE_BOOT_SERVICE_UNIT`, and `NOT_CODEX_CORE_SERVICE_LAUNCHER_CONTEXT` cannot be overridden here.
+- Run `notcodex service restart` after editing (and `chmod 600 ~/.notcodex/service.env` if it holds secrets).
+
+If an agent is missing, set **Settings → Providers → Command** to its absolute path on the host. After restarting, check `notcodex service status` and refresh the provider.
+
+## Keep running after logout
+
+- Linux needs systemd user services and lingering. For memory pressure run `notcodex service protect` as your user, review the changes before granting sudo, then restart the service. Reverse with `notcodex service protect --undo`.
+- On macOS and Windows stay logged in and lock the screen. On macOS, if protected folders fail, grant Full Disk Access to the `notcodex` path in `~/Library/LaunchAgents/com.notcodex.notcodex.service.plist`.
+
+## Troubleshooting
+
+Run `notcodex service status` on the host to see the log path and health checks:
+
+| Status                                 | Fix                                                                                                                                               |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `linger-disabled`                      | Run `sudo loginctl enable-linger "$(id -un)"` (or `ssh -t your-server '...'`), then retry setup as your normal user. Never run Not Codex as root. |
+| `linger-unavailable`                   | Check `loginctl show-user "$(id -un)" --property=Linger` and verify `systemd-logind`.                                                             |
+| `user-manager-unavailable`             | Run `systemctl --user status` in a login session to verify systemd user support.                                                                  |
+| `service-disabled` / `service-stopped` | Check the log and `systemctl --user status notcodex.service`, then run `notcodex service install`.                                                |
+| `restart-pending`                      | Run `notcodex service restart` to switch to the newly installed version.                                                                          |
+
+For Not Codex Connect issues, see [Not Codex Connect troubleshooting](./notcodex-connect-troubleshooting.md).
+
+## Reclaim database space
+
+**Settings → Labs → Delete old tool calls** permanently removes older tool details and reasoning above 1 GiB, including inactive subagent output after two days and ordinary thread output after 30. Compaction can shorten older calls after two days. Messages remain. Turn this off on each host to stop deletion. Lost details stay lost and long outputs can still be truncated.
+
+Space returns gradually. **Settings → Maintenance → Reclaim** forces compaction and **stops running agents**. Older databases need this once before they shrink automatically.
+
+For manually started servers (or CLI use), stop any hand-started server or desktop app and run:
 
 ```sh
-npx notcodex@latest service status
+notcodex doctor          # Interactive repair (auto-stops/restarts a background service)
+notcodex doctor --dry-run
+notcodex doctor --fix    # Non-interactive recommended repairs
 ```
 
-Update or repair it:
-
-```sh
-npx notcodex@latest service update
-```
-
-Stop it and remove it from startup:
-
-```sh
-npx notcodex@latest service uninstall
-```
-
-Updating restarts Not Codex briefly. Let active agent work and terminal commands finish first.
-If a remote update is already in progress, wait for it to finish before retrying a local update.
-
-The service runs a small stable launcher. Exact Not Codex versions are installed separately, so a
-failed remote candidate can return to the previous version without rewriting the service
-definition. The launcher snapshots the database before a remote candidate starts, so database
-updates roll back with the server version. An older launcher may require one local
-`service update` before this is available.
-
-## Platform Support
-
-**Linux** uses a systemd user unit at `~/.config/systemd/user/notcodex.service`. The service starts
-when the machine boots and keeps running after you log out (lingering is enabled during install).
-
-**macOS** uses a launch agent at `~/Library/LaunchAgents/com.notcodex.notcodex.service.plist`. It
-starts when you log in, not when the Mac boots, and it stops when you log out; macOS has no
-equivalent of Linux lingering for user agents. For a Mac that should stay reachable unattended,
-turn on automatic login (System Settings → Users & Groups; unavailable while FileVault is on) and
-keep the Mac from sleeping.
-
-A few more macOS notes:
-
-- Installing over SSH needs someone logged in at the Mac's screen to start the agent right away.
-  Without that, the install command reports an error at the final start step, but the agent is
-  fully installed and starts at the next login.
-- macOS may show privacy prompts for protected folders such as Desktop, Documents, or Downloads,
-  attributed to a bare `node` process, or deny access without a prompt. If agent work fails to
-  read those folders, grant Full Disk Access to the node binary listed in the launch agent's
-  `ProgramArguments`.
-- The agent appears under System Settings → General → Login Items. If it was switched off there,
-  or disabled with `launchctl disable`, macOS will not start it at login until you switch it back
-  on.
-
-**Windows** is not supported yet.
-
-## Using It with Not Codex Connect
-
-Not Codex Connect may offer to install the service during setup so the host stays reachable in the
-background. This is only an onboarding shortcut: the service and Not Codex Connect are managed separately.
-
-Signing out of Not Codex Connect does not remove the service. Use `notcodex service uninstall` when you no longer
-want Not Codex to start in the background.
+- Needs free disk space of ~2× active data size (in `TMPDIR`/`/var/tmp` and beside the database). Large databases can take over an hour.
+- `notcodex doctor` optionally offers to remove the legacy pre-0.1.0 `state.sqlite` backup only when all active projects and threads exist in the current database (`--fix` never deletes it automatically).

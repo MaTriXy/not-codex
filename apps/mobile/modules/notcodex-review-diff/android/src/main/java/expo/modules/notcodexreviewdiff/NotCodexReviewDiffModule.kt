@@ -1,7 +1,18 @@
 package expo.modules.notcodexreviewdiff
 
+import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+
+private val REVIEW_DIFF_EVENTS = arrayOf(
+  "onDebug",
+  "onVisibleFileChange",
+  "onToggleFile",
+  "onToggleViewedFile",
+  "onPressLine",
+  "onToggleComment",
+  "onPressNotice",
+)
 
 class NotCodexReviewDiffModule : Module() {
   override fun definition() = ModuleDefinition {
@@ -23,10 +34,7 @@ class NotCodexReviewDiffModule : Module() {
       Prop("selectedRowIdsJson") { view: NotCodexReviewDiffView, selectedRowIdsJson: String ->
         view.setSelectedRowIdsJson(selectedRowIdsJson)
       }
-      Prop("collapsedCommentIdsJson") {
-          view: NotCodexReviewDiffView,
-          collapsedCommentIdsJson: String
-        ->
+      Prop("collapsedCommentIdsJson") { view: NotCodexReviewDiffView, collapsedCommentIdsJson: String ->
         view.setCollapsedCommentIdsJson(collapsedCommentIdsJson)
       }
       Prop("appearanceScheme") { view: NotCodexReviewDiffView, appearanceScheme: String ->
@@ -41,40 +49,42 @@ class NotCodexReviewDiffModule : Module() {
       Prop("rowHeight") { view: NotCodexReviewDiffView, rowHeight: Double ->
         view.setRowHeight(rowHeight.toFloat())
       }
-      Prop("contentWidth") { view: NotCodexReviewDiffView, contentWidth: Double ->
-        view.setContentWidth(contentWidth.toFloat())
+      // Accept the shared prop while deriving Android's scroll range from the drawn text.
+      Prop("contentWidth") { _: NotCodexReviewDiffView, _: Double -> }
+      Prop("contentInsetBottom") { view: NotCodexReviewDiffView, value: Double ->
+        view.setContentInsetBottom(value.toFloat())
+      }
+      Prop("scrollEnabled") { view: NotCodexReviewDiffView, enabled: Boolean ->
+        view.setScrollEnabled(enabled)
       }
       Prop("initialRowIndex") { view: NotCodexReviewDiffView, initialRowIndex: Double ->
         view.setInitialRowIndex(initialRowIndex)
       }
+      Prop("initialFileId") { view: NotCodexReviewDiffView, fileId: String ->
+        view.setInitialFileId(fileId)
+      }
 
-      Events(
-        "onDebug",
-        "onVisibleFileChange",
-        "onToggleFile",
-        "onToggleViewedFile",
-        "onPressLine",
-        "onToggleComment",
-      )
+      Events(REVIEW_DIFF_EVENTS)
 
-      AsyncFunction("scrollToFile") {
-          view: NotCodexReviewDiffView,
-          fileId: String,
-          animated: Boolean
-        ->
+      AsyncFunction("scrollToFile") { view: NotCodexReviewDiffView, fileId: String, animated: Boolean ->
         view.scrollToFile(fileId, animated)
       }
       AsyncFunction("scrollToTop") { view: NotCodexReviewDiffView, animated: Boolean ->
         view.scrollToTop(animated)
       }
-      AsyncFunction("setRowsJson") { view: NotCodexReviewDiffView, rowsJson: String ->
+      AsyncFunction("setRowsJson") { view: NotCodexReviewDiffView, rowsJson: String, resetKey: String ->
+        view.setContentResetKey(resetKey)
         view.setRowsJson(rowsJson)
       }
       AsyncFunction("setTokensJson") { view: NotCodexReviewDiffView, tokensJson: String ->
         view.setTokensJson(tokensJson)
       }
-      AsyncFunction("setTokensPatchJson") { view: NotCodexReviewDiffView, tokensPatchJson: String ->
-        view.setTokensPatchJson(tokensPatchJson)
+      AsyncFunction("setTokensPatchJson") {
+          view: NotCodexReviewDiffView,
+          tokensPatchJson: String,
+          promise: Promise
+        ->
+        view.setTokensPatchJson(tokensPatchJson) { accepted -> promise.resolve(accepted) }
       }
 
       OnViewDestroys { view: NotCodexReviewDiffView ->

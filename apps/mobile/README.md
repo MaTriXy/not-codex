@@ -1,7 +1,7 @@
 # Not Codex Mobile
 
-> [!WARNING]
-> Not Codex Mobile is currently in development and is not distributed yet. If you want to try it out, you can build it from source.
+> [!NOTE]
+> To install the released app from the App Store or Google Play, see [Mobile app](../../docs/user/install.md#mobile-app). This guide covers building it from source.
 
 ## Quickstart
 
@@ -22,20 +22,77 @@ repository-root `.env` or `.env.local`, not an `apps/mobile/.env` file. See
 
 ## Development
 
-Start Metro for the dev client:
+For simulator, emulator, or Android phone development, boot or connect a device, then install the
+native client that matches this checkout before starting Metro:
+
+```bash
+vp run mobile:install ios [simulator-udid]
+# Or: vp run mobile:install android [emulator-or-phone-serial]
+vp run dev:client
+```
+
+The device argument can be omitted when exactly one device is booted or connected. The helper
+compares this checkout's Expo fingerprint and the installed binary with its last install record,
+and reuses a matching client. Otherwise it installs the build for that fingerprint from
+`~/.cache/notcodex/native-clients/artifacts`, then the shared task cache, and builds only when
+neither has it. A build runs in the `Mobile Dev Client` workflow (Blacksmith runners with warm
+Gradle and ccache state, and a macOS runner for iOS) when `gh` may dispatch workflows on
+`matrixy/not-codex` and HEAD is pushed; the helper waits for the client in the shared cache.
+Otherwise, or when HEAD lacks your native edits or `NOT_CODEX_CORE_NATIVE_CLIENT_BUILD=local` is set, it builds
+on this machine. Main's client is built there on every native change, so most checkouts hit. One
+iOS simulator build serves every iPhone and iPad simulator, and one APK per ABI (x86_64 or
+arm64-v8a) serves every emulator and phone of that ABI. Build output goes to the log file it prints
+(`NOT_CODEX_CORE_NATIVE_CLIENT_VERBOSE=1` streams it instead). Builds are shared back when your task-cache login
+(`bash infra/task-cache/install.sh`) can write. `NOT_CODEX_CORE_NATIVE_CLIENT_CACHE=read` skips the upload and
+`off` skips the shared cache. Physical iPhones still use `vp run ios:dev`.
+
+A machine that must never build native clients (one short on memory, or shared with other work)
+can make this helper remote-only: create an empty `~/.config/notcodex-task-cache/remote-only` file, or set
+`NOT_CODEX_CORE_NATIVE_CLIENT_BUILD=remote`. The file wins over `NOT_CODEX_CORE_NATIVE_CLIENT_BUILD=local`, and a file the
+helper cannot check counts as present. It still uses installed clients, local and shared cache hits,
+and Blacksmith builds (which need the task-cache login and a `gh` that may dispatch the workflow).
+When those miss, it fails with the next steps instead of building here or on EAS. Running
+`vp run android:dev`, `expo run`, or `./gradlew` directly is not affected.
+
+`--session <name>` installs into an agent-device session opened elsewhere, such as a device pool
+or a cloud simulator, instead of a local device: `vp run mobile:install android --session pool-1
+--metro http://<this-machine>:8081`. Android defaults to x86_64. Use `--abi arm64-v8a` for ARM.
+With a `ci-reader` login, the session host can download the client directly from the shared cache.
+If that login is missing or the download fails, the helper resolves the client as for a local
+install and sends it to the device. The writer token stays on the caller's machine.
+Use `--prepare` to resolve the client before starting a device lease.
+
+For a read-only decision, run `node ../../scripts/mobile-native-client.ts check <ios|android>
+[device]`: exit 0 means compatible, 2 means an install is needed, and 1 means an operational error.
+An externally installed client is unverified until the helper installs it once.
+
+Start Metro for an already verified dev client:
 
 ```bash
 vp run dev:client
 ```
 
-Metro reuses its cache on startup. Run `vp run dev:client:reset` for a clean
-start if Metro serves stale modules after a dependency or configuration change.
+Metro keeps its transform cache between ordinary starts. If the cache itself is causing stale or
+invalid output, clear it for one development-client start:
+
+```bash
+vp run dev:client:reset
+```
+
+Run that reset once after installing or changing the Uniwind dependency patch. Cached transforms
+can otherwise reference its previous pnpm package path. Ordinary Metro starts still keep the cache.
+
+For local modules and Fast Refresh, see [mobile development](../../docs/internals/11_mobile-layout.md#development).
 
 Build and run the local iOS dev client:
 
 ```bash
 vp run ios:dev
 ```
+
+After changing a native dependency patch, rerun CocoaPods before rebuilding an existing iOS
+project. pnpm gives each patch hash a new package path; Pods can otherwise keep compiling the
+previous directory.
 
 If your Xcode account only has a Personal Team, use a bundle identifier you control and opt into the
 reduced-capability local build. Personal Team builds omit the widget and share extensions, push
@@ -67,25 +124,11 @@ Build and run the local iOS preview app:
 vp run ios:preview
 ```
 
-Force the review diff highlighter engine:
-
-```bash
-EXPO_PUBLIC_REVIEW_HIGHLIGHTER_ENGINE=javascript vp run ios:dev
-```
-
-`javascript` is the default and recommended setting for the review diff screen. Set `EXPO_PUBLIC_REVIEW_HIGHLIGHTER_ENGINE=native` only when you explicitly want to test the native Shiki engine.
-
 Inspect the resolved Expo config for a variant:
 
 ```bash
 vp run config:dev
 vp run config:preview
-```
-
-On a Mac with Xcode, test composer drafts and keyboard suggestions with UIKit under Catalyst.
-
-```sh
-bash modules/notcodex-composer-editor/tests/run-ios.sh
 ```
 
 Run static checks for mobile native code:
@@ -98,7 +141,9 @@ The native lint task runs SwiftLint for Swift plus ktlint and detekt for Kotlin.
 
 ## EAS Builds
 
-CI uses Expo fingerprinting with the `preview:dev` profile to reuse an existing compatible build when possible, or start a new internal EAS build when native runtime inputs change. Production and default local builds continue to use the `appVersion` runtime policy.
+Preview and production variants use Expo fingerprinting so OTA updates only reach binaries with matching native dependencies, config plugins, and patches. CI uses the `preview:dev` profile to reuse a compatible native build when possible.
+
+The development variant uses `appVersion` to avoid recalculating the native fingerprint for each Metro launch manifest. `MOBILE_VERSION_POLICY` can override either default. If you distribute a custom Release build with the development identity and publish OTA updates to it, set `MOBILE_VERSION_POLICY=fingerprint` for both its build and updates. Changing the runtime policy requires a native rebuild for OTA matching; an existing dev client can still load local Metro bundles.
 
 For preview or production EAS environments, set `NOT_CODEX_CLERK_PUBLISHABLE_KEY`,
 `NOT_CODEX_CLERK_JWT_TEMPLATE`, and `NOT_CODEX_RELAY_URL`

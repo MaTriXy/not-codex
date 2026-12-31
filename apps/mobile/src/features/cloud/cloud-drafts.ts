@@ -1,13 +1,15 @@
-import { EnvironmentRegistry } from "@notcodex/client-runtime/connection";
+import { EnvironmentRegistry, removedWithRelay } from "@notcodex/client-runtime/connection";
 import { createRuntimeCommand } from "@notcodex/client-runtime/state/runtime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import { msg, plural, part } from "gt-react-native";
 
 import { connectionAtomRuntime } from "../../connection/runtime";
+import { markedTextEnglish, type MarkedText } from "@notcodex/client-runtime/errors";
 import { archiveCloudComposerDrafts } from "../../state/use-composer-drafts";
 
-export class CloudDraftArchiveError extends Schema.TaggedErrorClass<CloudDraftArchiveError>()(
+export class CloudDraftArchiveError extends Schema.TaggedError<CloudDraftArchiveError>()(
   "CloudDraftArchiveError",
   {
     environmentCount: Schema.Number,
@@ -16,24 +18,36 @@ export class CloudDraftArchiveError extends Schema.TaggedErrorClass<CloudDraftAr
   },
 ) {
   override get message(): string {
-    return `Could not preserve local drafts for ${this.environmentCount} cloud environments before sign-out.`;
+    return markedTextEnglish(this.i18nMessage);
+  }
+
+  get i18nMessage(): MarkedText {
+    return [
+      msg`${plural(
+        { count: this.environmentCount },
+        {
+          other: part`Could not preserve local drafts for ${{ count: this.environmentCount }} cloud environments before sign-out.`,
+        },
+      )}`,
+    ];
   }
 }
 
 export const removeCloudEnvironments = createRuntimeCommand(connectionAtomRuntime, {
   label: "cloud:preserve-drafts-and-remove-environments",
   execute: Effect.fn("removeCloudEnvironments")(function* (accountId: string | null) {
-    const registry = yield* EnvironmentRegistry;
+    const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
     const entries = yield* SubscriptionRef.get(registry.entries);
-    const environmentIds = new Set(
-      [...entries.values()]
-        .filter((entry) => entry.target._tag === "RelayConnectionTarget")
-        .map((entry) => entry.target.environmentId),
-    );
-    // Credentials are already revoked. A failed backup must leave the local
-    // owners intact so a later sign-in can retry without losing their files.
+    const unlisted = yield* registry.unlisted;
+    const environmentIds = new Set([
+      ...[...entries.values()].filter(removedWithRelay).map((entry) => entry.target.environmentId),
+      ...unlisted,
+    ]);
+    // Backup failure must retain local file owners so a later sign-in can retry.
     yield* Effect.tryPromise({
-      try: () => archiveCloudComposerDrafts(accountId, environmentIds),
+      // Resolve draft owners against every environment, not just the removed ones.
+      try: () =>
+        archiveCloudComposerDrafts(accountId, environmentIds, [...entries.keys(), ...unlisted]),
       catch: (cause) =>
         new CloudDraftArchiveError({
           environmentCount: environmentIds.size,

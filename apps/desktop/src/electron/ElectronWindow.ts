@@ -1,12 +1,47 @@
-import { HostProcessPlatform } from "@notcodex/shared/hostProcess";
+// oxlint-disable effecttsgo/node-builtin-import -- This desktop-only service resolves its bundled helper beside the Electron entrypoint.
+
+import * as NodePath from "node:path";
+
+import * as HostProcess from "@notcodex/shared/HostProcess";
+import type * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 
 import * as Electron from "electron";
+
+import {
+  activateWindowsForeground,
+  isWindowsShellHostedForeground,
+  loadWindowsForegroundApi,
+} from "./WindowsForeground.ts";
+import { startWindowsForegroundFocusThread } from "./WindowsForegroundFocusThread.ts";
+
+function windowsForegroundFocusTarget(window: Electron.BrowserWindow) {
+  return {
+    windowId: window.id,
+    processId: process.pid,
+    title: window.getTitle(),
+    // xa11y reports physical desktop pixels on Windows; Electron bounds are DIPs.
+    bounds: Electron.screen.dipToScreenRect(window, window.getBounds()),
+    contentBounds: Electron.screen.dipToScreenRect(window, window.getContentBounds()),
+  };
+}
+
+async function isWindowsBrowserWindowForeground(window: Electron.BrowserWindow): Promise<boolean> {
+  const foreground = await loadWindowsForegroundApi()
+    .then((api) => api.getForegroundWindow())
+    .catch(() => undefined);
+  if (window.isDestroyed() || foreground === undefined || foreground === 0n) return false;
+  const handle = window.getNativeWindowHandle();
+  const hwnd = handle.length === 8 ? handle.readBigUInt64LE() : BigInt(handle.readUInt32LE());
+  return foreground === hwnd;
+}
 
 const ElectronWindowCreateOptions = Schema.Struct({
   title: Schema.NullOr(Schema.String),
@@ -22,12 +57,16 @@ const ElectronWindowCreateOptions = Schema.Struct({
   webPreferences: Schema.Struct({
     preload: Schema.NullOr(Schema.String),
     partition: Schema.NullOr(Schema.String),
+    backgroundThrottling: Schema.NullOr(Schema.Boolean),
     sandbox: Schema.NullOr(Schema.Boolean),
     contextIsolation: Schema.NullOr(Schema.Boolean),
     nodeIntegration: Schema.NullOr(Schema.Boolean),
     webviewTag: Schema.NullOr(Schema.Boolean),
   }),
 });
+
+// Normally milliseconds. A hung page never answers, and quitting must not wait for it.
+const MAIN_WINDOW_CLOSE_TIMEOUT = Duration.seconds(1);
 
 const ElectronWindowOperation = Schema.Literals([
   "list-windows",
@@ -38,7 +77,7 @@ const ElectronWindowOperation = Schema.Literals([
   "destroy-window",
 ]);
 
-export class ElectronWindowCreateError extends Schema.TaggedErrorClass<ElectronWindowCreateError>()(
+export class ElectronWindowCreateError extends Schema.TaggedError<ElectronWindowCreateError>()(
   "ElectronWindowCreateError",
   {
     options: ElectronWindowCreateOptions,
@@ -55,9 +94,7 @@ export class ElectronWindowCreateError extends Schema.TaggedErrorClass<ElectronW
   }
 }
 
-export const isElectronWindowCreateError = Schema.is(ElectronWindowCreateError);
-
-export class ElectronWindowOperationError extends Schema.TaggedErrorClass<ElectronWindowOperationError>()(
+export class ElectronWindowOperationError extends Schema.TaggedError<ElectronWindowOperationError>()(
   "ElectronWindowOperationError",
   {
     operation: ElectronWindowOperation,
@@ -77,26 +114,46 @@ export class ElectronWindowOperationError extends Schema.TaggedErrorClass<Electr
 export class ElectronWindow extends Context.Service<
   ElectronWindow,
   {
+    /** Auxiliary windows are never returned as the main-or-first fallback. */
     readonly create: (
       options: Electron.BrowserWindowConstructorOptions,
+      behavior?: { readonly auxiliary?: boolean },
     ) => Effect.Effect<Electron.BrowserWindow, ElectronWindowCreateError>;
     readonly main: Effect.Effect<Option.Option<Electron.BrowserWindow>>;
     readonly currentMainOrFirst: Effect.Effect<Option.Option<Electron.BrowserWindow>>;
     readonly focusedMainOrFirst: Effect.Effect<Option.Option<Electron.BrowserWindow>>;
     readonly setMain: (window: Electron.BrowserWindow) => Effect.Effect<void>;
     readonly clearMain: (window: Option.Option<Electron.BrowserWindow>) => Effect.Effect<void>;
+    readonly prepareReveal: (window: Electron.BrowserWindow) => Effect.Effect<boolean>;
     readonly reveal: (window: Electron.BrowserWindow) => Effect.Effect<void>;
     readonly sendAll: (channel: string, ...args: readonly unknown[]) => Effect.Effect<void>;
+    /** Closes the main window first, so its page can save what it still holds. */
     readonly destroyAll: Effect.Effect<void>;
     readonly syncAllAppearance: <E, R>(
-      sync: (window: Electron.BrowserWindow) => Effect.Effect<void, E, R>,
+      sync: (
+        window: Electron.BrowserWindow,
+        appearance: { readonly titleBarOverlay: boolean },
+      ) => Effect.Effect<void, E, R>,
     ) => Effect.Effect<void, E, R>;
   }
 >()("@notcodex/desktop/electron/ElectronWindow") {}
 
+/** @public */
 export const make = Effect.gen(function* () {
-  const platform = yield* HostProcessPlatform;
+  const platform = yield* HostProcess.Platform;
+  // Lazy-load native accessibility on capture reveal to avoid startup cost for other users.
+  let windowsForegroundFocus: ReturnType<typeof startWindowsForegroundFocusThread> | undefined;
+  const ensureWindowsForegroundFocus = () => {
+    windowsForegroundFocus ??= startWindowsForegroundFocusThread(
+      NodePath.join(__dirname, "electron", "WindowsForegroundFocusWorker.cjs"),
+    );
+    return windowsForegroundFocus;
+  };
+  const captureRevealWindows = new Set<number>();
+  yield* Effect.addFinalizer(() => Effect.sync(() => windowsForegroundFocus?.close()));
   const mainWindowRef = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+  const auxiliaryWindows = new WeakSet<Electron.BrowserWindow>();
+  const titleBarOverlayWindows = new WeakSet<Electron.BrowserWindow>();
 
   const listWindows = Effect.try({
     try: () => Electron.BrowserWindow.getAllWindows(),
@@ -131,13 +188,25 @@ export const make = Effect.gen(function* () {
     return main;
   });
 
+  // `destroy()` skips `beforeunload`, where the page saves pending drafts.
+  const closeMain = Effect.gen(function* () {
+    const main = yield* liveMain;
+    if (Option.isNone(main)) return;
+    yield* Effect.callback<void>((resume) => {
+      main.value.once("closed", () => resume(Effect.void));
+      main.value.close();
+    }).pipe(Effect.timeoutOption(MAIN_WINDOW_CLOSE_TIMEOUT));
+  });
+
   const currentMainOrFirst = Effect.gen(function* () {
     const main = yield* liveMain;
     if (Option.isSome(main)) {
       return main;
     }
 
-    const first = Option.fromNullishOr((yield* listWindows)[0] ?? null);
+    const first = Option.fromNullishOr(
+      (yield* listWindows).find((window) => !auxiliaryWindows.has(window)) ?? null,
+    );
     if (Option.isNone(first) || (yield* isWindowDestroyed(first.value))) {
       return Option.none<Electron.BrowserWindow>();
     }
@@ -163,7 +232,7 @@ export const make = Effect.gen(function* () {
   });
 
   return ElectronWindow.of({
-    create: (options) => {
+    create: Effect.fn("ElectronWindow.create")(function (options, behavior) {
       const webPreferences = options.webPreferences;
       const diagnosticOptions = {
         title: options.title ?? null,
@@ -179,6 +248,7 @@ export const make = Effect.gen(function* () {
         webPreferences: {
           preload: webPreferences?.preload ?? null,
           partition: webPreferences?.partition ?? null,
+          backgroundThrottling: webPreferences?.backgroundThrottling ?? null,
           sandbox: webPreferences?.sandbox ?? null,
           contextIsolation: webPreferences?.contextIsolation ?? null,
           nodeIntegration: webPreferences?.nodeIntegration ?? null,
@@ -187,16 +257,25 @@ export const make = Effect.gen(function* () {
       } satisfies typeof ElectronWindowCreateOptions.Type;
 
       return Effect.try({
-        try: () => new Electron.BrowserWindow(options),
+        try: () => {
+          const window = new Electron.BrowserWindow(options);
+          if (behavior?.auxiliary === true) auxiliaryWindows.add(window);
+          if (options.titleBarOverlay !== undefined && options.titleBarOverlay !== false) {
+            titleBarOverlayWindows.add(window);
+          }
+          return window;
+        },
         catch: (cause) => new ElectronWindowCreateError({ options: diagnosticOptions, cause }),
       });
-    },
+    }),
     main: liveMain,
     currentMainOrFirst,
     focusedMainOrFirst,
-    setMain: (window) => Ref.set(mainWindowRef, Option.some(window)),
-    clearMain: (window) =>
-      Ref.update(mainWindowRef, (current) => {
+    setMain: Effect.fn("ElectronWindow.setMain")(function (window) {
+      return Ref.set(mainWindowRef, Option.some(window));
+    }),
+    clearMain: Effect.fn("ElectronWindow.clearMain")(function (window) {
+      return Ref.update(mainWindowRef, (current) => {
         if (Option.isNone(current)) {
           return current;
         }
@@ -204,20 +283,44 @@ export const make = Effect.gen(function* () {
           return current;
         }
         return Option.none();
-      }),
-    reveal: (window) =>
-      Effect.try({
-        try: () => {
+      });
+    }),
+    prepareReveal: Effect.fn("ElectronWindow.prepareReveal")(function (window) {
+      return Effect.promise(async () => {
+        if (platform !== "win32" || window.isDestroyed()) {
+          return false;
+        }
+        captureRevealWindows.add(window.id);
+        return ensureWindowsForegroundFocus()
+          .prepare(windowsForegroundFocusTarget(window))
+          .catch(() => false);
+      });
+    }),
+    reveal: Effect.fn("ElectronWindow.reveal")(function (window) {
+      return Effect.tryPromise({
+        try: async () => {
           if (window.isDestroyed()) {
             return;
           }
+
+          const captureReveal = platform === "win32" && captureRevealWindows.delete(window.id);
+          const shellHostedForeground =
+            captureReveal && (await isWindowsShellHostedForeground().catch(() => false));
 
           if (window.isMinimized()) {
             window.restore();
           }
 
-          if (!window.isVisible()) {
+          if (captureReveal) {
+            Electron.app.focus();
+          }
+
+          if (captureReveal || !window.isVisible()) {
             window.show();
+          }
+
+          if (captureReveal) {
+            window.moveTop();
           }
 
           if (platform === "darwin") {
@@ -225,6 +328,27 @@ export const make = Effect.gen(function* () {
           }
 
           window.focus();
+
+          if (captureReveal) {
+            if (shellHostedForeground) {
+              await windowsForegroundFocus
+                ?.focus(windowsForegroundFocusTarget(window))
+                .catch(() => false);
+            }
+            try {
+              await activateWindowsForeground(window.getNativeWindowHandle());
+            } catch {
+              const needsFocus = !(await isWindowsBrowserWindowForeground(window));
+              if (needsFocus && !window.isDestroyed()) {
+                await windowsForegroundFocus
+                  ?.focus(windowsForegroundFocusTarget(window))
+                  .catch(() => false);
+              }
+              if (!window.isDestroyed()) {
+                await activateWindowsForeground(window.getNativeWindowHandle());
+              }
+            }
+          }
         },
         catch: (cause) =>
           new ElectronWindowOperationError({
@@ -234,9 +358,11 @@ export const make = Effect.gen(function* () {
             channel: null,
             cause,
           }),
-      }).pipe(Effect.orDie),
-    sendAll: (channel, ...args) =>
-      Effect.gen(function* () {
+      }).pipe(Effect.orDie);
+    }),
+    sendAll:
+      /* Window broadcasts run for streamed updates; avoid a span per broadcast. */
+      Effect.fnUntraced(function* (channel, ...args) {
         for (const window of yield* listWindows) {
           if (yield* isWindowDestroyed(window)) {
             continue;
@@ -255,29 +381,44 @@ export const make = Effect.gen(function* () {
         }
       }),
     destroyAll: Effect.gen(function* () {
+      const closed = yield* Effect.exit(closeMain);
+      let firstFailure: Cause.Cause<never> | undefined = Exit.isFailure(closed)
+        ? closed.cause
+        : undefined;
       for (const window of yield* listWindows) {
-        yield* Effect.try({
-          try: () => window.destroy(),
-          catch: (cause) =>
-            new ElectronWindowOperationError({
-              operation: "destroy-window",
-              platform,
-              windowId: window.id,
-              channel: null,
-              cause,
-            }),
-        }).pipe(Effect.orDie);
+        const exit = yield* Effect.exit(
+          Effect.try({
+            try: () => window.destroy(),
+            catch: (cause) =>
+              new ElectronWindowOperationError({
+                operation: "destroy-window",
+                platform,
+                windowId: window.id,
+                channel: null,
+                cause,
+              }),
+          }).pipe(Effect.orDie),
+        );
+        if (Exit.isFailure(exit)) {
+          firstFailure ??= exit.cause;
+        }
+      }
+      if (firstFailure !== undefined) {
+        return yield* Effect.failCause(firstFailure);
       }
     }),
     syncAllAppearance: Effect.fn("desktop.electron.window.syncAllAppearance")(function* <E, R>(
-      sync: (window: Electron.BrowserWindow) => Effect.Effect<void, E, R>,
+      sync: (
+        window: Electron.BrowserWindow,
+        appearance: { readonly titleBarOverlay: boolean },
+      ) => Effect.Effect<void, E, R>,
     ) {
       const windows = yield* listWindows;
       for (const window of windows) {
         if (yield* isWindowDestroyed(window)) {
           continue;
         }
-        yield* sync(window);
+        yield* sync(window, { titleBarOverlay: titleBarOverlayWindows.has(window) });
       }
     }),
   });

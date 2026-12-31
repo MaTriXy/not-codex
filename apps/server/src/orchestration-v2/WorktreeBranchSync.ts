@@ -1,91 +1,126 @@
-import { CommandId, type ThreadId } from "@notcodex/contracts";
-import { isTemporaryWorktreeBranch } from "@notcodex/shared/git";
-import { makeKeyedCoalescingWorker } from "@notcodex/shared/KeyedCoalescingWorker";
-import * as Cause from "effect/Cause";
-import * as Crypto from "effect/Crypto";
+import { CommandId } from "@notcodex/contracts/baseSchemas";
+import { randomUuidV4 } from "@notcodex/provider-core/server/randomUuid";
+import * as KeyedLock from "@notcodex/shared/KeyedLock";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
-import * as SqlClient from "effect/unstable/sql/SqlClient";
-import { GitWorkflowService } from "../git/GitWorkflowService.ts";
-import { OrchestrationEngineService } from "../orchestration/Services/OrchestrationEngine.ts";
+
+import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import { forkParked } from "../serverActivation.ts";
-import { VcsStatusBroadcaster } from "../vcs/VcsStatusBroadcaster.ts";
+import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
+import * as ProjectionStore from "./ProjectionStore.ts";
+import * as ThreadManagement from "./ThreadManagementService.ts";
 
-export const makeReconcile = Effect.gen(function* () {
-  const engine = yield* OrchestrationEngineService;
-  const git = yield* GitWorkflowService;
-  const sql = yield* SqlClient.SqlClient;
+export interface WorktreeBranchSyncDependencies {
+  readonly currentBranch: GitWorkflowService.GitWorkflowService["Service"]["currentBranch"];
+  readonly branchChanges: Stream.Stream<{ readonly cwd: string; readonly refName: string | null }>;
+}
+
+const makeReconcileWith = Effect.fn("WorktreeBranchSync.makeReconcileWith")(function* (
+  currentBranch: WorktreeBranchSyncDependencies["currentBranch"],
+) {
+  const threads = yield* ThreadManagement.ThreadManagementService;
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
   const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const crypto = yield* Crypto.Crypto;
-
-  return Effect.fn("WorktreeBranchSync.reconcile")(function* (cwd: string, branch: string | null) {
-    if (!branch || isTemporaryWorktreeBranch(branch)) return;
-    // A removed worktree may leave a directory inside another checkout.
-    // Git would otherwise report the parent repository's branch.
-    if (!(yield* fs.exists(path.join(cwd, ".git")))) return;
-    const rows = yield* sql<{ id: ThreadId; worktree: string; branch: string | null }>`SELECT
-        thread_id AS id, worktree_path AS worktree, branch
-      FROM projection_threads t WHERE deleted_at IS NULL AND worktree_path IS NOT NULL
-        AND branch IS NOT ${branch}
-        AND NOT EXISTS (SELECT 1 FROM orchestration_v2_effect_outbox e
-          WHERE e.thread_id=t.thread_id AND e.effect_type IN ('provider-turn.start','provider-turn.prepare-failed')
-          AND (e.status='pending' OR e.effect_type='provider-turn.prepare-failed')
-          AND json_type(e.payload_json,'$.branch') IS NOT NULL)
-      ORDER BY archived_at IS NOT NULL, updated_at, thread_id`;
-    // Resolve each spelling only once per observation. A symlink may point
-    // elsewhere after a checkout is removed and later recreated.
-    const matching = new Set<string>();
+  const opts = { concurrency: 16 };
+  return Effect.fn("WorktreeBranchSync.reconcile")(function* (input: {
+    readonly cwd: string;
+    readonly refName: string | null;
+  }) {
+    if (input.refName === null) return;
+    const paths = yield* projections.getThreadWorktreePaths({ includeArchived: true });
+    const matchingPaths = new Set<string>();
     yield* Effect.forEach(
-      new Set(rows.map((row) => row.worktree)),
-      (worktree) =>
-        Effect.gen(function* () {
-          if (
-            worktree === cwd ||
-            (yield* fs.realPath(worktree).pipe(Effect.orElseSucceed(() => null))) === cwd
-          )
-            matching.add(worktree);
-        }),
-      { concurrency: 16, discard: true },
+      new Set(paths.map((thread) => thread.worktreePath)),
+      // Per-path loop; reconcile owns the span.
+      Effect.fnUntraced(function* (worktreePath) {
+        const realPath =
+          worktreePath === input.cwd
+            ? worktreePath
+            : yield* fs.realPath(worktreePath).pipe(Effect.orElseSucceed(() => null));
+        if (realPath === input.cwd) matchingPaths.add(worktreePath);
+      }),
+      opts,
     );
-    if (matching.size === 0 || (yield* git.currentBranch(cwd)) !== branch) return;
-    for (const row of rows) {
-      if (!matching.has(row.worktree)) continue;
-      yield* engine
+    const matchingThreads = new Map(
+      paths
+        .filter((thread) => matchingPaths.has(thread.worktreePath))
+        .map((thread) => [thread.threadId, thread.worktreePath]),
+    );
+    if (matchingThreads.size === 0) return;
+    const rows = yield* Effect.forEach(matchingThreads.keys(), projections.findThread, opts);
+    const live = rows.flatMap((t) => (t !== null && t.deletedAt === null ? [t] : []));
+    const sharing = live.filter(
+      (thread) =>
+        thread.worktreePath === matchingThreads.get(thread.id) && thread.branch !== input.refName,
+    );
+    // Same order as the shell snapshot: each update stamps updatedAt, so this keeps recency order.
+    sharing.sort(
+      (a, b) =>
+        Number(a.archivedAt !== null) - Number(b.archivedAt !== null) ||
+        DateTime.toEpochMillis(a.updatedAt) - DateTime.toEpochMillis(b.updatedAt) ||
+        (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+    );
+    if (sharing.length === 0) return;
+    // Status events may queue behind a generated rename or another checkout.
+    if ((yield* currentBranch(input.cwd)) !== input.refName) return;
+    for (const thread of sharing) {
+      yield* threads
         .dispatch({
-          type: "thread.meta.update",
-          commandId: CommandId.make("server:worktree-branch:" + (yield* crypto.randomUUIDv4)),
-          threadId: row.id,
-          branch,
-          expectedBranch: row.branch,
-          expectedWorktreePath: row.worktree,
+          type: "thread.metadata.update",
+          commandId: CommandId.make(yield* randomUuidV4),
+          threadId: thread.id,
+          branch: input.refName,
+          expectedBranch: thread.branch,
+          expectedWorktreePath: thread.worktreePath,
         })
-        .pipe(Effect.catchTag("OrchestrationCommandInvariantError", () => Effect.void));
+        .pipe(
+          Effect.catchTags({
+            OrchestratorDispatchError: (cause) =>
+              Effect.logWarning("Worktree branch update was rejected", {
+                threadId: thread.id,
+                cause,
+              }),
+          }),
+        );
     }
   });
 });
 
-export const layer = Layer.effectDiscard(
-  Effect.gen(function* () {
-    const vcs = yield* VcsStatusBroadcaster;
-    const reconcile = yield* makeReconcile;
-    const changes = yield* makeKeyedCoalescingWorker({
-      merge: (_, next: string | null) => next,
-      process: (cwd: string, branch: string | null) =>
-        reconcile(cwd, branch).pipe(
-          Effect.catchCauseIf(
-            (cause) => !Cause.hasInterruptsOnly(cause),
-            (cause) => Effect.logWarning("Could not update worktree branches", { cwd, cause }),
+export const makeReconcile = Effect.flatMap(GitWorkflowService.GitWorkflowService, (git) =>
+  makeReconcileWith((cwd) => git.currentBranch(cwd)),
+);
+
+export const layerWith = (dependencies: WorktreeBranchSyncDependencies) =>
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      const reconcile = yield* makeReconcileWith(dependencies.currentBranch);
+      // Each update waits on its thread's lock, so a busy thread delays only its own worktree.
+      const worktrees = yield* KeyedLock.makeRunner<string>();
+      yield* forkParked(
+        Stream.runForEach(dependencies.branchChanges, (input) =>
+          worktrees.run(
+            input.cwd,
+            reconcile(input).pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("Failed to reconcile worktree branch", { cwd: input.cwd, cause }),
+              ),
+            ),
           ),
         ),
+      );
+    }),
+  );
+
+export const layer = Layer.unwrap(
+  Effect.gen(function* () {
+    const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+    const git = yield* GitWorkflowService.GitWorkflowService;
+    return layerWith({
+      currentBranch: (cwd) => git.currentBranch(cwd),
+      branchChanges: broadcaster.streamBranchChanges,
     });
-    yield* forkParked(
-      Stream.runForEach(vcs.streamBranchChanges, ({ cwd, refName }) =>
-        changes.enqueue(cwd, refName),
-      ),
-    );
   }),
 );

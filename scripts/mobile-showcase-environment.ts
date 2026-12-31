@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off - This host-side fixture creates an isolated local Not Codex environment.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers, effecttsgo/global-date -- This host-side fixture creates an isolated local Not Codex environment.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -7,24 +7,18 @@ import * as NodeUtil from "node:util";
 
 const execFile = NodeUtil.promisify(NodeChildProcess.execFile);
 
-export const SHOWCASE_PROJECT_ID = "notcodex";
-export const SHOWCASE_THREAD_ID = "remote-command-center";
-export const SHOWCASE_TERMINAL_ID = "term-1";
+const SHOWCASE_PROJECT_ID = "notcodex";
+const SHOWCASE_THREAD_ID = "remote-command-center";
 
-export const SHOWCASE_SCENES = ["threads", "thread", "terminal", "review", "environments"] as const;
-export type ShowcaseScene = (typeof SHOWCASE_SCENES)[number];
-
-const PROJECTOR_NAMES = [
-  "projection.projects",
-  "projection.threads",
-  "projection.thread-messages",
-  "projection.thread-proposed-plans",
-  "projection.thread-activities",
-  "projection.thread-sessions",
-  "projection.thread-turns",
-  "projection.checkpoints",
-  "projection.pending-approvals",
+export const SHOWCASE_SCENES = [
+  "threads",
+  "thread",
+  "terminal",
+  "review",
+  "environments",
+  "agent-activity",
 ] as const;
+export type ShowcaseScene = (typeof SHOWCASE_SCENES)[number];
 
 const MODEL_SELECTION = JSON.stringify({ instanceId: "codex", model: "gpt-5.4" });
 const PROJECT_SCRIPTS = JSON.stringify([
@@ -44,19 +38,26 @@ const PROJECT_SCRIPTS = JSON.stringify([
   },
 ]);
 
-export const SHOWCASE_TERMINAL_BUFFER = [
-  "\u001b[38;5;75m~/Code/notcodex\u001b[0m \u001b[38;5;212mfeat/remote-command-center\u001b[0m",
-  "$ vp test run --changed",
+const SHOWCASE_TERMINAL_PROMPT =
+  "\u001b[1;32m→\u001b[0m \u001b[1;36mnotcodex\u001b[0m \u001b[1;34mgit:(\u001b[1;31mfeat/remote-command-center\u001b[1;34m)\u001b[0m \u001b[1;33m✗\u001b[0m ";
+
+const SHOWCASE_TERMINAL_BUFFER = [
+  `${SHOWCASE_TERMINAL_PROMPT}vpr dev`,
   "",
-  "  \u001b[38;5;117mnotcodex-mobile\u001b[0m       184 passed",
-  "  \u001b[38;5;213mclient-runtime\u001b[0m      263 passed",
-  "  \u001b[38;5;221mserver\u001b[0m              165 passed",
+  "  \u001b[1;32mVITE\u001b[0m \u001b[32mv7.1.1\u001b[0m  \u001b[2mready in\u001b[0m \u001b[1m1.24s\u001b[0m",
   "",
-  "\u001b[32m✨ 612 tests passed\u001b[0m  ·  3 environments online",
+  "  \u001b[32m→\u001b[0m  \u001b[2mLocal:\u001b[0m    \u001b[4;36mhttp://127.0.0.1:5173/\u001b[0m",
+  "  \u001b[32m→\u001b[0m  \u001b[2mNetwork:\u001b[0m  \u001b[4;36mhttp://192.168.1.24:5173/\u001b[0m",
+  "  \u001b[32m→\u001b[0m  \u001b[2mProject:\u001b[0m  \u001b[1mnotcodex\u001b[0m \u001b[2m(~/Code/notcodex)\u001b[0m",
   "",
-  "\u001b[38;5;75m~/Code/notcodex\u001b[0m \u001b[38;5;212mfeat/remote-command-center\u001b[0m $ ",
+  "  \u001b[32m✓ 612 passed\u001b[0m   \u001b[33m△ 2 warnings\u001b[0m   \u001b[31m✗ 0 failed\u001b[0m",
+  "",
+  "  \u001b[42;30m READY \u001b[0m \u001b[2mwatching for changes, press\u001b[0m \u001b[1mq\u001b[0m \u001b[2mto quit\u001b[0m",
+  "",
+  SHOWCASE_TERMINAL_PROMPT,
 ].join("\r\n");
 
+/* oxlint-disable typescript/no-unnecessary-template-expression -- these two templates are source text for the showcase; the string placeholders emit a literal ${...} into the generated files */
 const BASE_ENVIRONMENT_PRESENCE = `export function environmentLabel(count: number): string {
   return \`${"${count}"} environments\`;
 }
@@ -69,6 +70,7 @@ export function environmentLabel(connected: number, total: number, frame: number
   return \`${"${pulse} ${connected}/${total}"} ready\`;
 }
 `;
+/* oxlint-enable typescript/no-unnecessary-template-expression */
 
 const REMOTE_HANDOFF_CARD = `import { View, Text } from "react-native";
 
@@ -85,7 +87,7 @@ export function RemoteHandoffCard(props: { machine: string; latencyMs: number })
 const PROJECT_FAVICONS = {
   notcodex: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
   <rect width="128" height="128" rx="10" fill="#000"/>
-  <path d="M30 98V30h16l36 43V30h16v68H82L46 55v43H30Z" fill="#fff"/>
+  <path d="M44.35 37H71.7A4.5 4.5 0 0 1 76.2 41.5V44.6A1 1 0 0 1 75.2 45.6H61.9A4.2 4.2 0 0 0 57.7 49.8V61.15A1 1 0 0 1 56.7 62.15H41.85A2 2 0 0 1 39.85 60.15V41.5A4.5 4.5 0 0 1 44.35 37ZM63.25 47.05H76.7A0.9 0.9 0 0 0 77.6 46.15A0.7 0.7 0 0 1 78.3 45.45H83.15A4 4 0 0 1 87.15 49.45V82.45A6 6 0 0 1 81.15 88.45H70.8A1 1 0 0 1 69.8 87.45V75.05A3.2 3.2 0 0 0 66.6 71.85H62.05A2.8 2.8 0 0 1 59.25 69.05V51.05A4 4 0 0 1 63.25 47.05ZM42.1 63.7H57.6V69.5A4 4 0 0 0 61.6 73.5H64.6A3.75 3.75 0 0 1 68.35 77.25V89.96A4 4 0 0 1 64.35 93.96H42.1A4 4 0 0 1 38.1 89.96V67.7A4 4 0 0 1 42.1 63.7ZM45.85 75.6V77.7L50.1 80.5L45.85 83.3V85.6L53.3 80.9V80.1ZM53.4 84.87V86.75H61.05V84.87Z" fill="#fff"/>
 </svg>`,
   react: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
   <rect width="64" height="64" rx="15" fill="#20232a"/>
@@ -107,7 +109,7 @@ export const SHOWCASE_PROJECTS = [
     id: "notcodex",
     title: "Not Codex",
     directory: "notcodex",
-    repositoryUrl: "https://github.com/MaTriXy/not-codex.git",
+    repositoryUrl: "https://github.com/matrixy/not-codex.git",
     favicon: PROJECT_FAVICONS.notcodex,
   },
   {
@@ -214,15 +216,37 @@ export const SHOWCASE_THREADS = [
     snoozeMinutes: 8 * 60,
   },
   {
-    id: "scheduler-breathe",
-    projectId: "linux",
-    title: "Let the scheduler breathe",
-    branch: "perf/scheduler-breathe",
-    minutesAgo: 76,
-    request:
-      "Find a calmer balancing strategy for bursty mixed workloads without hurting tail latency.",
+    id: "handoff-haptics",
+    projectId: "notcodex",
+    title: "Tune the handoff haptics",
+    branch: "feat/handoff-haptics",
+    minutesAgo: 5 * 60,
+    settled: true,
+    request: "Give the desktop-to-phone handoff a haptic that lands with the animation.",
     response:
-      "The new heuristic reduces needless migrations during short bursts while preserving the existing latency guardrails.",
+      "The handoff now taps once as the thread lands and stays silent on failure, so the phone never celebrates a handoff that did not happen.",
+  },
+  {
+    id: "streaming-shell",
+    projectId: "react",
+    title: "Stream the shell before the data",
+    branch: "feat/streaming-shell",
+    minutesAgo: 28 * 60,
+    settled: true,
+    request: "Get the app shell painted before any data request resolves.",
+    response:
+      "The shell now flushes on first byte and the data boundaries hydrate underneath it, so the first paint no longer waits on the slowest query.",
+  },
+  {
+    id: "quieter-oom",
+    projectId: "linux",
+    title: "Make the OOM killer explain itself",
+    branch: "feat/quieter-oom",
+    minutesAgo: 2 * 24 * 60,
+    settled: true,
+    request: "Make out-of-memory kills legible without adding a single allocation to the hot path.",
+    response:
+      "Kills now report the winning heuristic and the runner-up alongside the usual dump, assembled entirely from data the path already had.",
   },
 ] as const;
 
@@ -269,7 +293,7 @@ async function seedNotCodexWorkspace(workspaceRoot: string): Promise<void> {
   );
   await initializeRepository({
     workspaceRoot,
-    repositoryUrl: "https://github.com/MaTriXy/not-codex.git",
+    repositoryUrl: "https://github.com/matrixy/not-codex.git",
     commitMessage: "Show connected environments",
   });
   await runGit(workspaceRoot, ["checkout", "-b", "feat/remote-command-center"]);
@@ -312,6 +336,7 @@ function insertThread(
     readonly branch: string;
     readonly minutesAgo: number;
     readonly state?: "working" | "approval" | "plan";
+    readonly settled?: boolean;
     readonly snoozeMinutes?: number;
     readonly workspaceRoot: string;
   },
@@ -333,8 +358,8 @@ function insertThread(
         thread_id, project_id, title, model_selection_json, runtime_mode, interaction_mode,
         branch, worktree_path, latest_turn_id, latest_user_message_at, pending_approval_count,
         pending_user_input_count, has_actionable_proposed_plan, created_at, updated_at,
-        archived_at, deleted_at, snoozed_until, snoozed_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, NULL, NULL, ?, ?)`,
+        archived_at, deleted_at, settled_override, settled_at, snoozed_until, snoozed_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, NULL, NULL, ?, ?, ?, ?)`,
     )
     .run(
       input.id,
@@ -351,25 +376,10 @@ function insertThread(
       input.state === "plan" ? 1 : 0,
       minutesBefore(now, input.minutesAgo + 120),
       updatedAt,
+      input.settled ? "settled" : null,
+      input.settled ? updatedAt : null,
       snoozedUntil,
       snoozedAt,
-    );
-  database
-    .prepare(
-      `INSERT INTO projection_turns (
-        thread_id, turn_id, pending_message_id, assistant_message_id, state, requested_at,
-        started_at, completed_at, checkpoint_turn_count, checkpoint_ref, checkpoint_status,
-        checkpoint_files_json, source_proposed_plan_thread_id, source_proposed_plan_id
-      ) VALUES (?, ?, NULL, ?, ?, ?, ?, ?, NULL, NULL, NULL, '[]', NULL, NULL)`,
-    )
-    .run(
-      input.id,
-      turnId,
-      isWorking ? null : `${input.id}-answer`,
-      isWorking ? "running" : "completed",
-      minutesBefore(now, input.minutesAgo + 2),
-      minutesBefore(now, input.minutesAgo + 2),
-      isWorking ? null : updatedAt,
     );
   database
     .prepare(
@@ -381,6 +391,53 @@ function insertThread(
     .run(input.id, isWorking ? "running" : "ready", isWorking ? turnId : null, updatedAt);
 }
 
+// V2 still owns projection_projects; upsert project rows without deleting them with V1 thread data.
+const SEEDED_V1_TABLES = [
+  "projection_thread_messages",
+  "projection_thread_sessions",
+  "projection_threads",
+] as const;
+
+const SEEDED_PROJECTION_TABLES = [...SEEDED_V1_TABLES, "projection_projects"] as const;
+
+const SEEDED_THREAD_COLUMNS = ["snoozed_until", "snoozed_at"] as const;
+
+function hasSeedableSchema(dbPath: string): boolean {
+  let database: NodeSqlite.DatabaseSync;
+  try {
+    database = new NodeSqlite.DatabaseSync(dbPath, { readOnly: true });
+  } catch {
+    return false;
+  }
+  try {
+    const tableCount = database
+      .prepare(
+        `SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'table' AND name IN (${SEEDED_PROJECTION_TABLES.map(() => "?").join(", ")})`,
+      )
+      .get(...SEEDED_PROJECTION_TABLES) as { count: number };
+    if (tableCount.count !== SEEDED_PROJECTION_TABLES.length) return false;
+
+    const threadColumns = database.prepare("PRAGMA table_info(projection_threads)").all() as Array<{
+      name: string;
+    }>;
+    const threadColumnNames = new Set(threadColumns.map((column) => column.name));
+    return SEEDED_THREAD_COLUMNS.every((column) => threadColumnNames.has(column));
+  } catch {
+    return false;
+  } finally {
+    database.close();
+  }
+}
+
+async function waitForSeedableSchema(dbPath: string, timeoutMs = 60_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (hasSeedableSchema(dbPath)) return;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  throw new Error(`The environment server did not migrate ${dbPath} within ${timeoutMs}ms.`);
+}
+
 function seedDatabase(
   dbPath: string,
   workspaceRoots: ReadonlyMap<string, string>,
@@ -388,24 +445,15 @@ function seedDatabase(
   threads: ReadonlyArray<(typeof SHOWCASE_THREADS)[number]>,
   now: number,
 ): void {
-  const database = new NodeSqlite.DatabaseSync(dbPath);
+  // The running server writes migrations/projections concurrently; wait for its lock instead of failing SQLITE_BUSY.
+  const database = new NodeSqlite.DatabaseSync(dbPath, { timeout: 30_000 });
   try {
     database.exec("BEGIN IMMEDIATE");
-    for (const table of [
-      "projection_pending_approvals",
-      "projection_thread_proposed_plans",
-      "projection_thread_activities",
-      "projection_thread_messages",
-      "projection_thread_sessions",
-      "projection_turns",
-      "projection_threads",
-      "projection_projects",
-      "projection_state",
-    ]) {
+    for (const table of SEEDED_V1_TABLES) {
       database.exec(`DELETE FROM ${table}`);
     }
     const insertProject = database.prepare(
-      `INSERT INTO projection_projects (
+      `INSERT OR REPLACE INTO projection_projects (
           project_id, title, workspace_root, default_model_selection_json, scripts_json,
           created_at, updated_at, deleted_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL)`,
@@ -471,65 +519,12 @@ function seedDatabase(
       }
     }
 
-    const turnId = `${SHOWCASE_THREAD_ID}-turn`;
-    const insertActivity = database.prepare(
-      `INSERT INTO projection_thread_activities (
-        activity_id, thread_id, turn_id, tone, kind, summary, payload_json, sequence, created_at
-      ) VALUES (?, ?, ?, 'tool', 'tool.completed', ?, ?, ?, ?)`,
-    );
-    insertActivity.run(
-      "trace-remote-handoff",
-      SHOWCASE_THREAD_ID,
-      turnId,
-      "Traced the remote handoff path",
-      JSON.stringify({
-        itemType: "command_execution",
-        title: "Traced the remote handoff path",
-        detail: "Three environments, one continuous workspace",
-        status: "completed",
-      }),
-      1,
-      minutesBefore(now, 8),
-    );
-    insertActivity.run(
-      "sync-command-center",
-      SHOWCASE_THREAD_ID,
-      turnId,
-      "Synced the command center",
-      JSON.stringify({
-        itemType: "file_change",
-        title: "Synced the command center",
-        detail: "2 files changed · instant handoffs · calm reconnects",
-        status: "completed",
-      }),
-      2,
-      minutesBefore(now, 6),
-    );
-    insertActivity.run(
-      "run-changed-suite",
-      SHOWCASE_THREAD_ID,
-      turnId,
-      "Ran the changed workspace",
-      JSON.stringify({
-        itemType: "command_execution",
-        title: "Ran the changed workspace",
-        detail: "612 tests passed · 3 environments online",
-        status: "completed",
-      }),
-      3,
-      minutesBefore(now, 4),
-    );
-
-    for (const [index, projector] of PROJECTOR_NAMES.entries()) {
-      database
-        .prepare(
-          "INSERT INTO projection_state (projector, last_applied_sequence, updated_at) VALUES (?, ?, ?)",
-        )
-        .run(projector, index + 1, minutesBefore(now, 1));
-    }
     database.exec("COMMIT");
   } catch (error) {
-    database.exec("ROLLBACK");
+    // Failed BEGIN or automatic rollback leaves no transaction; preserve the original error if rollback fails.
+    try {
+      database.exec("ROLLBACK");
+    } catch {}
     throw error;
   } finally {
     database.close();
@@ -559,7 +554,7 @@ export async function seedShowcaseEnvironment(input: {
   if (!primaryProject) throw new Error("The primary showcase workspace is not configured.");
   const workspaceRoot = workspaceRoots.get(primaryProject.id);
   if (!workspaceRoot) throw new Error("The primary showcase workspace is not configured.");
-  const dbPath = NodePath.join(input.baseDir, "userdata", "state.sqlite");
+  const dbPath = NodePath.join(input.baseDir, "userdata", "statev2.sqlite");
   if (primaryProject.id === SHOWCASE_PROJECT_ID) {
     await seedNotCodexWorkspace(workspaceRoot);
   }
@@ -577,6 +572,8 @@ export async function seedShowcaseEnvironment(input: {
         });
       }),
   );
+  // Listening precedes migration completion; wait for the schema before reseeding.
+  await waitForSeedableSchema(dbPath);
   seedDatabase(dbPath, workspaceRoots, projects, threads, now);
 
   const terminalDirectory = NodePath.join(input.baseDir, "userdata", "logs", "terminals");

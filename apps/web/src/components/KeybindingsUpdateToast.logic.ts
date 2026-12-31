@@ -1,45 +1,38 @@
-import type { ServerConfigStreamEvent } from "@notcodex/contracts";
+import type { ServerConfigIssue, ServerConfigStreamEvent } from "@notcodex/contracts/server";
 
-export const KEYBINDINGS_SUCCESS_TOAST_COOLDOWN_MS = 2_000;
+/** The section of Settings → Keybindings that lists rejected entries. */
+export const KEYBINDING_ISSUES_ANCHOR_ID = "keybindings-issues";
 
 export type KeybindingsUpdateToastDecision =
-  | { readonly _tag: "Success" }
-  | { readonly _tag: "InvalidConfiguration"; readonly message: string };
+  /** Problems went away, so a toast that lists them is out of date. */
+  | { readonly _tag: "Close" }
+  | { readonly _tag: "Warn"; readonly issues: ReadonlyArray<ServerConfigIssue> };
 
-export interface KeybindingsUpdateToastController {
-  readonly handle: (event: ServerConfigStreamEvent | null) => KeybindingsUpdateToastDecision | null;
-}
-
-export function createKeybindingsUpdateToastController(input: {
-  readonly now?: () => number;
-}): KeybindingsUpdateToastController {
-  const now = input.now ?? Date.now;
-  let lastSuccessToastAt: number | null = null;
+export function createKeybindingsUpdateToastController() {
+  let known: ReadonlyArray<string> = [];
 
   return {
-    handle: (event) => {
-      if (event?.type !== "keybindingsUpdated") {
-        return null;
-      }
+    handle: (event: ServerConfigStreamEvent | null): KeybindingsUpdateToastDecision | null => {
+      // A file already invalid when the app connects arrives in the snapshot, not as a reload.
+      const issues =
+        event?.type === "keybindingsUpdated"
+          ? event.payload.issues
+          : event?.type === "snapshot"
+            ? event.config.issues
+            : null;
+      if (issues === null) return null;
 
-      const issue = event.payload.issues.find((entry) => entry.kind.startsWith("keybindings."));
-      if (issue) {
-        return {
-          _tag: "InvalidConfiguration",
-          message: issue.message,
-        };
+      // Reconnects, saves and the file watcher all resend the same issues, and removing one of
+      // several leaves the rest, so only a problem not seen in the last event warns.
+      const previous = known;
+      // Without the index, which shifts when an earlier entry is removed.
+      known = issues.map((issue) =>
+        JSON.stringify([issue.message, "entry" in issue ? issue.entry : null]),
+      );
+      if (known.length > previous.length || known.some((key) => !previous.includes(key))) {
+        return { _tag: "Warn", issues };
       }
-
-      const currentTime = now();
-      if (
-        lastSuccessToastAt !== null &&
-        currentTime - lastSuccessToastAt < KEYBINDINGS_SUCCESS_TOAST_COOLDOWN_MS
-      ) {
-        return null;
-      }
-
-      lastSuccessToastAt = currentTime;
-      return { _tag: "Success" };
+      return known.length === previous.length ? null : { _tag: "Close" };
     },
   };
 }

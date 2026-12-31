@@ -1,4 +1,93 @@
-import { visitMarkdownLines, markdownLinkDestinationScanner } from "./SearchMarkdown.ts";
+import { collectAssistantCitations } from "@notcodex/shared/assistantCitations";
+import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@notcodex/shared/composerContextReferences";
+import {
+  inlineCodeRanges,
+  markdownLinkDestinationScanner,
+  visitMarkdownLines,
+} from "@notcodex/shared/markdownLinks";
+import { INDEX_DROPPED_ACCENTS } from "@notcodex/shared/paletteSearch";
+import * as Effect from "effect/Effect";
+import type * as SqlClient from "effect/sql/SqlClient";
+
+// SQLite's ltrim needs the characters matched by isAttachmentOnlyBootstrapPrompt's \s explicitly.
+const BOOTSTRAP_PREFIX_WHITESPACE =
+  "\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff";
+
+export const nonPlaceholderMessageCondition = (sql: SqlClient.SqlClient, row = "messages") =>
+  sql.literal(`
+  CASE
+    WHEN NOT json_valid(${row}.payload_json) THEN NULL
+    WHEN substr(json_extract(${row}.payload_json, '$.text'), 1, 11) = 'Ultrathink:' COLLATE NOCASE
+      THEN ltrim(substr(json_extract(${row}.payload_json, '$.text'), 12), '${BOOTSTRAP_PREFIX_WHITESPACE}')
+    ELSE json_extract(${row}.payload_json, '$.text')
+  END COLLATE BINARY <> '${ATTACHMENT_ONLY_BOOTSTRAP_PROMPT.replaceAll("'", "''")}'
+`);
+
+const excludedThreadSql = (alias: string) => `
+  ${alias}.deleted_at IS NOT NULL
+  OR ${alias}.archived_at IS NOT NULL
+  OR (
+    json_valid(${alias}.payload_json) IS 1
+    AND (
+      json_extract(${alias}.payload_json, '$.lineage.relationshipToParent') IS 'subagent'
+      OR json_extract(${alias}.payload_json, '$.lineage.sideChat') IS 1
+      OR json_extract(${alias}.payload_json, '$.lineage.workflowStep') IS 1
+      OR json_type(${alias}.payload_json, '$.delegatedFrom') IS 'object'
+      OR json_extract(${alias}.payload_json, '$.handoff.state') IS 'departed'
+    )
+  )
+`;
+
+/** Threads eligible for thread search (not archived, deleted, delegated, subagent, side chat, workflow step, or departed). */
+export const searchableThreadCondition = (sql: SqlClient.SqlClient, alias = "threads") =>
+  sql.literal(`(
+  ${alias}.deleted_at IS NULL
+  AND ${alias}.archived_at IS NULL
+  AND (CASE WHEN json_valid(${alias}.payload_json) THEN json_extract(${alias}.payload_json, '$.lineage.relationshipToParent') END) IS NOT 'subagent'
+  AND (CASE WHEN json_valid(${alias}.payload_json) THEN json_extract(${alias}.payload_json, '$.lineage.sideChat') END) IS NOT 1
+  AND NOT (
+    json_valid(${alias}.payload_json) IS 1
+    AND (
+      json_extract(${alias}.payload_json, '$.lineage.workflowStep') IS 1
+      OR json_type(${alias}.payload_json, '$.delegatedFrom') IS 'object'
+      OR json_extract(${alias}.payload_json, '$.handoff.state') IS 'departed'
+    )
+  )
+)`);
+
+/**
+ * Exclude attachment placeholders, generated notices, and non-searchable threads
+ * (subagents, remote delegates, side chats, workflow steps, departed moves, archived, deleted).
+ * Migration triggers, backfill, rebuild and scans share this predicate; `row` may be `new`.
+ */
+export const indexedMessageCondition = (sql: SqlClient.SqlClient, row = "messages") =>
+  sql`
+  ${sql.literal(`
+  ${row}.streaming = 0
+  AND json_valid(${row}.payload_json)
+  AND (
+    ${row}.role = 'assistant'
+    OR (
+      ${row}.role = 'user'
+      AND COALESCE(json_extract(${row}.payload_json, '$.createdBy'), 'user') = 'user'
+    )
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM orchestration_v2_projection_threads AS excluded_threads
+    WHERE excluded_threads.thread_id = ${row}.thread_id
+      AND (${excludedThreadSql("excluded_threads")})
+  )
+`)}
+  AND ${nonPlaceholderMessageCondition(sql, row)}
+`;
+
+// Curly apostrophes straight, as search folds a query, since iOS keyboards
+// type "’" and others type "'".
+const foldApostrophes = (text: string) => `replace(replace(${text}, '’', ''''), '‘', '''')`;
+
+const readableText = (row: string) =>
+  `COALESCE(${row}.search_text, json_extract(${row}.payload_json, '$.text'))`;
+
 // A file mention stores `__init__.py` as `[\_\_init\_\_.py](...)`; the index
 // holds the label as it reads, so search can find the name as typed. As CommonMark allows, a label
 // may hold balanced brackets or nested images, an address balanced or escaped parentheses, or spaces
@@ -23,16 +112,21 @@ const indexLineBackticks = (text: string, start: number, limit: number) => {
   return runs;
 };
 
-export const plainSearchText = (base: string) => {
+const decodeSearchText = (base: string) => {
   if (
     !base.includes("\\") &&
     !base.includes("&#9") &&
     (!base.includes("[") || !base.includes("]("))
   ) {
-    return base;
+    return { plain: base, stored: null };
   }
 
-  const literals = new Map<number, { end: number }>();
+  // Quoted passages and comments are plain text, even when they contain Markdown escapes.
+  const literals = new Map<number, { end: number; replacement?: string }>();
+  for (const { start, end, citation } of collectAssistantCitations(base)) {
+    const comment = citation.comment === undefined ? "" : `\nComment: ${citation.comment}`;
+    literals.set(start, { end, replacement: citation.text + comment });
+  }
   if (/ {4}|\t|```|~~~/.test(base)) {
     visitMarkdownLines(base.replace(/\r(?!\n)/g, "\n"), (line, start, code) => {
       if (code) literals.set(start, { end: start + line.length });
@@ -46,9 +140,12 @@ export const plainSearchText = (base: string) => {
   const activeLinks: Array<{ active: boolean }> = [];
   const backtickCursors = new Map<number, number>();
   let lineBackticks: Map<number, number[]> | null = null;
+  let codeRanges: ReadonlyMap<number, number> | undefined;
+  let codeEnd = 0;
   let scanDestination: ReturnType<typeof markdownLinkDestinationScanner> | undefined;
   let nextLf = -2;
   let nextCr = -2;
+  let changed = false;
   let driveEnd = 0;
   let sliceStart = 0;
 
@@ -67,14 +164,25 @@ export const plainSearchText = (base: string) => {
     return nextCr === -1 || nextLf < nextCr ? nextLf : nextCr;
   };
 
-  for (let i = 0; i < base.length; ) {
+  for (let i = 0; i < base.length;) {
     const ch = base[i]!;
     const literal = literals.get(i);
     if (literal) {
+      if (literal.replacement !== undefined) {
+        flushRaw(i);
+        tokens.push(literal.replacement);
+        changed = true;
+        sliceStart = literal.end;
+      }
       i = literal.end;
       continue;
     }
-    // Keep drive paths intact across brackets, as in C:\logs[old]\.t3.
+    // Code keeps its escapes and brackets; only a quote in it is replaced, above.
+    if (i < codeEnd && ch !== "\n" && ch !== "\r") {
+      i += 1;
+      continue;
+    }
+    // Keep drive paths intact across brackets, as in C:\logs[old]\.notcodex.
     if (ch === ":" && i > 0 && i >= driveEnd) {
       DRIVE_PATH.lastIndex = i - 1;
       if (DRIVE_PATH.test(base)) driveEnd = DRIVE_PATH.lastIndex;
@@ -85,6 +193,7 @@ export const plainSearchText = (base: string) => {
       if (escape) {
         flushRaw(i);
         tokens.push(escape[1] ?? (escape[2] === "1" ? "[" : "]"));
+        changed = true;
         i = ESCAPE.lastIndex;
         sliceStart = i;
         continue;
@@ -106,24 +215,18 @@ export const plainSearchText = (base: string) => {
         lineBackticks = indexLineBackticks(base, openEnd, currentLineEnd(openEnd));
       }
       const positions = lineBackticks.get(ticks);
-      let closeStart = -1;
+      let end: number | undefined;
       if (positions !== undefined) {
         let cursor = backtickCursors.get(ticks) ?? 0;
         while (cursor < positions.length && positions[cursor]! < openEnd) cursor += 1;
         if (cursor < positions.length) {
-          closeStart = positions[cursor]!;
+          end = positions[cursor]! + ticks;
           cursor += 1;
         }
         backtickCursors.set(ticks, cursor);
       }
-      if (closeStart !== -1) {
-        const closeEnd = closeStart + ticks;
-        flushRaw(i);
-        tokens.push(base.slice(i, closeEnd));
-        i = closeEnd;
-        sliceStart = i;
-        continue;
-      }
+      // Few messages leave a backtick open at the end of its line, so only they pay for this scan.
+      codeEnd = end ?? (codeRanges ??= inlineCodeRanges(base)).get(i) ?? 0;
       i = openEnd;
       continue;
     }
@@ -174,14 +277,64 @@ export const plainSearchText = (base: string) => {
   }
 
   flushRaw(base.length);
-  return tokens.join("");
+  const plain = tokens.join("");
+  return { plain, stored: changed ? plain : null };
 };
 
-// Store a second string only when Markdown or Unicode normalization changed the text.
-export function storedSearchText(text: string) {
-  const plain = plainSearchText(text).normalize("NFC");
-  return plain === text ? null : plain;
-}
+/**
+ * What search_text holds for a message: its text as it reads, a quote's
+ * percent-encoded link replaced by its words and comment. NULL when that is
+ * the stored text, so most messages store nothing extra.
+ */
+export const readableSearchText = (text: string) => decodeSearchText(text).stored;
+
+/** A message's text as it reads, for thread search. */
+export const plainSearchText = (text: string) => decodeSearchText(text).plain;
+
+/** What the index stores for a message, so a scan matches the folded query as the index does. */
+const foldedMessageSearchText = (sql: SqlClient.SqlClient, row = "messages") =>
+  sql.literal(foldApostrophes(readableText(row)));
+
+/**
+ * The folded text without the separate accents the index drops, so a scan's substring
+ * filters read "resume" in "re\u0301sume\u0301" as the index does.
+ */
+export const unaccentedMessageSearchText = (sql: SqlClient.SqlClient) => {
+  const text = foldApostrophes(readableText("messages"));
+  const stripped = Array.from(INDEX_DROPPED_ACCENTS).reduce(
+    (inner, accent) => `replace(${inner}, '${accent}', '')`,
+    text,
+  );
+  // Each dropped accent is U+0300-U+0331, whose UTF-8 starts with byte 0xCC: a byte search
+  // skips the slow character-class scan for messages that cannot hold one.
+  return sql.literal(
+    `CASE WHEN instr(CAST(${text} AS BLOB), x'cc') > 0 AND ${text} GLOB '*[${INDEX_DROPPED_ACCENTS}]*' THEN ${stripped} ELSE ${text} END`,
+  );
+};
+
+/**
+ * A message's stored text with apostrophes folded, what the index held before
+ * migration 81. Migration 69's backfill uses it. `payload` is the message's
+ * JSON column.
+ */
+export const indexedMessageText = (sql: SqlClient.SqlClient, payload: string) =>
+  sql.literal(foldApostrophes(`json_extract(${payload}, '$.text')`));
+
+// What the index stores: a message's readable text with apostrophes folded.
+// Migrations 69 and 74 create the triggers before migration 81 adds
+// search_text, and `notcodex doctor` can rebuild a database that has not migrated,
+// so those fall back to the stored text.
+const indexedText = Effect.fn("MessageSearchIndex.indexedText")(function* (
+  sql: SqlClient.SqlClient,
+) {
+  const column = yield* sql`
+    SELECT 1 FROM pragma_table_info('orchestration_v2_projection_messages')
+    WHERE name = 'search_text'
+  `;
+  return column.length > 0
+    ? (row: string) => foldedMessageSearchText(sql, row)
+    : (row: string) => indexedMessageText(sql, `${row}.payload_json`);
+});
 
 // Hiragana, Katakana, Han and Hangul letters, without the marks and punctuation in their blocks
 // that the pair index's tokenizer would split a pair on.
@@ -216,3 +369,248 @@ export const cjkSearchPairs = (text: string): string | null => {
   }
   return pairs.length === 0 ? null : pairs.join(" ");
 };
+
+const dropMessageSearchTriggers = Effect.fn("MessageSearchIndex.dropTriggers")(function* (
+  sql: SqlClient.SqlClient,
+) {
+  yield* sql`DROP TRIGGER IF EXISTS orchestration_v2_message_search_insert`;
+  yield* sql`DROP TRIGGER IF EXISTS orchestration_v2_message_search_update`;
+  yield* sql`DROP TRIGGER IF EXISTS orchestration_v2_message_search_delete`;
+  yield* sql`DROP TRIGGER IF EXISTS orchestration_v2_message_search_thread_exclude`;
+  yield* sql`DROP TRIGGER IF EXISTS orchestration_v2_message_search_thread_include`;
+});
+
+export const createMessageSearchTriggers = Effect.fn("MessageSearchIndex.createTriggers")(
+  function* (sql: SqlClient.SqlClient) {
+    yield* dropMessageSearchTriggers(sql);
+    const text = yield* indexedText(sql);
+    yield* sql`
+      CREATE TRIGGER orchestration_v2_message_search_insert
+      AFTER INSERT ON orchestration_v2_projection_messages
+      WHEN ${indexedMessageCondition(sql, "new")}
+      BEGIN
+        INSERT INTO orchestration_v2_message_search (rowid, text)
+        SELECT new.rowid, ${text("new")}
+        WHERE json_extract(new.payload_json, '$.text') IS NOT NULL;
+      END
+    `;
+    // Streaming deltas rewrite the row many times a second; skip them until the
+    // message settles. Upserts rewrite every column, so re-index only when what
+    // the index stores changed; migration 81's backfill writes only search_text.
+    // Deleting a rowid the index never held is a no-op.
+    yield* sql`
+      CREATE TRIGGER orchestration_v2_message_search_update
+      AFTER UPDATE ON orchestration_v2_projection_messages
+      WHEN (old.streaming = 0 OR new.streaming = 0)
+        AND (
+          old.streaming IS NOT new.streaming
+          OR old.role IS NOT new.role
+          OR NOT (json_valid(old.payload_json) AND json_valid(new.payload_json))
+          OR ${text("old")} IS NOT ${text("new")}
+          OR json_extract(old.payload_json, '$.createdBy')
+            IS NOT json_extract(new.payload_json, '$.createdBy')
+        )
+      BEGIN
+        DELETE FROM orchestration_v2_message_search WHERE rowid = old.rowid AND old.streaming = 0;
+        INSERT INTO orchestration_v2_message_search (rowid, text)
+        SELECT new.rowid, ${text("new")}
+        WHERE ${indexedMessageCondition(sql, "new")}
+          AND json_extract(new.payload_json, '$.text') IS NOT NULL;
+      END
+    `;
+    yield* sql`
+      CREATE TRIGGER orchestration_v2_message_search_delete
+      AFTER DELETE ON orchestration_v2_projection_messages
+      WHEN old.streaming = 0
+      BEGIN
+        DELETE FROM orchestration_v2_message_search WHERE rowid = old.rowid;
+      END
+    `;
+    // Keep archived, deleted, and departed threads out of FTS5 so they never eat the candidate cap.
+    yield* sql`
+      CREATE TRIGGER orchestration_v2_message_search_thread_exclude
+      AFTER UPDATE OF deleted_at, archived_at, payload_json ON orchestration_v2_projection_threads
+      WHEN NOT (${sql.literal(excludedThreadSql("old"))})
+        AND (${sql.literal(excludedThreadSql("new"))})
+      BEGIN
+        DELETE FROM orchestration_v2_message_search
+        WHERE rowid IN (
+          SELECT messages.rowid
+          FROM orchestration_v2_projection_messages AS messages
+          WHERE messages.thread_id = new.thread_id
+            AND messages.streaming = 0
+        );
+      END
+    `;
+    yield* sql`
+      CREATE TRIGGER orchestration_v2_message_search_thread_include
+      AFTER UPDATE OF deleted_at, archived_at, payload_json ON orchestration_v2_projection_threads
+      WHEN (${sql.literal(excludedThreadSql("old"))})
+        AND NOT (${sql.literal(excludedThreadSql("new"))})
+      BEGIN
+        DELETE FROM orchestration_v2_message_search
+        WHERE rowid IN (
+          SELECT messages.rowid
+          FROM orchestration_v2_projection_messages AS messages
+          WHERE messages.thread_id = new.thread_id
+            AND messages.streaming = 0
+        );
+        INSERT INTO orchestration_v2_message_search (rowid, text)
+        SELECT messages.rowid, ${text("messages")}
+        FROM orchestration_v2_projection_messages AS messages
+        WHERE messages.thread_id = new.thread_id
+          AND ${indexedMessageCondition(sql, "messages")}
+          AND json_extract(messages.payload_json, '$.text') IS NOT NULL;
+      END
+    `;
+  },
+);
+
+const hasTable = (sql: SqlClient.SqlClient, name: string) =>
+  sql`SELECT 1 FROM sqlite_master WHERE name = ${name}`.pipe(Effect.map((rows) => rows.length > 0));
+
+/**
+ * Keeps the CJK pair index in step with settled messages' cjk_bigrams, under the same
+ * conditions as the trigram index. Messages without CJK text never touch it.
+ */
+export const createMessageCjkSearchTriggers = Effect.fn("MessageSearchIndex.createCjkTriggers")(
+  function* (sql: SqlClient.SqlClient) {
+    yield* sql`DROP TRIGGER IF EXISTS orchestration_v2_message_cjk_search_insert`;
+    yield* sql`DROP TRIGGER IF EXISTS orchestration_v2_message_cjk_search_update`;
+    yield* sql`DROP TRIGGER IF EXISTS orchestration_v2_message_cjk_search_delete`;
+    yield* sql`DROP TRIGGER IF EXISTS orchestration_v2_message_cjk_search_thread_exclude`;
+    yield* sql`DROP TRIGGER IF EXISTS orchestration_v2_message_cjk_search_thread_include`;
+    yield* sql`
+      CREATE TRIGGER orchestration_v2_message_cjk_search_insert
+      AFTER INSERT ON orchestration_v2_projection_messages
+      WHEN new.cjk_bigrams IS NOT NULL AND ${indexedMessageCondition(sql, "new")}
+      BEGIN
+        INSERT INTO orchestration_v2_message_cjk_search (rowid, text)
+        VALUES (new.rowid, new.cjk_bigrams);
+      END
+    `;
+    yield* sql`
+      CREATE TRIGGER orchestration_v2_message_cjk_search_update
+      AFTER UPDATE ON orchestration_v2_projection_messages
+      WHEN (old.cjk_bigrams IS NOT NULL OR new.cjk_bigrams IS NOT NULL)
+        AND (
+          old.cjk_bigrams IS NOT new.cjk_bigrams
+          OR old.streaming IS NOT new.streaming
+          OR old.role IS NOT new.role
+          OR NOT (json_valid(old.payload_json) AND json_valid(new.payload_json))
+          OR json_extract(old.payload_json, '$.createdBy')
+            IS NOT json_extract(new.payload_json, '$.createdBy')
+        )
+      BEGIN
+        DELETE FROM orchestration_v2_message_cjk_search
+        WHERE rowid = old.rowid AND old.cjk_bigrams IS NOT NULL;
+        INSERT INTO orchestration_v2_message_cjk_search (rowid, text)
+        SELECT new.rowid, new.cjk_bigrams
+        WHERE new.cjk_bigrams IS NOT NULL AND ${indexedMessageCondition(sql, "new")};
+      END
+    `;
+    yield* sql`
+      CREATE TRIGGER orchestration_v2_message_cjk_search_delete
+      AFTER DELETE ON orchestration_v2_projection_messages
+      WHEN old.cjk_bigrams IS NOT NULL
+      BEGIN
+        DELETE FROM orchestration_v2_message_cjk_search WHERE rowid = old.rowid;
+      END
+    `;
+    yield* sql`
+      CREATE TRIGGER orchestration_v2_message_cjk_search_thread_exclude
+      AFTER UPDATE OF deleted_at, archived_at, payload_json ON orchestration_v2_projection_threads
+      WHEN NOT (${sql.literal(excludedThreadSql("old"))})
+        AND (${sql.literal(excludedThreadSql("new"))})
+      BEGIN
+        DELETE FROM orchestration_v2_message_cjk_search
+        WHERE rowid IN (
+          SELECT messages.rowid
+          FROM orchestration_v2_projection_messages AS messages
+          WHERE messages.thread_id = new.thread_id
+            AND messages.cjk_bigrams IS NOT NULL
+        );
+      END
+    `;
+    yield* sql`
+      CREATE TRIGGER orchestration_v2_message_cjk_search_thread_include
+      AFTER UPDATE OF deleted_at, archived_at, payload_json ON orchestration_v2_projection_threads
+      WHEN (${sql.literal(excludedThreadSql("old"))})
+        AND NOT (${sql.literal(excludedThreadSql("new"))})
+      BEGIN
+        DELETE FROM orchestration_v2_message_cjk_search
+        WHERE rowid IN (
+          SELECT messages.rowid
+          FROM orchestration_v2_projection_messages AS messages
+          WHERE messages.thread_id = new.thread_id
+            AND messages.cjk_bigrams IS NOT NULL
+        );
+        INSERT INTO orchestration_v2_message_cjk_search (rowid, text)
+        SELECT messages.rowid, messages.cjk_bigrams
+        FROM orchestration_v2_projection_messages AS messages
+        WHERE messages.thread_id = new.thread_id
+          AND messages.cjk_bigrams IS NOT NULL
+          AND ${indexedMessageCondition(sql, "messages")};
+      END
+    `;
+  },
+);
+
+/** Replaces the search triggers with their current definition, for each index that exists. */
+export const recreateMessageSearchTriggers = Effect.fn("MessageSearchIndex.recreateTriggers")(
+  function* (sql: SqlClient.SqlClient) {
+    if (yield* hasTable(sql, "orchestration_v2_message_search")) {
+      yield* createMessageSearchTriggers(sql);
+    }
+    if (yield* hasTable(sql, "orchestration_v2_message_cjk_search")) {
+      yield* createMessageCjkSearchTriggers(sql);
+    }
+  },
+);
+
+/**
+ * Refills the search indexes from the messages table. They are keyed by
+ * message rowid, so anything that may renumber or copy rows (VACUUM, a dev
+ * database copy) rebuilds them instead of trusting them. Databases from before
+ * the migration that adds one, or on an SQLite without FTS5 support for it, lack it.
+ */
+export const rebuildMessageSearch = Effect.fn("MessageSearchIndex.rebuild")(function* (
+  sql: SqlClient.SqlClient,
+) {
+  const text = (yield* hasTable(sql, "orchestration_v2_message_search"))
+    ? yield* indexedText(sql)
+    : null;
+  const hasCjkIndex = yield* hasTable(sql, "orchestration_v2_message_cjk_search");
+  // One transaction: an interrupt between clear and refill would leave an
+  // empty index that nothing repairs, since search only checks the table exists.
+  yield* sql.withTransaction(
+    Effect.gen(function* () {
+      if (text !== null) {
+        yield* sql`
+          INSERT INTO orchestration_v2_message_search (orchestration_v2_message_search)
+          VALUES ('delete-all')
+        `;
+        yield* sql`
+          INSERT INTO orchestration_v2_message_search (rowid, text)
+          SELECT messages.rowid, ${text("messages")}
+          FROM orchestration_v2_projection_messages AS messages
+          WHERE ${indexedMessageCondition(sql)}
+            AND json_extract(messages.payload_json, '$.text') IS NOT NULL
+        `;
+      }
+      if (hasCjkIndex) {
+        yield* sql`
+          INSERT INTO orchestration_v2_message_cjk_search (orchestration_v2_message_cjk_search)
+          VALUES ('delete-all')
+        `;
+        yield* sql`
+          INSERT INTO orchestration_v2_message_cjk_search (rowid, text)
+          SELECT messages.rowid, messages.cjk_bigrams
+          FROM orchestration_v2_projection_messages AS messages
+          WHERE messages.cjk_bigrams IS NOT NULL
+            AND ${indexedMessageCondition(sql)}
+        `;
+      }
+    }),
+  );
+});

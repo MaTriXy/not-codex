@@ -1,59 +1,160 @@
-import type { DpopFailureReason } from "@notcodex/contracts";
-import type { RelayProtectedError } from "@notcodex/contracts/relay";
+import type { DpopFailureReason } from "@notcodex/contracts/baseSchemas";
+import {
+  T3CHAT_PLAN_TUNNEL_LIMITS,
+  type RelayEnvironmentStatusResponse,
+  type RelayProtectedError,
+} from "@notcodex/contracts/relay";
+import { mSource, msg } from "gt-i18n";
+import type { M } from "gt-i18n";
 
-export const DPOP_CLOCK_HINT =
-  "Check that both devices set the date and time automatically, then try again.";
+import { type MarkedText, resolveMarkedText } from "../errors/translatable.ts";
+
+const DPOP_CLOCK_HINT = msg(
+  "Hint: Check that automatic date and time is enabled on both devices, then try again.",
+);
 
 /** Older servers omit the DPoP category, but newer servers can also omit it for
  * a credential failure that happens after proof verification. */
-export const DPOP_UNKNOWN_HINT =
-  "Try again. If the problem continues, check that both devices set the date and time automatically.";
+const DPOP_UNKNOWN_HINT = msg(
+  "Hint: Try again. If it still fails, clock skew may be the cause; check that automatic date and time is enabled on both devices.",
+);
 
-export const DPOP_RETRY_HINT = "Try again. If the problem continues, copy the trace ID.";
+const DPOP_RETRY_HINT = msg("Hint: Try again. If the problem continues, copy the trace ID.");
 
-export function dpopFailureHint(reason: DpopFailureReason | undefined): string {
+function dpopFailureHint(reason: DpopFailureReason | undefined): string {
   if (reason === "time_window") return DPOP_CLOCK_HINT;
   if (reason === undefined) return DPOP_UNKNOWN_HINT;
   return DPOP_RETRY_HINT;
 }
 
-export function dpopFailureMessage(message: string, reason: DpopFailureReason | undefined): string {
-  return `${message} ${dpopFailureHint(reason)}`;
+export function dpopFailureText(
+  message: string,
+  reason: DpopFailureReason | undefined,
+): MarkedText {
+  return [message, dpopFailureHint(reason)];
 }
 
-export function relayProtectedErrorMessage(error: RelayProtectedError): string {
+/** The relay's refusal as marked sentences, for errors that carry `i18nMessage`. */
+export function relayProtectedErrorText(error: RelayProtectedError): MarkedText {
   switch (error._tag) {
     case "RelayAuthInvalidError":
       switch (error.reason) {
         case "missing_bearer":
         case "invalid_bearer":
-          return "Relay rejected the cloud session token.";
+          return [msg("Relay rejected the cloud session token.")];
         case "invalid_dpop":
-          return dpopFailureMessage("Relay rejected the DPoP proof.", error.dpopFailureReason);
+          return dpopFailureText(msg("Relay rejected the DPoP proof."), error.dpopFailureReason);
         case "not_authorized":
-          return "Relay rejected the authenticated request.";
+          return [msg("Relay rejected the authenticated request.")];
       }
     case "RelayEnvironmentLinkProofExpiredError":
-      return "Relay rejected an expired environment link proof.";
+      return [msg("Relay rejected an expired environment link proof.")];
     case "RelayEnvironmentLinkProofInvalidError":
-      return `Relay rejected the environment link proof (${error.reason}).`;
+      return [msg`Relay rejected the environment link proof (${{ reason: error.reason }}).`];
     case "RelayEnvironmentConnectNotAuthorizedError":
-      return "Relay rejected the environment connection request.";
+      // "Not authorized" covers non-auth causes too; surface the reason so a
+      // missing link does not read as a credential problem.
+      if (error.reason === "environment_link_not_found") {
+        return [
+          msg(
+            "Relay has no active link for this environment. If it was deregistered from Not Codex Connect, link it again on that machine.",
+          ),
+        ];
+      }
+      if (error.reason === "managed_endpoint_allocation_not_ready") {
+        return [msg("The environment's Not Codex Connect tunnel is still being set up.")];
+      }
+      if (error.reason === "endpoint_provider_not_managed") {
+        return [
+          msg(
+            "This environment is linked only to publish agent activity, so it cannot accept connections. On that computer, open Settings > Sharing & access and turn Not Codex Connect on.",
+          ),
+        ];
+      }
+      return error.reason
+        ? [msg`Relay rejected the environment connection request (${{ reason: error.reason }}).`]
+        : [msg("Relay rejected the environment connection request.")];
     case "RelayEnvironmentEndpointUnavailableError":
-      return `Relay could not reach the environment endpoint (${error.reason}).`;
+      return [msg`Relay could not reach the environment endpoint (${{ reason: error.reason }}).`];
     case "RelayEnvironmentEndpointTimedOutError":
-      return "Relay timed out while contacting the environment endpoint.";
+      return [msg("Relay timed out while contacting the environment endpoint.")];
     case "RelayEnvironmentLinkFailedError":
-      return `Relay could not link the environment (${error.reason}).`;
+      return [msg`Relay could not link the environment (${{ reason: error.reason }}).`];
     case "RelayEnvironmentLinkUnavailableError":
-      return `Relay cannot provision the managed endpoint (${error.reason}).`;
+      return error.provisioningStage
+        ? [
+            msg`Relay cannot provision the managed endpoint (${{ reason: error.reason }}). Failed stage: ${{ stage: error.provisioningStage }}.`,
+          ]
+        : [msg`Relay cannot provision the managed endpoint (${{ reason: error.reason }}).`];
+    case "RelayEnvironmentLinkLimitExceededError":
+      return error.maxTunnels < T3CHAT_PLAN_TUNNEL_LIMITS.premier
+        ? [
+            msg`Relay refused the link: this account already has its maximum of ${{ maxTunnels: error.maxTunnels }} managed tunnels. Unlink an environment, or link a paid T3 Chat account in your Not Codex Connect account settings on web or desktop. Pro raises the default limit to ${{ pro: T3CHAT_PLAN_TUNNEL_LIMITS.pro }} and Premier to ${{ premier: T3CHAT_PLAN_TUNNEL_LIMITS.premier }}.`,
+          ]
+        : [
+            msg`Relay refused the link: this account already has its maximum of ${{ maxTunnels: error.maxTunnels }} managed tunnels. Unlink an environment to free one up.`,
+          ];
     case "RelayAgentActivityPublishProofExpiredError":
-      return "Relay rejected an expired agent activity publish proof.";
+      return [msg("Relay rejected an expired agent activity publish proof.")];
     case "RelayAgentActivityPublishProofInvalidError":
-      return `Relay rejected the agent activity publish proof (${error.reason}).`;
+      return [msg`Relay rejected the agent activity publish proof (${{ reason: error.reason }}).`];
     case "RelayAgentActivityPublishRateLimitedError":
-      return `The relay paused activity updates for ${error.retryAfterSeconds} seconds.`;
+      return [msg("Relay is limiting agent activity updates from this environment.")];
+    case "RelayHostRequestInvalidError":
+      return error.reason === "key_mismatch"
+        ? [msg("This machine's key changed. Refresh and compare the code again.")]
+        : [msg`Relay rejected the machine request (${{ reason: error.reason }}).`];
+    case "RelayHostRequestNotFoundError":
+      return [msg("This machine request no longer exists.")];
+    case "RelayHostRequestConflictError":
+      return [msg("This machine request was already handled.")];
+    case "RelayHostRequestRateLimitedError":
+      return [msg("Too many machines are waiting for this address.")];
     case "RelayInternalError":
-      return `Relay encountered an internal error (${error.reason}).`;
+      return [msg`Relay encountered an internal error (${{ reason: error.reason }}).`];
+  }
+}
+
+// The relay cuts off a request it cannot finish in time with a 504 that no
+// endpoint declares, so the client sees only the status.
+const RELAY_GATEWAY_TIMEOUT_MESSAGE = msg(
+  "Relay timed out before it finished the request (HTTP 504). Try again in a few minutes. If it keeps failing, copy the trace ID when you report it.",
+);
+
+export function relayRequestFailureText(error: {
+  readonly relayError?: RelayProtectedError | undefined;
+  readonly status?: number | undefined;
+}): MarkedText | null {
+  if (error.relayError) return relayProtectedErrorText(error.relayError);
+  if (error.status === 504) return [RELAY_GATEWAY_TIMEOUT_MESSAGE];
+  if (error.status !== undefined)
+    return [msg`Relay returned an unexpected HTTP ${{ status: error.status }}.`];
+  return null;
+}
+
+export function relayRequestFailureDetail(
+  error: {
+    readonly relayError?: RelayProtectedError | undefined;
+    readonly status?: number | undefined;
+  },
+  resolve: M = mSource,
+): string | null {
+  const text = relayRequestFailureText(error);
+  return text === null ? null : resolveMarkedText(text, resolve);
+}
+
+export function relayOfflineReasonMessage(
+  status: Pick<RelayEnvironmentStatusResponse, "offlineReason">,
+  resolve: M = mSource,
+): string | null {
+  switch (status.offlineReason) {
+    case "tunnel_released":
+      return resolve(
+        msg(
+          "Offline for a while, so its Not Codex Connect tunnel was removed. Start Not Codex on that computer and update it to the latest version to reconnect.",
+        ),
+      );
+    case undefined:
+      return null;
   }
 }

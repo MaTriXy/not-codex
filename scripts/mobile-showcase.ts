@@ -1,8 +1,13 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off globalDate:off - Host-side simulator and emulator automation uses Node subprocess and timing APIs directly.
+/**
+ * App Store / Google Play screenshot harness (`pnpm screenshots:mobile --list`).
+ * Shares Metro port 8199 across checkouts (run one at a time; `--skip-build --skip-metro` reuses it).
+ * Needs Xcode + AXe (`AXE_PATH`) on iOS, `agent-device` for Duo fold pose, and Android SDK/AVD on Android.
+ * Outputs store-validated 24-bit RGB PNGs to `artifacts/app-store/screenshots/`; edit targets in `mobile-showcase.config.ts`.
+ */
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers, effecttsgo/global-date -- Host-side simulator and emulator automation uses Node subprocess and timing APIs directly.
 
 import * as NodeChildProcess from "node:child_process";
-import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
@@ -21,32 +26,33 @@ import showcaseConfig, {
   type ShowcaseStoreAssetSpec,
   SHOWCASE_SCENES,
   type ShowcaseScene,
+  SHOWCASE_THEMES,
+  type ShowcaseTheme,
 } from "./mobile-showcase.config.ts";
 import {
   SHOWCASE_ENVIRONMENTS,
   SHOWCASE_PROJECTS,
-  SHOWCASE_TERMINAL_ID,
-  SHOWCASE_THREAD_ID,
+  SHOWCASE_THREADS,
   seedShowcaseEnvironment,
 } from "./mobile-showcase-environment.ts";
 
-const NodeProcessEvents = (NodeProcess as unknown as { readonly default: NodeJS.Process }).default;
 const REPO_ROOT = NodePath.resolve(NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)), "..");
 const MOBILE_ROOT = NodePath.join(REPO_ROOT, "apps/mobile");
-const ANDROID_PACKAGE = "com.notcodex.notcodex.dev";
-const APP_SCHEME = "notcodex-dev";
+const ANDROID_PACKAGE = "com.notcodex.notcodex";
+const APP_SCHEME = "notcodex";
+// Manifest flags update expo-dev-launcher preferences before loading, hiding dev chrome in captures.
+const DEV_CLIENT_LAUNCH_FLAGS = "disableOnboarding=1&disableFab=1&disableAutoLaunch=1";
 const IOS_READY_FILENAME = "NotCodexShowcaseReadyScene";
 const SERVER_HOST = "0.0.0.0";
 const IOS_SIMULATOR_ARCH = NodeProcess.arch === "arm64" ? "arm64" : "x86_64";
 const IOS_APP_PATH = NodePath.join(
   MOBILE_ROOT,
-  ".showcase/ios-derived-data/Build/Products/Debug-iphonesimulator/NotCodexDev.app",
+  ".showcase/ios-derived-data/Build/Products/Debug-iphonesimulator/NotCodex.app",
 );
 const ANDROID_APK_PATH = NodePath.join(
   MOBILE_ROOT,
   "android/app/build/outputs/apk/debug/app-debug.apk",
 );
-const activeCommandChildren = new Set<NodeChildProcess.ChildProcess>();
 export function resolveAndroidSdkRoot(
   environment: Readonly<Record<string, string | undefined>>,
   platform: NodeJS.Platform = NodeProcess.platform,
@@ -54,15 +60,18 @@ export function resolveAndroidSdkRoot(
   const configured = environment.ANDROID_HOME ?? environment.ANDROID_SDK_ROOT;
   if (configured) return configured;
   const home = environment.HOME ?? environment.USERPROFILE ?? "";
-  return NodePath.join(home, platform === "darwin" ? "Library/Android/sdk" : "Android/Sdk");
+  const path = platform === "win32" ? NodePath.win32 : NodePath.posix;
+  return path.join(home, platform === "darwin" ? "Library/Android/sdk" : "Android/Sdk");
 }
 
 const ANDROID_SDK_ROOT = resolveAndroidSdkRoot(NodeProcess.env);
 const MOBILE_BUILD_ENV = {
   ...NodeProcess.env,
   ANDROID_HOME: ANDROID_SDK_ROOT,
-  APP_VARIANT: "development",
+  APP_VARIANT: "production",
   EXPO_NO_GIT_STATUS: "1",
+  // iPad self-rotation needs the capture build's fullscreen mode (app.config.ts).
+  NOT_CODEX_CORE_SHOWCASE_CAPTURE_BUILD: "1",
   JAVA_HOME:
     NodeProcess.env.JAVA_HOME ??
     (NodeProcess.platform === "darwin"
@@ -76,6 +85,7 @@ interface CliOptions {
   readonly deviceIds: ReadonlySet<string>;
   readonly scenes: ReadonlySet<ShowcaseScene>;
   readonly appearances: ReadonlySet<ShowcaseAppearance>;
+  readonly themes: ReadonlySet<ShowcaseTheme>;
   readonly skipBuild: boolean;
   readonly skipMetro: boolean;
   readonly keepRunning: boolean;
@@ -87,62 +97,19 @@ export interface ShowcaseCapture {
   readonly device: ShowcaseDevice;
   readonly scenes: ReadonlyArray<ShowcaseScene>;
   readonly appearance: ShowcaseAppearance;
+  readonly theme: ShowcaseTheme;
 }
 
-export interface IosCaptureCleanup {
+interface IosCaptureCleanup {
   readonly udid: string;
   readonly startedByRunner: boolean;
   readonly createdByRunner: boolean;
-  readonly release: () => Promise<void>;
 }
 
 interface AndroidCaptureCleanup {
-  readonly avd: string;
+  readonly device: ShowcaseAndroidDevice;
   readonly serial: string;
-  readonly process: NodeChildProcess.ChildProcess;
-  state: AndroidEmulatorState | null;
-}
-
-interface AndroidSettingSnapshot {
-  readonly namespace: "global" | "system";
-  readonly key: string;
-  readonly value: string | null;
-}
-
-interface AndroidEmulatorState {
-  readonly settings: ReadonlyArray<AndroidSettingSnapshot>;
-  readonly nightMode: string;
-  readonly batteryLevel: string;
-  readonly sizeOverride: string | null;
-  readonly densityOverride: string | null;
-}
-
-export interface ResourceInitializationTracker {
-  readonly track: <T>(initialize: () => Promise<T>) => Promise<T>;
-  readonly settle: () => Promise<void>;
-}
-
-export function createResourceInitializationTracker(): ResourceInitializationTracker {
-  const pending = new Set<Promise<unknown>>();
-  let closing = false;
-  return {
-    track: <T>(initialize: () => Promise<T>): Promise<T> => {
-      if (closing) return Promise.reject(new Error("Showcase cleanup has already started."));
-      const initialization = initialize();
-      pending.add(initialization);
-      void initialization.then(
-        () => pending.delete(initialization),
-        () => pending.delete(initialization),
-      );
-      return initialization;
-    },
-    settle: async () => {
-      closing = true;
-      while (pending.size > 0) {
-        await Promise.allSettled(pending);
-      }
-    },
-  };
+  readonly startedByRunner: boolean;
 }
 
 interface NetworkAddress {
@@ -160,14 +127,14 @@ export function selectLanIpv4Address(addresses: ReadonlyArray<NetworkAddress>): 
   );
 }
 
-export function selectIosMetroHost(addresses: ReadonlyArray<NetworkAddress>): string {
-  return selectLanIpv4Address(addresses) ?? "127.0.0.1";
-}
-
-function iosMetroHost(): string {
-  return selectIosMetroHost(
+function lanIpv4Address(): string {
+  const address = selectLanIpv4Address(
     Object.values(NodeOS.networkInterfaces()).flatMap((addresses) => addresses ?? []),
   );
+  if (!address) {
+    throw new Error("No LAN IPv4 address is available for the iOS Simulator to reach Metro.");
+  }
+  return address;
 }
 
 export interface PngMetadata {
@@ -217,13 +184,6 @@ export function validateStoreAsset(
   bytes: Uint8Array,
   label = "Screenshot",
 ): PngMetadata {
-  try {
-    // Decode the complete file so truncated chunks and invalid CRCs cannot
-    // pass validate-only checks based on a plausible IHDR header alone.
-    PNG.sync.read(Buffer.from(bytes));
-  } catch (cause) {
-    throw new Error(`${label} is not a decodable PNG.`, { cause });
-  }
   const metadata = readPngMetadata(bytes);
   if (metadata.width !== spec.width || metadata.height !== spec.height) {
     throw new Error(
@@ -252,6 +212,11 @@ export function validateStoreAsset(
       throw new Error(`${label} must use Google Play's recommended portrait 9:16 aspect ratio.`);
     }
   }
+  try {
+    PNG.sync.read(Buffer.from(bytes));
+  } catch (cause) {
+    throw new Error(`${label} is not a valid PNG.`, { cause });
+  }
   return metadata;
 }
 
@@ -274,9 +239,14 @@ export function validateStoreAssetCount(
 
 export function showcaseCaptureDirectory(
   outputDirectory: string,
-  capture: Pick<ShowcaseCapture, "device" | "appearance">,
+  capture: Pick<ShowcaseCapture, "device" | "appearance" | "theme">,
 ): string {
-  return NodePath.join(outputDirectory, capture.device.storeAsset.directory, capture.appearance);
+  return NodePath.join(
+    outputDirectory,
+    capture.device.storeAsset.directory,
+    capture.appearance,
+    capture.theme,
+  );
 }
 
 async function finalizeCapture(destination: string, device: ShowcaseDevice): Promise<void> {
@@ -327,6 +297,7 @@ export function parseShowcaseCliArgs(args: ReadonlyArray<string>): CliOptions {
   const deviceIds = new Set<string>();
   const scenes = new Set<ShowcaseScene>();
   const appearances = new Set<ShowcaseAppearance>();
+  const themes = new Set<ShowcaseTheme>();
   let skipBuild = false;
   let skipMetro = false;
   let keepRunning = false;
@@ -369,6 +340,17 @@ export function parseShowcaseCliArgs(args: ReadonlyArray<string>): CliOptions {
         appearances.add(value);
       }
       index += 1;
+    } else if (argument === "--theme") {
+      const value = argumentValue(args, index, argument);
+      if (value === "all") {
+        for (const theme of SHOWCASE_THEMES) themes.add(theme);
+      } else if (SHOWCASE_THEMES.some((theme) => theme === value)) {
+        themes.add(value as ShowcaseTheme);
+      } else {
+        // Unknown themes silently use the default palette; reject mislabeled captures.
+        throw new Error(`Unsupported theme '${value}'. Use ${SHOWCASE_THEMES.join(", ")}, or all.`);
+      }
+      index += 1;
     } else if (argument === "--skip-build") {
       skipBuild = true;
     } else if (argument === "--skip-metro") {
@@ -391,6 +373,7 @@ export function parseShowcaseCliArgs(args: ReadonlyArray<string>): CliOptions {
     deviceIds,
     scenes,
     appearances,
+    themes,
     skipBuild,
     skipMetro,
     keepRunning,
@@ -401,30 +384,26 @@ export function parseShowcaseCliArgs(args: ReadonlyArray<string>): CliOptions {
 
 export function planShowcaseCaptures(
   config: ShowcaseConfig,
-  options: Pick<CliOptions, "platforms" | "deviceIds" | "scenes" | "appearances">,
+  options: Pick<CliOptions, "platforms" | "deviceIds" | "scenes" | "appearances" | "themes">,
 ): ReadonlyArray<ShowcaseCapture> {
-  const selectedDevices = config.devices
+  const captures = config.devices
     .filter((device) => options.platforms.size === 0 || options.platforms.has(device.platform))
-    .filter((device) => options.deviceIds.size === 0 || options.deviceIds.has(device.id));
-  for (const device of selectedDevices) {
-    if (device.platform === "ios" && device.reuseExistingSimulator) {
-      throw new Error(
-        `iOS showcase device '${device.id}' cannot reuse an existing simulator because app uninstall preserves Keychain credentials. Configure a simulatorDeviceType and set reuseExistingSimulator to false.`,
-      );
-    }
-  }
-  const captures = selectedDevices
+    .filter((device) => options.deviceIds.size === 0 || options.deviceIds.has(device.id))
     .flatMap((device) => {
       const appearances =
-        options.appearances.size === 0 ? (["light", "dark"] as const) : options.appearances;
-      return [...appearances].map((appearance) => ({
-        device,
-        appearance,
-        scenes:
-          options.scenes.size === 0
-            ? device.scenes
-            : device.scenes.filter((scene) => options.scenes.has(scene)),
-      }));
+        options.appearances.size === 0 ? [device.appearance] : options.appearances;
+      const themes = options.themes.size === 0 ? [device.theme] : options.themes;
+      return [...appearances].flatMap((appearance) =>
+        [...themes].map((theme) => ({
+          device,
+          appearance,
+          theme,
+          scenes:
+            options.scenes.size === 0
+              ? device.scenes
+              : device.scenes.filter((scene) => options.scenes.has(scene)),
+        })),
+      );
     })
     .filter((capture) => capture.scenes.length > 0);
 
@@ -451,7 +430,8 @@ Options:
   --device <id>              Capture one configured device (repeatable)
   --scene <name>             Capture one scene (repeatable)
   --appearance light|dark|both
-                             Select appearances (default: both)
+                             Override the configured appearance
+  --theme <id>|all           Override the configured palette (repeatable)
   --skip-build               Reuse the existing simulator app / debug APK
   --skip-metro               Reuse an already running showcase Metro server
   --keep-running             Leave devices and Metro running after capture
@@ -459,12 +439,13 @@ Options:
   --list                     Print this help and the configured matrix
 
 Scenes: ${SHOWCASE_SCENES.join(", ")}
+Themes: ${SHOWCASE_THEMES.join(", ")}
 
 Configured devices:
 ${config.devices
   .map((device) => {
     const target = device.platform === "ios" ? device.simulator : device.avd;
-    return `  ${device.id.padEnd(18)} ${device.platform.padEnd(8)} ${target} -> ${device.storeAsset.directory}/{light|dark} (${device.storeAsset.width}×${device.storeAsset.height}) [${device.scenes.join(", ")}]`;
+    return `  ${device.id.padEnd(18)} ${device.platform.padEnd(8)} ${target} -> ${device.storeAsset.directory}/{light|dark}/<theme> (${device.storeAsset.width}×${device.storeAsset.height}, default ${device.appearance} ${device.theme}) [${device.scenes.join(", ")}]`;
   })
   .join("\n")}
 `);
@@ -483,28 +464,15 @@ function spawnProcess(
   });
 }
 
-function trackActiveCommandChild(child: NodeChildProcess.ChildProcess): () => void {
-  activeCommandChildren.add(child);
-  return () => activeCommandChildren.delete(child);
-}
-
 async function runCommand(
   command: string,
   args: ReadonlyArray<string>,
   options: NodeChildProcess.SpawnOptions = {},
 ): Promise<void> {
   await new Promise<void>((resolve, reject) => {
-    const child = spawnProcess(command, args, {
-      ...options,
-      detached: NodeProcess.platform !== "win32",
-    });
-    const forgetChild = trackActiveCommandChild(child);
-    child.once("error", (error) => {
-      forgetChild();
-      reject(error);
-    });
+    const child = spawnProcess(command, args, options);
+    child.once("error", reject);
     child.once("exit", (code, signal) => {
-      forgetChild();
       if (code === 0) {
         resolve();
       } else {
@@ -516,37 +484,6 @@ async function runCommand(
       }
     });
   });
-}
-
-type IosCaptureResource = Omit<IosCaptureCleanup, "release">;
-
-export function createIosCaptureCleanup(
-  resource: IosCaptureResource,
-  releaseSimulator: (resource: IosCaptureResource) => Promise<void> = async (current) => {
-    if (current.startedByRunner || current.createdByRunner) {
-      await runCommand("xcrun", ["simctl", "shutdown", current.udid]).catch(() => undefined);
-    }
-    if (current.createdByRunner) {
-      await runCommand("xcrun", ["simctl", "delete", current.udid]);
-    }
-  },
-): IosCaptureCleanup {
-  let released = false;
-  let releasePromise: Promise<void> | null = null;
-  return {
-    ...resource,
-    release: () => {
-      if (released) return Promise.resolve();
-      releasePromise ??= releaseSimulator(resource)
-        .then(() => {
-          released = true;
-        })
-        .finally(() => {
-          releasePromise = null;
-        });
-      return releasePromise;
-    },
-  };
 }
 
 async function commandOutput(
@@ -571,100 +508,63 @@ function delay(milliseconds: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));
 }
 
-async function stopProcess(
-  child: NodeChildProcess.ChildProcess,
-  signalProcess: (signal: NodeJS.Signals) => void = (signal) => {
-    child.kill(signal);
-  },
-): Promise<void> {
+export async function stopProcess(child: NodeChildProcess.ChildProcess): Promise<void> {
   if (child.exitCode !== null || child.signalCode !== null) return;
 
   const exited = new Promise<void>((resolve) => {
     child.once("exit", () => resolve());
   });
-  signalProcess("SIGTERM");
+  child.kill("SIGTERM");
   await Promise.race([exited, delay(5_000)]);
   if (child.exitCode !== null || child.signalCode !== null) return;
 
-  signalProcess("SIGKILL");
+  child.kill("SIGKILL");
   await Promise.race([exited, delay(1_000)]);
 }
 
-function signalCommandProcessTree(
-  child: NodeChildProcess.ChildProcess,
-  signal: NodeJS.Signals,
-): void {
-  if (NodeProcess.platform !== "win32" && child.pid !== undefined) {
-    try {
-      NodeProcess.kill(-child.pid, signal);
-      return;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ESRCH") return;
-    }
-  }
-  child.kill(signal);
-}
-
-async function stopCommandProcessTree(child: NodeChildProcess.ChildProcess): Promise<void> {
-  await stopProcess(child, (signal) => signalCommandProcessTree(child, signal));
-}
-
-async function stopActiveCommandProcesses(): Promise<void> {
-  await Promise.all(
-    [...activeCommandChildren].map((child) => stopCommandProcessTree(child).catch(() => undefined)),
-  );
-}
-
-async function waitForPort(port: number, label = "Process", timeoutMs = 60_000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (await isPortOpen(port)) return;
-    await delay(500);
-  }
-  throw new Error(`${label} did not begin listening on port ${port} within ${timeoutMs}ms.`);
-}
-
-async function isPortOpen(port: number): Promise<boolean> {
-  return await new Promise<boolean>((resolve) => {
-    const socket = NodeNet.createConnection({ host: "127.0.0.1", port });
-    socket.once("connect", () => {
-      socket.destroy();
-      resolve(true);
-    });
-    socket.once("error", () => resolve(false));
-    socket.setTimeout(500, () => {
-      socket.destroy();
-      resolve(false);
-    });
-  });
-}
-
-export async function assertShowcasePortAvailable(port: number): Promise<void> {
-  if (await isPortOpen(port)) {
-    throw new Error(
-      `Showcase Metro port ${port} is already in use. Stop the existing process or use --skip-metro intentionally.`,
-    );
-  }
-}
-
-async function waitForChildPort(
-  child: NodeChildProcess.ChildProcess,
+export async function waitForPort(
   port: number,
-  label: string,
+  label = "Process",
   timeoutMs = 60_000,
 ): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    if (child.exitCode !== null || child.signalCode !== null) {
-      throw new Error(`${label} exited before listening on port ${port}.`);
-    }
-    if (await isPortOpen(port)) return;
+    const open = await new Promise<boolean>((resolve) => {
+      const socket = NodeNet.createConnection({ host: "127.0.0.1", port });
+      socket.once("connect", () => {
+        socket.destroy();
+        resolve(true);
+      });
+      socket.once("error", () => resolve(false));
+      socket.setTimeout(500, () => {
+        socket.destroy();
+        resolve(false);
+      });
+    });
+    if (open) return;
     await delay(500);
   }
   throw new Error(`${label} did not begin listening on port ${port} within ${timeoutMs}ms.`);
 }
 
-async function reserveAvailablePort(): Promise<number> {
+async function waitForFileContent(
+  filePath: string,
+  label: string,
+  timeoutMs = 60_000,
+): Promise<string> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const content = await NodeFSP.readFile(filePath, "utf8").then(
+      (value) => value.trim(),
+      () => "",
+    );
+    if (content) return content;
+    await delay(250);
+  }
+  throw new Error(`${label} was not written to ${filePath} within ${timeoutMs}ms.`);
+}
+
+export async function reserveAvailablePort(): Promise<number> {
   return await new Promise<number>((resolve, reject) => {
     const server = NodeNet.createServer();
     server.once("error", reject);
@@ -750,6 +650,63 @@ function startShowcaseServer(
   );
 }
 
+export interface ShowcaseEnvironment {
+  readonly baseDir: string;
+  readonly environmentId: string;
+  readonly label: string;
+  readonly port: number;
+}
+
+/** Boot one seeded fixture server per showcase environment; `track` receives every spawned server. */
+export async function startShowcaseEnvironments(
+  rootDir: string,
+  track: (server: NodeChildProcess.ChildProcess) => void,
+  environments: ReadonlyArray<(typeof SHOWCASE_ENVIRONMENTS)[number]> = SHOWCASE_ENVIRONMENTS,
+): Promise<ShowcaseEnvironment[]> {
+  const started: ShowcaseEnvironment[] = [];
+  for (const environment of environments) {
+    const projectId = environment.projectIds[0];
+    const project = SHOWCASE_PROJECTS.find((candidate) => candidate.id === projectId);
+    if (!project) throw new Error(`Showcase environment '${environment.id}' has no project.`);
+
+    const baseDir = NodePath.join(rootDir, "environments", environment.id);
+    const workspaceRoot = NodePath.join(baseDir, "workspace", project.directory);
+    const port = await reserveAvailablePort();
+    await NodeFSP.mkdir(workspaceRoot, { recursive: true });
+    const shellPath = await createShowcaseShell(baseDir);
+    const labelProbeDirectory = await createShowcaseLabelProbe(baseDir, environment.label);
+    const server = startShowcaseServer(
+      baseDir,
+      workspaceRoot,
+      port,
+      shellPath,
+      labelProbeDirectory,
+    );
+    track(server);
+    await waitForPort(port, `${environment.label} server`);
+    await seedShowcaseEnvironment({ baseDir, projectIds: environment.projectIds });
+    // Legacy fixture threads are imported into V2 during server startup.
+    await stopProcess(server);
+    const seededServer = startShowcaseServer(
+      baseDir,
+      workspaceRoot,
+      port,
+      shellPath,
+      labelProbeDirectory,
+    );
+    track(seededServer);
+    await waitForPort(port, `${environment.label} seeded server`);
+    // The server begins listening before the ServerEnvironment layer
+    // persists the environment id, so poll rather than read once.
+    const environmentId = await waitForFileContent(
+      NodePath.join(baseDir, "userdata", "environment-id"),
+      `${environment.label} environment id`,
+    );
+    started.push({ baseDir, environmentId, label: environment.label, port });
+  }
+  return started;
+}
+
 export function parsePairingCredentialOutput(output: string): string {
   const jsonStart = output.indexOf("{");
   const jsonEnd = output.lastIndexOf("}");
@@ -765,7 +722,7 @@ export function parsePairingCredentialOutput(output: string): string {
   return parsed.credential;
 }
 
-async function issuePairingCredential(baseDir: string): Promise<string> {
+export async function issuePairingCredential(baseDir: string): Promise<string> {
   const output = await commandOutput(
     "node",
     ["apps/server/src/bin.ts", "auth", "pairing", "create", "--base-dir", baseDir, "--json"],
@@ -774,21 +731,10 @@ async function issuePairingCredential(baseDir: string): Promise<string> {
   return parsePairingCredentialOutput(output);
 }
 
-function buildShowcasePairingUrl(host: string, port: number, credential: string): string {
+export function buildShowcasePairingUrl(host: string, port: number, credential: string): string {
   const url = new URL(`http://${host}:${port}/`);
   url.hash = new URLSearchParams([["token", credential]]).toString();
   return url.toString();
-}
-
-export function showcaseSceneUrl(scene: ShowcaseScene, environmentId: string): string {
-  if (scene === "threads") return `${APP_SCHEME}://`;
-  if (scene === "environments") return `${APP_SCHEME}://settings/environments`;
-  const threadPath = `threads/${encodeURIComponent(environmentId)}/${SHOWCASE_THREAD_ID}`;
-  if (scene === "thread") return `${APP_SCHEME}://${threadPath}`;
-  if (scene === "terminal") {
-    return `${APP_SCHEME}://${threadPath}/terminal?terminalId=${SHOWCASE_TERMINAL_ID}`;
-  }
-  return `${APP_SCHEME}://${threadPath}/review`;
 }
 
 export function encodeAndroidPairingUrls(pairingUrls: ReadonlyArray<string>): string {
@@ -798,16 +744,11 @@ export function encodeAndroidPairingUrls(pairingUrls: ReadonlyArray<string>): st
 function startMetro(config: ShowcaseConfig): NodeChildProcess.ChildProcess {
   return spawnProcess(
     "pnpm",
-    ["exec", "expo", "start", "--dev-client", "--clear", "--port", String(config.metroPort)],
+    ["exec", "expo", "start", "--dev-client", "--port", String(config.metroPort)],
     {
       cwd: MOBILE_ROOT,
       env: {
         ...MOBILE_BUILD_ENV,
-        // Screenshot capture is entirely local and must not depend on the
-        // developer's Expo login (or Expo's API availability) to serve the
-        // development manifest. A stale session otherwise turns the manifest
-        // request into a 500 before the app can write its readiness sentinel.
-        EXPO_OFFLINE: "1",
         EXPO_PUBLIC_SHOWCASE: "1",
       },
     },
@@ -833,9 +774,9 @@ async function buildIos(): Promise<string> {
     "xcodebuild",
     [
       "-workspace",
-      NodePath.join(MOBILE_ROOT, "ios/NotCodexDev.xcworkspace"),
+      NodePath.join(MOBILE_ROOT, "ios/NotCodex.xcworkspace"),
       "-scheme",
-      "NotCodexDev",
+      "NotCodex",
       "-configuration",
       "Debug",
       "-sdk",
@@ -885,21 +826,37 @@ interface SimctlDevice {
   readonly isAvailable: boolean;
 }
 
+async function findIosSimulator(name: string): Promise<SimctlDevice | null> {
+  const parsed = JSON.parse(
+    await commandOutput("xcrun", ["simctl", "list", "devices", "available", "-j"]),
+  ) as {
+    readonly devices: Readonly<Record<string, ReadonlyArray<SimctlDevice>>>;
+  };
+  const candidates = Object.entries(parsed.devices)
+    .filter(([runtime]) => runtime.includes("iOS"))
+    .flatMap(([, devices]) => devices)
+    .filter((device) => device.isAvailable && device.name === name);
+  return candidates.at(-1) ?? null;
+}
+
 async function ensureIosSimulator(device: ShowcaseIosDevice): Promise<{
   readonly simulator: SimctlDevice;
   readonly createdByRunner: boolean;
 }> {
+  const existing = await findIosSimulator(device.simulator);
+  if (existing) return { simulator: existing, createdByRunner: false };
   if (!device.simulatorDeviceType) {
-    throw new Error(`iOS simulator '${device.simulator}' has no simulatorDeviceType configured.`);
+    throw new Error(
+      `iOS simulator '${device.simulator}' is not installed and has no simulatorDeviceType configured.`,
+    );
   }
-  const simulatorName = `${device.simulator} — Not Codex ${NodeCrypto.randomUUID().slice(0, 8)}`;
   const udid = (
-    await commandOutput("xcrun", ["simctl", "create", simulatorName, device.simulatorDeviceType])
+    await commandOutput("xcrun", ["simctl", "create", device.simulator, device.simulatorDeviceType])
   ).trim();
-  if (!udid) throw new Error(`Could not create iOS simulator '${simulatorName}'.`);
+  if (!udid) throw new Error(`Could not create iOS simulator '${device.simulator}'.`);
   return {
     simulator: {
-      name: simulatorName,
+      name: device.simulator,
       udid,
       state: "Shutdown",
       isAvailable: true,
@@ -908,8 +865,56 @@ async function ensureIosSimulator(device: ShowcaseIosDevice): Promise<{
   };
 }
 
+async function iosSimulatorDataPath(udid: string): Promise<string> {
+  const parsed = JSON.parse(await commandOutput("xcrun", ["simctl", "list", "devices", "-j"])) as {
+    readonly devices: Readonly<
+      Record<string, ReadonlyArray<SimctlDevice & { readonly dataPath: string }>>
+    >;
+  };
+  const dataPath = Object.values(parsed.devices)
+    .flat()
+    .find((device) => device.udid === udid)?.dataPath;
+  if (!dataPath) throw new Error(`Could not resolve the data path of iOS simulator ${udid}.`);
+  return dataPath;
+}
+
+// Apple Intelligence posts persistent first-boot banners; mark readiness and clear queued CoreFollowUp notices.
+async function suppressIosSystemFollowUps(udid: string): Promise<void> {
+  const dataPath = await iosSimulatorDataPath(udid);
+  const preferences = NodePath.join(dataPath, "Library/Preferences");
+  await NodeFSP.mkdir(preferences, { recursive: true });
+  await NodeFSP.writeFile(
+    NodePath.join(preferences, "com.apple.generativeexperiences.corefollowup.plist"),
+    `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+\t<key>DateOfLastAppleIntelligenceReadinessCFU</key>
+\t<date>2020-01-01T00:00:00Z</date>
+</dict>
+</plist>
+`,
+  );
+  await NodeFSP.rm(NodePath.join(dataPath, "Library/CoreFollowUp"), {
+    recursive: true,
+    force: true,
+  });
+}
+
 async function normalizeIosSimulator(appearance: ShowcaseAppearance, udid: string): Promise<void> {
   await runCommand("xcrun", ["simctl", "ui", udid, "appearance", appearance]);
+  // Disable always-on dimming so lock-screen wake can distinguish off from fully lit.
+  await runCommand("xcrun", [
+    "simctl",
+    "spawn",
+    udid,
+    "defaults",
+    "write",
+    "com.apple.springboard",
+    "SBEnableAlwaysOn",
+    "-bool",
+    "false",
+  ]);
   await runCommand("xcrun", [
     "simctl",
     "status_bar",
@@ -926,6 +931,54 @@ async function normalizeIosSimulator(appearance: ShowcaseAppearance, udid: strin
     "--cellularBars",
     "4",
   ]);
+}
+
+// iPadOS 26 windowing forces fullscreen apps into portrait, defeating capture-build rotation.
+async function ensureIosFullScreenAppsMode(udid: string): Promise<void> {
+  const current = await commandOutput("xcrun", [
+    "simctl",
+    "spawn",
+    udid,
+    "defaults",
+    "read",
+    "com.apple.springboard",
+    "SBChamoisWindowingEnabled",
+  ]).catch(() => "");
+  if (current.trim() === "0") return;
+  // Fresh devices honor the Settings toggle only when all three keys are written.
+  for (const key of [
+    "SBChamoisWindowingEnabled",
+    "SBMedusaMultitaskingEnabled",
+    "SBFlexibleWindowingPreviouslyEnabledAutomaticStageCreation",
+  ]) {
+    await runCommand("xcrun", [
+      "simctl",
+      "spawn",
+      udid,
+      "defaults",
+      "write",
+      "com.apple.springboard",
+      key,
+      "-bool",
+      "false",
+    ]);
+  }
+  // New simulators require a reboot, not just SpringBoard restart, before windowing settings take effect.
+  await runCommand("xcrun", ["simctl", "shutdown", udid]);
+  await runCommand("xcrun", ["simctl", "boot", udid]);
+  await runCommand("xcrun", ["simctl", "bootstatus", udid, "-b"]);
+  const applied = await commandOutput("xcrun", [
+    "simctl",
+    "spawn",
+    udid,
+    "defaults",
+    "read",
+    "com.apple.springboard",
+    "SBChamoisWindowingEnabled",
+  ]).catch(() => "");
+  if (applied.trim() !== "0") {
+    throw new Error(`Simulator ${udid} did not switch to Full Screen Apps mode.`);
+  }
 }
 
 async function iosAppContainer(udid: string): Promise<string> {
@@ -953,6 +1006,119 @@ async function waitForIosShowcaseScene(
   throw new Error(`iOS showcase scene '${scene}' did not render within ${timeoutMs}ms.`);
 }
 
+function iosAxe(): string {
+  return NodeProcess.env.AXE_PATH ?? "axe";
+}
+
+async function runAxe(udid: string, args: ReadonlyArray<string>): Promise<void> {
+  // HID events sent right after the simulator settles are dropped without it.
+  await runCommand(iosAxe(), [...args, "--udid", udid], {
+    env: { ...NodeProcess.env, AXE_HID_STABILIZATION_MS: "3000" },
+  }).catch((error: unknown) => {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      throw new Error(
+        "The agent-activity scene drives the simulator with AXe. Install it with `brew tap cameroncooke/axe && brew install axe`, or set AXE_PATH.",
+      );
+    }
+    throw error;
+  });
+}
+
+async function iosSimulatorLocked(udid: string): Promise<boolean> {
+  const state = await commandOutput("xcrun", [
+    "simctl",
+    "spawn",
+    udid,
+    "notifyutil",
+    "-g",
+    "com.apple.springboard.lockstate",
+  ]).catch(() => "");
+  return state.trim().endsWith(" 1");
+}
+
+// simctl has no notification privacy service; answer the staging app's prompt until ready.
+async function allowIosNotificationsUntilReady(udid: string, ready: Promise<void>): Promise<void> {
+  const state = { settled: false };
+  const tapping = (async () => {
+    while (!state.settled) {
+      await runAxe(udid, ["tap", "--label", "Allow"]).catch(() => undefined);
+      if (!state.settled) await delay(1_000);
+    }
+  })();
+  try {
+    await ready;
+  } finally {
+    state.settled = true;
+    await tapping;
+  }
+}
+
+async function presentIosLockScreen(udid: string): Promise<void> {
+  await runAxe(udid, ["button", "lock"]);
+  const deadline = Date.now() + 15_000;
+  while (!(await iosSimulatorLocked(udid))) {
+    if (Date.now() > deadline) throw new Error(`Simulator ${udid} did not lock.`);
+    await delay(500);
+  }
+  const alert = showcaseAgentAlert();
+  await new Promise<void>((resolve, reject) => {
+    const child = NodeChildProcess.execFile(
+      "xcrun",
+      ["simctl", "push", udid, ANDROID_PACKAGE, "-"],
+      { cwd: REPO_ROOT },
+      (error) => (error ? reject(error) : resolve()),
+    );
+    child.stdin?.end(
+      JSON.stringify({
+        aps: { alert: { title: alert.title, body: alert.body }, sound: "default" },
+      }),
+    );
+  });
+  await wakeIosLockScreen(udid);
+  // The first Live Activity on the lock screen asks to keep allowing them.
+  await delay(2_000);
+  await runAxe(udid, ["tap", "--label", "Allow"]).catch(() => undefined);
+}
+
+/** Press home only if a screenshot proves the lock screen is dark; a lit display would unlock instead. */
+async function wakeIosLockScreen(udid: string): Promise<void> {
+  const probe = NodePath.join(NodeOS.tmpdir(), `notcodex-showcase-wake-${udid}.png`);
+  try {
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      await delay(2_000);
+      await runCommand("xcrun", ["simctl", "io", udid, "screenshot", probe]);
+      if (!pngIsBlack(await NodeFSP.readFile(probe))) return;
+      await runAxe(udid, ["button", "home"]);
+    }
+    throw new Error(`Simulator ${udid} lock screen stayed dark.`);
+  } finally {
+    await NodeFSP.rm(probe, { force: true });
+  }
+}
+
+function pngIsBlack(bytes: Uint8Array): boolean {
+  const { data } = PNG.sync.read(Buffer.from(bytes));
+  for (let offset = 0; offset < data.length; offset += 4 * 997) {
+    if ((data[offset] ?? 0) > 8 || (data[offset + 1] ?? 0) > 8 || (data[offset + 2] ?? 0) > 8) {
+      return false;
+    }
+  }
+  return true;
+}
+
+async function unlockIosSimulator(udid: string): Promise<void> {
+  await runAxe(udid, ["button", "home"]);
+  await delay(2_000);
+  await runAxe(udid, ["button", "home"]);
+}
+
+function showcaseAgentAlert(): { readonly title: string; readonly body: string } {
+  const thread = SHOWCASE_THREADS.find((candidate) => candidate.id === "pocket-command-center");
+  const project = SHOWCASE_PROJECTS.find((candidate) => candidate.id === thread?.projectId);
+  if (!thread || !project) throw new Error("The showcase fixture lost its agent-activity thread.");
+  return { title: thread.title, body: `Approval: ${project.title}` };
+}
+
 async function captureIos(
   capture: ShowcaseCapture & { readonly device: ShowcaseIosDevice },
   appPath: string | null,
@@ -960,117 +1126,126 @@ async function captureIos(
   config: ShowcaseConfig,
   metroHost: string,
   pairingUrls: ReadonlyArray<string>,
-  resourceInitializations: ResourceInitializationTracker,
-  registerCleanup: (resource: IosCaptureResource) => IosCaptureCleanup,
-  releaseDisposableSimulator: boolean,
+  registerCleanup: (cleanup: IosCaptureCleanup) => void,
 ): Promise<void> {
-  const { simulator, createdByRunner, startedByRunner, cleanup } =
-    await resourceInitializations.track(async () => {
-      const ensured = await ensureIosSimulator(capture.device);
-      const started = ensured.simulator.state !== "Booted";
-      const cleanup = registerCleanup({
-        udid: ensured.simulator.udid,
-        startedByRunner: started,
-        createdByRunner: ensured.createdByRunner,
-      });
-      return { ...ensured, startedByRunner: started, cleanup };
-    });
-  try {
-    if (!startedByRunner) {
-      // Clear transient SpringBoard state (permission prompts, stale URL-open
-      // confirmations, keyboards) without erasing the developer's simulator.
-      await runCommand("xcrun", ["simctl", "shutdown", simulator.udid]);
+  const { simulator, createdByRunner } = await ensureIosSimulator(capture.device);
+  const startedByRunner = simulator.state !== "Booted";
+  registerCleanup({ udid: simulator.udid, startedByRunner, createdByRunner });
+  if (!startedByRunner) {
+    await runCommand("xcrun", ["simctl", "shutdown", simulator.udid]);
+  }
+  await suppressIosSystemFollowUps(simulator.udid);
+  await runCommand("xcrun", ["simctl", "boot", simulator.udid]);
+  await runCommand("xcrun", ["simctl", "bootstatus", simulator.udid, "-b"]);
+  if (capture.device.orientation === "landscape") {
+    await ensureIosFullScreenAppsMode(simulator.udid);
+  }
+  if (capture.device.fold) {
+    const command = NodeProcess.env.AGENT_DEVICE_PATH ?? "agent-device";
+    const target = [
+      "--platform",
+      "ios",
+      "--udid",
+      simulator.udid,
+      "--session",
+      `showcase-${simulator.udid}`,
+    ];
+    await runCommand(command, ["open", ...target]);
+    try {
+      await runCommand(command, ["fold", capture.device.fold, ...target]);
+    } finally {
+      await runCommand(command, ["close", ...target]);
     }
-    await runCommand("xcrun", ["simctl", "boot", simulator.udid]);
-    await runCommand("xcrun", ["simctl", "bootstatus", simulator.udid, "-b"]);
-    await normalizeIosSimulator(capture.appearance, simulator.udid);
-    if (appPath) {
-      await runCommand("xcrun", ["simctl", "uninstall", simulator.udid, ANDROID_PACKAGE]).catch(
-        () => undefined,
-      );
-      await runCommand("xcrun", ["simctl", "install", simulator.udid, appPath]);
-    }
-
-    for (const [key, value] of [
-      ["EXDevMenuIsOnboardingFinished", "true"],
-      ["EXDevMenuShowFloatingActionButton", "false"],
-      ["EXDevMenuShowsAtLaunch", "false"],
-    ] as const) {
-      await runCommand("xcrun", [
-        "simctl",
-        "spawn",
-        simulator.udid,
-        "defaults",
-        "write",
-        ANDROID_PACKAGE,
-        key,
-        "-bool",
-        value,
-      ]);
-    }
-
-    const metroUrl = `http://${metroHost}:${config.metroPort}?disableOnboarding=1`;
-    const scenePath = NodePath.join(
-      await iosAppContainer(simulator.udid),
-      "Library/Caches/NotCodexShowcaseScene",
+  }
+  await normalizeIosSimulator(capture.appearance, simulator.udid);
+  if (appPath) {
+    await runCommand("xcrun", ["simctl", "uninstall", simulator.udid, ANDROID_PACKAGE]).catch(
+      () => undefined,
     );
-    const readyPath = NodePath.join(
-      await iosAppContainer(simulator.udid),
-      "Library/Caches",
-      IOS_READY_FILENAME,
-    );
-    const firstScene = capture.scenes[0] ?? "threads";
-    const launchShowcaseApp = async (terminateRunningProcess: boolean) => {
-      await runCommand("xcrun", [
-        "simctl",
-        "launch",
-        ...(terminateRunningProcess ? ["--terminate-running-process"] : []),
-        simulator.udid,
-        ANDROID_PACKAGE,
-        ...(createdByRunner ? ["--notCodexDisposableShowcaseCapture"] : []),
-        "--initialUrl",
-        metroUrl,
-        "--showcasePairingUrl",
-        JSON.stringify(pairingUrls),
-        "--showcaseScene",
-        firstScene,
-      ]);
+    await runCommand("xcrun", ["simctl", "install", simulator.udid, appPath]);
+  }
+
+  const metroUrl = `http://${metroHost}:${config.metroPort}?${DEV_CLIENT_LAUNCH_FLAGS}`;
+  const scenePath = NodePath.join(
+    await iosAppContainer(simulator.udid),
+    "Library/Caches/NotCodexShowcaseScene",
+  );
+  const readyPath = NodePath.join(
+    await iosAppContainer(simulator.udid),
+    "Library/Caches",
+    IOS_READY_FILENAME,
+  );
+  const firstScene = capture.scenes[0] ?? "threads";
+  const launchShowcaseApp = async (terminateRunningProcess: boolean) => {
+    await runCommand("xcrun", [
+      "simctl",
+      "launch",
+      ...(terminateRunningProcess ? ["--terminate-running-process"] : []),
+      simulator.udid,
+      ANDROID_PACKAGE,
+      "--initialUrl",
+      metroUrl,
+      "--showcasePairingUrl",
+      JSON.stringify(pairingUrls),
+      "--showcaseScene",
+      firstScene,
+      "--showcaseTheme",
+      capture.theme,
+      // Simulator rotation UI scripting needs Accessibility permission unavailable on CI.
+      "--showcaseOrientation",
+      capture.device.orientation ?? "portrait",
+    ]);
+  };
+  await NodeFSP.rm(readyPath, { force: true });
+  await NodeFSP.writeFile(scenePath, firstScene);
+  await launchShowcaseApp(false);
+  for (const [sceneIndex, scene] of capture.scenes.entries()) {
+    if (sceneIndex > 0) await NodeFSP.rm(readyPath, { force: true });
+    await NodeFSP.writeFile(scenePath, scene);
+    const waitForScene = (timeoutMs?: number) => {
+      const ready = waitForIosShowcaseScene(simulator.udid, scene, timeoutMs);
+      return scene === "agent-activity"
+        ? allowIosNotificationsUntilReady(simulator.udid, ready)
+        : ready;
     };
-    await NodeFSP.rm(readyPath, { force: true });
-    await NodeFSP.writeFile(scenePath, firstScene);
-    await launchShowcaseApp(false);
-    for (const [sceneIndex, scene] of capture.scenes.entries()) {
-      if (sceneIndex > 0) await NodeFSP.rm(readyPath, { force: true });
-      await NodeFSP.writeFile(scenePath, scene);
-      if (sceneIndex === 0) {
-        for (let attempt = 0; attempt < 2; attempt += 1) {
-          const isLastAttempt = attempt === 1;
-          try {
-            // A freshly installed Expo development build can spend well over 30s
-            // applying an already-bundled update after it reaches 100%. Killing it
-            // at that point sends the next capture back to the dev launcher.
-            await waitForIosShowcaseScene(simulator.udid, scene, 120_000);
-            break;
-          } catch (error) {
-            if (isLastAttempt) throw error;
-            await launchShowcaseApp(true);
-          }
+    if (sceneIndex === 0) {
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const isLastAttempt = attempt === 1;
+        try {
+          // A fresh Expo build can spend over 30 s applying a bundled update; killing it returns to the launcher.
+          await waitForScene(120_000);
+          break;
+        } catch (error) {
+          if (isLastAttempt) throw error;
+          await launchShowcaseApp(true);
         }
-      } else {
-        await waitForIosShowcaseScene(simulator.udid, scene);
       }
-      await delay(
-        scene === "review" ? Math.max(config.settleDelayMs, 8_000) : config.settleDelayMs,
-      );
-      const destination = NodePath.join(
-        showcaseCaptureDirectory(outputDirectory, capture),
-        `${scene}.png`,
-      );
-      await runCommand("xcrun", ["simctl", "io", simulator.udid, "screenshot", destination]);
-      await finalizeCapture(destination, capture.device);
+    } else {
+      await waitForScene();
     }
-  } finally {
-    if (createdByRunner && releaseDisposableSimulator) await cleanup.release();
+    if (scene === "agent-activity") await presentIosLockScreen(simulator.udid);
+    await delay(scene === "review" ? Math.max(config.settleDelayMs, 8_000) : config.settleDelayMs);
+    const destination = NodePath.join(
+      showcaseCaptureDirectory(outputDirectory, capture),
+      `${scene}.png`,
+    );
+    await runCommand("xcrun", [
+      "simctl",
+      "io",
+      simulator.udid,
+      "screenshot",
+      ...(capture.device.fold ? ["--display", capture.device.fold === "closed" ? "1" : "3"] : []),
+      destination,
+    ]);
+    if (capture.device.orientation === "landscape") {
+      // Headless displays stay portrait despite app rotation; post-rotate only captures still in portrait.
+      const { width, height } = readPngDimensions(await NodeFSP.readFile(destination));
+      if (height > width) {
+        await runCommand("sips", ["--rotate", capture.device.fold ? "90" : "270", destination]);
+      }
+    }
+    if (scene === "agent-activity") await unlockIosSimulator(simulator.udid);
+    await finalizeCapture(destination, capture.device);
   }
 }
 
@@ -1086,103 +1261,47 @@ async function runAdb(serial: string, args: ReadonlyArray<string>): Promise<void
   await runCommand(androidSdkTool("platform-tools/adb"), ["-s", serial, ...args]);
 }
 
-const ANDROID_PERSISTENT_SETTINGS = [
-  ["global", "window_animation_scale"],
-  ["global", "transition_animation_scale"],
-  ["global", "animator_duration_scale"],
-  ["global", "sysui_demo_allowed"],
-  ["system", "time_12_24"],
-] as const satisfies ReadonlyArray<readonly [AndroidSettingSnapshot["namespace"], string]>;
-
-export function parseAndroidNightMode(output: string): string {
-  const value = /Night mode:\s*([^\s]+)/u.exec(output)?.[1];
-  if (!value) throw new Error(`Could not parse Android night mode from '${output.trim()}'.`);
-  return value;
-}
-
-export function parseAndroidWmOverride(output: string, kind: "size" | "density"): string | null {
-  return new RegExp(`Override ${kind}:\\s*([^\\s]+)`, "u").exec(output)?.[1] ?? null;
-}
-
-export function androidSettingRestoreArgs(setting: AndroidSettingSnapshot): ReadonlyArray<string> {
-  return [
-    "shell",
-    "settings",
-    setting.value === null ? "delete" : "put",
-    setting.namespace,
-    setting.key,
-    ...(setting.value === null ? [] : [setting.value]),
-  ];
-}
-
-async function snapshotAndroidEmulatorState(serial: string): Promise<AndroidEmulatorState> {
-  const settings = await Promise.all(
-    ANDROID_PERSISTENT_SETTINGS.map(async ([namespace, key]) => {
-      const value = (await adbOutput(serial, ["shell", "settings", "get", namespace, key])).trim();
-      return { namespace, key, value: value === "" || value === "null" ? null : value };
-    }),
-  );
-  const [nightMode, battery, size, density] = await Promise.all([
-    adbOutput(serial, ["shell", "cmd", "uimode", "night"]),
-    adbOutput(serial, ["shell", "dumpsys", "battery"]),
-    adbOutput(serial, ["shell", "wm", "size"]),
-    adbOutput(serial, ["shell", "wm", "density"]),
-  ]);
-  const batteryLevel = /^\s*level:\s*(\d+)\s*$/mu.exec(battery)?.[1];
-  if (!batteryLevel) throw new Error("Could not read the Android emulator battery level.");
-  return {
-    settings,
-    nightMode: parseAndroidNightMode(nightMode),
-    batteryLevel,
-    sizeOverride: parseAndroidWmOverride(size, "size"),
-    densityOverride: parseAndroidWmOverride(density, "density"),
-  };
-}
-
-async function findAvailableAndroidConsolePort(): Promise<number> {
-  for (let port = 5554; port <= 5682; port += 2) {
-    if (!(await isPortOpen(port)) && !(await isPortOpen(port + 1))) return port;
+/** Snooze emulator system notices for an hour so only app notifications appear in captures. */
+async function snoozeAndroidSystemNotifications(serial: string): Promise<void> {
+  const keys = (await adbOutput(serial, ["shell", "cmd", "notification", "list"]))
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((key) => key.includes("|") && !key.includes(`|${ANDROID_PACKAGE}|`));
+  for (const key of keys) {
+    // adb joins shell args with spaces, so the key needs quoting for the pipes.
+    await runAdb(serial, ["shell", `cmd notification snooze --for 3600000 '${key}'`]);
   }
-  throw new Error("No free Android emulator console/ADB port pair is available.");
 }
 
-export function disposableAndroidEmulatorArgs(
-  avd: string,
-  consolePort: number,
-): ReadonlyArray<string> {
-  return [
-    "-avd",
-    avd,
-    "-port",
-    String(consolePort),
-    "-read-only",
-    "-no-snapshot-load",
-    "-no-snapshot-save",
-    "-no-boot-anim",
-    "-no-window",
-  ];
+async function runningAndroidAvds(): Promise<ReadonlyMap<string, string>> {
+  const adb = androidSdkTool("platform-tools/adb");
+  const devices = (await commandOutput(adb, ["devices"]))
+    .split("\n")
+    .map((line) => line.trim().split(/\s+/u))
+    .filter((parts) => parts[0]?.startsWith("emulator-") && parts[1] === "device")
+    .map((parts) => parts[0] as string);
+  const result = new Map<string, string>();
+  for (const serial of devices) {
+    const avdName = (await adbOutput(serial, ["emu", "avd", "name"])).split("\n")[0]?.trim();
+    if (avdName) result.set(avdName, serial);
+  }
+  return result;
 }
 
-async function waitForAndroidSerial(
-  serial: string,
-  emulator: NodeChildProcess.ChildProcess,
-  timeoutMs = 120_000,
-): Promise<void> {
+async function waitForAndroidSerial(avd: string, timeoutMs = 120_000): Promise<string> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    if (emulator.exitCode !== null || emulator.signalCode !== null) {
-      throw new Error(`Android emulator '${serial}' exited before it finished booting.`);
-    }
-    const state = (await adbOutput(serial, ["get-state"]).catch(() => "")).trim();
-    if (state === "device") {
+    const serial = (await runningAndroidAvds()).get(avd);
+    if (serial) {
+      await runAdb(serial, ["wait-for-device"]);
       const bootCompleted = (
         await adbOutput(serial, ["shell", "getprop", "sys.boot_completed"])
       ).trim();
-      if (bootCompleted === "1") return;
+      if (bootCompleted === "1") return serial;
     }
     await delay(1_000);
   }
-  throw new Error(`Android emulator '${serial}' did not finish booting within ${timeoutMs}ms.`);
+  throw new Error(`Android AVD '${avd}' did not finish booting within ${timeoutMs}ms.`);
 }
 
 async function normalizeAndroidEmulator(
@@ -1276,12 +1395,10 @@ async function writeAndroidShowcaseScene(serial: string, scene: ShowcaseScene): 
   ]);
 }
 
+// Gesture/key-command toggles have no URL flags; set preferences separately from DEV_CLIENT_LAUNCH_FLAGS.
 async function prepareAndroidShowcaseApp(serial: string): Promise<void> {
   const preferences = `<?xml version="1.0" encoding="utf-8" standalone="yes" ?>
 <map>
-  <boolean name="isOnboardingFinished" value="true" />
-  <boolean name="showsAtLaunch" value="false" />
-  <boolean name="showFab" value="false" />
   <boolean name="motionGestureEnabled" value="false" />
   <boolean name="touchGestureEnabled" value="false" />
   <boolean name="keyCommandsEnabled" value="false" />
@@ -1299,50 +1416,47 @@ async function captureAndroid(
   outputDirectory: string,
   config: ShowcaseConfig,
   pairingUrls: ReadonlyArray<string>,
-  resourceInitializations: ResourceInitializationTracker,
-  activeEmulator: AndroidCaptureCleanup | undefined,
   registerCleanup: (cleanup: AndroidCaptureCleanup) => void,
 ): Promise<void> {
-  let cleanup = activeEmulator;
-  if (!cleanup) {
-    cleanup = await resourceInitializations.track(async () => {
-      const installedAvds = (
-        await commandOutput(androidSdkTool("emulator/emulator"), ["-list-avds"])
-      )
-        .split("\n")
-        .map((value) => value.trim());
-      if (!installedAvds.includes(capture.device.avd)) {
-        throw new Error(
-          `Android AVD '${capture.device.avd}' is not installed. Run emulator -list-avds.`,
-        );
-      }
-      const consolePort = await findAvailableAndroidConsolePort();
-      const emulator = spawnProcess(
-        androidSdkTool("emulator/emulator"),
-        disposableAndroidEmulatorArgs(capture.device.avd, consolePort),
-        { stdio: "ignore", detached: true },
+  const running = await runningAndroidAvds();
+  const existingSerial = running.get(capture.device.avd);
+  const startedByRunner = !existingSerial;
+  let launchedEmulator: NodeChildProcess.ChildProcess | null = null;
+  if (startedByRunner) {
+    const installedAvds = (await commandOutput(androidSdkTool("emulator/emulator"), ["-list-avds"]))
+      .split("\n")
+      .map((value) => value.trim());
+    if (!installedAvds.includes(capture.device.avd)) {
+      throw new Error(
+        `Android AVD '${capture.device.avd}' is not installed. Run emulator -list-avds.`,
       );
-      emulator.unref();
-      const registeredCleanup = {
-        avd: capture.device.avd,
-        serial: `emulator-${consolePort}`,
-        process: emulator,
-        state: null,
-      };
-      // Register synchronously after spawn and before the tracked initialization
-      // settles, so signal cleanup cannot pass this detached emulator.
-      registerCleanup(registeredCleanup);
-      return registeredCleanup;
-    });
-    await waitForAndroidSerial(cleanup.serial, cleanup.process);
-    cleanup.state = await snapshotAndroidEmulatorState(cleanup.serial);
+    }
+    launchedEmulator = spawnProcess(
+      androidSdkTool("emulator/emulator"),
+      ["-avd", capture.device.avd, "-no-snapshot-load", "-no-boot-anim"],
+      { stdio: "ignore", detached: true },
+    );
+    launchedEmulator.unref();
   }
-  const { serial } = cleanup;
+  const serial =
+    existingSerial ??
+    (await waitForAndroidSerial(capture.device.avd).catch(async (error: unknown) => {
+      if (launchedEmulator) await stopProcess(launchedEmulator);
+      throw error;
+    }));
+  registerCleanup({ device: capture.device, serial, startedByRunner });
   await normalizeAndroidEmulator(capture.device, capture.appearance, serial);
   if (apkPath) {
     await runAdb(serial, ["install", "-r", apkPath]);
   }
   await runAdb(serial, ["shell", "pm", "clear", ANDROID_PACKAGE]);
+  await runAdb(serial, [
+    "shell",
+    "pm",
+    "grant",
+    ANDROID_PACKAGE,
+    "android.permission.POST_NOTIFICATIONS",
+  ]);
   await prepareAndroidShowcaseApp(serial);
   await runAdb(serial, ["reverse", `tcp:${config.metroPort}`, `tcp:${config.metroPort}`]);
   const metroUrl = encodeURIComponent(`http://127.0.0.1:${config.metroPort}?disableOnboarding=1`);
@@ -1355,18 +1469,25 @@ async function captureAndroid(
     "-a",
     "android.intent.action.VIEW",
     "-d",
-    `${APP_SCHEME}://expo-development-client/?url=${metroUrl}`,
+    `'${APP_SCHEME}://expo-development-client/?url=${metroUrl}&${DEV_CLIENT_LAUNCH_FLAGS}'`,
     "--es",
     "showcasePairingUrl",
     encodeAndroidPairingUrls(pairingUrls),
     "--es",
     "showcaseScene",
     firstScene,
+    "--es",
+    "showcaseTheme",
+    capture.theme,
     ANDROID_PACKAGE,
   ]);
   for (const [sceneIndex, scene] of capture.scenes.entries()) {
     if (sceneIndex > 0) await writeAndroidShowcaseScene(serial, scene);
     await waitForAndroidShowcaseScene(serial, scene);
+    if (scene === "agent-activity") {
+      await snoozeAndroidSystemNotifications(serial);
+      await runAdb(serial, ["shell", "cmd", "statusbar", "expand-notifications"]);
+    }
     await delay(Math.max(config.settleDelayMs, scene === "review" ? 8_000 : 5_000));
     const destination = NodePath.join(
       showcaseCaptureDirectory(outputDirectory, capture),
@@ -1384,16 +1505,18 @@ async function captureAndroid(
       );
     });
     await NodeFSP.writeFile(destination, png);
+    if (scene === "agent-activity") {
+      await runAdb(serial, ["shell", "cmd", "statusbar", "collapse"]);
+    }
     await finalizeCapture(destination, capture.device);
   }
 }
 
-async function restoreAndroidEmulator(cleanup: AndroidCaptureCleanup): Promise<void> {
-  const { serial, state } = cleanup;
-  const restore = async (args: ReadonlyArray<string>) => {
-    await runAdb(serial, args).catch(() => undefined);
-  };
-  await restore([
+async function cleanupAndroidViewport(
+  device: ShowcaseAndroidDevice,
+  serial: string,
+): Promise<void> {
+  await runAdb(serial, [
     "shell",
     "am",
     "broadcast",
@@ -1403,47 +1526,11 @@ async function restoreAndroidEmulator(cleanup: AndroidCaptureCleanup): Promise<v
     "command",
     "exit",
   ]);
-  if (state) {
-    for (const setting of state.settings) {
-      await restore(androidSettingRestoreArgs(setting));
-    }
-    await restore(["shell", "cmd", "uimode", "night", state.nightMode]);
-    await restore(["emu", "power", "capacity", state.batteryLevel]);
-    await restore(["shell", "wm", "size", state.sizeOverride ?? "reset"]);
-    await restore(["shell", "wm", "density", state.densityOverride ?? "reset"]);
+  if (!device.viewport) return;
+  await runAdb(serial, ["shell", "wm", "size", "reset"]);
+  if (device.viewport.density) {
+    await runAdb(serial, ["shell", "wm", "density", "reset"]);
   }
-}
-
-export function showcaseCaptureCleanupPlan(
-  outputDirectory: string,
-  capture: ShowcaseCapture,
-): {
-  readonly directory: string;
-  readonly clearDirectory: boolean;
-  readonly selectedFiles: ReadonlyArray<string>;
-} {
-  const directory = showcaseCaptureDirectory(outputDirectory, capture);
-  const capturesEveryScene =
-    capture.scenes.length === capture.device.scenes.length &&
-    capture.device.scenes.every((scene) => capture.scenes.includes(scene));
-  return {
-    directory,
-    clearDirectory: capturesEveryScene,
-    selectedFiles: capture.scenes.map((scene) => NodePath.join(directory, `${scene}.png`)),
-  };
-}
-
-async function prepareShowcaseCaptureDirectory(
-  outputDirectory: string,
-  capture: ShowcaseCapture,
-): Promise<void> {
-  const plan = showcaseCaptureCleanupPlan(outputDirectory, capture);
-  if (plan.clearDirectory) {
-    await NodeFSP.rm(plan.directory, { recursive: true, force: true });
-  } else {
-    await Promise.all(plan.selectedFiles.map((path) => NodeFSP.rm(path, { force: true })));
-  }
-  await NodeFSP.mkdir(plan.directory, { recursive: true });
 }
 
 async function main(): Promise<void> {
@@ -1466,104 +1553,33 @@ async function main(): Promise<void> {
   }
   const hasIos = captures.some((capture) => capture.device.platform === "ios");
   const hasAndroid = captures.some((capture) => capture.device.platform === "android");
-  const metroHost = hasIos ? iosMetroHost() : "127.0.0.1";
+  const metroHost = hasIos ? lanIpv4Address() : "127.0.0.1";
   await NodeFSP.mkdir(outputDirectory, { recursive: true });
   for (const capture of captures) {
-    await prepareShowcaseCaptureDirectory(outputDirectory, capture);
+    const directory = showcaseCaptureDirectory(outputDirectory, capture);
+    await NodeFSP.rm(directory, { recursive: true, force: true });
+    await NodeFSP.mkdir(directory, { recursive: true });
   }
 
   const showcaseRootDir = await NodeFSP.mkdtemp(
     NodePath.join(NodeOS.tmpdir(), "notcodex-mobile-showcase-"),
   );
   const showcaseServers: NodeChildProcess.ChildProcess[] = [];
-  const showcaseEnvironments: Array<{
-    readonly baseDir: string;
-    readonly environmentId: string;
-    readonly label: string;
-    readonly port: number;
-  }> = [];
+  const showcaseEnvironments: ShowcaseEnvironment[] = [];
   let metro: NodeChildProcess.ChildProcess | null = null;
   const iosCleanups: IosCaptureCleanup[] = [];
   const androidCleanups: AndroidCaptureCleanup[] = [];
-  const resourceInitializations = createResourceInitializationTracker();
-  let cleanupPromise: Promise<void> | null = null;
-  const cleanupResources = (): Promise<void> => {
-    cleanupPromise ??= (async () => {
-      await stopActiveCommandProcesses();
-      await resourceInitializations.settle();
-      await stopActiveCommandProcesses();
-      for (const cleanup of androidCleanups) {
-        await restoreAndroidEmulator(cleanup).catch(() => undefined);
-        await runAdb(cleanup.serial, ["emu", "kill"]).catch(() => undefined);
-        await stopProcess(cleanup.process).catch(() => undefined);
-      }
-      for (const cleanup of iosCleanups) {
-        await cleanup.release().catch(() => undefined);
-      }
-      await Promise.all([
-        ...(metro ? [stopProcess(metro)] : []),
-        ...showcaseServers.map((server) => stopProcess(server)),
-      ]);
-      await NodeFSP.rm(showcaseRootDir, {
-        recursive: true,
-        force: true,
-        maxRetries: 5,
-        retryDelay: 100,
-      });
-    })();
-    return cleanupPromise;
-  };
-  let completed = false;
-  let receivedSignal = false;
-  const handleSignal = (signal: "SIGINT" | "SIGTERM") => {
-    const exitCode = signal === "SIGINT" ? 130 : 143;
-    if (receivedSignal) {
-      NodeProcess.exit(exitCode);
-      return;
-    }
-    receivedSignal = true;
-    void cleanupResources().finally(() => NodeProcess.exit(exitCode));
-  };
-  const handleSigint = () => handleSignal("SIGINT");
-  const handleSigterm = () => handleSignal("SIGTERM");
-  NodeProcessEvents.once("SIGINT", handleSigint);
-  NodeProcessEvents.once("SIGTERM", handleSigterm);
 
   try {
-    for (const environment of SHOWCASE_ENVIRONMENTS) {
-      const projectId = environment.projectIds[0];
-      const project = SHOWCASE_PROJECTS.find((candidate) => candidate.id === projectId);
-      if (!project) throw new Error(`Showcase environment '${environment.id}' has no project.`);
-
-      const baseDir = NodePath.join(showcaseRootDir, "environments", environment.id);
-      const workspaceRoot = NodePath.join(baseDir, "workspace", project.directory);
-      const port = await reserveAvailablePort();
-      await NodeFSP.mkdir(workspaceRoot, { recursive: true });
-      const shellPath = await createShowcaseShell(baseDir);
-      const labelProbeDirectory = await createShowcaseLabelProbe(baseDir, environment.label);
-      const server = startShowcaseServer(
-        baseDir,
-        workspaceRoot,
-        port,
-        shellPath,
-        labelProbeDirectory,
-      );
-      showcaseServers.push(server);
-      await waitForPort(port, `${environment.label} server`);
-      await seedShowcaseEnvironment({ baseDir, projectIds: environment.projectIds });
-      const environmentId = (
-        await NodeFSP.readFile(NodePath.join(baseDir, "userdata", "environment-id"), "utf8")
-      ).trim();
-      if (!environmentId) {
-        throw new Error(`${environment.label} did not persist an environment id.`);
-      }
-      showcaseEnvironments.push({ baseDir, environmentId, label: environment.label, port });
-    }
+    showcaseEnvironments.push(
+      ...(await startShowcaseEnvironments(showcaseRootDir, (server) =>
+        showcaseServers.push(server),
+      )),
+    );
 
     if (!options.skipMetro) {
-      await assertShowcasePortAvailable(showcaseConfig.metroPort);
       metro = startMetro(showcaseConfig);
-      await waitForChildPort(metro, showcaseConfig.metroPort, "Metro");
+      await waitForPort(showcaseConfig.metroPort, "Metro");
       await Promise.all([
         hasIos ? warmMetroBundle("ios", metroHost, showcaseConfig) : Promise.resolve(),
         hasAndroid ? warmMetroBundle("android", "127.0.0.1", showcaseConfig) : Promise.resolve(),
@@ -1600,26 +1616,15 @@ async function main(): Promise<void> {
           showcaseConfig,
           metroHost,
           pairingUrls,
-          resourceInitializations,
-          (resource) => {
-            const cleanup = createIosCaptureCleanup(resource);
-            iosCleanups.push(cleanup);
-            return cleanup;
-          },
-          !options.keepRunning,
+          (cleanup) => iosCleanups.push(cleanup),
         );
       } else {
-        const androidCapture = capture as ShowcaseCapture & {
-          readonly device: ShowcaseAndroidDevice;
-        };
         await captureAndroid(
-          androidCapture,
+          capture as ShowcaseCapture & { readonly device: ShowcaseAndroidDevice },
           androidApkPath,
           outputDirectory,
           showcaseConfig,
           pairingUrls,
-          resourceInitializations,
-          androidCleanups.find(({ avd }) => avd === androidCapture.device.avd),
           (cleanup) => androidCleanups.push(cleanup),
         );
       }
@@ -1641,22 +1646,44 @@ async function main(): Promise<void> {
         `Showcase environments kept at ${showcaseRootDir} (${serverSummary}).\n`,
       );
     }
-    completed = true;
   } finally {
-    if (completed && options.keepRunning && !receivedSignal) {
+    if (options.keepRunning) {
       metro?.unref();
       for (const server of showcaseServers) server.unref();
     } else {
-      await cleanupResources();
+      for (const cleanup of androidCleanups) {
+        await cleanupAndroidViewport(cleanup.device, cleanup.serial).catch(() => undefined);
+        if (cleanup.startedByRunner) {
+          await runAdb(cleanup.serial, ["emu", "kill"]).catch(() => undefined);
+        }
+      }
+      for (const cleanup of iosCleanups) {
+        if (cleanup.startedByRunner || cleanup.createdByRunner) {
+          await runCommand("xcrun", ["simctl", "shutdown", cleanup.udid]).catch(() => undefined);
+        }
+        if (cleanup.createdByRunner) {
+          await runCommand("xcrun", ["simctl", "delete", cleanup.udid]).catch(() => undefined);
+        }
+      }
+      await Promise.all([
+        ...(metro ? [stopProcess(metro)] : []),
+        ...showcaseServers.map((server) => stopProcess(server)),
+      ]);
+      await NodeFSP.rm(showcaseRootDir, {
+        recursive: true,
+        force: true,
+        maxRetries: 5,
+        retryDelay: 100,
+      });
     }
-    NodeProcessEvents.off("SIGINT", handleSigint);
-    NodeProcessEvents.off("SIGTERM", handleSigterm);
   }
 }
 
 if (import.meta.main) {
   void main().catch((error: unknown) => {
-    NodeProcess.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+    NodeProcess.stderr.write(
+      `${error instanceof Error ? (error.stack ?? error.message) : String(error)}\n`,
+    );
     NodeProcess.exit(1);
   });
 }

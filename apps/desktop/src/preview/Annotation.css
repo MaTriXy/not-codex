@@ -36,6 +36,7 @@
   --notcodex-popover-foreground: oklch(0.269 0 0);
   --notcodex-primary: oklch(0.488 0.217 264);
   --notcodex-primary-foreground: white;
+  --notcodex-destructive: oklch(0.577 0.245 27.325);
   --notcodex-muted: rgb(0 0 0 / 4%);
   --notcodex-muted-foreground: oklch(0.556 0 0);
   --notcodex-accent: rgb(0 0 0 / 4%);
@@ -64,5 +65,10 @@ input:focus-visible,
 select:focus-visible,
 textarea:focus-visible {
   outline: 2px solid color-mix(in srgb, var(--notcodex-ring) 72%, transparent);
-  outline-offset: 1px;
+  outline-offset: -2px;
+}
+
+/* Utility display classes must not override the native hidden state. */
+[hidden] {
+  display: none !important;
 }

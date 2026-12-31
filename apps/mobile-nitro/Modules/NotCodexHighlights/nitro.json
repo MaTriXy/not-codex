@@ -1,0 +1,12 @@
+{
+  "environment": "bare",
+  "cxxNamespace": ["app", "notcodexhighlights"],
+  "apple": {
+    "moduleName": "NotCodexHighlights"
+  },
+  "android": {
+    "namespace": ["app", "notcodexhighlights"],
+    "cxxLibName": "NotCodexHighlights"
+  },
+  "ignorePaths": ["**/node_modules", "**/.build", "**/.swiftpm", "**/lexer"]
+}

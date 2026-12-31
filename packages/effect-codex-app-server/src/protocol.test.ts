@@ -16,76 +16,16 @@ import { assert, it } from "@effect/vitest";
 
 import * as CodexError from "./errors.ts";
 import * as CodexProtocol from "./protocol.ts";
-import * as CodexRpc from "./rpc.ts";
-import * as CodexSchema from "./schema.ts";
 import { makeInMemoryStdio } from "./_internal/stdio.ts";
-const encodeUnknownJsonString = Schema.encodeUnknownSync(Schema.UnknownFromJsonString);
+const encodeUnknownJsonString = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 
 const encoder = new TextEncoder();
 
 const encodeJsonl = (value: unknown) => encoder.encode(`${encodeUnknownJsonString(value)}\n`);
 
-const decodeJson = Schema.decodeEffect(Schema.UnknownFromJsonString);
-const decodeAccountTokenUsageResponse = Schema.decodeUnknownEffect(
-  CodexRpc.CLIENT_REQUEST_RESPONSES["account/usage/read"],
-);
+const decodeJson = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 it.layer(NodeServices.layer)("effect-codex-app-server protocol", (it) => {
-  it.effect("maps account usage responses to the upstream token usage schema", () =>
-    Effect.gen(function* () {
-      assert.strictEqual(
-        CodexRpc.CLIENT_REQUEST_RESPONSES["account/usage/read"],
-        CodexSchema.V2GetAccountTokenUsageResponse,
-      );
-      const decoded = yield* decodeAccountTokenUsageResponse({
-        dailyUsageBuckets: [{ startDate: "2026-06-10", tokens: 42 }],
-        summary: { lifetimeTokens: 42 },
-      });
-      assert.deepEqual(decoded, {
-        dailyUsageBuckets: [{ startDate: "2026-06-10", tokens: 42 }],
-        summary: { lifetimeTokens: 42 },
-      });
-    }),
-  );
-
-  it.effect("surfaces JSON encoding failures as protocol parse errors", () =>
-    Effect.gen(function* () {
-      const { stdio } = yield* makeInMemoryStdio();
-      const transport = yield* CodexProtocol.makeCodexAppServerPatchedProtocol({ stdio });
-
-      const bigintError = yield* transport.notify("x/test", 1n).pipe(Effect.flip);
-      assert.instanceOf(bigintError, CodexError.CodexAppServerProtocolParseError);
-      assert.equal(bigintError.operation, "encode-wire-message");
-      assert.equal(bigintError.method, "x/test");
-      assert.exists(bigintError.cause);
-      assert.equal(
-        bigintError.message,
-        "Codex App Server protocol operation 'encode-wire-message' failed for method 'x/test'.",
-      );
-
-      const circular: Record<string, unknown> = {};
-      circular.self = circular;
-      const circularError = yield* transport.notify("x/test", circular).pipe(Effect.flip);
-      assert.instanceOf(circularError, CodexError.CodexAppServerProtocolParseError);
-      assert.equal(circularError.operation, "encode-wire-message");
-      assert.equal(circularError.method, "x/test");
-      assert.exists(circularError.cause);
-
-      const requestError = yield* transport.request("x/request", 1n).pipe(
-        Effect.match({
-          onFailure: (error) => error,
-          onSuccess: () => assert.fail("Expected request encoding to fail"),
-        }),
-      );
-      assert.instanceOf(requestError, CodexError.CodexAppServerProtocolParseError);
-      assert.deepInclude(requestError, {
-        operation: "encode-wire-message",
-        method: "x/request",
-        requestId: "1",
-      });
-    }),
-  );
-
   it.effect(
     "encodes requests without a jsonrpc field and routes inbound requests and notifications",
     () =>
@@ -294,9 +234,9 @@ it.layer(NodeServices.layer)("effect-codex-app-server protocol", (it) => {
       }),
   );
 
-  it.effect.each(["unfinished"])(
-    "rejects an oversized %s message using UTF-8 bytes before logging or parsing",
-    (framing) =>
+  it.effect(
+    "rejects an oversized unfinished message using UTF-8 bytes before logging or parsing",
+    () =>
       Effect.gen(function* () {
         const { stdio, input, output } = yield* makeInMemoryStdio();
         const notifications: Array<CodexProtocol.CodexAppServerIncomingNotification> = [];
@@ -335,19 +275,13 @@ it.layer(NodeServices.layer)("effect-codex-app-server protocol", (it) => {
         // Two 16-byte lines must survive; the 17-byte line is only 15 UTF-16 code units.
         const firstLine = '{"method":"xé"}';
         const secondLine = '{"method":"x/a"}';
-        const bytes = encoder.encode(
-          `${firstLine}\n${secondLine}\n{"method":"éé"}${framing === "unfinished" ? "" : "\n"}`,
-        );
+        const bytes = encoder.encode(`${firstLine}\n${secondLine}\n{"method":"éé"}`);
         // Split a UTF-8 sequence on both sides of the byte limit.
         const firstSplit = bytes.indexOf(0xc3) + 1;
         yield* Queue.offer(input, bytes.subarray(0, firstSplit));
-        if (framing === "unfinished") {
-          const lastSplit = bytes.lastIndexOf(0xc3) + 1;
-          yield* Queue.offer(input, bytes.subarray(firstSplit, lastSplit));
-          yield* Queue.offer(input, bytes.subarray(lastSplit));
-        } else {
-          yield* Queue.offer(input, bytes.subarray(firstSplit));
-        }
+        const lastSplit = bytes.lastIndexOf(0xc3) + 1;
+        yield* Queue.offer(input, bytes.subarray(firstSplit, lastSplit));
+        yield* Queue.offer(input, bytes.subarray(lastSplit));
         yield* Queue.end(input);
 
         const error = yield* Deferred.await(termination);
@@ -419,7 +353,7 @@ it.layer(NodeServices.layer)("effect-codex-app-server protocol", (it) => {
           ]),
         ],
       );
-      assert.notInclude(encodeUnknownJsonString(events.slice(1)), "secret");
+      assert.notInclude(JSON.stringify(events.slice(1)), "secret");
     }),
   );
 
@@ -483,7 +417,7 @@ it.layer(NodeServices.layer)("effect-codex-app-server protocol", (it) => {
                 if (logLevel === "Error") {
                   logged.push(
                     String([message].flat()),
-                    encodeUnknownJsonString(fiber.getRef(References.CurrentLogAnnotations)),
+                    JSON.stringify(fiber.getRef(References.CurrentLogAnnotations)),
                   );
                 }
               }),

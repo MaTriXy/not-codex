@@ -5,6 +5,14 @@ public class NotCodexReviewDiffModule: Module {
     Name("NotCodexReviewDiffSurface")
 
     View(NotCodexReviewDiffView.self) {
+      Prop("contentInsetTop") { (view: NotCodexReviewDiffView, value: Double) in
+        view.setContentInsetTop(CGFloat(value))
+      }
+
+      Prop("contentInsetBottom") { (view: NotCodexReviewDiffView, value: Double) in
+        view.setContentInsetBottom(CGFloat(value))
+      }
+
       Prop("tokensResetKey") { (view: NotCodexReviewDiffView, tokensResetKey: String) in
         view.setTokensResetKey(tokensResetKey)
       }
@@ -53,6 +61,22 @@ public class NotCodexReviewDiffModule: Module {
         view.setInitialRowIndex(initialRowIndex)
       }
 
+      Prop("initialFileId") { (view: NotCodexReviewDiffView, fileId: String) in
+        view.setInitialFileId(fileId)
+      }
+
+      Prop("scrollEnabled") { (view: NotCodexReviewDiffView, enabled: Bool) in
+        view.setScrollEnabled(enabled)
+      }
+
+      Prop("bounces") { (view: NotCodexReviewDiffView, bounces: Bool) in
+        view.setBounces(bounces)
+      }
+
+      Prop("refreshEnabled") { (view: NotCodexReviewDiffView, enabled: Bool) in
+        view.setRefreshEnabled(enabled)
+      }
+
       Prop("refreshing") { (view: NotCodexReviewDiffView, refreshing: Bool) in
         view.setRefreshing(refreshing)
       }
@@ -64,6 +88,7 @@ public class NotCodexReviewDiffModule: Module {
         "onToggleViewedFile",
         "onPressLine",
         "onToggleComment",
+        "onPressNotice",
         "onPullToRefresh"
       )
 
@@ -78,7 +103,8 @@ public class NotCodexReviewDiffModule: Module {
       // Large, frequently changing JSON values cannot be regular Fabric props. Expo's
       // prop adapter compares strings on the main thread before invoking a setter, which
       // makes a syntax-token patch capable of blocking a frame by itself.
-      AsyncFunction("setRowsJson") { (view: NotCodexReviewDiffView, rowsJson: String) in
+      AsyncFunction("setRowsJson") { (view: NotCodexReviewDiffView, rowsJson: String, contentResetKey: String) in
+        view.setContentResetKey(contentResetKey)
         view.setRowsJson(rowsJson)
       }
 
@@ -86,8 +112,10 @@ public class NotCodexReviewDiffModule: Module {
         view.setTokensJson(tokensJson)
       }
 
-      AsyncFunction("setTokensPatchJson") { (view: NotCodexReviewDiffView, tokensPatchJson: String) in
-        view.setTokensPatchJson(tokensPatchJson)
+      AsyncFunction("setTokensPatchJson") { (view: NotCodexReviewDiffView, tokensPatchJson: String, promise: Promise) in
+        view.setTokensPatchJson(tokensPatchJson) { accepted in
+          promise.resolve(accepted)
+        }
       }
     }
   }

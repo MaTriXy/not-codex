@@ -1,20 +1,59 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@notcodex/contracts";
+import { EnvironmentId, ProjectId, RunId, ThreadId } from "@notcodex/contracts/baseSchemas";
+import { ProviderInstanceId } from "@notcodex/contracts/providerInstance";
 import type { Thread } from "../types";
+import { makeThreadFixture } from "../test-fixtures";
 import {
-  orderNewThreadInItems,
+  buildProjectActionItems,
   buildThreadActionItems,
-  filterBrowseEntries,
   filterCommandPaletteGroups,
-  normalizeSearchText,
-  type CommandPaletteGroup,
+  reduceCommandPaletteUiState,
+  resolveAddProjectEntry,
+  createCommandPaletteSearchState,
+  reduceCommandPaletteSearchState,
+  type CommandPaletteUiState,
 } from "./CommandPalette.logic";
+
+describe("reduceCommandPaletteUiState", () => {
+  it("starts a new session when a shortcut replaces the active mode", () => {
+    let state: CommandPaletteUiState = {
+      open: false,
+      mode: "command",
+      openIntent: null,
+      session: 0,
+    };
+    state = reduceCommandPaletteUiState(state, { _tag: "OpenNewThreadIn" });
+    expect(state).toMatchObject({ open: true, openIntent: { kind: "new-thread-in" }, session: 1 });
+    state = reduceCommandPaletteUiState(state, { _tag: "ToggleMode", mode: "files" });
+    expect(state).toMatchObject({ mode: "files", openIntent: null, session: 2 });
+    state = reduceCommandPaletteUiState(state, { _tag: "OpenAddProject" });
+    expect(state).toMatchObject({
+      mode: "command",
+      openIntent: { kind: "add-project" },
+      session: 3,
+    });
+  });
+});
+
+describe("resolveAddProjectEntry", () => {
+  const local = EnvironmentId.make("local");
+  const remote = EnvironmentId.make("remote");
+
+  it("asks for an environment when there is a choice or no connected default", () => {
+    expect(
+      resolveAddProjectEntry([{ environmentId: local }, { environmentId: remote }], local),
+    ).toEqual({ kind: "choose-environment" });
+    expect(resolveAddProjectEntry([{ environmentId: local }], null)).toEqual({
+      kind: "choose-environment",
+    });
+  });
+});
 
 const LOCAL_ENVIRONMENT_ID = EnvironmentId.make("environment-local");
 const PROJECT_ID = ProjectId.make("project-1");
 
 function makeThread(overrides: Partial<Thread> = {}): Thread {
-  return {
+  return makeThreadFixture({
     id: ThreadId.make("thread-1"),
     environmentId: LOCAL_ENVIRONMENT_ID,
     projectId: PROJECT_ID,
@@ -22,7 +61,7 @@ function makeThread(overrides: Partial<Thread> = {}): Thread {
     modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
     runtimeMode: "full-access",
     interactionMode: "default",
-    session: null,
+    runtime: null,
     messages: [],
     proposedPlans: [],
     createdAt: "2026-03-01T00:00:00.000Z",
@@ -31,285 +70,350 @@ function makeThread(overrides: Partial<Thread> = {}): Thread {
     settledAt: null,
     deletedAt: null,
     updatedAt: "2026-03-01T00:00:00.000Z",
-    latestTurn: null,
+    latestRun: null,
     branch: null,
     worktreePath: null,
-    checkpoints: [],
-    activities: [],
     ...overrides,
-  };
+  });
 }
 
 describe("buildThreadActionItems", () => {
-  it("orders threads by most recent activity and formats timestamps from updatedAt", () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date("2026-03-25T12:00:00.000Z"));
+  it("orders groups by their best match, so a strong thread is not under a weak action", () => {
+    const action = (value: string, title: string) => ({
+      kind: "action" as const,
+      value,
+      searchTerms: [title],
+      title,
+      icon: null,
+      run: async () => undefined,
+    });
+    const threadSearchItems = buildThreadActionItems({
+      threads: [makeThread({ title: "Upgrade to pnpm 12" })],
+      projectByKey: new Map(),
+      icon: null,
+      runThread: async () => undefined,
+    });
+    const labels = (query: string) =>
+      filterCommandPaletteGroups({
+        activeGroups: [
+          { value: "actions", label: "Actions", items: [action("action:upload", "Upload file")] },
+        ],
+        query,
+        isInSubmenu: false,
+        projectSearchItems: [],
+        threadSearchItems,
+      }).map((group) => group.label);
 
+    expect(labels("upgrade")).toEqual(["Threads"]);
+    expect(labels("upl")).toEqual(["Actions"]);
+    // A short query still finds a command by a keyword it equals.
+    const prGroups = filterCommandPaletteGroups({
+      activeGroups: [
+        {
+          value: "actions",
+          label: "Actions",
+          items: [
+            {
+              kind: "action",
+              value: "action:open-prs",
+              searchTerms: ["Open pull requests", "pr", "prs", "review"],
+              title: "Open pull requests",
+              icon: null,
+              run: async () => undefined,
+            },
+            action("action:project", "Project settings"),
+          ],
+        },
+      ],
+      query: "pr",
+      isInSubmenu: false,
+      projectSearchItems: [],
+      threadSearchItems: [],
+    });
+    expect(prGroups.flatMap((group) => group.items.map((item) => item.value))).toEqual([
+      "action:open-prs",
+      "action:project",
+    ]);
+    expect(labels("up")).toEqual(["Actions", "Threads"]);
+    expect(labels("pnpm up")).toEqual(["Threads"]);
+  });
+
+  it("labels a thread by its latest run, not only its last message", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-03-04T00:01:00.000Z"));
     try {
-      const items = buildThreadActionItems({
+      const [item] = buildThreadActionItems({
         threads: [
           makeThread({
-            id: ThreadId.make("thread-older"),
-            title: "Older thread",
-            updatedAt: "2026-03-24T12:00:00.000Z",
-          }),
-          makeThread({
-            id: ThreadId.make("thread-newer"),
-            title: "Newer thread",
-            createdAt: "2026-03-20T00:00:00.000Z",
-            updatedAt: "2026-03-20T00:00:00.000Z",
+            latestUserMessageAt: "2026-03-01T00:00:00.000Z",
+            latestRun: {
+              runId: RunId.make("run-1"),
+              status: "completed",
+              requestedAt: "2026-03-01T00:00:00.000Z",
+              startedAt: "2026-03-01T00:00:00.000Z",
+              completedAt: "2026-03-04T00:00:00.000Z",
+              assistantMessageId: null,
+            },
           }),
         ],
-        projectTitleById: new Map([[PROJECT_ID, "Project"]]),
-        sortOrder: "updated_at",
+        projectByKey: new Map(),
         icon: null,
-        runThread: async (_thread) => undefined,
+        runThread: async () => undefined,
       });
 
-      expect(items.map((item) => item.value)).toEqual([
-        "thread:environment-local:thread-older",
-        "thread:environment-local:thread-newer",
-      ]);
-      expect(items[0]?.timestamp).toBe("1d ago");
-      expect(items[1]?.timestamp).toBe("5d ago");
+      expect(item?.timestamp).toBe("1m ago");
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it("ranks thread title matches ahead of contextual project-name matches", () => {
-    const threadItems = buildThreadActionItems({
+  it("reuses a thread's search subject across builds", () => {
+    const threads = [makeThread({ title: "Upgrade to pnpm 12" })];
+    const build = () =>
+      buildThreadActionItems({
+        threads,
+        projectByKey: new Map(),
+        icon: null,
+        runThread: async () => undefined,
+      })[0]?.threadSearch;
+
+    const subject = build();
+    expect(subject?.title).toBe(threads[0]!.title);
+    expect(build()).toBe(subject);
+  });
+
+  it("hides subagent threads and delegated tasks but keeps forks", () => {
+    const parentId = ThreadId.make("parent");
+    const delegatedId = ThreadId.make("delegated");
+    const items = buildThreadActionItems({
       threads: [
+        makeThread({ id: parentId, title: "Parent" }),
         makeThread({
-          id: ThreadId.make("thread-context-match"),
-          title: "Fix navbar spacing",
-          updatedAt: "2026-03-20T00:00:00.000Z",
+          id: delegatedId,
+          title: "Delegated task",
+          delegatedFrom: {
+            environmentId: LOCAL_ENVIRONMENT_ID,
+            threadId: parentId,
+            title: "Parent",
+          },
         }),
         makeThread({
-          id: ThreadId.make("thread-title-match"),
-          title: "Project kickoff notes",
-          createdAt: "2026-03-02T00:00:00.000Z",
-          updatedAt: "2026-03-19T00:00:00.000Z",
+          id: ThreadId.make("subagent"),
+          title: "Subagent",
+          lineage: {
+            rootThreadId: parentId,
+            parentThreadId: parentId,
+            relationshipToParent: "subagent",
+          },
+        }),
+        makeThread({
+          id: ThreadId.make("fork"),
+          title: "Fork",
+          lineage: {
+            rootThreadId: parentId,
+            parentThreadId: parentId,
+            relationshipToParent: "fork",
+          },
         }),
       ],
-      projectTitleById: new Map([[PROJECT_ID, "Project"]]),
-      sortOrder: "updated_at",
+      projectByKey: new Map(),
       icon: null,
-      runThread: async (_thread) => undefined,
+      runThread: async () => undefined,
     });
 
-    const groups = filterCommandPaletteGroups({
-      activeGroups: [],
-      query: "project",
-      isInSubmenu: false,
-      projectSearchItems: [],
-      threadSearchItems: threadItems,
-    });
-
-    expect(groups).toHaveLength(1);
-    expect(groups[0]?.value).toBe("threads-search");
-    expect(groups[0]?.items.map((item) => item.value)).toEqual([
-      "thread:environment-local:thread-title-match",
-      "thread:environment-local:thread-context-match",
+    expect(items.map((item) => item.value).toSorted()).toEqual([
+      "thread:environment-local:fork",
+      "thread:environment-local:parent",
     ]);
   });
 
-  it("preserves thread project-name matches when there is no stronger title match", () => {
-    const group: CommandPaletteGroup = {
-      value: "threads-search",
-      label: "Threads",
-      items: [
-        {
-          kind: "action",
-          value: "thread:project-context-only",
-          searchTerms: ["Fix navbar spacing", "Project"],
-          title: "Fix navbar spacing",
-          description: "Project",
-          icon: null,
-          run: async () => undefined,
-        },
-      ],
-    };
-
-    const groups = filterCommandPaletteGroups({
-      activeGroups: [group],
-      query: "project",
-      isInSubmenu: false,
-      projectSearchItems: [],
-      threadSearchItems: [],
-    });
-
-    expect(groups).toHaveLength(1);
-    expect(groups[0]?.items.map((item) => item.value)).toEqual(["thread:project-context-only"]);
-  });
-
-  it("prefers a rich description renderer when provided", () => {
-    const [item] = buildThreadActionItems({
-      threads: [makeThread({ branch: "feat/search", worktreePath: "/tmp/wt" })],
-      projectTitleById: new Map([[PROJECT_ID, "Not Codex"]]),
-      sortOrder: "updated_at",
-      icon: null,
-      renderDescription: (thread, { projectTitle }) =>
-        `${projectTitle}:${thread.branch}:${thread.worktreePath ? "wt" : "local"}`,
-      runThread: async (_thread) => undefined,
-    });
-
-    expect(item?.description).toBe("Not Codex:feat/search:wt");
-  });
-
-  it("filters archived threads out of thread search items", () => {
+  it("ranks word-start title matches above newer mid-word matches", () => {
     const items = buildThreadActionItems({
       threads: [
         makeThread({
-          id: ThreadId.make("thread-active"),
-          title: "Active thread",
-          createdAt: "2026-03-02T00:00:00.000Z",
-          updatedAt: "2026-03-19T00:00:00.000Z",
-        }),
-        makeThread({
-          id: ThreadId.make("thread-archived"),
-          title: "Archived thread",
-          archivedAt: "2026-03-20T00:00:00.000Z",
+          id: ThreadId.make("mid-word"),
+          title: "Fix oauth redirect",
           updatedAt: "2026-03-20T00:00:00.000Z",
         }),
+        makeThread({
+          id: ThreadId.make("word-start"),
+          title: "Clean up auth tokens",
+          updatedAt: "2026-03-02T00:00:00.000Z",
+        }),
+        makeThread({
+          id: ThreadId.make("branch-word-start"),
+          title: "Refactor login",
+          branch: "feature/auth-cleanup",
+          updatedAt: "2026-03-01T00:00:00.000Z",
+        }),
       ],
-      projectTitleById: new Map([[PROJECT_ID, "Project"]]),
-      sortOrder: "updated_at",
+      projectByKey: new Map(),
       icon: null,
-      runThread: async (_thread) => undefined,
+      runThread: async () => undefined,
     });
-
-    expect(items.map((item) => item.value)).toEqual(["thread:environment-local:thread-active"]);
-  });
-});
-
-describe("filterBrowseEntries", () => {
-  const browseEntries = [
-    { name: "app", fullPath: "/app" },
-    { name: "apps", fullPath: "/apps" },
-    { name: ".cache", fullPath: "/.cache" },
-  ];
-
-  it("derives visible directories and an exact path from the query alone", () => {
-    expect(filterBrowseEntries({ browseEntries, browseFilterQuery: "app" })).toEqual({
-      filteredEntries: browseEntries.slice(0, 2),
-      exactEntry: browseEntries[0],
-    });
-    expect(filterBrowseEntries({ browseEntries, browseFilterQuery: "" })).toEqual({
-      filteredEntries: browseEntries.slice(0, 2),
-      exactEntry: null,
-    });
-    expect(filterBrowseEntries({ browseEntries, browseFilterQuery: ".C" })).toEqual({
-      filteredEntries: [browseEntries[2]],
-      exactEntry: null,
-    });
-  });
-});
-
-describe("settings in the command palette", () => {
-  it("ranks an order-independent setting title match above a split context match", () => {
-    const settingsSearchItems = [
-      {
-        kind: "action" as const,
-        value: "setting:context-match",
-        searchTerms: ["Pairing settings", "remote backend"],
-        title: "Context match",
-        icon: null,
-        run: async () => undefined,
-      },
-      {
-        kind: "action" as const,
-        value: "setting:remote-pairing",
-        searchTerms: ["Remote pairing", "connections"],
-        title: "Remote pairing",
-        icon: null,
-        run: async () => undefined,
-      },
-    ];
 
     const groups = filterCommandPaletteGroups({
       activeGroups: [],
-      query: "pairing remote",
+      query: "auth",
       isInSubmenu: false,
       projectSearchItems: [],
-      settingsSearchItems,
-      threadSearchItems: [],
+      threadSearchItems: items,
     });
 
-    expect(groups).toHaveLength(1);
-    expect(groups[0]?.value).toBe("settings-search");
     expect(groups[0]?.items.map((item) => item.value)).toEqual([
-      "setting:remote-pairing",
-      "setting:context-match",
+      "thread:environment-local:word-start",
+      "thread:environment-local:branch-word-start",
+      "thread:environment-local:mid-word",
     ]);
   });
 
-  it("keeps accent-insensitive setting results", () => {
-    const groups = filterCommandPaletteGroups({
-      activeGroups: [],
-      query: "thè\u{1ab0}mes",
-      isInSubmenu: false,
-      projectSearchItems: [],
-      settingsSearchItems: [
-        {
-          kind: "action",
-          value: "setting:theme",
-          searchTerms: ["Themes", "Appearance"],
-          title: "Themes",
-          icon: null,
-          run: async () => undefined,
-        },
+  it("excludes orphan remote delegates and departed handoff copies even outside delegatedUnderParent", () => {
+    const items = buildThreadActionItems({
+      threads: [
+        makeThread({ id: ThreadId.make("listed"), title: "Deploy fix" }),
+        makeThread({
+          id: ThreadId.make("orphan-delegate"),
+          title: "Deploy fix",
+          delegatedFrom: {
+            environmentId: EnvironmentId.make("env-remote"),
+            threadId: ThreadId.make("archived-parent"),
+            title: "Deploy fix",
+          },
+        }),
+        makeThread({
+          id: ThreadId.make("departed-copy"),
+          title: "Deploy fix",
+          handoff: {
+            handoffId: "h-1",
+            state: "departed",
+            environmentId: EnvironmentId.make("env-remote"),
+            label: "Remote",
+            threadId: ThreadId.make("continued"),
+          },
+        }),
       ],
-      threadSearchItems: [],
+      projectByKey: new Map(),
+      icon: null,
+      runThread: async () => undefined,
     });
 
-    expect(groups[0]?.items.map((item) => item.value)).toEqual(["setting:theme"]);
+    expect(items.map((item) => item.value)).toEqual(["thread:environment-local:listed"]);
   });
 
-  it("normalizes case independently of the host locale", () => {
-    const localeLowerCase = vi.spyOn(String.prototype, "toLocaleLowerCase").mockReturnValue("gıt");
-    try {
-      expect(normalizeSearchText("GIT")).toBe("git");
-      expect(localeLowerCase).not.toHaveBeenCalled();
-    } finally {
-      localeLowerCase.mockRestore();
-    }
+  it("strips home-directory prefixes from project search terms while preserving description", () => {
+    const project = {
+      id: PROJECT_ID,
+      environmentId: LOCAL_ENVIRONMENT_ID,
+      title: "Web App",
+      displayName: "Web App",
+      workspaceRoot: "/Users/theo/code/web-app",
+      repositoryIdentity: null,
+      defaultModelSelection: null,
+      createdAt: "2026-03-01T00:00:00.000Z",
+      updatedAt: "2026-03-01T00:00:00.000Z",
+      scripts: [],
+    };
+    const [item] = buildProjectActionItems({
+      projects: [project],
+      valuePrefix: "project",
+      icon: () => null,
+      runProject: async () => undefined,
+    });
+
+    expect(item?.description).toBe("/Users/theo/code/web-app");
+    expect(item?.searchTerms).toContain("code/web-app");
+    expect(item?.searchTerms.join(" ").toLowerCase()).not.toContain("theo");
+    expect(item?.searchTerms.join(" ").toLowerCase()).not.toContain("users");
   });
 
-  it("leaves actions-only and submenu searches alone", () => {
-    const settingsSearchItems = [
-      {
-        kind: "action" as const,
-        value: "setting:test",
-        searchTerms: ["test"],
-        title: "Test",
-        icon: null,
-        run: async () => undefined,
-      },
-    ];
-    for (const query of [">test", "test", ""])
-      expect(
-        filterCommandPaletteGroups({
-          activeGroups: [],
-          query,
-          isInSubmenu: query === "test",
-          projectSearchItems: [],
-          threadSearchItems: [],
-          settingsSearchItems,
+  it("does not match scratch threads on the 'No project' placeholder title", () => {
+    const scratchProjectId = ProjectId.make("scratch");
+    const items = buildThreadActionItems({
+      threads: [
+        makeThread({
+          id: ThreadId.make("scratch-1"),
+          projectId: scratchProjectId,
+          title: "Quick investigation",
         }),
-      ).toEqual([]);
+      ],
+      projectByKey: new Map([
+        [`${LOCAL_ENVIRONMENT_ID}:${scratchProjectId}`, { title: "No project", isScratch: true }],
+      ]),
+      icon: null,
+      runThread: async () => undefined,
+    });
+
+    const groups = filterCommandPaletteGroups({
+      activeGroups: [],
+      query: "project",
+      isInSubmenu: false,
+      projectSearchItems: [],
+      threadSearchItems: items,
+    });
+
+    expect(groups).toEqual([]);
   });
 });
 
-it("offers No project after the current project and never lets it take Enter by default", () => {
-  const values = (currentValue: string | null) =>
-    orderNewThreadInItems({
-      projectItems: [{ value: "a" }, { value: "b" }],
-      scratchItems: [{ value: "scratch" }],
-      currentValue,
-    }).map((item) => item.value);
+it.each(["#10839", "https://github.com/matrixy/not-codex/pull/10839"])(
+  "finds linked threads from PR query %s",
+  (query) => {
+    const items = buildThreadActionItems({
+      threads: [
+        makeThread({
+          title: "Implementation",
+          pullRequests: [
+            {
+              host: "github.com",
+              repository: "matrixy/not-codex",
+              number: 10839,
+              url: "https://github.com/matrixy/not-codex/pull/10839",
+              source: "manual",
+              linkedAt: "2026-09-08T00:00:00Z",
+              snapshot: null,
+              stack: null,
+            },
+          ],
+        }),
+        makeThread({ id: ThreadId.make("unrelated"), title: "Other work" }),
+      ],
+      projectByKey: new Map(),
+      icon: null,
+      runThread: async () => undefined,
+    });
+    const groups = filterCommandPaletteGroups({
+      activeGroups: [],
+      query,
+      isInSubmenu: false,
+      projectSearchItems: [],
+      threadSearchItems: items,
+    });
+    expect(groups.flatMap((group) => group.items.map((item) => item.title))).toEqual([
+      "Implementation",
+    ]);
+  },
+);
 
-  expect(values("b")).toEqual(["b", "scratch", "a"]);
-  expect(values("scratch")).toEqual(["scratch", "a", "b"]);
-  expect(values(null)).toEqual(["a", "scratch", "b"]);
+describe("command palette search return", () => {
+  const picker = { addonIcon: null, groups: [] };
+
+  it("restores each parent query when backing out of nested pickers", () => {
+    let state = createCommandPaletteSearchState(">new thread");
+    state = reduceCommandPaletteSearchState(state, { type: "push", view: picker });
+    expect(state.query).toBe("");
+    state = reduceCommandPaletteSearchState(state, { type: "query", query: "remote project" });
+    state = reduceCommandPaletteSearchState(state, {
+      type: "push",
+      view: { ...picker, initialQuery: "~/" },
+    });
+    expect(state.query).toBe("~/");
+
+    state = reduceCommandPaletteSearchState(state, { type: "query", query: "" });
+    state = reduceCommandPaletteSearchState(state, { type: "back" });
+    expect(state.query).toBe("remote project");
+    expect(state.views).toHaveLength(1);
+    state = reduceCommandPaletteSearchState(state, { type: "back" });
+    expect(state.query).toBe(">new thread");
+    expect(state.views).toHaveLength(0);
+  });
 });

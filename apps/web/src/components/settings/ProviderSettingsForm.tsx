@@ -1,276 +1,429 @@
-"use client";
+import { useState } from "react";
+import { type ArgumentRow, commandArgumentsEqual } from "@notcodex/client-runtime/argument-rows";
+import type { EnvironmentId } from "@notcodex/contracts/baseSchemas";
+import { isSecretReference } from "@notcodex/contracts/settingsSecretValue";
+import {
+  configuredCommandArgs,
+  deriveProviderSettingsFields,
+  nextProviderConfigWithFieldValue,
+  type ProviderSettingsFieldModel,
+  readProviderConfigBoolean,
+  readProviderConfigString,
+  readSelectValue,
+  reconcileRowsDraft,
+  seedRowsDraft,
+  type SettingsFormDefinition,
+  toCommandArgumentRows,
+} from "@notcodex/client-runtime/provider-settings-form";
+import { T, useGT, useMessages } from "gt-react";
+import { ExternalLinkIcon, XIcon } from "lucide-react";
 
-import { useMemo, type ReactNode } from "react";
-import * as Option from "effect/Option";
-import * as Schema from "effect/Schema";
-import type {
-  ProviderSettingsFormAnnotation,
-  ProviderSettingsFormControl,
-  ProviderSettingsFormSchemaAnnotation,
-} from "@notcodex/contracts";
-
-import { cn } from "../../lib/utils";
+import { Button, InlineButton } from "../ui/button";
 import { DraftInput } from "../ui/draft-input";
-import { Input } from "../ui/input";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { ArgumentRows } from "./ArgumentRows";
+import { SaveMark, type SaveResult, useSaveFeedback } from "./SaveFeedback";
+import { SecretInput } from "./SecretInput";
+import { SecretSourceInput, useSecretSources } from "./SecretSourceInput";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
-import type { ProviderClientDefinition } from "./providerDriverMeta";
+import { SettingsRow } from "./settingsLayout";
 
-export interface ProviderSettingsFieldModel {
-  readonly key: string;
-  readonly control: ProviderSettingsFormControl;
-  readonly label: string;
-  readonly description?: string | undefined;
-  readonly placeholder?: string | undefined;
-  readonly clearWhenEmpty: "omit" | "persist";
-  readonly defaultBooleanValue?: boolean | undefined;
-}
+/** For a single control in a settings row: a path, address or key needs the room. */
+export const WIDE_SETTINGS_CONTROL_CLASSNAME =
+  "w-full min-w-0 @min-[32rem]/settings-row:w-[min(24rem,50cqw)]";
 
-function titleizeFieldKey(key: string): string {
-  return key
-    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
-    .replace(/[-_]+/g, " ")
-    .replace(/^./, (char) => char.toUpperCase());
-}
-
-function readFieldAnnotations(
-  fieldSchema: ProviderClientDefinition["settingsSchema"]["fields"][string],
-) {
-  return Schema.resolveAnnotationsKey(fieldSchema) ?? Schema.resolveAnnotations(fieldSchema);
-}
-
-function readFieldAnnotationString(
-  fieldSchema: ProviderClientDefinition["settingsSchema"]["fields"][string],
-  key: "title" | "description",
-): string | undefined {
-  const annotations = readFieldAnnotations(fieldSchema);
-  const value = annotations?.[key];
-  return typeof value === "string" ? value : undefined;
-}
-
-function readProviderSettingsFormAnnotation(
-  fieldSchema: ProviderClientDefinition["settingsSchema"]["fields"][string],
-): ProviderSettingsFormAnnotation {
-  const annotation = readFieldAnnotations(fieldSchema)?.providerSettingsForm;
-  return annotation ?? {};
-}
-
-function readProviderSettingsFormSchemaAnnotation(
-  definition: ProviderClientDefinition,
-): ProviderSettingsFormSchemaAnnotation {
-  return Schema.resolveAnnotations(definition.settingsSchema)?.providerSettingsFormSchema ?? {};
-}
-
-function readFieldBooleanDefault(
-  fieldSchema: ProviderClientDefinition["settingsSchema"]["fields"][string],
-): boolean | undefined {
-  const decodeDefault = Schema.decodeUnknownOption(fieldSchema as Schema.Decoder<unknown>);
-  const decoded = decodeDefault(undefined);
-  return Option.isSome(decoded) && typeof decoded.value === "boolean" ? decoded.value : undefined;
-}
-
-export function deriveProviderSettingsFields(
-  definition: ProviderClientDefinition,
-): ReadonlyArray<ProviderSettingsFieldModel> {
-  const schemaAnnotation = readProviderSettingsFormSchemaAnnotation(definition);
-  const orderedKeys = new Map(
-    (schemaAnnotation.order ?? []).map((key, index) => [key, index] as const),
+/** Empties one field. */
+export function ClearFieldButton({
+  field,
+  onClick,
+}: {
+  readonly field: string;
+  readonly onClick: () => void;
+}) {
+  const gt = useGT();
+  const label = gt`Clear ${{ field }}`;
+  return (
+    <SharedTooltipTrigger
+      render={
+        <Button
+          type="button"
+          size="icon-sm"
+          variant="ghost-muted"
+          onClick={onClick}
+          aria-label={label}
+        >
+          <XIcon className="size-3.5" />
+        </Button>
+      }
+      label={label}
+    />
   );
-  const orderFallbackOffset = orderedKeys.size;
-
-  return Object.keys(definition.settingsSchema.fields)
-    .map((key, index) => ({ key, index }))
-    .toSorted((left, right) => {
-      return (
-        (orderedKeys.get(left.key) ?? orderFallbackOffset + left.index) -
-        (orderedKeys.get(right.key) ?? orderFallbackOffset + right.index)
-      );
-    })
-    .flatMap(({ key }) => {
-      const fieldSchema = definition.settingsSchema.fields[key]!;
-      const formAnnotation = readProviderSettingsFormAnnotation(fieldSchema);
-      if (formAnnotation.hidden) return [];
-
-      const annotatedTitle = readFieldAnnotationString(fieldSchema, "title");
-      const annotatedDescription = readFieldAnnotationString(fieldSchema, "description");
-      return [
-        {
-          key,
-          control: formAnnotation.control ?? "text",
-          label: annotatedTitle ?? titleizeFieldKey(key),
-          ...(annotatedDescription !== undefined ? { description: annotatedDescription } : {}),
-          ...(formAnnotation.placeholder !== undefined
-            ? { placeholder: formAnnotation.placeholder }
-            : {}),
-          clearWhenEmpty: formAnnotation.clearWhenEmpty ?? "omit",
-          ...(formAnnotation.control === "switch"
-            ? { defaultBooleanValue: readFieldBooleanDefault(fieldSchema) }
-            : {}),
-        } satisfies ProviderSettingsFieldModel,
-      ];
-    });
 }
 
-export function readProviderConfigString(config: unknown, key: string): string {
-  if (config === null || typeof config !== "object") return "";
-  const value = (config as Record<string, unknown>)[key];
-  return typeof value === "string" ? value : "";
-}
+function ProviderCommandArguments({
+  value,
+  onChange,
+  managedReason,
+}: Pick<ProviderSettingsFormProps, "value" | "onChange"> & {
+  readonly managedReason: string | undefined;
+}) {
+  const args = configuredCommandArgs(value);
+  const [storedDraft, setDraft] = useState(() => seedRowsDraft(args, toCommandArgumentRows));
+  const draft = reconcileRowsDraft(storedDraft, args, commandArgumentsEqual, (incoming) =>
+    toCommandArgumentRows(incoming, storedDraft.rows),
+  );
+  if (draft !== storedDraft) setDraft(draft);
+  const rows = draft.rows;
+  const save = useSaveFeedback();
+  const unsaved = !commandArgumentsEqual(
+    rows.map((row) => row.value),
+    args,
+  );
 
-export function readProviderConfigBoolean(
-  config: unknown,
-  key: string,
-  defaultValue = false,
-): boolean {
-  if (config === null || typeof config !== "object") return defaultValue;
-  const value = (config as Record<string, unknown>)[key];
-  return typeof value === "boolean" ? value : defaultValue;
-}
+  const updateArguments = (nextRows: ReadonlyArray<ArgumentRow>) => {
+    const next = nextRows.map((row) => row.value);
+    setDraft({ rows: nextRows, seen: draft.seen, lastPublished: next });
+    const config =
+      value !== null && typeof value === "object" ? { ...(value as Record<string, unknown>) } : {};
+    save.track(onChange({ ...config, commandArgs: next }));
+  };
 
-export function nextProviderConfigWithFieldValue(
-  config: unknown,
-  field: ProviderSettingsFieldModel,
-  value: string | boolean,
-): Record<string, unknown> | undefined {
-  const base: Record<string, unknown> =
-    config !== null && typeof config === "object" ? { ...(config as Record<string, unknown>) } : {};
-
-  if (typeof value === "boolean") {
-    const emptyBooleanValue = field.defaultBooleanValue ?? false;
-    if (field.clearWhenEmpty === "omit" && value === emptyBooleanValue) {
-      delete base[field.key];
-    } else {
-      base[field.key] = value;
-    }
-    return Object.keys(base).length > 0 ? base : undefined;
-  }
-
-  const trimmed = value.trim();
-  if (field.clearWhenEmpty === "omit" && trimmed.length === 0) {
-    delete base[field.key];
-  } else {
-    base[field.key] = value;
-  }
-  return Object.keys(base).length > 0 ? base : undefined;
+  return (
+    <ArgumentRows
+      rows={rows}
+      onChange={updateArguments}
+      commitOnBlur
+      readOnly={managedReason !== undefined}
+    >
+      {({ title, description, addButton, list }) => (
+        <SettingsRow
+          title={
+            <>
+              {title}
+              <SaveMark
+                status={save.status === "failed" && !unsaved ? "idle" : save.status}
+                onRetry={() => updateArguments(rows)}
+              />
+            </>
+          }
+          description={description}
+          managed={managedReason}
+          control={addButton}
+        >
+          {list === null ? null : <div className="mt-3 pb-2">{list}</div>}
+        </SettingsRow>
+      )}
+    </ArgumentRows>
+  );
 }
 
 interface ProviderSettingsFormProps {
-  readonly definition: ProviderClientDefinition;
+  readonly definition: SettingsFormDefinition;
   readonly value: unknown;
   readonly idPrefix: string;
-  readonly variant: "card" | "dialog";
-  readonly onChange: (nextConfig: Record<string, unknown> | undefined) => void;
+  /** Returning whether the change was saved shows it beside the field. */
+  readonly onChange: (nextConfig: Record<string, unknown> | undefined) => SaveResult;
+  /** Config keys an administrator's policy pins, shown inert with the reason. */
+  readonly managed?: { readonly keys: ReadonlySet<string>; readonly reason: string } | undefined;
+  /** Where the secret providers offered for `SettingsSecretValue` fields are configured. */
+  readonly environmentId?: EnvironmentId | undefined;
+  /** Only the fields that decide how it signs in, or only the others. All without it. */
+  readonly part?: "signIn" | "launch" | undefined;
 }
 
-function FieldFrame(props: {
-  readonly variant: ProviderSettingsFormProps["variant"];
-  readonly children: ReactNode;
+function SecretSettingsControl({
+  field,
+  value,
+  inputId,
+  descriptionId,
+  environmentId,
+  onChange,
+}: {
+  readonly field: ProviderSettingsFieldModel;
+  readonly value: unknown;
+  readonly inputId: string;
+  readonly descriptionId: string | undefined;
+  readonly environmentId: EnvironmentId;
+  readonly onChange: ProviderSettingsFormProps["onChange"];
 }) {
-  if (props.variant === "card") {
-    return <div className="border-t border-border/60 px-4 py-3 sm:px-5">{props.children}</div>;
-  }
-  return <div className="grid gap-1.5">{props.children}</div>;
+  const sources = useSecretSources(environmentId);
+  const saved =
+    value !== null && typeof value === "object"
+      ? (value as Record<string, unknown>)[field.key]
+      : undefined;
+  const reference = isSecretReference(saved) ? saved : undefined;
+  const configured = reference !== undefined || (typeof saved === "string" && saved.length > 0);
+  return (
+    <div className={`flex items-start gap-2 ${WIDE_SETTINGS_CONTROL_CLASSNAME}`}>
+      <SecretSourceInput
+        id={inputId}
+        aria-describedby={descriptionId}
+        aria-label={field.label}
+        size="sm"
+        className="min-w-0 flex-1"
+        value={reference ?? ""}
+        configured={reference === undefined && configured}
+        sources={sources}
+        environmentId={environmentId}
+        onCommit={(next) => onChange(nextProviderConfigWithFieldValue(value, field, next))}
+        onSecretChange={(secret) =>
+          onChange(nextProviderConfigWithFieldValue(value, field, secret ?? ""))
+        }
+      />
+      {configured ? (
+        <ClearFieldButton
+          field={field.label}
+          onClick={() => onChange(nextProviderConfigWithFieldValue(value, field, ""))}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function ProviderSettingsSelect({
+  field,
+  value,
+  inputId,
+  size,
+  className,
+  onChange,
+}: {
+  readonly field: ProviderSettingsFieldModel;
+  readonly value: unknown;
+  readonly inputId: string;
+  readonly size: "sm" | "xs";
+  readonly className?: string | undefined;
+  readonly onChange: ProviderSettingsFormProps["onChange"];
+}) {
+  const options = field.options ?? [];
+  const fallback = options[0]?.value ?? "";
+  const current = readSelectValue(value, field.key, options);
+  const label = options.find((option) => option.value === current)?.label ?? current;
+  return (
+    <Select
+      value={current}
+      onValueChange={(next) => {
+        if (typeof next !== "string") return;
+        onChange(nextProviderConfigWithFieldValue(value, field, next === fallback ? "" : next));
+      }}
+    >
+      <SelectTrigger id={inputId} size={size} className={className} aria-label={field.label}>
+        <SelectValue>{label}</SelectValue>
+      </SelectTrigger>
+      <SelectPopup align="start" alignItemWithTrigger={false}>
+        {options.map((option) => (
+          <SelectItem key={option.value} value={option.value}>
+            {option.label}
+          </SelectItem>
+        ))}
+      </SelectPopup>
+    </Select>
+  );
+}
+
+function ProviderSettingsTextInput({
+  field,
+  value,
+  invalid,
+  inputId,
+  descriptionId,
+  onCommit,
+}: {
+  readonly field: ProviderSettingsFieldModel;
+  readonly value: string;
+  readonly invalid: boolean;
+  readonly inputId: string;
+  readonly descriptionId: string | undefined;
+  readonly onCommit: (next: string) => void;
+}) {
+  return (
+    <div
+      className={`flex flex-col gap-1 ${
+        field.short
+          ? "w-full min-w-0 @min-[32rem]/settings-row:w-56"
+          : WIDE_SETTINGS_CONTROL_CLASSNAME
+      }`}
+    >
+      <DraftInput
+        dir="ltr"
+        id={inputId}
+        aria-describedby={descriptionId}
+        size="sm"
+        className="w-full max-w-full"
+        type={field.control === "password" ? "password" : undefined}
+        autoComplete={field.control === "password" ? "off" : undefined}
+        value={value}
+        placeholder={field.placeholder}
+        onCommit={onCommit}
+        aria-invalid={invalid || undefined}
+        spellCheck={false}
+      />
+      {invalid ? (
+        <p role="alert" className="text-2xs text-destructive">
+          <T>Enter a valid value. It was not saved.</T>
+        </p>
+      ) : null}
+    </div>
+  );
 }
 
 interface ProviderSettingsFieldRowProps {
   readonly field: ProviderSettingsFieldModel;
   readonly value: unknown;
   readonly idPrefix: string;
-  readonly variant: ProviderSettingsFormProps["variant"];
   readonly onChange: ProviderSettingsFormProps["onChange"];
+  readonly managedReason?: string | undefined;
+  readonly environmentId: EnvironmentId | undefined;
 }
 
 function ProviderSettingsFieldRow({
   field,
   value,
   idPrefix,
-  variant,
   onChange,
+  managedReason,
+  environmentId,
 }: ProviderSettingsFieldRowProps) {
   const inputId = `${idPrefix}-${field.key}`;
-  const descriptionClassName =
-    variant === "card"
-      ? "mt-1 block text-xs text-muted-foreground"
-      : "text-[11px] text-muted-foreground";
-  const label = <span className="text-xs font-medium text-foreground">{field.label}</span>;
-  const description = field.description ? (
-    <span className={descriptionClassName}>{field.description}</span>
-  ) : null;
+  const save = useSaveFeedback();
+  const change = (next: Record<string, unknown> | undefined) => save.track(onChange(next));
+  const persisted = readProviderConfigString(value, field.key);
+  // Typed text the saved config does not have yet. It stays in the field until the config moves on.
+  const [storedAttempt, setAttempt] = useState<{
+    readonly persisted: string;
+    readonly text: string;
+    readonly invalid: boolean;
+  } | null>(null);
+  const attempt = storedAttempt?.persisted === persisted ? storedAttempt : null;
+  if (storedAttempt !== null && attempt === null) setAttempt(null);
+  const shownText =
+    attempt !== null && (attempt.invalid || save.status !== "idle") ? attempt.text : persisted;
+  const commitText = (text: string) => {
+    const clears = field.clearWhenEmpty === "omit" && text.trim().length === 0;
+    const invalid = !clears && field.accepts?.(text) === false;
+    setAttempt({ persisted, text, invalid });
+    if (invalid) save.track();
+    else change(nextProviderConfigWithFieldValue(value, field, text));
+  };
+  const failedText = save.status === "failed" ? attempt?.text : undefined;
+  const isText = field.control === "text" && !field.secret;
 
-  if (field.control === "switch") {
-    return (
-      <FieldFrame variant={variant}>
-        <div className="flex items-center justify-between gap-3">
-          <div className="min-w-0">
-            {label}
-            {description}
-          </div>
-          <Switch
-            checked={readProviderConfigBoolean(value, field.key, field.defaultBooleanValue)}
-            onCheckedChange={(checked) =>
-              onChange(nextProviderConfigWithFieldValue(value, field, Boolean(checked)))
-            }
-            aria-label={field.label}
+  const descriptionContent =
+    field.description || field.descriptionLink ? (
+      <>
+        {field.description}
+        {field.descriptionLink ? (
+          <>
+            {" "}
+            <InlineButton
+              render={
+                <a href={field.descriptionLink.href} target="_blank" rel="noreferrer noopener" />
+              }
+            >
+              {field.descriptionLink.label}
+              <ExternalLinkIcon aria-hidden className="size-3" />
+            </InlineButton>
+          </>
+        ) : null}
+      </>
+    ) : null;
+
+  const descriptionId = descriptionContent ? `${inputId}-description` : undefined;
+  const secretConfigured = field.secret === true && persisted.length > 0;
+  const control =
+    field.control === "switch" ? (
+      <Switch
+        checked={readProviderConfigBoolean(value, field.key, field.defaultBooleanValue)}
+        onCheckedChange={(checked) =>
+          change(nextProviderConfigWithFieldValue(value, field, Boolean(checked)))
+        }
+        aria-label={field.label}
+        aria-describedby={descriptionId}
+      />
+    ) : field.control === "select" ? (
+      <ProviderSettingsSelect
+        field={field}
+        value={value}
+        inputId={inputId}
+        size="sm"
+        className="w-full max-w-full @min-[32rem]/settings-row:w-56"
+        onChange={change}
+      />
+    ) : field.control === "textarea" ? (
+      <Textarea
+        dir="ltr"
+        id={inputId}
+        aria-describedby={descriptionId}
+        className="w-full max-w-full @min-[32rem]/settings-row:w-[min(24rem,50cqw)]"
+        value={readProviderConfigString(value, field.key)}
+        onChange={(event) =>
+          change(nextProviderConfigWithFieldValue(value, field, event.target.value))
+        }
+        placeholder={field.placeholder}
+        spellCheck={false}
+      />
+    ) : field.acceptsSecretReference && environmentId !== undefined ? (
+      <SecretSettingsControl
+        field={field}
+        value={value}
+        inputId={inputId}
+        descriptionId={descriptionId}
+        environmentId={environmentId}
+        onChange={change}
+      />
+    ) : field.secret ? (
+      <div className={`flex items-center gap-2 ${WIDE_SETTINGS_CONTROL_CLASSNAME}`}>
+        <SecretInput
+          id={inputId}
+          aria-describedby={descriptionId}
+          size="sm"
+          className="min-w-0 flex-1"
+          configured={secretConfigured}
+          value=""
+          onCommit={(next) => change(nextProviderConfigWithFieldValue(value, field, next))}
+        />
+        {secretConfigured ? (
+          <ClearFieldButton
+            field={field.label}
+            onClick={() => change(nextProviderConfigWithFieldValue(value, field, ""))}
           />
-        </div>
-      </FieldFrame>
+        ) : null}
+      </div>
+    ) : (
+      <ProviderSettingsTextInput
+        field={field}
+        value={shownText}
+        invalid={attempt?.invalid === true}
+        inputId={inputId}
+        descriptionId={descriptionId}
+        onCommit={commitText}
+      />
     );
-  }
 
-  if (field.control === "textarea") {
-    return (
-      <FieldFrame variant={variant}>
-        <label htmlFor={inputId} className={cn(variant === "card" && "block")}>
-          {label}
-          <Textarea
-            id={inputId}
-            className={cn(variant === "card" && "mt-1.5")}
-            value={readProviderConfigString(value, field.key)}
-            onChange={(event) =>
-              onChange(nextProviderConfigWithFieldValue(value, field, event.target.value))
-            }
-            placeholder={field.placeholder}
-            spellCheck={false}
-          />
-          {description}
-        </label>
-      </FieldFrame>
-    );
-  }
-
-  const type = field.control === "password" ? "password" : undefined;
   return (
-    <FieldFrame variant={variant}>
-      <label htmlFor={inputId} className={cn(variant === "card" && "block")}>
-        {label}
-        {variant === "card" ? (
-          <DraftInput
-            id={inputId}
-            className="mt-1.5"
-            type={type}
-            autoComplete={field.control === "password" ? "off" : undefined}
-            value={readProviderConfigString(value, field.key)}
-            onCommit={(next) => onChange(nextProviderConfigWithFieldValue(value, field, next))}
-            placeholder={field.placeholder}
-            spellCheck={false}
+    <SettingsRow
+      title={
+        <>
+          {field.control === "switch" ? (
+            field.label
+          ) : (
+            <label htmlFor={inputId}>{field.label}</label>
+          )}
+          <SaveMark
+            // Another client's write replaced the text that was not saved.
+            status={isText && save.status === "failed" && attempt === null ? "idle" : save.status}
+            onRetry={failedText === undefined ? undefined : () => commitText(failedText)}
           />
-        ) : (
-          <Input
-            id={inputId}
-            className="bg-background"
-            type={type}
-            autoComplete={field.control === "password" ? "off" : undefined}
-            value={readProviderConfigString(value, field.key)}
-            onChange={(event) =>
-              onChange(nextProviderConfigWithFieldValue(value, field, event.target.value))
-            }
-            placeholder={field.placeholder}
-            spellCheck={false}
-          />
-        )}
-        {description}
-      </label>
-    </FieldFrame>
+        </>
+      }
+      description={
+        descriptionContent ? <span id={descriptionId}>{descriptionContent}</span> : undefined
+      }
+      control={control}
+      managed={managedReason}
+    />
   );
 }
 
@@ -278,10 +431,19 @@ export function ProviderSettingsForm({
   definition,
   value,
   idPrefix,
-  variant,
   onChange,
+  managed,
+  environmentId,
+  part,
 }: ProviderSettingsFormProps) {
-  const fields = useMemo(() => deriveProviderSettingsFields(definition), [definition]);
+  const resolve = useMessages();
+  const fields = deriveProviderSettingsFields(definition, value ?? {}, resolve).filter(
+    (field) => part === undefined || (field.signIn === true) === (part === "signIn"),
+  );
+  const isLocalAcp =
+    part !== "signIn" &&
+    definition.driverKind === "acpRegistry" &&
+    readProviderConfigString(value, "source") === "local";
 
   if (fields.length === 0) {
     return null;
@@ -295,10 +457,18 @@ export function ProviderSettingsForm({
           field={field}
           value={value}
           idPrefix={idPrefix}
-          variant={variant}
           onChange={onChange}
+          managedReason={managed?.keys.has(field.key) ? managed.reason : undefined}
+          environmentId={environmentId}
         />
       ))}
+      {isLocalAcp ? (
+        <ProviderCommandArguments
+          value={value}
+          onChange={onChange}
+          managedReason={managed?.keys.has("commandArgs") ? managed.reason : undefined}
+        />
+      ) : null}
     </>
   );
 }

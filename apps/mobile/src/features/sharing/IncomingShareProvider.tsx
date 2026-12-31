@@ -1,7 +1,9 @@
-import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@notcodex/contracts";
-import { persistComposerAttachmentFile } from "../../lib/composerImages";
+import { errorDisplayMessage } from "@notcodex/client-runtime/errors";
+import * as Dialog from "../../components/ui/Dialog";
 import Constants from "expo-constants";
 import * as Crypto from "expo-crypto";
+import { EnvironmentId } from "@notcodex/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@notcodex/contracts/chatAttachment";
 import {
   clearSharedPayloads,
   getResolvedSharedPayloadsAsync,
@@ -9,41 +11,47 @@ import {
   type ResolvedSharePayload,
   type SharePayload,
 } from "expo-sharing";
-import React, { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
-import { Alert, AppState, Platform } from "react-native";
-import { CoalescingAsyncRerun } from "../../lib/coalescing-async-rerun";
-import { uuidv4 } from "../../lib/uuid";
+import { type M, getMessages, msg } from "gt-react-native";
+import * as Atom from "effect/reactivity/Atom";
+import { useSyncExternalStore } from "react";
+import { Platform } from "react-native";
+import { CommonActions } from "@react-navigation/native";
 
 import {
   buildIncomingShareDraft,
-  isShareFileUriUnderOwnedRoots,
+  isOwnedShareFileUri,
+  selectIncomingShareAttachmentsForServer,
   type IncomingShareDestination,
   type IncomingShareDraft,
 } from "./incoming-share-model";
+import { createIncomingSharePayloadReader } from "./incoming-share-native";
 import { IncomingShareInbox } from "./incoming-share-inbox";
-import { selectPendingIncomingShareId } from "./incoming-share-presentation";
+import { persistComposerAttachmentFile } from "../../lib/composerImages";
+import { subscribeAppActive } from "../../lib/appState";
+import { coalescedRun } from "../../lib/coalescedRun";
+import { rootNavigationRef } from "../../lib/rootNavigation";
+import { selectWorkspaceDetail } from "../layout/workspace/workspace-detail-selection";
+import { isDraftThreadRoute } from "../threads/thread-route-state";
+import { makeIncomingShareImports } from "../threads/incomingShareImport";
+import { liveNewTaskFlowKeys, newTaskFlowKey } from "../threads/new-task-flow-state";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { loadResizeImageAttachments } from "../../state/preferences";
+import { serverEnvironment } from "../../state/server";
+import {
+  getComposerDraftSnapshot,
+  mergeComposerDraftContent,
+  scheduleUnusedComposerAttachmentCleanup,
+  undoComposerDraftMerge,
+} from "../../state/use-composer-drafts";
+import {
+  EMPTY_INCOMING_SHARE_PRESENTATION_STATE,
+  transitionIncomingSharePresentation,
+} from "./incoming-share-presentation";
 import {
   loadIncomingShareDrafts,
   removeIncomingShareDraft,
   writeIncomingShareDraft,
 } from "./incoming-share-storage";
-
-type IncomingShareContextValue = {
-  readonly pendingShare: IncomingShareDraft | null;
-  readonly isLoading: boolean;
-  readonly error: Error | null;
-  readonly getShare: (shareId: string) => IncomingShareDraft | null;
-  readonly reserveShare: (shareId: string, destination: IncomingShareDestination) => Promise<void>;
-  readonly releaseShareReservation: (
-    shareId: string,
-    expectedDestination: IncomingShareDestination,
-  ) => Promise<void>;
-  readonly consumeShare: (shareId: string) => Promise<void>;
-  readonly dismissShare: (shareId: string) => Promise<void>;
-  readonly refresh: () => Promise<void>;
-};
-
-const IncomingShareContext = React.createContext<IncomingShareContextValue | null>(null);
 
 function receiveSharingEnabled(): boolean {
   if (Platform.OS === "android") {
@@ -55,17 +63,22 @@ function receiveSharingEnabled(): boolean {
   return Constants.expoConfig?.extra?.iosPersonalTeamBuild !== true;
 }
 
-async function resolvedPayloadsForImages(): Promise<ReadonlyArray<ResolvedSharePayload>> {
-  // Resolution supplies the authoritative MIME type and an app-readable file
-  // on Android. A transient failure must abort ingestion so the native payload
-  // remains available for the provider's next refresh instead of being
-  // misclassified as unsupported and acknowledged.
-  return getResolvedSharedPayloadsAsync();
+const getIncomingSharePayloads = createIncomingSharePayloadReader({
+  platform: Platform.OS,
+  readPayloads: getSharedPayloads,
+});
+
+async function resolvedPayloadsForFiles(): Promise<ReadonlyArray<ResolvedSharePayload>> {
+  try {
+    return await getResolvedSharedPayloadsAsync();
+  } catch (error) {
+    // Raw iOS copied file URLs remain usable; Android's File API can read content URIs when resolution fails.
+    console.warn("[incoming-share] could not resolve shared file metadata", error);
+    return [];
+  }
 }
 
-async function incomingShareReplayKeyForPayloads(
-  payloads: ReadonlyArray<SharePayload>,
-): Promise<string> {
+async function incomingShareIdForPayloads(payloads: ReadonlyArray<SharePayload>): Promise<string> {
   const fingerprint = JSON.stringify(
     payloads.map((payload) => ({
       shareType: payload.shareType,
@@ -74,7 +87,7 @@ async function incomingShareReplayKeyForPayloads(
     })),
   );
   const digest = await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, fingerprint);
-  return `share-replay-${digest}`;
+  return `share-${digest}`;
 }
 
 async function readBase64(uri: string): Promise<string> {
@@ -87,19 +100,25 @@ async function readFileSize(uri: string): Promise<number | null> {
   return new File(uri).size ?? null;
 }
 
-async function removeOwnedFile(uri: string): Promise<void> {
+/** `persisted` marks a copy this app saved itself, which needs no ownership check. */
+async function removeOwnedFile(uri: string, persisted = false): Promise<void> {
   if (!uri.startsWith("file:")) {
     return;
   }
   try {
     const { File, Paths } = await import("expo-file-system");
-    // Only the native cache and share extension contain temporary inputs.
-    // Saved attachments in Documents are released by the reference scan.
-    const ownedRootUris = [
-      Paths.cache.uri,
-      ...Object.values(Paths.appleSharedContainers ?? {}).map((directory) => directory.uri),
-    ];
-    if (!isShareFileUriUnderOwnedRoots(uri, ownedRootUris)) {
+    // Delete only app-owned files; iOS open-in-place shares can reference the sender's original.
+    const owned =
+      persisted ||
+      isOwnedShareFileUri(uri, {
+        platform: Platform.OS,
+        cacheUri: Paths.cache.uri,
+        otherRootUris: [
+          Paths.document.uri,
+          ...Object.values(Paths.appleSharedContainers ?? {}).map((directory) => directory.uri),
+        ],
+      });
+    if (!owned) {
       return;
     }
     const file = new File(uri);
@@ -111,97 +130,83 @@ async function removeOwnedFile(uri: string): Promise<void> {
   }
 }
 
-function isFileShare(payload: SharePayload) {
-  return payload.shareType !== "text" && payload.shareType !== "url";
-}
-async function resolveImages(payloads: ReadonlyArray<SharePayload>) {
-  // Resolving generic Android files can copy an unbounded stream. Use the
-  // bounded reader for those URIs and retain image resolution for photo shares.
-  return payloads.some((p) => p.shareType === "image") &&
-    !payloads.some((p) => isFileShare(p) && p.shareType !== "image")
-    ? resolvedPayloadsForImages()
-    : [];
-}
-
-async function prepareReplayedImagePayloadCleanup(
-  payloads: ReadonlyArray<SharePayload>,
-): Promise<() => Promise<void>> {
+async function removeReplayedPayloadFiles(payloads: ReadonlyArray<SharePayload>): Promise<void> {
   const uris = new Set<string>();
   for (const payload of payloads) {
-    if (isFileShare(payload)) {
+    if (["image", "file", "audio", "video"].includes(payload.shareType)) {
       uris.add(payload.value);
     }
   }
   if (uris.size === 0) {
-    return async () => undefined;
+    return;
   }
-  const resolvedPayloads = await resolveImages(payloads);
+  const resolvedPayloads = payloads.some((payload) =>
+    ["file", "audio", "video"].includes(payload.shareType),
+  )
+    ? []
+    : await resolvedPayloadsForFiles();
   for (const payload of resolvedPayloads) {
-    if (isFileShare(payload) && payload.contentUri) {
+    if (["image", "file", "audio", "video"].includes(payload.shareType) && payload.contentUri) {
       uris.add(payload.contentUri);
     }
   }
-  return async () => {
-    await Promise.all([...uris].map(removeOwnedFile));
-  };
+  await Promise.all([...uris].map((uri) => removeOwnedFile(uri)));
 }
 
-// Keep one operation queue across provider remounts (including development
-// Strict Mode remounts) so two app lifecycle notifications cannot ingest the
-// same native handoff independently.
+// Share the queue across remounts so lifecycle notifications cannot ingest one handoff twice.
 const incomingShareInbox = new IncomingShareInbox({
   loadDrafts: loadIncomingShareDrafts,
   writeDraft: writeIncomingShareDraft,
   removeDraft: removeIncomingShareDraft,
-  getPayloads: getSharedPayloads,
+  getPayloads: getIncomingSharePayloads,
   clearPayloads: clearSharedPayloads,
   buildDraft: async ({ payloads, id, createdAt }) => {
     const cleanupUris = new Set<string>();
-    const copied = new Set<string>();
-    const resolvedPayloads = await resolveImages(payloads);
+    const persistedUris = new Set<string>();
+    const hasGenericFilePayload = payloads.some((payload) =>
+      ["file", "audio", "video"].includes(payload.shareType),
+    );
+    const resolvedPayloads =
+      !hasGenericFilePayload && payloads.some((payload) => payload.shareType === "image")
+        ? await resolvedPayloadsForFiles()
+        : [];
     const draft = await buildIncomingShareDraft({
       payloads,
       resolvedPayloads,
       fileReader: {
         readBase64,
-        readSize: readFileSize,
         persistFile: async (uri, name) => {
-          const result = await persistComposerAttachmentFile(
+          const persistedUri = await persistComposerAttachmentFile(
             uri,
             name,
             PROVIDER_SEND_TURN_MAX_FILE_BYTES,
           );
-          copied.add(result);
-          return result;
+          persistedUris.add(persistedUri);
+          return persistedUri;
         },
-        removeOwnedFile: async (uri) => {
-          if (copied.has(uri)) {
-            const { removePersistedComposerAttachmentFile } =
-              await import("../../lib/composerImages");
-            await removePersistedComposerAttachmentFile(uri);
-            return;
-          }
+        readSize: readFileSize,
+        removeOwnedFile: (uri) => {
           cleanupUris.add(uri);
         },
       },
       id,
       createdAt,
+      resizeImages: await loadResizeImageAttachments(),
     });
     return {
       draft,
-      cleanupUncommitted: async () => {
-        const { releaseUnusedComposerAttachmentFiles } =
-          await import("../../state/use-composer-drafts");
-        await releaseUnusedComposerAttachmentFiles(draft.attachments);
-      },
       cleanup: async () => {
-        await Promise.all([...cleanupUris].map(removeOwnedFile));
+        await Promise.all(
+          [...cleanupUris].map((uri) => removeOwnedFile(uri, persistedUris.has(uri))),
+        );
+      },
+      rollback: async () => {
+        await Promise.all([...persistedUris].map((uri) => removeOwnedFile(uri, true)));
       },
     };
   },
-  prepareReplayedPayloadCleanup: prepareReplayedImagePayloadCleanup,
-  replayKeyForPayloads: incomingShareReplayKeyForPayloads,
-  nextShareId: () => `share-${uuidv4()}`,
+  cleanupReplayedPayloads: removeReplayedPayloadFiles,
+  idForPayloads: incomingShareIdForPayloads,
   now: () => new Date().toISOString(),
   onClearError: (error) => {
     console.warn("[incoming-share] could not acknowledge native payload", error);
@@ -211,187 +216,234 @@ const incomingShareInbox = new IncomingShareInbox({
   },
 });
 
-export function IncomingShareProvider(props: React.PropsWithChildren) {
+interface IncomingShareSnapshot {
+  readonly drafts: ReadonlyArray<IncomingShareDraft>;
+  readonly isLoading: boolean;
+}
+
+let snapshot: IncomingShareSnapshot = { drafts: [], isLoading: true };
+const snapshotListeners = new Set<() => void>();
+let presentation = EMPTY_INCOMING_SHARE_PRESENTATION_STATE;
+
+// A share that arrives while a new-task draft is on screen goes into that draft, by its flow key.
+const handedSharesAtom = Atom.make<Readonly<Record<string, string>>>({}).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("mobile:incoming-share-handed"),
+);
+
+/** The share handed to the open draft of `flowKey`, if any. */
+export const handedShareIdAtom = Atom.family((flowKey: string) =>
+  Atom.make((get) => get(handedSharesAtom)[flowKey] ?? null).pipe(
+    Atom.withLabel("mobile:incoming-share-handed:flow"),
+  ),
+);
+
+export const noHandedShareIdAtom = Atom.make<string | null>(null).pipe(
+  Atom.withLabel("mobile:incoming-share-handed:none"),
+);
+
+function isPendingShare(shareId: string | undefined): boolean {
+  return shareId !== undefined && snapshot.drafts.some((draft) => draft.id === shareId);
+}
+
+/** Hands the oldest pending share to the draft on screen once that draft's own imports finished. */
+function handPendingShareToOpenDraft(route: { readonly key: string; readonly params?: object }) {
+  const pendingShareId = snapshot.drafts[0]?.id;
+  const flowKey = newTaskFlowKey(route);
+  if (pendingShareId === undefined || flowKey === undefined) return;
+  const draft = (route.params as { draft?: { incomingShareId?: string | string[] } }).draft;
+  const routeShareId = Array.isArray(draft?.incomingShareId)
+    ? draft.incomingShareId[0]
+    : draft?.incomingShareId;
+  const handed = appAtomRegistry.get(handedSharesAtom);
+  if (isPendingShare(routeShareId) || isPendingShare(handed[flowKey])) return;
+  if (Object.values(handed).includes(pendingShareId)) return;
+  appAtomRegistry.set(handedSharesAtom, { ...handed, [flowKey]: pendingShareId });
+}
+
+function publish(drafts: ReadonlyArray<IncomingShareDraft>) {
+  snapshot = { drafts, isLoading: false };
+  for (const listener of snapshotListeners) listener();
+  presentPendingIncomingShare();
+}
+
+function subscribeIncomingShares(onChange: () => void) {
+  snapshotListeners.add(onChange);
+  return () => {
+    snapshotListeners.delete(onChange);
+  };
+}
+
+function getIncomingShareSnapshot() {
+  return snapshot;
+}
+
+function reportRefreshFailure(cause: unknown, m: M) {
+  console.warn(
+    "[incoming-share] refresh failed",
+    cause,
+    cause instanceof Error ? cause.cause : null,
+  );
+  const message =
+    cause instanceof Error
+      ? (errorDisplayMessage(cause, m) ?? cause.message)
+      : m(msg("Could not import shared content."));
+  Dialog.alert(m(msg("Could not import shared content")), message, [
+    { text: m(msg("Dismiss")), style: "cancel" },
+    { text: m(msg("Retry")), onPress: () => void refreshIncomingShares() },
+  ]);
+}
+
+// A resume while a refresh runs may carry a native handoff that refresh already
+// passed, so it queues one more refresh instead of joining the running one.
+const refreshIncomingShares = coalescedRun(async () => {
   const enabled = receiveSharingEnabled();
-  const [drafts, setDrafts] = useState<ReadonlyArray<IncomingShareDraft>>([]);
-  const [dismissedShareIds, setDismissedShareIds] = useState<ReadonlySet<string>>(() => new Set());
-  const [isLoading, setIsLoading] = useState(true);
-  const [error, setError] = useState<Error | null>(null);
-  const refreshCoordinatorRef = useRef(new CoalescingAsyncRerun());
-  const mountedRef = useRef(false);
+  try {
+    publish(await incomingShareInbox.refresh({ ingestNative: enabled }));
+  } catch (cause) {
+    const persisted = await incomingShareInbox.refresh({ ingestNative: false }).catch(() => null);
+    publish(persisted ?? snapshot.drafts);
+    reportRefreshFailure(cause, await getMessages());
+  }
+});
 
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
-
-  const refresh = useCallback(async () => {
-    return refreshCoordinatorRef.current.run(async () => {
-      try {
-        const snapshot = await incomingShareInbox.refresh({ ingestNative: enabled });
-        if (mountedRef.current) {
-          setDrafts(snapshot);
-          setError(null);
-        }
-      } catch (cause) {
-        const persisted = await incomingShareInbox
-          .refresh({ ingestNative: false })
-          .catch(() => null);
-        if (mountedRef.current) {
-          if (persisted) {
-            setDrafts(persisted);
-          }
-          setError(cause instanceof Error ? cause : new Error("Could not import shared content."));
-        }
-      }
-    });
-  }, [enabled]);
-
-  useEffect(() => {
-    void refresh().finally(() => {
-      if (mountedRef.current) {
-        setIsLoading(false);
-      }
-    });
-  }, [refresh]);
-
-  const refreshOnAppActive = useEffectEvent(() => {
-    void refresh();
+/**
+ * Opens the oldest pending share as a new-task draft unless the user already
+ * dismissed it. Runs whenever the inbox or the root navigation state changes.
+ */
+export function presentPendingIncomingShare(): void {
+  if (!rootNavigationRef.isReady()) return;
+  const state = rootNavigationRef.getRootState();
+  if (!state) return;
+  const route = state.routes[state.index];
+  if (route && isDraftThreadRoute(route)) handPendingShareToOpenDraft(route);
+  const transition = transitionIncomingSharePresentation(presentation, {
+    isShareSheetPresented: isDraftThreadRoute(state.routes[state.index]),
+    pendingShareId: snapshot.drafts[0]?.id ?? null,
   });
-
-  useEffect(() => {
-    if (!enabled) {
-      return;
-    }
-    const subscription = AppState.addEventListener("change", (state) => {
-      if (state === "active") {
-        refreshOnAppActive();
-      }
-    });
-    return () => subscription.remove();
-  }, [enabled]);
-
-  useEffect(() => {
-    if (!error) {
-      return;
-    }
-    Alert.alert("Could not import shared content", error.message, [
-      { text: "Dismiss", style: "cancel", onPress: () => setError(null) },
-      {
-        text: "Retry",
-        onPress: () => {
-          setError(null);
-          void refresh();
-        },
-      },
-    ]);
-  }, [error, refresh]);
-
-  const consumeShare = useCallback(async (shareId: string) => {
-    const snapshot = await incomingShareInbox.consume(shareId);
-    if (mountedRef.current) {
-      setDrafts(snapshot);
-    }
-  }, []);
-  const reserveShare = useCallback(
-    async (shareId: string, destination: IncomingShareDestination) => {
-      const snapshot = await incomingShareInbox.reserve(shareId, destination);
-      if (mountedRef.current) {
-        setDrafts(snapshot);
-      }
-    },
-    [],
-  );
-  const releaseShareReservation = useCallback(
-    async (shareId: string, expectedDestination: IncomingShareDestination) => {
-      const snapshot = await incomingShareInbox.releaseReservation(shareId, expectedDestination);
-      if (mountedRef.current) {
-        setDrafts(snapshot);
-      }
-    },
-    [],
-  );
-  const getShare = useCallback(
-    (shareId: string) => drafts.find((draft) => draft.id === shareId) ?? null,
-    [drafts],
-  );
-  const dismissShare = useCallback(async (shareId: string) => {
-    setDismissedShareIds((current) => {
-      if (current.has(shareId)) {
-        return current;
-      }
-      const next = new Set(current);
-      next.add(shareId);
-      return next;
-    });
-    try {
-      const snapshot = await incomingShareInbox.discard(shareId);
-      if (mountedRef.current) {
-        setDrafts(snapshot);
-        setDismissedShareIds((current) => {
-          const next = new Set(current);
-          next.delete(shareId);
-          return next;
-        });
-      }
-    } catch (cause) {
-      if (mountedRef.current) {
-        setDismissedShareIds((current) => {
-          const next = new Set(current);
-          next.delete(shareId);
-          return next;
-        });
-        setError(
-          cause instanceof Error
-            ? cause
-            : new Error("The dismissed shared content could not be removed."),
-        );
-      }
-      throw cause;
-    }
-  }, []);
-  const pendingShareId = selectPendingIncomingShareId(
-    drafts.map((draft) => draft.id),
-    dismissedShareIds,
-  );
-  const pendingShare = pendingShareId ? (getShare(pendingShareId) ?? null) : null;
-
-  const value = useMemo<IncomingShareContextValue>(
-    () => ({
-      pendingShare,
-      isLoading,
-      error,
-      getShare,
-      releaseShareReservation,
-      reserveShare,
-      consumeShare,
-      dismissShare,
-      refresh,
+  presentation = transition.state;
+  if (!transition.shareIdToPresent) return;
+  // An interrupted import can only finish in the project it reserved.
+  const destination = snapshot.drafts[0]?.destination;
+  rootNavigationRef.dispatch(
+    selectWorkspaceDetail({
+      name: "Thread",
+      params: { draft: { ...destination, incomingShareId: transition.shareIdToPresent } },
     }),
-    [
-      consumeShare,
-      dismissShare,
-      error,
-      getShare,
-      isLoading,
-      pendingShare,
-      refresh,
-      releaseShareReservation,
-      reserveShare,
-    ],
-  );
-
-  return (
-    <IncomingShareContext.Provider value={value}>{props.children}</IncomingShareContext.Provider>
   );
 }
 
-export function useIncomingShare(): IncomingShareContextValue {
-  const value = React.use(IncomingShareContext);
-  if (value === null) {
-    throw new Error("useIncomingShare must be used within IncomingShareProvider.");
+/** App-lifetime: loads the inbox and re-ingests native handoffs on every resume. */
+export function startIncomingShareInbox(): () => void {
+  void refreshIncomingShares();
+  return receiveSharingEnabled()
+    ? subscribeAppActive(() => void refreshIncomingShares())
+    : () => {};
+}
+
+async function consumeShare(shareId: string) {
+  publish(await incomingShareInbox.consume(shareId));
+}
+
+async function reserveShare(shareId: string, destination: IncomingShareDestination) {
+  publish(await incomingShareInbox.reserve(shareId, destination));
+}
+
+async function releaseShareReservation(
+  shareId: string,
+  expectedDestination: IncomingShareDestination,
+) {
+  publish(await incomingShareInbox.releaseReservation(shareId, expectedDestination));
+}
+
+/** Moves shares into new-task drafts; see makeIncomingShareImports. */
+export const incomingShareImports = makeIncomingShareImports({
+  registry: appAtomRegistry,
+  getShare: (shareId) => snapshot.drafts.find((draft) => draft.id === shareId) ?? null,
+  reserve: reserveShare,
+  release: releaseShareReservation,
+  consume: consumeShare,
+  readDraft: getComposerDraftSnapshot,
+  undoMerge: undoComposerDraftMerge,
+  mergeIntoDraft: mergeComposerDraftContent,
+  selectAttachments: (share, environmentId, m) =>
+    selectIncomingShareAttachmentsForServer(
+      {
+        attachments: share.attachments,
+        serverConfig: appAtomRegistry.get(
+          serverEnvironment.configValueAtom(EnvironmentId.make(environmentId)),
+        ),
+      },
+      m,
+    ),
+  releaseUnusedAttachments: scheduleUnusedComposerAttachmentCleanup,
+  onWarnings: async (warnings) => {
+    const m = await getMessages();
+    Dialog.alert(m(msg("Some shared content was skipped")), warnings.join("\n"));
+  },
+  onImportFailure: async (target, error) => {
+    const m = await getMessages();
+    Dialog.alert(
+      m(msg("Could not import shared content")),
+      error instanceof Error
+        ? (errorDisplayMessage(error, m) ?? error.message)
+        : m(msg("The shared content could not be saved.")),
+      [
+        {
+          text: m(msg("Cancel import")),
+          style: "cancel",
+          onPress: () => void incomingShareImports.cancel(target),
+        },
+        { text: m(msg("Retry")), onPress: () => incomingShareImports.retry(target) },
+      ],
+      { cancelable: false },
+    );
+  },
+  onCancelFailure: async (target, error) => {
+    const m = await getMessages();
+    Dialog.alert(
+      m(msg("Could not cancel import")),
+      error instanceof Error
+        ? (errorDisplayMessage(error, m) ?? error.message)
+        : m(msg("The shared content could not be restored safely.")),
+      [
+        { text: m(msg("Retry import")), onPress: () => incomingShareImports.retry(target) },
+        { text: m(msg("Retry cancel")), onPress: () => void incomingShareImports.cancel(target) },
+      ],
+      { cancelable: false },
+    );
+  },
+  leave: (target) => {
+    rootNavigationRef.dispatch({
+      ...CommonActions.goBack(),
+      source: target.routeKey,
+      target: rootNavigationRef.getRootState()?.key,
+    });
+  },
+});
+
+/** Abandons the share imports of draft routes that left the stack. */
+export function pruneIncomingShareImports(state: Parameters<typeof liveNewTaskFlowKeys>[0]) {
+  const live = liveNewTaskFlowKeys(state);
+  void incomingShareImports.prune(live);
+  const handed = appAtomRegistry.get(handedSharesAtom);
+  if (Object.keys(handed).some((flowKey) => !live.has(flowKey))) {
+    appAtomRegistry.set(
+      handedSharesAtom,
+      Object.fromEntries(Object.entries(handed).filter(([flowKey]) => live.has(flowKey))),
+    );
   }
-  return value;
+}
+
+export function useIncomingShare() {
+  const { drafts, isLoading } = useSyncExternalStore(
+    subscribeIncomingShares,
+    getIncomingShareSnapshot,
+  );
+  return {
+    pendingShare: drafts[0] ?? null,
+    isLoading,
+    getShare: (shareId: string) => drafts.find((draft) => draft.id === shareId) ?? null,
+    releaseShareReservation,
+  };
 }

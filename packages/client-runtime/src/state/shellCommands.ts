@@ -1,5 +1,5 @@
-import { WS_METHODS } from "@notcodex/contracts";
-import { Atom } from "effect/unstable/reactivity";
+import { WS_METHODS } from "@notcodex/contracts/rpc";
+import * as Atom from "effect/reactivity/Atom";
 
 import { createEnvironmentRpcCommand } from "./runtime.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";

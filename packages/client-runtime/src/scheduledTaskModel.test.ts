@@ -1,44 +1,133 @@
-import { ProviderInstanceId } from "@notcodex/contracts";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@effect/vitest";
+import { ProjectId } from "@notcodex/contracts/baseSchemas";
+import { ANTIGRAVITY_DEFAULT_MODEL } from "@notcodex/contracts/model";
+import { ProviderInstanceId } from "@notcodex/contracts/providerInstance";
+import type { ServerConfig } from "@notcodex/contracts/server";
+import { DEFAULT_SERVER_SETTINGS } from "@notcodex/contracts/settings";
+
 import { scheduledTaskDefaultModel } from "./scheduledTaskModel.ts";
 
-const alpha = ProviderInstanceId.make("codex");
-const beta = ProviderInstanceId.make("codex_work");
-const catalog = [
-  { instanceId: alpha, models: [{ slug: "default", isDefault: true }], hiddenModels: [] },
-  { instanceId: beta, models: [{ slug: "first" }, { slug: "second" }], hiddenModels: ["hidden"] },
-];
-const project = {
-  instanceId: beta,
-  model: "second",
-  options: [{ id: "reasoningEffort", value: "high" }],
-};
-const device = { instanceId: alpha, model: "default" };
-const hidden = { ...project, model: "hidden" };
+const codex = ProviderInstanceId.make("codex");
+const claude = ProviderInstanceId.make("claudeAgent");
+const projectId = ProjectId.make("project");
 
-describe("scheduled task model", () => {
-  it("preserves project instance and options before consulting the device", () => {
-    expect(scheduledTaskDefaultModel(catalog, project, device)).toEqual(project);
+const provider = (instanceId: ProviderInstanceId, models: ReadonlyArray<object>, extra = {}) => ({
+  instanceId,
+  driver: instanceId === codex ? "codex" : "claudeAgent",
+  enabled: true,
+  installed: true,
+  status: "ready",
+  auth: { status: "authenticated" },
+  models: models.map((model) => ({ isCustom: false, capabilities: null, ...model })),
+  ...extra,
+});
+
+describe("scheduledTaskDefaultModel", () => {
+  const projectSelection = { instanceId: codex, model: "project-model" };
+  const config = {
+    settings: {
+      ...DEFAULT_SERVER_SETTINGS,
+      defaultModelSelection: { instanceId: codex, model: "environment-model" },
+    },
+    providers: [
+      provider(codex, [
+        { slug: "environment-model", name: "Environment" },
+        { slug: "project-model", name: "Project" },
+      ]),
+    ],
+  } as unknown as ServerConfig;
+
+  it("prefers the project's configured model", () => {
+    expect(
+      scheduledTaskDefaultModel(config, { id: projectId, defaultModelSelection: projectSelection }),
+    ).toEqual(projectSelection);
+    const overridden = {
+      ...config,
+      settings: {
+        ...config.settings,
+        projectSettingsOverrides: { [projectId]: { defaultModelSelection: projectSelection } },
+      },
+    };
+    expect(scheduledTaskDefaultModel(overridden, { id: projectId })).toEqual(projectSelection);
   });
-  it("prefers an available device choice over a hidden or missing project choice", () => {
-    expect(scheduledTaskDefaultModel(catalog, hidden, device)).toEqual(device);
-    expect(scheduledTaskDefaultModel(catalog, null, device)).toEqual(device);
-    expect(scheduledTaskDefaultModel(catalog, { ...project, model: "missing" }, device)).toEqual(
-      device,
-    );
+
+  it("keeps a default model saved as the alias of the provider's default", () => {
+    const antigravity = ProviderInstanceId.make("antigravity");
+    const saved = { instanceId: antigravity, model: ANTIGRAVITY_DEFAULT_MODEL };
+    const withAlias = {
+      settings: {
+        ...DEFAULT_SERVER_SETTINGS,
+        defaultModelSelection: saved,
+        providerInstances: { [antigravity]: { driver: "antigravity", enabled: true } },
+      },
+      providers: [
+        {
+          ...provider(antigravity, [
+            { slug: "gemini-4-carbon", isDefault: true, aliases: [ANTIGRAVITY_DEFAULT_MODEL] },
+          ]),
+          driver: "antigravity",
+        },
+      ],
+    } as unknown as ServerConfig;
+    expect(scheduledTaskDefaultModel(withAlias, null)).toEqual(saved);
   });
-  it("keeps a hidden default on its instance without copying its options", () => {
-    expect(scheduledTaskDefaultModel(catalog, hidden, null)).toEqual({
-      instanceId: beta,
-      model: "first",
+
+  // Clients drifted on these: Nitro kept a signed-out default, web offered hidden models.
+  it("skips defaults and models a new task could not run or the picker hides", () => {
+    const drifted = {
+      settings: {
+        ...DEFAULT_SERVER_SETTINGS,
+        defaultModelSelection: { instanceId: claude, model: "opus" },
+        providerModelPreferences: { [codex]: { hiddenModels: ["hidden"], modelOrder: [] } },
+      },
+      providers: [
+        provider(claude, [{ slug: "opus" }], { auth: { status: "unauthenticated" } }),
+        provider(codex, [
+          { slug: "legacy", isLegacy: true },
+          { slug: "hidden", isDefault: true },
+          { slug: "listed" },
+        ]),
+      ],
+    } as unknown as ServerConfig;
+    expect(scheduledTaskDefaultModel(drifted, null)).toEqual({
+      instanceId: codex,
+      model: "listed",
     });
-    expect(scheduledTaskDefaultModel(catalog, null, hidden)).toEqual({
-      instanceId: beta,
-      model: "first",
-    });
   });
-  it("uses the first listed default and handles an empty catalog", () => {
-    expect(scheduledTaskDefaultModel(catalog.toReversed(), null, null)).toEqual(device);
-    expect(scheduledTaskDefaultModel([], project, device)).toBeNull();
+
+  it("skips a saved default the user hid, unless it is a custom model", () => {
+    const withSavedDefault = (isCustom: boolean) =>
+      ({
+        settings: {
+          ...DEFAULT_SERVER_SETTINGS,
+          defaultModelSelection: { instanceId: codex, model: "hidden" },
+          providerModelPreferences: { [codex]: { hiddenModels: ["hidden"], modelOrder: [] } },
+        },
+        providers: [
+          provider(claude, [{ slug: "other-provider", isDefault: true }]),
+          provider(codex, [
+            { slug: "hidden", isCustom },
+            { slug: "listed", isDefault: true },
+          ]),
+        ],
+      }) as unknown as ServerConfig;
+    expect(scheduledTaskDefaultModel(withSavedDefault(true), null)?.model).toBe("hidden");
+    expect(scheduledTaskDefaultModel(withSavedDefault(false), null)?.model).toBe("listed");
+  });
+
+  it("keeps a hidden default saved as a custom model before the provider reports it", () => {
+    const customModels = ["gpt-team"];
+    const beforeRefresh = {
+      settings: {
+        ...DEFAULT_SERVER_SETTINGS,
+        defaultModelSelection: { instanceId: codex, model: "gpt-team" },
+        providerModelPreferences: { [codex]: { hiddenModels: ["gpt-team"], modelOrder: [] } },
+        providerInstances: {
+          [codex]: { driver: "codex", enabled: true, config: { customModels } },
+        },
+      },
+      providers: [provider(codex, [{ slug: "gpt-other", isDefault: true }])],
+    } as unknown as ServerConfig;
+    expect(scheduledTaskDefaultModel(beforeRefresh, null)?.model).toBe("gpt-team");
   });
 });

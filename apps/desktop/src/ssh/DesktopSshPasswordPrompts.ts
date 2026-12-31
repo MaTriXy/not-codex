@@ -1,8 +1,10 @@
-import type { DesktopSshPasswordPromptRequest } from "@notcodex/contracts";
-import { DesktopSshPasswordPromptResolutionInputSchema } from "@notcodex/contracts";
+import {
+  type DesktopSshPasswordPromptRequest,
+  DesktopSshPasswordPromptResolutionInputSchema,
+} from "@notcodex/contracts/ipc";
 import type { SshPasswordRequest } from "@notcodex/ssh/auth";
 import * as Context from "effect/Context";
-import * as Crypto from "effect/Crypto";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -13,7 +15,10 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
-import { SSH_PASSWORD_PROMPT_CHANNEL } from "../ipc/channels.ts";
+import {
+  SSH_PASSWORD_PROMPT_CHANNEL,
+  SSH_PASSWORD_PROMPT_SETTLED_CHANNEL,
+} from "../ipc/channels.ts";
 
 const DEFAULT_SSH_PASSWORD_PROMPT_TIMEOUT_MS = 3 * 60 * 1000;
 
@@ -24,7 +29,7 @@ const DesktopSshPromptWindowAvailabilityStage = Schema.Literals([
   "before-request",
   "before-presentation",
   "after-send",
-  "after-restore",
+  "after-reveal",
 ]);
 
 const DesktopSshPromptPresentationOperation = Schema.Literals([
@@ -33,15 +38,13 @@ const DesktopSshPromptPresentationOperation = Schema.Literals([
   "register-window-close-listener",
   "send-prompt-request",
   "check-window-after-send",
-  "check-window-minimized",
-  "restore-window",
-  "check-window-after-restore",
-  "focus-window",
+  "check-window-after-reveal",
   "remove-window-close-listener",
+  "send-prompt-settled",
 ]);
 type DesktopSshPromptPresentationOperation = typeof DesktopSshPromptPresentationOperation.Type;
 
-export class DesktopSshPromptRequestIdGenerationError extends Schema.TaggedErrorClass<DesktopSshPromptRequestIdGenerationError>()(
+export class DesktopSshPromptRequestIdGenerationError extends Schema.TaggedError<DesktopSshPromptRequestIdGenerationError>()(
   "DesktopSshPromptRequestIdGenerationError",
   {
     destination: Schema.String,
@@ -53,7 +56,7 @@ export class DesktopSshPromptRequestIdGenerationError extends Schema.TaggedError
   }
 }
 
-export class DesktopSshPromptWindowUnavailableError extends Schema.TaggedErrorClass<DesktopSshPromptWindowUnavailableError>()(
+export class DesktopSshPromptWindowUnavailableError extends Schema.TaggedError<DesktopSshPromptWindowUnavailableError>()(
   "DesktopSshPromptWindowUnavailableError",
   {
     destination: Schema.String,
@@ -67,7 +70,7 @@ export class DesktopSshPromptWindowUnavailableError extends Schema.TaggedErrorCl
   }
 }
 
-export class DesktopSshPromptPresentationError extends Schema.TaggedErrorClass<DesktopSshPromptPresentationError>()(
+export class DesktopSshPromptPresentationError extends Schema.TaggedError<DesktopSshPromptPresentationError>()(
   "DesktopSshPromptPresentationError",
   {
     requestId: Schema.NullOr(Schema.String),
@@ -81,7 +84,7 @@ export class DesktopSshPromptPresentationError extends Schema.TaggedErrorClass<D
   }
 }
 
-export class DesktopSshPromptTimedOutError extends Schema.TaggedErrorClass<DesktopSshPromptTimedOutError>()(
+export class DesktopSshPromptTimedOutError extends Schema.TaggedError<DesktopSshPromptTimedOutError>()(
   "DesktopSshPromptTimedOutError",
   {
     requestId: Schema.String,
@@ -93,7 +96,7 @@ export class DesktopSshPromptTimedOutError extends Schema.TaggedErrorClass<Deskt
   }
 }
 
-export class DesktopSshPromptCancelledError extends Schema.TaggedErrorClass<DesktopSshPromptCancelledError>()(
+export class DesktopSshPromptCancelledError extends Schema.TaggedError<DesktopSshPromptCancelledError>()(
   "DesktopSshPromptCancelledError",
   {
     requestId: Schema.String,
@@ -105,7 +108,7 @@ export class DesktopSshPromptCancelledError extends Schema.TaggedErrorClass<Desk
   }
 }
 
-export class DesktopSshPromptWindowClosedError extends Schema.TaggedErrorClass<DesktopSshPromptWindowClosedError>()(
+export class DesktopSshPromptWindowClosedError extends Schema.TaggedError<DesktopSshPromptWindowClosedError>()(
   "DesktopSshPromptWindowClosedError",
   {
     requestId: Schema.String,
@@ -117,7 +120,7 @@ export class DesktopSshPromptWindowClosedError extends Schema.TaggedErrorClass<D
   }
 }
 
-export class DesktopSshPromptServiceStoppedError extends Schema.TaggedErrorClass<DesktopSshPromptServiceStoppedError>()(
+export class DesktopSshPromptServiceStoppedError extends Schema.TaggedError<DesktopSshPromptServiceStoppedError>()(
   "DesktopSshPromptServiceStoppedError",
   {
     requestId: Schema.String,
@@ -129,7 +132,7 @@ export class DesktopSshPromptServiceStoppedError extends Schema.TaggedErrorClass
   }
 }
 
-export class DesktopSshPromptInvalidRequestIdError extends Schema.TaggedErrorClass<DesktopSshPromptInvalidRequestIdError>()(
+export class DesktopSshPromptInvalidRequestIdError extends Schema.TaggedError<DesktopSshPromptInvalidRequestIdError>()(
   "DesktopSshPromptInvalidRequestIdError",
   {
     requestId: Schema.String,
@@ -140,7 +143,7 @@ export class DesktopSshPromptInvalidRequestIdError extends Schema.TaggedErrorCla
   }
 }
 
-export class DesktopSshPromptExpiredError extends Schema.TaggedErrorClass<DesktopSshPromptExpiredError>()(
+export class DesktopSshPromptExpiredError extends Schema.TaggedError<DesktopSshPromptExpiredError>()(
   "DesktopSshPromptExpiredError",
   {
     requestId: Schema.String,
@@ -163,10 +166,6 @@ export type DesktopSshPasswordPromptRequestError =
 export type DesktopSshPasswordPromptResolveError =
   | DesktopSshPromptInvalidRequestIdError
   | DesktopSshPromptExpiredError;
-
-export type DesktopSshPasswordPromptError =
-  | DesktopSshPasswordPromptRequestError
-  | DesktopSshPasswordPromptResolveError;
 
 export const DesktopSshPasswordPromptCancellation = Schema.Union([
   DesktopSshPromptCancelledError,
@@ -222,11 +221,12 @@ const failPending = (
   error: DesktopSshPasswordPromptRequestError,
 ) => Deferred.fail(pending.deferred, error).pipe(Effect.asVoid);
 
+/** @public */
 export const make = Effect.fn("desktop.sshPasswordPrompts.make")(function* (
   options: DesktopSshPasswordPromptsOptions = {},
 ) {
   const electronWindow = yield* ElectronWindow.ElectronWindow;
-  const crypto = yield* Crypto.Crypto;
+  const random = yield* SecureRandom.SecureRandom;
   const pendingRef = yield* Ref.make(new Map<string, PendingSshPasswordPrompt>());
   const passwordPromptTimeoutMs =
     options.passwordPromptTimeoutMs ?? DEFAULT_SSH_PASSWORD_PROMPT_TIMEOUT_MS;
@@ -310,7 +310,7 @@ export const make = Effect.fn("desktop.sshPasswordPrompts.make")(function* (
       });
     }
 
-    const requestId = yield* crypto.randomUUIDv4.pipe(
+    const requestId = yield* random.uuidV4().pipe(
       Effect.mapError(
         (cause) =>
           new DesktopSshPromptRequestIdGenerationError({
@@ -374,11 +374,22 @@ export const make = Effect.fn("desktop.sshPasswordPrompts.make")(function* (
             cause,
           }),
       });
+    // However the request ends, the window drops its prompt, so no ended prompt stays on screen.
+    const notifySettled = runPresentationOperation("send-prompt-settled", () => {
+      if (!window.value.isDestroyed()) {
+        window.value.webContents.send(SSH_PASSWORD_PROMPT_SETTLED_CHANNEL, requestId);
+      }
+    }).pipe(Effect.ignore);
     const cleanup = runPresentationOperation("remove-window-close-listener", () => {
       if (!window.value.isDestroyed()) {
         window.value.removeListener("closed", cancelOnWindowClosed);
       }
-    }).pipe(Effect.orDie, Effect.ensuring(removePending(pendingRef, requestId)), Effect.asVoid);
+    }).pipe(
+      Effect.orDie,
+      Effect.ensuring(removePending(pendingRef, requestId)),
+      Effect.ensuring(notifySettled),
+      Effect.asVoid,
+    );
     const waitForPassword = Deferred.await(deferred).pipe(
       Effect.timeoutOption(Duration.millis(passwordPromptTimeoutMs)),
       Effect.flatMap(
@@ -440,24 +451,19 @@ export const make = Effect.fn("desktop.sshPasswordPrompts.make")(function* (
             stage: "after-send",
           });
         }
-        const minimized = yield* runPresentationOperation("check-window-minimized", () =>
-          window.value.isMinimized(),
-        );
-        if (minimized) {
-          yield* runPresentationOperation("restore-window", () => window.value.restore());
-        }
-        const unavailableAfterRestore = yield* runPresentationOperation(
-          "check-window-after-restore",
+        // Best effort: Windows may refuse foreground focus, and the prompt can still be answered.
+        yield* electronWindow.reveal(window.value).pipe(Effect.ignoreCause);
+        const unavailableAfterReveal = yield* runPresentationOperation(
+          "check-window-after-reveal",
           () => window.value.isDestroyed(),
         );
-        if (unavailableAfterRestore) {
+        if (unavailableAfterReveal) {
           return yield* new DesktopSshPromptWindowUnavailableError({
             destination: input.destination,
             requestId,
-            stage: "after-restore",
+            stage: "after-reveal",
           });
         }
-        yield* runPresentationOperation("focus-window", () => window.value.focus());
         return yield* waitForPassword;
       }).pipe(Effect.catch(preferSubmittedPassword));
     }).pipe(Effect.ensuring(cleanup));

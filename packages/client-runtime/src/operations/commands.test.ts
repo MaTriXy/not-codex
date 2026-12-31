@@ -1,59 +1,86 @@
-import * as Stream from "effect/Stream";
 import {
+  CheckpointId,
+  CheckpointRef,
+  CheckpointScopeId,
   CommandId,
-  MessageId,
   EnvironmentId,
-  ORCHESTRATION_WS_METHODS,
-  OrchestrationDispatchCommandError,
+  MessageId,
+  NodeId,
   ProjectId,
-  ProviderInstanceId,
+  ProviderSessionId,
+  ProviderTurnId,
   RunId,
   ThreadId,
-  TurnId,
-  type ClientOrchestrationCommand,
-} from "@notcodex/contracts";
-import { describe, expect, it } from "@effect/vitest";
-import { RpcClientError } from "effect/unstable/rpc";
-import * as Socket from "effect/unstable/socket/Socket";
-import * as Crypto from "effect/Crypto";
+  TurnItemId,
+} from "@notcodex/contracts/baseSchemas";
+import {
+  ORCHESTRATION_V2_WS_METHODS,
+  type OrchestrationV2Command,
+  type OrchestrationV2GetThreadProjectionInput,
+  type OrchestrationV2ThreadLaunchInput,
+  type OrchestrationV2ThreadProjection,
+} from "@notcodex/contracts/orchestrationV2";
+import type { ProjectMutation } from "@notcodex/contracts/project";
+import { ProviderInstanceId, ProviderDriverKind } from "@notcodex/contracts/providerInstance";
+import { WS_METHODS } from "@notcodex/contracts/rpc";
+import { assert, describe, expect, it } from "@effect/vitest";
+import * as Cause from "effect/Cause";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as TestClock from "effect/testing/TestClock";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as RpcClientError from "effect/rpc/RpcClientError";
 
+import * as Connectivity from "../connection/connectivity.ts";
+import * as ConnectionDriver from "../connection/driver.ts";
 import {
-  type SupervisorConnectionState,
   AVAILABLE_CONNECTION_STATE,
+  ConnectionTransientError,
   PrimaryConnectionTarget,
   type PreparedConnection,
+  type SupervisorConnectionState,
 } from "../connection/model.ts";
+import { isUsedInBackground } from "../connection/backgroundUse.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import * as ConnectionWakeups from "../connection/wakeups.ts";
+import { isLostTransportCause } from "../rpc/client.ts";
 import * as RpcSession from "../rpc/session.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
+import { EnvironmentThreads } from "../state/environmentThreads.ts";
+import { EMPTY_ENVIRONMENT_THREAD_STATE } from "../state/threadState.ts";
 import {
-  archiveThread,
-  createProject,
-  createSideChat,
-  discardUnusedSideChat,
-  controlQueue,
-  cancelQueuedRun,
-  queueThreadMessage,
-  steerThreadMessage,
-  interruptRun,
-  settleThread,
-  deliverSideChatTurn,
+  v2MessageRow,
+  v2Now,
+  v2Projection,
+  v2ThreadId,
+} from "../state/orchestrationV2TestFixtures.ts";
+import { isAtomCommandOutcomeUnknown } from "../state/runtime.ts";
+import {
+  confirmSideChatTurn,
+  forkSideChat,
+  interruptThreadTurn,
+  promoteQueuedRun,
+  revertThreadCheckpoint,
+  resumeThreadQueue,
   startThreadTurn,
   stopThreadSession,
-  unsettleThread,
 } from "./commands.ts";
 
-const TEST_CRYPTO_LAYER = Layer.succeed(
-  Crypto.Crypto,
-  Crypto.make({
-    randomBytes: (size) => new Uint8Array(size),
-    digest: (_algorithm, data) => Effect.succeed(data),
-  }),
+const layerTestRandom = Layer.succeed(
+  SecureRandom.SecureRandom,
+  SecureRandom.make((size) => new Uint8Array(size)),
 );
+
+class Refused extends Schema.TaggedError<Refused>()("Refused", {}) {}
 
 const TARGET = new PrimaryConnectionTarget({
   environmentId: EnvironmentId.make("environment-1"),
@@ -62,27 +89,83 @@ const TARGET = new PrimaryConnectionTarget({
   wsBaseUrl: "wss://environment.example.test",
 });
 
-const makeSupervisor = Effect.fn("TestEnvironmentCommands.makeSupervisor")(function* (
-  dispatched: ClientOrchestrationCommand[],
-) {
+const CONNECTED_STATE: SupervisorConnectionState = {
+  ...AVAILABLE_CONNECTION_STATE,
+  desired: true,
+  phase: "connected",
+};
+
+const makeSupervisor = Effect.fn("TestEnvironmentCommands.makeSupervisor")(function* (input: {
+  readonly commands: OrchestrationV2Command[];
+  readonly projects: ProjectMutation[];
+  readonly launches?: OrchestrationV2ThreadLaunchInput[];
+  readonly projection?: OrchestrationV2ThreadProjection;
+  readonly projectionRequests?: ThreadId[];
+  readonly projectionInputs?: OrchestrationV2GetThreadProjectionInput[];
+  readonly advertiseThreadStop?: boolean;
+}) {
   const client = {
-    [ORCHESTRATION_WS_METHODS.dispatchCommand]: (command: ClientOrchestrationCommand) =>
+    [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: OrchestrationV2Command) =>
       Effect.sync(() => {
-        dispatched.push(command);
-        return { sequence: dispatched.length };
+        input.commands.push(command);
+        return { sequence: input.commands.length };
+      }),
+    [ORCHESTRATION_V2_WS_METHODS.getThreadProjection]: (
+      requestInput: OrchestrationV2GetThreadProjectionInput,
+    ) =>
+      Effect.sync(() => {
+        input.projectionRequests?.push(requestInput.threadId);
+        input.projectionInputs?.push(requestInput);
+        return input.projection ?? v2Projection;
+      }),
+    [ORCHESTRATION_V2_WS_METHODS.launchThread]: (launchInput: OrchestrationV2ThreadLaunchInput) =>
+      Effect.sync(() => {
+        input.launches?.push(launchInput);
+        return {
+          threadId: launchInput.threadId ?? v2ThreadId,
+          projection: input.projection ?? v2Projection,
+          resumed: false,
+        };
+      }),
+    [WS_METHODS.projectsMutate]: (mutation: ProjectMutation) =>
+      Effect.sync(() => {
+        input.projects.push(mutation);
+        return {
+          id: mutation.projectId,
+          title: mutation.type === "project.create" ? mutation.title : "Project",
+          workspaceRoot:
+            mutation.type === "project.create" ? mutation.workspaceRoot : "/workspace/project",
+          repositoryIdentity: null,
+          faviconPath: null,
+          defaultModelSelection: null,
+          scripts: [],
+          createdAt: "2026-06-06T00:00:00.000Z",
+          updatedAt: "2026-06-06T00:00:00.000Z",
+          deletedAt: null,
+        };
       }),
   } as unknown as WsRpcProtocolClient;
   const session: RpcSession.RpcSession = {
     client,
-    configEvents: Stream.never,
-    initialConfig: Effect.never,
+    initialConfig: Effect.succeed({
+      environment: {
+        capabilities: {
+          repositoryIdentity: true,
+          ...(input.advertiseThreadStop === true ? { threadStop: true } : {}),
+        },
+      },
+    } as never),
+    subscribeServerConfig: (input = {}) => client.subscribeServerConfig(input),
     ready: Effect.void,
     probe: Effect.void,
+    socketOpened: Effect.void,
+    inboundFrames: Effect.succeed(0),
+    awaitingReply: Effect.succeed(false),
     closed: Effect.never,
   };
   return EnvironmentSupervisor.EnvironmentSupervisor.of({
     target: TARGET,
-    state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
+    state: yield* SubscriptionRef.make(CONNECTED_STATE),
     session: yield* SubscriptionRef.make(Option.some(session)),
     prepared: yield* SubscriptionRef.make(Option.none<PreparedConnection>()),
     connect: Effect.void,
@@ -91,648 +174,1331 @@ const makeSupervisor = Effect.fn("TestEnvironmentCommands.makeSupervisor")(funct
   } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
 });
 
-describe("side chat delivery", () => {
-  const threadId = ThreadId.make("child");
-  const messageId = MessageId.make("first-question");
-  const turn = {
-    commandId: CommandId.make("start"),
-    message: { messageId, role: "user", text: "question", attachments: [] },
-    runtimeMode: "approval-required",
-    interactionMode: "default",
-    messageDispatchSource: "web",
-  } as const;
-
-  it.effect("sends only a guarded side chat cleanup command", () =>
+describe("V2 environment commands", () => {
+  it.effect("distinguishes sending a selected queued message from resuming queue order", () =>
     Effect.gen(function* () {
-      const calls: ClientOrchestrationCommand[] = [];
-      const supervisor = yield* makeSupervisor(calls);
-      const input = {
+      const commands: OrchestrationV2Command[] = [];
+      const supervisor = yield* makeSupervisor({ commands, projects: [] });
+      const threadId = ThreadId.make("thread-1");
+      yield* resumeThreadQueue({
+        commandId: CommandId.make("send-selected"),
         threadId,
-        parentThreadId: ThreadId.make("parent"),
-        commandId: CommandId.make("close"),
-      };
-      yield* discardUnusedSideChat(input).pipe(
-        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
-      );
-      expect(calls).toEqual([{ ...input, type: "thread.side-chat.discard-unused" }]);
-    }).pipe(Effect.provide(TEST_CRYPTO_LAYER)),
+        runId: RunId.make("selected"),
+      }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
+      yield* resumeThreadQueue({
+        commandId: CommandId.make("resume-queue"),
+        threadId,
+      }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
+
+      expect(commands).toEqual([
+        { type: "queued-run.start", commandId: "send-selected", threadId, runId: "selected" },
+        { type: "queue.resume", commandId: "resume-queue", threadId },
+      ]);
+    }).pipe(Effect.provide(layerTestRandom)),
   );
 
-  it.effect("reuses the exact fork command on two new sessions and stops after a third loss", () =>
+  it.effect("resolves run ordinal zero to the persisted thread-start checkpoint", () =>
     Effect.gen(function* () {
-      const calls: ClientOrchestrationCommand[] = [];
-      const supervisor = yield* makeSupervisor([]);
-      const session = Option.getOrThrow(yield* SubscriptionRef.get(supervisor.session));
-      yield* SubscriptionRef.set<SupervisorConnectionState>(supervisor.state, {
-        ...AVAILABLE_CONNECTION_STATE,
-        desired: true,
-        phase: "connected",
+      const scopeId = CheckpointScopeId.make("checkpoint-scope-root");
+      const repositoryScopeId = CheckpointScopeId.make("checkpoint-scope-repository");
+      const checkpointId = CheckpointId.make("checkpoint-thread-start");
+      const projection: OrchestrationV2ThreadProjection = {
+        ...v2Projection,
+        checkpoints: [
+          {
+            id: checkpointId,
+            threadId: v2ThreadId,
+            scopeId,
+            runId: null,
+            nodeId: NodeId.make("node-run-1"),
+            parentCheckpointId: null,
+            ordinalWithinScope: 0,
+            appRunOrdinal: null,
+            ref: CheckpointRef.make("refs/notcodex/thread-start"),
+            status: "ready",
+            files: [],
+            capturedAt: v2Now,
+          },
+          // A tracked repository's first baseline, recorded after the thread's own.
+          {
+            id: CheckpointId.make("checkpoint-repository-start"),
+            threadId: v2ThreadId,
+            scopeId: repositoryScopeId,
+            runId: null,
+            nodeId: NodeId.make("node-run-1"),
+            parentCheckpointId: null,
+            ordinalWithinScope: 0,
+            appRunOrdinal: null,
+            ref: CheckpointRef.make("refs/notcodex/repository-start"),
+            status: "ready",
+            files: [],
+            capturedAt: v2Now,
+          },
+        ],
+        checkpointScopes: [
+          {
+            id: repositoryScopeId,
+            threadId: v2ThreadId,
+            runId: null,
+            nodeId: NodeId.make("node-run-1"),
+            parentScopeId: scopeId,
+            providerThreadId: null,
+            kind: "manual",
+            ordinalWithinParent: 1,
+            advancesAppRunCount: false,
+            cwd: "/workspace/api",
+            label: "api",
+            repositoryPath: "/workspace/api",
+            createdAt: v2Now,
+          },
+        ],
+      };
+      const commands: OrchestrationV2Command[] = [];
+      const supervisor = yield* makeSupervisor({ commands, projects: [], projection });
+
+      yield* revertThreadCheckpoint({
+        commandId: CommandId.make("rollback-thread-start"),
+        threadId: v2ThreadId,
+        turnCount: 0,
+      }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
+
+      expect(commands).toEqual([
+        {
+          type: "checkpoint.rollback",
+          commandId: "rollback-thread-start",
+          threadId: v2ThreadId,
+          scopeId,
+          checkpointId,
+        },
+      ]);
+    }).pipe(Effect.provide(layerTestRandom)),
+  );
+
+  it.effect("preserves an existing worktree and branch during first-message launch", () =>
+    Effect.gen(function* () {
+      const launches: OrchestrationV2ThreadLaunchInput[] = [];
+      const supervisor = yield* makeSupervisor({ commands: [], projects: [], launches });
+
+      yield* startThreadTurn({
+        commandId: CommandId.make("launch-existing-worktree"),
+        threadId: v2ThreadId,
+        message: {
+          messageId: MessageId.make("message-existing-worktree"),
+          role: "user",
+          text: "Continue here",
+          attachments: [],
+        },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        titleSeed: "Continue here",
+        bootstrap: {
+          createThread: {
+            projectId: ProjectId.make("project-1"),
+            title: "Thread",
+            modelSelection: v2Projection.thread.modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: "feature",
+            worktreePath: "/workspace/project-worktrees/feature",
+            createdAt: "2026-06-20T00:00:00.000Z",
+            group: { id: "group-1", name: "Launch" },
+          },
+        },
+      }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
+
+      expect(launches[0]).toMatchObject({
+        threadId: v2ThreadId,
+        title: "Continue here",
+        generateTitle: true,
+        // A group draft's thread starts in its group.
+        group: { id: "group-1", name: "Launch" },
+        workspaceStrategy: {
+          type: "existing_worktree",
+          worktreePath: "/workspace/project-worktrees/feature",
+          branch: "feature",
+        },
       });
-      const client: WsRpcProtocolClient = {
-        [ORCHESTRATION_WS_METHODS.dispatchCommand]: (command: ClientOrchestrationCommand) =>
+    }).pipe(Effect.provide(layerTestRandom)),
+  );
+
+  it.effect("sends title seed and delivery intent without fetching the full projection", () =>
+    Effect.gen(function* () {
+      const commands: OrchestrationV2Command[] = [];
+      const projectionRequests: ThreadId[] = [];
+      const supervisor = yield* makeSupervisor({ commands, projects: [], projectionRequests });
+
+      for (const [mode, expectedType] of [
+        ["start", "start_immediately"],
+        ["queue", "queue_after_active"],
+        ["auto", "start_immediately"],
+        ["steer", "start_immediately"],
+        ["restart", "start_immediately"],
+      ] as const) {
+        yield* startThreadTurn({
+          commandId: CommandId.make(`command-${mode}`),
+          threadId: v2ThreadId,
+          message: {
+            messageId: MessageId.make(`message-${mode}`),
+            role: "user",
+            text: mode,
+            attachments: [],
+          },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          titleSeed: mode,
+          dispatchMode: mode,
+        }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
+
+        expect(commands.at(-1)).toMatchObject({
+          type: "message.dispatch",
+          titleSeed: mode,
+          dispatchMode: { type: expectedType },
+          ...(mode === "queue" || mode === "start" ? {} : { deliveryIntent: mode }),
+        });
+      }
+      expect(projectionRequests).toEqual([]);
+    }).pipe(Effect.provide(layerTestRandom)),
+  );
+
+  it.effect(
+    "sends fallback text only on empty manual continuations for servers without native resume",
+    () =>
+      Effect.gen(function* () {
+        const commands: OrchestrationV2Command[] = [];
+        const supervisor = yield* makeSupervisor({ commands, projects: [] });
+        const resumedRunId = RunId.make("run-interrupted");
+
+        yield* startThreadTurn({
+          commandId: CommandId.make("command-resume-empty"),
+          threadId: v2ThreadId,
+          manualContinuationOfRunId: resumedRunId,
+          message: {
+            messageId: MessageId.make("message-resume-empty"),
+            role: "user",
+            text: "",
+            attachments: [],
+          },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          dispatchMode: "start",
+        }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
+
+        yield* startThreadTurn({
+          commandId: CommandId.make("command-resume-text"),
+          threadId: v2ThreadId,
+          manualContinuationOfRunId: resumedRunId,
+          message: {
+            messageId: MessageId.make("message-resume-text"),
+            role: "user",
+            text: "Keep going",
+            attachments: [],
+          },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          dispatchMode: "start",
+        }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
+
+        yield* startThreadTurn({
+          commandId: CommandId.make("command-start-empty"),
+          threadId: v2ThreadId,
+          message: {
+            messageId: MessageId.make("message-start-empty"),
+            role: "user",
+            text: "",
+            attachments: [],
+          },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          dispatchMode: "start",
+        }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
+
+        expect(commands).toEqual([
+          expect.objectContaining({
+            type: "message.dispatch",
+            commandId: "command-resume-empty",
+            threadId: v2ThreadId,
+            manualContinuationOfRunId: resumedRunId,
+            text: "Continue where you left off.",
+            dispatchMode: { type: "start_immediately" },
+          }),
+          expect.objectContaining({
+            type: "message.dispatch",
+            commandId: "command-resume-text",
+            threadId: v2ThreadId,
+            manualContinuationOfRunId: resumedRunId,
+            text: "Keep going",
+            dispatchMode: { type: "start_immediately" },
+          }),
+          expect.objectContaining({
+            type: "message.dispatch",
+            commandId: "command-start-empty",
+            threadId: v2ThreadId,
+            text: "",
+            dispatchMode: { type: "start_immediately" },
+          }),
+        ]);
+      }).pipe(Effect.provide(layerTestRandom)),
+  );
+
+  // A dead socket reaches the caller as a protocol error, or as an interrupt when
+  // the supervisor closes the session before the protocol reports the error.
+  it.effect.each([
+    [
+      "protocol error",
+      new RpcClientError.RpcClientError({
+        reason: new RpcClientError.RpcClientDefect({
+          message: "socket closed",
+          cause: new Error("socket closed"),
+        }),
+      }),
+    ],
+    ["session close", Effect.failCause(Cause.interrupt())],
+  ] as const)("retries a message dispatch lost to a %s with the same command id", ([, loss]) =>
+    Effect.gen(function* () {
+      const commands: OrchestrationV2Command[] = [];
+      const supervisor = yield* makeSupervisor({ commands, projects: [] });
+      const healthySession = Option.getOrThrow(yield* SubscriptionRef.get(supervisor.session));
+      const firstAttemptLost = yield* Deferred.make<void>();
+      const lostClient = {
+        ...healthySession.client,
+        [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: OrchestrationV2Command) =>
           Effect.gen(function* () {
-            calls.push(command);
-            yield* SubscriptionRef.set(supervisor.session, Option.some({ ...session, client }));
+            commands.push(command);
+            yield* SubscriptionRef.set(supervisor.session, Option.none());
+            yield* Deferred.succeed(firstAttemptLost, undefined);
+            return yield* loss;
+          }),
+      } as unknown as WsRpcProtocolClient;
+      yield* SubscriptionRef.set(
+        supervisor.session,
+        Option.some({ ...healthySession, client: lostClient }),
+      );
+
+      const sendFiber = yield* startThreadTurn({
+        commandId: CommandId.make("command-lost-ack"),
+        threadId: v2ThreadId,
+        message: {
+          messageId: MessageId.make("message-lost-ack"),
+          role: "user",
+          text: "hello",
+          attachments: [],
+        },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      }).pipe(
+        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+        Effect.forkChild,
+      );
+      yield* Deferred.await(firstAttemptLost);
+      yield* Effect.yieldNow;
+      expect(isUsedInBackground(supervisor.target.environmentId)).toBe(true);
+      yield* SubscriptionRef.set(supervisor.session, Option.some(healthySession));
+      const exit = yield* Fiber.await(sendFiber);
+
+      expect(isUsedInBackground(supervisor.target.environmentId)).toBe(false);
+      expect(commands.map((command) => [command.type, command.commandId])).toEqual([
+        ["message.dispatch", "command-lost-ack"],
+        ["message.dispatch", "command-lost-ack"],
+      ]);
+      expect(Exit.isSuccess(exit)).toBe(true);
+    }).pipe(Effect.provide(layerTestRandom)),
+  );
+
+  it.effect("stops resending a message whose dispatch keeps losing the socket", () =>
+    Effect.gen(function* () {
+      const commands: OrchestrationV2Command[] = [];
+      const supervisor = yield* makeSupervisor({ commands, projects: [] });
+      const healthySession = Option.getOrThrow(yield* SubscriptionRef.get(supervisor.session));
+      const dyingClient: WsRpcProtocolClient = {
+        ...healthySession.client,
+        [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: OrchestrationV2Command) =>
+          Effect.gen(function* () {
+            commands.push(command);
+            yield* SubscriptionRef.set(
+              supervisor.session,
+              Option.some({ ...healthySession, client: dyingClient }),
+            );
             return yield* new RpcClientError.RpcClientError({
-              reason: new Socket.SocketCloseError({ code: 1006 }),
+              reason: new RpcClientError.RpcClientDefect({
+                message: "socket closed",
+                cause: new Error("socket closed"),
+              }),
             });
           }),
       } as unknown as WsRpcProtocolClient;
-      yield* SubscriptionRef.set(supervisor.session, Option.some({ ...session, client }));
-      yield* createSideChat({ threadId, sourceThreadId: ThreadId.make("parent") }).pipe(
-        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
-        Effect.flip,
-      );
-      expect(calls).toHaveLength(3);
-      expect(calls[0]).toMatchObject({ type: "thread.side-chat.create", threadId });
-      expect(calls[1]).toEqual(calls[0]);
-      expect(calls[2]).toEqual(calls[0]);
-    }).pipe(Effect.provide(TEST_CRYPTO_LAYER)),
-  );
-  for (const loss of ["interruption", "socket close"] as const) {
-    it.effect(`confirms a lost reply after ${loss} without sending twice`, () =>
-      Effect.gen(function* () {
-        const supervisor = yield* makeSupervisor([]);
-        const session = Option.getOrThrow(yield* SubscriptionRef.get(supervisor.session));
-        const calls: string[] = [];
-        const replacement = {
-          ...session,
-          client: {
-            [ORCHESTRATION_WS_METHODS.getRunHistory]: (input: { threadId: string }) => {
-              calls.push("read " + input.threadId);
-              return Effect.succeed({ runs: [{ threadId, userMessageId: messageId }] });
-            },
-          } as unknown as WsRpcProtocolClient,
-        };
-        const first = {
-          ...session,
-          client: {
-            [ORCHESTRATION_WS_METHODS.dispatchCommand]: (command: ClientOrchestrationCommand) =>
-              Effect.gen(function* () {
-                calls.push(command.type);
-                yield* SubscriptionRef.set(supervisor.session, Option.some(replacement));
-                if (loss === "interruption") return yield* Effect.interrupt;
-                return yield* new RpcClientError.RpcClientError({
-                  reason: new Socket.SocketCloseError({ code: 1006 }),
-                });
-              }),
-          } as unknown as WsRpcProtocolClient,
-        };
-        yield* SubscriptionRef.set<SupervisorConnectionState>(supervisor.state, {
-          ...AVAILABLE_CONNECTION_STATE,
-          desired: true,
-          phase: "connected",
-        });
-        yield* SubscriptionRef.set(supervisor.session, Option.some(first));
-        const accepted = yield* deliverSideChatTurn({ type: "send", threadId, turn }).pipe(
-          Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
-        );
-        expect(accepted).toBe(true);
-        expect(calls).toEqual(["message.dispatch", "read child"]);
-      }).pipe(Effect.provide(TEST_CRYPTO_LAYER)),
-    );
-  }
-  it.effect("returns a definite rejection without waiting for another connection", () =>
-    Effect.gen(function* () {
-      const supervisor = yield* makeSupervisor([]);
-      const session = Option.getOrThrow(yield* SubscriptionRef.get(supervisor.session));
-      const error = new OrchestrationDispatchCommandError({ message: "Archived side chat" });
       yield* SubscriptionRef.set(
         supervisor.session,
-        Option.some({
-          ...session,
-          client: {
-            [ORCHESTRATION_WS_METHODS.dispatchCommand]: () => Effect.fail(error),
-          } as unknown as WsRpcProtocolClient,
-        }),
+        Option.some({ ...healthySession, client: dyingClient }),
       );
-      const rejected = yield* deliverSideChatTurn({ type: "send", threadId, turn }).pipe(
+
+      const exit = yield* startThreadTurn({
+        commandId: CommandId.make("command-socket-killer"),
+        threadId: v2ThreadId,
+        message: {
+          messageId: MessageId.make("message-socket-killer"),
+          role: "user",
+          text: "hello",
+          attachments: [],
+        },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      }).pipe(
+        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+        Effect.exit,
+      );
+
+      expect(commands.map((command) => command.commandId)).toEqual([
+        "command-socket-killer",
+        "command-socket-killer",
+        "command-socket-killer",
+      ]);
+      assert(Exit.isFailure(exit));
+      expect(Cause.squash(exit.cause)).toMatchObject({ _tag: "RpcClientError" });
+      // Callers keep the command id to resend it later rather than issuing a new command.
+      expect(isLostTransportCause(exit.cause)).toBe(true);
+    }).pipe(Effect.provide(layerTestRandom)),
+  );
+
+  it.effect.each(["pending", "completed"] as const)(
+    "a %s native steer settles before its dispatch reply arrives",
+    (status) =>
+      Effect.gen(function* () {
+        const supervisor = yield* makeSupervisor({ commands: [], projects: [] });
+        const session = Option.getOrThrow(yield* SubscriptionRef.get(supervisor.session));
+        const sent = yield* Deferred.make<void>();
+        const client = {
+          ...session.client,
+          [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: () =>
+            Deferred.succeed(sent, undefined).pipe(Effect.andThen(Effect.never)),
+        } as unknown as WsRpcProtocolClient;
+        yield* SubscriptionRef.set(supervisor.session, Option.some({ ...session, client }));
+
+        const { item } = v2MessageRow("first", 2);
+        assert(item.type === "user_message");
+        const steer = {
+          ...item,
+          inputIntent: "steer" as const,
+          runId: RunId.make("active"),
+          providerTurnId: ProviderTurnId.make("turn"),
+        };
+        const update = (sequence: number, change: Partial<typeof item>) => ({
+          ...EMPTY_ENVIRONMENT_THREAD_STATE,
+          sequence,
+          status: "live" as const,
+          data: Option.some({ ...v2Projection, turnItems: [{ ...steer, ...change }] }),
+        });
+        const updates = Stream.make(
+          update(1, { status: "cancelled" }),
+          update(2, { messageId: MessageId.make("unrelated") }),
+          update(3, { providerTurnId: null }),
+          update(4, { status, completedAt: status === "pending" ? null : v2Now }),
+        );
+        const send = yield* startThreadTurn({
+          threadId: v2ThreadId,
+          message: { messageId: item.messageId, role: "user", text: item.text, attachments: [] },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          dispatchMode: "steer",
+        }).pipe(
+          Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+          Effect.provideService(
+            EnvironmentThreads,
+            EnvironmentThreads.of({
+              changes: () => updates,
+              loadEarlier: () => Effect.die("unused"),
+              saveLatestPage: () => Effect.void,
+              forget: () => Effect.void,
+              reconcilePendingWork: () => Effect.void,
+            }),
+          ),
+          Effect.forkChild,
+        );
+        yield* Deferred.await(sent);
+        yield* TestClock.adjust("1 second");
+        expect(yield* Fiber.join(send)).toEqual({ sequence: 4 });
+      }).pipe(Effect.provide(layerTestRandom)),
+  );
+
+  it.effect("fails a message dispatch the host never answers on a live socket", () =>
+    Effect.gen(function* () {
+      const commands: OrchestrationV2Command[] = [];
+      const supervisor = yield* makeSupervisor({ commands, projects: [] });
+      const healthySession = Option.getOrThrow(yield* SubscriptionRef.get(supervisor.session));
+      const silentClient = {
+        ...healthySession.client,
+        [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: OrchestrationV2Command) =>
+          Effect.sync(() => commands.push(command)).pipe(Effect.andThen(Effect.never)),
+      } as unknown as WsRpcProtocolClient;
+      yield* SubscriptionRef.set(
+        supervisor.session,
+        Option.some({ ...healthySession, client: silentClient }),
+      );
+
+      const sendFiber = yield* startThreadTurn({
+        commandId: CommandId.make("command-unanswered"),
+        threadId: v2ThreadId,
+        message: {
+          messageId: MessageId.make("message-unanswered"),
+          role: "user",
+          text: "hello",
+          attachments: [],
+        },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      }).pipe(
         Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
         Effect.flip,
+        Effect.forkChild,
       );
-      expect(rejected).toBe(error);
-    }).pipe(Effect.provide(TEST_CRYPTO_LAYER)),
-  );
-  it.effect("never treats another run, another thread or a failed read as acceptance", () =>
-    Effect.gen(function* () {
-      const dispatched: ClientOrchestrationCommand[] = [];
-      const supervisor = yield* makeSupervisor(dispatched);
-      const session = Option.getOrThrow(yield* SubscriptionRef.get(supervisor.session));
-      for (const history of [
-        Effect.succeed({
-          runs: [
-            { threadId, userMessageId: "other" },
-            { threadId: "other", userMessageId: messageId },
-          ],
-        }),
-        Effect.succeed({ runs: [] }),
-        Effect.fail(
-          new RpcClientError.RpcClientError({
-            reason: new Socket.SocketCloseError({ code: 1006 }),
-          }),
-        ),
-      ]) {
-        yield* SubscriptionRef.set(
-          supervisor.session,
-          Option.some({
-            ...session,
-            client: {
-              ...session.client,
-              [ORCHESTRATION_WS_METHODS.getRunHistory]: () => history,
-            } as unknown as WsRpcProtocolClient,
-          }),
-        );
-        expect(
-          yield* deliverSideChatTurn({ type: "confirm", threadId, messageId }).pipe(
-            Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
-          ),
-        ).toBe(false);
-      }
-      expect(dispatched).toEqual([]);
-    }).pipe(Effect.provide(TEST_CRYPTO_LAYER)),
-  );
-});
+      yield* TestClock.adjust("1 minute");
 
-describe("environment commands", () => {
-  it.effect(
-    "uses V2 on capable environments and preserves the old bootstrap and fallback commands",
-    () =>
-      Effect.gen(function* () {
-        const dispatched: ClientOrchestrationCommand[] = [];
-        const supervisor = yield* makeSupervisor(dispatched);
-        const input = {
-          commandId: CommandId.make("send-1"),
-          threadId: ThreadId.make("thread-1"),
-          message: {
-            messageId: MessageId.make("message-1"),
-            role: "user",
-            text: "send",
-            attachments: [],
-          },
-          runtimeMode: "approval-required",
-          interactionMode: "default",
-          titleSeed: "Title",
-          sourceProposedPlan: { threadId: ThreadId.make("source"), planId: "plan-1" },
-        } as const;
-        for (const options of [
-          {},
-          { messageDispatchSource: "web" },
-          { messageDispatchSource: "web", bootstrap: { runSetupScript: true } },
-        ] as const) {
-          yield* startThreadTurn({ ...input, ...options }).pipe(
-            Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+      expect(sendFiber.pollUnsafe()).toBeDefined();
+      const error = yield* Fiber.join(sendFiber);
+      expect(error._tag).toBe("EnvironmentRpcUnavailableError");
+      expect(isAtomCommandOutcomeUnknown(AsyncResult.fail(error))).toBe(true);
+      yield* SubscriptionRef.set(supervisor.session, Option.some(healthySession));
+      const confirmed = yield* confirmSideChatTurn({
+        threadId: v2ThreadId,
+        messageId: MessageId.make("message-unanswered"),
+      }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
+      expect(confirmed).toBe(false);
+      expect(commands.map((command) => command.commandId)).toEqual(["command-unanswered"]);
+    }).pipe(Effect.provide(layerTestRandom)),
+  );
+
+  it.effect("holds a lost message through reconnect backoff until disconnect", () =>
+    Effect.gen(function* () {
+      const commands: OrchestrationV2Command[] = [];
+      const supervisor = yield* makeSupervisor({ commands, projects: [] });
+      const healthySession = Option.getOrThrow(yield* SubscriptionRef.get(supervisor.session));
+      const lostClient = {
+        ...healthySession.client,
+        [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: OrchestrationV2Command) =>
+          Effect.gen(function* () {
+            commands.push(command);
+            yield* SubscriptionRef.set(supervisor.session, Option.none());
+            return yield* new RpcClientError.RpcClientError({
+              reason: new RpcClientError.RpcClientDefect({
+                message: "socket closed",
+                cause: new Error("socket closed"),
+              }),
+            });
+          }),
+      } as unknown as WsRpcProtocolClient;
+      const send = (resendAfterSocketLoss: boolean) =>
+        Effect.gen(function* () {
+          yield* SubscriptionRef.set(
+            supervisor.session,
+            Option.some({ ...healthySession, client: lostClient }),
           );
-        }
-        expect(dispatched[0]).toMatchObject({ type: "thread.turn.start", message: input.message });
-        expect(dispatched[1]).toEqual({
-          type: "message.dispatch",
-          commandId: "send-1",
-          threadId: "thread-1",
-          messageId: "message-1",
-          text: "send",
-          attachments: [],
-          createdBy: "user",
-          creationSource: "web",
-          dispatchMode: { type: "start_immediately" },
-          titleSeed: "Title",
-          sourcePlanRef: input.sourceProposedPlan,
-        });
-        expect(dispatched[2]).toMatchObject({
-          type: "thread.turn.start",
-          bootstrap: { runSetupScript: true },
-        });
-        expect(dispatched[2]).not.toHaveProperty("messageDispatchSource");
-      }).pipe(Effect.provide(TEST_CRYPTO_LAYER)),
-  );
-
-  it.effect("sends a project root launch or existing checkout only when advertised", () =>
-    Effect.gen(function* () {
-      const dispatched: ClientOrchestrationCommand[] = [];
-      const supervisor = yield* makeSupervisor(dispatched);
-      for (const source of ["mobile", "web"] as const) {
-        for (const [deferredRootLaunch, deferredExistingWorktreeLaunch, worktreePath] of [
-          [true, false, null],
-          [false, true, null],
-          [true, false, "/tmp/existing"],
-          [false, true, "/tmp/existing"],
-        ] as const) {
-          yield* startThreadTurn({
-            threadId: ThreadId.make("root-draft"),
-            commandId: CommandId.make("root-turn"),
-            runtimeMode: "approval-required",
-            interactionMode: "default",
+          return yield* startThreadTurn({
+            commandId: CommandId.make(`command-host-gone-${resendAfterSocketLoss}`),
+            threadId: v2ThreadId,
             message: {
-              messageId: MessageId.make("root-message"),
+              messageId: MessageId.make(`message-host-gone-${resendAfterSocketLoss}`),
               role: "user",
-              text: "Hello",
+              text: "hello",
               attachments: [],
             },
-            messageDispatchSource: source,
-            deferredRootLaunch,
-            deferredExistingWorktreeLaunch,
-            bootstrap: {
-              createThread: {
-                projectId: ProjectId.make("p"),
-                title: "Root",
-                branch: "main",
-                worktreePath,
-                modelSelection: {
-                  instanceId: ProviderInstanceId.make("codex"),
-                  model: "gpt-5-codex",
-                },
-                runtimeMode: "approval-required",
-                interactionMode: "default",
-                createdAt: "2026-01-01T00:00:00.000Z",
-              },
-            },
-          }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
-          const sent = dispatched.at(-1);
-          if (worktreePath ? deferredExistingWorktreeLaunch : deferredRootLaunch)
-            expect(sent).toMatchObject({
-              type: "message.dispatch",
-              creationSource: source,
-              dispatchMode: {
-                type: "defer_start",
-                workspaceStrategy: worktreePath
-                  ? { type: "existing_worktree", branch: "main", worktreePath }
-                  : { type: "root", branch: "main" },
-                runSetupScript: false,
-              },
-            });
-          else
-            expect(sent).toMatchObject({
-              type: "thread.turn.start",
-              bootstrap: { createThread: { worktreePath } },
-            });
-          expect(sent).not.toHaveProperty("deferredRootLaunch");
-          expect(sent).not.toHaveProperty("deferredExistingWorktreeLaunch");
-        }
-      }
-    }).pipe(Effect.provide(TEST_CRYPTO_LAYER)),
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            resendAfterSocketLoss,
+          }).pipe(
+            Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+            Effect.flip,
+            Effect.forkChild,
+          );
+        });
+
+      const optedOut = yield* send(false);
+      expect((yield* Fiber.join(optedOut))._tag).toBe("RpcClientError");
+
+      const waiting = yield* send(true);
+      yield* SubscriptionRef.set(supervisor.state, {
+        ...CONNECTED_STATE,
+        phase: "backoff" as const,
+      });
+      yield* TestClock.adjust("2 minutes");
+      expect(waiting.pollUnsafe()).toBeUndefined();
+      yield* SubscriptionRef.set(supervisor.state, AVAILABLE_CONNECTION_STATE);
+      expect((yield* Fiber.join(waiting))._tag).toBe("RpcClientError");
+      expect(commands.map((command) => command.commandId)).toEqual([
+        "command-host-gone-false",
+        "command-host-gone-true",
+      ]);
+    }).pipe(Effect.provide(layerTestRandom)),
   );
 
-  it.effect("defers new worktrees only when advertised and preserves mobile images", () =>
+  // The registry closes the supervisor's scope when it replaces or removes an environment.
+  it.effect("settles a lost message when its supervisor closes during the reconnect", () =>
     Effect.gen(function* () {
-      const dispatched: ClientOrchestrationCommand[] = [];
-      const supervisor = yield* makeSupervisor(dispatched);
-      const image = {
-        type: "image",
-        name: "test.png",
-        mimeType: "image/png",
-        sizeBytes: 1,
-        dataUrl: "data:image/png;base64,AA==",
-      } as const;
-      const createThread = {
-        projectId: ProjectId.make("project"),
-        title: "Draft",
-        branch: "main",
-        worktreePath: null,
-        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5-codex" },
-        runtimeMode: "approval-required",
+      const fake = yield* makeSupervisor({ commands: [], projects: [] });
+      const healthySession = Option.getOrThrow(yield* SubscriptionRef.get(fake.session));
+      const closed = yield* Deferred.make<never, ConnectionTransientError>();
+      const lostSession: RpcSession.RpcSession = {
+        ...healthySession,
+        subscribeServerConfig: () => Stream.never,
+        closed: Deferred.await(closed),
+        client: {
+          ...healthySession.client,
+          [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: () =>
+            Deferred.fail(
+              closed,
+              new ConnectionTransientError({ reason: "transport", detail: "socket closed" }),
+            ).pipe(
+              Effect.andThen(
+                new RpcClientError.RpcClientError({
+                  reason: new RpcClientError.RpcClientDefect({
+                    message: "socket closed",
+                    cause: new Error("socket closed"),
+                  }),
+                }),
+              ),
+            ),
+        } as unknown as WsRpcProtocolClient,
+      };
+      const reconnecting = yield* Deferred.make<void>();
+      let connects = 0;
+      const scope = yield* Scope.make();
+      const supervisor = yield* EnvironmentSupervisor.make(
+        { target: TARGET, profile: Option.none(), enabled: true },
+        { initiallyDesired: true },
+      ).pipe(
+        Scope.provide(scope),
+        Effect.provide([
+          Layer.succeed(ConnectionDriver.ConnectionDriver, {
+            connect: () =>
+              Effect.suspend(() => {
+                connects += 1;
+                return connects === 1
+                  ? Effect.succeed({
+                      session: lostSession,
+                      prepared: { target: TARGET } as PreparedConnection,
+                      refusedRouteIds: [],
+                    })
+                  : Deferred.succeed(reconnecting, undefined).pipe(Effect.andThen(Effect.never));
+              }),
+            preflight: () => Effect.succeed("ready"),
+            checkHost: () => Effect.succeed("answered"),
+          }),
+          Connectivity.layer({ status: Effect.succeed("online"), changes: Stream.never }),
+          ConnectionWakeups.layer({ changes: Stream.never }),
+        ]),
+      );
+      yield* SubscriptionRef.changes(supervisor.session).pipe(
+        Stream.filter(Option.isSome),
+        Stream.runHead,
+      );
+
+      const send = yield* startThreadTurn({
+        commandId: CommandId.make("command-supervisor-closed"),
+        threadId: v2ThreadId,
+        message: {
+          messageId: MessageId.make("message-supervisor-closed"),
+          role: "user",
+          text: "hello",
+          attachments: [],
+        },
+        runtimeMode: "full-access",
         interactionMode: "default",
-        createdAt: "2026-01-01T00:00:00.000Z",
-      } as const;
-      for (const source of ["web", "mobile"] as const) {
-        for (const deferredWorktreeLaunch of [false, true]) {
-          yield* startThreadTurn({
-            threadId: ThreadId.make("draft"),
-            commandId: CommandId.make("creation"),
-            runtimeMode: createThread.runtimeMode,
-            interactionMode: createThread.interactionMode,
-            message: {
-              messageId: MessageId.make("initial"),
-              role: "user",
-              text: "Send",
-              attachments: [image],
+      }).pipe(
+        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* TestClock.adjust("5 seconds");
+      yield* Deferred.await(reconnecting);
+      expect(send.pollUnsafe()).toBeUndefined();
+
+      yield* Scope.close(scope, Exit.void);
+      yield* TestClock.adjust("2 minutes");
+      expect(send.pollUnsafe()).toBeDefined();
+    }).pipe(Effect.provide(layerTestRandom)),
+  );
+
+  it.effect("holds a message sent between two sessions for the next one, then gives it back", () =>
+    Effect.gen(function* () {
+      const commands: OrchestrationV2Command[] = [];
+      const left: string[] = [];
+      const supervisor = yield* makeSupervisor({ commands, projects: [] });
+      const nextSession = yield* SubscriptionRef.get(supervisor.session);
+      const send = (name: string) =>
+        startThreadTurn({
+          commandId: CommandId.make(name),
+          threadId: v2ThreadId,
+          message: {
+            messageId: MessageId.make(name),
+            role: "user",
+            text: "hello",
+            attachments: [],
+          },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          waitForSession: true,
+          onSent: () => left.push(name),
+        }).pipe(
+          Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+          Effect.exit,
+          Effect.forkChild({ startImmediately: true }),
+        );
+
+      yield* SubscriptionRef.set(supervisor.session, Option.none());
+      const held = yield* send("held");
+      yield* TestClock.adjust("10 seconds");
+      expect(held.pollUnsafe()).toBeUndefined();
+      expect(left).toEqual([]);
+      yield* SubscriptionRef.set(supervisor.session, nextSession);
+      expect(Exit.isSuccess(yield* Fiber.join(held))).toBe(true);
+
+      yield* SubscriptionRef.set(supervisor.session, Option.none());
+      const returned = yield* send("returned");
+      yield* TestClock.adjust("15 seconds");
+      const exit = yield* Fiber.join(returned);
+      assert(Exit.isFailure(exit));
+      expect(Cause.squash(exit.cause)).toMatchObject({ _tag: "EnvironmentRpcUnavailableError" });
+      expect(left).toEqual(["held"]);
+      expect(commands.map((command) => command.commandId)).toEqual(["held"]);
+    }).pipe(Effect.provide(layerTestRandom)),
+  );
+
+  const turnSends = [
+    {
+      name: "new thread's first message",
+      method: ORCHESTRATION_V2_WS_METHODS.launchThread,
+      send: (commandId: CommandId) =>
+        startThreadTurn({
+          commandId,
+          threadId: v2ThreadId,
+          message: {
+            messageId: MessageId.make(commandId),
+            role: "user",
+            text: "hi",
+            attachments: [],
+          },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          bootstrap: {
+            createThread: {
+              projectId: ProjectId.make("project-1"),
+              title: "Thread",
+              modelSelection: v2Projection.thread.modelSelection,
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: null,
+              worktreePath: null,
+              createdAt: "2026-06-20T00:00:00.000Z",
             },
-            bootstrap: {
-              createThread,
-              prepareWorktree: {
-                projectCwd: "/local/only",
-                baseBranch: "main",
-                branch: "notcodex/01234567",
-                startFromOrigin: true,
-              },
-              runSetupScript: true,
+          },
+        }),
+    },
+    {
+      name: "queued message sent now",
+      method: ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
+      send: (commandId: CommandId) =>
+        resumeThreadQueue({ commandId, threadId: v2ThreadId, runId: RunId.make("queued") }),
+    },
+    {
+      name: "side chat fork",
+      method: ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
+      send: (commandId: CommandId) =>
+        forkSideChat({
+          commandId,
+          sourceThreadId: v2ThreadId,
+          targetThreadId: ThreadId.make("side-chat"),
+        }),
+    },
+    {
+      name: "queued message steered",
+      method: ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
+      send: (commandId: CommandId) =>
+        promoteQueuedRun({
+          commandId,
+          threadId: v2ThreadId,
+          queuedRunId: RunId.make("queued"),
+          targetRunId: RunId.make("running"),
+        }),
+    },
+  ] as const;
+
+  const sendFailingFirstAttempt = Effect.fn("TestEnvironmentCommands.sendFailingFirstAttempt")(
+    function* (turnSend: (typeof turnSends)[number], failure: Effect.Effect<never, Refused>) {
+      const supervisor = yield* makeSupervisor({ commands: [], projects: [], launches: [] });
+      const healthySession = Option.getOrThrow(yield* SubscriptionRef.get(supervisor.session));
+      const attempts: string[] = [];
+      const firstAttemptFailed = yield* Deferred.make<void>();
+      const healthyMethod = (
+        healthySession.client as unknown as Record<
+          string,
+          (input: unknown) => Effect.Effect<unknown>
+        >
+      )[turnSend.method]!;
+      const failingClient = {
+        ...healthySession.client,
+        [turnSend.method]: (input: { readonly commandId: CommandId }) =>
+          Effect.gen(function* () {
+            attempts.push(input.commandId);
+            if (attempts.length > 1) return yield* healthyMethod(input);
+            yield* SubscriptionRef.set(supervisor.session, Option.none());
+            yield* Deferred.succeed(firstAttemptFailed, undefined);
+            return yield* failure;
+          }),
+      } as unknown as WsRpcProtocolClient;
+      yield* SubscriptionRef.set(
+        supervisor.session,
+        Option.some({ ...healthySession, client: failingClient }),
+      );
+      const sendFiber = yield* turnSend
+        .send(CommandId.make("command-turn-send"))
+        .pipe(
+          Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+          Effect.forkChild,
+        );
+      yield* Deferred.await(firstAttemptFailed);
+      yield* SubscriptionRef.set(
+        supervisor.session,
+        Option.some({ ...healthySession, client: failingClient }),
+      );
+      return { exit: yield* Fiber.await(sendFiber), attempts };
+    },
+  );
+
+  it.effect.each(turnSends)("resends a $name lost to a session close", (turnSend) =>
+    Effect.gen(function* () {
+      const { exit, attempts } = yield* sendFailingFirstAttempt(
+        turnSend,
+        Effect.failCause(Cause.interrupt()),
+      );
+
+      expect(attempts).toEqual(["command-turn-send", "command-turn-send"]);
+      expect(Exit.isSuccess(exit)).toBe(true);
+    }).pipe(Effect.provide(layerTestRandom)),
+  );
+
+  it.effect("doesn't resend a new thread's first message the server refused", () =>
+    Effect.gen(function* () {
+      const { exit, attempts } = yield* sendFailingFirstAttempt(
+        turnSends[0],
+        Effect.fail(new Refused()),
+      );
+
+      expect(attempts).toEqual(["command-turn-send"]);
+      assert(Exit.isFailure(exit));
+      expect(isLostTransportCause(exit.cause)).toBe(false);
+    }).pipe(Effect.provide(layerTestRandom)),
+  );
+
+  it.effect("Stop with no run left ends the thread's pull request watches", () =>
+    Effect.gen(function* () {
+      const link = {
+        host: "github.com",
+        repository: "matrixy/not-codex",
+        url: "https://github.com/matrixy/not-codex/pull/7",
+        source: "agent" as const,
+        linkedAt: "2026-10-05T00:00:00.000Z",
+        snapshot: null,
+        stack: null,
+      };
+      const watch = {
+        startedAt: "2026-10-05T00:00:00.000Z",
+        headSha: null,
+        failedChecks: [],
+        passed: false,
+        passedChecks: [],
+        remarksThrough: "2026-10-05T00:00:00.000Z",
+        remarkIds: [],
+        conflicting: false,
+        wakes: 0,
+      };
+      const projection: OrchestrationV2ThreadProjection = {
+        ...v2Projection,
+        thread: {
+          ...v2Projection.thread,
+          pullRequests: [
+            { ...link, number: 7, watch },
+            { ...link, number: 8 },
+            { ...link, number: 9, source: "stack-dismissed", watch },
+          ],
+        },
+      };
+      const commands: OrchestrationV2Command[] = [];
+      const supervisor = yield* makeSupervisor({ commands, projects: [], projection });
+
+      yield* interruptThreadTurn({ threadId: v2ThreadId }).pipe(
+        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+      );
+
+      expect(commands).toEqual([
+        {
+          type: "thread.pull-request.watch",
+          commandId: expect.any(String),
+          threadId: v2ThreadId,
+          host: "github.com",
+          repository: "matrixy/not-codex",
+          number: 7,
+          watching: false,
+        },
+      ]);
+    }).pipe(Effect.provide(layerTestRandom)),
+  );
+
+  it.effect.each(["waiting", "completed", "rolled_back"] as const)(
+    "dispatches Stop for %s runs with background commands except rollback",
+    (status) =>
+      Effect.gen(function* () {
+        const waitingRunId = RunId.make("run-waiting");
+        const projection: OrchestrationV2ThreadProjection = {
+          ...v2Projection,
+          runs: [
+            {
+              id: waitingRunId,
+              threadId: v2ThreadId,
+              ordinal: 1,
+              providerInstanceId: v2Projection.thread.providerInstanceId,
+              modelSelection: v2Projection.thread.modelSelection,
+              providerThreadId: null,
+              userMessageId: MessageId.make("message-waiting"),
+              rootNodeId: null,
+              activeAttemptId: null,
+              status,
+              requestedAt: v2Now,
+              startedAt: v2Now,
+              completedAt: null,
+              checkpointId: null,
+              contextHandoffId: null,
             },
-            messageDispatchSource: source,
-            deferredWorktreeLaunch,
-          }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
-          const sent = dispatched.at(-1);
-          if (deferredWorktreeLaunch) {
-            expect(sent).toMatchObject({
-              type: "message.dispatch",
-              creationSource: source,
-              attachments: [image],
-              dispatchMode: {
-                type: "defer_start",
-                workspaceStrategy: {
-                  type: "worktree",
-                  baseRef: "main",
-                  branch: "notcodex/01234567",
-                  startFromOrigin: true,
+          ],
+          turnItems: [
+            {
+              id: TurnItemId.make("background-command"),
+              threadId: v2ThreadId,
+              runId: waitingRunId,
+              nodeId: null,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 1,
+              status: "running",
+              title: null,
+              startedAt: v2Now,
+              completedAt: null,
+              updatedAt: v2Now,
+              type: "command_execution",
+              input: "vp run dev",
+            },
+          ],
+        };
+        const commands: OrchestrationV2Command[] = [];
+        const supervisor = yield* makeSupervisor({ commands, projects: [], projection });
+
+        const result = yield* interruptThreadTurn({ threadId: v2ThreadId }).pipe(
+          Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+        );
+
+        expect(result).toEqual({ sequence: status === "rolled_back" ? 0 : 1 });
+        expect(commands).toEqual(
+          status === "rolled_back"
+            ? []
+            : [
+                {
+                  type: "run.interrupt",
+                  commandId: expect.any(String),
+                  threadId: v2ThreadId,
+                  runId: waitingRunId,
+                  holdQueue: true,
                 },
-                createThread: { projectId: "project" },
-                runSetupScript: true,
-              },
-            });
-            expect(sent).not.toHaveProperty("bootstrap");
-            expect(sent).not.toHaveProperty("dispatchMode.workspaceStrategy.projectCwd");
-          } else {
-            expect(sent).toMatchObject({ type: "thread.turn.start", bootstrap: { createThread } });
-            expect(sent).not.toHaveProperty("deferredWorktreeLaunch");
-          }
-        }
-      }
-    }).pipe(Effect.provide(TEST_CRYPTO_LAYER)),
+              ],
+        );
+      }).pipe(Effect.provide(layerTestRandom)),
   );
 
   it.effect(
-    "uses the mobile creation source and preserves inline mobile images on the original protocol",
+    "a native subagent stop targets its owning run rather than holding the parent queue",
     () =>
       Effect.gen(function* () {
-        const dispatched: ClientOrchestrationCommand[] = [];
-        const supervisor = yield* makeSupervisor(dispatched);
-        const base = {
-          threadId: ThreadId.make("thread"),
-          runtimeMode: "approval-required",
-          interactionMode: "plan",
-          messageDispatchSource: "mobile",
-        } as const;
-        const image = {
-          type: "image",
-          name: "test.png",
-          mimeType: "image/png",
-          sizeBytes: 1,
-          dataUrl: "data:image/png;base64,AA==",
-        } as const;
-        for (const attachments of [[], [image]]) {
-          const name = attachments.length ? "image" : "text";
-          yield* startThreadTurn({
-            ...base,
-            commandId: CommandId.make(name),
-            message: {
-              messageId: MessageId.make(name),
-              role: "user",
-              text: "test",
-              attachments,
-            },
-          }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
-        }
-        expect(dispatched[0]).toMatchObject({
-          type: "message.dispatch",
-          commandId: "text",
-          messageId: "text",
-          creationSource: "mobile",
+        const subagentId = NodeId.make("native-subagent");
+        const runId = RunId.make("settled-owner-run");
+        const commands: OrchestrationV2Command[] = [];
+        const supervisor = yield* makeSupervisor({
+          commands,
+          projects: [],
+          projection: {
+            ...v2Projection,
+            subagents: [
+              {
+                id: subagentId,
+                threadId: v2ThreadId,
+                runId,
+                parentNodeId: NodeId.make("owner-node"),
+                origin: "provider_native",
+                createdBy: "agent",
+                driver: ProviderDriverKind.make("claudeAgent"),
+                providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+                providerThreadId: null,
+                childThreadId: ThreadId.make("native-child-thread"),
+                nativeTaskRef: null,
+                prompt: "Work",
+                title: null,
+                model: null,
+                result: null,
+                status: "running",
+                startedAt: v2Now,
+                completedAt: null,
+                updatedAt: v2Now,
+              },
+            ],
+          },
         });
-        expect(dispatched[1]).toMatchObject({
-          type: "thread.turn.start",
-          commandId: "image",
-          message: { attachments: [image] },
-        });
-        expect(dispatched[1]).not.toHaveProperty("messageDispatchSource");
-      }).pipe(Effect.provide(TEST_CRYPTO_LAYER)),
-  );
-
-  for (const creationSource of ["web", "mobile"] as const) {
-    it.effect(`queues a ${creationSource} message without changing the default send mode`, () =>
-      Effect.gen(function* () {
-        const dispatched: ClientOrchestrationCommand[] = [];
-        const supervisor = yield* makeSupervisor(dispatched);
-        const input = {
-          commandId: CommandId.make("later"),
-          threadId: ThreadId.make("thread"),
-          messageId: MessageId.make("waiting"),
-          text: "later",
-          attachments:
-            creationSource === "mobile"
-              ? [
-                  {
-                    type: "image" as const,
-                    name: "picture.png",
-                    mimeType: "image/png",
-                    sizeBytes: 6,
-                    dataUrl: "data:image/png;base64,cGl4ZWxz",
-                  },
-                ]
-              : [],
-          creationSource,
-        } as const;
-        const targetTurnId = TurnId.make("current-turn");
-        yield* steerThreadMessage({
-          ...input,
-          commandId: CommandId.make("steer"),
-          targetTurnId,
+        yield* interruptThreadTurn({
+          commandId: CommandId.make("native-stop"),
+          threadId: v2ThreadId,
+          subagentId,
         }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
-        expect(dispatched.pop()).toEqual({
-          ...input,
-          commandId: "steer",
-          type: "message.dispatch",
-          createdBy: "user",
-          dispatchMode: { type: "steer_active", targetTurnId },
-        });
-        yield* steerThreadMessage({
-          ...input,
-          commandId: CommandId.make("restart"),
-          targetTurnId,
-          restart: true,
-        }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
-        expect(dispatched.pop()).toEqual({
-          ...input,
-          commandId: "restart",
-          type: "message.dispatch",
-          createdBy: "user",
-          dispatchMode: { type: "restart_active", targetTurnId },
-        });
-        const sourceProviderInstanceId = ProviderInstanceId.make("from");
-        yield* steerThreadMessage({
-          ...input,
-          targetTurnId,
-          restart: true,
-          sourceProviderInstanceId,
-        }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
-        expect(dispatched.pop()).toMatchObject({
-          type: "message.dispatch",
-          dispatchMode: { type: "restart_active", targetTurnId, sourceProviderInstanceId },
-        });
-        yield* queueThreadMessage(input).pipe(
-          Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
-        );
-        expect(dispatched).toEqual([
+        expect(commands).toEqual([
           {
-            ...input,
-            type: "message.dispatch",
-            createdBy: "user",
-            dispatchMode: { type: "queue_after_active" },
+            type: "subagent.stop",
+            commandId: "native-stop",
+            threadId: v2ThreadId,
+            runId,
+            subagentId,
           },
         ]);
-      }).pipe(Effect.provide(TEST_CRYPTO_LAYER)),
-    );
-  }
-  it.effect("routes a workspace retry and queue releases with and without a selected message", () =>
-    Effect.gen(function* () {
-      const dispatched: ClientOrchestrationCommand[] = [];
-      const supervisor = yield* makeSupervisor(dispatched);
-      const resume = {
-        type: "queue.resume",
-        threadId: ThreadId.make("thread"),
-        commandId: CommandId.make("resume"),
-      } as const;
-      const start = {
-        ...resume,
-        type: "queued-run.start",
-        commandId: CommandId.make("start"),
-        runId: RunId.make("queued"),
-      } as const;
-      const retry = {
-        ...start,
-        type: "prepared-run.retry",
-        commandId: CommandId.make("retry"),
-      } as const;
-      const promote = {
-        ...resume,
-        type: "queued-message.promote-to-steer",
-        commandId: CommandId.make("promote"),
-        queuedRunId: start.runId,
-        targetTurnId: TurnId.make("active"),
-      } as const;
-      for (const command of [resume, start, retry, promote])
-        yield* controlQueue(command).pipe(
-          Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
-        );
-      expect(dispatched).toEqual([resume, start, retry, promote]);
-    }).pipe(Effect.provide(TEST_CRYPTO_LAYER)),
+      }).pipe(Effect.provide(layerTestRandom)),
   );
 
-  it.effect("cancels a queued run by id without interrupting the provider", () =>
-    Effect.gen(function* () {
-      const dispatched: ClientOrchestrationCommand[] = [];
-      const supervisor = yield* makeSupervisor(dispatched);
-      const input = {
-        commandId: CommandId.make("cancel"),
-        threadId: ThreadId.make("thread"),
-        runId: RunId.make("queued"),
-      };
-      yield* cancelQueuedRun(input).pipe(
-        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
-      );
-      expect(dispatched).toEqual([{ ...input, type: "queued-run.cancel" }]);
-    }).pipe(Effect.provide(TEST_CRYPTO_LAYER)),
+  it.effect(
+    "an app-owned subagent stop asks the parent to clear an orphan, then stops the child",
+    () =>
+      Effect.gen(function* () {
+        const subagentId = NodeId.make("app-owned-subagent");
+        const runId = RunId.make("parent-run");
+        const childThreadId = ThreadId.make("app-owned-child-thread");
+        const commands: OrchestrationV2Command[] = [];
+        const supervisor = yield* makeSupervisor({
+          commands,
+          projects: [],
+          advertiseThreadStop: true,
+          projection: {
+            ...v2Projection,
+            subagents: [
+              {
+                id: subagentId,
+                threadId: v2ThreadId,
+                runId,
+                parentNodeId: NodeId.make("owner-node"),
+                origin: "app_owned",
+                createdBy: "agent",
+                driver: ProviderDriverKind.make("codex"),
+                providerInstanceId: ProviderInstanceId.make("codex"),
+                providerThreadId: null,
+                childThreadId,
+                nativeTaskRef: null,
+                prompt: "Work",
+                title: null,
+                model: null,
+                result: null,
+                status: "running",
+                startedAt: v2Now,
+                completedAt: null,
+                updatedAt: v2Now,
+              },
+            ],
+          },
+        });
+        yield* interruptThreadTurn({
+          commandId: CommandId.make("lineage-stop"),
+          threadId: v2ThreadId,
+          subagentId,
+          // A parent run must not be interrupted on the child thread.
+          runId,
+        }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
+        expect(commands).toEqual([
+          {
+            type: "subagent.stop",
+            commandId: expect.any(String),
+            threadId: v2ThreadId,
+            runId,
+            subagentId,
+          },
+          { type: "thread.stop", commandId: "lineage-stop", threadId: childThreadId },
+        ]);
+      }).pipe(Effect.provide(layerTestRandom)),
   );
 
-  it.effect("keeps the target run ID when interrupting an active attempt", () =>
+  it.effect("stops a thread without relying on background work in the history window", () =>
     Effect.gen(function* () {
-      const dispatched: ClientOrchestrationCommand[] = [];
-      const supervisor = yield* makeSupervisor(dispatched);
-      const input = {
-        commandId: CommandId.make("stop"),
-        threadId: ThreadId.make("thread"),
-        runId: RunId.make("run"),
-        reason: "stop",
-      };
-      yield* interruptRun(input).pipe(
-        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
-      );
-      expect(dispatched).toEqual([{ ...input, type: "run.interrupt" }]);
-    }).pipe(Effect.provide(TEST_CRYPTO_LAYER)),
-  );
+      const commands: OrchestrationV2Command[] = [];
+      const projectionRequests: ThreadId[] = [];
+      const supervisor = yield* makeSupervisor({
+        commands,
+        projects: [],
+        projectionRequests,
+        advertiseThreadStop: true,
+      });
 
-  it.effect("adds generated command metadata", () =>
-    Effect.gen(function* () {
-      const dispatched: ClientOrchestrationCommand[] = [];
-      const supervisor = yield* makeSupervisor(dispatched);
-
-      const result = yield* createProject({
-        projectId: ProjectId.make("project-1"),
-        title: "Project",
-        workspaceRoot: "/workspace/project",
-        createdAt: "2026-06-06T00:00:00.000Z",
+      const result = yield* interruptThreadTurn({
+        commandId: CommandId.make("stop-outside-history-window"),
+        threadId: v2ThreadId,
       }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
 
       expect(result).toEqual({ sequence: 1 });
-      expect(dispatched).toEqual([
+      expect(projectionRequests).toEqual([]);
+      expect(commands).toEqual([
         {
-          type: "project.create",
-          commandId: "00000000-0000-4000-8000-000000000000",
-          projectId: "project-1",
-          title: "Project",
-          workspaceRoot: "/workspace/project",
-          createdAt: "2026-06-06T00:00:00.000Z",
+          type: "thread.stop",
+          commandId: "stop-outside-history-window",
+          threadId: v2ThreadId,
         },
       ]);
-    }).pipe(Effect.provide(TEST_CRYPTO_LAYER)),
+    }).pipe(Effect.provide(layerTestRandom)),
   );
 
-  it.effect("preserves caller metadata for idempotent queued commands", () =>
-    Effect.gen(function* () {
-      const dispatched: ClientOrchestrationCommand[] = [];
-      const supervisor = yield* makeSupervisor(dispatched);
+  it.effect(
+    "uses targeted projection field reads for stop, interrupt, revert, and worktree launch",
+    () =>
+      Effect.gen(function* () {
+        const sessionId = ProviderSessionId.make("session-1");
+        const subagentId = NodeId.make("subagent-targeted");
+        const scopeId = CheckpointScopeId.make("scope-targeted");
+        const checkpointId = CheckpointId.make("checkpoint-targeted");
+        const projection: OrchestrationV2ThreadProjection = {
+          ...v2Projection,
+          providerSessions: [
+            {
+              id: sessionId,
+              driver: ProviderDriverKind.make("codex"),
+              providerInstanceId: v2Projection.thread.providerInstanceId,
+              status: "ready",
+              cwd: "/workspace/project",
+              model: "gpt-5.4",
+              capabilities: {
+                sessions: {
+                  supportsMultipleProviderThreadsPerSession: false,
+                  supportsModelSwitchInSession: false,
+                  supportsProviderSwitchingViaHandoff: false,
+                  supportsRuntimeModeSwitchInSession: false,
+                  pendingRequestsSurviveRestart: false,
+                },
+                threads: {
+                  canCreateEmptyThread: false,
+                  canReadThreadSnapshot: false,
+                  canRollbackThread: false,
+                  canForkThread: false,
+                  canForkFromTurn: false,
+                  canForkFromSubagentThread: false,
+                  exposesNativeThreadId: false,
+                },
+                turns: {
+                  exposesNativeTurnId: false,
+                  emitsTurnStarted: false,
+                  emitsTurnCompleted: false,
+                  supportsInterrupt: false,
+                  supportsActiveSteering: false,
+                  supportsSteeringByInterruptRestart: false,
+                  supportsQueuedMessages: false,
+                  terminalStatusQuality: "none",
+                },
+                streaming: {
+                  streamsAssistantText: false,
+                  streamsReasoning: false,
+                  streamsToolOutput: false,
+                  streamsPlanText: false,
+                  emitsMessageCompleted: false,
+                },
+                tools: {
+                  exposesToolItemIds: false,
+                  emitsToolStarted: false,
+                  emitsToolCompleted: false,
+                  emitsToolOutput: false,
+                  supportsMcpTools: false,
+                  supportsDynamicToolCallbacks: false,
+                },
+                approvals: {
+                  supportsCommandApproval: false,
+                  supportsFileReadApproval: false,
+                  supportsFileChangeApproval: false,
+                  supportsApplyPatchApproval: false,
+                  approvalsHaveNativeRequestIds: false,
+                  approvalCallbacksAreLiveOnly: false,
+                  approvalsCanOriginateFromSubagents: false,
+                },
+                planning: {
+                  emitsPlanUpdated: false,
+                  emitsTodoList: false,
+                  emitsProposedPlan: false,
+                  supportsStructuredQuestions: false,
+                  planDeltasHaveItemIds: false,
+                },
+                subagents: {
+                  supportsSubagents: false,
+                  exposesSubagentThreadIds: false,
+                  emitsSubagentLifecycle: false,
+                  canWaitForSubagents: false,
+                  canCloseSubagents: false,
+                  canForkSubagentThread: false,
+                },
+                context: {
+                  acceptsSystemContext: false,
+                  acceptsDeveloperContext: false,
+                  acceptsSyntheticUserContext: false,
+                  canGenerateSummaries: false,
+                  canConsumeHandoffSummaries: false,
+                  supportsDeltaHandoff: false,
+                  supportsFullThreadHandoff: false,
+                  maxRecommendedHandoffChars: null,
+                },
+                checkpointing: {
+                  appCanCheckpointFilesystem: false,
+                  supportsNestedCheckpointScopes: false,
+                  providerCanRollbackConversation: false,
+                  providerRollbackReturnsSnapshot: false,
+                  providerCanReadConversationSnapshot: false,
+                },
+                identity: {
+                  nativeThreadIds: "none",
+                  nativeTurnIds: "none",
+                  nativeItemIds: "none",
+                  nativeRequestIds: "none",
+                },
+                runtimePolicy: { enforcement: "client-boundary" },
+              },
+              extensionStatuses: [],
+              createdAt: v2Now,
+              updatedAt: v2Now,
+              lastError: null,
+            },
+          ],
+          subagents: [
+            {
+              id: subagentId,
+              threadId: v2ThreadId,
+              runId: RunId.make("subagent-run"),
+              parentNodeId: NodeId.make("owner-node"),
+              origin: "provider_native",
+              createdBy: "agent",
+              driver: ProviderDriverKind.make("claudeAgent"),
+              providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+              providerThreadId: null,
+              childThreadId: null,
+              nativeTaskRef: null,
+              prompt: "Inspect",
+              title: null,
+              model: null,
+              result: null,
+              status: "running",
+              startedAt: v2Now,
+              completedAt: null,
+              updatedAt: v2Now,
+            },
+          ],
+          checkpoints: [
+            {
+              id: checkpointId,
+              threadId: v2ThreadId,
+              scopeId,
+              runId: null,
+              nodeId: NodeId.make("node-run-1"),
+              parentCheckpointId: null,
+              ordinalWithinScope: 0,
+              appRunOrdinal: null,
+              ref: CheckpointRef.make("refs/notcodex/start"),
+              status: "ready",
+              files: [],
+              capturedAt: v2Now,
+            },
+          ],
+        };
+        const commands: OrchestrationV2Command[] = [];
+        const launches: OrchestrationV2ThreadLaunchInput[] = [];
+        const projectionInputs: OrchestrationV2GetThreadProjectionInput[] = [];
+        const supervisor = yield* makeSupervisor({
+          commands,
+          projects: [],
+          launches,
+          projection,
+          projectionInputs,
+        });
 
-      yield* stopThreadSession({
-        commandId: CommandId.make("queued-command"),
-        threadId: ThreadId.make("thread-1"),
-        createdAt: "2026-06-06T00:01:00.000Z",
-      }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
+        yield* stopThreadSession({
+          commandId: CommandId.make("stop-session"),
+          threadId: v2ThreadId,
+        }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
 
-      expect(dispatched).toEqual([
-        {
-          type: "thread.session.stop",
-          commandId: "queued-command",
-          threadId: "thread-1",
-          createdAt: "2026-06-06T00:01:00.000Z",
-        },
-      ]);
-    }).pipe(Effect.provide(TEST_CRYPTO_LAYER)),
-  );
+        yield* interruptThreadTurn({
+          commandId: CommandId.make("stop-subagent"),
+          threadId: v2ThreadId,
+          subagentId,
+        }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
 
-  it.effect("does not add timestamps to commands without createdAt", () =>
-    Effect.gen(function* () {
-      const dispatched: ClientOrchestrationCommand[] = [];
-      const supervisor = yield* makeSupervisor(dispatched);
+        yield* interruptThreadTurn({
+          commandId: CommandId.make("stop-legacy"),
+          threadId: v2ThreadId,
+        }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
 
-      yield* archiveThread({
-        commandId: CommandId.make("archive-command"),
-        threadId: ThreadId.make("thread-1"),
-      }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
+        yield* revertThreadCheckpoint({
+          commandId: CommandId.make("revert-ordinal"),
+          threadId: v2ThreadId,
+          turnCount: 0,
+        }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
 
-      expect(dispatched).toEqual([
-        {
-          type: "thread.archive",
-          commandId: "archive-command",
-          threadId: "thread-1",
-        },
-      ]);
-    }).pipe(Effect.provide(TEST_CRYPTO_LAYER)),
-  );
+        yield* startThreadTurn({
+          commandId: CommandId.make("launch-worktree-cached"),
+          threadId: v2ThreadId,
+          message: {
+            messageId: MessageId.make("msg-cached"),
+            role: "user",
+            text: "Start in worktree",
+            attachments: [],
+          },
+          modelSelection: v2Projection.thread.modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          bootstrap: {
+            existingThread: {
+              projectId: v2Projection.thread.projectId,
+              title: v2Projection.thread.title,
+            },
+            prepareWorktree: {
+              projectCwd: "/workspace/project",
+              baseBranch: "main",
+            },
+          },
+        }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
 
-  it.effect("dispatches settle and unsettle commands without timestamps", () =>
-    Effect.gen(function* () {
-      const dispatched: ClientOrchestrationCommand[] = [];
-      const supervisor = yield* makeSupervisor(dispatched);
+        yield* startThreadTurn({
+          commandId: CommandId.make("launch-worktree-fallback"),
+          threadId: v2ThreadId,
+          message: {
+            messageId: MessageId.make("msg-fallback"),
+            role: "user",
+            text: "Start in worktree",
+            attachments: [],
+          },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          bootstrap: {
+            prepareWorktree: {
+              projectCwd: "/workspace/project",
+              baseBranch: "main",
+            },
+          },
+        }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
 
-      yield* settleThread({
-        commandId: CommandId.make("settle-command"),
-        threadId: ThreadId.make("thread-1"),
-      }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
-      yield* unsettleThread({
-        commandId: CommandId.make("unsettle-command"),
-        threadId: ThreadId.make("thread-1"),
-        reason: "user",
-      }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
-
-      expect(dispatched).toEqual([
-        {
-          type: "thread.settle",
-          commandId: "settle-command",
-          threadId: "thread-1",
-        },
-        {
-          type: "thread.unsettle",
-          commandId: "unsettle-command",
-          threadId: "thread-1",
-          reason: "user",
-        },
-      ]);
-    }).pipe(Effect.provide(TEST_CRYPTO_LAYER)),
+        expect(projectionInputs).toEqual(
+          [
+            { fields: ["providerSessions"] },
+            { fields: ["subagents"], subagentId },
+            { fields: ["runs", "providerThreads", "turnItems"] },
+            { fields: ["checkpoints", "checkpointScopes"], omitCheckpointFiles: true },
+            { fields: [] },
+          ].map((options) => ({
+            threadId: v2ThreadId,
+            acceptPrunedOffWindowMessages: true,
+            ...options,
+          })),
+        );
+        expect(launches).toHaveLength(2);
+        expect(launches[0]?.reuseExistingThread).toBe(true);
+        expect(launches[1]?.reuseExistingThread).toBe(true);
+      }).pipe(Effect.provide(layerTestRandom)),
   );
 });

@@ -1,128 +1,87 @@
-import type {
-  EnvironmentId,
-  SidebarProjectGroupingMode,
-  SidebarThreadSortOrder,
-} from "@notcodex/contracts";
+import type { EnvironmentId } from "@notcodex/contracts/baseSchemas";
 import {
+  type SidebarProjectGroupingMode,
   DEFAULT_SIDEBAR_PROJECT_SORT_ORDER,
-  DEFAULT_SIDEBAR_THREAD_SORT_ORDER,
-} from "@notcodex/contracts";
-import {
-  createContext,
-  createElement,
-  useCallback,
-  useContext,
-  useMemo,
-  useState,
-  type PropsWithChildren,
-  type Dispatch,
-  type SetStateAction,
-} from "react";
+} from "@notcodex/contracts/settings";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import * as Atom from "effect/reactivity/Atom";
+import { createContext, createElement, useContext, useState, type PropsWithChildren } from "react";
 
+import type { ThreadListFilters } from "../../persistence/mobile-preferences";
+import { saveMobilePreferences } from "../../state/preferences";
+import { useAtomCommand } from "../../state/use-atom-command";
 import type { HomeProjectSortOrder } from "./homeThreadList";
 
 export interface HomeListOptions {
   readonly selectedEnvironmentId: EnvironmentId | null;
+  readonly selectedProjectKey: string | null;
   readonly projectSortOrder: HomeProjectSortOrder;
-  readonly threadSortOrder: SidebarThreadSortOrder;
 }
 
 export interface ResolvedHomeListOptions extends HomeListOptions {
   readonly projectGroupingMode: SidebarProjectGroupingMode;
 }
 
-export const PROJECT_SORT_OPTIONS: ReadonlyArray<{
-  readonly value: HomeProjectSortOrder;
-  readonly label: string;
-}> = [
-  { value: "updated_at", label: "Last user message" },
-  { value: "created_at", label: "Created at" },
-];
-
-export const THREAD_SORT_OPTIONS: ReadonlyArray<{
-  readonly value: SidebarThreadSortOrder;
-  readonly label: string;
-}> = [
-  { value: "updated_at", label: "Last user message" },
-  { value: "created_at", label: "Created at" },
-];
-
-export const PROJECT_GROUPING_OPTIONS: ReadonlyArray<{
-  readonly value: SidebarProjectGroupingMode;
-  readonly label: string;
-  readonly subtitle: string;
-}> = [
-  {
-    value: "repository",
-    label: "Group by repository",
-    subtitle: "Combine matching repositories across environments",
-  },
-  {
-    value: "repository_path",
-    label: "Group by repository path",
-    subtitle: "Combine only matching paths within a repository",
-  },
-  {
-    value: "separate",
-    label: "Keep separate",
-    subtitle: "Show every project path separately",
-  },
-];
-
-function defaultHomeListOptions(): HomeListOptions {
+function defaultHomeListOptions(filters?: ThreadListFilters): HomeListOptions {
   return {
-    selectedEnvironmentId: null,
+    selectedEnvironmentId: filters?.environmentId ?? null,
+    selectedProjectKey: filters?.projectKey ?? null,
     projectSortOrder:
       DEFAULT_SIDEBAR_PROJECT_SORT_ORDER === "manual"
         ? "updated_at"
         : DEFAULT_SIDEBAR_PROJECT_SORT_ORDER,
-    threadSortOrder: DEFAULT_SIDEBAR_THREAD_SORT_ORDER,
   };
 }
 
 interface HomeListOptionsContextValue {
   readonly options: HomeListOptions;
-  readonly setOptions: Dispatch<SetStateAction<HomeListOptions>>;
+  readonly updateOptions: (patch: Partial<HomeListOptions>) => void;
   readonly projectGroupingMode: SidebarProjectGroupingMode;
-  readonly onProjectGroupingModeChange: (mode: SidebarProjectGroupingMode) => void;
 }
 
 const HomeListOptionsContext = createContext<HomeListOptionsContextValue | null>(null);
 
-/** Keeps list preferences stable while the app moves between compact and split shells. */
 export function HomeListOptionsProvider({
   children,
   projectGroupingMode,
-  onProjectGroupingModeChange,
+  savedFilters,
 }: PropsWithChildren<{
   readonly projectGroupingMode: SidebarProjectGroupingMode;
-  readonly onProjectGroupingModeChange: (mode: SidebarProjectGroupingMode) => void;
+  readonly savedFilters?: ThreadListFilters | undefined;
 }>) {
-  const [options, setOptions] = useState<HomeListOptions>(defaultHomeListOptions);
-  const value = useMemo(
-    () => ({ options, setOptions, projectGroupingMode, onProjectGroupingModeChange }),
-    [onProjectGroupingModeChange, options, projectGroupingMode],
-  );
+  const registry = useContext(RegistryContext);
+  const [optionsAtom] = useState(() => Atom.make(defaultHomeListOptions(savedFilters)));
+  const options = useAtomValue(optionsAtom);
+  const savePreferences = useAtomCommand(saveMobilePreferences);
+  // Only the scope persists; the sort order is per session. Updates read the
+  // registry, so several in one event each build on the last and save it.
+  const updateOptions = (patch: Partial<HomeListOptions>) => {
+    const current = registry.get(optionsAtom);
+    const next = { ...current, ...patch };
+    registry.set(optionsAtom, next);
+    if (
+      next.selectedEnvironmentId !== current.selectedEnvironmentId ||
+      next.selectedProjectKey !== current.selectedProjectKey
+    ) {
+      void savePreferences({
+        threadListFilters: {
+          environmentId: next.selectedEnvironmentId,
+          projectKey: next.selectedProjectKey,
+        },
+      });
+    }
+  };
+  const value = { options, updateOptions, projectGroupingMode };
   return createElement(HomeListOptionsContext, { value }, children);
-}
-
-export function hasCustomHomeListOptions(options: HomeListOptions): boolean {
-  const defaultProjectSortOrder =
-    DEFAULT_SIDEBAR_PROJECT_SORT_ORDER === "manual"
-      ? "updated_at"
-      : DEFAULT_SIDEBAR_PROJECT_SORT_ORDER;
-  return (
-    options.selectedEnvironmentId !== null ||
-    options.projectSortOrder !== defaultProjectSortOrder ||
-    options.threadSortOrder !== DEFAULT_SIDEBAR_THREAD_SORT_ORDER
-  );
 }
 
 export function useHomeListOptions(availableEnvironmentIds: ReadonlySet<EnvironmentId>) {
   const shared = useContext(HomeListOptionsContext);
   const [localOptions, setLocalOptions] = useState<HomeListOptions>(defaultHomeListOptions);
   const options = shared?.options ?? localOptions;
-  const setOptions = shared?.setOptions ?? setLocalOptions;
+  const updateOptions =
+    shared?.updateOptions ??
+    ((patch: Partial<HomeListOptions>) => setLocalOptions((current) => ({ ...current, ...patch })));
   const selectedEnvironmentId =
     options.selectedEnvironmentId !== null &&
     availableEnvironmentIds.has(options.selectedEnvironmentId)
@@ -137,27 +96,19 @@ export function useHomeListOptions(availableEnvironmentIds: ReadonlySet<Environm
     projectGroupingMode: shared?.projectGroupingMode ?? "repository",
   };
 
-  const setSelectedEnvironmentId = useCallback((value: EnvironmentId | null) => {
-    setOptions((current) => ({ ...current, selectedEnvironmentId: value }));
-  }, []);
-  const setProjectSortOrder = useCallback((value: HomeProjectSortOrder) => {
-    setOptions((current) => ({ ...current, projectSortOrder: value }));
-  }, []);
-  const setThreadSortOrder = useCallback((value: SidebarThreadSortOrder) => {
-    setOptions((current) => ({ ...current, threadSortOrder: value }));
-  }, []);
-  const setProjectGroupingMode = useCallback(
-    (value: SidebarProjectGroupingMode) => {
-      shared?.onProjectGroupingModeChange(value);
-    },
-    [shared],
-  );
-
+  const setSelectedEnvironmentId = (value: EnvironmentId | null) => {
+    updateOptions({ selectedEnvironmentId: value });
+  };
+  const setSelectedProjectKey = (value: string | null) => {
+    updateOptions({ selectedProjectKey: value });
+  };
+  const setProjectSortOrder = (value: HomeProjectSortOrder) => {
+    updateOptions({ projectSortOrder: value });
+  };
   return {
     options: resolvedOptions,
     setSelectedEnvironmentId,
+    setSelectedProjectKey,
     setProjectSortOrder,
-    setThreadSortOrder,
-    setProjectGroupingMode,
   } as const;
 }
