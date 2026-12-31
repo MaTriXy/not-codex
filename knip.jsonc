@@ -9,13 +9,8 @@
       // Keep vendored reference repositories outside the root project.
       "project": ["*.{js,mjs,cjs,ts,mts,cts}", ".github/**/*.cjs"],
       "entry": [
-        // CodeRabbit loads its configuration by filename.
-        ".coderabbit.config.ts",
         // scripts/i18n-untranslated.ts passes it to `vp lint --config`.
         "vite.i18n-audit.config.ts",
-        ".github/scripts/thread-transfer-report.cjs",
-        ".github/scripts/pr-limits.cjs",
-        ".github/scripts/test-delta.cjs",
       ],
       "vite": { "entry": [".github/**/*.test.cjs"] },
       "vitest": { "entry": [".github/**/*.test.cjs"] },
@@ -33,6 +28,9 @@
       // release-desktop.yml runs the desktop launch check through xvfb-run, which knip
       // does not trace.
       "entry": [
+        "brand/derive-icons.ts",
+        // Upstream's release workflow runs it. Ours will too.
+        "smoke-cli-archive.ts",
         // These fixture scripts are injected into a browser page by path.
         "fixtures/*/*.js",
         "generate-mobile-wrapped.ts",
@@ -71,7 +69,11 @@
         "graphql.config.ts",
       ],
       // The generated operations export every selection's class.
-      "ignoreIssues": { "**/*.graphql.ts": ["exports", "types", "namespaceMembers"] },
+      "ignoreIssues": {
+        "**/*.graphql.ts": ["exports", "types", "namespaceMembers"],
+        // Only the removed triage command used some of these.
+        "src/triage/*.ts": ["exports"],
+      },
       // Keep the transitive Effect runtime pinned for standalone npm installs.
       // The Vite+ web build prerequisite.
       // Native and disk-loaded provider packages stay external to the bundle; the
@@ -118,6 +120,8 @@
         "src/components/wrapped/mobileWrappedEntry.tsx!",
         "src/components/wrapped/mobileWrappedUtilsShim.ts!",
         "scripts/warm-dep-cache.ts",
+        // Upstream's CI runs these by path.
+        "scripts/verify-*.ts",
         "test/fixtures/**/*.mjs",
       ],
       // UI component modules are copied and adapted as cohesive sets. Keep their
@@ -125,18 +129,15 @@
       // reports an entire component module when nothing imports it.
       "ignoreIssues": { "src/components/ui/*.tsx": ["exports", "nsExports", "duplicates"] },
     },
-    "apps/docs": {
-      // The blume CLI loads its config and component overrides by file name.
-      "entry": ["blume.config.ts!", "components.ts!"],
-    },
     "apps/marketing": {
-      // `astro check` runs from the typecheck task in vite.config.ts, which knip does not read.
-      // The build task in vite.config.ts depends on @notcodex/docs#build and copies its output.
-      "ignoreDependencies": ["@astrojs/check", "@notcodex/docs"],
+      // `astro check` needs it, and no source file imports it.
+      "ignoreDependencies": ["@astrojs/check"],
+      "entry": ["scripts/*.{mjs,ts}", "public/site.js"],
     },
     "apps/mobile-nitro": {
       // Nitro UI loads the bundler plugin by its path in app.json.
-      "ignore": ["bundler/stripImportMetaEnv.ts"],
+      // Upstream's release workflow runs the identity script by path.
+      "ignore": ["bundler/stripImportMetaEnv.ts", "scripts/ios-release-identity.ts"],
     },
     "apps/mobile": {
       // Read the resolver and transformer without bundling WebViews or generating licenses.

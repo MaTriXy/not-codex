@@ -1,0 +1,62 @@
+[
+  {
+    "reason": "Our copyright line beside T3's, and T3's notice in every build.",
+    "files": ["LICENSE", "third-party-licenses.config.json"]
+  },
+  {
+    "reason": "Telemetry is off by default and needs a receiver that the administrator names.",
+    "files": [
+      "packages/contracts/src/settings.ts",
+      "apps/server/src/telemetry/AnalyticsService.ts",
+      "docs/user/telemetry.md",
+      "apps/server/src/cloud/relayTracing.test.ts",
+      "apps/server/src/serverSettings.test.ts",
+      "apps/server/src/telemetry/AnalyticsService.test.ts",
+      "apps/desktop/src/ipc/methods/window.test.ts",
+      "packages/shared/src/otelEnvironment.test.ts"
+    ]
+  },
+  {
+    "reason": "The model manifest has its own path, so that released apps can still read theirs.",
+    "files": ["apps/server/src/provider/ModelManifest.ts"]
+  },
+  {
+    "reason": "Issue triage sends users to T3's process. The command and its hints are removed.",
+    "files": [
+      "apps/server/src/binCli.ts",
+      "apps/server/src/environment/ServerEnvironment.ts",
+      "apps/web/src/lib/bootError.ts",
+      "apps/web/src/lib/bootError.test.ts",
+      "docs/user/cli.md",
+      "docs/user/diagnostics.md"
+    ]
+  },
+  {
+    "reason": "No store, Expo or Apple account is built in. The apps link to our own page.",
+    "files": [
+      "apps/mobile/app.config.ts",
+      "apps/mobile/eas.json",
+      "apps/mobile-nitro/src/cloud/config.ts",
+      "apps/web/src/components/settings/MobileAppSettingsRow.tsx",
+      "packages/client-runtime/src/appStore.ts"
+    ]
+  },
+  {
+    "reason": "No package is published, and the documents have a section about the upstream rules.",
+    "files": ["docs/user/install.md", "docs/README.md"]
+  },
+  {
+    "reason": "The macOS package builds without a compiled asset catalog. Its test read a dropped workflow.",
+    "files": ["scripts/build-desktop-artifact.ts", "scripts/build-desktop-artifact.test.ts"]
+  },
+  {
+    "reason": "Workspace files that name dropped apps or list our own scripts and dependencies.",
+    "files": [
+      ".gitignore",
+      "knip.jsonc",
+      "package.json",
+      "pnpm-lock.yaml",
+      "scripts/release-smoke.ts"
+    ]
+  }
+]

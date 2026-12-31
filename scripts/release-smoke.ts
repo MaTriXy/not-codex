@@ -30,7 +30,6 @@ const workspaceFiles = [
   "apps/mobile-nitro/Modules/NotCodexTerminal/package.json",
   "apps/mobile-nitro/Modules/NotCodexUIKit/package.json",
   "apps/mobile-nitro/Modules/NotCodexVoice/package.json",
-  "apps/docs/package.json",
   "apps/marketing/package.json",
   "infra/relay/package.json",
   "oxlint-plugin-notcodex/package.json",

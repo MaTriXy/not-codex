@@ -13,6 +13,10 @@
 - [Connection runtime](internals/09_connection-runtime.md) · [Web](internals/10_web-ui.md) · [Mobile](internals/11_mobile-layout.md) · [Translation](internals/14_i18n.md) · [Client parity](internals/18_client-parity.md)
 - [Testing](internals/15_testing.md) · [Performance](internals/16_performance-regressions.md)
 
+### Upstream
+
+[Follow the upstream project](upstream/README.md) · [Hosted services](upstream/hosted-services.md) · [Model manifest](upstream/model-manifest.md) · [MCP names](upstream/mcp-names.md)
+
 ### Runbooks
 
 [Connect setup](operations/02_connect-setup.md) · [Release](operations/03_release.md) · [Server diagnostics](operations/04_observability.md) · [Relay diagnostics](operations/05_relay-observability.md)

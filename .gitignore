@@ -1,4 +1,7 @@
 node_modules
+.repos/
+.claude/worktrees/
+apps/marketing/public/schema/
 .bun
 .turbo
 .DS_Store
