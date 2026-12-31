@@ -1,6 +1,14 @@
 import { openThreadRoute, useSidebarNavigationKey } from "../lib/sideChatNavigation";
 import { visibleThreadPullRequest, visibleBranchStatus } from "@notcodex/shared/sourceControl";
-import { threadWorkspaceMenuItems } from "./threadActionMenu.logic";
+import { threadArchiveMenuItem, threadWorkspaceMenuItems } from "./threadActionMenu.logic";
+import {
+  archiveBatchFailureMessage,
+  archiveFamilyKeys,
+  archiveThreadBatch,
+  countThreads,
+  isThreadRunning,
+} from "./threadArchive.logic";
+import { refreshArchivedThreadsForEnvironment } from "../lib/archivedThreadsState";
 import { openWorkspaceMove } from "~/state/threadWorkspace";
 import { useForkThread } from "../hooks/useForkThread";
 import { latestForkTurn, threadWorkspaceActions } from "~/state/entities";
@@ -8,6 +16,7 @@ import { releaseComposerDraftUploads } from "../lib/composerDraftUploads";
 import { autoAnimate } from "@formkit/auto-animate";
 import { useAtomValue } from "@effect/atom-react";
 import * as Schema from "effect/Schema";
+import { AsyncResult } from "effect/unstable/reactivity";
 import {
   DndContext,
   PointerSensor,
@@ -42,6 +51,7 @@ import type { TimestampFormat } from "@notcodex/contracts/settings";
 import {
   AlarmClockIcon,
   AlarmClockOffIcon,
+  ArchiveIcon,
   CheckIcon,
   ChevronDownIcon,
   CircleAlertIcon,
@@ -103,7 +113,7 @@ import {
 } from "../sidebarProjectGrouping";
 import { legacyProjectCwdPreferenceKey, useUiStateStore } from "../uiStateStore";
 import { useThreadSelectionStore } from "../threadSelectionStore";
-import { useThreadActions } from "../hooks/useThreadActions";
+import { requestThreadArchiveConfirmation, useThreadActions } from "../hooks/useThreadActions";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { openCommandPalette } from "../commandPaletteBus";
 import { requestNewThread } from "../lib/chatThreadActions";
@@ -112,7 +122,7 @@ import { useClientSettings } from "../hooks/useSettings";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import { useNowMinute } from "../hooks/useNowMinute";
 import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments";
-import { useProjects, useThreadShells } from "../state/entities";
+import { readThreadShell, useProjects, useThreadShells } from "../state/entities";
 import { environmentServerConfigsAtom, primaryServerKeybindingsAtom } from "../state/server";
 import { vcsEnvironment } from "../state/vcs";
 import { threadEnvironment } from "../state/threads";
@@ -643,6 +653,7 @@ const SidebarV2Row = memo(function SidebarV2Row(props: {
   isRenaming: boolean;
   renamingTitle: string;
   onContextMenu: (threadRef: ScopedThreadRef, position: { x: number; y: number }) => void;
+  onArchive: (threadRef: ScopedThreadRef) => void;
   onSettle: (threadRef: ScopedThreadRef) => void;
   onUnsettle: (threadRef: ScopedThreadRef) => void;
   onSnooze: (threadRef: ScopedThreadRef, preset: SnoozePreset) => void;
@@ -657,6 +668,7 @@ const SidebarV2Row = memo(function SidebarV2Row(props: {
 }) {
   const {
     isRenaming,
+    onArchive,
     onChangeRequestState,
     onCancelRename,
     onCommitRename,
@@ -830,6 +842,18 @@ const SidebarV2Row = memo(function SidebarV2Row(props: {
     />
   );
 
+  // The row's detail card steps aside while the pointer is on a row action: it
+  // would only compete with the button being aimed at.
+  const [isOverAction, setIsOverAction] = useState(false);
+  const actionHoverProps = useMemo(
+    () => ({
+      onMouseEnter: () => setIsOverAction(true),
+      onMouseLeave: () => setIsOverAction(false),
+    }),
+    [],
+  );
+  const resetActionHover = useCallback(() => setIsOverAction(false), []);
+
   const handleClick = useCallback(
     (event: ReactMouseEvent) => {
       onThreadClick(event, threadRef);
@@ -912,6 +936,14 @@ const SidebarV2Row = memo(function SidebarV2Row(props: {
       onUnsettle(threadRef);
     },
     [onUnsettle, threadRef],
+  );
+  const handleArchiveClick = useCallback(
+    (event: ReactMouseEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      onArchive(threadRef);
+    },
+    [onArchive, threadRef],
   );
   const handleUnsnoozeClick = useCallback(
     (event: ReactMouseEvent) => {
@@ -1049,7 +1081,7 @@ const SidebarV2Row = memo(function SidebarV2Row(props: {
         data-thread-item
         className="list-none [content-visibility:auto] [contain-intrinsic-size:auto_34px]"
       >
-        <Tooltip>
+        <Tooltip disabled={isOverAction}>
           <TooltipTrigger
             render={
               <div
@@ -1062,6 +1094,7 @@ const SidebarV2Row = memo(function SidebarV2Row(props: {
                 onDoubleClick={handleDoubleClick}
                 onKeyDown={handleKeyDown}
                 onContextMenu={handleContextMenu}
+                onMouseLeave={resetActionHover}
               />
             }
           >
@@ -1092,7 +1125,13 @@ const SidebarV2Row = memo(function SidebarV2Row(props: {
               remain visible AND clickable while the row is hovered. Only
               the time/jump label yields to the settle affordance. */}
             {prBadge}
-            <span className="relative ml-auto flex h-6 min-w-8 shrink-0 items-center justify-end">
+            <span
+              className={cn(
+                "relative ml-auto flex h-6 shrink-0 items-center justify-end",
+                variantAction === "unsettle" ? "min-w-12" : "min-w-8",
+              )}
+              {...actionHoverProps}
+            >
               <span
                 className={cn(
                   "inline-flex justify-end tabular-nums text-muted-foreground/55 transition-opacity",
@@ -1138,14 +1177,31 @@ const SidebarV2Row = memo(function SidebarV2Row(props: {
                   </button>
                 )
               ) : !props.settlementSupported ? null : variantAction === "unsettle" ? (
-                <button
-                  type="button"
-                  aria-label="Un-settle thread"
-                  onClick={handleUnsettleClick}
-                  className="absolute inset-y-0 right-0 inline-flex cursor-pointer items-center gap-1 rounded-md bg-transparent px-2 text-xs text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 group-hover/v2-row:opacity-100"
-                >
-                  <Undo2Icon className="size-3" />
-                </button>
+                // Unseen until hover or focus, so it must not take a touch tap
+                // that was aimed at the row.
+                <span className="pointer-events-none absolute inset-y-0 right-0 flex items-stretch opacity-0 transition-opacity focus-within:pointer-events-auto focus-within:opacity-100 group-hover/v2-row:pointer-events-auto group-hover/v2-row:opacity-100 motion-reduce:transition-none">
+                  <button
+                    type="button"
+                    aria-label="Un-settle thread"
+                    title="Un-settle thread"
+                    onClick={handleUnsettleClick}
+                    className="inline-flex w-6 cursor-pointer items-center justify-center rounded-md bg-transparent text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <Undo2Icon className="size-3" />
+                  </button>
+                  {/* A Woke label keeps its place, and its own click, on hover. */}
+                  {isWoke || isThreadRunning(thread) ? null : (
+                    <button
+                      type="button"
+                      aria-label="Archive thread"
+                      title="Archive thread"
+                      onClick={handleArchiveClick}
+                      className="inline-flex w-6 cursor-pointer items-center justify-center rounded-md bg-transparent text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <ArchiveIcon className="size-3" />
+                    </button>
+                  )}
+                </span>
               ) : (
                 <button
                   type="button"
@@ -1186,7 +1242,7 @@ const SidebarV2Row = memo(function SidebarV2Row(props: {
         sortable?.isDragging && "z-20 opacity-80",
       )}
     >
-      <Tooltip>
+      <Tooltip disabled={isOverAction}>
         <TooltipTrigger
           render={
             <div
@@ -1199,6 +1255,7 @@ const SidebarV2Row = memo(function SidebarV2Row(props: {
               onDoubleClick={handleDoubleClick}
               onKeyDown={handleKeyDown}
               onContextMenu={handleContextMenu}
+              onMouseLeave={resetActionHover}
             />
           }
         >
@@ -1290,6 +1347,7 @@ const SidebarV2Row = memo(function SidebarV2Row(props: {
                 </span>
                 {props.settlementSupported || showSnoozeButton ? (
                   <span
+                    {...actionHoverProps}
                     className={cn(
                       "absolute inset-y-0 right-0 flex items-stretch gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover/v2-row:opacity-100",
                       snoozeMenuOpen && "opacity-100",
@@ -1390,11 +1448,13 @@ export default function SidebarV2() {
   const autoSettleKeepPullRequests = useClientSettings((s) => s.sidebarAutoSettleKeepPullRequests);
   const autoSettleOnMerge = useClientSettings((s) => s.sidebarAutoSettleOnMerge);
   const autoSettleAfterDays = useClientSettings((s) => s.sidebarAutoSettleAfterDays);
+  const confirmThreadArchive = useClientSettings((s) => s.confirmThreadArchive);
   const confirmThreadDelete = useClientSettings((s) => s.confirmThreadDelete);
   const sidebarProjectSortOrder = useClientSettings((s) => s.sidebarProjectSortOrder);
   const timestampFormat = useClientSettings((s) => s.timestampFormat);
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
   const {
+    archiveThread,
     settleThread,
     unsettleThread,
     snoozeThread,
@@ -2094,6 +2154,125 @@ export default function SidebarV2() {
     },
     [planForwardNavigation, settleThread],
   );
+  // A thread already on its way out must not be sent twice: the server would
+  // refuse the second command and it would show as a false error.
+  const archivingThreadKeysRef = useRef(new Set<string>());
+  const archiveThreads = useCallback(
+    async (requested: readonly EnvironmentThreadShell[]): Promise<ReadonlySet<string>> => {
+      const inFlight = archivingThreadKeysRef.current;
+      const targets = requested.filter(
+        (thread) => !inFlight.has(scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))),
+      );
+      const targetKeys = targets.map((thread) =>
+        scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+      );
+      for (const threadKey of targetKeys) inFlight.add(threadKey);
+      try {
+        const openThreadKey = routeThreadKeyRef.current;
+        const openThread =
+          openThreadKey === null ? undefined : threadByKeyRef.current.get(openThreadKey);
+        const leavingKeys = archiveFamilyKeys(targets, threadByKeyRef.current.values());
+        const moveForward =
+          openThreadKey !== null && leavingKeys.has(openThreadKey)
+            ? planForwardNavigation(openThreadKey, leavingKeys)
+            : null;
+        const result = await archiveThreadBatch({
+          threads: targets,
+          openThreadKey,
+          isRunning: (thread) =>
+            isThreadRunning(
+              readThreadShell(scopeThreadRef(thread.environmentId, thread.id)) ?? thread,
+            ),
+          archive: (thread) => {
+            const threadRef = scopeThreadRef(thread.environmentId, thread.id);
+            // Archived elsewhere since the click: that is what was asked for.
+            return readThreadShell(threadRef)?.archivedAt != null
+              ? Promise.resolve(AsyncResult.success(undefined))
+              : archiveThread(threadRef, { navigate: false, refreshArchived: false });
+          },
+        });
+        for (const environmentId of new Set(targets.map((thread) => thread.environmentId))) {
+          refreshArchivedThreadsForEnvironment(environmentId);
+        }
+        const failure = archiveBatchFailureMessage(result);
+        if (failure) {
+          toastManager.add(
+            stackedThreadToast({
+              type: result.archivedKeys.size > 0 ? "warning" : "error",
+              ...failure,
+            }),
+          );
+        }
+        // Move on only from a conversation that really left, and only if the
+        // user did not go elsewhere meanwhile. The route itself falls back to
+        // "/" when the archive reaches this client before the reply does.
+        const openThreadLeft =
+          openThreadKey !== null &&
+          (result.archivedKeys.has(openThreadKey) ||
+            (openThread?.sideChatOf !== undefined &&
+              !isThreadRunning(openThread) &&
+              result.archivedKeys.has(
+                scopedThreadKey(
+                  scopeThreadRef(openThread.environmentId, openThread.sideChatOf.threadId),
+                ),
+              )));
+        if (
+          openThreadLeft &&
+          (routeThreadKeyRef.current === openThreadKey || router.state.location.pathname === "/")
+        ) {
+          moveForward?.();
+        }
+        return result.archivedKeys;
+      } finally {
+        for (const threadKey of targetKeys) inFlight.delete(threadKey);
+      }
+    },
+    [archiveThread, planForwardNavigation, router],
+  );
+  const attemptArchive = useCallback(
+    (threadRef: ScopedThreadRef) => {
+      void (async () => {
+        const thread = threadByKeyRef.current.get(scopedThreadKey(threadRef));
+        if (!thread) return;
+        const api = readLocalApi();
+        const confirmed = await requestThreadArchiveConfirmation({
+          enabled: confirmThreadArchive,
+          title: thread.title,
+          confirm: api ? (message) => api.dialogs.confirm(message) : null,
+        });
+        if (confirmed._tag === "Failure" || !confirmed.value) return;
+        await archiveThreads([thread]);
+      })();
+    },
+    [archiveThreads, confirmThreadArchive],
+  );
+  const [isArchivingAll, setIsArchivingAll] = useState(false);
+  const archiveAllSettled = useCallback(() => {
+    void (async () => {
+      const api = readLocalApi();
+      if (!api) return;
+      // Exactly the threads counted in the question: rows that settle while the
+      // dialog is open were not agreed to.
+      const targets = settledThreads;
+      const confirmed = await settlePromise(() =>
+        api.dialogs.confirm(
+          [
+            `Archive ${countThreads(targets.length, "settled ")}${
+              scopedProjectGroup === null ? "" : ` in ${scopedProjectGroup.displayName}`
+            }?`,
+            "They stay available in Settings > Archive, with their side chats.",
+          ].join("\n"),
+        ),
+      );
+      if (confirmed._tag === "Failure" || !confirmed.value) return;
+      setIsArchivingAll(true);
+      try {
+        await archiveThreads(targets);
+      } finally {
+        setIsArchivingAll(false);
+      }
+    })();
+  }, [archiveThreads, scopedProjectGroup, settledThreads]);
   const attemptUnsettle = useCallback(
     (threadRef: ScopedThreadRef) => {
       void (async () => {
@@ -2422,6 +2601,7 @@ export default function SidebarV2() {
               : []),
             ...(titleRegenerationMenuItem ? [titleRegenerationMenuItem] : []),
             { id: "mark-unread", label: `Mark unread (${count})` },
+            { id: "archive", label: `Archive (${count})` },
             { id: "delete", label: `Delete (${count})`, destructive: true },
           ],
           position,
@@ -2533,6 +2713,22 @@ export default function SidebarV2() {
         clearSelection();
         return;
       }
+      if (clicked.value === "archive") {
+        if (confirmThreadArchive) {
+          const confirmed = await settlePromise(() =>
+            api.dialogs.confirm(
+              [
+                `Archive ${countThreads(count)}?`,
+                "They stay available in Settings > Archive, with their side chats.",
+              ].join("\n"),
+            ),
+          );
+          if (confirmed._tag === "Failure" || !confirmed.value) return;
+        }
+        // Threads that could not be archived stay selected.
+        removeFromSelection([...(await archiveThreads(selectedThreads))]);
+        return;
+      }
       if (clicked.value !== "delete") return;
       if (confirmThreadDelete) {
         const confirmed = await settlePromise(() =>
@@ -2575,9 +2771,11 @@ export default function SidebarV2() {
       removeFromSelection(threadKeys);
     },
     [
+      archiveThreads,
       attemptSettle,
       attemptSnooze,
       clearSelection,
+      confirmThreadArchive,
       confirmThreadDelete,
       deleteThread,
       markThreadUnread,
@@ -2683,6 +2881,7 @@ export default function SidebarV2() {
                   ]
                 : []),
               { id: "mark-unread", label: "Mark unread" },
+              threadArchiveMenuItem({ isRunning: isThreadRunning(thread) }),
               { id: "delete", label: "Delete", destructive: true, icon: "trash" },
             ],
             position,
@@ -2720,6 +2919,9 @@ export default function SidebarV2() {
             }
             return;
           }
+          case "archive":
+            attemptArchive(threadRef);
+            return;
           case "settle":
             attemptSettle(threadRef);
             return;
@@ -2802,6 +3004,7 @@ export default function SidebarV2() {
     },
     [
       attemptPin,
+      attemptArchive,
       attemptSettle,
       attemptSnooze,
       attemptUnpin,
@@ -3213,6 +3416,7 @@ export default function SidebarV2() {
                       isRenaming={renamingThreadKey === threadKey}
                       renamingTitle={renamingThreadKey === threadKey ? renamingTitle : ""}
                       onContextMenu={handleThreadContextMenu}
+                      onArchive={attemptArchive}
                       onSettle={attemptSettle}
                       onUnsettle={attemptUnsettle}
                       onSnooze={attemptSnooze}
@@ -3310,13 +3514,17 @@ export default function SidebarV2() {
                 }
                 if (settledThreads.length > 0) {
                   items.push(
-                    <li key="settled-shelf-header" data-thread-selection-safe className="list-none">
+                    <li
+                      key="settled-shelf-header"
+                      data-thread-selection-safe
+                      className="mb-1 mt-3 flex list-none items-center pr-1.5"
+                    >
                       <button
                         type="button"
                         onClick={toggleSettledShelf}
                         aria-expanded={settledShelfExpanded}
                         data-testid="sidebar-v2-settled-shelf-toggle"
-                        className="mb-1 mt-3 flex w-full cursor-pointer items-center gap-2 px-2.5 text-left"
+                        className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 pl-2.5 pr-1 text-left"
                       >
                         <span className="text-xs font-medium text-muted-foreground/50">
                           {settledShelfExpanded ? "Settled" : `Settled (${settledThreads.length})`}
@@ -3328,6 +3536,21 @@ export default function SidebarV2() {
                             "size-3 text-muted-foreground/50 transition-transform",
                             settledShelfExpanded && "rotate-180",
                           )}
+                        />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={archiveAllSettled}
+                        disabled={isArchivingAll}
+                        aria-busy={isArchivingAll || undefined}
+                        aria-label="Archive all settled threads"
+                        title="Archive all"
+                        className="relative inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground/50 outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:opacity-50"
+                      >
+                        <ArchiveIcon aria-hidden className="size-3" />
+                        <span
+                          className="absolute left-1/2 top-1/2 size-8 -translate-1/2 pointer-fine:hidden"
+                          aria-hidden="true"
                         />
                       </button>
                     </li>,

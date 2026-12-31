@@ -22,6 +22,7 @@ import {
   buildThreadActionMenuItems,
   type ThreadActionMenuId,
 } from "../components/threadActionMenu.logic";
+import { isThreadRunning } from "../components/threadArchive.logic";
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import {
   readEnvironmentSupportsSettlement,
@@ -34,7 +35,7 @@ import { useUiStateStore } from "../uiStateStore";
 import { useCopyToClipboard } from "./useCopyToClipboard";
 import { useNewThreadHandler } from "./useHandleNewThread";
 import { useClientSettings } from "./useSettings";
-import { useThreadActions } from "./useThreadActions";
+import { requestThreadArchiveConfirmation, useThreadActions } from "./useThreadActions";
 
 function failureToast(title: string, error: unknown) {
   toastManager.add(
@@ -65,13 +66,20 @@ export function useThreadActionMenu(input: {
   readonly onStartRename: () => void;
 }) {
   const { threadRef, projectCwd, changeRequestState, onStartRename } = input;
-  const { settleThread, unsettleThread, snoozeThread, unsnoozeThread, deleteThread } =
-    useThreadActions();
+  const {
+    archiveThread,
+    settleThread,
+    unsettleThread,
+    snoozeThread,
+    unsnoozeThread,
+    deleteThread,
+  } = useThreadActions();
   const handleNewThread = useNewThreadHandler();
   const markThreadUnread = useUiStateStore((s) => s.markThreadUnread);
   const autoSettleKeepPullRequests = useClientSettings((s) => s.sidebarAutoSettleKeepPullRequests);
   const autoSettleOnMerge = useClientSettings((s) => s.sidebarAutoSettleOnMerge);
   const autoSettleAfterDays = useClientSettings((s) => s.sidebarAutoSettleAfterDays);
+  const confirmThreadArchive = useClientSettings((s) => s.confirmThreadArchive);
   const confirmThreadDelete = useClientSettings((s) => s.confirmThreadDelete);
   const timestampFormat = useClientSettings((s) => s.timestampFormat);
   const { copyToClipboard: copyPathToClipboard } = useCopyToClipboard<{ path: string }>({
@@ -138,6 +146,7 @@ export function useThreadActionMenu(input: {
           isSnoozed: supports.snooze && effectiveSnoozed(thread, { now: now.toISOString() }),
           canSnoozeNow: canSnooze(thread, { now: now.toISOString() }),
           isRegeneratingTitle,
+          isRunning: isThreadRunning(thread),
           supports,
           snoozePresets,
         });
@@ -246,6 +255,27 @@ export function useThreadActionMenu(input: {
           case "copy-thread-id":
             copyThreadIdToClipboard(thread.id, { threadId: thread.id });
             return;
+          case "archive": {
+            const confirmed = await requestThreadArchiveConfirmation({
+              enabled: confirmThreadArchive,
+              title: thread.title,
+              confirm: (message) => api.dialogs.confirm(message),
+            });
+            if (confirmed._tag === "Failure" || !confirmed.value) return;
+            const archived = await archiveThread(threadRef);
+            if (archived._tag === "Failure" && !isAtomCommandInterrupted(archived)) {
+              // archiveThread also opens a new draft; only that part may have failed.
+              const shell = readThreadShell(threadRef);
+              const left = shell === null || shell.archivedAt !== null;
+              failureToast(
+                left
+                  ? "Thread archived, but a new thread could not be opened"
+                  : "Failed to archive thread",
+                squashAtomCommandFailure(archived),
+              );
+            }
+            return;
+          }
           case "delete": {
             if (confirmThreadDelete) {
               const confirmed = await settlePromise(() =>
@@ -278,10 +308,12 @@ export function useThreadActionMenu(input: {
       })();
     },
     [
+      archiveThread,
       autoSettleAfterDays,
       autoSettleOnMerge,
       autoSettleKeepPullRequests,
       changeRequestState,
+      confirmThreadArchive,
       confirmThreadDelete,
       copyBranchToClipboard,
       copyPathToClipboard,

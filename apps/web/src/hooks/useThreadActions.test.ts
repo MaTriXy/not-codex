@@ -1,7 +1,11 @@
 import { EnvironmentId, ThreadId } from "@notcodex/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { requestThreadUnpinConfirmation, ThreadArchiveBlockedError } from "./useThreadActions";
+import {
+  requestThreadArchiveConfirmation,
+  requestThreadUnpinConfirmation,
+  ThreadArchiveBlockedError,
+} from "./useThreadActions";
 
 describe("ThreadArchiveBlockedError", () => {
   it("keeps the blocked thread context with the fixed message", () => {
@@ -15,6 +19,28 @@ describe("ThreadArchiveBlockedError", () => {
       threadId: "thread-1",
     });
     expect(error.message).toBe("Cannot archive a running thread.");
+  });
+});
+
+describe("requestThreadArchiveConfirmation", () => {
+  it("asks only when the setting is on, and returns the answer", async () => {
+    const messages: string[] = [];
+    const ask = (enabled: boolean) =>
+      requestThreadArchiveConfirmation({
+        enabled,
+        title: "Release prep",
+        confirm: async (message) => {
+          messages.push(message);
+          return false;
+        },
+      });
+
+    expect(await ask(false)).toMatchObject({ _tag: "Success", value: true });
+    expect(messages).toEqual([]);
+    expect(await ask(true)).toMatchObject({ _tag: "Success", value: false });
+    expect(messages).toEqual([
+      'Archive thread "Release prep"?\nIt stays available in Settings > Archive, with its side chats.',
+    ]);
   });
 });
 
