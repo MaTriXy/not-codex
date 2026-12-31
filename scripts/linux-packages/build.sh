@@ -16,7 +16,7 @@ Usage: scripts/linux-packages/build.sh [options]
 
 Environment:
   NOT_CODEX_CONTAINER_TOOL             docker or podman
-  NOT_CODEX_BUILD_CPUS                 CPU limit. Default: 6
+  NOT_CODEX_BUILD_CPUS                 CPU limit. Default: 6, or all when there are fewer
   NOT_CODEX_BUILD_MEMORY               Memory limit. Default: 14g
   NOT_CODEX_DESKTOP_UPDATE_REPOSITORY  owner/repository of the update feed. Default: no feed
 USAGE
@@ -80,8 +80,10 @@ image() {
     --build-arg "NODE_VERSION=$node_version" --build-arg "PNPM_VERSION=$pnpm_version" "$here"
 }
 
+cpus="$(nproc)"
+if ((cpus > 6)); then cpus=6; fi
 run=("$tool" run --rm --init
-  --cpus "${NOT_CODEX_BUILD_CPUS:-6}" --memory "${NOT_CODEX_BUILD_MEMORY:-14g}"
+  --cpus "${NOT_CODEX_BUILD_CPUS:-$cpus}" --memory "${NOT_CODEX_BUILD_MEMORY:-14g}"
   --env "VERSION=$version")
 # Rootless Podman maps the caller to root, unless told to keep the id.
 as_user=(--user "$(id -u):$(id -g)")

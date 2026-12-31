@@ -1,0 +1,459 @@
+name: Release
+
+# Builds every package of one version and leaves them in a draft GitHub release.
+# Nothing becomes public unless the run was started with "publish" on.
+# Runbook: docs/operations/03_release.md
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version, for example 0.1.18. Empty: the version in apps/server/package.json"
+        required: false
+        type: string
+      publish:
+        description: "Make the release public when every package is built"
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  DO_NOT_TRACK: "1"
+
+jobs:
+  preflight:
+    name: Preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - id: version
+        name: Check the version and the commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          version="${INPUT_VERSION:-$(jq -r .version apps/server/package.json)}"
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::'$version' is not a version such as 0.1.18 or 0.1.18-rc.1."
+            exit 1
+          fi
+          if [[ "$GITHUB_REF" != refs/heads/main ]]; then
+            echo "::error::Start this workflow on main."
+            exit 1
+          fi
+          # A public release never changes. A draft of an earlier try is replaced.
+          if [[ "$(gh release view "v$version" --json isDraft --jq .isDraft 2>/dev/null)" == false ]]; then
+            echo "::error::v$version is already public."
+            exit 1
+          fi
+          passed="$(gh run list --workflow ci.yml --commit "$GITHUB_SHA" --status success --limit 1 --json databaseId --jq length)"
+          if [[ "$passed" != 1 ]]; then
+            echo "::error::CI has not passed for $GITHUB_SHA."
+            exit 1
+          fi
+          {
+            echo "version=$version"
+            echo "prerelease=$([[ "$version" == *-* ]] && echo true || echo false)"
+          } >> "$GITHUB_OUTPUT"
+
+  linux:
+    name: Build Linux x64
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      NOT_CODEX_DESKTOP_UPDATE_REPOSITORY: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - name: Build and open the packages
+        run: scripts/linux-packages/build.sh --version "${{ needs.preflight.outputs.version }}" --output-dir release
+      - name: Upload pictures of the first screen
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: first-screen-linux
+          path: release/check/*.png
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-linux-x64
+          path: |
+            release/*.AppImage
+            release/*.deb
+            release/*.tar.gz
+            release/*.yml
+          if-no-files-found: error
+          compression-level: 0
+
+  macos:
+    name: Build macOS ${{ matrix.arch }}
+    needs: preflight
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: arm64, runner: macos-15, rust_target: aarch64-apple-darwin, archive: true }
+          # Node cannot make a single executable for this target, so it has no server archive.
+          - { arch: x64, runner: macos-15-intel, rust_target: x86_64-apple-darwin, archive: false }
+    env:
+      VERSION: ${{ needs.preflight.outputs.version }}
+      CSC_LINK: ${{ secrets.CSC_LINK }}
+      CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+      APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+      APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+      APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+          targets: ${{ matrix.rust_target }}
+      - uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
+        with:
+          node-version-file: package.json
+          cache: true
+          run-install: true
+      - name: Set the version
+        run: node scripts/update-release-package-versions.ts "$VERSION"
+
+      # Without the secrets the packages are built unsigned. A part of them stops the build.
+      - name: Prepare signing
+        env:
+          APPLE_API_KEY_TEXT: ${{ secrets.APPLE_API_KEY }}
+          MACOS_PROVISIONING_PROFILE: ${{ secrets.MACOS_PROVISIONING_PROFILE }}
+        run: |
+          set -euo pipefail
+          values=("$CSC_LINK" "$CSC_KEY_PASSWORD" "$APPLE_API_KEY_TEXT" "$APPLE_API_KEY_ID"
+            "$APPLE_API_ISSUER" "$APPLE_TEAM_ID" "$MACOS_PROVISIONING_PROFILE")
+          filled=0
+          for value in "${values[@]}"; do if [[ -n "$value" ]]; then filled=$((filled + 1)); fi; done
+          if ((filled == 0)); then
+            echo "::warning::No Apple signing secrets. This build is not signed."
+            exit 0
+          elif ((filled < ${#values[@]})); then
+            echo "::error::Some Apple signing secrets are missing. See docs/operations/03_release.md."
+            exit 1
+          fi
+
+          key_path="$RUNNER_TEMP/AuthKey_${APPLE_API_KEY_ID}.p8"
+          (umask 077 && printf '%s' "$APPLE_API_KEY_TEXT" > "$key_path")
+          profile_path="$RUNNER_TEMP/notcodex.provisionprofile"
+          printf '%s' "$MACOS_PROVISIONING_PROFILE" | base64 -D > "$profile_path"
+          security cms -D -i "$profile_path" >/dev/null
+
+          # electron-builder makes its own keychain. The server archive needs this one.
+          keychain="$RUNNER_TEMP/notcodex-signing.keychain-db"
+          keychain_password="$(openssl rand -hex 16)"
+          echo "::add-mask::$keychain_password"
+          certificate="$RUNNER_TEMP/notcodex-signing.p12"
+          printf '%s' "$CSC_LINK" | base64 -D > "$certificate"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$certificate" -k "$keychain" -P "$CSC_KEY_PASSWORD" -T /usr/bin/codesign
+          rm -f "$certificate"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          identity="$(security find-identity -v -p codesigning "$keychain" \
+            | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | head -n 1)"
+          if [[ -z "$identity" ]]; then
+            echo "::error::CSC_LINK holds no Developer ID Application certificate."
+            exit 1
+          fi
+          {
+            echo "SIGNED_FLAG=--signed"
+            echo "APPLE_API_KEY=$key_path"
+            echo "NOT_CODEX_APPLE_TEAM_ID=$APPLE_TEAM_ID"
+            echo "NOT_CODEX_MACOS_PROVISIONING_PROFILE=$profile_path"
+            echo "NOT_CODEX_CLI_MAC_SIGN_IDENTITY=$identity"
+          } >> "$GITHUB_ENV"
+
+      - name: Build the desktop package
+        run: |
+          set -euo pipefail
+          node scripts/build-desktop-artifact.ts --platform mac --target dmg --arch "${{ matrix.arch }}" \
+            --build-version "$VERSION" --output-dir release --verbose ${SIGNED_FLAG:-}
+          # Both architectures write latest-mac.yml. The draft job joins the two files.
+          if [[ "${{ matrix.arch }}" != arm64 && -f release/latest-mac.yml ]]; then
+            mv release/latest-mac.yml release/latest-mac-${{ matrix.arch }}.yml
+          fi
+      - name: Build and test the server archive
+        if: matrix.archive
+        run: |
+          set -euo pipefail
+          monitor="$RUNNER_TEMP/resource-monitor/darwin-${{ matrix.arch }}"
+          mkdir -p "$monitor"
+          cp "native/resource-monitor/target/${{ matrix.rust_target }}/release/notcodex-resource-monitor" "$monitor/"
+          node apps/server/scripts/cli.ts build-exe
+          node scripts/build-cli-archive.ts --platform mac --arch "${{ matrix.arch }}" --version "$VERSION" \
+            --resource-monitor-dir "$RUNNER_TEMP/resource-monitor" --output-dir release
+          node scripts/smoke-cli-archive.ts --archive release/*.tar.gz --expect-version "$VERSION"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-mac-${{ matrix.arch }}
+          path: |
+            release/*.dmg
+            release/*.zip
+            release/*.tar.gz
+            release/*.blockmap
+            release/*.yml
+          if-no-files-found: error
+          compression-level: 0
+
+  windows:
+    name: Build Windows x64
+    # The WSL backend of the Windows app runs the Linux server archive.
+    needs: [preflight, linux]
+    runs-on: windows-2025
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ needs.preflight.outputs.version }}
+      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+      AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+      AZURE_TRUSTED_SIGNING_ENDPOINT: ${{ secrets.AZURE_TRUSTED_SIGNING_ENDPOINT }}
+      AZURE_TRUSTED_SIGNING_ACCOUNT_NAME: ${{ secrets.AZURE_TRUSTED_SIGNING_ACCOUNT_NAME }}
+      AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME: ${{ secrets.AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME }}
+      AZURE_TRUSTED_SIGNING_PUBLISHER_NAME: ${{ secrets.AZURE_TRUSTED_SIGNING_PUBLISHER_NAME }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+          targets: x86_64-pc-windows-msvc
+      - uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
+        with:
+          node-version-file: package.json
+          cache: true
+          run-install: true
+      - name: Install Spectre-mitigated MSVC libraries
+        shell: pwsh
+        run: |
+          $installer = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer"
+          $path = & "$installer\vswhere.exe" -products * -latest -property installationPath
+          $process = Start-Process -FilePath "$installer\setup.exe" -Wait -PassThru -NoNewWindow -ArgumentList `
+            "modify", "--installPath", "`"$path`"", "--add", `
+            "Microsoft.VisualStudio.Component.VC.Tools.x86.x64.Spectre", "--quiet", "--norestart"
+          if ($process.ExitCode -ne 0) { exit $process.ExitCode }
+      - name: Set the version
+        run: node scripts/update-release-package-versions.ts "$VERSION"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package-linux-x64
+          path: linux
+
+      - name: Prepare signing
+        run: |
+          set -euo pipefail
+          values=("$AZURE_TENANT_ID" "$AZURE_CLIENT_ID" "$AZURE_CLIENT_SECRET"
+            "$AZURE_TRUSTED_SIGNING_ENDPOINT" "$AZURE_TRUSTED_SIGNING_ACCOUNT_NAME"
+            "$AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME" "$AZURE_TRUSTED_SIGNING_PUBLISHER_NAME")
+          filled=0
+          for value in "${values[@]}"; do if [[ -n "$value" ]]; then filled=$((filled + 1)); fi; done
+          if ((filled == 0)); then
+            echo "::warning::No Azure signing secrets. This build is not signed."
+          elif ((filled < ${#values[@]})); then
+            echo "::error::Some Azure signing secrets are missing. See docs/operations/03_release.md."
+            exit 1
+          else
+            echo "SIGNED_FLAG=--signed" >> "$GITHUB_ENV"
+          fi
+      - name: Install the signing module
+        if: env.SIGNED_FLAG != ''
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Install-Module -Name TrustedSigning -MinimumVersion 0.5.0 -Force -AllowClobber -Repository PSGallery -Scope CurrentUser
+          Import-Module TrustedSigning -MinimumVersion 0.5.0 -Force
+          "PSModulePath=$env:PSModulePath" >> $env:GITHUB_ENV
+
+      - name: Build the desktop package
+        run: |
+          node scripts/build-desktop-artifact.ts --platform win --target nsis --arch x64 \
+            --build-version "$VERSION" --output-dir release --verbose \
+            --wsl-runtime "$(ls "$GITHUB_WORKSPACE"/linux/*-linux-x64.tar.gz)" ${SIGNED_FLAG:-}
+      - name: Build and test the server archive
+        run: |
+          set -euo pipefail
+          monitor="$RUNNER_TEMP/resource-monitor/win32-x64"
+          mkdir -p "$monitor"
+          cp native/resource-monitor/target/x86_64-pc-windows-msvc/release/notcodex-resource-monitor.exe "$monitor/"
+          node apps/server/scripts/cli.ts build-exe
+          node scripts/build-cli-archive.ts --platform win --arch x64 --version "$VERSION" \
+            --resource-monitor-dir "$RUNNER_TEMP/resource-monitor" --output-dir release-cli
+          node scripts/smoke-cli-archive.ts --archive release-cli/*.zip --expect-version "$VERSION"
+          mv release-cli/*.zip release/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-win-x64
+          path: |
+            release/*.exe
+            release/*.zip
+            release/*.blockmap
+            release/*.yml
+          if-no-files-found: error
+          compression-level: 0
+
+  draft:
+    name: Draft release
+    needs: [preflight, linux, macos, windows]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.preflight.outputs.version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
+        with:
+          node-version-file: package.json
+          cache: true
+          run-install: |
+            args:
+              - --filter=@notcodex/scripts...
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: package-*
+          merge-multiple: true
+          path: assets
+      # The installers, the npm package and the updater check what they download against these files.
+      - name: Join the update manifests and write the checksums
+        run: |
+          set -euo pipefail
+          node scripts/merge-release-update-manifests.ts assets
+          cd assets
+          rm -f -- builder-debug*.yml
+          for name in "notcodex-$VERSION-linux-x64.tar.gz" "notcodex-$VERSION-darwin-arm64.tar.gz" \
+            "notcodex-$VERSION-win32-x64.zip" latest.yml latest-mac.yml latest-linux.yml; do
+            [[ -f "$name" ]] || { echo "::error::$name is missing." && exit 1; }
+          done
+          sha256sum -- * > SHA256SUMS
+          cat SHA256SUMS
+      - name: Build the npm package
+        run: node scripts/build-npm-launcher.ts --version "$VERSION" --output-dir npm-packages
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm-package
+          path: npm-packages/notcodex.tgz
+          if-no-files-found: error
+      - name: Create the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRERELEASE: ${{ needs.preflight.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          if [[ "$(gh release view "v$VERSION" --json isDraft --jq .isDraft 2>/dev/null)" == true ]]; then
+            gh release delete "v$VERSION" --yes
+          fi
+          gh release create "v$VERSION" assets/* --draft --target "$GITHUB_SHA" \
+            --title "Not Codex v$VERSION" --generate-notes --prerelease="$PRERELEASE"
+
+  publish:
+    name: Make the release public
+    needs: [preflight, draft]
+    if: inputs.publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # Give this environment required reviewers.
+    environment: production
+    permissions:
+      contents: write
+    steps:
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.preflight.outputs.version }}
+          LATEST: ${{ needs.preflight.outputs.prerelease == 'false' }}
+        run: gh release edit "v$VERSION" --draft=false --latest="$LATEST"
+
+  # The npm package downloads its server archive from the public release, so it comes last.
+  publish_npm:
+    name: Publish the npm package
+    needs: [preflight, publish]
+    if: vars.PUBLISH_NPM == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
+        with:
+          node-version-file: package.json
+          run-install: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm-package
+          path: npm-packages
+      - name: Publish
+        env:
+          DIST_TAG: ${{ needs.preflight.outputs.prerelease == 'true' && 'next' || 'latest' }}
+        run: npm publish --access public --tag "$DIST_TAG" --provenance ./npm-packages/notcodex.tgz
+
+  finalize:
+    name: Commit the version
+    needs: [preflight, publish]
+    if: needs.preflight.outputs.prerelease == 'false'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - id: app_token
+        name: Mint release app token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ secrets.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: main
+          token: ${{ steps.app_token.outputs.token }}
+      - uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
+        with:
+          node-version-file: package.json
+          cache: true
+          run-install: true
+      - name: Commit the version
+        env:
+          GH_TOKEN: ${{ steps.app_token.outputs.token }}
+          APP_SLUG: ${{ steps.app_token.outputs.app-slug }}
+          VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          set -euo pipefail
+          files=(apps/server/package.json apps/desktop/package.json apps/web/package.json packages/contracts/package.json)
+          node scripts/update-release-package-versions.ts "$VERSION"
+          vp fmt "${files[@]}"
+          vp install --lockfile-only --ignore-scripts
+          if git diff --quiet -- "${files[@]}" pnpm-lock.yaml; then
+            echo "main already has version $VERSION."
+            exit 0
+          fi
+          user_id="$(gh api "/users/${APP_SLUG}[bot]" --jq .id)"
+          git config user.name "${APP_SLUG}[bot]"
+          git config user.email "${user_id}+${APP_SLUG}[bot]@users.noreply.github.com"
+          git add -- "${files[@]}" pnpm-lock.yaml
+          git commit -m "chore(release): prepare v$VERSION"
+          git push origin HEAD:main

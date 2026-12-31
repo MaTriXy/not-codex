@@ -47,8 +47,21 @@
     ]
   },
   {
-    "reason": "No package is published, and the documents have a section about the upstream rules.",
-    "files": ["docs/user/install.md", "docs/README.md"]
+    "reason": "No package, store entry, relay or hosted app of ours exists yet, and there is no paid plan. The user documents say so.",
+    "files": [
+      "docs/user/install.md",
+      "docs/README.md",
+      "docs/user/README.md",
+      "docs/user/updating.md",
+      "docs/user/faq.md",
+      "docs/user/remote-access.md",
+      "docs/user/prompt-links.md",
+      "docs/user/notcodex-connect-troubleshooting.md",
+      "docs/user/home-screen-widgets.md",
+      "docs/user/background-service.md",
+      "docs/internals/06_notcodex-connect.md",
+      "apps/mobile/README.md"
+    ]
   },
   {
     "reason": "The macOS package builds without a compiled asset catalog. Its test read a dropped workflow.",
@@ -62,6 +75,14 @@
       "package.json",
       "pnpm-lock.yaml",
       "scripts/release-smoke.ts"
+    ]
+  },
+  {
+    "reason": "Our own release process. The imported runbooks described workflows and services that we do not have.",
+    "files": [
+      "docs/operations/03_release.md",
+      "docs/operations/05_relay-observability.md",
+      "infra/relay/README.md"
     ]
   }
 ]

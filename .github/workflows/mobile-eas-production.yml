@@ -1,0 +1,142 @@
+name: Mobile EAS Production
+
+# Builds the mobile app for the stores, or sends an over-the-air update to installed apps.
+# Both run only when a person starts them. Runbook: docs/operations/03_release.md
+#
+# Builds and updates must come from this Linux runner. The update reaches an app only when both have
+# the same native fingerprint, and the fingerprint depends on the operating system and on pnpm.
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "build makes a store build and submits it. update sends an over-the-air update"
+        required: true
+        type: choice
+        default: build
+        options: [build, update]
+      platform:
+        description: "Target platform"
+        required: true
+        type: choice
+        default: ios
+        options: [ios, android, all]
+      version:
+        description: "build only: new app version. It is committed before the build. Empty: no change"
+        required: false
+        type: string
+      message:
+        description: "update only: message of the update"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-eas-production
+  cancel-in-progress: false
+
+jobs:
+  production:
+    name: EAS ${{ inputs.mode }} ${{ inputs.platform }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment: production
+    env:
+      APP_VARIANT: production
+      DO_NOT_TRACK: "1"
+      NODE_OPTIONS: --max-old-space-size=8192
+      EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+      NOT_CODEX_EAS_PROJECT_ID: ${{ vars.NOT_CODEX_EAS_PROJECT_ID }}
+      NOT_CODEX_EAS_OWNER: ${{ vars.NOT_CODEX_EAS_OWNER }}
+      NOT_CODEX_APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+    steps:
+      - name: Check the account settings
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          for name in EXPO_TOKEN NOT_CODEX_EAS_PROJECT_ID NOT_CODEX_EAS_OWNER NOT_CODEX_APPLE_TEAM_ID; do
+            [[ -n "${!name}" ]] || { echo "::error::$name is not set. See docs/operations/03_release.md." && exit 1; }
+          done
+          if [[ -n "$VERSION" ]] && ! [[ "$VERSION" =~ ^[0-9]+(\.[0-9]+){1,2}$ ]]; then
+            echo "::error::'$VERSION' is not a version such as 2.7 or 2.7.0."
+            exit 1
+          fi
+          if [[ "$GITHUB_REF_TYPE" != branch ]]; then
+            echo "::error::Start this workflow on a branch."
+            exit 1
+          fi
+
+      - id: version_app_token
+        name: Mint release app token
+        if: inputs.mode == 'build' && inputs.version != ''
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ secrets.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+
+      # No sparse checkout: eas-cli clones the workspace, and a partial clone cannot serve it.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          token: ${{ steps.version_app_token.outputs.token || github.token }}
+      - uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
+        with:
+          node-version-file: package.json
+          cache: true
+          run-install: true
+      # eas-cli starts pnpm itself, and Vite+ does not put it on the PATH.
+      - name: Expose pnpm
+        run: |
+          pnpm_bin="$(dirname "$(vp env which pnpm | head -n 1)")"
+          echo "$pnpm_bin" >> "$GITHUB_PATH"
+          "$pnpm_bin/pnpm" --version
+      - uses: expo/expo-github-action@5273c2136bd09c2a341fe3340d3e767ce5a13015 # v9
+        with:
+          eas-version: latest
+          token: ${{ secrets.EXPO_TOKEN }}
+          packager: npm
+      - name: Pull the production settings of the Expo project
+        working-directory: apps/mobile
+        run: eas env:pull production --non-interactive
+
+      - name: Commit the app version
+        if: steps.version_app_token.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ steps.version_app_token.outputs.token }}
+          APP_SLUG: ${{ steps.version_app_token.outputs.app-slug }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          file=apps/mobile/app.config.ts
+          sed -i -E "s/(NOT_CODEX_MOBILE_VERSION \?\? \")[^\"]+/\1$VERSION/" "$file"
+          grep -qF "NOT_CODEX_MOBILE_VERSION ?? \"$VERSION\"" "$file" || { echo "::error::Could not set the version in $file." && exit 1; }
+          if git diff --quiet -- "$file"; then
+            echo "$file already has version $VERSION."
+            exit 0
+          fi
+          user_id="$(gh api "/users/${APP_SLUG}[bot]" --jq .id)"
+          git config user.name "${APP_SLUG}[bot]"
+          git config user.email "${user_id}+${APP_SLUG}[bot]@users.noreply.github.com"
+          git add -- "$file"
+          git commit -m "chore(mobile): bump app version to $VERSION"
+          git push origin "HEAD:refs/heads/${GITHUB_REF_NAME}"
+
+      # Apple closes a version after App Store approval. The next iOS build then needs a new one.
+      - name: Build and submit
+        if: inputs.mode == 'build'
+        working-directory: apps/mobile
+        env:
+          PLATFORM: ${{ inputs.platform }}
+        run: eas build --platform "$PLATFORM" --profile production --auto-submit --non-interactive --no-wait
+
+      - name: Send the update
+        if: inputs.mode == 'update'
+        working-directory: apps/mobile
+        env:
+          PLATFORM: ${{ inputs.platform }}
+          MESSAGE: ${{ inputs.message || format('Update from {0}', github.sha) }}
+        run: |
+          eas update --channel production --environment production --platform "$PLATFORM" \
+            --message "$MESSAGE" --non-interactive
