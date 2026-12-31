@@ -6,6 +6,7 @@ import {
   type RunId,
 } from "@notcodex/contracts/baseSchemas";
 import type { ModelSelection } from "@notcodex/contracts/modelSelection";
+import type { OrchestrationV2ThreadLaunchWorkspaceStrategy } from "@notcodex/contracts/orchestrationV2";
 import type { RuntimeMode } from "@notcodex/contracts/providerPolicy";
 import {
   SUBAGENT_RESULT_TURN_ITEM_TYPES,
@@ -59,6 +60,8 @@ export interface AgentRunRequest {
   readonly prompt: string;
   readonly modelSelection: ModelSelection;
   readonly runtimeMode: RuntimeMode;
+  /** Where the agent works. The folder of the project unless this is set. */
+  readonly workspace?: OrchestrationV2ThreadLaunchWorkspaceStrategy;
 }
 
 export interface AgentRunRef {
@@ -118,7 +121,7 @@ const make = Effect.gen(function* () {
         modelSelection: request.modelSelection,
         runtimeMode: request.runtimeMode,
         interactionMode: "default",
-        workspaceStrategy: { type: "root" },
+        workspaceStrategy: request.workspace ?? { type: "root" },
         initialMessage: { messageId, text: request.prompt, attachments: [] },
         createdBy: "system",
         creationSource: "server",
