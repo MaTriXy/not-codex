@@ -22,6 +22,7 @@ import {
   CLIENT_GUARDED_RPC_SCOPES,
   clientRpcRequiredScopes,
 } from "@notcodex/contracts/clientRpcPermissions";
+import { INTEGRATIONS_QUERY_SCOPES } from "@notcodex/contracts/integrations/rpc";
 import type { DeviceListInput } from "@notcodex/contracts/device";
 import {
   ORCHESTRATION_V2_WS_METHODS,
@@ -51,6 +52,7 @@ type WsRpcMethod = RpcGroup.Rpcs<typeof WsRpcGroup>["_tag"];
 
 export const RPC_REQUIRED_SCOPES = {
   ...CLIENT_GUARDED_RPC_SCOPES,
+  ...INTEGRATIONS_QUERY_SCOPES,
   [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: AuthOrchestrationOperateScope,
   [ORCHESTRATION_V2_WS_METHODS.getWorkflowScript]: AuthOrchestrationReadScope,
   [ORCHESTRATION_V2_WS_METHODS.getNativeChildWork]: AuthOrchestrationReadScope,

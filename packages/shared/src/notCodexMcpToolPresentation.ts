@@ -60,6 +60,7 @@ export type NotCodexMcpToolSummaryAction =
   | "widget-set"
   | "widget-list"
   | "widget-delete"
+  | "loop"
   | "mcp-server-list"
   | "mcp-server-update"
   | "mcp-server-remove"
@@ -501,6 +502,10 @@ const NOT_CODEX_CORE_MCP_TOOL_DEFINITIONS = {
     ["Delete", "Deleting", "Deleted", "a Home Screen widget"],
     "widget-delete",
   ),
+  notcodex_loop_guide: tool(["Read", "Reading", "Read", "the loop guide"], "loop"),
+  notcodex_loop_new: tool(["Make", "Making", "Made", "a loop from a recipe"], "loop"),
+  notcodex_loop_infer: tool(["Draft", "Drafting", "Drafted", "a loop from a script"], "loop"),
+  notcodex_loop_verify: tool(["Check", "Checking", "Checked", "a loop"], "loop"),
   notcodex_mcp_servers_read: tool(["List", "Listing", "Listed", "MCP servers"], "mcp-server-list"),
   notcodex_mcp_server_update: tool(
     ["Set up", "Setting up", "Set up", "an MCP server"],

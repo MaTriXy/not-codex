@@ -68,6 +68,7 @@ import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import {
   AppWindowIcon,
   ArrowLeftIcon,
+  BlocksIcon,
   BotIcon,
   BugIcon,
   ChartNoAxesColumnIcon,
@@ -2063,6 +2064,17 @@ function OpenCommandPaletteDialog(props: {
       },
     });
   }
+
+  actionItems.push({
+    kind: "action",
+    value: "action:integration-runs",
+    searchTerms: ["integrations", "integration", "runs", "loops", "loopy"],
+    title: gt`Open integration runs`,
+    icon: <BlocksIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({ to: "/integration-runs" });
+    },
+  });
 
   actionItems.push({
     kind: "action",

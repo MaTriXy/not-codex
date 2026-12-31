@@ -8216,6 +8216,8 @@
       }
     ]
   ],
+  "7b4a0a7feff1da60": [["count", "plural", { "one": ["Praca nad pętlą: ", ["count"], " raz"], "few": ["Praca nad pętlami: ", ["count"], " razy"], "many": ["Praca nad pętlami: ", ["count"], " razy"], "other": ["Praca nad pętlami: ", ["count"], " raza"] }]],
+  "008c87e14a14e987": [["count", "plural", { "one": ["Próba pracy nad pętlą: ", ["count"], " raz"], "few": ["Próba pracy nad pętlami: ", ["count"], " razy"], "many": ["Próba pracy nad pętlami: ", ["count"], " razy"], "other": ["Próba pracy nad pętlami: ", ["count"], " raza"] }]],
   "08021c171417a26b": [
     ["count", "plural", { "few": ["Usunięto widżety ekranu początkowego ", ["count"], " razy"], "many": ["Usunięto widżety ekranu początkowego ", ["count"], " razy"], "one": ["Usunięto widżet ekranu początkowego ", ["count"], " raz"], "other": ["Usunięto widżety ekranu początkowego ", ["count"], " razy"] }]
   ],

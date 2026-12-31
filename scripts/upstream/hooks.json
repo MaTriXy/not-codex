@@ -102,8 +102,61 @@
     ]
   },
   {
-    "reason": "Our interface texts in the translation catalogs, which i18n:generate writes.",
+    "reason": "Integrations: their RPCs, scopes and own import path join the shared contracts.",
     "files": [
+      "packages/contracts/package.json",
+      "packages/contracts/src/clientRpcPermissions.ts",
+      "packages/contracts/src/rpc.ts",
+      "packages/client-runtime/package.json"
+    ]
+  },
+  {
+    "reason": "Integrations: the server starts their layer, serves their RPCs, installs the pinned loop engine, and checks loops in a process of its own.",
+    "files": [
+      "apps/server/package.json",
+      "apps/server/src/auth/RpcAuthorization.ts",
+      "apps/server/src/binMain.ts",
+      "apps/server/src/observability/RpcInstrumentation.ts",
+      "apps/server/src/server.ts",
+      "apps/server/src/ws.ts"
+    ]
+  },
+  {
+    "reason": "The read-only loop tools for agents: registration, the Claude allow list, their label in a thread, and the lists and size limit that cover every toolkit.",
+    "files": [
+      "apps/server/src/mcp/McpHttpServer.ts",
+      "apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts",
+      "apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.test.ts",
+      "apps/server/src/provider/agentContextBudget.json",
+      "evals/mcp-tool-use/run.ts",
+      "packages/client-runtime/src/notCodexToolSummary.ts",
+      "packages/shared/src/notCodexMcpToolPresentation.ts"
+    ]
+  },
+  {
+    "reason": "Links to the Integrations settings, the runs page and the user guide. The route tree is generated.",
+    "files": [
+      "apps/web/src/components/CommandPalette.tsx",
+      "apps/web/src/components/settings/SettingsSidebarNav.tsx",
+      "apps/web/src/components/settings/settingsSearch.ts",
+      "apps/web/src/routeTree.gen.ts",
+      "docs/user/README.md"
+    ]
+  },
+  {
+    "reason": "Translations of our own text. The files are generated from the source, then translated.",
+    "files": [
+      "apps/mobile/src/i18n/translations/de.json",
+      "apps/mobile/src/i18n/translations/en.json",
+      "apps/mobile/src/i18n/translations/es.json",
+      "apps/mobile/src/i18n/translations/fr.json",
+      "apps/mobile/src/i18n/translations/ja.json",
+      "apps/mobile/src/i18n/translations/ko.json",
+      "apps/mobile/src/i18n/translations/pl.json",
+      "apps/mobile/src/i18n/translations/pt-BR.json",
+      "apps/mobile/src/i18n/translations/ru.json",
+      "apps/mobile/src/i18n/translations/sv.json",
+      "apps/mobile/src/i18n/translations/zh.json",
       "apps/web/src/i18n/translations/de.json",
       "apps/web/src/i18n/translations/en.json",
       "apps/web/src/i18n/translations/es.json",

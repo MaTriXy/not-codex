@@ -36,6 +36,9 @@ export async function runCliCommand() {
       // Exit 2 identifies document rejections; OS and process failures remain retryable.
       process.exitCode = 2;
     }
+  } else if (command === "__loopy-authoring") {
+    const { runLoopyAuthoringWorker } = await import("./integrations/loopy/authoringWorker.ts");
+    await runLoopyAuthoringWorker();
   } else if (command === "__service-preflight") {
     // The launcher checks the staged runtime again on the user's restart path.
     enableCliCompileCache();

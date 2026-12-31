@@ -1,8 +1,10 @@
+import { INTEGRATIONS_RPC_SCOPES } from "@notcodex/contracts/integrations/rpc";
 import { ORCHESTRATION_V2_WS_METHODS } from "@notcodex/contracts/orchestrationV2";
 import { WS_METHODS, WsRpcGroup } from "@notcodex/contracts/rpc";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Record from "effect/Record";
 import * as References from "effect/References";
 import type * as RpcGroup from "effect/rpc/RpcGroup";
 import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
@@ -14,6 +16,7 @@ type WsRpcMethod = RpcGroup.Rpcs<typeof WsRpcGroup>["_tag"];
 
 // Trace queries and dashboards depend on these labels, including deviations from method prefixes.
 const RPC_AGGREGATES = {
+  ...Record.map(INTEGRATIONS_RPC_SCOPES, () => "integrations"),
   [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: "orchestrationV2",
   [ORCHESTRATION_V2_WS_METHODS.getWorkflowScript]: "orchestration",
   [ORCHESTRATION_V2_WS_METHODS.getNativeChildWork]: "orchestration",

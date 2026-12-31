@@ -40,6 +40,7 @@ export type SettingsPath =
   | "/settings/browser"
   | "/settings/devices"
   | "/settings/scheduled-tasks"
+  | "/settings/agent-integrations"
   | "/settings/source-control"
   | "/settings/worktrees"
   | "/settings/connections"
@@ -125,6 +126,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string | Msg
   "/settings/browser": msg("Browser"),
   "/settings/devices": msg("Devices"),
   "/settings/scheduled-tasks": msg("Scheduled tasks"),
+  "/settings/agent-integrations": msg("Integrations"),
   "/settings/tools": msg("Tools"),
   "/settings/source-control": msg("Source control & issues"),
   "/settings/worktrees": msg("Worktrees"),
@@ -177,6 +179,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
       "/settings/browser",
       "/settings/devices",
       "/settings/scheduled-tasks",
+      "/settings/agent-integrations",
     ],
   },
   {
@@ -1398,6 +1401,12 @@ const SETTINGS_ROWS = [
     to: "/settings/scheduled-tasks",
   },
   {
+    id: "integrations",
+    title: msg("Integrations"),
+    to: "/settings/agent-integrations",
+    searchTerms: ["Monkey D. Loopy loops recipes runs LoopSpec"],
+  },
+  {
     id: "mcp-servers",
     title: msg("MCP servers"),
     to: "/settings/tools",
@@ -2092,6 +2101,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/access": "connections",
   "/settings/secrets": null,
   "/settings/scheduled-tasks": null,
+  "/settings/agent-integrations": null,
   "/settings/tools": null,
   "/settings/maintenance": null,
   "/settings/labs": null,
