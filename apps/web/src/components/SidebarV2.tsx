@@ -107,6 +107,7 @@ import { useThreadActions } from "../hooks/useThreadActions";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { openCommandPalette } from "../commandPaletteBus";
 import { startNewThreadFromContext } from "../lib/chatThreadActions";
+import { useDocumentActive } from "../lib/documentActivity";
 import { useClientSettings } from "../hooks/useSettings";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import { useNowMinute } from "../hooks/useNowMinute";
@@ -708,7 +709,10 @@ const SidebarV2Row = memo(function SidebarV2Row(props: {
 
   // Same semantics as v1 (never-visited counts as read): flipping the beta
   // flag must not light up every historical thread as unread.
-  const isUnread = hasUnseenCompletion({ ...thread, lastVisitedAt });
+  // The open thread is read as its run ends (see useMarkThreadRead), so it must
+  // not paint "Done" for the frame before that lands. Same focus rule as there.
+  const isBeingRead = useDocumentActive(props.isActive);
+  const isUnread = !isBeingRead && hasUnseenCompletion({ ...thread, lastVisitedAt });
   const status = resolveSidebarV2Status(thread);
   // A woken thread reappears at its original position (the sort is
   // deliberately static), so the pill has to carry the weight. Snoozing is
