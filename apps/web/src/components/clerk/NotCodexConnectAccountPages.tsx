@@ -1,11 +1,10 @@
 import { useAuth, useClerk } from "@clerk/react";
-import { MessageSquareIcon, ServerIcon, SmartphoneIcon } from "lucide-react";
+import { ServerIcon, SmartphoneIcon } from "lucide-react";
 import { msg, useMessages } from "gt-react";
 import { type ReactNode, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { MobileClientsUserProfilePage } from "./MobileClientsUserProfilePage";
-import { T3ChatUserProfilePage } from "./T3ChatUserProfilePage";
 import { NotCodexConnectUserProfilePage } from "./NotCodexConnectUserProfilePage";
 
 export const NOT_CODEX_CORE_CONNECT_ACCOUNT_PAGES = [
@@ -20,12 +19,6 @@ export const NOT_CODEX_CORE_CONNECT_ACCOUNT_PAGES = [
     url: "notcodex-connect",
     icon: <ServerIcon className="size-4" />,
     content: <NotCodexConnectUserProfilePage />,
-  },
-  {
-    label: "T3 Chat",
-    url: "notcodex-chat",
-    icon: <MessageSquareIcon className="size-4" />,
-    content: <T3ChatUserProfilePage />,
   },
 ] as const;
 

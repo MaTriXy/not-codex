@@ -241,5 +241,17 @@
       "apps/server/src/auth/mcpOAuthHttp.ts",
       "packages/client-runtime/src/threadReference.test.ts"
     ]
+  },
+  {
+    "reason": "We do not offer T3 Chat, a paid service of T3, or a link to an account there.",
+    "files": [
+      "apps/web/src/cloud/managedRelayState.ts",
+      "apps/web/src/components/clerk/NotCodexConnectAccountPages.tsx",
+      "apps/web/src/components/clerk/NotCodexConnectUserProfilePage.tsx",
+      "apps/web/src/components/cloud/ConnectOnboardingDialog.tsx",
+      "apps/web/src/components/cloud/TunnelUsage.tsx",
+      "apps/web/src/components/settings/SavedEnvironmentRows.tsx",
+      "packages/client-runtime/src/relay/errorPresentation.ts"
+    ]
   }
 ]

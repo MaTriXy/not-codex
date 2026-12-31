@@ -1,7 +1,6 @@
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import {
   createManagedRelayQueryManager,
-  createManagedRelayT3ChatLinkRequest,
   deregisterManagedRelayEnvironment,
   HOST_REQUEST_MUTE_MS,
   hostRequestNotice,
@@ -10,7 +9,6 @@ import {
   ManagedRelay,
   managedRelaySessionAtom,
   readManagedRelaySnapshotState,
-  unlinkManagedRelayT3Chat,
 } from "@notcodex/client-runtime/relay";
 import {
   createAtomCommandScheduler,
@@ -76,25 +74,6 @@ const accountSerial = {
   mode: "serial",
   key: (input: { readonly accountId: string }) => input.accountId,
 } as const;
-
-export const createManagedRelayT3ChatLinkRequestCommand = createRuntimeCommand(
-  managedRelayAtomRuntime,
-  {
-    label: "web:managed-relay:create-t3chat-link-request",
-    scheduler: managedRelayMutationScheduler,
-    concurrency: accountSerial,
-    execute: (input: { readonly accountId: string }, registry) =>
-      createManagedRelayT3ChatLinkRequest(registry, input),
-  },
-);
-
-export const unlinkManagedRelayT3ChatCommand = createRuntimeCommand(managedRelayAtomRuntime, {
-  label: "web:managed-relay:unlink-t3chat",
-  scheduler: managedRelayMutationScheduler,
-  concurrency: accountSerial,
-  execute: (input: { readonly accountId: string }, registry) =>
-    unlinkManagedRelayT3Chat(registry, input),
-});
 
 const muteKey = (accountId: string) => `notcodex:host-request-mute-until:${accountId}`;
 const noticeState = Atom.family((accountId: string) =>
@@ -253,28 +232,13 @@ export function useManagedRelayDevices() {
   };
 }
 
-/** How this account can raise its tunnel cap: link T3 Chat, or upgrade the linked plan. */
-export type ManagedTunnelUpgrade = "link" | "pro" | "premier" | null;
-
-// Mirrors the relay's cap: a manual override is exact, otherwise the T3 Chat plan raises the default.
-function managedTunnelCap(notCodexChat: RelayT3ChatLinkResponse): {
-  readonly limit: number;
-  readonly upgrade: ManagedTunnelUpgrade;
-} {
-  if (notCodexChat.maxTunnelsOverride !== undefined) {
-    return { limit: notCodexChat.maxTunnelsOverride, upgrade: null };
-  }
-  if (!notCodexChat.available) return { limit: DEFAULT_MANAGED_TUNNEL_LIMIT, upgrade: null };
-  switch (notCodexChat.link?.plan) {
-    case "premier":
-      return { limit: T3CHAT_PLAN_TUNNEL_LIMITS.premier, upgrade: null };
-    case "pro":
-      return { limit: T3CHAT_PLAN_TUNNEL_LIMITS.pro, upgrade: "premier" };
-    case "free":
-      return { limit: DEFAULT_MANAGED_TUNNEL_LIMIT, upgrade: "pro" };
-    case undefined:
-      return { limit: DEFAULT_MANAGED_TUNNEL_LIMIT, upgrade: "link" };
-  }
+// Mirrors the relay's cap: a manual override is exact, otherwise a plan linked in the relay raises it.
+function managedTunnelLimit(plan: RelayT3ChatLinkResponse): number {
+  if (plan.maxTunnelsOverride !== undefined) return plan.maxTunnelsOverride;
+  const name = plan.available ? plan.link?.plan : undefined;
+  return name === "pro" || name === "premier"
+    ? T3CHAT_PLAN_TUNNEL_LIMITS[name]
+    : DEFAULT_MANAGED_TUNNEL_LIMIT;
 }
 
 /** Refetches the account's environments and T3 Chat plan after a tunnel changes. */
@@ -295,16 +259,15 @@ export function useManagedTunnelUsage() {
       : (environments.data?.filter(
           (environment) => environment.endpoint.providerKind === "cloudflare_tunnel",
         ).length ?? null);
-  const cap =
+  const limit =
     notCodexChat.accountId !== null && notCodexChat.data
-      ? managedTunnelCap(notCodexChat.data)
+      ? managedTunnelLimit(notCodexChat.data)
       : null;
   const firstLoad = (query: { accountId: string | null; data: unknown; isPending: boolean }) =>
     query.accountId !== null && query.data === null && query.isPending;
   return {
     used,
-    limit: cap?.limit ?? null,
-    upgrade: cap?.upgrade ?? null,
+    limit,
     loading: firstLoad(environments) || firstLoad(notCodexChat),
     refresh: refreshManagedTunnelUsage,
   };
