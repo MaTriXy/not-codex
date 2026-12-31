@@ -253,5 +253,12 @@
       "apps/web/src/components/settings/SavedEnvironmentRows.tsx",
       "packages/client-runtime/src/relay/errorPresentation.ts"
     ]
+  },
+  {
+    "reason": "The numbers of T3's users are removed, because they say nothing about people who use Not Codex. The picture page of the phone app is built from the same file.",
+    "files": [
+      "packages/shared/src/wrappedEveryone.ts",
+      "apps/mobile/src/features/wrapped/wrappedWebBundle.generated.json"
+    ]
   }
 ]
