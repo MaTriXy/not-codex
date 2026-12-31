@@ -1,6 +1,11 @@
 import { scopedThreadKey, scopeThreadRef } from "@notcodex/client-runtime/environment";
 import type { ScopedThreadRef } from "@notcodex/contracts";
-import { composerDraftHasUserContent, useComposerDraftStore } from "../composerDraftStore";
+import { countPreparingComposerImages } from "../components/chat/preparingComposerImages";
+import {
+  composerDraftHasUserContent,
+  composerTargetKey,
+  useComposerDraftStore,
+} from "../composerDraftStore";
 import { getClientSettings } from "../hooks/useSettings";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "../rightPanelStore";
 import { readThreadShell } from "../state/entities";
@@ -70,6 +75,7 @@ export function canDiscardSideChat(parent: ScopedThreadRef, ref: ScopedThreadRef
     !child.latestTurn &&
     !child.session &&
     !sending.has(scopedThreadKey(ref)) &&
-    !composerDraftHasUserContent(useComposerDraftStore.getState().getComposerDraft(ref))
+    !composerDraftHasUserContent(useComposerDraftStore.getState().getComposerDraft(ref)) &&
+    countPreparingComposerImages(composerTargetKey(ref)) === 0
   );
 }

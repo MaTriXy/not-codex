@@ -1,6 +1,10 @@
 // @vitest-environment happy-dom
 import { EnvironmentId, ProjectId, ThreadId } from "@notcodex/contracts";
-import { scopedProjectKey, scopeProjectRef } from "@notcodex/client-runtime/environment";
+import {
+  scopedProjectKey,
+  scopeProjectRef,
+  scopeThreadRef,
+} from "@notcodex/client-runtime/environment";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
@@ -29,7 +33,12 @@ import {
   preparingComposerImageTarget,
   removePreparingComposerImage,
 } from "../components/chat/preparingComposerImages";
-import { composerTargetKey, DraftId, useComposerDraftStore } from "../composerDraftStore";
+import {
+  composerTargetKey,
+  DraftId,
+  finalizePromotedDraftThreadByRef,
+  useComposerDraftStore,
+} from "../composerDraftStore";
 import { useNewThreadHandler } from "./useHandleNewThread";
 
 const environmentId = EnvironmentId.make("local");
@@ -124,4 +133,13 @@ it("leaves the image behind when a new thread is started without moving the draf
   expect(draftId).not.toBe(source);
   expect(preparingComposerImageTarget("shot")).toBe(source);
   expect(store().getDraftSession(source)).not.toBeNull();
+});
+
+it("hands the image to the thread that a sent draft becomes", () => {
+  const threadRef = scopeThreadRef(environmentId, ThreadId.make("thread-alpha"));
+  paste(source, "shot");
+  finalizePromotedDraftThreadByRef(threadRef);
+  expect(store().getDraftSession(source)).toBeNull();
+  expect(countPreparingComposerImages(composerTargetKey(source))).toBe(0);
+  expect(preparingComposerImageTarget("shot")).toEqual(threadRef);
 });

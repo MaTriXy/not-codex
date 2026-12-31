@@ -1,8 +1,12 @@
 import { scopeThreadRef } from "@notcodex/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@notcodex/contracts";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { useComposerDraftStore } from "../composerDraftStore";
+import { composerTargetKey, useComposerDraftStore } from "../composerDraftStore";
 import { useRightPanelStore, selectActiveRightPanelSurface } from "../rightPanelStore";
+import {
+  addPreparingComposerImages,
+  removePreparingComposerImage,
+} from "../components/chat/preparingComposerImages";
 import { canDiscardSideChat, openThreadRoute, trackSideChatSend } from "./sideChatNavigation";
 
 const environmentId = EnvironmentId.make("env");
@@ -72,6 +76,12 @@ describe("side chat navigation", () => {
     useComposerDraftStore.getState().setPrompt(child, "still drafting");
     expect(canDiscardSideChat(parent, child)).toBe(false);
     useComposerDraftStore.getState().setPrompt(child, "");
+    addPreparingComposerImages(composerTargetKey(child), [
+      { id: "shot", name: "shot.png", target: child },
+    ]);
+    expect(canDiscardSideChat(parent, child)).toBe(false);
+    removePreparingComposerImage("shot");
+    expect(canDiscardSideChat(parent, child)).toBe(true);
     shells.set(child.threadId, { sideChatOf: parent, latestTurn: {} });
     expect(canDiscardSideChat(parent, child)).toBe(false);
   });

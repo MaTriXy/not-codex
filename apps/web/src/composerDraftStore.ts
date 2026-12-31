@@ -32,7 +32,10 @@ import * as Effect from "effect/Effect";
 import { DeepMutable } from "effect/Types";
 import { createModelSelection, normalizeModelSlug } from "@notcodex/shared/model";
 import { useMemo } from "react";
-import { countPreparingComposerImages } from "./components/chat/preparingComposerImages";
+import {
+  countPreparingComposerImages,
+  movePreparingComposerImages,
+} from "./components/chat/preparingComposerImages";
 import { getLocalStorageItem } from "./hooks/useLocalStorage";
 import { resolveAppModelSelection, resolveAppModelSelectionForInstance } from "./modelSelection";
 import {
@@ -4039,6 +4042,12 @@ export function finalizePromotedDraftThreadByRef(threadRef: ScopedThreadRef): vo
       const target = DraftId.make(draftId);
       draftStore.markDraftThreadPromoting(target, threadRef);
       draftStore.finalizePromotedDraftThread(target);
+      // The draft became this thread, so an image pasted meanwhile joins it here.
+      movePreparingComposerImages(
+        composerTargetKey(target),
+        composerTargetKey(threadRef),
+        threadRef,
+      );
     }
   }
 }
