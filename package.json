@@ -64,6 +64,8 @@
     "clip:whats-new": "node scripts/whats-new-clip.ts",
     "clean": "rm -rf node_modules apps/*/node_modules packages/*/node_modules apps/*/dist apps/*/dist-electron packages/*/dist .vite-plus apps/*/.vite-plus packages/*/.vite-plus",
     "upstream:import": "node scripts/upstream/import.ts",
+    "docs:check-links": "node scripts/check-markdown-links.ts",
+    "security:scan-secrets": "bash scripts/scan-secrets.sh",
     "upstream:check": "node scripts/upstream/check.ts",
     "sync:repos": "node scripts/sync-reference-repos.ts"
   },

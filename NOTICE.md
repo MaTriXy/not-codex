@@ -33,6 +33,18 @@ owners. Their names are used only for truthful attribution and to describe suppo
 The Not Codex name began as a playful build challenge for SOL: create the best independent Not Codex
 experience possible. That origin does not imply any relationship with OpenAI or T3 Tools Inc.
 
+## Integrated projects
+
+The Loopy integration uses the `@loopyc` packages of
+[Monkey.D.Loopy](https://github.com/MaTriXy/Monkey.D.Loopy), Copyright (c) 2026 Yossi Elkrief (MaTriXy),
+under the MIT License.
+
+The Open Kritt integration talks over HTTP to [Open Kritt](https://github.com/Kritt-ai/open-kritt), which
+you install yourself. Open Kritt is an independent AGPL-3.0 project. Not Codex does not contain or
+redistribute it.
+
+Those names identify compatible projects only. No affiliation or endorsement is implied.
+
 ## Third-party software
 
 The licenses of the bundled dependencies, icon sets and fonts are listed in

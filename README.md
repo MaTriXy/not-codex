@@ -160,8 +160,8 @@ Read the [architecture overview](./docs/internals/01_architecture.md),
 
 Not Codex moved to a new base in December 2026: a pinned snapshot of T3 Code with our identity on top.
 [Scheduled tasks](./docs/user/project-settings.md#scheduled-tasks-and-webhooks) replace the earlier
-Automations. Three integrations of the earlier app are moving to the new base as our own modules: Loopy,
-LoopAny and Open Kritt. The new version does not import the threads or settings of the earlier app, see
+Automations. Two integrations of the earlier app are moving to the new base as our own modules: Loopy and
+Open Kritt. The new version does not import the threads or settings of the earlier app, see
 [Data of the earlier app](./docs/user/updating.md#data-of-the-earlier-not-codex-app). See the
 [roadmap](./ROADMAP.md).
 

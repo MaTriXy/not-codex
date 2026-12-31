@@ -15,12 +15,13 @@ provider-neutral product over a large feature count.
 
 ## Next
 
-- Loopy, LoopAny and Open Kritt from the earlier Not Codex app, as separate modules.
+- Loopy and Open Kritt from the earlier Not Codex app, as separate modules.
 - Reproducible release, update, signing and Connect setup for independent deployments.
 - Signed packages, only after signing, update metadata and cross-platform smoke tests work.
 
-Not planned: an import of the threads and settings of the earlier Not Codex app, cloud-hosted agent execution, silent approval bypasses, automatic pull-request merging, or
-a separate hidden conversation model for background work.
+Not planned: an import of the threads and settings of the earlier Not Codex app, cloud-hosted agent
+execution, silent approval bypasses, automatic pull-request merging, or a separate hidden
+conversation model for background work.
 
 The public launch currently covers the source repository and `notcodex.bpro.dev`. The reserved
 `app.notcodex.bpro.dev` and Connect hostnames are not live product promises.

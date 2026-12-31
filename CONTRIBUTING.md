@@ -71,6 +71,7 @@ Before opening a pull request, run:
 ```bash
 vp run check
 vp run upstream:check
+vp run docs:check-links
 vp run test
 ```
 

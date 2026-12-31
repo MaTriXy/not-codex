@@ -12,7 +12,6 @@ const budgets = new Map([
   ["scheduled-tasks.webp", 180_000],
   ["loopy-authoring.webp", 180_000],
   ["loopy-run.webp", 180_000],
-  ["loopany.webp", 180_000],
   ["mobile-run.webp", 120_000],
 ]);
 
@@ -25,8 +24,6 @@ const requiredSourceText = [
   "Pi",
   "Scheduled tasks",
   "Monkey D. Loopy",
-  "LoopAny is disabled by default",
-  "has not claimed a live production round trip",
   "Signed packages and a hosted app are not available yet",
   "support@notcodex.bpro.dev",
   "privacy@notcodex.bpro.dev",
@@ -39,7 +36,6 @@ const forbiddenSourceText = [
   "Illustration of the Not Codex workspace",
   "03 SESSIONS",
   "production-ready",
-  "fully compatible with LoopAny",
 ];
 
 const failures = [];
