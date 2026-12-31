@@ -33,6 +33,10 @@
     ]
   },
   {
+    "reason": "The server stops in a folder of the earlier Not Codex app instead of importing a part of its data.",
+    "files": ["apps/server/src/cli/config.ts"]
+  },
+  {
     "reason": "No store, Expo or Apple account is built in. The apps link to our own page.",
     "files": [
       "apps/mobile/app.config.ts",
