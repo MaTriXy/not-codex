@@ -1671,7 +1671,9 @@ it.effect("offers agent feedback tools only while the setting is on, to every cl
           arguments: { kind: "bug", subject: "", expected: "a", actual: "b", workaround: "" },
         });
 
-      expect((yield* settings.getSettings).agentFeedback.mode).toBe("on-request");
+      expect((yield* settings.getSettings).agentFeedback.mode).toBe("off");
+      expect(yield* found).toEqual([]);
+      yield* settings.updateSettings({ agentFeedback: { mode: "on-request" } });
       expect(yield* found).toEqual(expect.arrayContaining(["notcodex_feedback"]));
       for (const token of [agentToken, "cliToken"]) {
         expect(yield* listed(token)).toEqual(["notcodex_feedback"]);

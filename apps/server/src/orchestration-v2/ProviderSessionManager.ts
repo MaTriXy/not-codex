@@ -231,7 +231,7 @@ export class ProviderSessionOpenError extends Schema.TaggedError<ProviderSession
   },
 ) {
   override get message(): string {
-    return `Failed to open provider instance ${this.instanceId} session ${this.providerSessionId}.`;
+    return `Could not start ${this.instanceId}. Check its setup in Settings.`;
   }
 }
 
