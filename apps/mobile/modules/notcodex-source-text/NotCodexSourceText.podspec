@@ -8,7 +8,7 @@ Pod::Spec.new do |s|
   s.version = package["version"]
   s.summary = "Native selectable source text for Not Codex mobile."
   s.description = "Fabric-backed styled source text with whole-document selection."
-  s.homepage = "https://notcodex.com"
+  s.homepage = "https://notcodex.bpro.dev"
   s.license = { :type => "MIT", :file => "LICENSE" }
   s.author = { "Not Codex" => "support@notcodex.bpro.dev" }
   s.platforms = { :ios => min_ios_version_supported }

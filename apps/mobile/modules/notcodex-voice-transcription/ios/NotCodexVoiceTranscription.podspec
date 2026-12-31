@@ -3,7 +3,7 @@ Pod::Spec.new do |s|
   s.version = '1.0.0'
   s.summary = 'Local recording conversion for Not Codex dictation.'
   s.author = 'Not Codex'
-  s.homepage = 'https://notcodex.com'
+  s.homepage = 'https://notcodex.bpro.dev'
   s.platform = :ios, '18.0'
   s.source = { :path => '.' }
   s.static_framework = true
