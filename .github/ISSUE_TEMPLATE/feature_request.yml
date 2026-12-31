@@ -27,12 +27,15 @@ body:
       label: Area
       description: Which part of the project would this change affect?
       options:
-        - apps/web
-        - apps/server
-        - apps/desktop
-        - packages/contracts or packages/shared
-        - Build, CI, or release tooling
-        - Docs
+        - Web app
+        - Desktop app
+        - Mobile app
+        - Server
+        - Provider
+        - Loopy
+        - Open Kritt
+        - Website or docs
+        - Build
         - Not sure
     validations:
       required: true

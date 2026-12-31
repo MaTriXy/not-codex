@@ -1,5 +1,5 @@
 blank_issues_enabled: false
 contact_links:
   - name: Security vulnerability
-    url: https://github.com/MaTriXy/not-codex/security/advisories/new
-    about: Report vulnerabilities privately. Do not disclose them in a public issue.
+    url: https://github.com/MaTriXy/not-codex/security/policy
+    about: Email security@notcodex.bpro.dev. Do not disclose vulnerabilities in a public issue.
