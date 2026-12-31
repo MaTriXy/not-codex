@@ -11,6 +11,7 @@
       "docs/user/telemetry.md",
       "apps/server/src/cloud/relayTracing.test.ts",
       "apps/server/src/serverSettings.test.ts",
+      "apps/web/src/components/settings/SettingsPanels.tsx",
       "apps/server/src/telemetry/AnalyticsService.test.ts",
       "apps/desktop/src/ipc/methods/window.test.ts",
       "packages/shared/src/otelEnvironment.test.ts"

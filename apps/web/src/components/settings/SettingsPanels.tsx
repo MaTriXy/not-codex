@@ -4,7 +4,7 @@ import { thrownErrorMessage } from "@notcodex/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
 import { BoringSidebarRow } from "./BoringSidebarSettings";
 import { NotificationSettings } from "./NotificationSettings";
-import { TelemetrySettings } from "./TelemetrySettings";
+import { TelemetrySettings, useTelemetryLockedOffMessage } from "./TelemetrySettings";
 import { SidebarNavigationSettings } from "./SidebarNavigationSettings";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
 import {
@@ -2814,7 +2814,8 @@ export function AboutSettingsPanel() {
   const primaryPolicy = usePrimaryManagedPolicy();
   // The Welcome page sets up this computer, so it needs one.
   const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const telemetryOff = managedTelemetryOffMessage(primaryPolicy, messages);
+  const lockedOff = useTelemetryLockedOffMessage();
+  const telemetryOff = managedTelemetryOffMessage(primaryPolicy, messages) ?? lockedOff;
   return (
     <SettingsPageContainer>
       <SettingsSection {...subsection("about")}>
