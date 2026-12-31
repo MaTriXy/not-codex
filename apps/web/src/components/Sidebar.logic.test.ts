@@ -12,6 +12,7 @@ import {
   isContextMenuPointerDown,
   isSidebarNestedLinkClick,
   isTrailingDoubleClick,
+  isWakeUnseen,
   orderItemsByPreferredIds,
   resolveProjectStatusIndicator,
   resolveSidebarNewThreadSeedContext,
@@ -1548,5 +1549,19 @@ describe("reduceSidebarProjectScopeMenuState", () => {
         { type: "query-changed", query: "beta" },
       ),
     ).toEqual({ open: true, query: "beta" });
+  });
+});
+
+describe("isWakeUnseen", () => {
+  const wokeAt = "2026-03-01T10:00:00.000Z";
+
+  it("holds until a visit after the wake, except for finished pull requests", () => {
+    const base = { wokeAt, lastVisitedAt: undefined, pullRequestState: null };
+    expect(isWakeUnseen(base)).toBe(true);
+    expect(isWakeUnseen({ ...base, lastVisitedAt: "2026-03-01T09:00:00.000Z" })).toBe(true);
+    expect(isWakeUnseen({ ...base, lastVisitedAt: wokeAt })).toBe(false);
+    expect(isWakeUnseen({ ...base, wokeAt: null })).toBe(false);
+    expect(isWakeUnseen({ ...base, pullRequestState: "merged" })).toBe(false);
+    expect(isWakeUnseen({ ...base, pullRequestState: "open" })).toBe(true);
   });
 });

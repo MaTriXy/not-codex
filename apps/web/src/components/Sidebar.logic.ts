@@ -13,6 +13,7 @@ import type { SidebarThreadSummary, Thread } from "../types";
 import { cn } from "../lib/utils";
 import { isLatestTurnSettled } from "../session-logic";
 import type { ThreadRouteTarget } from "../threadRoutes";
+import { parseTimestampDate } from "../timestampFormat";
 
 export const THREAD_SELECTION_SAFE_SELECTOR = "[data-thread-item], [data-thread-selection-safe]";
 export const THREAD_JUMP_HINT_SHOW_DELAY_MS = 200;
@@ -494,6 +495,21 @@ export function resolveSidebarV2Status(thread: SidebarV2StatusInput): SidebarV2S
     return "monitoring";
   }
   return "ready";
+}
+
+/** An ended snooze keeps saying so until the thread is visited or dismissed.
+    Finished pull requests need no wake-up call. */
+export function isWakeUnseen(input: {
+  readonly wokeAt: string | null;
+  readonly lastVisitedAt: string | undefined;
+  readonly pullRequestState: "open" | "closed" | "merged" | null;
+}): boolean {
+  if (input.pullRequestState === "merged" || input.pullRequestState === "closed") return false;
+  const wokeAt = input.wokeAt === null ? null : parseTimestampDate(input.wokeAt);
+  if (wokeAt === null) return false;
+  const visitedAt =
+    input.lastVisitedAt === undefined ? null : parseTimestampDate(input.lastVisitedAt);
+  return visitedAt === null || visitedAt < wokeAt;
 }
 
 /** NaN-safe Date.parse for sort comparators: a malformed timestamp must not
