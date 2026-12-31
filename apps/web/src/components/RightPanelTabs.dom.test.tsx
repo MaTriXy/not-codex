@@ -65,6 +65,7 @@ function render(activeSurfaceId: string, pending: string[] = []) {
         onAddDiff={noop}
         onAddFiles={noop}
         onAddAgents={noop}
+        liveAgentCount={0}
         browserAvailable
         diffAvailable
         filesAvailable

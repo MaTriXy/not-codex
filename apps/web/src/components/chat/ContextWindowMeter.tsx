@@ -44,7 +44,8 @@ export function ContextWindowMeter(props: {
   const totalProcessedTokens = usage.totalProcessedTokens ?? null;
   const showTotalProcessed = totalProcessedTokens !== null && totalProcessedTokens > 0;
   const usageColor = USAGE_TONE_COLORS[contextUsageTone(normalizedPercentage)];
-  const { effectiveMaxTokens, maxTokens } = usage;
+  const { effectiveMaxTokens } = usage;
+  const maxTokens = usage.maxTokens ?? null;
   const compactsBeforeModelLimit =
     maxTokens !== null && effectiveMaxTokens !== null && effectiveMaxTokens < maxTokens;
 
