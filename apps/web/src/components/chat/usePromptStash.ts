@@ -7,7 +7,7 @@ import {
   useState,
   type RefObject,
 } from "react";
-import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS, type ThreadId } from "@notcodex/contracts";
+import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@notcodex/contracts";
 import type { ChatComposerProps } from "./ChatComposer";
 import { collapseExpandedComposerCursor } from "../../composer-logic";
 import { stripInlineTerminalContextPlaceholders } from "../../lib/terminalContext";
@@ -40,15 +40,11 @@ import { getTerminalFocusOwner } from "../../lib/terminalFocus";
 import { resolveShortcutCommand } from "../../keybindings";
 import { randomUUID } from "~/lib/utils";
 import { toastManager } from "../ui/toast";
+import { countPreparingComposerImages } from "./preparingComposerImages";
 
 interface StashOptions extends Pick<
   ChatComposerProps,
-  | "composerDraftTarget"
-  | "environmentId"
-  | "keybindings"
-  | "terminalOpen"
-  | "promptRef"
-  | "activeThreadId"
+  "composerDraftTarget" | "environmentId" | "keybindings" | "terminalOpen" | "promptRef"
 > {
   blocked: boolean;
   prompt: string;
@@ -59,7 +55,6 @@ interface StashOptions extends Pick<
   setComposerCursor: (cursor: number) => void;
   setComposerTrigger: (trigger: null) => void;
   composerEditorRef: RefObject<ComposerPromptEditorHandle | null>;
-  pendingImageCompressionsRef: RefObject<Map<ThreadId, number>>;
 }
 
 export function usePromptStash({
@@ -68,7 +63,6 @@ export function usePromptStash({
   keybindings,
   terminalOpen,
   promptRef,
-  activeThreadId,
   blocked,
   prompt,
   composerMenuOpen,
@@ -78,7 +72,6 @@ export function usePromptStash({
   setComposerCursor,
   setComposerTrigger,
   composerEditorRef,
-  pendingImageCompressionsRef,
 }: StashOptions) {
   const targetKey = composerTargetKey(composerDraftTarget);
   const composerDraftTargetKeyRef = useRef<string | null>(null);
@@ -343,7 +336,7 @@ export function usePromptStash({
   const stashCurrentPrompt = useCallback(async () => {
     // Terminal-context placeholders reference live sessions the stash can't
     // round-trip, so they are stripped from the stashed prompt.
-    if (activeThreadId && pendingImageCompressionsRef.current.has(activeThreadId)) {
+    if (countPreparingComposerImages(targetKey) > 0) {
       toastManager.add({
         type: "warning",
         title: "Wait for images to finish processing before stashing",
@@ -536,8 +529,7 @@ export function usePromptStash({
       stashInFlightRef.current.delete(snapshotKey);
     }
   }, [
-    activeThreadId,
-    pendingImageCompressionsRef,
+    targetKey,
     setComposerCursor,
     setComposerTrigger,
     composerDraftTarget,

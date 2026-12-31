@@ -3,7 +3,16 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 import { ComposerPendingImageTile } from "./ComposerPendingImageTile";
-import { prepareComposerImages, reserveComposerImages } from "./composerImageIntake";
+import { DraftId } from "../../composerDraftStore";
+import {
+  prepareComposerImages,
+  prepareDraftImages,
+  reserveComposerImages,
+} from "./composerImageIntake";
+import {
+  countPreparingComposerImages,
+  movePreparingComposerImages,
+} from "./preparingComposerImages";
 
 const png = (name: string) => new File([name], name, { type: "image/png" });
 
@@ -63,4 +72,37 @@ it("announces the pending tile without offering any action", () => {
     act(() => root.unmount());
     vi.unstubAllGlobals();
   }
+});
+
+it("delivers each image to the place its draft has when the image is ready", async () => {
+  const from = DraftId.make("from");
+  const to = DraftId.make("to");
+  const delivered: unknown[] = [];
+  const result = await prepareDraftImages(
+    {
+      files: [png("first.png"), png("second.png"), png("broken.png")],
+      target: from,
+      addImage: (target, image) => delivered.push([target, image.name]),
+    },
+    async (file) => {
+      if (file.name === "second.png") {
+        expect(countPreparingComposerImages(from)).toBe(2);
+        movePreparingComposerImages(from, to, to);
+        expect(countPreparingComposerImages(from)).toBe(0);
+        expect(countPreparingComposerImages(to)).toBe(2);
+      }
+      return file.name === "broken.png"
+        ? { ok: false, reason: "unreadable" }
+        : { ok: true, file, recompressed: false };
+    },
+  );
+  expect(delivered).toEqual([
+    [from, "first.png"],
+    [to, "second.png"],
+  ]);
+  expect(result).toEqual({
+    error: "'broken.png' could not be read as an image.",
+    draftMoved: true,
+  });
+  expect(countPreparingComposerImages(to)).toBe(0);
 });

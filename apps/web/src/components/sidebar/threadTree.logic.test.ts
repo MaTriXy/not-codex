@@ -2,6 +2,8 @@ import { EnvironmentId, ThreadId } from "@notcodex/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import {
   arrangeThreadTree,
+  familyDropKey,
+  nestThreadTree,
   pageThreadTree,
   reorderTreeSiblings,
   type ThreadTreeStatus,
@@ -213,5 +215,57 @@ describe("reorderTreeSiblings", () => {
   it("does nothing on its own family or on a thread that cannot be reordered", () => {
     expect(drop("a", "a2")).toBeNull();
     expect(drop("a", "b", ["b"])).toBeNull();
+  });
+});
+
+it("nests rows into families, also below the deepest indent", () => {
+  const rows = [
+    { key: "a", parentKey: null },
+    { key: "b", parentKey: "a" },
+    { key: "c", parentKey: "b" },
+    { key: "d", parentKey: "a" },
+    { key: "e", parentKey: null },
+  ];
+  const [a, b, c, d, e] = rows;
+  expect(nestThreadTree(rows)).toEqual([
+    {
+      row: a,
+      children: [
+        { row: b, children: [{ row: c, children: [] }] },
+        { row: d, children: [] },
+      ],
+    },
+    { row: e, children: [] },
+  ]);
+});
+
+describe("familyDropKey", () => {
+  // A family of 300 between two rows of 80.
+  const siblings = [
+    { key: "above", top: 0, height: 80 },
+    { key: "family", top: 80, height: 300 },
+    { key: "below", top: 380, height: 80 },
+  ];
+  const drop = (activeKey: string, dragTop: number) =>
+    familyDropKey({ activeKey, siblings, dragTop });
+
+  it("passes a small row by half of that row, however tall the family is", () => {
+    expect(drop("family", 80)).toBe("family");
+    expect(drop("family", 41)).toBe("family");
+    expect(drop("family", 40)).toBe("above");
+    expect(drop("family", 119)).toBe("family");
+    expect(drop("family", 120)).toBe("below");
+  });
+
+  it("passes a tall family, and several siblings, from either end", () => {
+    expect(drop("above", 149)).toBe("above");
+    expect(drop("above", 150)).toBe("family");
+    expect(drop("above", 340)).toBe("below");
+    expect(drop("below", 230)).toBe("family");
+    expect(drop("below", 40)).toBe("above");
+  });
+
+  it("stays put when the dragged row left the list", () => {
+    expect(drop("gone", 40)).toBe("gone");
   });
 });

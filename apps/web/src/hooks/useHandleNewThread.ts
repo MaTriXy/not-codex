@@ -13,7 +13,12 @@ import { resolveDefaultThreadEnvMode } from "@notcodex/shared/threadEnvMode";
 import { useParams, useRouter } from "@tanstack/react-router";
 import { useCallback, useMemo } from "react";
 import {
+  countPreparingComposerImages,
+  movePreparingComposerImages,
+} from "../components/chat/preparingComposerImages";
+import {
   composerDraftHasUserContent,
+  composerTargetKey,
   markPromotedDraftThreadByRef,
   type DraftId,
   type DraftThreadEnvMode,
@@ -33,6 +38,14 @@ import { resolveThreadRouteTarget } from "../threadRoutes";
 import { legacyProjectCwdPreferenceKey, useUiStateStore } from "../uiStateStore";
 import { useClientSettings } from "./useSettings";
 import { toastManager } from "../components/ui/toast";
+
+/** Images still being prepared are the user's work too, though not in the draft yet. */
+function draftHasUserContent(draftId: DraftId): boolean {
+  return (
+    composerDraftHasUserContent(useComposerDraftStore.getState().getComposerDraft(draftId)) ||
+    countPreparingComposerImages(composerTargetKey(draftId)) > 0
+  );
+}
 
 export function useNewThreadHandler() {
   const projects = useProjects();
@@ -98,10 +111,15 @@ export function useNewThreadHandler() {
           // Never clobber a destination the user already invested in — the
           // move overwrites the destination prompt, so a concurrent repo
           // change that carried content first must win.
-          !composerDraftHasUserContent(getComposerDraft(destinationDraftId)) &&
-          composerDraftHasUserContent(getComposerDraft(carryContentSourceDraftId))
+          !draftHasUserContent(destinationDraftId) &&
+          draftHasUserContent(carryContentSourceDraftId)
         ) {
           moveComposerPromptAndImages(carryContentSourceDraftId, destinationDraftId);
+          movePreparingComposerImages(
+            composerTargetKey(carryContentSourceDraftId),
+            composerTargetKey(destinationDraftId),
+            destinationDraftId,
+          );
           // The move caps at the destination's free slots and skips
           // duplicates, so images and files can both stay behind.
           const remainingDraft = getComposerDraft(carryContentSourceDraftId);
@@ -142,8 +160,7 @@ export function useNewThreadHandler() {
         markPromotedDraftThreadByRef(storedDraftThreadRef);
       }
       const emptyStoredDraftThread =
-        reusableStoredDraftThread &&
-        !composerDraftHasUserContent(getComposerDraft(reusableStoredDraftThread.draftId))
+        reusableStoredDraftThread && !draftHasUserContent(reusableStoredDraftThread.draftId)
           ? reusableStoredDraftThread
           : null;
       const latestActiveDraftThread: DraftThreadState | null = currentRouteTarget
@@ -201,7 +218,7 @@ export function useNewThreadHandler() {
         currentRouteTarget?.kind === "draft" &&
         latestActiveDraftThread.logicalProjectKey === logicalProjectKey &&
         latestActiveDraftThread.promotedTo == null &&
-        !composerDraftHasUserContent(getComposerDraft(currentRouteTarget.draftId))
+        !draftHasUserContent(currentRouteTarget.draftId)
       ) {
         if (
           hasBranchOption ||

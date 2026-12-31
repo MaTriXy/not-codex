@@ -143,12 +143,12 @@ import {
 } from "./composerProviderState";
 import { ContextWindowMeter } from "./ContextWindowMeter";
 import { buildExpandedImagePreview, type ExpandedImagePreview } from "./ExpandedImagePreview";
-import {
-  type PendingComposerImage,
-  prepareComposerImages,
-  reserveComposerImages,
-} from "./composerImageIntake";
+import { prepareDraftImages } from "./composerImageIntake";
 import { ComposerPendingImageTile } from "./ComposerPendingImageTile";
+import {
+  countPreparingComposerImages,
+  usePreparingComposerImages,
+} from "./preparingComposerImages";
 import { basenameOfPath } from "../../pierre-icons";
 import { cn, randomUUID } from "~/lib/utils";
 import { Button } from "../ui/button";
@@ -577,20 +577,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   // Store subscriptions (prompt / images / terminal contexts)
   // ------------------------------------------------------------------
   const composerDraft = useComposerThreadDraft(composerDraftTarget);
-  // The ref guards sends and attachment slots synchronously. The state shows the
-  // tiles, and names the thread because the user may switch while images prepare.
-  const pendingImageCompressionsRef = useRef<Map<ThreadId, number>>(new Map());
-  const [pendingComposerImages, setPendingComposerImages] = useState<
-    ReadonlyArray<PendingComposerImage & { readonly threadId: ThreadId }>
-  >([]);
+  const composerDraftTargetKey = composerTargetKey(composerDraftTarget);
+  const preparingComposerImages = usePreparingComposerImages(composerDraftTargetKey);
   const prompt = composerDraft.prompt;
   const composerImages = composerDraft.images;
   const composerFiles = composerDraft.files;
   // The draft store can render a ready image just before its reservation clears.
-  const pendingImageTiles = pendingComposerImages.filter(
-    (pending) =>
-      pending.threadId === activeThreadId &&
-      !composerImages.some((image) => image.id === pending.id),
+  const pendingImageTiles = preparingComposerImages.filter(
+    (pending) => !composerImages.some((image) => image.id === pending.id),
   );
   const composerTerminalContexts = composerDraft.terminalContexts;
   const composerElementContexts = composerDraft.elementContexts;
@@ -1324,13 +1318,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     [composerDraftTarget, setComposerDraftPrompt],
   );
 
-  const addComposerImage = useCallback(
-    (image: ComposerImageAttachment) => {
-      addComposerDraftImage(composerDraftTarget, image);
-    },
-    [composerDraftTarget, addComposerDraftImage],
-  );
-
   const addComposerFilesToDraft = useCallback(
     (files: ComposerFileAttachment[]) => {
       addComposerDraftFiles(composerDraftTarget, files);
@@ -1518,7 +1505,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         composerElementContexts.length > 0 ||
         composerReviewComments.length > 0,
     }),
-    targetKey: composerTargetKey(composerDraftTarget),
+    targetKey: composerDraftTargetKey,
     prompt,
     editorFrameRef: composerEditorFrameRef,
   });
@@ -1927,10 +1914,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       event?: { preventDefault: () => void },
       mode?: "queue" | "restart" | RestartProviderOption,
     ) => {
-      if (
-        isSendDisabled ||
-        (activeThreadId && pendingImageCompressionsRef.current.has(activeThreadId))
-      ) {
+      if (isSendDisabled || countPreparingComposerImages(composerDraftTargetKey) > 0) {
         event?.preventDefault();
         setThreadError(
           activeThreadId,
@@ -1945,6 +1929,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     },
     [
       activeThreadId,
+      composerDraftTargetKey,
       isSendDisabled,
       setThreadError,
       sendDisabledReason,
@@ -2071,7 +2056,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           !isPreparingWorktree &&
           !isSendDisabled &&
           environmentUnavailable === null &&
-          !(activeThreadId && pendingImageCompressionsRef.current.has(activeThreadId))
+          countPreparingComposerImages(composerDraftTargetKey) === 0
         ) {
           props.resumeInterrupted.run();
         }
@@ -2101,9 +2086,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     const threadId = activeThreadId;
 
     // Validation happens synchronously so concurrent pastes see each other:
-    // accepted files reserve their attachment slots (via the pending counter)
+    // accepted files reserve their attachment slots (as preparing images)
     // before the first await, keeping the total under the limit.
-    const pendingCount = pendingImageCompressionsRef.current.get(threadId) ?? 0;
+    const pendingCount = countPreparingComposerImages(composerDraftTargetKey);
     let reservedCount =
       composerImagesRef.current.length + composerFilesRef.current.length + pendingCount;
     // A pick that matches a needs-reattach marker replaces it in the draft, so
@@ -2168,29 +2153,24 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
     if (acceptedImages.length === 0) return;
 
-    const reservedImages = reserveComposerImages(acceptedImages);
-    pendingImageCompressionsRef.current.set(threadId, pendingCount + reservedImages.length);
-    setPendingComposerImages((current) => [
-      ...current,
-      ...reservedImages.map(({ id, name }) => ({ id, name, threadId })),
-    ]);
-    const compressionError = await prepareComposerImages(reservedImages, {
-      onReady: addComposerImage,
-      onSettled: ({ id }) => {
-        const remaining = (pendingImageCompressionsRef.current.get(threadId) ?? 0) - 1;
-        if (remaining > 0) {
-          pendingImageCompressionsRef.current.set(threadId, remaining);
-        } else {
-          pendingImageCompressionsRef.current.delete(threadId);
-        }
-        setPendingComposerImages((current) => current.filter((image) => image.id !== id));
-      },
+    const { error: compressionError, draftMoved } = await prepareDraftImages({
+      files: acceptedImages,
+      target: composerDraftTarget,
+      addImage: addComposerDraftImage,
     });
     // Only failures are reported here. Success must not pass `null`: by
     // now other work (a failed send, an overlapping paste) may have set a
     // thread error this call knows nothing about, and clearing it would
     // swallow that message.
-    if (compressionError !== null) {
+    if (compressionError === null) return;
+    if (draftMoved) {
+      // The error banner belongs to the draft this paste started in.
+      toastManager.add({
+        type: "error",
+        title: "Could not attach an image",
+        description: compressionError,
+      });
+    } else {
       setThreadError(threadId, compressionError);
     }
   };
@@ -2467,7 +2447,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   } = usePromptStash({
     composerDraftTarget,
     environmentId,
-    activeThreadId,
     prompt,
     promptRef,
     blocked: stashBlocked,
@@ -2480,7 +2459,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     setComposerCursor,
     setComposerTrigger,
     composerEditorRef,
-    pendingImageCompressionsRef,
   });
   const [isTasksDrawerOpen, setIsTasksDrawerOpen] = useState(false);
   const toggleTasksDrawer = useCallback(() => {

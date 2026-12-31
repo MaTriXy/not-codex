@@ -228,3 +228,55 @@ export function reorderTreeSiblings(input: {
   siblings.splice(to, 0, activeKey);
   return siblings;
 }
+
+export interface ThreadTreeNode<R> {
+  readonly row: R;
+  readonly children: readonly ThreadTreeNode<R>[];
+}
+
+/** The rows again as families, for a section whose families move as one block. */
+export function nestThreadTree<R extends Pick<ThreadTreeRow<unknown>, "key" | "parentKey">>(
+  rows: readonly R[],
+): readonly ThreadTreeNode<R>[] {
+  const roots: ThreadTreeNode<R>[] = [];
+  const childrenByKey = new Map<string, ThreadTreeNode<R>[]>();
+  for (const row of rows) {
+    const node = { row, children: [] as ThreadTreeNode<R>[] };
+    childrenByKey.set(row.key, node.children);
+    // Rows list a parent before its children.
+    ((row.parentKey === null ? undefined : childrenByKey.get(row.parentKey)) ?? roots).push(node);
+  }
+  return roots;
+}
+
+/**
+ * The sibling whose place a dragged family takes. A family can be taller than the
+ * room it has to travel, so its leading edge decides instead of its center: the
+ * top on the way up, the bottom on the way down. It passes a sibling when that
+ * edge crosses the sibling's middle, which for equal rows is half a row.
+ */
+export function familyDropKey(input: {
+  readonly activeKey: string;
+  /** In list order, with the dragged family at the place it came from. */
+  readonly siblings: readonly {
+    readonly key: string;
+    readonly top: number;
+    readonly height: number;
+  }[];
+  readonly dragTop: number;
+}): string {
+  const { activeKey, siblings, dragTop } = input;
+  const home = siblings.findIndex(({ key }) => key === activeKey);
+  if (home === -1) return activeKey;
+  const { top, height } = siblings[home]!;
+  const step = dragTop < top ? -1 : 1;
+  const edge = step === -1 ? dragTop : dragTop + height;
+  let target = activeKey;
+  for (let index = home + step; index >= 0 && index < siblings.length; index += step) {
+    const sibling = siblings[index]!;
+    const middle = sibling.top + sibling.height / 2;
+    if (step === -1 ? middle < edge : middle > edge) break;
+    target = sibling.key;
+  }
+  return target;
+}

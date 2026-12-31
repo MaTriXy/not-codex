@@ -2,32 +2,23 @@ import { openThreadRoute, useSidebarNavigationKey } from "../lib/sideChatNavigat
 import { visibleThreadPullRequest, visibleBranchStatus } from "@notcodex/shared/sourceControl";
 import { threadArchiveMenuItem, threadWorkspaceMenuItems } from "./threadActionMenu.logic";
 import {
-  archiveBatchFailureMessage,
   archiveFamilyKeys,
+  archiveLeftoverMessage,
   archiveThreadBatch,
   countThreads,
+  isAgentBusy,
   isThreadRunning,
+  withKeptSideChats,
 } from "./threadArchive.logic";
 import { refreshArchivedThreadsForEnvironment } from "../lib/archivedThreadsState";
 import { openWorkspaceMove } from "~/state/threadWorkspace";
 import { useForkThread } from "../hooks/useForkThread";
 import { latestForkTurn, threadWorkspaceActions } from "~/state/entities";
 import { releaseComposerDraftUploads } from "../lib/composerDraftUploads";
-import { autoAnimate } from "@formkit/auto-animate";
+import { autoAnimate, type AnimationController } from "@formkit/auto-animate";
 import { useAtomValue } from "@effect/atom-react";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/unstable/reactivity";
-import {
-  DndContext,
-  PointerSensor,
-  closestCenter,
-  useSensor,
-  useSensors,
-  type DragEndEvent,
-} from "@dnd-kit/core";
-import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
-import { restrictToFirstScrollableAncestor, restrictToVerticalAxis } from "@dnd-kit/modifiers";
-import { CSS } from "@dnd-kit/utilities";
 import {
   canSnooze,
   effectiveSettled,
@@ -122,7 +113,13 @@ import { useClientSettings } from "../hooks/useSettings";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import { useNowMinute } from "../hooks/useNowMinute";
 import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments";
-import { readThreadShell, useProjects, useThreadShells } from "../state/entities";
+import {
+  readThreadShell,
+  readThreadShells,
+  subscribeThreadShells,
+  useProjects,
+  useThreadShells,
+} from "../state/entities";
 import { environmentServerConfigsAtom, primaryServerKeybindingsAtom } from "../state/server";
 import { vcsEnvironment } from "../state/vcs";
 import { threadEnvironment } from "../state/threads";
@@ -168,6 +165,7 @@ import {
   snoozeWakeLabel,
   type SnoozePreset,
 } from "./Sidebar.snooze";
+import { PinnedThreadTree, type ThreadDragListeners } from "./sidebar/PinnedThreadTree";
 import {
   arrangeThreadTree,
   isBlockedOnUser,
@@ -431,26 +429,6 @@ function SnoozePopoverButton(props: {
   );
 }
 
-// Subset of useSortable applied to a pinned card's root <li>. Listeners go
-// on the whole card (no dedicated handle): the pointer sensor's distance
-// constraint keeps plain clicks working, and we skip dnd-kit's aria
-// attributes since there is no keyboard sensor and the card body already
-// carries its own button semantics.
-type SortablePinnedRowBag = Pick<
-  ReturnType<typeof useSortable>,
-  "listeners" | "setNodeRef" | "transform" | "transition" | "isDragging"
->;
-
-function SortablePinnedThreadRow(props: {
-  id: string;
-  children: (bag: SortablePinnedRowBag) => ReactNode;
-}) {
-  const { listeners, setNodeRef, transform, transition, isDragging } = useSortable({
-    id: props.id,
-  });
-  return props.children({ listeners, setNodeRef, transform, transition, isDragging });
-}
-
 const SidebarDraftRow = memo(function SidebarDraftRow(props: {
   draftId: DraftId;
   session: DraftSessionState;
@@ -660,10 +638,9 @@ const SidebarV2Row = memo(function SidebarV2Row(props: {
   // live in the context menu only.
   pinningSupported: boolean;
   isPinned: boolean;
-  // Present only on pinned cards whose server supports reordering: dnd-kit
-  // sortable bag applied to the card root so the whole card drags (the
-  // pointer sensor's distance constraint keeps plain clicks working).
-  sortable?: SortablePinnedRowBag | undefined;
+  // Present only on pinned cards whose server supports reordering. They go on
+  // the card root, so the whole card drags its family (see PinnedThreadTree).
+  dragListeners?: ThreadDragListeners;
   // Place in the family tree (see arrangeThreadTree), as primitives so a
   // rebuilt tree only re-renders the rows it changed.
   treeDepth: number;
@@ -1118,6 +1095,7 @@ const SidebarV2Row = memo(function SidebarV2Row(props: {
     return (
       <li
         data-thread-item
+        role="listitem"
         aria-level={treeLevel}
         style={threadTreeIndentStyle(props.treeDepth)}
         className="relative list-none [content-visibility:auto] [contain-intrinsic-size:auto_34px]"
@@ -1267,26 +1245,15 @@ const SidebarV2Row = memo(function SidebarV2Row(props: {
 
   const diff = latestTurnDiff(thread);
 
-  const sortable = props.sortable;
   return (
     <li
       data-thread-item
+      // Explicit, so it stays an item of the outer list inside a pinned family.
+      role="listitem"
       aria-level={treeLevel}
-      ref={sortable?.setNodeRef}
-      style={{
-        ...threadTreeIndentStyle(props.treeDepth),
-        ...(sortable
-          ? {
-              transform: CSS.Translate.toString(sortable.transform),
-              transition: sortable.transition,
-            }
-          : {}),
-      }}
-      {...(sortable?.listeners ?? {})}
-      className={cn(
-        "relative list-none py-0.5 [content-visibility:auto] [contain-intrinsic-size:auto_96px]",
-        sortable?.isDragging && "z-20 opacity-80",
-      )}
+      style={threadTreeIndentStyle(props.treeDepth)}
+      {...props.dragListeners}
+      className="relative list-none py-0.5 [content-visibility:auto] [contain-intrinsic-size:auto_96px]"
     >
       {treeLines}
       <Tooltip disabled={isOverAction}>
@@ -2242,7 +2209,12 @@ export default function SidebarV2() {
   // refuse the second command and it would show as a false error.
   const archivingThreadKeysRef = useRef(new Set<string>());
   const archiveThreads = useCallback(
-    async (requested: readonly EnvironmentThreadShell[]): Promise<ReadonlySet<string>> => {
+    async (
+      requested: readonly EnvironmentThreadShell[],
+      // One thread the user picked may be stuck while it starts, so only a turn
+      // that runs protects it. In a group, no agent is stopped without a word.
+      options: { readonly single?: boolean } = {},
+    ): Promise<ReadonlySet<string>> => {
       const inFlight = archivingThreadKeysRef.current;
       const targets = requested.filter(
         (thread) => !inFlight.has(scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))),
@@ -2260,13 +2232,16 @@ export default function SidebarV2() {
           openThreadKey !== null && leavingKeys.has(openThreadKey)
             ? planForwardNavigation(openThreadKey, leavingKeys)
             : null;
-        const result = await archiveThreadBatch({
+        const readListed = (thread: Pick<EnvironmentThreadShell, "environmentId" | "id">) => {
+          const shell = readThreadShell(scopeThreadRef(thread.environmentId, thread.id));
+          return shell?.archivedAt === null ? shell : null;
+        };
+        const isBusy = options.single ? isThreadRunning : isAgentBusy;
+        const known = readThreadShells().filter((thread) => thread.archivedAt === null);
+        const batch = await archiveThreadBatch({
           threads: targets,
           openThreadKey,
-          isRunning: (thread) =>
-            isThreadRunning(
-              readThreadShell(scopeThreadRef(thread.environmentId, thread.id)) ?? thread,
-            ),
+          isBusy: (thread) => isBusy(readListed(thread) ?? thread),
           archive: (thread) => {
             const threadRef = scopeThreadRef(thread.environmentId, thread.id);
             // Archived elsewhere since the click: that is what was asked for.
@@ -2278,35 +2253,52 @@ export default function SidebarV2() {
         for (const environmentId of new Set(targets.map((thread) => thread.environmentId))) {
           refreshArchivedThreadsForEnvironment(environmentId);
         }
-        const failure = archiveBatchFailureMessage(result);
-        if (failure) {
+        // Move on only if the user did not go elsewhere meanwhile. The route itself
+        // falls back to "/" when the archive reaches this client before the reply does.
+        const leaveOpenThread = () => {
+          if (
+            routeThreadKeyRef.current === openThreadKey ||
+            router.state.location.pathname === "/"
+          ) {
+            moveForward?.();
+          }
+        };
+        // Its own archive succeeded: do not wait for the side chats to settle.
+        const openThreadSent = openThreadKey !== null && batch.sentKeys.has(openThreadKey);
+        if (openThreadSent) leaveOpenThread();
+        const result = await withKeptSideChats(batch, {
+          known,
+          read: readListed,
+          subscribe: subscribeThreadShells,
+        });
+        const { archivedKeys, sentKeys, kept, failed } = result;
+        const leftover = archiveLeftoverMessage(result);
+        if (leftover) {
           toastManager.add(
             stackedThreadToast({
-              type: result.archivedKeys.size > 0 ? "warning" : "error",
-              ...failure,
+              type: archivedKeys.size === 0 && failed.length > 0 ? "error" : "warning",
+              ...leftover,
             }),
           );
         }
-        // Move on only from a conversation that really left, and only if the
-        // user did not go elsewhere meanwhile. The route itself falls back to
-        // "/" when the archive reaches this client before the reply does.
+        // An open side chat leaves with its parent only if it was not kept.
         const openThreadLeft =
+          !openThreadSent &&
           openThreadKey !== null &&
-          (result.archivedKeys.has(openThreadKey) ||
+          (archivedKeys.has(openThreadKey) ||
             (openThread?.sideChatOf !== undefined &&
-              !isThreadRunning(openThread) &&
-              result.archivedKeys.has(
+              !kept.some(
+                (thread) =>
+                  scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)) ===
+                  openThreadKey,
+              ) &&
+              sentKeys.has(
                 scopedThreadKey(
                   scopeThreadRef(openThread.environmentId, openThread.sideChatOf.threadId),
                 ),
               )));
-        if (
-          openThreadLeft &&
-          (routeThreadKeyRef.current === openThreadKey || router.state.location.pathname === "/")
-        ) {
-          moveForward?.();
-        }
-        return result.archivedKeys;
+        if (openThreadLeft) leaveOpenThread();
+        return archivedKeys;
       } finally {
         for (const threadKey of targetKeys) inFlight.delete(threadKey);
       }
@@ -2325,7 +2317,7 @@ export default function SidebarV2() {
           confirm: api ? (message) => api.dialogs.confirm(message) : null,
         });
         if (confirmed._tag === "Failure" || !confirmed.value) return;
-        await archiveThreads([thread]);
+        await archiveThreads([thread], { single: true });
       })();
     },
     [archiveThreads, confirmThreadArchive],
@@ -2399,9 +2391,6 @@ export default function SidebarV2() {
   // instead rewrites every key in the section). Keep the optimistic order
   // until every planned key is reflected in canonical state so a multi-write
   // materialization cannot visibly reshuffle between writes.
-  const pinnedDndSensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
-  );
   useEffect(() => {
     if (optimisticPinnedOrder === null) return;
     const canonical = pinnedThreads.filter((thread) =>
@@ -2476,11 +2465,8 @@ export default function SidebarV2() {
     [confirmAndUnpinThread],
   );
 
-  const handlePinnedDragEnd = useCallback(
-    (event: DragEndEvent) => {
-      const activeKey = String(event.active.id);
-      const overKey = event.over === null ? null : String(event.over.id);
-      if (overKey === null || activeKey === overKey) return;
+  const handlePinnedDrop = useCallback(
+    (activeKey: string, overKey: string) => {
       const reorderable = orderedPinnedThreads.filter((thread) =>
         reorderablePinnedKeys.has(scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))),
       );
@@ -3163,9 +3149,18 @@ export default function SidebarV2() {
     setShowJumpHints(shouldShowJumpHintsNow);
   }, [shouldShowJumpHintsNow]);
 
+  const listAnimationRef = useRef<AnimationController | null>(null);
   const attachListAutoAnimateRef = useCallback((node: HTMLUListElement | null) => {
     if (!node) return;
-    autoAnimate(node, { duration: 150, easing: "ease-out" });
+    listAnimationRef.current = autoAnimate(node, { duration: 150, easing: "ease-out" });
+  }, []);
+  // A drag already shows every row where the drop leaves it. Animating the drop as
+  // well would first throw the rows back to where they were.
+  const handlePinnedDraggingChange = useCallback((dragging: boolean) => {
+    const animation = listAnimationRef.current;
+    if (dragging) animation?.disable();
+    // After the dropped order rendered.
+    else setTimeout(() => animation?.enable());
   }, []);
 
   // New thread defaults to the project you're in (active thread's project,
@@ -3403,12 +3398,17 @@ export default function SidebarV2() {
             closeDelay={0}
             timeout={400}
           >
-            <ul ref={attachListAutoAnimateRef} role="list" className="flex flex-col gap-px">
+            <ul
+              ref={attachListAutoAnimateRef}
+              role="list"
+              // A dragged family that hangs over the end must not make the list scroll on.
+              className="flex flex-col gap-px has-[[data-dragging-family]]:overflow-y-clip"
+            >
               {(() => {
                 const renderThreadRow = (
                   row: ThreadTreeRow<EnvironmentThreadShell>,
                   section: "pinned" | "active" | "snoozed" | "settled",
-                  sortable?: SortablePinnedRowBag,
+                  dragListeners?: ThreadDragListeners,
                 ) => {
                   const { thread, key: threadKey } = row;
                   // Settled and snoozed are the ONLY things that collapse a
@@ -3451,7 +3451,7 @@ export default function SidebarV2() {
                           .threadPinning === true
                       }
                       isPinned={section === "pinned"}
-                      sortable={sortable}
+                      dragListeners={dragListeners}
                       treeDepth={row.depth}
                       treeRails={row.rails}
                       childCount={row.childCount}
@@ -3518,32 +3518,16 @@ export default function SidebarV2() {
                     routeDraftId={routeDraftIdForRows}
                     onNavigateToDraft={navigateToDraft}
                   />,
-                  <DndContext
+                  <PinnedThreadTree
                     key="pinned-dnd"
-                    sensors={pinnedDndSensors}
-                    collisionDetection={closestCenter}
-                    modifiers={[restrictToVerticalAxis, restrictToFirstScrollableAncestor]}
-                    onDragEnd={handlePinnedDragEnd}
-                  >
-                    <SortableContext
-                      items={pinnedRows
-                        .map((row) => row.key)
-                        .filter((threadKey) => reorderablePinnedKeys.has(threadKey))}
-                      strategy={verticalListSortingStrategy}
-                    >
-                      {pinnedRows.map((row) => {
-                        const threadKey = row.key;
-                        if (!reorderablePinnedKeys.has(threadKey)) {
-                          return renderThreadRow(row, "pinned");
-                        }
-                        return (
-                          <SortablePinnedThreadRow key={threadKey} id={threadKey}>
-                            {(bag) => renderThreadRow(row, "pinned", bag)}
-                          </SortablePinnedThreadRow>
-                        );
-                      })}
-                    </SortableContext>
-                  </DndContext>,
+                    rows={pinnedRows}
+                    reorderableKeys={reorderablePinnedKeys}
+                    renderRow={(row, dragListeners) =>
+                      renderThreadRow(row, "pinned", dragListeners)
+                    }
+                    onDrop={handlePinnedDrop}
+                    onDraggingChange={handlePinnedDraggingChange}
+                  />,
                 ];
                 if (pinnedThreads.length > 0) {
                   items.push(

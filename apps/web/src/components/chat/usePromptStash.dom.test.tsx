@@ -14,7 +14,6 @@ const target = scopeThreadRef(environmentId, threadId);
 const noop = () => {};
 const promptRef = { current: "" };
 const editorRef = createRef<null>();
-const pendingImageCompressionsRef = { current: new Map() };
 let stash: ReturnType<typeof usePromptStash>;
 
 function Harness({ prompt }: { prompt: string }) {
@@ -34,7 +33,6 @@ function Harness({ prompt }: { prompt: string }) {
     setComposerCursor: noop,
     setComposerTrigger: noop,
     composerEditorRef: editorRef,
-    pendingImageCompressionsRef,
   } as unknown as Parameters<typeof usePromptStash>[0]);
   return <output>{String(stash.isStashMenuOpen)}</output>;
 }

@@ -1,14 +1,17 @@
 import { PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@notcodex/contracts";
 
-import type { ComposerImageAttachment } from "../../composerDraftStore";
+import {
+  composerTargetKey,
+  type ComposerImageAttachment,
+  type ComposerThreadTarget,
+} from "../../composerDraftStore";
 import { prepareImageForAttachment } from "../../lib/imageCompression";
 import { randomUUID } from "../../lib/utils";
-
-/** An accepted image that is still being read or compressed. Never persisted or sent. */
-export interface PendingComposerImage {
-  readonly id: string;
-  readonly name: string;
-}
+import {
+  addPreparingComposerImages,
+  preparingComposerImageTarget,
+  removePreparingComposerImage,
+} from "./preparingComposerImages";
 
 /** Reserves one tile per accepted file. The ready image keeps the same ID. */
 export function reserveComposerImages(files: ReadonlyArray<File>) {
@@ -24,7 +27,7 @@ export async function prepareComposerImages(
   reserved: ReturnType<typeof reserveComposerImages>,
   callbacks: {
     readonly onReady: (image: ComposerImageAttachment) => void;
-    readonly onSettled: (image: PendingComposerImage) => void;
+    readonly onSettled: (image: { readonly id: string; readonly name: string }) => void;
   },
   prepare: typeof prepareImageForAttachment = prepareImageForAttachment,
 ): Promise<string | null> {
@@ -58,4 +61,39 @@ export async function prepareComposerImages(
     }
   }
   return error;
+}
+
+/**
+ * Shows the images as preparing in `target` and adds each finished one to the draft
+ * it belongs to by then: the draft may have moved to another project meanwhile.
+ */
+export async function prepareDraftImages(
+  input: {
+    readonly files: ReadonlyArray<File>;
+    readonly target: ComposerThreadTarget;
+    readonly addImage: (target: ComposerThreadTarget, image: ComposerImageAttachment) => void;
+  },
+  prepare?: typeof prepareImageForAttachment,
+): Promise<{ readonly error: string | null; readonly draftMoved: boolean }> {
+  const { target, addImage } = input;
+  const targetKey = composerTargetKey(target);
+  const reserved = reserveComposerImages(input.files);
+  addPreparingComposerImages(
+    targetKey,
+    reserved.map(({ id, name }) => ({ id, name, target })),
+  );
+  let draftMoved = false;
+  const error = await prepareComposerImages(
+    reserved,
+    {
+      onReady: (image) => addImage(preparingComposerImageTarget(image.id) ?? target, image),
+      onSettled: ({ id }) => {
+        const current = preparingComposerImageTarget(id);
+        draftMoved = current !== null && composerTargetKey(current) !== targetKey;
+        removePreparingComposerImage(id);
+      },
+    },
+    prepare,
+  );
+  return { error, draftMoved };
 }
