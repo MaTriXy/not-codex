@@ -26,8 +26,8 @@ interface Everyone {
 }
 
 /**
- * Not Codex collects no usage data, so there is nobody to compare with. T3 Code ships cutoffs from
- * its own analytics here. Without them Wrapped shows a person's own numbers and leaves out every
+ * Not Codex collects no usage data, so there is nobody to compare with. The upstream
+ * project ships cutoffs from its own analytics here. Without them Wrapped shows a person's own numbers and leaves out every
  * place, "Top n%" and comparison. The model release dates are public facts.
  */
 export const EVERYONE: Everyone = {

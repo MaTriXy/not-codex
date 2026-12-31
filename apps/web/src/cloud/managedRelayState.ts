@@ -168,7 +168,7 @@ const EMPTY_T3CHAT_LINK_ATOM = Atom.make(
   AsyncResult.success<RelayT3ChatLinkResponse>({ available: false, link: null }),
 ).pipe(Atom.keepAlive, Atom.withLabel("managed-relay:web:t3chat-link:null"));
 
-export function useManagedRelayT3ChatLink() {
+function useManagedRelayT3ChatLink() {
   const session = useAtomValue(managedRelaySessionAtom);
   const accountId = session?.accountId ?? null;
   const atom = accountId
