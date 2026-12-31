@@ -1,28 +1,14 @@
 export const OPEN_KRITT_TEST_URL = "https://kritt.internal.example";
 export const OPEN_KRITT_TEST_TOKEN = "synthetic-bearer-token-never-for-production";
-export const OPEN_KRITT_REQUEST_ID = "nc126-test-request-001";
-export const OPEN_KRITT_SCAN_ID = "9007199254740993";
-export const OPEN_KRITT_FINDING_ID = "9007199254740994";
+const OPEN_KRITT_REQUEST_ID = "nc126-test-request-001";
+const OPEN_KRITT_SCAN_ID = "9007199254740993";
+const OPEN_KRITT_FINDING_ID = "9007199254740994";
 export const FULL_COMMIT_SHA = "dabd3d5f82e759bf783955ecc245fea3a984cd38";
 
-export const remoteSource = {
+const remoteSource = {
   repoKind: "remote",
   repoFull: "Kritt-ai/open-kritt",
   commitSha: FULL_COMMIT_SHA,
-} as const;
-
-export const launchConfiguration = {
-  workflowId: "workflow-synthetic-1",
-  postScriptIds: ["post-script-synthetic-1"],
-  agentSkillIds: ["agent-skill-synthetic-1"],
-  severityRankerId: "ranker-synthetic-1",
-  severityRankerContent:
-    "Rank only findings with a concrete, externally reachable production trigger.",
-  providerId: "openrouter",
-  modelId: "model-synthetic-1",
-  harness: "codex",
-  thinkingEffort: "high",
-  jobLimit: 2,
 } as const;
 
 export const scanResponse = {

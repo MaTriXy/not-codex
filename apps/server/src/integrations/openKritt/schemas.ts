@@ -25,7 +25,7 @@ export type OpenKrittDecodedCatalog = Omit<OpenKrittCatalog, "severityRankers"> 
 };
 
 // oxlint-disable-next-line effecttsgo/extends-native-error -- Plain decoders throw it, and OpenKrittClient turns it into a typed error.
-export class OpenKrittProtocolError extends Error {
+class OpenKrittProtocolError extends Error {
   readonly code = "protocol-error";
 
   constructor(message = "Invalid Open Kritt protocol response.") {
@@ -69,7 +69,7 @@ function decodeOpenKrittRepoKind(value: unknown): OpenKrittRepoKind {
  * normalized and everything else becomes `unknown` — inventing a severity for
  * an unrecognized label would misrank a security finding either way.
  */
-export function normalizeOpenKrittSeverity(value: unknown): OpenKrittFindingSeverity {
+function normalizeOpenKrittSeverity(value: unknown): OpenKrittFindingSeverity {
   if (typeof value !== "string") return "unknown";
   switch (value.trim().toLowerCase()) {
     case "critical":
@@ -90,14 +90,14 @@ export function normalizeOpenKrittSeverity(value: unknown): OpenKrittFindingSeve
 }
 
 /** Upstream `exploitable` is a boolean answer field; absent means unassessed. */
-export function normalizeOpenKrittExploitability(value: unknown): OpenKrittExploitability {
+function normalizeOpenKrittExploitability(value: unknown): OpenKrittExploitability {
   if (value === true) return "likely";
   if (value === false) return "unlikely";
   return "unknown";
 }
 
 /** Upstream `interesting` is 1 / 0 / null, serialized as a number. */
-export function normalizeOpenKrittTriage(value: unknown): OpenKrittTriage {
+function normalizeOpenKrittTriage(value: unknown): OpenKrittTriage {
   if (value === 1) return "interesting";
   if (value === 0) return "uninteresting";
   if (value === null || value === undefined) return "untriaged";

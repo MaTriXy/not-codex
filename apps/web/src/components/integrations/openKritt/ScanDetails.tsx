@@ -101,7 +101,7 @@ export function ScanDetails({
         {scan.progress === null || isFinishedIntegrationRun(scan) ? null : (
           <div className="flex items-center gap-3 text-xs text-muted-foreground tabular-nums">
             <progress
-              className="h-1.5 w-full max-w-80 accent-primary"
+              className="block h-1 w-full max-w-80 appearance-none overflow-hidden rounded-full bg-muted forced-colors:border [&::-moz-progress-bar]:bg-primary forced-colors:[&::-moz-progress-bar]:bg-[Highlight] [&::-webkit-progress-bar]:bg-muted [&::-webkit-progress-value]:bg-primary forced-colors:[&::-webkit-progress-value]:bg-[Highlight]"
               max={100}
               value={scan.progress}
               aria-label={gt`Progress of the scan`}

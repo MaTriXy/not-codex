@@ -285,6 +285,7 @@ function ScanForm({
             dir="ltr"
             spellCheck={false}
             list="scan-models"
+            placeholder={gt`Enter the name of a model`}
             value={configuration.modelId}
             onChange={(event) => change({ modelId: event.target.value })}
           />
@@ -296,7 +297,7 @@ function ScanForm({
             ))}
           </datalist>
         </Field>
-        <Field label={gt`Thinking`} htmlFor="scan-effort">
+        <Field label={gt({ context: "how long a model thinks" })`Thinking`} htmlFor="scan-effort">
           <Select
             value={configuration.thinkingEffort}
             onValueChange={(thinkingEffort) => {

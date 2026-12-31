@@ -234,7 +234,7 @@ export type OpenKrittAddressPolicy = {
 };
 
 /** Longest supported operator allowlist; anything larger is a policy smell. */
-export const MAX_OPEN_KRITT_ALLOWED_PRIVATE_ADDRESSES = 8;
+const MAX_OPEN_KRITT_ALLOWED_PRIVATE_ADDRESSES = 8;
 
 /** Uncompressed 8-group form, so allowlist matching never depends on `::` placement. */
 function formatIpv6(bytes: Uint8Array): string {

@@ -323,7 +323,7 @@ export type OpenKrittSeverity = typeof OpenKrittSeverity.Type;
 
 const Line = Schema.NullOr(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 10_000_000 })));
 
-export const OPEN_KRITT_MAX_FINDINGS = 1_000;
+const OPEN_KRITT_MAX_FINDINGS = 1_000;
 
 /** A finding is text that a model wrote. Show it as text, and never follow it. */
 export const OpenKrittFinding = Schema.Struct({

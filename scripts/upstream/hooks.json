@@ -93,7 +93,7 @@
     ]
   },
   {
-    "reason": "Links to the Integrations settings, the runs page and the user guide. The route tree is generated.",
+    "reason": "Links to the Integrations settings, the runs page, the Security page and the user guide. The route tree is generated.",
     "files": [
       "apps/web/src/components/CommandPalette.tsx",
       "apps/web/src/components/settings/SettingsSidebarNav.tsx",
