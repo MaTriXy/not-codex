@@ -25,12 +25,7 @@ import {
   useSensors,
   type DragEndEvent,
 } from "@dnd-kit/core";
-import {
-  SortableContext,
-  arrayMove,
-  useSortable,
-  verticalListSortingStrategy,
-} from "@dnd-kit/sortable";
+import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { restrictToFirstScrollableAncestor, restrictToVerticalAxis } from "@dnd-kit/modifiers";
 import { CSS } from "@dnd-kit/utilities";
 import {
@@ -58,6 +53,7 @@ import {
   CircleCheckIcon,
   CircleDashedIcon,
   ClockIcon,
+  CornerDownRightIcon,
   FolderIcon,
   FolderPlusIcon,
   GitBranchIcon,
@@ -133,7 +129,7 @@ import { threadEnvironment } from "../state/threads";
 import { useEnvironmentQuery } from "../state/query";
 import { useAtomCommand } from "../state/use-atom-command";
 import { resolveThreadRouteTarget } from "../threadRoutes";
-import { formatRelativeTimeLabel, parseTimestampDate } from "../timestampFormat";
+import { formatRelativeTimeLabel } from "../timestampFormat";
 import type { SidebarThreadSummary } from "../types";
 import { ThreadWorktreeIndicator } from "./ThreadStatusIndicators";
 import { cn } from "~/lib/utils";
@@ -143,6 +139,7 @@ import {
   firstValidTimestampMs,
   hasUnseenCompletion,
   isTrailingDoubleClick,
+  isWakeUnseen,
   orderItemsByPreferredIds,
   planPinnedReorder,
   resolveAdjacentThreadId,
@@ -171,6 +168,22 @@ import {
   snoozeWakeLabel,
   type SnoozePreset,
 } from "./Sidebar.snooze";
+import {
+  arrangeThreadTree,
+  isBlockedOnUser,
+  pageThreadTree,
+  reorderTreeSiblings,
+  threadParentRef,
+  type ThreadTreeRow,
+  type ThreadTreeStatus,
+} from "./sidebar/threadTree.logic";
+import {
+  THREAD_STATUS_DISPLAY,
+  ThreadChildMark,
+  threadTreeIndentStyle,
+  ThreadTreeLines,
+  ThreadTreeToggle,
+} from "./sidebar/ThreadTreeParts";
 import { usePublishSidebarNewThreadProject } from "./sidebar/sidebarNewThreadProject";
 import { useSidebarProjectScope } from "./sidebar/useSidebarProjectScope";
 import { SidebarProjectScopeTrigger } from "./sidebar/SidebarProjectScopeTrigger";
@@ -209,6 +222,13 @@ const SETTLED_TAIL_INITIAL_COUNT = 10;
 const SETTLED_TAIL_PAGE_COUNT = 25;
 const SETTLED_SHELF_EXPANDED_KEY = "notcodex:sidebar-v2:settled-expanded";
 const SNOOZED_SHELF_EXPANDED_KEY = "notcodex:sidebar-v2:snoozed-expanded";
+
+/** Live title of the parent, or its title when the side chat was made. */
+function parentThreadTitle(thread: SidebarThreadSummary): string | null {
+  if (!thread.sideChatOf) return thread.taskParent?.title ?? null;
+  const parent = threadParentRef(thread);
+  return (parent && readThreadShell(parent)?.title) ?? thread.sideChatOf.title;
+}
 
 function compactSidebarTimeLabel(label: string): string {
   if (label === "just now") return "now";
@@ -268,8 +288,10 @@ function SidebarV2ThreadTooltip({
   modelInstanceId,
   modelLabel,
   branchMismatch,
+  childOfTitle,
 }: {
   thread: SidebarThreadSummary;
+  childOfTitle: string | null;
   projectTitle: string | null;
   projectCwd: string | null;
   projectFaviconPath: string | null;
@@ -292,6 +314,14 @@ function SidebarV2ThreadTooltip({
       <div className="flex max-w-80 flex-col gap-2 p-2">
         <div className="whitespace-nowrap text-sm font-medium text-foreground">{thread.title}</div>
         <div className="grid gap-1.5 text-xs text-muted-foreground">
+          {childOfTitle ? (
+            <div className="flex min-w-0 items-center gap-2">
+              <CornerDownRightIcon className="size-4 shrink-0 stroke-muted-foreground" />
+              <div className="min-w-0 wrap-break-word text-foreground/90">
+                Child of {childOfTitle}
+              </div>
+            </div>
+          ) : null}
           {projectTitle ? (
             <div className="flex min-w-0 items-center gap-2">
               <ProjectFavicon
@@ -634,6 +664,16 @@ const SidebarV2Row = memo(function SidebarV2Row(props: {
   // sortable bag applied to the card root so the whole card drags (the
   // pointer sensor's distance constraint keeps plain clicks working).
   sortable?: SortablePinnedRowBag | undefined;
+  // Place in the family tree (see arrangeThreadTree), as primitives so a
+  // rebuilt tree only re-renders the rows it changed.
+  treeDepth: number;
+  treeRails: number;
+  childCount: number;
+  childrenCollapsed: boolean;
+  hiddenChildStatus: ThreadTreeStatus | null;
+  // Set when this is a child that is not shown under its parent.
+  childOfTitle: string | null;
+  onToggleChildren: (threadKey: string) => void;
   // Compact wake countdown ("2h") for rows in the snoozed shelf.
   snoozeWakeLabelText: string | null;
   timestampFormat: TimestampFormat;
@@ -738,13 +778,7 @@ const SidebarV2Row = memo(function SidebarV2Row(props: {
   // deliberately static), so the pill has to carry the weight. Snoozing is
   // an explicit act, so the pill clears only when the user re-engages or
   // explicitly dismisses it. Finished pull requests need no wake-up call.
-  const lastVisitedDate = lastVisitedAt === undefined ? null : parseTimestampDate(lastVisitedAt);
-  const wokeAtDate = props.wokeAt === null ? null : parseTimestampDate(props.wokeAt);
-  const isWoke =
-    wokeAtDate !== null &&
-    (lastVisitedDate === null || lastVisitedDate < wokeAtDate) &&
-    prState !== "merged" &&
-    prState !== "closed";
+  const isWoke = isWakeUnseen({ wokeAt: props.wokeAt, lastVisitedAt, pullRequestState: prState });
   // In-flight rows (working, or waiting on approval/input) fade as a whole:
   // there is nothing for the user to do yet, so prominence is reserved for
   // rows that need a human — done (unread), read-but-unsettled, failed, and
@@ -754,57 +788,33 @@ const SidebarV2Row = memo(function SidebarV2Row(props: {
   // stands out.
   const isInFlight =
     status === "working" || status === "monitoring" || status === "approval" || status === "input";
+  // A folded child that waits on the user keeps its parent in full view.
+  const hiddenChildNeedsUser = isBlockedOnUser(props.hiddenChildStatus);
   const shouldRecede =
-    (status === "ready" || isInFlight) && !isUnread && !isWoke && !props.isActive && !isSelected;
+    (status === "ready" || isInFlight) &&
+    !hiddenChildNeedsUser &&
+    !isUnread &&
+    !isWoke &&
+    !props.isActive &&
+    !isSelected;
   // Status hues follow the system-wide convention set by sidebar v1 and the
   // mobile Live Activity/widgets (amber approval, indigo input, sky working)
   // so a thread reads the same color everywhere it surfaces.
+  // Monitoring stays a steady label without an icon: it is calm background
+  // presence, not active progress (monitoring-pill D6).
+  const displayStatus: ThreadTreeStatus | null =
+    status !== "ready" ? status : isWoke ? "woke" : isUnread ? "done" : null;
   const topStatus =
-    status === "working"
-      ? {
-          label: "Working",
-          icon: "working" as const,
-          className: cn("text-sky-600 dark:text-sky-400", !props.isActive && "opacity-75"),
-        }
-      : status === "monitoring"
-        ? {
-            // Steady label, no duty-cycled shimmer: monitoring is calm
-            // background presence, not active progress (monitoring-pill D6).
-            label: "Monitoring",
-            icon: null,
-            className: "text-sky-600 dark:text-sky-400",
-          }
-        : status === "approval"
-          ? {
-              label: "Approval",
-              icon: null,
-              className: "text-amber-700 dark:text-amber-300",
-            }
-          : status === "input"
-            ? {
-                label: "Input",
-                icon: null,
-                className: "text-indigo-600 dark:text-indigo-300",
-              }
-            : status === "failed"
-              ? {
-                  label: "Failed",
-                  icon: null,
-                  className: "text-red-700 dark:text-red-300",
-                }
-              : isWoke
-                ? {
-                    label: "Woke",
-                    icon: "woke" as const,
-                    className: "text-amber-700 dark:text-amber-300",
-                  }
-                : isUnread
-                  ? {
-                      label: "Done",
-                      icon: "done" as const,
-                      className: "text-emerald-700 dark:text-emerald-300",
-                    }
-                  : null;
+    displayStatus === null
+      ? null
+      : {
+          label: THREAD_STATUS_DISPLAY[displayStatus].label,
+          icon: displayStatus,
+          className: cn(
+            THREAD_STATUS_DISPLAY[displayStatus].className,
+            displayStatus === "working" && !props.isActive && "opacity-75",
+          ),
+        };
 
   const branchMismatch = resolveLocalCheckoutBranchMismatch({
     effectiveEnvMode: thread.worktreePath === null ? "local" : "worktree",
@@ -846,6 +856,7 @@ const SidebarV2Row = memo(function SidebarV2Row(props: {
       modelInstanceId={modelInstanceId}
       modelLabel={modelLabel}
       branchMismatch={branchMismatch}
+      childOfTitle={props.childOfTitle}
     />
   );
 
@@ -1012,10 +1023,31 @@ const SidebarV2Row = memo(function SidebarV2Row(props: {
           ? "text-sidebar-muted-foreground/75 hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
           : "bg-transparent text-sidebar-foreground hover:bg-sidebar-row-hover",
     isInFlight &&
+      !hiddenChildNeedsUser &&
       !props.isActive &&
       !isSelected &&
       "opacity-70 transition-opacity hover:opacity-100",
   );
+
+  const { onToggleChildren } = props;
+  const handleToggleChildren = useCallback(
+    () => onToggleChildren(threadKey),
+    [onToggleChildren, threadKey],
+  );
+  const treeLines = <ThreadTreeLines depth={props.treeDepth} rails={props.treeRails} />;
+  const treeLevel = props.treeDepth === 0 ? undefined : props.treeDepth + 1;
+  const childMark =
+    props.childOfTitle === null ? null : <ThreadChildMark parentTitle={props.childOfTitle} />;
+  const treeToggle =
+    props.childCount === 0 ? null : (
+      <ThreadTreeToggle
+        childCount={props.childCount}
+        collapsed={props.childrenCollapsed}
+        hiddenStatus={props.hiddenChildStatus}
+        onToggle={handleToggleChildren}
+        {...actionHoverProps}
+      />
+    );
 
   const title = isRenaming ? (
     <input
@@ -1086,8 +1118,11 @@ const SidebarV2Row = memo(function SidebarV2Row(props: {
     return (
       <li
         data-thread-item
-        className="list-none [content-visibility:auto] [contain-intrinsic-size:auto_34px]"
+        aria-level={treeLevel}
+        style={threadTreeIndentStyle(props.treeDepth)}
+        className="relative list-none [content-visibility:auto] [contain-intrinsic-size:auto_34px]"
       >
+        {treeLines}
         <Tooltip disabled={isOverAction}>
           <TooltipTrigger
             render={
@@ -1122,12 +1157,14 @@ const SidebarV2Row = memo(function SidebarV2Row(props: {
                 fallbackIcon={MessageSquareIcon}
               />
             </span>
+            {childMark}
             {title}
             {isRegeneratingTitle ? (
               <span role="status" className="sr-only">
                 Regenerating title
               </span>
             ) : null}
+            {treeToggle}
             {/* The PR badge stays outside the hover-fading slot: it must
               remain visible AND clickable while the row is hovered. Only
               the time/jump label yields to the settle affordance. */}
@@ -1234,21 +1271,24 @@ const SidebarV2Row = memo(function SidebarV2Row(props: {
   return (
     <li
       data-thread-item
+      aria-level={treeLevel}
       ref={sortable?.setNodeRef}
-      style={
-        sortable
+      style={{
+        ...threadTreeIndentStyle(props.treeDepth),
+        ...(sortable
           ? {
               transform: CSS.Translate.toString(sortable.transform),
               transition: sortable.transition,
             }
-          : undefined
-      }
+          : {}),
+      }}
       {...(sortable?.listeners ?? {})}
       className={cn(
-        "list-none py-0.5 [content-visibility:auto] [contain-intrinsic-size:auto_96px]",
+        "relative list-none py-0.5 [content-visibility:auto] [contain-intrinsic-size:auto_96px]",
         sortable?.isDragging && "z-20 opacity-80",
       )}
     >
+      {treeLines}
       <Tooltip disabled={isOverAction}>
         <TooltipTrigger
           render={
@@ -1286,6 +1326,7 @@ const SidebarV2Row = memo(function SidebarV2Row(props: {
               ) : (
                 <span className="flex-1" />
               )}
+              {treeToggle}
               {props.isPinned ? (
                 props.pinningSupported ? (
                   <button
@@ -1383,7 +1424,8 @@ const SidebarV2Row = memo(function SidebarV2Row(props: {
                 ) : null}
               </span>
             </div>
-            <div className="mt-1 flex min-w-0">
+            <div className="mt-1 flex min-w-0 items-center gap-1">
+              {childMark}
               {title}
               {isRegeneratingTitle ? (
                 <span role="status" className="sr-only">
@@ -1855,6 +1897,69 @@ export default function SidebarV2() {
     return () => window.clearTimeout(id);
   }, [snoozedThreads]);
 
+  const [optimisticPinnedOrder, setOptimisticPinnedOrder] = useState<{
+    readonly order: readonly string[];
+    /** pinOrderKey per thread as of the drop. */
+    readonly keysAtDrop: ReadonlyMap<string, string | null>;
+    /** Keys this drop is expected to write; all must land before release. */
+    readonly assignedKeys: ReadonlyMap<string, string>;
+  } | null>(null);
+  const orderedPinnedThreads = useMemo(() => {
+    if (optimisticPinnedOrder === null) return pinnedThreads;
+    return orderItemsByPreferredIds({
+      items: pinnedThreads,
+      preferredIds: optimisticPinnedOrder.order,
+      getId: (thread) => scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+    });
+  }, [optimisticPinnedOrder, pinnedThreads]);
+  // Families are arranged inside each section, so a child shows under its
+  // parent only while both are in the same one. Everything that depends on
+  // what is on screen (jump keys, range selection, paging, dragging) reads
+  // these rows. Paging and shelves then decide which of them render.
+  const threadChildrenCollapsedById = useUiStateStore((store) => store.threadChildrenCollapsedById);
+  const toggleThreadChildren = useUiStateStore((store) => store.toggleThreadChildren);
+  const threadLastVisitedAtById = useUiStateStore((store) => store.threadLastVisitedAtById);
+  const { pinnedRows, activeRows, snoozedRows, settledRows } = useMemo(() => {
+    const arrange = (sectionThreads: readonly EnvironmentThreadShell[], variant: "card" | "slim") =>
+      arrangeThreadTree({
+        threads: sectionThreads,
+        collapsedByKey: threadChildrenCollapsedById,
+        openThreadKey: routeThreadKey,
+        // A folded child reports what its own row would have shown. Parked
+        // (slim) rows only ever show that they woke.
+        statusOf: (thread, threadKey) => {
+          const status = variant === "card" ? resolveSidebarV2Status(thread) : "ready";
+          if (status !== "ready") return status;
+          const lastVisitedAt = threadLastVisitedAtById[threadKey];
+          const isWoke = isWakeUnseen({
+            wokeAt: threadWokeAt(thread, { now: snoozeNow }),
+            lastVisitedAt,
+            pullRequestState: changeRequestStateByKey.get(threadKey)?.state ?? null,
+          });
+          if (isWoke) return "woke";
+          return variant === "card" && hasUnseenCompletion({ ...thread, lastVisitedAt })
+            ? "done"
+            : null;
+        },
+      });
+    return {
+      pinnedRows: arrange(orderedPinnedThreads, "card"),
+      activeRows: arrange(activeThreads, "card"),
+      snoozedRows: arrange(snoozedThreads, "slim"),
+      settledRows: arrange(settledThreads, "slim"),
+    };
+  }, [
+    activeThreads,
+    changeRequestStateByKey,
+    orderedPinnedThreads,
+    routeThreadKey,
+    settledThreads,
+    snoozeNow,
+    snoozedThreads,
+    threadChildrenCollapsedById,
+    threadLastVisitedAtById,
+  ]);
+
   // The settled tail renders in pages: history shouldn't dominate the
   // sidebar, and the common lookups are recent. Expansion resets when the
   // filter context changes so a scope/search flip never inherits a deep
@@ -1866,24 +1971,11 @@ export default function SidebarV2() {
     lastSettledResetKeyRef.current = settledResetKey;
     setSettledVisibleCount(SETTLED_TAIL_INITIAL_COUNT);
   }
-  const visibleSettledThreads = useMemo(() => {
-    if (settledThreads.length <= settledVisibleCount) return settledThreads;
-    const visible = settledThreads.slice(0, settledVisibleCount);
-    // The open thread must never hide under "Show more": navigating into a
-    // deep settled thread (search, deep link) pulls its row into the visible
-    // tail so the highlight and the un-settle affordance stay reachable.
-    if (routeThreadKey !== null) {
-      const routeThread = settledThreads
-        .slice(settledVisibleCount)
-        .find(
-          (thread) =>
-            scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)) === routeThreadKey,
-        );
-      if (routeThread !== undefined) visible.push(routeThread);
-    }
-    return visible;
-  }, [routeThreadKey, settledThreads, settledVisibleCount]);
-  const hiddenSettledCount = settledThreads.length - visibleSettledThreads.length;
+  const visibleSettledRows = useMemo(
+    () => pageThreadTree(settledRows, settledVisibleCount, routeThreadKey),
+    [routeThreadKey, settledRows, settledVisibleCount],
+  );
+  const hiddenSettledCount = settledRows.length - visibleSettledRows.length;
   const showMoreSettled = useCallback(
     () => setSettledVisibleCount((count) => count + SETTLED_TAIL_PAGE_COUNT),
     [],
@@ -1897,15 +1989,11 @@ export default function SidebarV2() {
     () => setSettledShelfExpanded((value) => !value),
     [setSettledShelfExpanded],
   );
-  const renderedSettledThreads = useMemo(() => {
-    if (settledShelfExpanded) return visibleSettledThreads;
-    if (routeThreadKey === null) return [];
-    const routeThread = visibleSettledThreads.find(
-      (thread) =>
-        scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)) === routeThreadKey,
-    );
-    return routeThread === undefined ? [] : [routeThread];
-  }, [routeThreadKey, settledShelfExpanded, visibleSettledThreads]);
+  const renderedSettledRows = useMemo(
+    () =>
+      settledShelfExpanded ? visibleSettledRows : pageThreadTree(settledRows, 0, routeThreadKey),
+    [routeThreadKey, settledRows, settledShelfExpanded, visibleSettledRows],
+  );
 
   // The snoozed shelf is collapsed by default: out of the way, never gone.
   // Collapsed threads don't render (and so don't participate in jump
@@ -1919,31 +2007,19 @@ export default function SidebarV2() {
     () => setSnoozedShelfExpanded((value) => !value),
     [setSnoozedShelfExpanded],
   );
-  const visibleSnoozedThreads = useMemo(() => {
-    if (snoozedShelfExpanded) return snoozedThreads;
-    // The open thread must never vanish behind the collapsed shelf: a
-    // snoozed thread reached by route (deep link, open before snoozing
-    // elsewhere) keeps its row — with highlight and wake affordance — same
-    // exception the settled tail's "Show more" makes.
-    if (routeThreadKey === null) return [];
-    const routeThread = snoozedThreads.find(
-      (thread) =>
-        scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)) === routeThreadKey,
-    );
-    return routeThread === undefined ? [] : [routeThread];
-  }, [routeThreadKey, snoozedShelfExpanded, snoozedThreads]);
+  // The open thread must never vanish behind the collapsed shelf: a snoozed
+  // thread reached by route (deep link, open before snoozing elsewhere) keeps
+  // its row, with highlight and wake affordance.
+  const visibleSnoozedRows = useMemo(
+    () => (snoozedShelfExpanded ? snoozedRows : pageThreadTree(snoozedRows, 0, routeThreadKey)),
+    [routeThreadKey, snoozedShelfExpanded, snoozedRows],
+  );
 
-  const orderedThreads = useMemo(
-    () => [...pinnedThreads, ...activeThreads, ...visibleSnoozedThreads, ...renderedSettledThreads],
-    [pinnedThreads, activeThreads, visibleSnoozedThreads, renderedSettledThreads],
+  const orderedRows = useMemo(
+    () => [...pinnedRows, ...activeRows, ...visibleSnoozedRows, ...renderedSettledRows],
+    [pinnedRows, activeRows, visibleSnoozedRows, renderedSettledRows],
   );
-  const orderedThreadKeys = useMemo(
-    () =>
-      orderedThreads.map((thread) =>
-        scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
-      ),
-    [orderedThreads],
-  );
+  const orderedThreadKeys = useMemo(() => orderedRows.map((row) => row.key), [orderedRows]);
   // Rows call back into the click handler without carrying the ordered list as
   // a prop — a fresh array identity per shell update would defeat every row's
   // memoization. The ref keeps shift-range-select working against the list as
@@ -1952,14 +2028,8 @@ export default function SidebarV2() {
   const navigationKey = useSidebarNavigationKey(routeThreadRef, orderedThreadKeys);
   orderedThreadKeysRef.current = orderedThreadKeys;
   const threadByKey = useMemo(
-    () =>
-      new Map(
-        orderedThreads.map(
-          (thread) =>
-            [scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)), thread] as const,
-        ),
-      ),
-    [orderedThreads],
+    () => new Map(orderedRows.map((row) => [row.key, row.thread] as const)),
+    [orderedRows],
   );
   // Handlers read these through refs: depending on per-update Map/Set
   // identities would give every row a fresh callback prop on each shell
@@ -2325,21 +2395,6 @@ export default function SidebarV2() {
   const pinnedDndSensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
   );
-  const [optimisticPinnedOrder, setOptimisticPinnedOrder] = useState<{
-    readonly order: readonly string[];
-    /** pinOrderKey per thread as of the drop. */
-    readonly keysAtDrop: ReadonlyMap<string, string | null>;
-    /** Keys this drop is expected to write; all must land before release. */
-    readonly assignedKeys: ReadonlyMap<string, string>;
-  } | null>(null);
-  const orderedPinnedThreads = useMemo(() => {
-    if (optimisticPinnedOrder === null) return pinnedThreads;
-    return orderItemsByPreferredIds({
-      items: pinnedThreads,
-      preferredIds: optimisticPinnedOrder.order,
-      getId: (thread) => scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
-    });
-  }, [optimisticPinnedOrder, pinnedThreads]);
   useEffect(() => {
     if (optimisticPinnedOrder === null) return;
     const canonical = pinnedThreads.filter((thread) =>
@@ -2425,10 +2480,17 @@ export default function SidebarV2() {
       const keys = reorderable.map((thread) =>
         scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
       );
-      const fromIndex = keys.indexOf(activeKey);
-      const toIndex = keys.indexOf(overKey);
-      if (fromIndex === -1 || toIndex === -1) return;
-      const newOrder = arrayMove([...keys], fromIndex, toIndex);
+      // Rows move among their siblings and take their children along, so only
+      // sibling keys are compared: a child's key says nothing about its
+      // parent's neighbours.
+      const newOrder = reorderTreeSiblings({
+        rows: pinnedRows,
+        reorderableKeys: reorderablePinnedKeys,
+        activeKey,
+        overKey,
+      });
+      if (newOrder === null) return;
+      const movedKeys = new Set(newOrder);
       const threadByKey = new Map(reorderable.map((thread, index) => [keys[index]!, thread]));
       const keysAtDrop = new Map(
         reorderable.map((thread, index) => [keys[index]!, thread.pinOrderKey ?? null]),
@@ -2440,7 +2502,7 @@ export default function SidebarV2() {
       });
       if (assignments.length === 0) return;
       setOptimisticPinnedOrder({
-        order: newOrder,
+        order: [...newOrder, ...keys.filter((key) => !movedKeys.has(key))],
         keysAtDrop,
         assignedKeys: new Map(
           assignments.map((assignment) => [assignment.id, assignment.orderKey]),
@@ -2475,7 +2537,7 @@ export default function SidebarV2() {
         }
       })();
     },
-    [orderedPinnedThreads, reorderPinnedThread, reorderablePinnedKeys],
+    [orderedPinnedThreads, pinnedRows, reorderPinnedThread, reorderablePinnedKeys],
   );
   // One snooze per thread at a time — same double-dispatch guard as settle.
   const snoozingThreadKeysRef = useRef(new Set<string>());
@@ -3337,13 +3399,11 @@ export default function SidebarV2() {
             <ul ref={attachListAutoAnimateRef} role="list" className="flex flex-col gap-px">
               {(() => {
                 const renderThreadRow = (
-                  thread: EnvironmentThreadShell,
+                  row: ThreadTreeRow<EnvironmentThreadShell>,
                   section: "pinned" | "active" | "snoozed" | "settled",
                   sortable?: SortablePinnedRowBag,
                 ) => {
-                  const threadKey = scopedThreadKey(
-                    scopeThreadRef(thread.environmentId, thread.id),
-                  );
+                  const { thread, key: threadKey } = row;
                   // Settled and snoozed are the ONLY things that collapse a
                   // row: every other thread is a full card. Density comes
                   // from users (or the auto rules) actually parking work,
@@ -3385,6 +3445,13 @@ export default function SidebarV2() {
                       }
                       isPinned={section === "pinned"}
                       sortable={sortable}
+                      treeDepth={row.depth}
+                      treeRails={row.rails}
+                      childCount={row.childCount}
+                      childrenCollapsed={row.collapsed}
+                      hiddenChildStatus={row.hiddenStatus}
+                      childOfTitle={row.depth === 0 ? parentThreadTitle(thread) : null}
+                      onToggleChildren={toggleThreadChildren}
                       snoozeWakeLabelText={
                         section === "snoozed" && thread.snoozedUntil != null
                           ? snoozeWakeLabel(thread.snoozedUntil, new Date())
@@ -3452,23 +3519,19 @@ export default function SidebarV2() {
                     onDragEnd={handlePinnedDragEnd}
                   >
                     <SortableContext
-                      items={orderedPinnedThreads
-                        .map((thread) =>
-                          scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
-                        )
+                      items={pinnedRows
+                        .map((row) => row.key)
                         .filter((threadKey) => reorderablePinnedKeys.has(threadKey))}
                       strategy={verticalListSortingStrategy}
                     >
-                      {orderedPinnedThreads.map((thread) => {
-                        const threadKey = scopedThreadKey(
-                          scopeThreadRef(thread.environmentId, thread.id),
-                        );
+                      {pinnedRows.map((row) => {
+                        const threadKey = row.key;
                         if (!reorderablePinnedKeys.has(threadKey)) {
-                          return renderThreadRow(thread, "pinned");
+                          return renderThreadRow(row, "pinned");
                         }
                         return (
                           <SortablePinnedThreadRow key={threadKey} id={threadKey}>
-                            {(bag) => renderThreadRow(thread, "pinned", bag)}
+                            {(bag) => renderThreadRow(row, "pinned", bag)}
                           </SortablePinnedThreadRow>
                         );
                       })}
@@ -3485,7 +3548,7 @@ export default function SidebarV2() {
                     />,
                   );
                 }
-                items.push(...activeThreads.map((thread) => renderThreadRow(thread, "active")));
+                items.push(...activeRows.map((row) => renderThreadRow(row, "active")));
                 // Snoozed shelf: between the inbox and Settled — out of the
                 // way, never gone. The header always renders while anything
                 // is snoozed (the count is the whole footprint when
@@ -3515,8 +3578,8 @@ export default function SidebarV2() {
                       </button>
                     </li>,
                   );
-                  for (const thread of visibleSnoozedThreads) {
-                    items.push(renderThreadRow(thread, "snoozed"));
+                  for (const row of visibleSnoozedRows) {
+                    items.push(renderThreadRow(row, "snoozed"));
                   }
                 }
                 if (settledThreads.length > 0) {
@@ -3563,8 +3626,8 @@ export default function SidebarV2() {
                     </li>,
                   );
                 }
-                for (const thread of renderedSettledThreads) {
-                  items.push(renderThreadRow(thread, "settled"));
+                for (const row of renderedSettledRows) {
+                  items.push(renderThreadRow(row, "settled"));
                 }
                 return items;
               })()}

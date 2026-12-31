@@ -14,6 +14,7 @@ import {
   setDefaultAdvertisedEndpointKey,
   setProjectExpanded,
   setThreadChangedFilesExpanded,
+  toggleThreadChildren,
   type UiState,
 } from "./uiStateStore";
 
@@ -23,6 +24,7 @@ function makeUiState(overrides: Partial<UiState> = {}): UiState {
     projectOrder: [],
     threadLastVisitedAtById: {},
     threadChangedFilesExpandedById: {},
+    threadChildrenCollapsedById: {},
     defaultAdvertisedEndpointKey: null,
     ...overrides,
   };
@@ -51,6 +53,19 @@ describe("uiStateStore pure functions", () => {
 
     expect(next.threadLastVisitedAtById[threadId]).toBe("2026-02-25T12:29:59.999Z");
     expect(markThreadUnread(next, threadId, null)).toBe(next);
+  });
+
+  it("remembers only the parents whose children are collapsed", () => {
+    const collapsed = toggleThreadChildren(makeUiState(), "environment:thread-1");
+    expect(collapsed.threadChildrenCollapsedById).toEqual({ "environment:thread-1": true });
+    expect(
+      toggleThreadChildren(collapsed, "environment:thread-1").threadChildrenCollapsedById,
+    ).toEqual({});
+    expect(
+      parsePersistedState({ threadChildrenCollapsedById: { a: true, b: false } })
+        .threadChildrenCollapsedById,
+    ).toEqual({ a: true });
+    expect(parsePersistedState({}).threadChildrenCollapsedById).toEqual({});
   });
 
   it("resolves project expansion from logical, physical, and legacy preference keys", () => {
@@ -172,6 +187,7 @@ describe("parsePersistedState", () => {
         "environment:thread-1": "2026-02-25T12:35:00.000Z",
       },
       defaultAdvertisedEndpointKey: "desktop-core:lan:http",
+      threadChildrenCollapsedById: {},
       threadChangedFilesExpandedById: {
         "environment:thread-1": {
           "turn-1": false,
@@ -261,6 +277,7 @@ describe("uiStateStore persistence", () => {
           "turn-2": true,
         },
       },
+      threadChildrenCollapsedById: { "environment:thread-1": true },
       defaultAdvertisedEndpointKey: "desktop-core:lan:http",
     });
 
@@ -283,6 +300,7 @@ describe("uiStateStore persistence", () => {
           "turn-1": false,
         },
       },
+      threadChildrenCollapsedById: { "environment:thread-1": true },
     });
     expect(parsePersistedState(persisted)).toEqual({
       ...state,
