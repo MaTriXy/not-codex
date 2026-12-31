@@ -569,10 +569,7 @@ describe("notcodex pair", () => {
           ]);
           assert.isTrue(Exit.isFailure(exit));
           if (Exit.isFailure(exit)) {
-            assert.include(
-              String(Cause.squash(exit.cause)),
-              `notcodex@0.0.45 pair --base-dir ${baseDir}`,
-            );
+            assert.include(String(Cause.squash(exit.cause)), `notcodex pair --base-dir ${baseDir}`);
           }
         }),
       "127.0.0.1",

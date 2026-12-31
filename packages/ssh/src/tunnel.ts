@@ -15,6 +15,7 @@ import {
   DATABASE_MIGRATIONS_STARTED_MESSAGE,
 } from "@notcodex/shared/databaseMigrationLog";
 import { redactConfiguredUrl } from "@notcodex/shared/httpObservability";
+import { INSTALL_GUIDE_URL } from "@notcodex/shared/installGuide";
 import * as KeyedLock from "@notcodex/shared/KeyedLock";
 import * as NetService from "@notcodex/shared/Net";
 import { extractJsonObject, fromLenientJson } from "@notcodex/shared/schemaJson";
@@ -729,7 +730,7 @@ if ! notcodex_runtime_ready; then
     elif command -v wget >/dev/null 2>&1; then wget -q --timeout=30 --tries=1 "$1" -O "$2"
     else printf 'Remote host needs curl or wget to download %s.\\n' "$NOT_CODEX_CORE_ARCHIVE" >&2; exit 1
     fi || {
-      printf 'Could not download notcodex %s from %s. If this host cannot reach it, install notcodex %s on it with https://notcodex.bpro.dev/install.sh (NOT_CODEX_VERSION=%s; NOT_CODEX_RELEASE_BASE_URL selects a mirror).\\n' "$NOT_CODEX_CORE_ARCHIVE_VERSION" "$NOT_CODEX_CORE_RELEASE_BASE_URL_SHOWN" "$NOT_CODEX_CORE_ARCHIVE_VERSION" "$NOT_CODEX_CORE_ARCHIVE_VERSION" >&2
+      printf 'Could not download notcodex %s from %s. Install notcodex %s on this host yourself, see ${INSTALL_GUIDE_URL}. NOT_CODEX_RELEASE_BASE_URL selects a mirror.\\n' "$NOT_CODEX_CORE_ARCHIVE_VERSION" "$NOT_CODEX_CORE_RELEASE_BASE_URL_SHOWN" "$NOT_CODEX_CORE_ARCHIVE_VERSION" >&2
       exit 1
     }
   }

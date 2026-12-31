@@ -507,7 +507,7 @@ it.effect.each([
       libraries: ["libnss3.so"],
     }),
     need: "libraries",
-    command: "sudo npx notcodex browser setup",
+    command: "sudo notcodex browser setup",
   },
 ])("gives viewers recovery guidance ($need)", ({ error, need, command }) =>
   Effect.gen(function* () {

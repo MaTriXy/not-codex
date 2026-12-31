@@ -260,5 +260,22 @@
       "packages/shared/src/wrappedEveryone.ts",
       "apps/mobile/src/features/wrapped/wrappedWebBundle.generated.json"
     ]
+  },
+  {
+    "reason": "No package of ours exists, so these messages link to the install guide instead of a command that cannot work.",
+    "files": [
+      "apps/server/src/cli/install.ts",
+      "apps/server/src/cli/invocation.test.ts",
+      "apps/server/src/cli/invocation.ts",
+      "apps/server/src/cli/pair.test.ts",
+      "apps/server/src/cli/pair.ts",
+      "apps/server/src/cloud/servicePreflight.test.ts",
+      "apps/server/src/cloud/servicePreflight.ts",
+      "apps/server/src/preview/ServerBrowserStream.test.ts",
+      "apps/server/src/preview/ServerBrowserStream.ts",
+      "apps/server/src/serverOwnership.ts",
+      "packages/client-runtime/src/preview/serverBrowserStream.ts",
+      "packages/ssh/src/tunnel.ts"
+    ]
   }
 ]
