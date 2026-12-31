@@ -15,8 +15,10 @@ const mocks = vi.hoisted(() => ({
   ensureScratch: vi.fn(),
   handleNewThread: vi.fn(),
   toast: vi.fn(),
+  router: { state: { location: { pathname: "/draft/first" } } },
 }));
 
+vi.mock("@tanstack/react-router", () => ({ useRouter: () => mocks.router }));
 vi.mock("~/state/environments", () => ({
   useEnvironments: () => ({ environments: mocks.environments }),
 }));
@@ -61,6 +63,7 @@ beforeEach(() => {
   mocks.ensureScratch.mockReset().mockResolvedValue(AsyncResult.success({ projectId: scratchId }));
   mocks.handleNewThread.mockReset().mockResolvedValue({});
   mocks.toast.mockReset();
+  mocks.router.state.location.pathname = "/draft/first";
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -102,6 +105,18 @@ it("moves the draft to No project and keeps its content", async () => {
     { environmentId, projectId: scratchId },
     { replace: true, carryComposerContent: true },
   );
+});
+
+it("does not move another draft when the user leaves while the folder is created", async () => {
+  mocks.ensureScratch.mockImplementation(async () => {
+    mocks.router.state.location.pathname = "/draft/second";
+    return AsyncResult.success({ projectId: scratchId });
+  });
+  await open();
+  await choose("No project");
+  expect(mocks.ensureScratch).toHaveBeenCalledOnce();
+  expect(mocks.handleNewThread).not.toHaveBeenCalled();
+  expect(mocks.toast).not.toHaveBeenCalled();
 });
 
 it("leaves the draft in place and explains a failed folder", async () => {

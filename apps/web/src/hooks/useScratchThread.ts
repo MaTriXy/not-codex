@@ -5,6 +5,7 @@ import {
   squashAtomCommandFailure,
 } from "@notcodex/client-runtime/state/runtime";
 import type { EnvironmentId } from "@notcodex/contracts";
+import { useRouter } from "@tanstack/react-router";
 import { useCallback, useMemo, useRef } from "react";
 
 import { resolveEnvironmentOptionLabel } from "../components/BranchToolbar.logic";
@@ -52,10 +53,12 @@ export function useScratchEnvironments(): ReadonlyArray<ScratchEnvironment> {
 /**
  * Opens a new thread outside any project. The server creates the folder on first
  * use. Resolves to whether the thread opened; failures are shown to the user.
+ * Leaving the page while the folder is created cancels the request.
  */
 export function useStartScratchThread() {
   const ensureScratch = useAtomCommand(projectEnvironment.ensureScratch, { reportFailure: false });
   const handleNewThread = useNewThreadHandler();
+  const router = useRouter();
   const pendingRef = useRef(false);
 
   return useCallback(
@@ -65,6 +68,7 @@ export function useStartScratchThread() {
     ): Promise<boolean> => {
       if (pendingRef.current) return false;
       pendingRef.current = true;
+      const requestedFrom = router.state.location.pathname;
       try {
         const result = await ensureScratch({ environmentId, input: {} });
         if (result._tag === "Failure") {
@@ -80,6 +84,9 @@ export function useStartScratchThread() {
           }
           return false;
         }
+        // The new-thread handler reads the page that is open now. After a navigation it
+        // would move another draft's content and take the user away from that page.
+        if (router.state.location.pathname !== requestedFrom) return false;
         const opened = await settlePromise(() =>
           handleNewThread(scopeProjectRef(environmentId, result.value.projectId), options),
         );
@@ -99,6 +106,6 @@ export function useStartScratchThread() {
         pendingRef.current = false;
       }
     },
-    [ensureScratch, handleNewThread],
+    [ensureScratch, handleNewThread, router],
   );
 }
