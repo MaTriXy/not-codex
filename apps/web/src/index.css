@@ -421,7 +421,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(notcodex
      strip over the main view, and a card-tinted wash reads as a lighter
      seam against it when no content is scrolled underneath. The backdrop
      blur, not the tint, carries the frosted effect. */
-  .chat-composer-lower-chrome {
+  .chat-composer-lower-chrome,
+  .chat-composer-controls-row {
     background: color-mix(in srgb, var(--background) var(--glass-opacity), transparent);
   }
 
@@ -440,7 +441,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(notcodex
     background: color-mix(in srgb, var(--card) var(--glass-opacity), transparent);
   }
 
-  .dark .chat-composer-lower-chrome {
+  .dark .chat-composer-lower-chrome,
+  .dark .chat-composer-controls-row {
     background: color-mix(in srgb, var(--background) var(--glass-opacity), transparent);
   }
 
@@ -468,7 +470,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(notcodex
       background: var(--card);
     }
 
-    .chat-composer-lower-chrome {
+    .chat-composer-lower-chrome,
+    .chat-composer-controls-row {
       background: var(--background);
     }
   }

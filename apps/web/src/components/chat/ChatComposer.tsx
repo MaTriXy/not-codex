@@ -101,6 +101,7 @@ import {
   type ComposerImageAttachment,
   type DraftId,
   type PersistedComposerImageAttachment,
+  composerTargetKey,
   useComposerDraftStore,
   useComposerThreadDraft,
   useEffectiveComposerModelState,
@@ -121,15 +122,10 @@ import {
   shouldUseCompactComposerFooter,
 } from "../composerFooterLayout";
 import { type ComposerPromptEditorHandle, ComposerPromptEditor } from "../ComposerPromptEditor";
-import { ProviderModelPicker } from "./ProviderModelPicker";
+import { ComposerRunControls } from "./ComposerRunControls";
+import { resolveComposerLayoutBase, useComposerLayout } from "./composerLayout";
 import { type ComposerCommandItem, ComposerCommandMenu } from "./ComposerCommandMenu";
 import { ComposerPendingApprovalActions } from "./ComposerPendingApprovalActions";
-import { CompactComposerControlsMenu } from "./CompactComposerControlsMenu";
-import {
-  RuntimeModeMenuOption,
-  runtimeModeConfig,
-  runtimeModeOptions,
-} from "./RuntimeModeMenuOption";
 import type { WaitingQueueControls, WaitingRunEdit } from "@notcodex/client-runtime/state/threads";
 import { WaitingRuns } from "./WaitingRuns";
 import { ComposerPrimaryActions } from "./ComposerPrimaryActions";
@@ -154,12 +150,10 @@ import {
 import { ComposerPendingImageTile } from "./ComposerPendingImageTile";
 import { basenameOfPath } from "../../pierre-icons";
 import { cn, randomUUID } from "~/lib/utils";
-import { Separator } from "../ui/separator";
 import { Button } from "../ui/button";
-import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { toastManager } from "../ui/toast";
-import { BotIcon, CircleAlertIcon, ListTodoIcon, PencilRulerIcon, XIcon } from "lucide-react";
+import { CircleAlertIcon, XIcon } from "lucide-react";
 import { proposedPlanTitle } from "../../proposedPlan";
 import { getProviderDisplayName, getProviderInteractionModeToggle } from "../../providerModels";
 import {
@@ -220,133 +214,6 @@ const terminalContextIdListsEqual = (
 function isInsideComposerFloatingLayer(element: Element): boolean {
   return element.closest(COMPOSER_FLOATING_LAYER_SELECTOR) !== null;
 }
-
-const ComposerFooterModeControls = memo(function ComposerFooterModeControls(props: {
-  showInteractionModeToggle: boolean;
-  interactionMode: ProviderInteractionMode;
-  runtimeMode: RuntimeMode;
-  showPlanToggle: boolean;
-  planSidebarLabel: string;
-  planSidebarOpen: boolean;
-  onToggleInteractionMode: () => void;
-  onRuntimeModeChange: (mode: RuntimeMode) => void;
-  onTogglePlanSidebar: () => void;
-}) {
-  const runtimeModeOption = runtimeModeConfig[props.runtimeMode];
-  const RuntimeModeIcon = runtimeModeOption.icon;
-  const interactionModeTooltip =
-    props.interactionMode === "plan"
-      ? "Plan mode — click to return to normal build mode"
-      : "Default mode — click to enter plan mode";
-  const planSidebarTooltip = props.planSidebarOpen
-    ? `Hide ${props.planSidebarLabel.toLowerCase()} sidebar`
-    : `Show ${props.planSidebarLabel.toLowerCase()} sidebar`;
-
-  const interactionModeToggle = props.showInteractionModeToggle ? (
-    <>
-      <Separator orientation="vertical" className="mx-0.5 hidden h-4 sm:block" />
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <Button
-              variant="ghost"
-              className={cn(
-                "shrink-0 whitespace-nowrap px-2 sm:px-3",
-                props.interactionMode === "plan"
-                  ? "bg-blue-500/10 text-blue-400 hover:bg-blue-500/15 hover:text-blue-300"
-                  : "text-muted-foreground/70 hover:text-foreground/80",
-              )}
-              size="sm"
-              type="button"
-              onClick={props.onToggleInteractionMode}
-              aria-label={interactionModeTooltip}
-            />
-          }
-        >
-          {props.interactionMode === "plan" ? (
-            <PencilRulerIcon className="text-current opacity-100" />
-          ) : (
-            <BotIcon />
-          )}
-          <span className="sr-only sm:not-sr-only">
-            {props.interactionMode === "plan" ? "Plan" : "Build"}
-          </span>
-        </TooltipTrigger>
-        <TooltipPopup side="top">{interactionModeTooltip}</TooltipPopup>
-      </Tooltip>
-    </>
-  ) : null;
-
-  return (
-    <>
-      <Separator orientation="vertical" className="mx-0.5 hidden h-4 sm:block" />
-
-      <Tooltip>
-        <Select
-          value={props.runtimeMode}
-          onValueChange={(value) => props.onRuntimeModeChange(value!)}
-        >
-          <TooltipTrigger
-            render={
-              <SelectTrigger
-                variant="ghost"
-                size="sm"
-                className="font-medium"
-                aria-label="Runtime mode"
-              />
-            }
-          >
-            <RuntimeModeIcon className="size-4" />
-            <SelectValue>{runtimeModeOption.label}</SelectValue>
-          </TooltipTrigger>
-          <SelectPopup alignItemWithTrigger={false}>
-            {runtimeModeOptions.map((mode) => {
-              return (
-                <SelectItem key={mode} value={mode} hideIndicator className="min-w-64 py-2">
-                  <RuntimeModeMenuOption mode={mode} selected={props.runtimeMode === mode} />
-                </SelectItem>
-              );
-            })}
-          </SelectPopup>
-        </Select>
-        <TooltipPopup side="top">{runtimeModeOption.description}</TooltipPopup>
-      </Tooltip>
-
-      {interactionModeToggle}
-
-      {props.showPlanToggle ? (
-        <>
-          <Separator orientation="vertical" className="mx-0.5 hidden h-4 sm:block" />
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  variant="ghost"
-                  className={cn(
-                    "shrink-0 whitespace-nowrap px-2 sm:px-3",
-                    props.planSidebarOpen
-                      ? "bg-blue-500/10 text-blue-400 hover:bg-blue-500/15 hover:text-blue-300"
-                      : "text-muted-foreground/70 hover:text-foreground/80",
-                  )}
-                  size="sm"
-                  type="button"
-                  onClick={props.onTogglePlanSidebar}
-                  aria-label={planSidebarTooltip}
-                />
-              }
-            >
-              <ListTodoIcon
-                className={props.planSidebarOpen ? "text-current opacity-100" : undefined}
-              />
-              <span className="sr-only sm:not-sr-only">{props.planSidebarLabel}</span>
-            </TooltipTrigger>
-            <TooltipPopup side="top">{planSidebarTooltip}</TooltipPopup>
-          </Tooltip>
-        </>
-      ) : null}
-    </>
-  );
-});
 
 const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryActions(props: {
   compact: boolean;
@@ -466,6 +333,8 @@ export interface ChatComposerProps {
   activeTaskSteps: readonly ComposerTaskStep[] | null;
   threadSyncPhase: ThreadSyncPhase | null;
   composerDraftTarget: ScopedThreadRef | DraftId;
+  /** False while a draft shows its centered hero, which keeps the full-height composer. */
+  isInConversation: boolean;
   environmentId: EnvironmentId;
   attachmentUploadsCapabilityKnown: boolean;
   supportsAttachmentUploads: boolean;
@@ -614,6 +483,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     activeTasksProgress,
     activeTaskSteps,
     composerDraftTarget,
+    isInConversation,
     environmentId,
     attachmentUploadsCapabilityKnown,
     supportsAttachmentUploads,
@@ -1623,6 +1493,34 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     dragDepthRef.current = 0;
     setIsDragOverComposer(false);
   }, [draftId, activeThreadId, promptRef]);
+
+  // ------------------------------------------------------------------
+  // One-line or stacked layout
+  // ------------------------------------------------------------------
+  const composerEditorFrameRef = useRef<HTMLDivElement>(null);
+  const composerLayout = useComposerLayout({
+    base: resolveComposerLayoutBase({
+      isInConversation,
+      isNarrow: isMobileViewport || isComposerFooterCompact,
+      needsFullFooter:
+        isComposerApprovalState ||
+        pendingUserInputs.length > 0 ||
+        showPlanFollowUpPrompt ||
+        composerTerminalContexts.length > 0 ||
+        composerPreviewAnnotations.length > 0,
+      hasAttachmentsOrContexts:
+        composerImages.length > 0 ||
+        pendingImageTiles.length > 0 ||
+        composerFiles.length > 0 ||
+        composerElementContexts.length > 0 ||
+        composerReviewComments.length > 0,
+    }),
+    targetKey: composerTargetKey(composerDraftTarget),
+    prompt,
+    editorFrameRef: composerEditorFrameRef,
+  });
+  const isOneLineComposer = composerLayout === "inline";
+  const showRunControlsBelow = composerLayout !== "classic";
 
   // ------------------------------------------------------------------
   // Footer compact layout observation
@@ -2649,6 +2547,44 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   useEffect(() => {
     setIsTasksDrawerOpen(false);
   }, [activeThreadId]);
+  const renderRunControls = (placement: "footer" | "below") => (
+    <ComposerRunControls
+      placement={placement}
+      compact={isComposerFooterCompact}
+      modelPicker={{
+        activeInstanceId: selectedInstanceId,
+        model: selectedModelForPickerWithCustomFallback,
+        lockedProvider: supportsProviderSwitch ? null : lockedProvider,
+        lockedContinuationGroupKey,
+        instanceEntries: providerInstanceEntries,
+        keybindings,
+        modelOptionsByInstance,
+        terminalOpen,
+        open: isComposerModelPickerOpen,
+        ...(composerProviderState.modelPickerIconClassName
+          ? { activeProviderIconClassName: composerProviderState.modelPickerIconClassName }
+          : {}),
+        onOpenChange: setIsComposerModelPickerOpen,
+        getModelDisabledReason,
+        onInstanceModelChange: onProviderModelSelect,
+      }}
+      traitsPicker={providerTraitsPicker}
+      traitsMenuContent={providerTraitsMenuContent}
+      modeControls={{
+        showInteractionModeToggle: composerProviderControls.showInteractionModeToggle,
+        interactionMode,
+        runtimeMode,
+        showPlanToggle: showPlanSidebarToggle,
+        planSidebarLabel,
+        planSidebarOpen,
+        onToggleInteractionMode: toggleInteractionMode,
+        onRuntimeModeChange: handleRuntimeModeChange,
+        onTogglePlanSidebar: togglePlanSidebar,
+      }}
+    />
+  );
+
+  // ------------------------------------------------------------------
   // Render
   // ------------------------------------------------------------------
   return (
@@ -2861,6 +2797,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         <div
           ref={composerSurfaceRef}
           data-chat-composer-mobile-collapsed={isComposerCollapsedMobile ? "true" : "false"}
+          data-chat-composer-layout={composerLayout}
           className={cn(
             "chat-composer-glass rounded-[20px] border transition-[background-color] duration-200 has-focus-visible:border-ring/55",
             isDragOverComposer
@@ -2868,6 +2805,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               : "border-black/12 dark:border-white/12",
             environmentUnavailable || projectSelectionRequired ? "opacity-75" : null,
             composerProviderState.composerSurfaceClassName,
+            isOneLineComposer && "relative flex items-center",
           )}
           onFocusCapture={(event) => {
             const activeElement = event.target;
@@ -2932,15 +2870,21 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
           <div
             className={cn(
-              "relative px-3 pb-2 sm:px-4",
-              showComposerTopDrawer ? "pt-2.5 sm:pt-3" : "pt-3.5 sm:pt-4",
+              isOneLineComposer
+                ? // Not positioned, so the command menu spans the whole box.
+                  "min-w-0 flex-1 py-2.5 ps-4"
+                : cn(
+                    "relative px-3 pb-2 sm:px-4",
+                    showComposerTopDrawer ? "pt-2.5 sm:pt-3" : "pt-3.5 sm:pt-4",
+                  ),
               isComposerCollapsedMobile && "hidden",
             )}
           >
             {!isComposerCollapsedMobile && (composerMenuOpen || isStashMenuOpen) ? (
               <div
                 data-composer-drawer-layer="true"
-                className="absolute inset-x-(--chat-composer-drawer-inset) bottom-full z-20 -mb-[calc(1rem+1px)]"
+                // The transparent overlap at the bottom covers one-line text, so clicks must pass through it.
+                className="pointer-events-none absolute inset-x-(--chat-composer-drawer-inset) bottom-full z-20 -mb-[calc(1rem+1px)] [&_[data-composer-banner-surface]>*]:pointer-events-auto"
               >
                 {isStashMenuOpen && !composerMenuOpen && !stashBlocked && (
                   <ComposerStashMenu
@@ -3226,7 +3170,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 </div>
               )}
 
-            <div className="relative">
+            <div ref={composerEditorFrameRef} className="relative">
               <ComposerPromptEditor
                 editorRef={composerEditorRef}
                 value={
@@ -3243,7 +3187,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     : []
                 }
                 skills={selectedProviderStatus?.skills ?? []}
-                {...(showMobilePendingAnswerActions ? { className: "max-sm:pb-11" } : {})}
+                className={cn(
+                  showMobilePendingAnswerActions && "max-sm:pb-11",
+                  isOneLineComposer && "min-h-0",
+                  composerLayout === "stacked" && "min-h-12",
+                )}
+                singleLinePlaceholder={isOneLineComposer}
                 onRemoveTerminalContext={removeComposerTerminalContextFromDraft}
                 onChange={onPromptChange}
                 onCommandKeyDown={onComposerCommandKey}
@@ -3311,69 +3260,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 "flex min-w-0 flex-nowrap items-center justify-between gap-2 overflow-visible px-2.5 pb-2.5 sm:px-3 sm:pb-3",
                 pendingUserInputs.length > 0 && "pt-2",
                 isComposerFooterCompact ? "gap-1.5" : "gap-2 sm:gap-0",
+                showRunControlsBelow && "justify-end",
+                isOneLineComposer && "shrink-0 py-1.5 ps-2 pe-1.5 sm:py-1.5 sm:ps-2 sm:pe-1.5",
                 showMobilePendingAnswerActions && "hidden sm:flex",
               )}
             >
-              <div className="-m-1 -ms-3.5 flex min-w-0 flex-1 items-center gap-1 overflow-x-auto p-1 ps-3.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                <ProviderModelPicker
-                  compact={isComposerFooterCompact}
-                  activeInstanceId={selectedInstanceId}
-                  model={selectedModelForPickerWithCustomFallback}
-                  lockedProvider={supportsProviderSwitch ? null : lockedProvider}
-                  lockedContinuationGroupKey={lockedContinuationGroupKey}
-                  instanceEntries={providerInstanceEntries}
-                  keybindings={keybindings}
-                  modelOptionsByInstance={modelOptionsByInstance}
-                  triggerClassName="-ms-2.5"
-                  terminalOpen={terminalOpen}
-                  open={isComposerModelPickerOpen}
-                  {...(composerProviderState.modelPickerIconClassName
-                    ? {
-                        activeProviderIconClassName: composerProviderState.modelPickerIconClassName,
-                      }
-                    : {})}
-                  onOpenChange={(open) => {
-                    setIsComposerModelPickerOpen(open);
-                  }}
-                  getModelDisabledReason={getModelDisabledReason}
-                  onInstanceModelChange={onProviderModelSelect}
-                />
-
-                {isComposerFooterCompact ? (
-                  <CompactComposerControlsMenu
-                    activePlan={showPlanSidebarToggle}
-                    interactionMode={interactionMode}
-                    planSidebarLabel={planSidebarLabel}
-                    planSidebarOpen={planSidebarOpen}
-                    runtimeMode={runtimeMode}
-                    showInteractionModeToggle={composerProviderControls.showInteractionModeToggle}
-                    traitsMenuContent={providerTraitsMenuContent}
-                    onToggleInteractionMode={toggleInteractionMode}
-                    onTogglePlanSidebar={togglePlanSidebar}
-                    onRuntimeModeChange={handleRuntimeModeChange}
-                  />
-                ) : (
-                  <>
-                    {providerTraitsPicker ? (
-                      <>
-                        <Separator orientation="vertical" className="mx-0.5 hidden h-4 sm:block" />
-                        {providerTraitsPicker}
-                      </>
-                    ) : null}
-                    <ComposerFooterModeControls
-                      showInteractionModeToggle={composerProviderControls.showInteractionModeToggle}
-                      interactionMode={interactionMode}
-                      runtimeMode={runtimeMode}
-                      showPlanToggle={showPlanSidebarToggle}
-                      planSidebarLabel={planSidebarLabel}
-                      planSidebarOpen={planSidebarOpen}
-                      onToggleInteractionMode={toggleInteractionMode}
-                      onRuntimeModeChange={handleRuntimeModeChange}
-                      onTogglePlanSidebar={togglePlanSidebar}
-                    />
-                  </>
-                )}
-              </div>
+              {showRunControlsBelow ? null : renderRunControls("footer")}
 
               {/* Right side: send / stop button */}
               <div
@@ -3463,6 +3355,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           )}
         </div>
       </div>
+      {showRunControlsBelow ? renderRunControls("below") : null}
     </form>
   );
 });

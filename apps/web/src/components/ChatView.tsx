@@ -7139,6 +7139,7 @@ function ChatViewContent(props: ChatViewProps) {
                         activeTaskSteps={activeComposerTaskSteps}
                         threadSyncPhase={activeEnvironmentUnavailableState ? null : threadSyncPhase}
                         composerDraftTarget={composerDraftTarget}
+                        isInConversation={!isDraftHeroState}
                         environmentId={environmentId}
                         attachmentUploadsCapabilityKnown={attachmentUploadsCapabilityKnown}
                         supportsAttachmentUploads={supportsAttachmentUploads}
