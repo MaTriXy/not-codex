@@ -31,7 +31,7 @@ Use the thread menu. On web and desktop, `mod+z` undoes a change while the notic
 
 - **Snooze** until a preset time, **Custom…** or **Indefinitely**. Work continues. Input requests, errors and messages can wake it early. Expand **Snoozed** in the sidebar and choose **Wake thread**. Edit presets in **Settings → Threads → Snooze options**.
 - **Settle** keeps the thread searchable. Reopen from **Settled** or send a message. Idle terminals close and [settle actions](./notcodex-json.md) can run. Check [worktree cleanup](./project-settings.md#storage-cleanup) before leaving uncommitted work.
-- **Archive** removes it from search and blocks messages, including scheduled tasks. Restore in **Settings → Archive**.
+- **Archive** removes it from search and blocks messages, including scheduled tasks. Restore in **Settings → Archive**. On web and desktop, point at the **Settled** header and choose **Archive all**, or select several threads and choose **Archive** from the menu. A thread stays when it, a side chat or a task in it still works or waits for you. A message names each one and says why.
 
 On web and desktop, drag from **Settle**, **Un-settle** or **Wake** across several rows. Press `Esc` to cancel.
 
@@ -52,8 +52,10 @@ Choose **Resume** in an empty composer after reset. If the provider gives a rese
 
 ## Side chats
 
-On web or desktop send `/side <question>` or `/btw <question>`, or select reply text and choose **Ask in side chat**. The side chat shares the parent's folder, permissions and starting context. Find it under **Side chats** in thread details or above the mobile composer. Choose **Add to chat** to bring back results. Deleting or archiving the parent also affects its side chats.
+On web or desktop send `/side <question>` or `/btw <question>`, or select reply text and choose **Ask in side chat**. The side chat shares the parent's folder, permissions and starting context. Find it under the parent in the sidebar on web and desktop, under **Side chats** in thread details, or above the mobile composer. Choose **Add to chat** to bring back results. Deleting or archiving the parent also affects its side chats.
 
 ![The right panel, highlighted, open beside a thread. Its + button opens a new tab: Browser, Terminal, Files, Diff, Pull request, Linked items, Device, or Side chat](./images/right-panel.webp)
+
+The sidebar on web and desktop also lists tasks under the thread that started them, while they work or need you. Choose the **child threads** line to fold the list. A folded list still shows the most urgent status. Dragging the parent moves its children too.
 
 Side chats and [subagents](./subagents.md) open beside the thread. Cmd/Ctrl-click to open in the main view. Change the default in **Settings → Chat**. For a separate desktop window enable **Settings → Labs → Thread pop-out windows** and choose **Pop out into window** from the thread menu.

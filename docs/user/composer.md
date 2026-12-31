@@ -1,5 +1,7 @@
 # Messages and context
 
+In a conversation on web and desktop, the empty message box rests on one line. It grows when your text wraps, when you attach something and when the agent asks a question. In a narrow window it keeps its full size.
+
 ## Attach files
 
 Drag, paste or pick up to 100 files. Mobile also accepts shares from other apps. Uploads start immediately on the thread's machine. Wait for them to finish before sending or reloading.

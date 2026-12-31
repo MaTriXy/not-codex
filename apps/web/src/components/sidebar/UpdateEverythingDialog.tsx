@@ -56,6 +56,8 @@ interface UpdateEverythingDialogProps {
   readonly confirmLabel?: string;
   readonly notes?: ReadonlyArray<string>;
   readonly releaseNotes?: ReactNode;
+  /** The versions on offer, with Later and Skip for each provider. */
+  readonly providerChoices?: ReactNode;
   /** Shown in place of running-thread counts; disables the confirm button. */
   readonly disabledReason?: string | null;
   /** The confirmed work is starting; it cannot be cancelled from here. */
@@ -109,6 +111,7 @@ function UpdateEverythingDialogContent({
   confirmLabel,
   notes = [],
   releaseNotes = null,
+  providerChoices = null,
   disabledReason = null,
   busy = false,
   checking = false,
@@ -137,7 +140,11 @@ function UpdateEverythingDialogContent({
   const skipped = rows.filter((row) => row.skipped !== null);
   const hasNothingToUpdate = title === undefined && updating.length === 0;
   const hasBody =
-    notes.length > 0 || updating.length > 0 || skipped.length > 0 || releaseNotes !== null;
+    notes.length > 0 ||
+    updating.length > 0 ||
+    skipped.length > 0 ||
+    releaseNotes !== null ||
+    providerChoices !== null;
 
   return (
     <>
@@ -256,6 +263,7 @@ function UpdateEverythingDialogContent({
                 ))}
               </div>
             ) : null}
+            {providerChoices}
             {skipped.length > 0 ? (
               <Collapsible>
                 <CollapsibleTrigger className="flex items-center gap-1 text-muted-foreground text-xs hover:text-foreground data-panel-open:[&_svg]:rotate-90">

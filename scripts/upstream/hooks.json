@@ -59,5 +59,58 @@
       "pnpm-lock.yaml",
       "scripts/release-smoke.ts"
     ]
+  },
+  {
+    "reason": "The message box rests on one line in a conversation. The rule is in composerOneLine.ts.",
+    "files": ["apps/web/src/components/chat/ChatComposer.tsx", "docs/user/composer.md"]
+  },
+  {
+    "reason": "A live tool label stays for one second, so fast tools do not flicker. See HeldLiveRow.tsx.",
+    "files": ["apps/web/src/components/chat/MessagesTimeline.tsx"]
+  },
+  {
+    "reason": "Comments and punctuation in dark code are readable. See readableDarkSyntaxTheme.ts.",
+    "files": ["apps/web/src/lib/diffRendering.ts"]
+  },
+  {
+    "reason": "Side chats and tasks show as a tree under their thread. See SidebarThreadChildren.tsx.",
+    "files": [
+      "apps/web/src/components/sidebar/SidebarThreadRow.tsx",
+      "apps/web/src/components/Sidebar.search.browser.test.tsx",
+      "docs/user/thread-sidebar.md"
+    ]
+  },
+  {
+    "reason": "Archive all on the Settled header and Archive for a selection. See useArchiveThreads.ts.",
+    "files": [
+      "apps/web/src/components/Sidebar.tsx",
+      "apps/web/src/components/sidebar/SidebarListMarkers.tsx"
+    ]
+  },
+  {
+    "reason": "The update dialog shows provider versions with Later and Skip. See ProviderUpdateChoices.tsx.",
+    "files": [
+      "apps/web/src/components/ProviderUpdatesAction.tsx",
+      "apps/web/src/components/sidebar/SidebarUpdatePill.tsx",
+      "apps/web/src/components/sidebar/UpdateEverythingDialog.tsx",
+      "apps/web/src/components/sidebar/useUpdateEverything.ts",
+      "docs/user/updating.md"
+    ]
+  },
+  {
+    "reason": "Our interface texts in the translation catalogs, which i18n:generate writes.",
+    "files": [
+      "apps/web/src/i18n/translations/de.json",
+      "apps/web/src/i18n/translations/en.json",
+      "apps/web/src/i18n/translations/es.json",
+      "apps/web/src/i18n/translations/fr.json",
+      "apps/web/src/i18n/translations/ja.json",
+      "apps/web/src/i18n/translations/ko.json",
+      "apps/web/src/i18n/translations/pl.json",
+      "apps/web/src/i18n/translations/pt-BR.json",
+      "apps/web/src/i18n/translations/ru.json",
+      "apps/web/src/i18n/translations/sv.json",
+      "apps/web/src/i18n/translations/zh.json"
+    ]
   }
 ]

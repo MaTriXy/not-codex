@@ -401,6 +401,11 @@ import {
   usePreparedConnection,
 } from "../../state/session";
 import type { ReviewCommentContext } from "../../reviewCommentContext";
+import {
+  canComposerRestOnOneLine,
+  ONE_LINE_COMPOSER_CLASS,
+  useComposerOneLine,
+} from "./composerOneLine";
 import { useComposerRestingTransition } from "./useComposerRestingTransition";
 import {
   ComposerCommandMenuLayer,
@@ -5154,6 +5159,25 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         }
       />
     ) : null;
+  const composerOnOneLine = useComposerOneLine({
+    allowed: canComposerRestOnOneLine({
+      isInConversation: routeKind === "server",
+      isNarrow: isMobileViewport || isComposerPrimaryActionsCompact,
+      needsFooter:
+        isComposerApprovalState ||
+        pendingUserInputs.length > 0 ||
+        isEditingQueuedMessage ||
+        keys.length > 0 ||
+        props.resumeCompactionTokens !== null ||
+        speechInput.state.phase !== "idle" ||
+        speechDownload !== null ||
+        speechInput.setup.open,
+      hasAttachments: Boolean(composerAttachmentMediaRow || composerAttachmentFileList),
+    }),
+    targetKey: composerDraftTargetKey,
+    prompt,
+    surfaceRef: composerSurfaceRef,
+  });
   // Resolved outside the footer's JSX: inline, the prompt becomes a dependency of the whole footer and every typed character rebuilds it.
   const alternateSendShortcutLabel = shortcutLabelForCommand(
     keybindings,
@@ -5305,6 +5329,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               isDragOverComposer ? "bg-accent/45 ring-1 ring-inset ring-primary/70" : null,
               projectSelectionRequired ? "opacity-75" : null,
               composerProviderState.composerSurfaceClassName,
+              composerOnOneLine && ONE_LINE_COMPOSER_CLASS,
             )}
           >
             {showCollapsedMobilePromptRow ? (

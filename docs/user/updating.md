@@ -2,6 +2,8 @@
 
 On web or desktop hover over **Update** in the sidebar to preview affected apps, servers and providers. Check active threads before confirming. Choose **Later** to postpone desktop restart.
 
+The update dialog lists each provider with its current and new version. **Later** hides that update for one day. **Skip this version** hides it until a newer version comes out. **Undo** brings it back. You can still update a hidden provider in **Settings → Providers**. The choice applies to this browser or desktop app.
+
 Use **Settings → Environments** for a single server or **Settings → Providers → Update** for one agent. Running chats keep their CLI until the session ends. On mobile use **Update all** in either section and the app store for the app itself.
 
 ## Switch between Stable and Nightly
