@@ -3,6 +3,8 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { ProviderUsageLimitsSnapshot } from "./providerUsageLimits.ts";
 
+const decodeSnapshot = Schema.decodeUnknownSync(ProviderUsageLimitsSnapshot);
+
 describe("ProviderUsageLimitsSnapshot", () => {
   it("drops windows of a kind that only a newer server knows", () => {
     const window = {
@@ -12,7 +14,7 @@ describe("ProviderUsageLimitsSnapshot", () => {
       usedPercent: 42,
       observedAt: "2027-01-01T06:00:00.000Z",
     };
-    const decoded = Schema.decodeUnknownSync(ProviderUsageLimitsSnapshot)({
+    const decoded = decodeSnapshot({
       providers: [
         {
           instanceId: "codex",
