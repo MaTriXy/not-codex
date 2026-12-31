@@ -31,4 +31,5 @@ MCP tools of an integration are a toolkit in `apps/server/src/mcp/toolkits/<name
 - The engine (`@loopyc/*`) is pinned, and its journals are the source of truth for finished steps. They are in `integrations/monkey-d-loopy` in the state directory, which only the owner can read. A run continues only with the same engine version.
 - Shell and HTTP steps are off. A loop can act only through agent steps, so permissions and history always apply.
 - A step that was cut off is "uncertain" in the journal. Continue uses the same key again, so a step that ended while nobody listened gives its reply and does not run twice.
+- The dry run of a check never yields, and its time grows fast with the rounds. `LoopyAuthoring` runs checks and drafts in the hidden command `__loopy-authoring`, with a time and memory limit. Never call the engine's `verifyLoop` on the server's thread: agents can send any loop.
 - MCP tools only read and check. Starting a loop stays with the person.

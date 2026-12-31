@@ -27,6 +27,7 @@ import * as IntegrationRunStore from "../IntegrationRunStore.ts";
 import * as IntegrationSecrets from "../IntegrationSecrets.ts";
 import * as WorkspaceReads from "../WorkspaceReads.ts";
 import { guide } from "./authoring.ts";
+import * as LoopyAuthoring from "./LoopyAuthoring.ts";
 import * as LoopyRuns from "./LoopyRuns.ts";
 
 const projectId = ProjectId.make("project-1");
@@ -141,6 +142,8 @@ const layerWorkspace = Layer.succeed(
 class StoredChanges extends Context.Service<StoredChanges, PubSub.PubSub<string>>()(
   "notcodex/integrations/loopy/LoopyRuns.test/StoredChanges",
 ) {}
+/** Runs once, right after the next change is stored. */
+let afterNextUpdate: Effect.Effect<void> = Effect.void;
 const layerStore = Layer.effect(
   IntegrationRunStore.IntegrationRunStore,
   Effect.gen(function* () {
@@ -149,7 +152,14 @@ const layerStore = Layer.effect(
     return IntegrationRunStore.IntegrationRunStore.of({
       ...store,
       update: (run, from) =>
-        store.update(run, from).pipe(Effect.tap(() => PubSub.publish(changes, run.id))),
+        store.update(run, from).pipe(
+          Effect.tap(() => PubSub.publish(changes, run.id)),
+          Effect.tap(() => {
+            const next = afterNextUpdate;
+            afterNextUpdate = Effect.void;
+            return next;
+          }),
+        ),
     });
   }),
 ).pipe(
@@ -169,7 +179,13 @@ const onServer = <A, E, R>(agents: Agents, use: Effect.Effect<A, E, R>) =>
     Effect.provide(
       LoopyRuns.layer.pipe(
         Layer.provideMerge(
-          Layer.mergeAll(layerStore, IntegrationSecrets.layer, layerWorkspace, agents.layer),
+          Layer.mergeAll(
+            layerStore,
+            IntegrationSecrets.layer,
+            layerWorkspace,
+            LoopyAuthoring.layer,
+            agents.layer,
+          ),
         ),
       ),
       { local: true },
@@ -235,6 +251,11 @@ it.effect("continues after a server restart without doing a step twice", () =>
     );
     // The server stopped inside the second step. Its agent was not stopped.
     assert.deepStrictEqual(agents.stopped, []);
+    // It left its lock, and after a computer restart another program can have its process id.
+    const { stateDir } = yield* ServerConfig.ServerConfig;
+    const path = yield* Path.Path;
+    const lock = path.join(stateDir, "integrations/monkey-d-loopy/.loopy/runs", id, "lock");
+    yield* (yield* FileSystem.FileSystem).writeFileString(lock, String(process.ppid));
 
     yield* onServer(
       agents,
@@ -278,6 +299,28 @@ it.effect("cancels an active run and its agent", () =>
         assert.deepStrictEqual(agents.stopped, [`thread-${step.key}`]);
         assert.strictEqual((yield* loopy.cancel(cancelled)).state, "cancelled");
         assert.deepStrictEqual((yield* loopy.detail(cancelled)).operations, ["retry"]);
+      }),
+    );
+  }).pipe(Effect.provide(layerDisk)),
+);
+
+it.effect("cancels a run while it is being stored", () =>
+  Effect.gen(function* () {
+    const agents = yield* makeAgents;
+    yield* onServer(
+      agents,
+      Effect.gen(function* () {
+        const loopy = yield* LoopyRuns.LoopyRuns;
+        const store = yield* IntegrationRunStore.IntegrationRunStore;
+        // Between the first change of the run and its first step.
+        afterNextUpdate = store.get("loopy-request-1").pipe(
+          Effect.flatMap((run) => loopy.cancel(Option.getOrThrow(run))),
+          Effect.orDie,
+          Effect.asVoid,
+        );
+        yield* loopy.launch(input());
+        yield* until("loopy-request-1", "cancelled");
+        assert.lengthOf(agents.keys, 0);
       }),
     );
   }).pipe(Effect.provide(layerDisk)),

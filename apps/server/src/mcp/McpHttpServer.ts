@@ -109,6 +109,7 @@ import * as EnvironmentHandlers from "./toolkits/environment/handlers.ts";
 import { ThemeToolkit } from "./toolkits/theme/tools.ts";
 import * as ThemeHandlers from "./toolkits/theme/handlers.ts";
 import { HomeWidgetToolkit } from "./toolkits/homeWidgets/tools.ts";
+import * as LoopyAuthoring from "../integrations/loopy/LoopyAuthoring.ts";
 import * as LoopyHandlers from "./toolkits/loopy/handlers.ts";
 import { LoopyToolkit } from "./toolkits/loopy/tools.ts";
 import * as HomeWidgetHandlers from "./toolkits/homeWidgets/handlers.ts";
@@ -1817,7 +1818,9 @@ export const layerOrchestratorToolkit = servedToolkitRegistration(
   OrchestratorHandlers.layer,
 ).pipe(Layer.provide(OrchestratorMcpService.layer), Layer.provide(ThreadMetadataMcpService.layer));
 
-const layerLoopyToolkit = servedToolkitRegistration(LoopyToolkit, LoopyHandlers.layer);
+const layerLoopyToolkit = servedToolkitRegistration(LoopyToolkit, LoopyHandlers.layer).pipe(
+  Layer.provide(LoopyAuthoring.layer),
+);
 
 export const layerThreadToolkit = servedToolkitRegistration(ThreadToolkit, ThreadHandlers.layer);
 const layerWorkflowToolkit = servedToolkitRegistration(WorkflowToolkit, WorkflowHandlers.layer);

@@ -13,8 +13,9 @@ export const safeRunText = (value: string, limit: number): string =>
           ? `${quote}${name}${quote}${separator}${valueQuote}${REDACTED}${valueQuote}`
           : match,
     )
+    // A name starts once in each word, so that a long word with hyphens stays cheap.
     .replace(
-      /\b([A-Za-z_][A-Za-z0-9_-]*)(\s*[:=])\s*([^\s,;]+)/g,
+      /(?<!\w|\w-+)([A-Za-z_][\w-]*)(\s*[:=])\s*("[^"]*"|'[^']*'|[^\s,;]+)/g,
       (match, name: string, separator: string) =>
         SENSITIVE_NAME.test(name) ? `${name}${separator}${REDACTED}` : match,
     )

@@ -70,10 +70,11 @@
     ]
   },
   {
-    "reason": "Integrations: the server starts their layer, serves their RPCs, and installs the pinned loop engine.",
+    "reason": "Integrations: the server starts their layer, serves their RPCs, installs the pinned loop engine, and checks loops in a process of its own.",
     "files": [
       "apps/server/package.json",
       "apps/server/src/auth/RpcAuthorization.ts",
+      "apps/server/src/binMain.ts",
       "apps/server/src/observability/RpcInstrumentation.ts",
       "apps/server/src/server.ts",
       "apps/server/src/ws.ts"

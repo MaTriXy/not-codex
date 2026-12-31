@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import * as IntegrationSecrets from "../IntegrationSecrets.ts";
-import { LOOPY_ENGINE_VERSION } from "./authoring.ts";
+import { LOOPY_ENGINE_VERSION } from "./authoringWorker.ts";
 
 const RunData = Schema.fromJsonString(
   Schema.Struct({ engineVersion: Schema.String, input: LoopyRunInput }),

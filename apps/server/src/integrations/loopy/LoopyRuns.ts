@@ -8,7 +8,7 @@ import type {
   IntegrationRunState,
 } from "@notcodex/contracts/integrations/runs";
 import type { ThreadId } from "@notcodex/contracts/baseSchemas";
-import type { LoopSpec } from "@loopyc/core";
+import { loadSpecFromYaml, type LoopSpec } from "@loopyc/core";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -29,8 +29,9 @@ import type { IntegrationConnector } from "../IntegrationConnector.ts";
 import * as IntegrationRunStore from "../IntegrationRunStore.ts";
 import { safeRunText } from "../runText.ts";
 import * as WorkspaceReads from "../WorkspaceReads.ts";
-import * as authoring from "./authoring.ts";
+import { LOOPY_ENGINE_VERSION } from "./authoringWorker.ts";
 import * as engine from "./engine.ts";
+import * as LoopyAuthoring from "./LoopyAuthoring.ts";
 import * as RunData from "./runData.ts";
 
 const SOURCE = "monkey-d-loopy";
@@ -73,11 +74,13 @@ const make = Effect.gen(function* () {
   const store = yield* IntegrationRunStore.IntegrationRunStore;
   const agents = yield* AgentRuns.AgentRuns;
   const workspace = yield* WorkspaceReads.WorkspaceReads;
+  const authoring = yield* LoopyAuthoring.LoopyAuthoring;
   const runData = yield* RunData.make;
   const config = yield* ServerConfig.ServerConfig;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const directory = path.join(config.stateDir, "integrations", "monkey-d-loopy");
+  const runDirectory = (id: string) => path.join(directory, ".loopy", "runs", id);
   const live = new Map<string, LiveRun>();
   const fibers = yield* FiberMap.make<string>();
 
@@ -97,13 +100,13 @@ const make = Effect.gen(function* () {
     else yield* Effect.logWarning("A loop run changed outside its own fiber", { runId: next.id });
   });
 
-  const runAgent = (active: LiveRun, input: LoopyRunInput, spec: LoopSpec) =>
+  const runAgent = (active: LiveRun, input: LoopyRunInput) =>
     Effect.fn("LoopyRuns.runAgent")(function* (step: engine.AgentStep) {
       active.callsStarted += 1;
       const agent = yield* agents.start({
         key: step.key,
         projectId: input.projectId,
-        title: `${spec.meta?.name ?? spec.id} ${step.place}`,
+        title: `${active.run.title} ${step.place}`,
         prompt: step.prompt,
         modelSelection: input.modelSelection,
         runtimeMode: input.runtimeMode,
@@ -150,16 +153,21 @@ const make = Effect.gen(function* () {
     spec: LoopSpec,
     approved: boolean,
   ) {
+    // The person stopped it while it was being stored.
+    if (active.cancelled) return yield* Effect.interrupt;
     yield* fileSystem.makeDirectory(directory, { recursive: true });
     // The engine writes its journals with open modes, and a journal holds prompts and answers.
     yield* fileSystem.chmod(directory, 0o700);
+    // This server owns the state directory, and this fiber the run, so a lock is one that a stopped
+    // server left. Its process id can belong to any program after the computer restarts.
+    yield* fileSystem.remove(path.join(runDirectory(active.run.id), "lock"), { force: true });
     let outcome = yield* engine.advance({
       directory,
       runId: active.run.id,
       spec,
       inputs: input.inputs,
       approved,
-      runAgent: runAgent(active, input, spec),
+      runAgent: runAgent(active, input),
     });
     while (outcome.type === "sleeping") {
       active.wakesAt = DateTime.formatIso(DateTime.makeUnsafe(outcome.wakeAt));
@@ -173,7 +181,7 @@ const make = Effect.gen(function* () {
         spec,
         inputs: input.inputs,
         approved: false,
-        runAgent: runAgent(active, input, spec),
+        runAgent: runAgent(active, input),
       });
     }
     switch (outcome.type) {
@@ -230,8 +238,9 @@ const make = Effect.gen(function* () {
   });
 
   const verified = Effect.fn("LoopyRuns.verified")(function* (yaml: string) {
-    const { spec, result } = yield* authoring.check(yaml);
-    if (spec === null) {
+    const result = yield* authoring.check({ yaml });
+    const spec = result.ready ? loadSpecFromYaml(yaml).spec : undefined;
+    if (spec === undefined) {
       const problem = result.diagnostics.find(({ level }) => level === "error");
       return yield* failWith("invalid-spec", problem?.message ?? "The loop did not verify.");
     }
@@ -270,7 +279,7 @@ const make = Effect.gen(function* () {
     const queued: IntegrationRun = {
       id,
       source: SOURCE,
-      title: safeRunText(spec.meta?.name ?? spec.id, 500),
+      title: safeRunText(spec.meta?.name?.trim() || spec.id, 500),
       state: "queued",
       projectId: input.projectId,
       parentRunId: parent?.id ?? null,
@@ -333,10 +342,10 @@ const make = Effect.gen(function* () {
       );
     }
     const { engineVersion, input } = yield* storedInput(run);
-    if (engineVersion !== authoring.LOOPY_ENGINE_VERSION) {
+    if (engineVersion !== LOOPY_ENGINE_VERSION) {
       return yield* failWith(
         "version-mismatch",
-        `This run started with loop engine ${engineVersion}, and this server has ${authoring.LOOPY_ENGINE_VERSION}. Cancel it and try again.`,
+        `This run started with loop engine ${engineVersion}, and this server has ${LOOPY_ENGINE_VERSION}. Cancel it and try again.`,
       );
     }
     const { spec } = yield* verified(input.yaml);
@@ -439,7 +448,7 @@ const make = Effect.gen(function* () {
         ({ id }: IntegrationRun) =>
           runData.remove(id).pipe(
             Effect.andThen(
-              fileSystem.remove(path.join(directory, ".loopy", "runs", id), {
+              fileSystem.remove(runDirectory(id), {
                 recursive: true,
                 force: true,
               }),

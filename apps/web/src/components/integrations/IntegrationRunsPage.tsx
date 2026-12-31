@@ -237,6 +237,13 @@ function RunRows({
     );
   }
   const { runs, nextCursor } = query.data;
+  if (runs.length === 0 && Object.keys(filter).length > 0 && cursor === null) {
+    return (
+      <p className="p-3 text-sm text-muted-foreground">
+        <T>No runs match these filters.</T>
+      </p>
+    );
+  }
   if (runs.length === 0 && cursor === null) {
     return (
       <div className="space-y-2 p-3 text-sm text-muted-foreground">

@@ -8,7 +8,7 @@ import * as Exit from "effect/Exit";
 import * as FiberSet from "effect/FiberSet";
 import * as Schema from "effect/Schema";
 
-import { LOOPY_HARNESS } from "./authoring.ts";
+import { LOOPY_HARNESS } from "./authoringWorker.ts";
 
 export class LoopyEngineError extends Schema.TaggedError<LoopyEngineError>()("LoopyEngineError", {
   cause: Schema.Defect(),
