@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { T, useGT, Var } from "gt-react";
+import { T, useGT } from "gt-react";
 import { ListIcon } from "lucide-react";
 
 import { useEnvironmentQuery } from "../../state/query";
@@ -17,9 +17,12 @@ import { integrationEnvironment } from "./state";
 export function IntegrationsSettings() {
   const gt = useGT();
   const setting = useSearchableSetting();
-  const { environment, connectedEnvironments } = useSettingsScope();
-  const shown = environment ?? connectedEnvironments[0];
-  const environmentId = shown?.environmentId;
+  const { environment, environments, scope } = useSettingsScope();
+  const environmentId = environment?.environmentId;
+  const projectId =
+    scope.kind === "project" || scope.kind === "checkout"
+      ? scope.members.find((member) => member.environmentId === environmentId)?.id
+      : undefined;
   const query = useEnvironmentQuery(
     environmentId === undefined ? null : integrationEnvironment.list({ environmentId, input: {} }),
   );
@@ -47,7 +50,13 @@ export function IntegrationsSettings() {
       >
         {environmentId === undefined ? (
           <p className="px-3 text-sm text-muted-foreground sm:px-4">
-            <T>Connect an environment to use integrations.</T>
+            {environments.length === 0 ? (
+              <T>Connect an environment to use integrations.</T>
+            ) : (
+              <T>
+                This environment is not connected. Its integrations show again when it reconnects.
+              </T>
+            )}
           </p>
         ) : query.data === null ? (
           query.error === null ? (
@@ -57,12 +66,6 @@ export function IntegrationsSettings() {
               {query.error}
             </p>
           )
-        ) : environment === undefined && connectedEnvironments.length > 1 ? (
-          <p className="px-3 text-xs text-muted-foreground sm:px-4">
-            <T>
-              Shown for <Var>{shown?.label}</Var>. Choose another environment above.
-            </T>
-          </p>
         ) : null}
       </SettingsSection>
       {environmentId === undefined
@@ -74,6 +77,7 @@ export function IntegrationsSettings() {
                 key={`${environmentId}:${id}`}
                 environmentId={environmentId}
                 integration={integration}
+                projectId={projectId}
               />
             );
           })}

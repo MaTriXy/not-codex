@@ -35,6 +35,7 @@ terminate:
   until: "\${state.agent_runs >= 1}"
 caps:
   max_iterations: 2
+  budget: { wallclock: 2h }
   on_cap_exceeded: fail
 schedule: { mode: manual }
 `;

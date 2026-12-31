@@ -20,6 +20,7 @@ import { useThreadTitle } from "../../state/threadTitles";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { formatDateTimeTimestamp } from "../../timestampFormat";
+import ChatMarkdown from "../ChatMarkdown";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { INTEGRATION_NAMES } from "./integrationUi";
@@ -160,12 +161,15 @@ function RunReceipt({
               : gt`Last answer`
           }
         >
-          <pre
-            dir="auto"
-            className="max-h-96 overflow-auto rounded-lg border bg-muted/30 p-3 text-xs whitespace-pre-wrap wrap-anywhere"
-          >
-            {run.output}
-          </pre>
+          <div className="max-h-96 overflow-auto rounded-lg border bg-muted/30 p-3 wrap-anywhere">
+            <ChatMarkdown
+              text={run.output}
+              cwd={undefined}
+              className="text-sm"
+              lineBreaks
+              parseRawHtml={false}
+            />
+          </div>
         </Section>
       )}
       {RunDetails === undefined ? null : <RunDetails environmentId={environmentId} run={run} />}

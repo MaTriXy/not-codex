@@ -16,6 +16,7 @@ import { useState } from "react";
 import { useEnvironmentQuery } from "../../../state/query";
 import { useAtomCommand } from "../../../state/use-atom-command";
 import { SettingsLoadingNotice, SettingsSection } from "../../settings/settingsLayout";
+import { useSearchableSetting } from "../../settings/settingsSearch";
 import { Badge } from "../../ui/badge";
 import { Button } from "../../ui/button";
 import { Checkbox } from "../../ui/checkbox";
@@ -30,7 +31,7 @@ import {
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../../ui/select";
 import { Switch } from "../../ui/switch";
 import { Field } from "../Field";
-import { INTEGRATION_NAMES } from "../integrationUi";
+import { integrationEnvironment } from "../state";
 import { HEALTH } from "./openKritt.logic";
 import { openKrittEnvironment } from "./state";
 
@@ -42,11 +43,14 @@ export function OpenKrittSettings({
 }) {
   const gt = useGT();
   const m = useMessages();
+  const setting = useSearchableSetting();
   const status = useEnvironmentQuery(openKrittEnvironment.status({ environmentId, input: {} }));
   const health = status.data === null ? null : HEALTH[status.data.health];
   return (
     <SettingsSection
-      title={INTEGRATION_NAMES["open-kritt"]}
+      {...setting("open-kritt")}
+      // A link to this section scrolls when the id appears, so it waits for the full height.
+      id={status.data === null && status.error === null ? undefined : "open-kritt"}
       titleAction={
         health === null ? null : (
           <Badge variant={health.badge} size="sm" className="ms-1">
@@ -93,6 +97,10 @@ function SettingsForm({
   const gt = useGT();
   const m = useMessages();
   const mayChange = useAtomValue(openKrittEnvironment.configure.permissionAtom(environmentId));
+  // The sidebar shows Security while Open Kritt is on.
+  const { refresh: refreshIntegrations } = useEnvironmentQuery(
+    integrationEnvironment.list({ environmentId, input: {} }),
+  );
   const configure = useAtomCommand(openKrittEnvironment.configure, { reportFailure: false });
   const testConnection = useAtomCommand(openKrittEnvironment.testConnection, {
     reportFailure: false,
@@ -137,6 +145,7 @@ function SettingsForm({
     setToken("");
     setTrusted(false);
     refresh();
+    refreshIntegrations();
   };
   const test = async () => {
     setBusy(true);

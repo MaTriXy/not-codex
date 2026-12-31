@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@notcodex/contracts/baseSchemas";
+import type { EnvironmentId, ProjectId } from "@notcodex/contracts/baseSchemas";
 import type { IntegrationDescriptor, IntegrationId } from "@notcodex/contracts/integrations/base";
 import type { IntegrationRun } from "@notcodex/contracts/integrations/runs";
 import type { ComponentType } from "react";
@@ -10,6 +10,8 @@ export interface IntegrationUi {
   readonly Settings: ComponentType<{
     readonly environmentId: EnvironmentId;
     readonly integration: IntegrationDescriptor;
+    /** The project that the settings page is narrowed to. */
+    readonly projectId: ProjectId | undefined;
   }>;
   /** Parts of a run that only this integration has, under the shared parts. */
   readonly RunDetails?: ComponentType<{

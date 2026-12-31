@@ -1,7 +1,7 @@
 import { useAtom } from "@effect/atom-react";
 import { currentLoopCheck, type CheckedLoop } from "@notcodex/client-runtime/integrations/loopy";
 import { atomCommandFailureMessage } from "@notcodex/client-runtime/state/runtime";
-import type { EnvironmentId } from "@notcodex/contracts/baseSchemas";
+import type { EnvironmentId, ProjectId } from "@notcodex/contracts/baseSchemas";
 import type { IntegrationDescriptor } from "@notcodex/contracts/integrations/base";
 import type { LoopyDiagnostic } from "@notcodex/contracts/integrations/loopy";
 import { T, useGT, useMessages, Var } from "gt-react";
@@ -12,6 +12,7 @@ import { cn, randomUUID } from "../../../lib/utils";
 import { useEnvironmentQuery } from "../../../state/query";
 import { useAtomCommand } from "../../../state/use-atom-command";
 import { SettingsSection } from "../../settings/settingsLayout";
+import { useSearchableSetting } from "../../settings/settingsSearch";
 import { Badge } from "../../ui/badge";
 import { Button } from "../../ui/button";
 import {
@@ -25,7 +26,6 @@ import {
 } from "../../ui/select";
 import { Textarea } from "../../ui/textarea";
 import { Field } from "../Field";
-import { INTEGRATION_NAMES } from "../integrationUi";
 import { LoopRunForm } from "./LoopRunForm";
 import { loopDraftAtom, loopyEnvironment } from "./state";
 
@@ -38,12 +38,15 @@ const DIAGNOSTIC_CLASSES: Readonly<Record<LoopyDiagnostic["level"], string>> = {
 export function LoopySettings({
   environmentId,
   integration,
+  projectId,
 }: {
   readonly environmentId: EnvironmentId;
   readonly integration: IntegrationDescriptor;
+  readonly projectId: ProjectId | undefined;
 }) {
   const gt = useGT();
   const m = useMessages();
+  const setting = useSearchableSetting();
   const [draft, setDraft] = useAtom(loopDraftAtom);
   const [lastCheck, setLastCheck] = useState<CheckedLoop | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -105,7 +108,7 @@ export function LoopySettings({
 
   return (
     <SettingsSection
-      title={INTEGRATION_NAMES[integration.id]}
+      {...setting("monkey-d-loopy")}
       titleAction={
         integration.version === null ? null : (
           <Badge variant="outline" size="sm" className="ms-1">
@@ -199,9 +202,9 @@ export function LoopySettings({
           <div className="font-mono">
             <Textarea
               id="loopy-spec"
-              style={{ maxHeight: "28rem" }}
+              // Fixed, so the page does not move under the reader when the first loop loads.
+              style={{ height: "24rem" }}
               size="sm"
-              rows={16}
               dir="ltr"
               spellCheck={false}
               value={yaml}
@@ -256,7 +259,13 @@ export function LoopySettings({
           </ul>
         )}
       </div>
-      <LoopRunForm environmentId={environmentId} check={check?.result.ready ? check : null} />
+      <LoopRunForm
+        // Another project in the settings scope is a new choice.
+        key={projectId ?? "all"}
+        environmentId={environmentId}
+        scopeProjectId={projectId}
+        check={check?.result.ready ? check : null}
+      />
     </SettingsSection>
   );
 }

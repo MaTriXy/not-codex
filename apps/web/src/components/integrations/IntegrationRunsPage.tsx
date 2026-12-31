@@ -7,7 +7,7 @@ import {
 } from "@notcodex/contracts/integrations/runs";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
-import { ArrowLeftIcon, WorkflowIcon } from "lucide-react";
+import { ArrowLeftIcon, BlocksIcon } from "lucide-react";
 import { useState } from "react";
 
 import { isElectron } from "../../env";
@@ -144,7 +144,7 @@ export function IntegrationRunsPage() {
         {environment === undefined || !reachable ? (
           <div className="flex min-h-0 flex-1 items-center justify-center p-6">
             <PageEmptyState
-              icon={<WorkflowIcon />}
+              icon={<BlocksIcon />}
               title={gt`This environment is not connected`}
               description={gt`Its runs show again when it reconnects.`}
             />
@@ -246,17 +246,16 @@ function RunRows({
   }
   if (runs.length === 0 && cursor === null) {
     return (
-      <div className="space-y-2 p-3 text-sm text-muted-foreground">
-        <p>
-          <T>No runs yet.</T>
-        </p>
-        <Link
-          to="/settings/agent-integrations"
-          className="underline underline-offset-2 hover:text-foreground"
-        >
-          <T>Open Integrations to start one</T>
-        </Link>
-      </div>
+      <PageEmptyState
+        className="px-3 py-12"
+        icon={<BlocksIcon />}
+        title={gt`No runs yet`}
+        description={gt`Loops and security scans that you start show here.`}
+      >
+        <Button size="sm" render={<Link to="/settings/agent-integrations" hash="monkey-d-loopy" />}>
+          <T>Start a loop</T>
+        </Button>
+      </PageEmptyState>
     );
   }
   return (
