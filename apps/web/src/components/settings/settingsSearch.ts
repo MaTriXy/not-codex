@@ -20,6 +20,7 @@ type Availability = Record<
   | "delay"
   | "desktop"
   | "device"
+  | "macos"
   | "manage"
   | "preview"
   | "primary"
@@ -142,6 +143,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     "Terminal font",
     "/settings/appearance",
     "typography monospace size family",
+  ),
+  setting(
+    "font-smoothing",
+    "Font smoothing",
+    "/settings/appearance",
+    "typography text thin thick weight antialiased macos",
+    "macos",
   ),
   setting(
     "keybindings",

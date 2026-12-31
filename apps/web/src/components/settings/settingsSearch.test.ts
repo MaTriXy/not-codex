@@ -7,6 +7,7 @@ import {
 } from "./settingsSearch";
 const full = {
   windows: true,
+  macos: true,
   desktop: true,
   wsl: true,
   preview: true,
@@ -62,6 +63,12 @@ describe("settings search", () => {
     expect(searchSettings("WSL", filterAvailableSettingsSearchItems(full))[0]?.id).toBe(
       "wsl-backend",
     );
+  });
+  it("offers font smoothing only on macOS", () => {
+    const find = (macos: boolean) =>
+      searchSettings("antialiased", filterAvailableSettingsSearchItems({ ...full, macos }));
+    expect(find(true).map((item) => item.id)).toEqual(["font-smoothing"]);
+    expect(find(false)).toEqual([]);
   });
   it("omits controls when their prerequisites are missing", () => {
     const ids = filterAvailableSettingsSearchItems({

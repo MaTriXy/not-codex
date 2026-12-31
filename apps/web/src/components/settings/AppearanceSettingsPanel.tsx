@@ -2,6 +2,7 @@ import { searchableSetting } from "./settingsSearch";
 import {
   DEFAULT_TERMINAL_FONT_SIZE,
   DEFAULT_GLASS_OPACITY,
+  DEFAULT_UNIFIED_SETTINGS,
   MAX_GLASS_OPACITY,
   MAX_TERMINAL_FONT_SIZE,
   MIN_GLASS_OPACITY,
@@ -13,6 +14,7 @@ import { DEFAULT_CODE_FONT_STACK, resolveDefaultFamilyLabel } from "../../appear
 import { useCustomThemes } from "../../hooks/useCustomThemes";
 import { usePrimarySettings, useUpdatePrimarySettings } from "../../hooks/useSettings";
 import { useTheme } from "../../hooks/useTheme";
+import { isMacOsDesktop } from "../../lib/utils";
 import { Input } from "../ui/input";
 import {
   NumberField,
@@ -21,6 +23,7 @@ import {
   NumberFieldIncrement,
   NumberFieldInput,
 } from "../ui/number-field";
+import { Switch } from "../ui/switch";
 import { discoverInstalledFonts, FontFamilyPicker, useFontEnumeration } from "./FontFamilyPicker";
 import { TerminalFontPreview } from "./TerminalFontPreview";
 import { ThemeLibrary } from "./ThemeSettings";
@@ -178,6 +181,31 @@ export function AppearanceSettingsPanel() {
             size={settings.fontSizeTerminal}
           />
         </SettingsRow>
+
+        {/* Only macOS engines honor the CSS property behind this setting. */}
+        {isMacOsDesktop(navigator) ? (
+          <SettingsRow
+            {...searchableSetting("font-smoothing")}
+            description="Draw text with thinner strokes. Turn it off to use the heavier macOS rendering."
+            resetAction={
+              settings.fontSmoothing !== DEFAULT_UNIFIED_SETTINGS.fontSmoothing ? (
+                <SettingResetButton
+                  label="font smoothing"
+                  onClick={() =>
+                    updateSettings({ fontSmoothing: DEFAULT_UNIFIED_SETTINGS.fontSmoothing })
+                  }
+                />
+              ) : null
+            }
+            control={
+              <Switch
+                aria-label="Font smoothing"
+                checked={settings.fontSmoothing}
+                onCheckedChange={(checked) => updateSettings({ fontSmoothing: Boolean(checked) })}
+              />
+            }
+          />
+        ) : null}
       </SettingsSection>
     </SettingsPageContainer>
   );
