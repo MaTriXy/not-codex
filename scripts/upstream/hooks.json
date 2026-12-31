@@ -93,8 +93,7 @@
       "apps/web/src/components/ProviderUpdatesAction.tsx",
       "apps/web/src/components/sidebar/SidebarUpdatePill.tsx",
       "apps/web/src/components/sidebar/UpdateEverythingDialog.tsx",
-      "apps/web/src/components/sidebar/useUpdateEverything.ts",
-      "docs/user/updating.md"
+      "apps/web/src/components/sidebar/useUpdateEverything.ts"
     ]
   },
   {
@@ -107,9 +106,8 @@
     ]
   },
   {
-    "reason": "Integrations: the server starts their layer, serves their RPCs, installs the pinned loop engine, and checks loops in a process of its own.",
+    "reason": "Integrations: the server starts their layer, serves their RPCs, and checks loops in a process of its own.",
     "files": [
-      "apps/server/package.json",
       "apps/server/src/auth/RpcAuthorization.ts",
       "apps/server/src/binMain.ts",
       "apps/server/src/observability/RpcInstrumentation.ts",
@@ -130,13 +128,12 @@
     ]
   },
   {
-    "reason": "Links to the Integrations settings, the runs page, the Security page and the user guide. The route tree is generated.",
+    "reason": "Links to the Integrations settings, the runs page, and the Security page. The route tree is generated.",
     "files": [
       "apps/web/src/components/CommandPalette.tsx",
       "apps/web/src/components/settings/SettingsSidebarNav.tsx",
       "apps/web/src/components/settings/settingsSearch.ts",
-      "apps/web/src/routeTree.gen.ts",
-      "docs/user/README.md"
+      "apps/web/src/routeTree.gen.ts"
     ]
   },
   {
@@ -191,8 +188,6 @@
     "files": [
       "docs/user/install.md",
       "docs/README.md",
-      "docs/user/README.md",
-      "docs/user/updating.md",
       "docs/user/faq.md",
       "docs/user/remote-access.md",
       "docs/user/prompt-links.md",
@@ -204,10 +199,6 @@
     ]
   },
   {
-    "reason": "npm compares the repository address of a package with the build letter by letter, so it has our exact spelling.",
-    "files": ["apps/server/package.json"]
-  },
-  {
     "reason": "Our own release process. The imported runbooks described workflows and services that we do not have.",
     "files": [
       "docs/operations/03_release.md",
@@ -216,5 +207,17 @@
       "docs/internals/16_performance-regressions.md",
       "infra/relay/README.md"
     ]
+  },
+  {
+    "reason": "The index of the user guide links to our Integrations page and to the notes about data of the earlier app.",
+    "files": ["docs/user/README.md"]
+  },
+  {
+    "reason": "Our own update steps, because no package of ours exists yet, the update dialog of ProviderUpdateChoices.tsx, and data of the earlier app.",
+    "files": ["docs/user/updating.md"]
+  },
+  {
+    "reason": "The exact address of our repository, which npm compares letter by letter, and the pinned loop engine of the integrations.",
+    "files": ["apps/server/package.json"]
   }
 ]
