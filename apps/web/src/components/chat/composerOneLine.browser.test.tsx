@@ -3,7 +3,11 @@ import { describe, expect, it } from "vite-plus/test";
 
 import "~/index.css";
 import { render } from "../../../test/render";
-import { canComposerRestOnOneLine, useComposerOneLine } from "./composerOneLine";
+import {
+  canComposerRestOnOneLine,
+  useComposerOneLine,
+  useShortComposerHint,
+} from "./composerOneLine";
 
 const conversation = {
   isInConversation: true,
@@ -78,5 +82,31 @@ describe("useComposerOneLine", () => {
   it("stays in the full box where one line is not allowed", async () => {
     await using _screen = await render(<Harness prompt="short" allowed={false} />);
     expect(isOneLine()).toBe("false");
+  });
+});
+
+function HintHarness(props: { width: number; oneLine?: boolean }) {
+  const surfaceRef = useRef<HTMLDivElement>(null);
+  const short = useShortComposerHint(surfaceRef, props.oneLine ?? true);
+  return (
+    <div ref={surfaceRef} data-short-hint={short} style={{ width: props.width }}>
+      hint
+    </div>
+  );
+}
+
+describe("useShortComposerHint", () => {
+  const isShort = () =>
+    document.querySelector("[data-short-hint]")?.getAttribute("data-short-hint");
+
+  it("shortens the hint only while the one line is narrow", async () => {
+    await using screen = await render(<HintHarness width={600} />);
+    await expect.poll(isShort).toBe("true");
+    await screen.rerender(<HintHarness width={760} />);
+    await expect.poll(isShort).toBe("false");
+    await screen.rerender(<HintHarness width={600} />);
+    await expect.poll(isShort).toBe("true");
+    await screen.rerender(<HintHarness width={600} oneLine={false} />);
+    expect(isShort()).toBe("false");
   });
 });

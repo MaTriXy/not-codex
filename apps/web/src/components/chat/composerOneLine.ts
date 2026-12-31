@@ -67,3 +67,25 @@ export function useComposerOneLine(input: {
 
   return oneLine;
 }
+
+/** Below this width the text space of the one line cuts off the long hint. */
+const LONG_HINT_MIN_WIDTH = 720;
+
+/** Whether the resting line, such as beside an open panel, only has space for a short hint. */
+export function useShortComposerHint(
+  surfaceRef: RefObject<HTMLElement | null>,
+  oneLine: boolean,
+): boolean {
+  const [isNarrow, setIsNarrow] = useState(false);
+
+  // oxlint-disable-next-line notcodex/no-unreasoned-state-sync -- observes the message box's width, which only layout knows
+  useLayoutEffect(() => {
+    const surface = surfaceRef.current;
+    if (!oneLine || !surface) return;
+    return observeResize(surface, () => {
+      setIsNarrow(surface.clientWidth < LONG_HINT_MIN_WIDTH);
+    });
+  }, [oneLine, surfaceRef]);
+
+  return oneLine && isNarrow;
+}

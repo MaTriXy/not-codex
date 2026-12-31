@@ -21,6 +21,7 @@ import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
 import { writeLocalStorageValue } from "../../hooks/useLocalStorage";
 import { SUPPORTED_LOCALES } from "../../i18n/locales";
 import type { MessageResolver } from "../../i18n/messages";
+import { INTEGRATION_NAMES } from "../integrations/integrationUi";
 import { commandLabel } from "./KeybindingsSettings.logic";
 import type { ResolvedSettingsScope } from "./settingsScope";
 
@@ -1399,15 +1400,24 @@ const SETTINGS_ROWS = [
     id: "scheduled-tasks",
     title: msg("Scheduled tasks"),
     to: "/settings/scheduled-tasks",
+    searchTerms: [msg("automation automations cron schedule recurring timer")],
   },
   {
     id: "integrations",
     title: msg("Integrations"),
     to: "/settings/agent-integrations",
-    searchTerms: [
-      "Monkey D. Loopy loops recipes runs LoopSpec",
-      "Open Kritt security scans findings vulnerabilities",
-    ],
+  },
+  {
+    id: "monkey-d-loopy",
+    title: INTEGRATION_NAMES["monkey-d-loopy"],
+    to: "/settings/agent-integrations",
+    searchTerms: [msg("integration loops recipes runs LoopSpec")],
+  },
+  {
+    id: "open-kritt",
+    title: INTEGRATION_NAMES["open-kritt"],
+    to: "/settings/agent-integrations",
+    searchTerms: [msg("integration security scans findings vulnerabilities")],
   },
   {
     id: "mcp-servers",

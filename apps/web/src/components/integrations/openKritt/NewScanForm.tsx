@@ -14,9 +14,9 @@ import {
   type OpenKrittScanConfiguration,
   type OpenKrittSnapshotPreview,
 } from "@notcodex/contracts/integrations/openKritt";
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages, Var } from "gt-react";
-import { FolderSearchIcon, RefreshCwIcon, ShieldIcon } from "lucide-react";
+import { FolderSearchIcon, RefreshCwIcon, SettingsIcon, ShieldIcon } from "lucide-react";
 import { useState } from "react";
 
 import { randomUUID } from "../../../lib/utils";
@@ -47,11 +47,13 @@ export function NewScanForm({
   projectId,
   scans,
   rescanOf,
+  onLaunched,
 }: {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
   readonly scans: ReadonlyArray<OpenKrittScan>;
   readonly rescanOf: OpenKrittScan | null;
+  readonly onLaunched: () => void;
 }) {
   const catalog = useEnvironmentQuery(openKrittEnvironment.catalog({ environmentId, input: {} }));
   const source = useEnvironmentQuery(
@@ -71,6 +73,7 @@ export function NewScanForm({
           source={source.data}
           scans={rescanOf === null ? scans : [rescanOf]}
           rescanOf={rescanOf}
+          onLaunched={onLaunched}
         />
       ) : problem === null ? (
         <p className="text-sm text-muted-foreground" role="status">
@@ -105,6 +108,7 @@ function ScanForm({
   source,
   scans,
   rescanOf,
+  onLaunched,
 }: {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
@@ -112,6 +116,7 @@ function ScanForm({
   readonly source: OpenKrittProjectSource;
   readonly scans: ReadonlyArray<OpenKrittScan>;
   readonly rescanOf: OpenKrittScan | null;
+  readonly onLaunched: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -138,6 +143,8 @@ function ScanForm({
   const [problem, setProblem] = useState<string | null>(null);
 
   const { remote } = source;
+  // Neither choice works yet, so none is selected and the way to the setting shows.
+  const noCode = remote === null && !source.snapshots;
   const kind = pickedKind ?? (remote === null && source.snapshots ? "local" : "remote");
   const change = (next: Partial<OpenKrittScanConfiguration>) =>
     setConfiguration((current) => ({ ...current, ...next }));
@@ -203,6 +210,7 @@ function ScanForm({
     });
     setBusy(false);
     if (result._tag === "Failure") return setProblem(atomCommandFailureMessage(result, m));
+    onLaunched();
     void navigate({
       to: "/security",
       search: { env: environmentId, project: projectId, scan: result.value.runId },
@@ -216,7 +224,7 @@ function ScanForm({
           <T>Code to scan</T>
         </legend>
         <RadioGroup
-          value={kind}
+          value={noCode ? null : kind}
           onValueChange={(value) => setPickedKind(value === "local" ? "local" : "remote")}
         >
           <label className="flex items-start gap-2 text-sm">
@@ -245,6 +253,22 @@ function ScanForm({
             </span>
           </label>
         </RadioGroup>
+        {source.snapshots ? null : (
+          <Button
+            size="sm"
+            variant="outline"
+            render={
+              <Link
+                to="/settings/agent-integrations"
+                search={{ machine: environmentId }}
+                hash="open-kritt"
+              />
+            }
+          >
+            <SettingsIcon />
+            <T>Set a snapshot folder</T>
+          </Button>
+        )}
         {kind === "remote" && remote !== null && remote.unpushed ? (
           <p className="text-sm text-warning-foreground">
             <T>

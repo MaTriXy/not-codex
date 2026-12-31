@@ -19,6 +19,7 @@ import { useEffectEvent, type ReactNode, useEffect, useState } from "react";
 
 import type { MessageResolver } from "../../i18n/messages";
 
+import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { PrimaryEnvironmentHttpClient } from "~/environments/primary/httpClient";
 import { runPrimaryHttp } from "~/lib/runtime";
 import { cn } from "~/lib/utils";
@@ -377,10 +378,17 @@ export function McpConsent({
               value={pairingCode}
             />
             <p className="text-xs text-muted-foreground">
-              <T>
-                Get one from Use Not Codex in another app (MCP), Settings → Sharing & access, or{" "}
-                <code>notcodex auth pairing create</code> on this machine.
-              </T>
+              {hasCloudPublicConfig() ? (
+                <T>
+                  Get one from Use Not Codex in another app (MCP), Settings → Sharing & access, or{" "}
+                  <code>notcodex auth pairing create</code> on this machine.
+                </T>
+              ) : (
+                <T>
+                  Get one from Settings → Sharing & access, or{" "}
+                  <code>notcodex auth pairing create</code> on this machine.
+                </T>
+              )}
             </p>
           </div>
         ) : null}

@@ -16,6 +16,7 @@ import {
   TurnItemId,
 } from "@notcodex/contracts/baseSchemas";
 import { ChatAttachment } from "@notcodex/contracts/chatAttachment";
+import { PROVIDER_DISPLAY_NAMES } from "@notcodex/contracts/model";
 import { ModelSelection } from "@notcodex/contracts/modelSelection";
 import {
   type OrchestrationV2HistoricalMessage,
@@ -357,7 +358,7 @@ export class ProviderAdapterOpenSessionError extends Schema.TaggedError<Provider
   },
 ) {
   override get message(): string {
-    return `Failed to open ${this.driver} provider session ${this.providerSessionId}.`;
+    return `Could not start ${PROVIDER_DISPLAY_NAMES[this.driver] ?? this.driver}. Check its setup in Settings.`;
   }
 }
 

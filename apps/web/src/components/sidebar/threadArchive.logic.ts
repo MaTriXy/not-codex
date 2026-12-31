@@ -44,6 +44,30 @@ export interface ArchiveBatchResult {
 const keyOf = (thread: Pick<ArchiveThread, "environmentId" | "id">) =>
   scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
 
+/** Whether an archive of these threads also takes side chats along. */
+export function hasSideChats(
+  threads: ReadonlyArray<Pick<ArchiveThread, "environmentId" | "id">>,
+  known: ReadonlyArray<Pick<ArchiveThread, "environmentId" | "lineage">>,
+): boolean {
+  const keys = new Set(threads.map(keyOf));
+  return known.some(
+    ({ environmentId, lineage }) =>
+      lineage.sideChat === true &&
+      lineage.parentThreadId !== null &&
+      keys.has(keyOf({ environmentId, id: lineage.parentThreadId })),
+  );
+}
+
+/** The threads that the sidebar's Settled section lists. */
+export function listArchivableSettled<
+  T extends Pick<SidebarThreadSummary, "archivedAt" | "pinnedAt" | "settledOverride">,
+>(threads: ReadonlyArray<T>): ReadonlyArray<T> {
+  return threads.filter(
+    (thread) =>
+      thread.settledOverride === "settled" && thread.pinnedAt == null && thread.archivedAt === null,
+  );
+}
+
 function busyReason(thread: ArchiveThread): KeptReason | null {
   if (thread.hasPendingApprovals) return "approval";
   if (thread.hasPendingUserInput) return "answer";

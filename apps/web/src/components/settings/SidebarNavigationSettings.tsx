@@ -3,7 +3,7 @@ import {
   OPTIONAL_NAVIGATION_ENTRIES,
 } from "@notcodex/client-runtime/navigation-entries";
 import { T, useGT, useLocale, useMessages } from "gt-react";
-import { ChartNoAxesColumnIcon, ChevronDownIcon } from "lucide-react";
+import { BlocksIcon, ChartNoAxesColumnIcon, ChevronDownIcon, ShieldIcon } from "lucide-react";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
 import { IssueGlyph } from "../issue/issuePresentation";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
@@ -15,6 +15,8 @@ import { useSearchableSetting } from "./settingsSearch";
 const NAVIGATION_ENTRY_ICONS = {
   pullRequests: PullRequestGlyph.pullRequest,
   issues: IssueGlyph.issue,
+  integrationRuns: BlocksIcon,
+  security: ShieldIcon,
   usage: ChartNoAxesColumnIcon,
 } as const;
 

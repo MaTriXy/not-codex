@@ -7,6 +7,8 @@ import {
   groupThreadChildren,
   mostUrgentStatus,
   sameThreadChildren,
+  withoutRowActions,
+  withSideChats,
 } from "./threadChildren.logic";
 
 type ChildThread = Parameters<typeof groupThreadChildren>[0][number];
@@ -143,4 +145,32 @@ describe("mostUrgentStatus", () => {
     ).toEqual({ icon: "approval" });
     expect(mostUrgentStatus([null])).toBeNull();
   });
+});
+
+it("searches the side chats of the listed threads, and no others", () => {
+  const root = thread("root");
+  const chat = thread("chat", { parent: "root", sideChat: true });
+  const nested = thread("nested", { parent: "chat", sideChat: true });
+  const task = thread("task", { parent: "root", working: true });
+  const settled = thread("settled", { parent: "root", sideChat: true, settled: true });
+  const hidden = thread("hidden");
+  const hiddenChat = thread("hidden-chat", { parent: "hidden", sideChat: true });
+  const all = [root, chat, nested, task, settled, hidden, hiddenChat];
+  expect(withSideChats([root], all).map(({ id }) => id)).toEqual(["root", "chat", "nested"]);
+});
+
+it("leaves out menu entries that only change a list row, and keeps the separators", () => {
+  const items = [
+    { id: "pin", label: "Pin" },
+    { id: "settle", label: "Settle" },
+    { id: "snooze", label: "Snooze" },
+    { id: "rename", label: "Rename", separatorBefore: true },
+    { id: "regenerate-title", label: "Regenerate title" },
+    { id: "archive", label: "Archive" },
+  ];
+  expect(withoutRowActions(items)).toEqual([
+    { id: "settle", label: "Settle" },
+    { id: "regenerate-title", label: "Regenerate title", separatorBefore: true },
+    { id: "archive", label: "Archive" },
+  ]);
 });

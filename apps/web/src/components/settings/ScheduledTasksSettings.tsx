@@ -737,7 +737,7 @@ function ScheduledTaskEnvironmentList({
               key={label}
               render={
                 <p
-                  className="truncate px-3 py-2.5 text-xs text-muted-foreground sm:px-4"
+                  className="px-3 py-2.5 text-xs wrap-anywhere text-muted-foreground sm:px-4"
                   role="status"
                 />
               }
@@ -878,6 +878,8 @@ function ScheduledTaskTemplates({
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const locale = useLocale();
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   return (
     <PageEmptyTiles title={gt`Start from an example`} wide>
       {SCHEDULED_TASK_TEMPLATES.map((template) => (
@@ -886,7 +888,20 @@ function ScheduledTaskTemplates({
           icon={TASK_TEMPLATE_ICONS[template.id]}
           title={messages(template.title)}
           description={messages(template.description)}
-          aside={<Badge variant="secondary">{messages(template.badge)}</Badge>}
+          aside={
+            <Badge variant="secondary">
+              {template.schedule.type === "fixed_time"
+                ? scheduleLabel(
+                    template.schedule,
+                    timestampFormat,
+                    undefined,
+                    null,
+                    messages,
+                    locale,
+                  )
+                : messages(template.badge)}
+            </Badge>
+          }
         >
           <Button
             size="xs"

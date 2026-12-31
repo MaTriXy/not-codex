@@ -33,6 +33,8 @@ layer(LoopyAuthoring.layer.pipe(Layer.provide(NodeServices.layer)), { excludeTes
       Effect.gen(function* () {
         const result = yield* check(guide.starter);
         assert.isTrue(result.ready, JSON.stringify(result.diagnostics));
+        // Our own example must not teach what its own check advises against.
+        assert.notInclude(JSON.stringify(result.diagnostics), "caps.budget");
         assert.strictEqual(result.name, "Not Codex review loop");
         assert.isNumber(result.score);
       }),

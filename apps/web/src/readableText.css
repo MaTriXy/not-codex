@@ -1,0 +1,91 @@
+/*
+ * Small secondary text stays readable: at least 4.5:1 on our surfaces. The imported styles fade
+ * muted text further with opacity utilities, which falls under that on white and on near-black.
+ */
+:root {
+  /* Zinc 500 is 4.4:1 to 4.8:1 on our light greys; this is one step darker. */
+  --readable-muted: #62626b;
+  --readable-fade: 94%;
+}
+
+:root.dark {
+  --readable-fade: 82%;
+}
+
+@utility text-muted-foreground/55 {
+  && {
+    color: color-mix(in oklab, var(--muted-foreground) var(--readable-fade), transparent);
+  }
+}
+
+@utility text-muted-foreground/60 {
+  && {
+    color: color-mix(in oklab, var(--muted-foreground) var(--readable-fade), transparent);
+  }
+}
+
+@utility text-muted-foreground/65 {
+  && {
+    color: color-mix(in oklab, var(--muted-foreground) var(--readable-fade), transparent);
+  }
+}
+
+@utility text-muted-foreground/70 {
+  && {
+    color: color-mix(in oklab, var(--muted-foreground) var(--readable-fade), transparent);
+  }
+}
+
+@utility text-muted-foreground/72 {
+  && {
+    color: color-mix(in oklab, var(--muted-foreground) var(--readable-fade), transparent);
+  }
+}
+
+@utility text-muted-foreground/75 {
+  && {
+    color: color-mix(in oklab, var(--muted-foreground) var(--readable-fade), transparent);
+  }
+}
+
+@utility text-muted-foreground/80 {
+  && {
+    color: color-mix(in oklab, var(--muted-foreground) var(--readable-fade), transparent);
+  }
+}
+
+@utility text-muted-foreground/85 {
+  && {
+    color: color-mix(in oklab, var(--muted-foreground) var(--readable-fade), transparent);
+  }
+}
+
+@utility text-sidebar-muted-foreground/75 {
+  && {
+    color: color-mix(in oklab, var(--sidebar-muted-foreground) var(--readable-fade), transparent);
+  }
+}
+
+@utility text-sidebar-muted-foreground/80 {
+  && {
+    color: color-mix(in oklab, var(--sidebar-muted-foreground) var(--readable-fade), transparent);
+  }
+}
+
+/* These two are fill colors; as text they need the tone that is made for text. */
+@utility text-destructive {
+  && {
+    color: var(--destructive-foreground);
+  }
+}
+
+@utility text-diff-deletion {
+  && {
+    color: var(--diff-deletion-foreground);
+  }
+}
+
+/* The project initials are small letters in a light accent color on a tint of the same color. */
+[data-slot="project-monogram"] text {
+  fill: color-mix(in oklab, currentColor 62%, var(--foreground));
+}

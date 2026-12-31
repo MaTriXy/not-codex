@@ -4,7 +4,7 @@
     "files": ["LICENSE", "third-party-licenses.config.json"]
   },
   {
-    "reason": "Telemetry is off by default and needs a receiver that the administrator names.",
+    "reason": "Telemetry and agent feedback are off by default and need a receiver that the administrator names.",
     "files": [
       "packages/contracts/src/settings.ts",
       "apps/server/src/telemetry/AnalyticsService.ts",
@@ -14,7 +14,9 @@
       "apps/web/src/components/settings/SettingsPanels.tsx",
       "apps/server/src/telemetry/AnalyticsService.test.ts",
       "apps/desktop/src/ipc/methods/window.test.ts",
-      "packages/shared/src/otelEnvironment.test.ts"
+      "packages/shared/src/otelEnvironment.test.ts",
+      "apps/server/src/mcp/McpHttpServer.test.ts",
+      "apps/web/src/components/settings/SettingInheritance.test.ts"
     ]
   },
   {
@@ -57,7 +59,7 @@
     ]
   },
   {
-    "reason": "The message box rests on one line in a conversation. The rule is in composerOneLine.ts.",
+    "reason": "The message box rests on one line in a conversation, with a short hint when it is narrow. The rule is in composerOneLine.ts.",
     "files": ["apps/web/src/components/chat/ChatComposer.tsx", "docs/user/composer.md"]
   },
   {
@@ -69,11 +71,12 @@
     "files": ["apps/web/src/lib/diffRendering.ts"]
   },
   {
-    "reason": "Side chats and tasks show as a tree under their thread. See SidebarThreadChildren.tsx.",
+    "reason": "Side chats and tasks show as a tree under their thread, the search finds side chats, and their menu leaves out actions that need a row. See SidebarThreadChildren.tsx.",
     "files": [
       "apps/web/src/components/sidebar/SidebarThreadRow.tsx",
       "apps/web/src/components/Sidebar.search.browser.test.tsx",
-      "docs/user/thread-sidebar.md"
+      "docs/user/thread-sidebar.md",
+      "apps/web/src/hooks/useThreadActionMenu.ts"
     ]
   },
   {
@@ -81,10 +84,12 @@
     "files": ["apps/web/src/components/RightPanelTabs.tsx"]
   },
   {
-    "reason": "Archive all on the Settled header and Archive for a selection. See useArchiveThreads.ts.",
+    "reason": "Archive all on the Settled header and in the command palette, and Archive for a selection. The question names the action on its button. See useArchiveThreads.ts.",
     "files": [
       "apps/web/src/components/Sidebar.tsx",
-      "apps/web/src/components/sidebar/SidebarListMarkers.tsx"
+      "apps/web/src/components/sidebar/SidebarListMarkers.tsx",
+      "apps/web/src/confirmDialog.ts",
+      "apps/web/src/components/ConfirmDialogHost.tsx"
     ]
   },
   {
@@ -128,12 +133,18 @@
     ]
   },
   {
-    "reason": "Links to the Integrations settings, the runs page, and the Security page. The route tree is generated.",
+    "reason": "Links to the Integrations settings, the runs page, and the Security page, in the sidebar too. See useIntegrationNavigation.tsx. The route tree is generated.",
     "files": [
       "apps/web/src/components/CommandPalette.tsx",
       "apps/web/src/components/settings/SettingsSidebarNav.tsx",
       "apps/web/src/components/settings/settingsSearch.ts",
-      "apps/web/src/routeTree.gen.ts"
+      "apps/web/src/routeTree.gen.ts",
+      "packages/client-runtime/src/navigationEntries.ts",
+      "apps/web/src/components/settings/SidebarNavigationSettings.tsx",
+      "apps/web/src/components/settings/SidebarNavigationSettings.browser.test.tsx",
+      "apps/web/src/components/sidebar/SidebarChrome.tsx",
+      "apps/web/src/components/sidebar/mainAppLocation.ts",
+      "apps/web/src/routes/_chat.settings.tsx"
     ]
   },
   {
@@ -223,5 +234,46 @@
   {
     "reason": "The single executable loads zod for the loop engine from disk. See apps/server/scripts/loopy-zod.ts.",
     "files": ["apps/server/vite.config.ts"]
+  },
+  {
+    "reason": "Without Not Codex Connect these actions and permissions do nothing, so they do not show. See usablePairingScopes.ts.",
+    "files": [
+      "apps/web/src/components/settings/AccessClientsSettings.tsx",
+      "apps/web/src/components/settings/AuthorizedClientsSettings.tsx",
+      "apps/web/src/components/auth/ConnectAgentSurface.tsx"
+    ]
+  },
+  {
+    "reason": "Small secondary text has enough contrast in both themes. See readableText.css.",
+    "files": ["apps/web/src/index.css", "apps/web/src/components/chat/TimelineSystemDivider.tsx"]
+  },
+  {
+    "reason": "The notices above a conversation do not cover its first messages. See bannerSpace.tsx.",
+    "files": ["apps/web/src/components/chat/ChatBannerLane.tsx"]
+  },
+  {
+    "reason": "Errors say in plain words what failed, without internal ids, and show once.",
+    "files": [
+      "packages/provider-core/src/server/ProviderAdapter.ts",
+      "apps/server/src/orchestration-v2/ProviderSessionManager.ts",
+      "apps/web/src/components/settings/AddEnvironmentDialog.tsx"
+    ]
+  },
+  {
+    "reason": "Our name and logo show on the Welcome page and the not-found page, and the version links to our list of releases.",
+    "files": [
+      "apps/web/src/components/onboarding/WelcomePage.tsx",
+      "apps/web/src/routes/__root.tsx",
+      "apps/web/src/components/settings/AboutVersionTitle.tsx",
+      "apps/web/src/components/onboarding/WelcomePage.agents.browser.test.tsx"
+    ]
+  },
+  {
+    "reason": "The diff controls fit in a phone width, scheduled tasks use one time format and wrap, and a button names the dialog that it opens.",
+    "files": [
+      "apps/web/src/components/DiffPanel.tsx",
+      "apps/web/src/components/settings/ScheduledTasksSettings.tsx",
+      "apps/web/src/components/ProjectScriptsControl.tsx"
+    ]
   }
 ]

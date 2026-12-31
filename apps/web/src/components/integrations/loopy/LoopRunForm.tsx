@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { parseLoopInputs, type CheckedLoop } from "@notcodex/client-runtime/integrations/loopy";
 import { atomCommandFailureMessage } from "@notcodex/client-runtime/state/runtime";
-import type { EnvironmentId } from "@notcodex/contracts/baseSchemas";
+import type { EnvironmentId, ProjectId } from "@notcodex/contracts/baseSchemas";
 import { LOOPY_MAX_STEP_MINUTES } from "@notcodex/contracts/integrations/loopy";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
@@ -29,9 +29,11 @@ const DEFAULT_STEP_MINUTES = 30;
 /** Where and how the checked loop runs. `check` is null until the current text can run. */
 export function LoopRunForm({
   environmentId,
+  scopeProjectId,
   check,
 }: {
   readonly environmentId: EnvironmentId;
+  readonly scopeProjectId: ProjectId | undefined;
   readonly check: CheckedLoop | null;
 }) {
   const gt = useGT();
@@ -42,7 +44,7 @@ export function LoopRunForm({
   );
   const mayRun = useAtomValue(loopyEnvironment.run.permissionAtom(environmentId));
   const run = useAtomCommand(loopyEnvironment.run, { reportFailure: false });
-  const [projectId, setProjectId] = useState<string | null>(null);
+  const [projectId, setProjectId] = useState<string | null>(scopeProjectId ?? null);
   const [stepMinutes, setStepMinutes] = useState<number | null>(DEFAULT_STEP_MINUTES);
   const [inputsText, setInputsText] = useState("{}");
   const [starting, setStarting] = useState(false);

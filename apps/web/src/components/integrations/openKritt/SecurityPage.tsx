@@ -174,7 +174,7 @@ function ProjectScans({
           title={gt`Open Kritt is off`}
           description={gt`Open Kritt is a separate program that finds security problems in code. Connect your server to scan this project.`}
         >
-          <Button size="sm" render={<Link to="/settings/agent-integrations" />}>
+          <Button size="sm" render={<Link to="/settings/agent-integrations" hash="open-kritt" />}>
             <T>Set up Open Kritt</T>
           </Button>
         </PageEmptyState>
@@ -242,6 +242,7 @@ function ProjectScans({
             projectId={projectId}
             scans={scans}
             rescanOf={scans.find(({ runId }) => runId === search.scan) ?? null}
+            onLaunched={query.refresh}
           />
         ) : search.scan === undefined ? (
           <p className="p-6 text-sm text-muted-foreground">

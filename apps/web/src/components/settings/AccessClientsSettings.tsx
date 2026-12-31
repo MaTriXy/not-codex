@@ -84,6 +84,7 @@ import {
   sessionRevokeRun,
 } from "./AccessRevokeDialog";
 import { formatAccessTimestamp } from "./ConnectionsSettings.logic";
+import { hasCloudPublicConfig } from "../../cloud/publicConfig";
 import { openUseInAnotherApp } from "../mcp/useInAnotherAppDialogStore";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { AccessScopeSummary, PairingLinkListRow } from "./AuthorizedClientsSettings";
@@ -182,7 +183,7 @@ export function AccessClientsSettings(props: {
         description={gt`Every device and browser that can connect, and when each environment last saw it.`}
         headerAction={
           <div className="flex flex-wrap items-center justify-end gap-2">
-            {single === null ? null : (
+            {single === null || !hasCloudPublicConfig() ? null : (
               <Button size="xs" variant="outline" onClick={() => openUseInAnotherApp(single)}>
                 <PlugIcon aria-hidden className="size-3" />
                 <T>Use in another app (MCP)</T>

@@ -1,5 +1,6 @@
 import { thrownErrorMessage } from "@notcodex/client-runtime/errors";
 
+import * as Schema from "effect/Schema";
 import { ChevronsLeftRightEllipsisIcon, PlusIcon, TerminalIcon } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
 import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
@@ -16,6 +17,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@notcodex/client-runtime/state/runtime";
+import { ConnectionTransientError } from "@notcodex/client-runtime/connection";
 import * as Option from "effect/Option";
 
 import { cn } from "../../lib/utils";
@@ -39,7 +41,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "../ui/dialog";
-import { stackedThreadToast, toastManager } from "../ui/toast";
+import { toastManager } from "../ui/toast";
 import { Alert, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
 import { AnimatedHeight } from "../AnimatedHeight";
@@ -74,6 +76,12 @@ const EMPTY_DISCOVERED_SSH_HOSTS: ReadonlyArray<DesktopDiscoveredSshHost> = [];
 // host's port separate from the address; no portless known_hosts entry has that form.
 const sshHostSuggestionValue = (target: DesktopDiscoveredSshHost) =>
   target.port === null ? target.alias : `[${target.alias}]:${target.port}`;
+
+const isConnectionTransientError = Schema.is(ConnectionTransientError);
+
+/** No answer at all, unlike an answer that refuses the code. */
+const isUnreachable = (error: unknown) =>
+  isConnectionTransientError(error) && (error.reason === "network" || error.reason === "timeout");
 
 export function AddEnvironmentDialog({
   open,
@@ -245,13 +253,6 @@ export function AddEnvironmentDialog({
           ? (thrownErrorMessage(error, m) ?? error.message)
           : gt`Failed to add backend.`;
       onErrorChange(message);
-      toastManager.add(
-        stackedThreadToast({
-          type: "error",
-          title: gt`Could not add backend`,
-          description: message,
-        }),
-      );
       setIsAddingSavedBackend(false);
       return;
     }
@@ -264,17 +265,12 @@ export function AddEnvironmentDialog({
     if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
-        const message =
-          error instanceof Error
-            ? (thrownErrorMessage(error, m) ?? error.message)
-            : gt`Failed to add backend.`;
-        onErrorChange(message);
-        toastManager.add(
-          stackedThreadToast({
-            type: "error",
-            title: gt`Could not add backend`,
-            description: message,
-          }),
+        onErrorChange(
+          isUnreachable(error)
+            ? gt`Could not reach this address. Check it, and check that Not Codex runs there.`
+            : error instanceof Error
+              ? (thrownErrorMessage(error, m) ?? error.message)
+              : gt`Failed to add backend.`,
         );
       }
       setIsAddingSavedBackend(false);

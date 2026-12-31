@@ -212,8 +212,8 @@ it("shows side chats as a tree under their thread, folds it and opens a child", 
   await page.viewport(1400, 900);
   const screen = stack.use(await openApp(`/${ENVIRONMENT_ID}/${other.id}`));
 
-  const family = screen.getByRole("group", { name: "2 child threads" });
-  const header = family.getByRole("button", { name: "2 child threads" });
+  const family = screen.getByRole("group", { name: "2 side chats" });
+  const header = family.getByRole("button", { name: "2 side chats" });
   const chatRow = family.getByRole("button", { name: `${chat.title}, Side chat` });
   const nestedRow = family.getByRole("button", { name: `${nested.title}, Side chat` });
   await expect.element(chatRow).toBeVisible();
@@ -242,4 +242,14 @@ it("shows side chats as a tree under their thread, folds it and opens a child", 
   await header.click();
   await expect.element(nestedRow).toBeVisible();
   await expect.element(chatRow).not.toBeInTheDocument();
+
+  // Search looks through the rows of the tree too, and opens the side chat itself.
+  await userEvent.fill(screen.getByRole("combobox", { name: "Search threads" }), "family-chat");
+  const result = screen
+    .getByRole("listbox", { name: "Thread search results" })
+    .getByRole("option", { name: new RegExp(chat.title) });
+  await result.click();
+  await vi.waitFor(() => {
+    expect(screen.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${chat.id}`);
+  });
 });

@@ -42,6 +42,7 @@ import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useClientSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 import { configuredHostedAppUrl } from "../../hostedPairing";
+import { usablePairingScopes } from "./usablePairingScopes";
 import { useNowSecond } from "../../hooks/useNowSecond";
 import { Input } from "../ui/input";
 import { Checkbox } from "../ui/checkbox";
@@ -522,9 +523,10 @@ type CreatePairingLinkProps = {
 export const CreatePairingLink = memo(function CreatePairingLink({
   environmentId,
   onPairingLinkCreated,
-  delegatableScopes,
+  delegatableScopes: allDelegatableScopes,
   initiallyOpen = false,
 }: CreatePairingLinkProps) {
+  const delegatableScopes = usablePairingScopes(allDelegatableScopes);
   const gt = useGT();
   const m = useMessages();
   const pairingDenial = managedCapabilityDenial(
@@ -703,7 +705,7 @@ export const CreatePairingLink = memo(function CreatePairingLink({
                         </span>
                         {/* Access management is warned about once, under the list. */}
                         {scope !== AuthAccessWriteScope && selectedScopes.includes(scope) ? (
-                          <span className="block text-xs text-warning">
+                          <span className="block text-xs text-warning-foreground">
                             {pairingScopeWarning(scope, m)}
                           </span>
                         ) : null}
@@ -717,7 +719,7 @@ export const CreatePairingLink = memo(function CreatePairingLink({
                   <T>Select at least one permission.</T>
                 </p>
               ) : selectedScopes.includes(AuthAccessWriteScope) ? (
-                <p className="text-xs text-warning">
+                <p className="text-xs text-warning-foreground">
                   {pairingScopeWarning(AuthAccessWriteScope, m)}
                 </p>
               ) : null}
