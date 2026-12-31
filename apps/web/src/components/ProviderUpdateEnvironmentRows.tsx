@@ -18,12 +18,14 @@ import {
   getProviderUpdateSidebarPillView,
   isTerminalProviderUpdatePhase,
   resolveEnvironmentUpdateRowStatus,
+  withoutHiddenUpdates,
   type LocalEnvironmentUpdateGroup,
   type LocalProviderUpdateOutcome,
   type ProviderUpdateRowStatus,
   type ProviderUpdateRowStatusKind,
   type ProviderUpdateToastView,
 } from "./ProviderUpdateLaunchNotification.logic";
+import { ProviderUpdateVersionList } from "./providerUpdateNotice";
 import { Button } from "./ui/button";
 import { Spinner } from "./ui/spinner";
 
@@ -93,6 +95,8 @@ function toProviderUpdateOutcome(input: {
 // showing a dead, unresponsive Update button.
 const PENDING_EXPIRY_MS = 6 * 60_000;
 
+const NO_HIDDEN_UPDATES: ReadonlySet<string> = new Set();
+
 function rowToneClass(kind: ProviderUpdateRowStatusKind): string {
   switch (kind) {
     case "failed":
@@ -144,7 +148,11 @@ function EnvironmentUpdateRow({
     <div className="flex items-center justify-between gap-3 py-0.5">
       <div className="flex min-w-0 flex-col">
         <span className="truncate font-medium text-foreground">{group.label}</span>
-        <span className={cn("truncate text-xs", rowToneClass(status.kind))}>{status.text}</span>
+        {status.kind === "idle" ? (
+          <ProviderUpdateVersionList providers={group.candidates} className="text-xs" />
+        ) : (
+          <span className={cn("truncate text-xs", rowToneClass(status.kind))}>{status.text}</span>
+        )}
       </div>
       <div className="shrink-0">{trailing}</div>
     </div>
@@ -157,12 +165,19 @@ function EnvironmentUpdateRow({
  * that environment's backend.
  */
 export function ProviderUpdateEnvironmentRows({
+  hiddenUpdateKeys = NO_HIDDEN_UPDATES,
   onInteract,
 }: {
+  /** Updates the user skipped or put off. They get no row and "Update" leaves them alone. */
+  readonly hiddenUpdateKeys?: ReadonlySet<string>;
   /** Called the first time the user triggers an update, so the host can stop refreshing the prompt. */
   readonly onInteract?: () => void;
 }) {
-  const { groups } = useLocalEnvironmentUpdateGroups();
+  const { groups: allGroups } = useLocalEnvironmentUpdateGroups();
+  const groups = useMemo(
+    () => withoutHiddenUpdates(allGroups, hiddenUpdateKeys),
+    [allGroups, hiddenUpdateKeys],
+  );
   const updateProvider = useAtomCommand(serverEnvironment.updateProvider, {
     reportFailure: false,
   });

@@ -19,6 +19,7 @@ import {
   firstFailedProviderUpdateMessage,
   firstRejectedProviderUpdateMessage,
   firstUnsuccessfulSecondaryProviderOutcome,
+  formatProviderUpdateVersions,
   getProviderUpdateInitialToastView,
   getProviderUpdateProgressToastView,
   getProviderUpdateRejectedToastView,
@@ -27,10 +28,12 @@ import {
   hasOneClickUpdateProviderCandidate,
   isProviderUpdateCandidate,
   isTerminalProviderUpdatePhase,
+  localEnvironmentUpdateKeys,
   localEnvironmentUpdateNotificationKey,
   parseWslDistroFromInstanceId,
   providerUpdateNotificationKey,
   resolveEnvironmentUpdateRowStatus,
+  withoutHiddenUpdates,
   type LocalEnvironmentProvidersInput,
   type LocalEnvironmentUpdateGroup,
   type LocalProviderUpdateOutcome,
@@ -504,7 +507,7 @@ describe("provider update launch notification logic", () => {
     expect(view).toMatchObject({
       tone: "loading",
       title: "Updating 2 providers",
-      description: "Codex and Cursor updates are in progress.",
+      description: "Updates in progress: Codex v1.0.0 to v1.1.0, Cursor v1.0.0 to v1.1.0.",
     });
   });
 
@@ -526,7 +529,7 @@ describe("provider update launch notification logic", () => {
       key: "loading:codex:running",
       tone: "loading",
       title: "Updating Codex",
-      description: "Codex update in progress.",
+      description: "Update in progress: Codex v1.0.0 to v1.1.0.",
     });
   });
 
@@ -1111,5 +1114,76 @@ describe("provider update launch notification logic", () => {
         }),
       ).toMatchObject({ kind: "idle", text: "Codex" });
     });
+  });
+});
+
+describe("provider update versions", () => {
+  const codex = updateCandidate({ driver: driver("codex"), latestVersion: "1.1.0" });
+
+  it("shows the current and the new version", () => {
+    expect(formatProviderUpdateVersions(codex)).toBe("Codex v1.0.0 to v1.1.0");
+  });
+
+  it("uses the reported version when the advisory has no current version", () => {
+    expect(
+      formatProviderUpdateVersions({
+        ...codex,
+        version: "v0.9.0",
+        versionAdvisory: { ...codex.versionAdvisory, currentVersion: null },
+      }),
+    ).toBe("Codex v0.9.0 to v1.1.0");
+  });
+
+  it("says so when the current version is unknown", () => {
+    expect(
+      formatProviderUpdateVersions({
+        ...codex,
+        version: null,
+        versionAdvisory: { ...codex.versionAdvisory, currentVersion: null },
+      }),
+    ).toBe("Codex v1.1.0 (current version unknown)");
+  });
+
+  it("falls back to the name without a new version", () => {
+    expect(
+      formatProviderUpdateVersions({
+        ...codex,
+        versionAdvisory: { ...codex.versionAdvisory, latestVersion: null },
+      }),
+    ).toBe("Codex");
+  });
+});
+
+describe("withoutHiddenUpdates", () => {
+  const group = (id: string): LocalEnvironmentUpdateGroup => {
+    const candidates = [
+      updateCandidate({ driver: driver("codex"), latestVersion: "1.1.0" }),
+      updateCandidate({ driver: driver("cursor"), latestVersion: "2.0.0" }),
+    ];
+    return {
+      environmentId: id as EnvironmentId,
+      label: id,
+      isPrimary: id === "env-a",
+      isSettling: false,
+      candidates,
+      providers: candidates,
+    };
+  };
+
+  it("hides an update only in the environment it was hidden for", () => {
+    const groups = [group("env-a"), group("env-b")];
+    const visible = withoutHiddenUpdates(groups, new Set(["env-b=codex:1.1.0"]));
+
+    expect(localEnvironmentUpdateKeys(visible)).toEqual([
+      "env-a=codex:1.1.0",
+      "env-a=cursor:2.0.0",
+      "env-b=cursor:2.0.0",
+    ]);
+    expect(visible[1]!.providers).toHaveLength(2);
+  });
+
+  it("returns the same groups when nothing is hidden", () => {
+    const groups = [group("env-a")];
+    expect(withoutHiddenUpdates(groups, new Set())).toBe(groups);
   });
 });

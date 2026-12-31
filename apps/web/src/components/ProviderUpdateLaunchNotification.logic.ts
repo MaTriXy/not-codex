@@ -216,6 +216,21 @@ export function formatProviderList(providers: ReadonlyArray<Pick<ServerProvider,
   return `${names.slice(0, -1).join(", ")}, and ${names[names.length - 1]}`;
 }
 
+/** One update as text, such as "Codex v1.0.0 to v1.1.0". */
+export function formatProviderUpdateVersions(
+  provider: Pick<ServerProvider, "driver" | "version" | "versionAdvisory">,
+): string {
+  const name = PROVIDER_DISPLAY_NAMES[provider.driver] ?? provider.driver;
+  const latestVersion = provider.versionAdvisory?.latestVersion?.trim();
+  if (!latestVersion) {
+    return name;
+  }
+  const currentVersion = (provider.versionAdvisory?.currentVersion ?? provider.version)?.trim();
+  return currentVersion
+    ? `${name} ${formatVersion(currentVersion)} to ${formatVersion(latestVersion)}`
+    : `${name} ${formatVersion(latestVersion)} (current version unknown)`;
+}
+
 export function getProviderUpdateInitialToastView(input: {
   readonly updateProviders: ReadonlyArray<ProviderUpdateCandidate>;
   readonly oneClickProviders: ReadonlyArray<ProviderUpdateCandidate>;
@@ -427,8 +442,8 @@ export function getProviderUpdateSidebarPillView(
           : `Updating ${activeProviders.length} providers`,
       description:
         activeProviders.length === 1
-          ? `${formatProviderList(activeProviders)} update in progress.`
-          : `${formatProviderList(activeProviders)} updates are in progress.`,
+          ? `Update in progress: ${formatProviderUpdateVersions(activeProvider)}.`
+          : `Updates in progress: ${activeProviders.map(formatProviderUpdateVersions).join(", ")}.`,
     };
   }
 
@@ -482,7 +497,9 @@ export function getProviderUpdateSidebarPillView(
           : `${unchangedProviders.length} providers still need updates`,
       description: `${formatProviderList(unchangedProviders)} ${
         unchangedProviders.length === 1 ? "still appears" : "still appear"
-      } outdated. Review provider settings for details.`,
+      } outdated: ${unchangedProviders
+        .map(formatProviderUpdateVersions)
+        .join(", ")}. Review provider settings for details.`,
       dismissible: true,
     });
   }
@@ -746,6 +763,39 @@ export function environmentGroupsWithUpdates(
   groups: ReadonlyArray<LocalEnvironmentUpdateGroup>,
 ): LocalEnvironmentUpdateGroup[] {
   return groups.filter((group) => group.candidates.length > 0);
+}
+
+/** Dismissal key of one update in one environment. */
+function environmentUpdateKey(
+  group: Pick<LocalEnvironmentUpdateGroup, "environmentId">,
+  candidate: ProviderUpdateCandidate,
+): string {
+  return `${group.environmentId}=${providerUpdateCandidateKey(candidate)}`;
+}
+
+/** Dismissal keys of every update on offer across the local environments. */
+export function localEnvironmentUpdateKeys(
+  groups: ReadonlyArray<LocalEnvironmentUpdateGroup>,
+): string[] {
+  return groups.flatMap((group) =>
+    group.candidates.map((candidate) => environmentUpdateKey(group, candidate)),
+  );
+}
+
+/** Drops the updates the user skipped or put off. Groups stay, so progress still shows. */
+export function withoutHiddenUpdates(
+  groups: ReadonlyArray<LocalEnvironmentUpdateGroup>,
+  hiddenUpdateKeys: ReadonlySet<string>,
+): ReadonlyArray<LocalEnvironmentUpdateGroup> {
+  if (hiddenUpdateKeys.size === 0) {
+    return groups;
+  }
+  return groups.map((group) => ({
+    ...group,
+    candidates: group.candidates.filter(
+      (candidate) => !hiddenUpdateKeys.has(environmentUpdateKey(group, candidate)),
+    ),
+  }));
 }
 
 /**

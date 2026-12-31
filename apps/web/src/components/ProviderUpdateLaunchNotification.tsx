@@ -4,16 +4,22 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useEnvironments } from "~/state/environments";
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
-import { useDismissedProviderUpdateNotificationKeys } from "../providerUpdateDismissal";
+import {
+  createShownProviderUpdateNotices,
+  useProviderUpdateDismissals,
+} from "../providerUpdateDismissal";
 import { ProviderUpdateEnvironmentRows } from "./ProviderUpdateEnvironmentRows";
 import { useLocalEnvironmentUpdateGroups } from "./ProviderUpdateLaunchNotification.environments";
 import {
   collectProviderUpdateCandidates,
   environmentGroupsWithUpdates,
   getProviderUpdateInitialToastView,
+  localEnvironmentUpdateKeys,
   localEnvironmentUpdateNotificationKey,
+  withoutHiddenUpdates,
 } from "./ProviderUpdateLaunchNotification.logic";
 import { ProviderUpdatePrimaryNotification } from "./ProviderUpdatePrimaryNotification";
+import { ProviderUpdateLaterHint, providerUpdateNoticeActions } from "./providerUpdateNotice";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 
 /**
@@ -47,7 +53,7 @@ export function ProviderUpdateLaunchNotification() {
   );
 }
 
-const seenProviderUpdateNotificationKeys = new Set<string>();
+const shownNotices = createShownProviderUpdateNotices();
 type ProviderUpdateToastId = ReturnType<typeof toastManager.add>;
 
 // While a local backend (e.g. WSL) is still connecting, defer the popover so it
@@ -57,15 +63,21 @@ const SETTLING_GRACE_MS = 30_000;
 
 function ProviderUpdateEnvironmentsNotification() {
   const navigate = useNavigate();
-  const { groups, isAnySettling } = useLocalEnvironmentUpdateGroups();
-  const { dismissedNotificationKeys, dismissNotificationKey } =
-    useDismissedProviderUpdateNotificationKeys();
+  const { groups: allGroups, isAnySettling } = useLocalEnvironmentUpdateGroups();
+  const { hiddenUpdateKeys, putOffUpdates, skipUpdates } = useProviderUpdateDismissals();
+  const groups = useMemo(
+    () => withoutHiddenUpdates(allGroups, hiddenUpdateKeys),
+    [allGroups, hiddenUpdateKeys],
+  );
 
   const activeToastRef = useRef<{
     readonly toastId: ProviderUpdateToastId;
     readonly key: string;
   } | null>(null);
-  const notificationKeyRef = useRef<string | null>(null);
+  const liveUpdatesRef = useRef<{
+    readonly notificationKey: string | null;
+    readonly updateKeys: ReadonlyArray<string>;
+  }>({ notificationKey: null, updateKeys: [] });
   // Whether the user has triggered an update from the current toast. Until they
   // do, the prompt is replaced when the available updates change; afterward it
   // is kept so in-progress rows are not torn down.
@@ -75,9 +87,13 @@ function ProviderUpdateEnvironmentsNotification() {
   // and we fall back to the single-prompt flow).
   useEffect(() => {
     return () => {
-      if (activeToastRef.current !== null) {
-        toastManager.close(activeToastRef.current.toastId);
+      const active = activeToastRef.current;
+      if (active !== null) {
         activeToastRef.current = null;
+        if (!hasInteractedRef.current) {
+          shownNotices.forget(active.key);
+        }
+        toastManager.close(active.toastId);
       }
     };
   }, []);
@@ -85,8 +101,8 @@ function ProviderUpdateEnvironmentsNotification() {
   const updateGroups = useMemo(() => environmentGroupsWithUpdates(groups), [groups]);
   const notificationKey = useMemo(() => localEnvironmentUpdateNotificationKey(groups), [groups]);
   useEffect(() => {
-    notificationKeyRef.current = notificationKey;
-  }, [notificationKey]);
+    liveUpdatesRef.current = { notificationKey, updateKeys: localEnvironmentUpdateKeys(groups) };
+  }, [groups, notificationKey]);
 
   // Title summarizes the distinct providers on offer across all environments;
   // the per-environment detail lives in the popover body.
@@ -110,8 +126,8 @@ function ProviderUpdateEnvironmentsNotification() {
   const openProviderSettings = useCallback(() => {
     const active = activeToastRef.current;
     if (active !== null) {
-      toastManager.close(active.toastId);
       activeToastRef.current = null;
+      toastManager.close(active.toastId);
     }
     void navigate({ to: "/settings/providers" });
   }, [navigate]);
@@ -119,10 +135,7 @@ function ProviderUpdateEnvironmentsNotification() {
   useEffect(() => {
     // Whether a fresh prompt can actually be shown for the current update set.
     const canShowPrompt =
-      notificationKey !== null &&
-      !isGated &&
-      !dismissedNotificationKeys.has(notificationKey) &&
-      !seenProviderUpdateNotificationKeys.has(notificationKey);
+      notificationKey !== null && !isGated && shownNotices.canShow(notificationKey);
 
     // Close a prompt the user hasn't acted on yet when the available updates
     // change: when they clear entirely (key null) so the toast doesn't linger,
@@ -136,40 +149,66 @@ function ProviderUpdateEnvironmentsNotification() {
       !hasInteractedRef.current &&
       (notificationKey === null || !isGated)
     ) {
-      toastManager.close(active.toastId);
       activeToastRef.current = null;
+      shownNotices.forget(active.key);
+      toastManager.close(active.toastId);
     }
 
     if (!notificationKey || !canShowPrompt || activeToastRef.current !== null) {
       return;
     }
 
-    seenProviderUpdateNotificationKeys.add(notificationKey);
+    shownNotices.markShown(notificationKey);
     hasInteractedRef.current = false;
 
-    const dismissPrompt = () => {
-      // Dismiss whatever set is still on offer at close time, so the popover
-      // does not re-pop for updates the user just declined.
-      const liveKey = notificationKeyRef.current;
-      if (liveKey) {
-        dismissNotificationKey(liveKey);
+    // Both choices act on the updates still on offer at close time, so the
+    // popover does not return for updates the user just declined. Closing the
+    // popover in code clears `activeToastRef` first, so it never counts as Later.
+    const putOff = () => {
+      const active = activeToastRef.current;
+      if (active?.toastId !== toastId) {
+        return;
       }
       activeToastRef.current = null;
+      const live = liveUpdatesRef.current;
+      if (live.notificationKey === null) {
+        return;
+      }
+      const until = putOffUpdates(live.updateKeys);
+      shownNotices.hideUntil(active.key, until);
+      shownNotices.hideUntil(live.notificationKey, until);
     };
+    const skip = () => {
+      if (activeToastRef.current?.toastId !== toastId) {
+        return;
+      }
+      activeToastRef.current = null;
+      skipUpdates(liveUpdatesRef.current.updateKeys);
+      toastManager.close(toastId);
+    };
+    const noticeActions = providerUpdateNoticeActions({
+      updateCount: localEnvironmentUpdateKeys(groups).length,
+      onLater: () => toastManager.close(toastId),
+      onSkip: skip,
+    });
 
-    const toastId = toastManager.add(
-      stackedThreadToast({
+    const toastId: ProviderUpdateToastId = toastManager.add({
+      ...stackedThreadToast({
         type: "warning",
         title: getProviderUpdateInitialToastView({
           updateProviders: candidateUnion,
           oneClickProviders: candidateUnion,
         }).title,
         description: (
-          <ProviderUpdateEnvironmentRows
-            onInteract={() => {
-              hasInteractedRef.current = true;
-            }}
-          />
+          <>
+            <ProviderUpdateEnvironmentRows
+              hiddenUpdateKeys={hiddenUpdateKeys}
+              onInteract={() => {
+                hasInteractedRef.current = true;
+              }}
+            />
+            <ProviderUpdateLaterHint />
+          </>
         ),
         timeout: 0,
         actionProps: {
@@ -180,17 +219,21 @@ function ProviderUpdateEnvironmentsNotification() {
         data: {
           hideCopyButton: true,
           leadingIcon: <DownloadIcon aria-hidden="true" className="size-4 text-success" />,
-          onClose: dismissPrompt,
+          ...noticeActions,
         },
       }),
-    );
+      // Runs for the close button, a swipe and "Later" alike.
+      onClose: putOff,
+    });
     activeToastRef.current = { toastId, key: notificationKey };
   }, [
     notificationKey,
     isGated,
     candidateUnion,
-    dismissedNotificationKeys,
-    dismissNotificationKey,
+    groups,
+    hiddenUpdateKeys,
+    putOffUpdates,
+    skipUpdates,
     openProviderSettings,
   ]);
 
