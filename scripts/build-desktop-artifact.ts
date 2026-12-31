@@ -3201,7 +3201,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       icon: "icons",
       category: "Development",
       synopsis: "Desktop GUI for coding agents",
-      maintainer: "Not Codex <hello@notcodex.bpro.dev>",
+      maintainer: "Not Codex <support@notcodex.bpro.dev>",
       protocols: [
         {
           name: "Not Codex",
