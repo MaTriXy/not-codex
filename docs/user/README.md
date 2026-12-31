@@ -43,6 +43,7 @@ To work from a [phone or browser](./remote-access.md), keep that computer awake.
 - [Project configuration (`t3.json`) and actions](./notcodex-json.md)
 - [Projects with several repositories](./multi-repo-projects.md)
 - [Workflows](./workflows.md)
+- [Integrations](./integrations.md)
 - [Text generation models](./text-generation.md)
 - [MCP servers and skills](./tools.md)
 - [Appearance and themes](./appearance.md)

@@ -7597,6 +7597,8 @@
   "47aa325158f38dbc": [["count", "plural", { "one": ["Tentou definir um widget da Tela de Início ", ["count"], " vez"], "other": ["Tentou definir widgets da Tela de Início ", ["count"], " vezes"] }]],
   "b987a78de71290c0": [["count", "plural", { "one": ["Listou os widgets da Tela de Início ", ["count"], " vez"], "other": ["Listou os widgets da Tela de Início ", ["count"], " vezes"] }]],
   "a08fea400d088350": [["count", "plural", { "one": ["Tentou listar os widgets da Tela de Início ", ["count"], " vez"], "other": ["Tentou listar os widgets da Tela de Início ", ["count"], " vezes"] }]],
+  "7b4a0a7feff1da60": [["count", "plural", { "one": ["Trabalhou em um loop ", ["count"], " vez"], "other": ["Trabalhou em loops ", ["count"], " vezes"] }]],
+  "008c87e14a14e987": [["count", "plural", { "one": ["Tentou trabalhar em um loop ", ["count"], " vez"], "other": ["Tentou trabalhar em loops ", ["count"], " vezes"] }]],
   "08021c171417a26b": [["count", "plural", { "one": ["Excluiu um widget da Tela de Início ", ["count"], " vez"], "other": ["Excluiu widgets da Tela de Início ", ["count"], " vezes"] }]],
   "e80093ecda79faa5": [["count", "plural", { "one": ["Tentou excluir um widget da Tela de Início ", ["count"], " vez"], "other": ["Tentou excluir widgets da Tela de Início ", ["count"], " vezes"] }]],
   "c2b9464a71145c2c": "Escolha um widget",

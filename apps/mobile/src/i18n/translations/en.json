@@ -7132,6 +7132,8 @@
   "47aa325158f38dbc": [["count", "plural", { "one": ["Tried to set a Home Screen widget ", ["count"], " time"], "other": ["Tried to set Home Screen widgets ", ["count"], " times"] }]],
   "b987a78de71290c0": [["count", "plural", { "one": ["Listed Home Screen widgets ", ["count"], " time"], "other": ["Listed Home Screen widgets ", ["count"], " times"] }]],
   "a08fea400d088350": [["count", "plural", { "one": ["Tried to list Home Screen widgets ", ["count"], " time"], "other": ["Tried to list Home Screen widgets ", ["count"], " times"] }]],
+  "7b4a0a7feff1da60": [["count", "plural", { "one": ["Worked on a loop ", ["count"], " time"], "other": ["Worked on loops ", ["count"], " times"] }]],
+  "008c87e14a14e987": [["count", "plural", { "one": ["Tried to work on a loop ", ["count"], " time"], "other": ["Tried to work on loops ", ["count"], " times"] }]],
   "08021c171417a26b": [["count", "plural", { "one": ["Deleted a Home Screen widget ", ["count"], " time"], "other": ["Deleted Home Screen widgets ", ["count"], " times"] }]],
   "e80093ecda79faa5": [["count", "plural", { "one": ["Tried to delete a Home Screen widget ", ["count"], " time"], "other": ["Tried to delete Home Screen widgets ", ["count"], " times"] }]],
   "c2b9464a71145c2c": "Choose a widget",

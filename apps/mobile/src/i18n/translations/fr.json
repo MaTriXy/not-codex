@@ -7625,6 +7625,8 @@
   "47aa325158f38dbc": [["count", "plural", { "one": ["Tentative de définir un widget de l’écran d’accueil ", ["count"], " fois"], "other": ["Tentative de définir des widgets de l’écran d’accueil ", ["count"], " fois"] }]],
   "b987a78de71290c0": [["count", "plural", { "one": ["Widgets de l’écran d’accueil listés ", ["count"], " fois"], "other": ["Widgets de l’écran d’accueil listés ", ["count"], " fois"] }]],
   "a08fea400d088350": [["count", "plural", { "one": ["Tentative de lister les widgets de l’écran d’accueil ", ["count"], " fois"], "other": ["Tentative de lister les widgets de l’écran d’accueil ", ["count"], " fois"] }]],
+  "7b4a0a7feff1da60": [["count", "plural", { "one": ["A travaillé sur une boucle ", ["count"], " fois"], "other": ["A travaillé sur des boucles ", ["count"], " fois"] }]],
+  "008c87e14a14e987": [["count", "plural", { "one": ["A essayé de travailler sur une boucle ", ["count"], " fois"], "other": ["A essayé de travailler sur des boucles ", ["count"], " fois"] }]],
   "08021c171417a26b": [["count", "plural", { "one": ["Widget de l’écran d’accueil supprimé ", ["count"], " fois"], "other": ["Widgets de l’écran d’accueil supprimés ", ["count"], " fois"] }]],
   "e80093ecda79faa5": [["count", "plural", { "one": ["Tentative de supprimer un widget de l’écran d’accueil ", ["count"], " fois"], "other": ["Tentative de supprimer des widgets de l’écran d’accueil ", ["count"], " fois"] }]],
   "c2b9464a71145c2c": "Choisir un widget",

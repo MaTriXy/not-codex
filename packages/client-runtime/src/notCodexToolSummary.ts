@@ -1679,6 +1679,29 @@ export function summarizeNotCodexToolCalls(
           );
       break;
     }
+    case "loop": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Worked on a loop ${{ count }} time`,
+                other: part`Worked on loops ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to work on a loop ${{ count }} time`,
+                other: part`Tried to work on loops ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
     case "widget-delete": {
       const count = selected.length;
       label = done

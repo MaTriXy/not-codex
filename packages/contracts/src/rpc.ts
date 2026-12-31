@@ -508,6 +508,7 @@ import {
   HomeWidgetListInput,
   HomeWidgetListResult,
 } from "./homeWidget.ts";
+import { IntegrationsRpcGroup } from "./integrations/rpc.ts";
 import {
   SecretRequestAnswerInput,
   SecretRequestError,
@@ -3098,4 +3099,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2SubscribeThreadRpc,
   WsOrchestrationV2SubscribeCommandOutputRpc,
   WsOrchestrationV2SubscribePromptSuggestionRpc,
-).middleware(RpcScopeAuthorization);
+)
+  .merge(IntegrationsRpcGroup)
+  .middleware(RpcScopeAuthorization);
