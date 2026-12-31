@@ -1,0 +1,69 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: Check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      # The upstream check compares with the commit that imported the pin.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+      - uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
+        with:
+          node-version-file: package.json
+          cache: true
+          run-install: true
+      - name: Check upstream rules
+        run: vp run upstream:check
+      - name: Check formatting, lint and types
+        run: vp run check
+      - name: Check translations
+        run: vp run i18n:check
+      - name: Check unused code
+        run: vp run knip:check
+      - name: Build
+        run: vp run build
+
+  test:
+    name: Test ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: server 1, command: "vp run --filter notcodex test --shard=1/4" }
+          - { name: server 2, command: "vp run --filter notcodex test --shard=2/4" }
+          - { name: server 3, command: "vp run --filter notcodex test --shard=3/4" }
+          - { name: server 4, command: "vp run --filter notcodex test --shard=4/4" }
+          - { name: web, command: "vp run --filter @notcodex/web test" }
+          - {
+              name: packages,
+              command: "vp run --filter '!notcodex' --filter '!@notcodex/web' test",
+            }
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
+        with:
+          node-version-file: package.json
+          cache: true
+          run-install: true
+      - name: Install Chromium
+        run: node apps/web/node_modules/playwright/cli.js install --with-deps --only-shell chromium
+      - name: Test
+        run: ${{ matrix.command }}
