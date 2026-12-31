@@ -17,7 +17,7 @@ import { type M, msg, T, useGT, useMessages, Var } from "gt-react";
 import { CheckIcon, CopyIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
-import { APP_DISPLAY_NAME, APP_VERSION } from "../branding";
+import { APP_BASE_NAME, APP_DISPLAY_NAME, APP_VERSION } from "../branding";
 import { AppSidebarLayout } from "../components/AppSidebarLayout";
 import { CommandPalette } from "../components/CommandPaletteHost";
 import { CustomSnoozeDialogHost, UseInAnotherAppDialogHost } from "../components/LazyRootDialogs";
@@ -145,7 +145,7 @@ function RootRouteNotFoundView() {
         </h1>
         <p className="text-sm text-muted-foreground">
           <T>
-            This link doesn't point to a page in <Var>{APP_DISPLAY_NAME}</Var>. Go home to choose a
+            This link doesn't point to a page in <Var>{APP_BASE_NAME}</Var>. Go home to choose a
             project or start a thread.
           </T>
         </p>

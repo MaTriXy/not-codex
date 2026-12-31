@@ -7,7 +7,7 @@ import { useState } from "react";
 import { RELEASE_CHANNEL } from "../../branding";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useRunningAppVersion } from "../../state/desktopUpdate";
-import { getDesktopUpdateReleaseUrl } from "../desktopUpdate.logic";
+import { getDesktopUpdateReleaseHistoryUrl } from "../desktopUpdate.logic";
 import { Button, InlineButton } from "../ui/button";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -23,7 +23,7 @@ export function AboutVersionTitle() {
     releaseChannelOf(version) === "preview" ||
     version === "0.0.0"
       ? null
-      : getDesktopUpdateReleaseUrl(version);
+      : getDesktopUpdateReleaseHistoryUrl();
   const [copiedVersion, setCopiedVersion] = useState<string | null>(null);
   const { copyToClipboard, isCopied: hasCopied } = useCopyToClipboard<string>({
     target: {
@@ -57,13 +57,13 @@ export function AboutVersionTitle() {
               render={
                 <InlineButton
                   tone="muted"
-                  aria-label={`${version}, ${gt`View release on GitHub`}`}
+                  aria-label={`${version}, ${gt`View releases on GitHub`}`}
                   render={<a href={releaseUrl} target="_blank" rel="noreferrer noopener" />}
                 >
                   {version}
                 </InlineButton>
               }
-              label={gt`View release on GitHub`}
+              label={gt`View releases on GitHub`}
             />
             <SharedTooltipTrigger
               render={

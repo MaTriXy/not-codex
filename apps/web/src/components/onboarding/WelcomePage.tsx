@@ -106,6 +106,7 @@ import { useThreadRunningTerminalIds } from "../../state/terminalSessions";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { withProviderEnabled } from "@notcodex/client-runtime/provider-instance-settings";
 import { getProviderSummary } from "@notcodex/client-runtime/provider-status";
+import { SidebarBrandMark } from "../sidebar/SidebarChrome";
 import { AddProviderInstanceDialog } from "../settings/AddProviderInstanceDialog";
 import { useDesktopCliCommand } from "../settings/CliCommandSettingsRow";
 import { useTelemetryLockedOffMessage } from "../settings/TelemetrySettings";
@@ -327,6 +328,9 @@ export function WelcomePage({
         {isElectron ? <WorkspacePageHeader electron /> : null}
         <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
           <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col px-6 pt-12 pb-8 sm:pt-20">
+            <div className="mb-8">
+              <SidebarBrandMark onBackdrop={false} />
+            </div>
             <AgentsSection
               environmentId={environmentId}
               label={label}
