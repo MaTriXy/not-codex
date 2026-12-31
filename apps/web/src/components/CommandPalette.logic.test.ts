@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@notcodex/contracts";
 import type { Thread } from "../types";
 import {
+  orderNewThreadInItems,
   buildThreadActionItems,
   filterBrowseEntries,
   filterCommandPaletteGroups,
@@ -298,4 +299,17 @@ describe("settings in the command palette", () => {
         }),
       ).toEqual([]);
   });
+});
+
+it("offers No project after the current project and never lets it take Enter by default", () => {
+  const values = (currentValue: string | null) =>
+    orderNewThreadInItems({
+      projectItems: [{ value: "a" }, { value: "b" }],
+      scratchItems: [{ value: "scratch" }],
+      currentValue,
+    }).map((item) => item.value);
+
+  expect(values("b")).toEqual(["b", "scratch", "a"]);
+  expect(values("scratch")).toEqual(["scratch", "a", "b"]);
+  expect(values(null)).toEqual(["a", "scratch", "b"]);
 });

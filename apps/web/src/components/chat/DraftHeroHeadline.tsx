@@ -1,10 +1,12 @@
 import { scopedProjectKey, scopeProjectRef } from "@notcodex/client-runtime/environment";
 import type { ScopedProjectRef } from "@notcodex/contracts";
-import { FolderPlusIcon } from "lucide-react";
+import { isScratchProjectId } from "@notcodex/shared/path";
+import { FolderPlusIcon, MessageSquareIcon } from "lucide-react";
 import { useCallback, useMemo } from "react";
 
 import { openCommandPalette } from "~/commandPaletteBus";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
+import { useScratchEnvironments, useStartScratchThread } from "~/hooks/useScratchThread";
 import { useProjects, useThreadShells } from "~/state/entities";
 import { sortScopedProjectsForSidebar } from "../Sidebar.logic";
 import {
@@ -22,6 +24,10 @@ interface DraftHeroHeadlineProps {
   readonly activeProjectTitle: string | null;
 }
 
+// Changing the repo of a draft moves the typed content along:
+// the user started writing in the wrong project, not a new task.
+const MOVE_DRAFT = { replace: true, carryComposerContent: true } as const;
+
 export function DraftHeroHeadline({
   activeProjectRef,
   activeProjectTitle,
@@ -31,9 +37,22 @@ export function DraftHeroHeadline({
   const handleNewThread = useNewThreadHandler();
   const openAddProject = useCallback(() => openCommandPalette({ open: "add-project" }), []);
 
+  const scratchEnvironments = useScratchEnvironments();
+  const startScratchThread = useStartScratchThread();
+
   const orderedProjects = useMemo(
-    () => sortScopedProjectsForSidebar(projects, threads, "updated_at"),
-    [projects, threads],
+    () =>
+      sortScopedProjectsForSidebar(projects, threads, "updated_at").filter(
+        // "No project" has its own menu item, which also works before the folder exists.
+        (project) =>
+          !isScratchProjectId(project.id) ||
+          !scratchEnvironments.some((row) => row.environmentId === project.environmentId),
+      ),
+    [projects, scratchEnvironments, threads],
+  );
+  const isScratchDraft = isScratchProjectId(activeProjectRef?.projectId);
+  const scratchChoices = scratchEnvironments.filter(
+    (row) => !isScratchDraft || row.environmentId !== activeProjectRef?.environmentId,
   );
   const projectByKey = useMemo(
     () =>
@@ -50,7 +69,7 @@ export function DraftHeroHeadline({
   );
   const activeProjectKey = activeProjectRef === null ? "" : scopedProjectKey(activeProjectRef);
   const hasResolvedProject = activeProjectTitle !== null;
-  const canChooseProject = orderedProjects.length > 0;
+  const canChooseProject = orderedProjects.length > 0 || scratchChoices.length > 0;
   const shouldShowProjectMenu = canChooseProject;
 
   const projectSelector = shouldShowProjectMenu ? (
@@ -70,12 +89,7 @@ export function DraftHeroHeadline({
             if (!project || value === activeProjectKey) {
               return;
             }
-            // Changing the repo of a draft moves the typed content along:
-            // the user started writing in the wrong project, not a new task.
-            void handleNewThread(scopeProjectRef(project.environmentId, project.id), {
-              replace: true,
-              carryComposerContent: true,
-            });
+            void handleNewThread(scopeProjectRef(project.environmentId, project.id), MOVE_DRAFT);
           }}
         >
           {orderedProjects.map((project) => {
@@ -89,7 +103,18 @@ export function DraftHeroHeadline({
             );
           })}
         </MenuRadioGroup>
-        <MenuSeparator />
+        {orderedProjects.length > 0 ? <MenuSeparator /> : null}
+        {scratchChoices.map(({ environmentId, machineLabel }) => (
+          <MenuItem
+            key={environmentId}
+            onClick={() => void startScratchThread(environmentId, MOVE_DRAFT)}
+          >
+            <MessageSquareIcon />
+            <span className="min-w-0 truncate">
+              No project{machineLabel ? ` on ${machineLabel}` : null}
+            </span>
+          </MenuItem>
+        ))}
         <MenuItem onClick={openAddProject}>
           <FolderPlusIcon />
           New project
@@ -109,7 +134,9 @@ export function DraftHeroHeadline({
   return (
     <h1 className="mx-auto w-full max-w-5xl text-center font-normal text-3xl text-foreground tracking-tight sm:text-5xl">
       {hasResolvedProject ? (
-        <>What should we build in {projectSelector}?</>
+        <>
+          What should we build {isScratchDraft ? "with" : "in"} {projectSelector}?
+        </>
       ) : canChooseProject ? (
         <>{projectSelector} to start</>
       ) : (

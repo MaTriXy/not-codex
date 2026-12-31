@@ -56,11 +56,13 @@ import { useAtomValue } from "@effect/atom-react";
 import { isDesktopLocalConnectionTarget } from "../connection/desktopLocal";
 import { useDesktopLocalBootstraps } from "../connection/useDesktopLocalBootstraps";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
+import { useScratchEnvironments, useStartScratchThread } from "../hooks/useScratchThread";
 import { useClientSettings } from "../hooks/useSettings";
 import { readLocalApi } from "../localApi";
 import { desktopLocalBackendId } from "../connection/desktopLocal";
 import { filesystemEnvironment } from "../state/filesystem";
 import { projectEnvironment } from "../state/projects";
+import { isScratchProjectId } from "@notcodex/shared/path";
 import { compareMessageMatches } from "@notcodex/shared/messageSearch";
 import { useThreadMessageSearch } from "../state/queries";
 import { useEnvironmentQuery } from "../state/query";
@@ -123,6 +125,7 @@ import {
   getCommandPaletteInputPlaceholder,
   getCommandPaletteMode,
   ITEM_ICON_CLASS,
+  orderNewThreadInItems,
   RECENT_THREAD_LIMIT,
 } from "./CommandPalette.logic";
 import { resolveEnvironmentOptionLabel } from "./BranchToolbar.logic";
@@ -380,7 +383,8 @@ function OpenCommandPaletteDialog(props: {
   // Base UI highlights the row. Only crossing into or out of a browse result changes the footer.
   const [hasHighlightedBrowseItem, setHasHighlightedBrowseItem] = useState(false);
   const clientSettings = useClientSettings();
-  const ensureScratch = useAtomCommand(projectEnvironment.ensureScratch, { reportFailure: false });
+  const startScratchThread = useStartScratchThread();
+  const scratchEnvironments = useScratchEnvironments();
   const createProject = useAtomCommand(projectEnvironment.create, {
     reportFailure: false,
   });
@@ -599,27 +603,71 @@ function OpenCommandPaletteDialog(props: {
     [openProjectFromSearch, projects],
   );
 
-  const projectThreadItems = useMemo(
-    () =>
-      buildProjectActionItems({
-        projects,
-        valuePrefix: "new-thread-in",
-        shortcutCommand: "chat.new",
-        icon: renderProjectFavicon,
-        runProject: async (project) => {
-          await startNewThreadInProjectFromContext(
-            {
-              activeDraftThread,
-              activeThread: activeThread ?? undefined,
-              defaultProjectRef,
-              handleNewThread,
-            },
-            scopeProjectRef(project.environmentId, project.id),
-          );
+  // Offers the current project first, then "No project", then every other project.
+  const newThreadInItems = useMemo(() => {
+    const scratchEnvironmentIds = new Set(scratchEnvironments.map((row) => row.environmentId));
+    const projectItems = buildProjectActionItems({
+      projects: projects.filter(
+        (project) =>
+          !isScratchProjectId(project.id) || !scratchEnvironmentIds.has(project.environmentId),
+      ),
+      valuePrefix: "new-thread-in",
+      shortcutCommand: "chat.new",
+      icon: renderProjectFavicon,
+      runProject: async (project) => {
+        await startNewThreadInProjectFromContext(
+          {
+            activeDraftThread,
+            activeThread: activeThread ?? undefined,
+            defaultProjectRef,
+            handleNewThread,
+          },
+          scopeProjectRef(project.environmentId, project.id),
+        );
+      },
+    });
+    const scratchItems = scratchEnvironments.map(
+      ({ environmentId, machineLabel }): CommandPaletteActionItem => ({
+        kind: "action",
+        value: `new-thread-in:${environmentId}:scratch`,
+        searchTerms: [
+          "no project",
+          "scratch",
+          "empty",
+          "chat",
+          ...(machineLabel ? [machineLabel] : []),
+        ],
+        title: "No project",
+        description: machineLabel
+          ? `Start a thread in a separate folder on ${machineLabel}`
+          : "Start a thread in a separate folder",
+        icon: <MessageSquareIcon className={ITEM_ICON_CLASS} />,
+        keepOpen: true,
+        run: async () => {
+          if (await startScratchThread(environmentId)) setOpen(false);
         },
       }),
-    [activeDraftThread, activeThread, defaultProjectRef, handleNewThread, projects],
-  );
+    );
+    return orderNewThreadInItems({
+      projectItems,
+      scratchItems,
+      currentValue:
+        currentProjectEnvironmentId && currentProjectId
+          ? `new-thread-in:${currentProjectEnvironmentId}:${isScratchProjectId(currentProjectId) ? "scratch" : currentProjectId}`
+          : null,
+    });
+  }, [
+    activeDraftThread,
+    activeThread,
+    currentProjectEnvironmentId,
+    currentProjectId,
+    defaultProjectRef,
+    handleNewThread,
+    projects,
+    scratchEnvironments,
+    setOpen,
+    startScratchThread,
+  ]);
 
   const allThreadItems = useMemo(
     () =>
@@ -775,36 +823,7 @@ function OpenCommandPaletteDialog(props: {
           icon: <MessageSquareIcon className={ITEM_ICON_CLASS} />,
           keepOpen: true,
           run: async () => {
-            const result = await ensureScratch({ environmentId, input: {} });
-            if (result._tag === "Failure") {
-              if (!isAtomCommandInterrupted(result)) {
-                const error = squashAtomCommandFailure(result);
-                toastManager.add(
-                  stackedThreadToast({
-                    type: "error",
-                    title: "Could not open No project",
-                    description:
-                      error instanceof Error ? error.message : "Check the app data folder.",
-                  }),
-                );
-              }
-              return;
-            }
-            const opened = await settlePromise(() =>
-              handleNewThread(scopeProjectRef(environmentId, result.value.projectId)),
-            );
-            if (opened._tag === "Failure") {
-              const error = squashAtomCommandFailure(opened);
-              toastManager.add(
-                stackedThreadToast({
-                  type: "error",
-                  title: "Could not start a thread",
-                  description: error instanceof Error ? error.message : "Try again.",
-                }),
-              );
-              return;
-            }
-            setOpen(false);
+            if (await startScratchThread(environmentId)) setOpen(false);
           },
         });
       }
@@ -882,12 +901,11 @@ function OpenCommandPaletteDialog(props: {
     },
     [
       environments,
-      ensureScratch,
-      handleNewThread,
       openSourceControlSettings,
       setOpen,
       startAddProjectBrowse,
       startAddProjectClone,
+      startScratchThread,
     ],
   );
 
@@ -972,7 +990,7 @@ function OpenCommandPaletteDialog(props: {
   }, [clearOpenIntent, openAddProjectFlow, openIntent]);
 
   useLayoutEffect(() => {
-    if (openIntent?.kind !== "new-thread-in" || projectThreadItems.length === 0) {
+    if (openIntent?.kind !== "new-thread-in" || projects.length === 0) {
       return;
     }
 
@@ -980,27 +998,11 @@ function OpenCommandPaletteDialog(props: {
     setAddProjectCloneFlow(null);
     setViewStack([]);
     setQuery("");
-    const currentPrefix =
-      currentProjectEnvironmentId && currentProjectId
-        ? `new-thread-in:${currentProjectEnvironmentId}:${currentProjectId}`
-        : null;
-    const prioritized = currentPrefix
-      ? [
-          ...projectThreadItems.filter((item) => item.value === currentPrefix),
-          ...projectThreadItems.filter((item) => item.value !== currentPrefix),
-        ]
-      : projectThreadItems;
     pushPaletteView({
       addonIcon: <SquarePenIcon className={ADDON_ICON_CLASS} />,
-      groups: [{ value: "projects", label: "Projects", items: prioritized }],
+      groups: [{ value: "projects", label: "Projects", items: newThreadInItems }],
     });
-  }, [
-    clearOpenIntent,
-    currentProjectEnvironmentId,
-    currentProjectId,
-    openIntent,
-    projectThreadItems,
-  ]);
+  }, [clearOpenIntent, newThreadInItems, openIntent, projects.length]);
 
   const actionItems: Array<CommandPaletteActionItem | CommandPaletteSubmenuItem> = [];
 
@@ -1039,7 +1041,7 @@ function OpenCommandPaletteDialog(props: {
       title: "New thread in...",
       icon: <SquarePenIcon className={ITEM_ICON_CLASS} />,
       addonIcon: <SquarePenIcon className={ADDON_ICON_CLASS} />,
-      groups: [{ value: "projects", label: "Projects", items: projectThreadItems }],
+      groups: [{ value: "projects", label: "Projects", items: newThreadInItems }],
     });
   }
 
