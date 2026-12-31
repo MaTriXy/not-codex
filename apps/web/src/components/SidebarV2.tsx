@@ -15,21 +15,10 @@ import { openWorkspaceMove } from "~/state/threadWorkspace";
 import { useForkThread } from "../hooks/useForkThread";
 import { latestForkTurn, threadWorkspaceActions } from "~/state/entities";
 import { releaseComposerDraftUploads } from "../lib/composerDraftUploads";
-import { autoAnimate } from "@formkit/auto-animate";
+import { autoAnimate, type AnimationController } from "@formkit/auto-animate";
 import { useAtomValue } from "@effect/atom-react";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/unstable/reactivity";
-import {
-  DndContext,
-  PointerSensor,
-  closestCenter,
-  useSensor,
-  useSensors,
-  type DragEndEvent,
-} from "@dnd-kit/core";
-import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
-import { restrictToFirstScrollableAncestor, restrictToVerticalAxis } from "@dnd-kit/modifiers";
-import { CSS } from "@dnd-kit/utilities";
 import {
   canSnooze,
   effectiveSettled,
@@ -176,6 +165,7 @@ import {
   snoozeWakeLabel,
   type SnoozePreset,
 } from "./Sidebar.snooze";
+import { PinnedThreadTree, type ThreadDragListeners } from "./sidebar/PinnedThreadTree";
 import {
   arrangeThreadTree,
   isBlockedOnUser,
@@ -439,26 +429,6 @@ function SnoozePopoverButton(props: {
   );
 }
 
-// Subset of useSortable applied to a pinned card's root <li>. Listeners go
-// on the whole card (no dedicated handle): the pointer sensor's distance
-// constraint keeps plain clicks working, and we skip dnd-kit's aria
-// attributes since there is no keyboard sensor and the card body already
-// carries its own button semantics.
-type SortablePinnedRowBag = Pick<
-  ReturnType<typeof useSortable>,
-  "listeners" | "setNodeRef" | "transform" | "transition" | "isDragging"
->;
-
-function SortablePinnedThreadRow(props: {
-  id: string;
-  children: (bag: SortablePinnedRowBag) => ReactNode;
-}) {
-  const { listeners, setNodeRef, transform, transition, isDragging } = useSortable({
-    id: props.id,
-  });
-  return props.children({ listeners, setNodeRef, transform, transition, isDragging });
-}
-
 const SidebarDraftRow = memo(function SidebarDraftRow(props: {
   draftId: DraftId;
   session: DraftSessionState;
@@ -668,10 +638,9 @@ const SidebarV2Row = memo(function SidebarV2Row(props: {
   // live in the context menu only.
   pinningSupported: boolean;
   isPinned: boolean;
-  // Present only on pinned cards whose server supports reordering: dnd-kit
-  // sortable bag applied to the card root so the whole card drags (the
-  // pointer sensor's distance constraint keeps plain clicks working).
-  sortable?: SortablePinnedRowBag | undefined;
+  // Present only on pinned cards whose server supports reordering. They go on
+  // the card root, so the whole card drags its family (see PinnedThreadTree).
+  dragListeners?: ThreadDragListeners;
   // Place in the family tree (see arrangeThreadTree), as primitives so a
   // rebuilt tree only re-renders the rows it changed.
   treeDepth: number;
@@ -1275,26 +1244,13 @@ const SidebarV2Row = memo(function SidebarV2Row(props: {
 
   const diff = latestTurnDiff(thread);
 
-  const sortable = props.sortable;
   return (
     <li
       data-thread-item
       aria-level={treeLevel}
-      ref={sortable?.setNodeRef}
-      style={{
-        ...threadTreeIndentStyle(props.treeDepth),
-        ...(sortable
-          ? {
-              transform: CSS.Translate.toString(sortable.transform),
-              transition: sortable.transition,
-            }
-          : {}),
-      }}
-      {...(sortable?.listeners ?? {})}
-      className={cn(
-        "relative list-none py-0.5 [content-visibility:auto] [contain-intrinsic-size:auto_96px]",
-        sortable?.isDragging && "z-20 opacity-80",
-      )}
+      style={threadTreeIndentStyle(props.treeDepth)}
+      {...props.dragListeners}
+      className="relative list-none py-0.5 [content-visibility:auto] [contain-intrinsic-size:auto_96px]"
     >
       {treeLines}
       <Tooltip disabled={isOverAction}>
@@ -2425,9 +2381,6 @@ export default function SidebarV2() {
   // instead rewrites every key in the section). Keep the optimistic order
   // until every planned key is reflected in canonical state so a multi-write
   // materialization cannot visibly reshuffle between writes.
-  const pinnedDndSensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
-  );
   useEffect(() => {
     if (optimisticPinnedOrder === null) return;
     const canonical = pinnedThreads.filter((thread) =>
@@ -2502,11 +2455,8 @@ export default function SidebarV2() {
     [confirmAndUnpinThread],
   );
 
-  const handlePinnedDragEnd = useCallback(
-    (event: DragEndEvent) => {
-      const activeKey = String(event.active.id);
-      const overKey = event.over === null ? null : String(event.over.id);
-      if (overKey === null || activeKey === overKey) return;
+  const handlePinnedDrop = useCallback(
+    (activeKey: string, overKey: string) => {
       const reorderable = orderedPinnedThreads.filter((thread) =>
         reorderablePinnedKeys.has(scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))),
       );
@@ -3189,9 +3139,18 @@ export default function SidebarV2() {
     setShowJumpHints(shouldShowJumpHintsNow);
   }, [shouldShowJumpHintsNow]);
 
+  const listAnimationRef = useRef<AnimationController | null>(null);
   const attachListAutoAnimateRef = useCallback((node: HTMLUListElement | null) => {
     if (!node) return;
-    autoAnimate(node, { duration: 150, easing: "ease-out" });
+    listAnimationRef.current = autoAnimate(node, { duration: 150, easing: "ease-out" });
+  }, []);
+  // A drag already shows every row where the drop leaves it. Animating the drop as
+  // well would first throw the rows back to where they were.
+  const handlePinnedDraggingChange = useCallback((dragging: boolean) => {
+    const animation = listAnimationRef.current;
+    if (dragging) animation?.disable();
+    // After the dropped order rendered.
+    else setTimeout(() => animation?.enable());
   }, []);
 
   // New thread defaults to the project you're in (active thread's project,
@@ -3429,12 +3388,17 @@ export default function SidebarV2() {
             closeDelay={0}
             timeout={400}
           >
-            <ul ref={attachListAutoAnimateRef} role="list" className="flex flex-col gap-px">
+            <ul
+              ref={attachListAutoAnimateRef}
+              role="list"
+              // A dragged family that hangs over the end must not make the list scroll on.
+              className="flex flex-col gap-px has-[[data-dragging-family]]:overflow-y-clip"
+            >
               {(() => {
                 const renderThreadRow = (
                   row: ThreadTreeRow<EnvironmentThreadShell>,
                   section: "pinned" | "active" | "snoozed" | "settled",
-                  sortable?: SortablePinnedRowBag,
+                  dragListeners?: ThreadDragListeners,
                 ) => {
                   const { thread, key: threadKey } = row;
                   // Settled and snoozed are the ONLY things that collapse a
@@ -3477,7 +3441,7 @@ export default function SidebarV2() {
                           .threadPinning === true
                       }
                       isPinned={section === "pinned"}
-                      sortable={sortable}
+                      dragListeners={dragListeners}
                       treeDepth={row.depth}
                       treeRails={row.rails}
                       childCount={row.childCount}
@@ -3544,32 +3508,16 @@ export default function SidebarV2() {
                     routeDraftId={routeDraftIdForRows}
                     onNavigateToDraft={navigateToDraft}
                   />,
-                  <DndContext
+                  <PinnedThreadTree
                     key="pinned-dnd"
-                    sensors={pinnedDndSensors}
-                    collisionDetection={closestCenter}
-                    modifiers={[restrictToVerticalAxis, restrictToFirstScrollableAncestor]}
-                    onDragEnd={handlePinnedDragEnd}
-                  >
-                    <SortableContext
-                      items={pinnedRows
-                        .map((row) => row.key)
-                        .filter((threadKey) => reorderablePinnedKeys.has(threadKey))}
-                      strategy={verticalListSortingStrategy}
-                    >
-                      {pinnedRows.map((row) => {
-                        const threadKey = row.key;
-                        if (!reorderablePinnedKeys.has(threadKey)) {
-                          return renderThreadRow(row, "pinned");
-                        }
-                        return (
-                          <SortablePinnedThreadRow key={threadKey} id={threadKey}>
-                            {(bag) => renderThreadRow(row, "pinned", bag)}
-                          </SortablePinnedThreadRow>
-                        );
-                      })}
-                    </SortableContext>
-                  </DndContext>,
+                    rows={pinnedRows}
+                    reorderableKeys={reorderablePinnedKeys}
+                    renderRow={(row, dragListeners) =>
+                      renderThreadRow(row, "pinned", dragListeners)
+                    }
+                    onDrop={handlePinnedDrop}
+                    onDraggingChange={handlePinnedDraggingChange}
+                  />,
                 ];
                 if (pinnedThreads.length > 0) {
                   items.push(
