@@ -1134,14 +1134,11 @@ describe("provider update versions", () => {
     ).toBe("Codex v0.9.0 to v1.1.0");
   });
 
-  it("says so when the current version is unknown", () => {
-    expect(
-      formatProviderUpdateVersions({
-        ...codex,
-        version: null,
-        versionAdvisory: { ...codex.versionAdvisory, currentVersion: null },
-      }),
-    ).toBe("Codex v1.1.0 (current version unknown)");
+  it.each([null, ""])("says so when the current version is unknown (%j)", (currentVersion) => {
+    const versionAdvisory = { ...codex.versionAdvisory, currentVersion };
+    expect(formatProviderUpdateVersions({ ...codex, version: null, versionAdvisory })).toBe(
+      "Codex v1.1.0 (current version unknown)",
+    );
   });
 
   it("falls back to the name without a new version", () => {
@@ -1175,8 +1172,8 @@ describe("withoutHiddenUpdates", () => {
     const visible = withoutHiddenUpdates(groups, new Set(["env-b=codex:1.1.0"]));
 
     expect(localEnvironmentUpdateKeys(visible)).toEqual([
-      "env-a=codex:1.1.0",
-      "env-a=cursor:2.0.0",
+      "codex:1.1.0",
+      "cursor:2.0.0",
       "env-b=cursor:2.0.0",
     ]);
     expect(visible[1]!.providers).toHaveLength(2);

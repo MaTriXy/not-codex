@@ -225,7 +225,8 @@ export function formatProviderUpdateVersions(
   if (!latestVersion) {
     return name;
   }
-  const currentVersion = (provider.versionAdvisory?.currentVersion ?? provider.version)?.trim();
+  const currentVersion =
+    provider.versionAdvisory?.currentVersion?.trim() || provider.version?.trim();
   return currentVersion
     ? `${name} ${formatVersion(currentVersion)} to ${formatVersion(latestVersion)}`
     : `${name} ${formatVersion(latestVersion)} (current version unknown)`;
@@ -765,12 +766,16 @@ export function environmentGroupsWithUpdates(
   return groups.filter((group) => group.candidates.length > 0);
 }
 
-/** Dismissal key of one update in one environment. */
+/**
+ * Dismissal key of one update in one environment. The primary uses the same key
+ * as the single-environment notice, so a choice holds when WSL starts or stops.
+ */
 function environmentUpdateKey(
-  group: Pick<LocalEnvironmentUpdateGroup, "environmentId">,
+  group: Pick<LocalEnvironmentUpdateGroup, "environmentId" | "isPrimary">,
   candidate: ProviderUpdateCandidate,
 ): string {
-  return `${group.environmentId}=${providerUpdateCandidateKey(candidate)}`;
+  const updateKey = providerUpdateCandidateKey(candidate);
+  return group.isPrimary ? updateKey : `${group.environmentId}=${updateKey}`;
 }
 
 /** Dismissal keys of every update on offer across the local environments. */
@@ -793,7 +798,10 @@ export function withoutHiddenUpdates(
   return groups.map((group) => ({
     ...group,
     candidates: group.candidates.filter(
-      (candidate) => !hiddenUpdateKeys.has(environmentUpdateKey(group, candidate)),
+      (candidate) =>
+        !hiddenUpdateKeys.has(environmentUpdateKey(group, candidate)) &&
+        // Older versions also stored the primary with its environment id.
+        !hiddenUpdateKeys.has(`${group.environmentId}=${providerUpdateCandidateKey(candidate)}`),
     ),
   }));
 }

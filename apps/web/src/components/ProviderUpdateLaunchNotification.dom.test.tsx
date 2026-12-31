@@ -285,6 +285,76 @@ describe("notice with several environments", () => {
     expect(notices()).toHaveLength(1);
   });
 
+  it.each(["Later", "Skip this version"])(
+    "%s still covers the primary environment when a second one appears or leaves",
+    async (name) => {
+      state.hasSecondary = false;
+      state.providers = [provider("codex", "1.1.0")];
+      await openApp();
+      await click(name);
+      await closeApp();
+
+      // The second environment has its own copy, so only that one is offered.
+      state.hasSecondary = true;
+      await openApp();
+      expect(notices()).toHaveLength(1);
+      expect(noticeText()).toContain("WSLCodex v0.9.0 to v1.1.0");
+      expect(noticeText()).not.toContain("Windows");
+      await closeApp();
+
+      localStorage.clear();
+      await openApp();
+      await click(name === "Later" ? name : "Skip these versions");
+      await closeApp();
+      state.hasSecondary = false;
+      await openApp();
+      expect(notices()).toHaveLength(0);
+    },
+  );
+
+  it("honors a stored dismissal from an older version", async () => {
+    localStorage.setItem(STORAGE_KEY, '{"keys":["env-primary=codex:1.1.0|env-wsl=codex:1.1.0"]}');
+    await openApp();
+    expect(notices()).toHaveLength(0);
+  });
+
+  it("closes the notice when another window puts it off", async () => {
+    await openApp();
+    await act(async () => {
+      localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({
+          keys: [],
+          laterUntil: { "codex:1.1.0": start + DAY_MS, "env-wsl=codex:1.1.0": start + DAY_MS },
+        }),
+      );
+      window.dispatchEvent(new StorageEvent("storage", { key: STORAGE_KEY }));
+    });
+    await settle();
+    expect(notices()).toHaveLength(0);
+    await settle(DAY_MS);
+    expect(notices()).toHaveLength(1);
+  });
+
+  it("does not put off an update that finished before the notice was closed", async () => {
+    const updated = { ...provider("codex", "1.1.0", "1.1.0") };
+    updated.versionAdvisory = { ...updated.versionAdvisory!, status: "current" };
+    state.updateProvider.mockResolvedValue(AsyncResult.success({ providers: [updated] }));
+    await openApp();
+    await click("Update");
+    await serverSends({
+      groups: [
+        { ...group("env-primary", "Windows", [updated]), candidates: [] },
+        group("env-wsl", "WSL", [provider("codex", "1.1.0", "0.9.0")]),
+      ],
+    });
+    expect(notices()).toHaveLength(1);
+    await click("Later");
+    expect(Object.keys(JSON.parse(localStorage.getItem(STORAGE_KEY)!).laterUntil)).toEqual([
+      "env-wsl=codex:1.1.0",
+    ]);
+  });
+
   it("shows a newer version in one environment after a skip", async () => {
     await openApp();
     await click("Skip these versions");
