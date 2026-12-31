@@ -79,6 +79,13 @@ describe("resolveWindowPlacement", () => {
     });
   });
 
+  it("moves a window back when only its drag strip is off-screen", () => {
+    // 760 of 800 pixels are visible, but the display above is gone.
+    expect(resolve(saved({ position: { x: 100, y: -15 } }), { workAreas: [laptop] })).toEqual(
+      saved({ position: { x: 100, y: 25 } }),
+    );
+  });
+
   it("repairs a size that is too small or too large", () => {
     expect(resolve(saved({ width: -5, height: 0 }))).toMatchObject({ width: 840, height: 620 });
     expect(

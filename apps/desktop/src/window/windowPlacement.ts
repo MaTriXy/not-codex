@@ -14,6 +14,10 @@ const FIRST_RUN_MAX_HEIGHT = 1100;
 // A window saved at least this visible is restored untouched. The slack covers
 // the invisible resize borders that Windows includes in window bounds.
 const MIN_VISIBLE_RATIO = 0.9;
+// The strip at the top is the only place to drag the window from, so it needs
+// its own check: a window can be 90% visible with the whole strip off-screen.
+const DRAG_STRIP_HEIGHT = 40;
+const MIN_VISIBLE_DRAG_STRIP_RATIO = 0.5;
 
 export interface SavedWindowState {
   readonly width: number;
@@ -102,9 +106,12 @@ export function resolveWindowPlacement(input: {
   let display: Rectangle | null = null;
   let displayOverlap = 0;
   let visibleArea = 0;
+  const dragStrip = { ...bounds, height: DRAG_STRIP_HEIGHT };
+  let visibleDragStripArea = 0;
   for (const area of workAreas) {
     const overlap = overlapArea(bounds, area);
     visibleArea += overlap;
+    visibleDragStripArea += overlapArea(dragStrip, area);
     if (overlap > displayOverlap) {
       display = area;
       displayOverlap = overlap;
@@ -116,7 +123,8 @@ export function resolveWindowPlacement(input: {
   if (
     bounds.width >= MIN_WINDOW_WIDTH &&
     bounds.height >= MIN_WINDOW_HEIGHT &&
-    visibleArea >= bounds.width * bounds.height * MIN_VISIBLE_RATIO
+    visibleArea >= bounds.width * bounds.height * MIN_VISIBLE_RATIO &&
+    visibleDragStripArea >= bounds.width * DRAG_STRIP_HEIGHT * MIN_VISIBLE_DRAG_STRIP_RATIO
   ) {
     return {
       width: Math.round(bounds.width),
