@@ -44,6 +44,22 @@ function command(
   return result.stdout.trim();
 }
 
+/** Needs several GB and many files. `/tmp` is often in memory, so prefer `/var/tmp`. */
+function makeWorkDirectory(): string {
+  const onDisk = "/var/tmp";
+  const useDisk = !process.env.TMPDIR && NodeFS.existsSync(onDisk);
+  return NodeFS.mkdtempSync(NodePath.join(useDisk ? onDisk : NodeOS.tmpdir(), "not-codex-import-"));
+}
+
+/** Runs the pnpm version that the pin names, because Vite+ users have no `pnpm` command. */
+function installDependencies(root: string, store: string) {
+  const { packageManager } = JSON.parse(
+    NodeFS.readFileSync(NodePath.join(root, "package.json"), "utf8"),
+  ) as { packageManager: string };
+  const install = ["install", "--frozen-lockfile", "--ignore-scripts", `--store-dir=${store}`];
+  command("npx", ["--yes", packageManager.split("+")[0]!, ...install], { cwd: root });
+}
+
 function findCommit(source: string, wanted: string): string {
   if (!NodeFS.existsSync(source)) {
     log(`Cloning ${UPSTREAM_REPOSITORY} into ${source}`);
@@ -90,7 +106,7 @@ function buildTree(source: string, pin: string, date: string, directory: string)
   log(`Renamed ${report.changed} files, moved ${report.moved}, left out ${report.dropped}.`);
 
   log("Installing dependencies");
-  command("pnpm", ["install", "--frozen-lockfile", "--ignore-scripts"], { cwd: root });
+  installDependencies(root, NodePath.join(directory, "store"));
   log("Formatting, matching translations and measuring agent instructions");
   const { translations, budget } = finishTree(root);
   for (const { app, messages, rekeyed, untranslated } of translations) {
@@ -167,7 +183,7 @@ function main() {
   const ref = `refs/heads/${values.branch}`;
   const parent = git(["rev-parse", "--verify", "-q", ref], { allowFailure: true });
 
-  const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "not-codex-import-"));
+  const directory = makeWorkDirectory();
   try {
     log(`Importing T3 Code ${pin} (${date})`);
     const root = buildTree(source, pin, date, directory);

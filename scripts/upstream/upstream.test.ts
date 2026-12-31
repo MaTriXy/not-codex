@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { comparableMessage, matchCatalogKeys, readMeasuredBudget } from "./finish.ts";
+import { OPAQUE_IDENTITIES } from "./config.ts";
 import { compareWithHooks } from "./hooks.ts";
 import { findLeftoversInText } from "./leftovers.ts";
 import { mapPath, mapSourceFile, mapText } from "./rename.ts";
@@ -63,6 +64,14 @@ describe("rename", () => {
     );
   });
 
+  it("replaces T3's logo in the SVG and in the Android notation", () => {
+    const svg = OPAQUE_IDENTITIES.find(([from]) => from.startsWith("M33.4509 93V47.56"))!;
+    expect(mapText(`<path d="${svg[0]}"/>`)).toBe(`<path d="${svg[1]}"/>`);
+    const android = svg[0].replace(/([\d.]+) ([\d.]+)/g, "$1,$2");
+    expect(android).toContain("M33.4509,93V47.56");
+    expect(mapText(`android:pathData="${android}"`)).toBe(`android:pathData="${svg[1]}"`);
+  });
+
   it("maps paths, but not the paths of vendored and patched packages", () => {
     expect(mapPath("packages/contracts/src/t3ProjectFile.ts")).toBe(
       "packages/contracts/src/notCodexProjectFile.ts",
@@ -110,6 +119,10 @@ describe("leftovers", () => {
     ["pk_live_Y2xlcmsudDMuY29kZXMk", "T3's Clerk key"],
     ["appleTeamId: ARK85ZXQ4Z", "T3's Apple team"],
     ["com.t3tools.t3code", "a T3 app id"],
+    ['android:pathData="M33.4509,93V47.56H15.5309V37"', "the T3 logo"],
+    ["printf '██████████ ████████ '", "the T3 logo"],
+    // Any other Clerk key, such as a new one of T3.
+    [`pk_live_${btoa("clerk.t3.example$")}`, "a Clerk key that is not ours"],
   ])("reports %s", (source, reason) => {
     expect(findLeftoversInText("apps/web/src/a.ts", source).join("\n")).toContain(reason);
   });

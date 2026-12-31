@@ -43,6 +43,8 @@ export const DROPPED_PATHS: readonly RegExp[] = [
   /^apps\/mobile\/assets\/(?:splash\/welcome-(?:dark|light)\.png|welcome\.jpg)$/,
   /^apps\/mobile\/assets\/welcome-motion\/(?:light\/)?mark\.png$/,
   /^apps\/mobile-nitro\/android\/app\/src\/main\/res\/drawable-nodpi\/ic_launcher_foreground\.png$/,
+  // Screenshots that show the T3 logo.
+  /^docs\/user\/images\/[^/]+\.webp$/,
 ];
 
 /** The dropped files that are drawings of the T3 brand. */
@@ -53,6 +55,7 @@ export const ARTWORK_PATHS: readonly RegExp[] = [
   /^apps\/mobile\/assets\/(?:android-(?:icon-(?:foreground|mark|background-\w+)|notification-icon)|splash\/welcome-(?:dark|light)|welcome-motion\/(?:light\/)?mark)\.png$/,
   /^apps\/mobile\/assets\/welcome\.jpg$/,
   /^apps\/mobile-nitro\/android\/app\/src\/main\/res\/drawable-nodpi\/ic_launcher_foreground\.png$/,
+  /^docs\/user\/images\/[^/]+\.webp$/,
 ];
 
 /** Files copied byte for byte: licenses, patches to other packages, and fork tarballs. */
@@ -94,6 +97,10 @@ export const KEPT_NAMES: readonly KeptName[] = [
     reason: "T3 Chat is another product. The relay can link an account of it.",
   },
   { pattern: /-with-t3-chat\b/, reason: "Link to a heading that names T3 Chat." },
+  {
+    pattern: /\bt3dotgg\b/,
+    reason: "GitHub account of a person, in links and in the source of evals.",
+  },
   { pattern: /t3\.gg\b/, reason: "Address of a third party in test data." },
   {
     pattern: /T3SplitDisplayModeChanged|\bic_t3_\w+/,
@@ -129,6 +136,9 @@ const T3_GLYPH =
 const NOT_CODEX_GLYPH =
   "M44.35 37H71.7A4.5 4.5 0 0 1 76.2 41.5V44.6A1 1 0 0 1 75.2 45.6H61.9A4.2 4.2 0 0 0 57.7 49.8V61.15A1 1 0 0 1 56.7 62.15H41.85A2 2 0 0 1 39.85 60.15V41.5A4.5 4.5 0 0 1 44.35 37ZM63.25 47.05H76.7A0.9 0.9 0 0 0 77.6 46.15A0.7 0.7 0 0 1 78.3 45.45H83.15A4 4 0 0 1 87.15 49.45V82.45A6 6 0 0 1 81.15 88.45H70.8A1 1 0 0 1 69.8 87.45V75.05A3.2 3.2 0 0 0 66.6 71.85H62.05A2.8 2.8 0 0 1 59.25 69.05V51.05A4 4 0 0 1 63.25 47.05ZM42.1 63.7H57.6V69.5A4 4 0 0 0 61.6 73.5H64.6A3.75 3.75 0 0 1 68.35 77.25V89.96A4 4 0 0 1 64.35 93.96H42.1A4 4 0 0 1 38.1 89.96V67.7A4 4 0 0 1 42.1 63.7ZM45.85 75.6V77.7L50.1 80.5L45.85 83.3V85.6L53.3 80.9V80.1ZM53.4 84.87V86.75H61.05V84.87Z";
 
+/** Android drawings write a comma inside each pair of coordinates. */
+const asAndroidPath = (path: string) => path.replace(/(-?[\d.]+) (-?[\d.]+)/g, "$1,$2");
+
 const T3_ANDROID_CERTIFICATES = [
   "B9:F5:1E:D5:A7:6C:D1:86:C9:51:08:F2:19:91:B7:D5:3A:58:FD:A9:83:12:A9:E3:53:E2:1A:59:B2:42:03:B6",
   "BE:B8:BD:67:53:2F:12:95:0A:30:62:88:91:C1:2F:D0:CF:20:28:C3:81:5D:6D:31:45:E7:5A:AF:24:A2:8F:18",
@@ -153,6 +163,7 @@ export const OPAQUE_IDENTITIES: readonly (readonly [from: string, to: string])[]
   ],
   ["https://discord.gg/jn4EGJjrvv", "https://github.com/matrixy/not-codex/issues"], // T3's community
   [T3_GLYPH, NOT_CODEX_GLYPH],
+  [asAndroidPath(T3_GLYPH), NOT_CODEX_GLYPH],
 ];
 
 export interface NameRule {
@@ -268,6 +279,29 @@ export const SHORT_NAME_RULES: readonly NameRule[] = [
   rule(/(?<![A-Za-z0-9])(?!(?<=[^\\]\\)t3\\t)t3(?![A-Za-z0-9])/g, "notcodex"),
 ];
 
+const T3_BANNER_SH = `  printf '  %s\\n' '██████████ ████████ ' >&2
+  printf '  %s\\n' '    ███       ▄██▀       Not Codex' >&2
+  printf '  %s%s     %sCLI installer%s\\n' '    ███       ████▄ ' "$reset" "$muted" "$reset$bold" >&2
+  printf '  %s\\n' '    ███    ▄     ███' >&2
+  printf '  %s\\n' '    ███    ███████▀ ' >&2
+`;
+const NOT_CODEX_BANNER_SH = `  printf '  %s\\n' '██▄       ' >&2
+  printf '  %s\\n' '  ▀█▄          Not Codex' >&2
+  printf '  %s%s     %sCLI installer%s\\n' '  ▄█▀     ' "$reset" "$muted" "$reset$bold" >&2
+  printf '  %s\\n' '██▀  █████' >&2
+`;
+const T3_BANNER_PS1 = `    "########## ######## ",
+    "    ###       _##^  ",
+    "    ###       ####_ ",
+    "    ###    _     ###",
+    "    ###    #######^ "
+`;
+const NOT_CODEX_BANNER_PS1 = `    "##_       ",
+    "  ^#_     ",
+    "  _#^     ",
+    "##^  #####"
+`;
+
 /** Exact edits that a name rule cannot make. A count that does not match stops the import, so a redesign is noticed. */
 export const IDENTITY_EDITS: readonly {
   readonly file: string;
@@ -283,11 +317,56 @@ export const IDENTITY_EDITS: readonly {
     to: '{"Not Codex"}',
   },
   {
+    // Our square mark cannot be read at the height of one capital letter.
+    file: "apps/web/src/components/sidebar/SidebarChrome.tsx",
+    count: 1,
+    from: '<NotCodexWordmark aria-label="Not Codex" className="h-[1cap] w-auto shrink-0" />',
+    to: '<NotCodexWordmark aria-hidden className="h-4 w-auto shrink-0 self-center" />',
+  },
+  {
     file: "apps/web/src/components/ui/standalone-page.tsx",
     count: 1,
     from: `{/* oxlint-disable-next-line notcodex/no-untranslated-copy -- product wordmark */}
           <span className="text-lg font-medium tracking-tight">Code<`,
     to: '<span className="text-lg font-medium tracking-tight">Not Codex<',
+  },
+  // Upstream draws its logo and then the word "Code". Our name needs both words.
+  {
+    file: "apps/mobile/src/components/CompactBrandTitle.tsx",
+    count: 1,
+    from: 'WORDMARK_SUFFIX = "Code"',
+    to: 'WORDMARK_SUFFIX = "Not Codex"',
+  },
+  {
+    file: "apps/mobile-nitro/Modules/NotCodexUIKit/ios/HybridNavigationBarItems.swift",
+    count: 2,
+    from: '"Code"',
+    to: '"Not Codex"',
+  },
+  {
+    file: "apps/mobile-nitro/Modules/NotCodexUIKit/android/src/main/java/com/margelo/nitro/app/notcodexuikit/HybridNavigationBarItems.kt",
+    count: 1,
+    from: 'text = "Code"',
+    to: 'text = "Not Codex"',
+  },
+  {
+    file: "apps/web/src/components/wrapped/shareCard.ts",
+    count: 1,
+    from: 'text(codeX, nameBase, "Code"',
+    to: 'text(codeX, nameBase, "Not Codex"',
+  },
+  // The installers print the T3 logo in block characters. Ours print a command prompt.
+  {
+    file: "scripts/install.sh",
+    count: 1,
+    from: T3_BANNER_SH,
+    to: NOT_CODEX_BANNER_SH,
+  },
+  {
+    file: "scripts/install.ps1",
+    count: 1,
+    from: T3_BANNER_PS1,
+    to: NOT_CODEX_BANNER_PS1,
   },
   {
     // One line, so that the lint comment above it still applies.
@@ -350,6 +429,11 @@ export const DENIED: readonly (KeptName & {
   readonly allowedInAttribution?: true;
 })[] = [
   { pattern: /pk_live_Y2xlcmsudDMuY29kZXMk/, reason: "T3's Clerk key" },
+  // A key is the Base64 form of its host. These two are clerk.notcodex.bpro.dev and clerk.invalid.
+  {
+    pattern: /pk_live_(?!Y2xlcmsu(?:bm90Y29kZXguYnByby5kZXYk|aW52YWxpZCQ=))[A-Za-z0-9+/=]{12,}/,
+    reason: "a Clerk key that is not ours",
+  },
   { pattern: /hzxSgY2cH10sDU2r/, reason: "T3's Clerk OAuth client" },
   { pattern: /d763fcb8-d37c-41ea-a773-b54a0ab4a454/, reason: "T3's Expo project" },
   { pattern: /ARK85ZXQ4Z/, reason: "T3's Apple team" },
@@ -369,7 +453,8 @@ export const DENIED: readonly (KeptName & {
     reason: "T3's repository",
     allowedInAttribution: true,
   },
-  { pattern: /M33\.4509 93V47\.56H15\.5309/, reason: "the T3 logo" },
+  { pattern: /M\s*33\.4509[\s,]+93\s*V\s*47\.56/, reason: "the T3 logo" },
+  { pattern: /█{10} █{8}|#{10} #{8}/, reason: "the T3 logo in block characters" },
 ];
 
 /** The import tool itself. */

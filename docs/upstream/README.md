@@ -17,7 +17,7 @@ Not Codex is built on [T3 Code](https://github.com/pingdotgg/t3code), which is M
 
 ## Import a newer pin
 
-You need Git, the Node version of the new pin and about 5 GB of free space in the temporary folder.
+You need Git, the Node version of the new pin and about 6 GB of free space in the temporary folder (`TMPDIR`, else `/var/tmp`).
 
 ```sh
 vp run upstream:import latest          # or a full T3 Code commit; writes vendor/t3code
