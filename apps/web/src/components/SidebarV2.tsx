@@ -1346,7 +1346,14 @@ const SidebarV2Row = memo(function SidebarV2Row(props: {
                   />
                 )
               ) : null}
-              <span className="relative ml-auto flex h-5 min-w-8 shrink-0 items-center justify-end pl-1 text-xs">
+              {/* The hover actions are wider than the time they replace, so a
+                  row with a fold arrow or a pin reserves their full width. */}
+              <span
+                className={cn(
+                  "relative ml-auto flex h-5 shrink-0 items-center justify-end pl-1 text-xs",
+                  treeToggle !== null || props.isPinned ? "min-w-24" : "min-w-8",
+                )}
+              >
                 <span
                   className={cn(
                     "tabular-nums text-muted-foreground/65 transition-opacity",
