@@ -4,7 +4,14 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import { ARTWORK_FILE, ATTRIBUTION_FILES, DENIED, TABLE_FILES, VERBATIM_FILES } from "./config.ts";
+import {
+  ARTWORK_FILE,
+  ATTRIBUTION_FILES,
+  DENIED,
+  DENIED_IN_APP,
+  TABLE_FILES,
+  VERBATIM_FILES,
+} from "./config.ts";
 import { mapPath, mapSourceFile } from "./rename.ts";
 
 const matches = (patterns: readonly RegExp[], path: string) =>
@@ -33,6 +40,15 @@ export function findLeftoversInText(path: string, source: string): string[] {
     found.push(`${path}:${index + 1} has a T3 name: ${excerpt}`);
   });
   return found;
+}
+
+/** What our layer removed from this file and what must not come back. */
+export function findDeniedInApp(path: string, source: string): string[] {
+  const lines = source.split("\n");
+  return DENIED_IN_APP.flatMap(({ pattern, reason, files }) => {
+    const index = files.test(path) ? lines.findIndex((line) => pattern.test(line)) : -1;
+    return index < 0 ? [] : [`${path}:${index + 1} has ${reason}`];
+  });
 }
 
 export function findLeftovers(root: string, files: readonly string[]): string[] {

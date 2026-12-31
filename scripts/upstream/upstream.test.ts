@@ -3,7 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { comparableMessage, matchCatalogKeys, readMeasuredBudget } from "./finish.ts";
 import { OPAQUE_IDENTITIES } from "./config.ts";
 import { compareWithHooks } from "./hooks.ts";
-import { findLeftoversInText } from "./leftovers.ts";
+import { findDeniedInApp, findLeftoversInText } from "./leftovers.ts";
 import { mapPath, mapSourceFile, mapText } from "./rename.ts";
 
 describe("rename", () => {
@@ -79,6 +79,13 @@ describe("rename", () => {
     expect(mapPath("patches/react-native-t3.patch")).toBe("patches/react-native-t3.patch");
   });
 
+  it("points addresses that nobody of ours owns to our site or an example", () => {
+    expect(mapText("s.homepage = 'https://t3tools.com'")).toBe(
+      "s.homepage = 'https://notcodex.bpro.dev'",
+    );
+    expect(mapSourceFile("ssh/tunnel.ts", "run-t3.sh")).toBe("run-notcodex.sh");
+  });
+
   it("leaves integrity hashes in the lockfile alone", () => {
     const line = "    resolution: {integrity: sha512-t3codeT3Code==}";
     expect(mapSourceFile("pnpm-lock.yaml", line)).toBe(line);
@@ -132,6 +139,17 @@ describe("leftovers", () => {
     expect(findLeftoversInText("README.md", origin)).toEqual([]);
     expect(findLeftoversInText("apps/web/src/a.ts", origin)).not.toEqual([]);
     expect(findLeftoversInText("README.md", "ARK85ZXQ4Z")).not.toEqual([]);
+  });
+});
+
+describe("offers that the layer removed", () => {
+  it("reports T3 Chat in app source, but not in tests or the relay", () => {
+    const source = "<T>Upgrade on T3 Chat</T>";
+    expect(findDeniedInApp("apps/web/src/components/a.tsx", source)).toEqual([
+      "apps/web/src/components/a.tsx:1 has an offer of T3 Chat",
+    ]);
+    expect(findDeniedInApp("apps/web/src/components/a.test.tsx", source)).toEqual([]);
+    expect(findDeniedInApp("infra/relay/src/worker.ts", source)).toEqual([]);
   });
 });
 

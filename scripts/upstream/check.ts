@@ -8,9 +8,9 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import { ARTWORK_FILE, PIN_FILE, PIN_TRAILER } from "./config.ts";
+import { ARTWORK_FILE, DENIED_IN_APP, PIN_FILE, PIN_TRAILER } from "./config.ts";
 import { compareWithHooks, type HookGroup } from "./hooks.ts";
-import { findLeftovers } from "./leftovers.ts";
+import { findDeniedInApp, findLeftovers } from "./leftovers.ts";
 
 const root = NodePath.resolve(import.meta.dirname, "../..");
 const git = (...args: string[]) =>
@@ -42,7 +42,18 @@ function checkHooks(): string[] {
 }
 
 const files = list(git("ls-files", "--cached", "--others", "--exclude-standard", "-z"));
-const problems = [...findLeftovers(root, files), ...checkHooks()];
+const checkedInApp = files.filter(
+  (path) =>
+    DENIED_IN_APP.some((rule) => rule.files.test(path)) &&
+    NodeFS.existsSync(NodePath.join(root, path)),
+);
+const problems = [
+  ...findLeftovers(root, files),
+  ...checkedInApp.flatMap((path) =>
+    findDeniedInApp(path, NodeFS.readFileSync(NodePath.join(root, path), "utf8")),
+  ),
+  ...checkHooks(),
+];
 if (problems.length > 0) {
   process.stderr.write(`${problems.join("\n")}\n\n${problems.length} problem(s). `);
   process.stderr.write("See docs/upstream/README.md.\n");
