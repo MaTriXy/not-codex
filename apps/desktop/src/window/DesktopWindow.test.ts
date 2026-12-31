@@ -385,7 +385,8 @@ describe("DesktopWindow", () => {
         assert.equal(fakeWindow.maximize.mock.calls.length, 0);
 
         const readyToShow = fakeWindow.once.mock.calls.find(([name]) => name === "ready-to-show");
-        (readyToShow?.[1] as () => void)();
+        if (!readyToShow) return yield* Effect.die("reveal listener was not registered");
+        (readyToShow[1] as () => void)();
         assert.equal(fakeWindow.maximize.mock.calls.length, 1);
       }).pipe(Effect.provide(layer));
     }),
