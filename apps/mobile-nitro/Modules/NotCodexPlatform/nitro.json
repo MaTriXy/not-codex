@@ -1,0 +1,12 @@
+{
+  "environment": "bare",
+  "cxxNamespace": ["app", "notcodexplatform"],
+  "apple": {
+    "moduleName": "NotCodexPlatform"
+  },
+  "android": {
+    "namespace": ["app", "notcodexplatform"],
+    "cxxLibName": "NotCodexPlatform"
+  },
+  "ignorePaths": ["**/node_modules", "**/.build", "**/.swiftpm"]
+}

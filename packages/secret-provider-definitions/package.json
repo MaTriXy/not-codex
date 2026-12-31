@@ -1,0 +1,12 @@
+{
+  "name": "@notcodex/secret-provider-definitions",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./registry": "./src/registry.ts"
+  },
+  "dependencies": {
+    "@notcodex/secret-provider-core": "workspace:*",
+    "@notcodex/secret-provider-onepassword": "workspace:*"
+  }
+}

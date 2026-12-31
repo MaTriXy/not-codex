@@ -1,0 +1,20 @@
+{
+  "name": "@notcodex/source-control-definitions",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./registry": "./src/registry.ts"
+  },
+  "dependencies": {
+    "@notcodex/source-control-azure-devops": "workspace:*",
+    "@notcodex/source-control-bitbucket": "workspace:*",
+    "@notcodex/source-control-bitbucket-data-center": "workspace:*",
+    "@notcodex/source-control-core": "workspace:*",
+    "@notcodex/source-control-cursor-origin": "workspace:*",
+    "@notcodex/source-control-forgejo": "workspace:*",
+    "@notcodex/source-control-gitcafe": "workspace:*",
+    "@notcodex/source-control-github": "workspace:*",
+    "@notcodex/source-control-gitlab": "workspace:*",
+    "@notcodex/source-control-tanstack-source": "workspace:*"
+  }
+}

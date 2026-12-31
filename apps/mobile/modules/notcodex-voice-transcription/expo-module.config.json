@@ -1,0 +1,10 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["NotCodexVoiceTranscriptionModule"],
+    "podspecPath": "ios/NotCodexVoiceTranscription.podspec"
+  },
+  "android": {
+    "modules": ["expo.modules.notcodexvoicetranscription.NotCodexVoiceTranscriptionModule"]
+  }
+}

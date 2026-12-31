@@ -1,0 +1,34 @@
+{
+  "name": "@notcodex/provider-cursor",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./client": "./src/client.ts",
+    "./settings": "./src/settings.ts",
+    "./server": "./src/server.ts",
+    "./testing": "./src/testing.ts",
+    "./server/CursorAgentSdk": "./src/server/CursorAgentSdk.ts",
+    "./server/CursorAgentSdkProcessRunner": "./src/server/CursorAgentSdkProcessRunner.ts",
+    "./server/worker": "./src/server/CursorAgentSdkWorker.ts",
+    "./server/accountUsage": "./src/server/accountUsage.ts",
+    "./server/CursorAccountReader": "./src/server/CursorAccountReader.ts",
+    "./server/CursorUsageAccounts": "./src/server/CursorUsageAccounts.ts",
+    "./server/CursorSdk": "./src/server/CursorSdk.ts"
+  },
+  "dependencies": {
+    "@cursor/sdk": "1.7.0",
+    "@notcodex/contracts": "workspace:*",
+    "@notcodex/provider-core": "workspace:*",
+    "@notcodex/shared": "workspace:*",
+    "effect": "catalog:",
+    "jsonc-parser": "catalog:",
+    "yaml": "catalog:"
+  },
+  "devDependencies": {
+    "@effect/platform-node": "catalog:",
+    "@effect/vitest": "catalog:",
+    "@notcodex/provider-testing": "workspace:*",
+    "@types/node": "catalog:",
+    "vite-plus": "catalog:"
+  }
+}

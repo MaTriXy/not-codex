@@ -1,0 +1,20 @@
+{
+  "$schema": "https://nitro.margelo.com/nitro.schema.json",
+  "cxxNamespace": ["notcodexhighlights"],
+  "ios": {
+    "iosModuleName": "NotCodexHighlightsNative"
+  },
+  "android": {
+    "androidNamespace": ["notcodexhighlights"],
+    "androidCxxLibName": "notcodexhighlights"
+  },
+  "autolinking": {
+    "NotCodexHighlights": {
+      "all": {
+        "language": "c++",
+        "implementationClassName": "HybridNotCodexHighlights"
+      }
+    }
+  },
+  "ignorePaths": ["node_modules", "Vendor"]
+}

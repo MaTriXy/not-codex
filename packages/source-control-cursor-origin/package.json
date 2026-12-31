@@ -1,0 +1,22 @@
+{
+  "name": "@notcodex/source-control-cursor-origin",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./shared/definition": "./src/shared/definition.ts",
+    "./server/driver": "./src/server/driver.ts"
+  },
+  "dependencies": {
+    "@effect/platform-node": "catalog:",
+    "@notcodex/contracts": "workspace:*",
+    "@notcodex/provider-core": "workspace:*",
+    "@notcodex/shared": "workspace:*",
+    "@notcodex/source-control-core": "workspace:*",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@effect/vitest": "catalog:",
+    "@types/node": "catalog:",
+    "vite-plus": "catalog:"
+  }
+}
