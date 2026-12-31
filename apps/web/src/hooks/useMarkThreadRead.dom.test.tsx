@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 import { hasUnseenCompletion } from "../components/Sidebar.logic";
 import { useDocumentActive } from "../lib/documentActivity";
-import { useUiStateStore } from "../uiStateStore";
+import { isThreadMarkedUnread, useUiStateStore } from "../uiStateStore";
 import { useMarkThreadRead } from "./useMarkThreadRead";
 
 const requestedAt = "2026-01-01T10:00:00.000Z";
@@ -75,6 +75,22 @@ describe("useMarkThreadRead", () => {
     render("b", finished);
     render("a", finished);
     expect(isDone("a")).toBe(false);
+  });
+
+  it("reads a thread marked unread again after a visit to one that is still running", () => {
+    render("a", finished);
+    act(() => useUiStateStore.getState().markThreadUnread("a", completedAt));
+    render("b", running);
+    render("a", finished);
+    expect(isDone("a")).toBe(false);
+  });
+
+  it("tells an explicit Mark unread from a completion that was not read yet", () => {
+    expect(isThreadMarkedUnread(requestedAt, completedAt)).toBe(false);
+    render("a", finished);
+    expect(isThreadMarkedUnread(visits().a, completedAt)).toBe(false);
+    act(() => useUiStateStore.getState().markThreadUnread("a", completedAt));
+    expect(isThreadMarkedUnread(visits().a, completedAt)).toBe(true);
   });
 });
 

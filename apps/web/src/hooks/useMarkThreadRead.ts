@@ -23,6 +23,11 @@ export function useMarkThreadRead(input: {
   // the window would undo an explicit "Mark unread" on the open thread.
   const lastReadRef = useRef<string | null>(null);
 
+  // Opening another thread ends the reading, even one with nothing to read yet.
+  useEffect(() => {
+    lastReadRef.current = null;
+  }, [threadKey]);
+
   useEffect(() => {
     if (threadKey === null || !documentActive) return;
     const { markThreadVisited, threadLastVisitedAtById } = useUiStateStore.getState();
@@ -34,9 +39,8 @@ export function useMarkThreadRead(input: {
       }
       return;
     }
-    const reading = `${threadKey}@${completedAt}`;
-    if (lastReadRef.current === reading) return;
-    lastReadRef.current = reading;
+    if (lastReadRef.current === completedAt) return;
+    lastReadRef.current = completedAt;
     markThreadVisited(threadKey, completedAt);
   }, [completedAt, documentActive, requestedAt, threadKey]);
 }

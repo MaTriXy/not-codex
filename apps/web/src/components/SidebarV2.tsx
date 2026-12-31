@@ -111,7 +111,11 @@ import {
   buildSidebarProjectSnapshots,
   type SidebarProjectSnapshot,
 } from "../sidebarProjectGrouping";
-import { legacyProjectCwdPreferenceKey, useUiStateStore } from "../uiStateStore";
+import {
+  isThreadMarkedUnread,
+  legacyProjectCwdPreferenceKey,
+  useUiStateStore,
+} from "../uiStateStore";
 import { useThreadSelectionStore } from "../threadSelectionStore";
 import { requestThreadArchiveConfirmation, useThreadActions } from "../hooks/useThreadActions";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
@@ -724,7 +728,10 @@ const SidebarV2Row = memo(function SidebarV2Row(props: {
   // flag must not light up every historical thread as unread.
   // The open thread is read as its run ends (see useMarkThreadRead), so it must
   // not paint "Done" for the frame before that lands. Same focus rule as there.
-  const isBeingRead = useDocumentActive(props.isActive);
+  // An explicit "Mark unread" on the open thread still shows at once.
+  const isBeingRead =
+    useDocumentActive(props.isActive) &&
+    !isThreadMarkedUnread(lastVisitedAt, thread.latestTurn?.completedAt);
   const isUnread = !isBeingRead && hasUnseenCompletion({ ...thread, lastVisitedAt });
   const status = resolveSidebarV2Status(thread);
   // A woken thread reappears at its original position (the sort is
