@@ -2,6 +2,7 @@ import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@no
 import { describe, expect, it } from "vite-plus/test";
 import { deriveProviderInstanceEntries } from "../../providerInstances";
 import {
+  contextUsageTone,
   formatContextWindowCompactionMessage,
   hasAvailableClaudeCompactionProvider,
   hasDismissedResumeCompaction,
@@ -75,6 +76,19 @@ describe("hasAvailableClaudeCompactionProvider", () => {
         lockedInstanceId: originalInstanceId,
       }),
     ).toBe(true);
+  });
+});
+
+describe("contextUsageTone", () => {
+  it.each([
+    [0, "normal"],
+    [79.9, "normal"],
+    [80, "warning"],
+    [89.9, "warning"],
+    [90, "critical"],
+    [100, "critical"],
+  ] as const)("maps %s%% to %s", (percentage, tone) => {
+    expect(contextUsageTone(percentage)).toBe(tone);
   });
 });
 

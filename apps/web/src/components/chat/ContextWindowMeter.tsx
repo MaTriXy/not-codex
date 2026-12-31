@@ -6,7 +6,17 @@ import {
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Button } from "../ui/button";
 import { Minimize2Icon } from "lucide-react";
-import { formatContextWindowCompactionMessage } from "./ContextWindowMeter.logic";
+import {
+  contextUsageTone,
+  type ContextUsageTone,
+  formatContextWindowCompactionMessage,
+} from "./ContextWindowMeter.logic";
+
+const USAGE_TONE_COLORS: Record<ContextUsageTone, string> = {
+  normal: "var(--info)",
+  warning: "var(--warning)",
+  critical: "var(--destructive)",
+};
 
 function formatPercentage(value: number | null): string | null {
   if (value === null || !Number.isFinite(value)) {
@@ -33,8 +43,11 @@ export function ContextWindowMeter(props: {
   const dashOffset = circumference - (normalizedPercentage / 100) * circumference;
   const totalProcessedTokens = usage.totalProcessedTokens ?? null;
   const showTotalProcessed = totalProcessedTokens !== null && totalProcessedTokens > 0;
-  const isOverloaded = normalizedPercentage > 90;
-  const usageColor = isOverloaded ? "var(--color-red-500)" : "var(--color-blue-500)";
+  const usageColor = USAGE_TONE_COLORS[contextUsageTone(normalizedPercentage)];
+  const { effectiveMaxTokens } = usage;
+  const maxTokens = usage.maxTokens ?? null;
+  const compactsBeforeModelLimit =
+    maxTokens !== null && effectiveMaxTokens !== null && effectiveMaxTokens < maxTokens;
 
   return (
     <Popover>
@@ -51,8 +64,10 @@ export function ContextWindowMeter(props: {
               "focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background",
             )}
             aria-label={
-              usage.maxTokens !== null && usedPercentage
-                ? `Context window ${usedPercentage} used`
+              effectiveMaxTokens !== null && usedPercentage
+                ? compactsBeforeModelLimit
+                  ? `Context ${usedPercentage} of the automatic compaction limit used`
+                  : `Context window ${usedPercentage} used`
                 : `Context window ${formatContextWindowTokens(usage.usedTokens)} tokens used`
             }
           >
@@ -91,13 +106,13 @@ export function ContextWindowMeter(props: {
         <div className="flex flex-col gap-2 p-3">
           <div className="flex items-center justify-between gap-3">
             <div className="font-medium text-muted-foreground text-xs">Context Window</div>
-            {usage.maxTokens !== null && usedPercentage ? (
+            {effectiveMaxTokens !== null && usedPercentage ? (
               <div className="text-[11px] tabular-nums text-muted-foreground/70">
                 <span>{usedPercentage}</span>
                 <span className="mx-1">·</span>
                 <span>
                   {formatContextWindowTokens(usage.usedTokens)}/
-                  {formatContextWindowTokens(usage.maxTokens ?? null)}
+                  {formatContextWindowTokens(effectiveMaxTokens)}
                 </span>
               </div>
             ) : (
@@ -106,7 +121,7 @@ export function ContextWindowMeter(props: {
               </div>
             )}
           </div>
-          {usage.maxTokens !== null ? (
+          {effectiveMaxTokens !== null ? (
             <div
               className="h-1.5 w-full overflow-hidden rounded-full bg-muted/60"
               role="progressbar"
@@ -119,6 +134,14 @@ export function ContextWindowMeter(props: {
                 className="h-full rounded-full transition-[width,background-color] duration-500 ease-out motion-reduce:transition-none"
                 style={{ width: `${normalizedPercentage}%`, backgroundColor: usageColor }}
               />
+            </div>
+          ) : null}
+          {compactsBeforeModelLimit ? (
+            <div className="flex items-center justify-between gap-3 text-[11px] leading-4">
+              <span className="text-muted-foreground/60">Model limit</span>
+              <span className="font-medium tabular-nums text-muted-foreground/80">
+                {formatContextWindowTokens(maxTokens)}
+              </span>
             </div>
           ) : null}
           {showTotalProcessed ? (

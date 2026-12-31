@@ -52,11 +52,8 @@ import {
 } from "../../session-logic";
 import { type TurnDiffSummary } from "../../types";
 import { summarizeTurnDiffStats } from "../../lib/turnDiffTree";
-import {
-  getRenderablePatch,
-  resolveDiffThemeName,
-  resolveFileDiffPath,
-} from "../../lib/diffRendering";
+import { getRenderablePatch, resolveFileDiffPath } from "../../lib/diffRendering";
+import { resolveDiffThemeName } from "../../lib/codeTheme";
 import ChatMarkdown from "../ChatMarkdown";
 import {
   BotIcon,

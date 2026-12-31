@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { getThemeColorsForMode, themeColorToHex, THEME_FILE_VERSION } from "./themePalette";
+import {
+  getThemeColorsForMode,
+  MIN_SELECTION_CONTRAST,
+  themeColorToHex,
+  THEME_FILE_VERSION,
+} from "./themePalette";
 import {
   isVsCodeThemeFile,
   pairVsCodeThemes,
@@ -148,6 +153,29 @@ describe("VS Code theme import", () => {
       contrastRatio(theme.colors.terminalForeground, theme.colors.terminalBackground),
     ).toBeGreaterThanOrEqual(4.5);
   });
+
+  it.each([
+    ["dark", "#101010", "#2a2a2a"],
+    ["light", "#ffffff", "#e4e4e4"],
+    // A menu from the other end of the scale than the editor.
+    ["dark", "#101010", "#f4f4f4"],
+  ])(
+    "keeps the derived highlight visible on a %s file's own menu surface",
+    (type, editor, menu) => {
+      const { colors } = parseVsCodeThemeFile({
+        name: "Own menu",
+        type,
+        colors: { "editor.background": editor, "menu.background": menu },
+      });
+      expect(asHex(colors.surfaceOverlay)).toBe(menu);
+      expect(contrastRatio(colors.accentSurface, menu)).toBeGreaterThanOrEqual(
+        MIN_SELECTION_CONTRAST,
+      );
+      expect(
+        contrastRatio(colors.accentSurfaceForeground, colors.accentSurface),
+      ).toBeGreaterThanOrEqual(4.5);
+    },
+  );
 
   it("reads wide-gamut color() notation", () => {
     // Themes authored for P3 displays (the shipped Pierre "vibrant" pair) use

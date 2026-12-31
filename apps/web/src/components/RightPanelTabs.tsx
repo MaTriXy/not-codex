@@ -34,6 +34,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { faviconUrlForOrigin } from "~/lib/favicon";
+import { keepActiveTabVisible } from "~/lib/activeTabVisibility";
 import { useTheme } from "~/hooks/useTheme";
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "~/workspaceTitlebar";
 
@@ -446,8 +447,17 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
   );
 
   useEffect(() => {
-    const activeTab = tabListRef.current?.querySelector<HTMLElement>("[data-active-tab='true']");
-    activeTab?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    const viewport = tabListRef.current?.querySelector<HTMLElement>(
+      "[data-slot='scroll-area-viewport']",
+    );
+    if (!viewport) return;
+    keepActiveTabVisible(viewport);
+    if (typeof ResizeObserver === "undefined") return;
+    // Runs after layout and only when the strip changes size, so reading the
+    // rects here does not force an extra layout pass.
+    const observer = new ResizeObserver(() => keepActiveTabVisible(viewport));
+    observer.observe(viewport);
+    return () => observer.disconnect();
   }, [props.activeSurfaceId]);
 
   return (
@@ -473,7 +483,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
           className={cn("min-w-0 flex-1 rounded-none", ownsDesktopTitleBar && "drag-region")}
           data-right-panel-tab-list
         >
-          <div className="flex h-full w-max min-w-full items-center gap-1">
+          <div className="flex h-full w-full items-center gap-1">
             {props.surfaces.map((surface) => {
               const active = surface.id === props.activeSurfaceId;
               const pending = props.pendingSurfaceIds.has(surface.id);
@@ -489,10 +499,10 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
                   onAuxClick={(event) => handleTabAuxClick(event, surface)}
                   onContextMenu={(event) => void handleTabContextMenu(event, surface)}
                   className={cn(
-                    "group flex h-7 min-w-25 max-w-44 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-sm",
+                    "group flex h-7 max-w-44 cursor-pointer items-center gap-1.5 rounded-md px-2 text-sm",
                     active
-                      ? "bg-accent text-foreground"
-                      : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+                      ? "min-w-25 bg-accent text-foreground"
+                      : "min-w-20 text-muted-foreground hover:bg-accent/60 hover:text-foreground",
                   )}
                 >
                   <Tooltip>
@@ -519,7 +529,9 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
                     type="button"
                     className={cn(
                       "relative flex size-4 shrink-0 cursor-pointer items-center justify-center rounded hover:bg-muted focus:opacity-100",
-                      pending ? "opacity-100" : "opacity-0 group-hover:opacity-100",
+                      active || pending
+                        ? "opacity-100"
+                        : "opacity-0 group-hover:opacity-100 pointer-coarse:opacity-100",
                     )}
                     aria-label={`Close ${title}`}
                     onClick={() => props.onCloseSurface(surface)}

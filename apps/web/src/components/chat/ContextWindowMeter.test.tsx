@@ -14,21 +14,25 @@ vi.mock("../ui/popover", () => ({
   ),
 }));
 
-const usage = deriveLatestContextWindowSnapshot([
-  {
-    id: EventId.make("activity-1"),
-    tone: "info",
-    kind: "context-window.updated",
-    summary: "Context updated",
-    payload: { usedTokens: 100_000, maxTokens: 1_000_000 },
-    turnId: TurnId.make("turn-1"),
-    createdAt: "2026-08-24T12:00:00.000Z",
-  },
-]);
-
-if (!usage) {
-  throw new Error("The context window test fixture did not produce a snapshot.");
+function makeUsage(payload: Record<string, unknown>) {
+  const snapshot = deriveLatestContextWindowSnapshot([
+    {
+      id: EventId.make("activity-1"),
+      tone: "info",
+      kind: "context-window.updated",
+      summary: "Context updated",
+      payload,
+      turnId: TurnId.make("turn-1"),
+      createdAt: "2026-08-24T12:00:00.000Z",
+    },
+  ]);
+  if (!snapshot) {
+    throw new Error("The context window test fixture did not produce a snapshot.");
+  }
+  return snapshot;
 }
+
+const usage = makeUsage({ usedTokens: 100_000, maxTokens: 1_000_000 });
 
 describe("ContextWindowMeter", () => {
   it("keeps the hover popover open while the pointer moves to the compact button", () => {
@@ -57,5 +61,32 @@ describe("ContextWindowMeter", () => {
 
     expect(markup).toContain('disabled=""');
     expect(markup).toContain("Send or clear your draft before compacting");
+  });
+
+  it("measures against the compaction point and still states the model limit", () => {
+    const markup = renderToStaticMarkup(
+      <ContextWindowMeter
+        usage={makeUsage({
+          usedTokens: 312_000,
+          maxTokens: 1_000_000,
+          compactsAutomatically: true,
+          autoCompactThreshold: 367_000,
+        })}
+      />,
+    );
+
+    expect(markup).toContain("Context 85% of the automatic compaction limit used");
+    expect(markup).toContain("312k/367k");
+    expect(markup).toMatch(/Model limit<\/span><span[^>]*>1m</);
+    expect(markup).toContain('stroke="var(--warning)"');
+  });
+
+  it("omits the model limit row when nothing compacts earlier", () => {
+    const markup = renderToStaticMarkup(<ContextWindowMeter usage={usage} />);
+
+    expect(markup).toContain("Context window 10% used");
+    expect(markup).toContain("100k/1m");
+    expect(markup).not.toContain("Model limit");
+    expect(markup).toContain('stroke="var(--info)"');
   });
 });

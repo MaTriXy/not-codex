@@ -43,6 +43,7 @@ import {
   resolveWrappedTerminalLinkRange,
   wrappedTerminalLinkRangeIntersectsBufferLine,
 } from "../terminal-links";
+import { themeColorToHex } from "../themePalette";
 import {
   isDiffToggleShortcut,
   isTerminalClearShortcut,
@@ -135,6 +136,11 @@ function normalizeComputedColor(value: string | null | undefined, fallback: stri
   return value ?? fallback;
 }
 
+/** Theme roles can hold any CSS color, but xterm reads only a few forms, so pass it hex. */
+function terminalRoleColor(styles: CSSStyleDeclaration, role: string, fallback: string): string {
+  return themeColorToHex(styles.getPropertyValue(role)) ?? fallback;
+}
+
 export function terminalThemeFromApp(mountElement?: HTMLElement | null): ITheme {
   const isDark = document.documentElement.classList.contains("dark");
   const fallbackBackground = isDark ? "rgb(14, 18, 24)" : "rgb(255, 255, 255)";
@@ -158,8 +164,12 @@ export function terminalThemeFromApp(mountElement?: HTMLElement | null): ITheme 
     return {
       background,
       foreground,
-      cursor: "rgb(180, 203, 255)",
-      selectionBackground: "rgba(180, 203, 255, 0.25)",
+      cursor: terminalRoleColor(drawerStyles, "--terminal-cursor", "rgb(180, 203, 255)"),
+      selectionBackground: terminalRoleColor(
+        drawerStyles,
+        "--terminal-selection-background",
+        "rgba(180, 203, 255, 0.25)",
+      ),
       scrollbarSliderBackground: "rgba(255, 255, 255, 0.1)",
       scrollbarSliderHoverBackground: "rgba(255, 255, 255, 0.18)",
       scrollbarSliderActiveBackground: "rgba(255, 255, 255, 0.22)",
@@ -185,8 +195,12 @@ export function terminalThemeFromApp(mountElement?: HTMLElement | null): ITheme 
   return {
     background,
     foreground,
-    cursor: "rgb(38, 56, 78)",
-    selectionBackground: "rgba(37, 63, 99, 0.2)",
+    cursor: terminalRoleColor(drawerStyles, "--terminal-cursor", "rgb(38, 56, 78)"),
+    selectionBackground: terminalRoleColor(
+      drawerStyles,
+      "--terminal-selection-background",
+      "rgba(37, 63, 99, 0.2)",
+    ),
     scrollbarSliderBackground: "rgba(0, 0, 0, 0.15)",
     scrollbarSliderHoverBackground: "rgba(0, 0, 0, 0.25)",
     scrollbarSliderActiveBackground: "rgba(0, 0, 0, 0.3)",

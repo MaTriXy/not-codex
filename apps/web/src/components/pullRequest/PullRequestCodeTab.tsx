@@ -37,11 +37,11 @@ import {
   countFileChanges,
   getDiffLineStat,
   getRenderablePatch,
-  resolveDiffThemeName,
   resolveFileDiffPath,
   resolveFileDiffPreviousPath,
   type RenderablePatch,
 } from "~/lib/diffRendering";
+import { resolveDiffThemeName } from "~/lib/codeTheme";
 import { cn } from "~/lib/utils";
 import { createPullRequestDiffFileContentsLoader } from "~/lib/diffFileContents";
 import { buildDiffReviewComment, type ReviewCommentContext } from "~/reviewCommentContext";
