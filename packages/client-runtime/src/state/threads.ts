@@ -1,6 +1,10 @@
 import { isScratchProjectId, isWindowsAbsolutePath } from "@notcodex/shared/path";
 import type { EnvironmentProject, EnvironmentThreadShell } from "./shell.ts";
-import { canSteerMessage, isSteeringProvider } from "@notcodex/shared/waitingRuns";
+import {
+  isSteeringProvider,
+  steerBlockReason,
+  type SteerBlock,
+} from "@notcodex/shared/waitingRuns";
 import type {
   ControlQueueInput,
   MoveThreadWorkspaceInput,
@@ -834,6 +838,7 @@ export function waitingRunContent(
       text: string;
       label: string;
       steerable: boolean;
+      steerBlock: SteerBlock | "fresh-context" | null;
       attachments: NonNullable<OrchestrationThread["messages"][number]["attachments"]>;
     }
   >();
@@ -842,12 +847,14 @@ export function waitingRunContent(
     const run = message && remaining.get(message.id);
     if (message && run) {
       remaining.delete(message.id);
+      const steerBlock = run.freshContext
+        ? "fresh-context"
+        : steerBlockReason(provider, message.text, !!message.attachments?.length);
       result.set(message.id, {
         text: message.text,
         attachments: message.attachments ?? [],
-        steerable:
-          !run.freshContext &&
-          canSteerMessage(provider, message.text, !!message.attachments?.length),
+        steerable: steerBlock === null,
+        steerBlock,
         label: message.text.trim() || message.attachments?.[0]?.name || "Message",
       });
     }

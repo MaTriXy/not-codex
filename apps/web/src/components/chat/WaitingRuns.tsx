@@ -4,6 +4,7 @@ import {
   type WaitingQueueControls,
   type WaitingRunEdit,
 } from "@notcodex/client-runtime/state/threads";
+import { waitingTurnHint } from "@notcodex/shared/waitingRuns";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@notcodex/contracts";
 import type {
   ChatAttachment,
@@ -55,6 +56,14 @@ export function WaitingRuns({
     draft && target
       ? waitingRunEdit(draft, currentFiles, editAttachments !== undefined, !!editModel)
       : null;
+  const renderWaitHint = (messageId: string, index: number) => {
+    const hint = waitingTurnHint(content.get(messageId)?.steerBlock, index);
+    return hint ? (
+      <span className="max-w-[45%] truncate text-muted-foreground" title={hint}>
+        {hint}
+      </span>
+    ) : null;
+  };
   return (
     <ol
       className={`mx-2 mb-1 overflow-y-auto rounded-xl border border-border/60 bg-background px-2 py-1 text-xs ${editing ? "max-h-56" : "max-h-28"}`}
@@ -199,6 +208,9 @@ export function WaitingRuns({
                     Steer
                   </button>
                 )}
+              {controls?.kind === "hold" && controls.steer && !queueHeld
+                ? renderWaitHint(messageId, index)
+                : null}
               {controls?.kind === "resume" && (
                 <button
                   type="button"

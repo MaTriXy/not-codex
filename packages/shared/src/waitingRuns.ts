@@ -1,4 +1,4 @@
-import { canSteerCodexMessage } from "./composerInlineTokens.ts";
+import { codexSteerBlock } from "./composerInlineTokens.ts";
 import { modelSelectionsEqual } from "./model.ts";
 import type {
   OrchestrationThread,
@@ -51,12 +51,36 @@ export function startsWithClaudePath(text: string) {
   return /^\/[^\s/]*\//u.test(text.trimStart());
 }
 
-export function canSteerMessage(provider: string | null, text: string, hasAttachments = false) {
+export type SteerBlock = "provider" | "command" | "skill";
+
+/** Why this text cannot join the running turn, or null when it can. */
+export function steerBlockReason(
+  provider: string | null,
+  text: string,
+  hasAttachments = false,
+): SteerBlock | null {
+  if (!isSteeringProvider(provider)) return "provider";
   if (provider === "claudeAgent") {
     const trimmed = text.trimStart();
-    if (trimmed.startsWith("/") && !startsWithClaudePath(trimmed)) return false;
+    if (trimmed.startsWith("/") && !startsWithClaudePath(trimmed)) return "command";
   }
-  return isSteeringProvider(provider) && canSteerCodexMessage(text, hasAttachments);
+  return codexSteerBlock(text, hasAttachments);
+}
+
+export function canSteerMessage(provider: string | null, text: string, hasAttachments = false) {
+  return steerBlockReason(provider, text, hasAttachments) === null;
+}
+
+/**
+ * Explains a queued message without a Steer action. The text stays neutral about
+ * the cause, because "$HOME" also reads as a skill.
+ */
+export function waitingTurnHint(
+  reason: SteerBlock | "fresh-context" | null | undefined,
+  position: number,
+): string | null {
+  if (!reason || reason === "provider") return null;
+  return position === 0 ? "Sends when this turn ends" : "Sends in its own turn";
 }
 
 export function canSteerWithModel(

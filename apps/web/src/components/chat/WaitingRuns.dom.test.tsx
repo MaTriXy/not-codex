@@ -229,3 +229,45 @@ it("offers explicit hold or resume controls without submitting another prompt", 
     vi.unstubAllGlobals();
   }
 });
+
+it("says when a queued message that cannot be steered will be sent", () => {
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const texts = ["use $review", "also check the tests"];
+  const render = (queueHeld: boolean) =>
+    act(() =>
+      root.render(
+        <WaitingRuns
+          runs={texts.map((_, i) => ({
+            runId: RunId.make("run-" + i),
+            messageId: MessageId.make("m-" + i),
+            queueHeld,
+          }))}
+          messages={texts.map((text, i) => ({
+            id: MessageId.make("m-" + i),
+            role: "user" as const,
+            text,
+            streaming: false,
+            turnId: null,
+            createdAt: "2026-12-23T00:00:00Z",
+            updatedAt: "2026-12-23T00:00:00Z",
+          }))}
+          controls={{ kind: "hold", hold: vi.fn(), steer: vi.fn(), steerProvider: "codex" }}
+          onCancel={undefined}
+          disabled={false}
+        />,
+      ),
+    );
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  try {
+    render(false);
+    expect(host.textContent?.match(/Sends when this turn ends/g)).toHaveLength(1);
+    expect(host.querySelector('[aria-label="Steer with queued message 1"]')).toBeNull();
+    expect(host.querySelector('[aria-label="Steer with queued message 2"]')).not.toBeNull();
+    render(true);
+    expect(host.textContent).not.toContain("Sends when");
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
