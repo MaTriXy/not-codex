@@ -8,3 +8,5 @@ e0806d726e7d0143f59094036b5ced62ea2ec069:apps/server/src/cloud/publicConfig.test
 0202ea0f0dfa7042eae46ffe4145354a3207a84c:scripts/upstream/upstream.test.ts:generic-api-key:60
 cbf28edc8986f2f3c3fd9281a3edfd0264f59dc1:apps/server/src/httpResponseErrorGuard.test.ts:generic-api-key:61
 8807ce6fb7da963c7e2d206bc9b3045c6f242572:apps/server/src/cloud/CliTokenManager.test.ts:generic-api-key:24
+943f6cc1333152c0304fde82a3a431669db65024:apps/server/src/integrations/loopy/authoring.test.ts:curl-auth-header:77
+1e9c205861e675061606db229963b91218570031:apps/server/src/integrations/loopy/authoring.test.ts:curl-auth-header:65
