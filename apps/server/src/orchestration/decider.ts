@@ -1195,6 +1195,19 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
           commandType: command.type,
           detail: "A side chat cannot change folders.",
         });
+      // Server updates that repeat the current folder, such as a branch rename,
+      // stay valid during a turn. Agent handoffs use thread.workspace.move.
+      // While a session is still opening, the turn start checks the folder again.
+      // A failed session can keep its last turn id, but has no turn to stop.
+      if (
+        command.worktreePath !== undefined &&
+        command.worktreePath !== thread.worktreePath &&
+        thread.session?.status === "running"
+      )
+        return yield* new OrchestrationCommandInvariantError({
+          commandType: command.type,
+          detail: "Stop the running turn or wait for it to finish before changing folders.",
+        });
       const batch = command.pullRequestLinks;
       const legacy = command.linkedPullRequest;
       const occurredAt = yield* nowIso;

@@ -2,9 +2,16 @@ import { visibleBranchStatus } from "@notcodex/shared/sourceControl";
 import { refSearchMatcher } from "@notcodex/shared/git";
 import { scopeProjectRef, scopeThreadRef } from "@notcodex/client-runtime/environment";
 import {
+  type AtomCommandResult,
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@notcodex/client-runtime/state/runtime";
+import {
+  isSessionTurnActive,
+  isWorktreeChangeBlocked,
+  prepareWorktreeChange,
+  WORKTREE_CHANGE_BLOCKED_REASON,
+} from "@notcodex/client-runtime/state/worktree-change";
 import type { EnvironmentId, VcsRef, ThreadId } from "@notcodex/contracts";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { ChevronDownIcon, GitBranchIcon, RefreshCwIcon, SearchIcon } from "lucide-react";
@@ -77,6 +84,17 @@ interface BranchToolbarBranchSelectorProps {
 
 function toBranchActionErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : "An error occurred.";
+}
+
+function reportBranchActionFailure(title: string, result: AtomCommandResult<unknown, unknown>) {
+  if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
+  toastManager.add(
+    stackedThreadToast({
+      type: "error",
+      title,
+      description: toBranchActionErrorMessage(squashAtomCommandFailure(result)),
+    }),
+  );
 }
 
 function getBranchTriggerLabel(input: {
@@ -161,17 +179,36 @@ export function BranchToolbarBranchSelector({
   // ---------------------------------------------------------------------------
   // Thread branch mutation (colocated — only this component calls it)
   // ---------------------------------------------------------------------------
+  // The branch override belongs to the chat on screen. An action can finish
+  // after the user opens another chat.
+  const isMountedRef = useRef(false);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  // A folder change must pass prepareFolderChange first.
+  const prepareFolderChange = async (nextWorktreePath: string | null): Promise<boolean> => {
+    if (!activeThreadId || nextWorktreePath === activeWorktreePath) return true;
+    const result = await prepareWorktreeChange({
+      session: serverSession,
+      stopSession: () => stopThreadSession({ environmentId, input: { threadId: activeThreadId } }),
+    });
+    reportBranchActionFailure("Could not change folders.", result);
+    return result._tag === "Success";
+  };
+
   const setThreadBranch = useCallback(
-    (branch: string | null, worktreePath: string | null) => {
+    async (branch: string | null, worktreePath: string | null): Promise<void> => {
       if (!activeThreadId || !activeProject) return;
-      if (serverSession && worktreePath !== activeWorktreePath) {
-        void stopThreadSession({
-          environmentId,
-          input: { threadId: activeThreadId },
-        });
-      }
       if (hasServerThread) {
-        void updateThreadMetadata({
+        // The override applies only to a chat that stays in the project folder.
+        if (worktreePath === activeWorktreePath && isMountedRef.current) {
+          onActiveThreadBranchOverrideChange?.(branch);
+        }
+        const result = await updateThreadMetadata({
           environmentId,
           input: {
             threadId: activeThreadId,
@@ -179,9 +216,7 @@ export function BranchToolbarBranchSelector({
             worktreePath,
           },
         });
-      }
-      if (hasServerThread) {
-        onActiveThreadBranchOverrideChange?.(branch);
+        reportBranchActionFailure("Could not update the chat's branch.", result);
         return;
       }
       const nextDraftEnvMode = resolveDraftEnvModeAfterBranchChange({
@@ -199,7 +234,6 @@ export function BranchToolbarBranchSelector({
     [
       activeThreadId,
       activeProject,
-      serverSession,
       activeWorktreePath,
       hasServerThread,
       onActiveThreadBranchOverrideChange,
@@ -208,7 +242,6 @@ export function BranchToolbarBranchSelector({
       threadRef,
       environmentId,
       effectiveEnvMode,
-      stopThreadSession,
       updateThreadMetadata,
     ],
   );
@@ -266,6 +299,19 @@ export function BranchToolbarBranchSelector({
     () => refSearchMatcher(deferredTrimmedBranchQuery),
     [deferredTrimmedBranchQuery],
   );
+  const isTurnActive = isSessionTurnActive(serverSession);
+  const isRefBlocked = (refName: VcsRef) =>
+    isTurnActive &&
+    activeProjectCwd !== null &&
+    isWorktreeChangeBlocked({
+      session: serverSession,
+      currentWorktreePath: activeWorktreePath,
+      nextWorktreePath: resolveBranchSelectionTarget({
+        activeProjectCwd,
+        activeWorktreePath,
+        refName,
+      }).nextWorktreePath,
+    });
   const prReference = parsePullRequestReference(trimmedBranchQuery);
   const isSelectingWorktreeBase =
     effectiveEnvMode === "worktree" && !envLocked && !activeWorktreePath;
@@ -335,7 +381,7 @@ export function BranchToolbarBranchSelector({
     if (!branchCwd || !activeProjectCwd || isBranchActionPending) return;
 
     if (isSelectingWorktreeBase) {
-      setThreadBranch(refName.name, null);
+      void setThreadBranch(refName.name, null);
       setIsBranchMenuOpen(false);
       onComposerFocusRequest?.();
       return;
@@ -348,9 +394,13 @@ export function BranchToolbarBranchSelector({
     });
 
     if (selectionTarget.reuseExistingWorktree) {
-      setThreadBranch(refName.name, selectionTarget.nextWorktreePath);
       setIsBranchMenuOpen(false);
       onComposerFocusRequest?.();
+      runBranchAction(async () => {
+        setOptimisticBranch(refName.name);
+        if (!(await prepareFolderChange(selectionTarget.nextWorktreePath))) return;
+        await setThreadBranch(refName.name, selectionTarget.nextWorktreePath);
+      });
       return;
     }
 
@@ -364,6 +414,8 @@ export function BranchToolbarBranchSelector({
     runBranchAction(async () => {
       const previousBranch = resolvedActiveBranch;
       setOptimisticBranch(selectedBranchName);
+      // Stop first: a failed stop must leave every checkout unchanged.
+      if (!(await prepareFolderChange(selectionTarget.nextWorktreePath))) return;
       const checkoutResult = await switchRef({
         environmentId,
         input: {
@@ -376,19 +428,11 @@ export function BranchToolbarBranchSelector({
           ? (checkoutResult.value.refName ?? selectedBranchName)
           : selectedBranchName;
         setOptimisticBranch(nextBranchName);
-        setThreadBranch(nextBranchName, selectionTarget.nextWorktreePath);
+        await setThreadBranch(nextBranchName, selectionTarget.nextWorktreePath);
         return;
       }
       setOptimisticBranch(previousBranch);
-      if (!isAtomCommandInterrupted(checkoutResult)) {
-        toastManager.add(
-          stackedThreadToast({
-            type: "error",
-            title: "Failed to switch ref.",
-            description: toBranchActionErrorMessage(squashAtomCommandFailure(checkoutResult)),
-          }),
-        );
-      }
+      reportBranchActionFailure("Failed to switch ref.", checkoutResult);
     });
   };
 
@@ -412,19 +456,11 @@ export function BranchToolbarBranchSelector({
       });
       if (createBranchResult._tag === "Success") {
         setOptimisticBranch(createBranchResult.value.refName);
-        setThreadBranch(createBranchResult.value.refName, activeWorktreePath);
+        await setThreadBranch(createBranchResult.value.refName, activeWorktreePath);
         return;
       }
       setOptimisticBranch(previousBranch);
-      if (!isAtomCommandInterrupted(createBranchResult)) {
-        toastManager.add(
-          stackedThreadToast({
-            type: "error",
-            title: "Failed to create and switch ref.",
-            description: toBranchActionErrorMessage(squashAtomCommandFailure(createBranchResult)),
-          }),
-        );
-      }
+      reportBranchActionFailure("Failed to create and switch ref.", createBranchResult);
     });
   };
 
@@ -437,7 +473,7 @@ export function BranchToolbarBranchSelector({
     ) {
       return;
     }
-    setThreadBranch(currentGitBranch, null);
+    void setThreadBranch(currentGitBranch, null);
   }, [activeThreadBranch, activeWorktreePath, currentGitBranch, effectiveEnvMode, setThreadBranch]);
 
   // ---------------------------------------------------------------------------
@@ -601,6 +637,7 @@ export function BranchToolbarBranchSelector({
 
     const hasSecondaryWorktree =
       refName.worktreePath && activeProjectCwd && refName.worktreePath !== activeProjectCwd;
+    const blocked = !isSelectingWorktreeBase && isRefBlocked(refName);
     const badge = refName.current
       ? "current"
       : hasSecondaryWorktree
@@ -617,6 +654,7 @@ export function BranchToolbarBranchSelector({
         index={index}
         value={itemValue}
         className="pe-1.5"
+        disabled={blocked}
         onClick={() => selectBranch(refName)}
       >
         <div className="flex w-full min-w-0 items-center justify-between gap-2">
@@ -704,6 +742,8 @@ export function BranchToolbarBranchSelector({
               <LegendList<string>
                 ref={branchListRef}
                 data={filteredBranchPickerItems}
+                // Rows keep their click handler until this value changes.
+                extraData={`${serverSession?.status}:${activeWorktreePath}`}
                 keyExtractor={(item) => item}
                 getItemType={(item) =>
                   item === checkoutPullRequestItemValue
@@ -764,6 +804,9 @@ export function BranchToolbarBranchSelector({
                 branch.
               </TooltipPopup>
             </Tooltip>
+          ) : null}
+          {isBranchMenuOpen && !isSelectingWorktreeBase && refs.some(isRefBlocked) ? (
+            <ComboboxStatus>{WORKTREE_CHANGE_BLOCKED_REASON}</ComboboxStatus>
           ) : null}
           {branchStatusText ? <ComboboxStatus>{branchStatusText}</ComboboxStatus> : null}
         </div>

@@ -219,6 +219,10 @@
       "types": "./src/state/threadSettled.ts",
       "default": "./src/state/threadSettled.ts"
     },
+    "./state/worktree-change": {
+      "types": "./src/state/worktreeChange.ts",
+      "default": "./src/state/worktreeChange.ts"
+    },
     "./state/vcs": {
       "types": "./src/state/vcs.ts",
       "default": "./src/state/vcs.ts"
