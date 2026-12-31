@@ -253,6 +253,8 @@ export type MessagesTimelineRow =
       label?: string;
       groupId?: string;
       expanded?: boolean;
+      /** The tool whose failure put the agent back to thinking. */
+      failedEntry?: WorkLogEntry;
       id: string;
       createdAt: string | null;
     };
@@ -1079,7 +1081,11 @@ export function deriveMessagesTimelineRows(input: {
       id: LIVE_ACTIVITY_ROW_ID,
       createdAt: visualStartedAt,
       ...(groupId
-        ? { groupId, expanded }
+        ? {
+            groupId,
+            expanded,
+            ...(latestVisibleToolEntry ? { failedEntry: latestVisibleToolEntry.entry } : {}),
+          }
         : input.waitingLabel
           ? { label: input.waitingLabel }
           : {}),
@@ -1206,7 +1212,8 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.createdAt === other.createdAt &&
         a.label === other.label &&
         a.groupId === other.groupId &&
-        a.expanded === other.expanded
+        a.expanded === other.expanded &&
+        Equal.equals(a.failedEntry, other.failedEntry)
       );
     }
     case "working":
