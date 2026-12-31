@@ -42,6 +42,7 @@ import {
   type EnvironmentRpcInput,
 } from "../rpc/client.ts";
 import { followStreamInEnvironment } from "./runtime.ts";
+import { createUsageLimitsAtomFamily, usageLimitsChanges } from "./usageLimits.ts";
 
 import {
   applyServerConfigProjection,
@@ -661,9 +662,19 @@ export function createServerEnvironmentAtoms<R, E>(
       Atom.withLabel(`environment-data:server:providers:${environmentId}`),
     ),
   );
+  const usageLimitsSnapshotAtom = Atom.family((environmentId: EnvironmentId) =>
+    runtime
+      .atom(followStreamInEnvironment(environmentId, usageLimitsChanges))
+      .pipe(
+        Atom.setIdleTTL(5 * 60_000),
+        Atom.withLabel(`environment-data:server:usage-limits:${environmentId}`),
+      ),
+  );
+  const usageLimitsAtom = createUsageLimitsAtomFamily(usageLimitsSnapshotAtom);
 
   return {
     configValueAtom,
+    usageLimitsAtom,
     updateStateAtom,
     settingsValueAtom,
     providersValueAtom,

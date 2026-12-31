@@ -142,6 +142,7 @@ import {
   renderProviderTraitsPicker,
 } from "./composerProviderState";
 import { ContextWindowMeter } from "./ContextWindowMeter";
+import { UsageLimitsMeter } from "./UsageLimitsMeter";
 import { buildExpandedImagePreview, type ExpandedImagePreview } from "./ExpandedImagePreview";
 import { prepareDraftImages } from "./composerImageIntake";
 import { ComposerPendingImageTile } from "./ComposerPendingImageTile";
@@ -218,6 +219,10 @@ function isInsideComposerFloatingLayer(element: Element): boolean {
 
 const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryActions(props: {
   compact: boolean;
+  environmentId: EnvironmentId;
+  usageInstanceId: ProviderInstanceId;
+  usageInstanceName: string | null;
+  timestampFormat: UnifiedSettings["timestampFormat"];
   activeContextWindow: ContextWindowSnapshot | null;
   activeThreadProviderDisplayName: string | null;
   isPreparingWorktree: boolean;
@@ -248,6 +253,12 @@ const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryActions(
 }) {
   return (
     <>
+      <UsageLimitsMeter
+        environmentId={props.environmentId}
+        instanceId={props.usageInstanceId}
+        instanceName={props.usageInstanceName}
+        timestampFormat={props.timestampFormat}
+      />
       {props.activeContextWindow ? (
         <ContextWindowMeter
           usage={props.activeContextWindow}
@@ -973,6 +984,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
     return formatProviderDisplayName(activeThreadModelSelection.instanceId);
   }, [providerStatuses, activeThreadModelSelection]);
+
+  // A picked provider applies from the next message, so a live session keeps its own account here.
+  const usageInstanceId = activeThread?.session?.providerInstanceId ?? selectedInstanceId;
+  const usageInstanceName =
+    providerInstanceEntries.find((entry) => entry.instanceId === usageInstanceId)?.displayName ??
+    null;
 
   // ------------------------------------------------------------------
   // Composer-local state
@@ -3291,6 +3308,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 ) : null}
                 <ComposerFooterPrimaryActions
                   compact={isComposerPrimaryActionsCompact}
+                  environmentId={environmentId}
+                  usageInstanceId={usageInstanceId}
+                  usageInstanceName={usageInstanceName}
+                  timestampFormat={settings.timestampFormat}
                   activeContextWindow={activeContextWindow}
                   activeThreadProviderDisplayName={activeThreadProviderDisplayName}
                   pendingAction={pendingPrimaryAction}
