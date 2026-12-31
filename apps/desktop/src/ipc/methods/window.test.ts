@@ -314,13 +314,16 @@ describe("installRelayTelemetryEnabled", () => {
         beforeDiscovery: false,
         afterDiscovery: false,
       });
+      const minimal = { NOT_CODEX_TELEMETRY_TIER: "minimal" };
       // Undecided until the login shell is read, so the renderer asks again instead of opting out.
-      assert.deepEqual(yield* relayTelemetryEnabled({}), {
+      assert.deepEqual(yield* relayTelemetryEnabled({ ...minimal }), {
         beforeDiscovery: null,
         afterDiscovery: true,
       });
       assert.deepEqual(
-        yield* relayTelemetryEnabled({}, undefined, { NOT_CODEX_TELEMETRY_ENABLED: "false" }),
+        yield* relayTelemetryEnabled({ ...minimal }, undefined, {
+          NOT_CODEX_TELEMETRY_ENABLED: "false",
+        }),
         { beforeDiscovery: null, afterDiscovery: false },
       );
     }),
@@ -337,7 +340,9 @@ describe("installRelayTelemetryEnabled", () => {
         return (yield* relayTelemetryEnabled(...args)).afterDiscovery;
       };
       assert.isFalse(yield* after({}, policy({ telemetry: false })));
-      assert.isTrue(yield* after({}, policy({ webhookTasks: false })));
+      assert.isTrue(
+        yield* after({ NOT_CODEX_TELEMETRY_TIER: "minimal" }, policy({ webhookTasks: false })),
+      );
       // A policy that cannot be read fails closed.
       assert.isFalse(
         yield* after({}, new ManagedPolicyFileError({ path: "/test", reason: "bad JSON" })),

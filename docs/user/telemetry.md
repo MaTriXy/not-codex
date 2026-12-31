@@ -1,10 +1,12 @@
 # Privacy and telemetry
 
-In **Settings → General → Privacy & telemetry** on web or desktop choose a level. Usage events exclude prompts, replies, file contents and repository names. See the [privacy policy](https://notcodex.bpro.dev/privacy-policy) for collection and retention details.
+Not Codex sends no usage data. Telemetry is **Off** by default, and this build has no telemetry address or key of its own. A level other than Off has an effect only on a server that you start with `NOT_CODEX_TELEMETRY_HOST` set to your own receiver.
 
-- **Minimal** (default) sends individual events with device and app details, provider, catalog model, permissions, tool names, outcomes, timings and token counts. Vendor lists can include early-access models. Custom names become labels. Connection diagnostics are on.
+In **Settings → General → Privacy & telemetry** on web or desktop choose a level. Usage events exclude prompts, replies, file contents and repository names.
+
+- **Minimal** sends individual events with device and app details, provider, catalog model, permissions, tool names, outcomes, timings and token counts. Vendor lists can include early-access models. Custom names become labels. Connection diagnostics are on.
 - **Full** adds filtered custom model names, sign-in type, enabled providers, changed setting names, tool counts, performance and automatic error reports. **Assume a custom name can identify your company or deployment.**
-- **Off** stops usage events, automatic error reports, connection diagnostics and agent feedback delivery. Queued events are dropped. In-flight requests can finish. Provider requests, update checks, mobile reports, local logs and your own exports have separate controls.
+- **Off** (default) stops usage events, automatic error reports, connection diagnostics and agent feedback delivery. Queued events are dropped. In-flight requests can finish. Provider requests, update checks, mobile reports, local logs and your own exports have separate controls.
 
 ## Check other devices
 
@@ -28,19 +30,12 @@ Precedence, highest first:
 ## Separate diagnostics
 
 - On mobile disable **Send crash reports** and **Send connection traces** in **Settings → About Not Codex → Diagnostics**. Host settings don't control these. Crash reports can include messages, stack traces and IDs. Review local reports before sharing.
-- At Minimal and Full, Connect traces include timings, request paths, thread and environment IDs, session ID, version and error types. The relay sends traces and mobile reports to Axiom, with about 30 days' retention.
+- At Minimal and Full, Connect traces include timings, request paths, thread and environment IDs, session ID, version and error types. A relay that you run can forward traces and mobile reports to Axiom.
 - **Settings → Sharing & access → Publish agent activity** shares project and thread titles, models and status with the relay for [phone alerts](./remote-access.md#mobile-notifications). Turn it off separately on each host.
 
 ## Your data
 
-Hashed IDs link installations, devices and Connect accounts over time. Turning telemetry off leaves previous data in place. Current usage events go to `ingest.notcodex.bpro.dev/v2/events` and can reach PostHog. Older builds also stored IP and location details. Usage events expire after five years plus cleanup time. Account and device links have no fixed expiry.
-
-Email [privacy@notcodex.bpro.dev](mailto:privacy@notcodex.bpro.dev) to ask for a copy of your data or to delete it. Include:
-
-- the contents of the `anonymous-id` file from each computer that runs Not Codex,
-- your Not Codex Connect account email, if you signed in.
-
-We use these IDs to find your usage events. Mobile crash reports, connection traces and agent feedback reports do not carry these IDs, so we may not be able to find those reports.
+Hashed IDs link installations, devices and Connect accounts over time. Events go to the receiver that you set, so you decide how long they stay there. Turning telemetry off leaves data that was already sent in place.
 
 ## Agent feedback
 

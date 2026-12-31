@@ -1,4 +1,5 @@
-// Production Not Codex Connect public configuration, the same values the store builds embed.
-export const CLERK_PUBLISHABLE_KEY = "pk_live_Y2xlcmsubm90Y29kZXguYnByby5kZXYk";
+// Not Codex runs no relay or sign-in service. The reserved `.invalid` domain never resolves, so a
+// build stays offline until these name real services. The key encodes the host `clerk.invalid`.
+export const CLERK_PUBLISHABLE_KEY = "pk_live_Y2xlcmsuaW52YWxpZCQ=";
 export const CLERK_RELAY_JWT_TEMPLATE = "notcodex-relay";
-export const RELAY_URL = "https://relay.notcodex.bpro.dev";
+export const RELAY_URL = "https://relay.invalid";

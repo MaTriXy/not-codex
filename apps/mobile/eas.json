@@ -86,9 +86,6 @@
       "extends": "production"
     },
     "production": {
-      "ios": {
-        "ascAppId": "0000000000"
-      },
       "android": {
         "track": "internal"
       }

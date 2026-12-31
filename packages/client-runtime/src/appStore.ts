@@ -6,16 +6,12 @@ import * as Schema from "effect/Schema";
 
 export type StorePlatform = "ios" | "android";
 
-const APP_STORE_PAGE = "https://apps.apple.com/app/id0000000000";
-const PLAY_STORE_PAGE = "https://play.google.com/store/apps/details?id=com.notcodex.notcodex";
+// Not Codex has no store listing yet. The page says how to get the app.
+const MOBILE_APP_PAGE = "https://notcodex.bpro.dev/mobile";
 
-export const storePageUrl = (platform: StorePlatform): string =>
-  platform === "ios" ? APP_STORE_PAGE : PLAY_STORE_PAGE;
+export const storePageUrl = (_platform: StorePlatform): string => MOBILE_APP_PAGE;
 
-export const storeReviewUrl = (platform: StorePlatform): string =>
-  platform === "ios"
-    ? `${APP_STORE_PAGE}?action=write-review`
-    : `${PLAY_STORE_PAGE}&showAllReviews=true`;
+export const storeReviewUrl = (_platform: StorePlatform): string => MOBILE_APP_PAGE;
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;

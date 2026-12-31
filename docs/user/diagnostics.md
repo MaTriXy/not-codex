@@ -33,17 +33,6 @@ notcodex trace summary --since 2h --limit 50
 
 Pass `--base-dir <path>` (or set `NOT_CODEX_HOME`) for a non-default data directory.
 
-## Triage an issue
+## Report a problem
 
-Open the command palette (`Cmd/Ctrl+K`) → **Triage an issue**. Describe the problem in the new thread. The agent can inspect local logs and draft a bug report. Check for private details before sharing.
-
-If the app won't start or in-app triage fails, run:
-
-```sh
-npx notcodex triage
-# Or choose a specific CLI agent and model:
-npx notcodex triage --agent codex --model <model-id>
-npx notcodex triage --agent antigravity
-```
-
-Supports Claude Code, Codex, and standalone Antigravity (`agy` on `PATH` with its own sign-in; Not Codex's managed ACP runtime does not include the standalone terminal CLI).
+Open an issue at [matrixy/not-codex](https://github.com/matrixy/not-codex/issues). Read the logs above for private details before you share them.

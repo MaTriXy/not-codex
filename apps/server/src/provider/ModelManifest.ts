@@ -24,8 +24,10 @@ import {
 } from "./providerCompatibility.ts";
 import * as ModelCatalog from "@notcodex/provider-core/server/ModelCatalog";
 
+// Our own path. Released apps up to 0.0.x read apps/server/src/provider/model-manifest.json, and
+// each import replaces that file. See docs/upstream/model-manifest.md.
 const MODEL_MANIFEST_URL =
-  "https://raw.githubusercontent.com/matrixy/not-codex/main/apps/server/src/provider/model-manifest.json";
+  "https://raw.githubusercontent.com/matrixy/not-codex/main/release-data/model-manifest.v2.json";
 
 const MANIFEST_TTL_MS = 60 * 60 * 1000;
 

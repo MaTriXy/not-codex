@@ -2,6 +2,7 @@ import type { ExpoConfig } from "expo/config";
 
 import { BRAND_ASSET_PATHS } from "../../scripts/lib/brand-assets.ts";
 import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
+import { resolveStoreIdentity } from "./storeIdentity.ts";
 
 type AppVariant = "development" | "preview" | "production";
 
@@ -11,6 +12,7 @@ Object.assign(process.env, repoEnv);
 process.env.EXPO_NO_TYPESCRIPT_SETUP = "1";
 
 const APP_VARIANT = resolveAppVariant(repoEnv.APP_VARIANT);
+const storeIdentity = resolveStoreIdentity(repoEnv);
 const isIosPersonalTeamBuild = repoEnv.NOT_CODEX_IOS_PERSONAL_TEAM === "1";
 const runtimeVersionPolicy =
   process.env.MOBILE_VERSION_POLICY ??
@@ -250,8 +252,8 @@ const config: ExpoConfig = {
   icon: variant.assets.appIcon,
   userInterfaceStyle: "automatic",
   updates: {
-    enabled: repoEnv.NOT_CODEX_MOBILE_UPDATES_ENABLED !== "0",
-    url: "https://u.expo.dev/00000000-0000-4000-8000-000000000000",
+    enabled: storeIdentity.configured && repoEnv.NOT_CODEX_MOBILE_UPDATES_ENABLED !== "0",
+    url: `https://u.expo.dev/${storeIdentity.easProjectId}`,
     checkAutomatically: "ON_LOAD",
     fallbackToCacheTimeout: 0,
   },
@@ -261,7 +263,7 @@ const config: ExpoConfig = {
     requireFullScreen: process.env.NOT_CODEX_CORE_SHOWCASE_CAPTURE_BUILD === "1",
     bundleIdentifier: iosBundleIdentifier,
     // Avoid Personal Team fallback: it cannot sign App Groups, Apple sign-in or push entitlements.
-    appleTeamId: "XXXXXXXXXX",
+    appleTeamId: storeIdentity.appleTeamId,
     associatedDomains: [
       `applinks:${variant.relyingParty}`,
       `webcredentials:${variant.relyingParty}`,
@@ -518,11 +520,11 @@ const config: ExpoConfig = {
       tracesToken: repoEnv.EXPO_PUBLIC_OTLP_TRACES_TOKEN ?? null,
     },
     eas: {
-      projectId: "00000000-0000-4000-8000-000000000000",
+      projectId: storeIdentity.easProjectId,
       observe: { endpointUrl: observeEndpointUrl },
     },
   },
-  owner: "matrixy",
+  owner: storeIdentity.easOwner,
   experiments: {
     // Metro only runs babel-plugin-react-compiler when this is set; see src/reactCompilerCoverage.test.ts.
     reactCompiler: true,

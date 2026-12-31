@@ -42,6 +42,7 @@ import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { projectEvent } from "./eventProjection.ts";
 import { getServerOwners, getTelemetryIdentity, type TelemetryOwner } from "./Identify.ts";
+import { requireTelemetryHost } from "./telemetryHost.ts";
 
 type SendingTier = Exclude<TelemetryTier, "off">;
 
@@ -115,7 +116,7 @@ function retryDelayMs(failures: number, random: number): number {
 
 const TelemetryEnvConfig = Config.all({
   ingestHost: Config.String("NOT_CODEX_TELEMETRY_HOST").pipe(
-    Config.withDefault("https://ingest.notcodex.bpro.dev"),
+    Config.withDefault(""), // Not Codex has no telemetry service.
   ),
   flushBatchSize: Config.Number("NOT_CODEX_TELEMETRY_FLUSH_BATCH_SIZE").pipe(
     Config.withDefault(20),
@@ -236,7 +237,10 @@ export const make = Effect.gen(function* () {
       ),
   });
   const resolveStatus = (configuredTier: TelemetryTier | undefined): ServerTelemetryStatus => {
-    const status = resolveTelemetryStatus({ env: hostEnvironment, configuredTier, deniedByPolicy });
+    const status = requireTelemetryHost(
+      resolveTelemetryStatus({ env: hostEnvironment, configuredTier, deniedByPolicy }),
+      telemetryConfig.ingestHost,
+    );
     // A cached PATH does not establish consent from the current login shell.
     return hostEnvironment.NOT_CODEX_DESKTOP_SHELL_DISCOVERY_PENDING === "1" &&
       status.effectiveTier !== "off"
