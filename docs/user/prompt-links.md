@@ -4,6 +4,9 @@ A prompt link opens Not Codex with a prefilled draft—useful for sharing prompt
 
 Links **never** auto-send or change your permission mode, branch, or worktree. They only open a draft for you to review and send.
 
+> [!IMPORTANT]
+> Links use the address `app.notcodex.bpro.dev`. Nothing runs there yet, so a link works only where the desktop or mobile app opens it itself, or on your own hosted app (`NOT_CODEX_HOSTED_APP_URL`).
+
 ## Create a link
 
 - **From the composer**: Open the command palette and choose **Copy prompt link** (or **Copy prompt link with repo and model** in a project with a recognized source control host).

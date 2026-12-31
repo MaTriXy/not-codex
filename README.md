@@ -6,7 +6,7 @@
 
 <p align="center">
   A local-first control plane for coding agents.<br />
-  One workspace for Codex, Claude Code, Cursor, Grok Build, OpenCode, Pi, and the providers that come next.
+  One workspace for Codex, Claude Code, Grok Build, OpenCode, Pi, and other agents.
 </p>
 
 <p align="center">
@@ -33,14 +33,16 @@ respective owners.**
 Coding agents are powerful, but their native interfaces, session models, and operational behavior are
 different. Not Codex gives them one predictable product surface without hiding what they do:
 
-- **Provider-neutral sessions** — choose a configured provider instance and model per thread.
-- **Real repository workflows** — branches, isolated worktrees, checkpoints, diffs, stacked changes,
+- **Provider-neutral sessions**: choose a configured provider instance and model per thread.
+- **Real repository workflows**: branches, isolated worktrees, checkpoints, diffs, stacked changes,
   pull-request preparation, and source-control status live beside the conversation.
-- **Inspectable execution** — streaming events, tool activity, approvals, user-input requests, and
+- **Inspectable execution**: streaming events, tool activity, approvals, user-input requests, and
   failures are represented in one durable orchestration model.
-- **Desktop, web, and mobile surfaces** — work locally, connect remotely, and follow active work from
+- **Scheduled tasks**: run a prompt once, on a schedule or from a webhook, and read the result as a normal
+  thread.
+- **Desktop, web, and mobile surfaces**: work locally, connect remotely, and follow active work from
   another device.
-- **Built for failure** — ordered transports, reconnect recovery, persisted projections, and explicit
+- **Built for failure**: ordered transports, reconnect recovery, persisted projections, and explicit
   runtime receipts favor correctness over optimistic UI state.
 
 ## Product Tour
@@ -53,11 +55,11 @@ different. Not Codex gives them one predictable product surface without hiding w
   <tr>
     <td width="50%">
       <img src="./apps/marketing/public/product/repository-workflow.webp" alt="Repository changes and diff review beside a Not Codex thread" />
-      <br /><strong>Repository workflows</strong> — inspect changes, worktrees, and diffs without leaving the thread.
+      <br /><strong>Repository workflows</strong>: inspect changes, worktrees, and diffs without leaving the thread.
     </td>
     <td width="50%">
       <img src="./apps/marketing/public/product/mobile-run.webp" alt="Responsive Not Codex client showing an active agent thread" />
-      <br /><strong>Cross-device view</strong> — follow active work and handle approvals away from the desktop.
+      <br /><strong>Cross-device view</strong>: follow active work and handle approvals away from the desktop.
     </td>
   </tr>
 </table>
@@ -66,7 +68,7 @@ different. Not Codex gives them one predictable product surface without hiding w
 
 Install and authenticate at least one provider before starting Not Codex.
 
-Built in: Codex, Claude Code, Cursor, Grok Build, Antigravity, OpenCode, Kiro, Pi, Muse Code, fx and GitHub
+Built in: Codex, Claude Code, Grok Build, Antigravity, OpenCode, Kiro, Pi, Muse Code, fx and GitHub
 Copilot. Other agents can be added from the ACP Registry. The
 [provider table](./docs/user/install.md#providers) shows how to install each one and sign in.
 
@@ -125,7 +127,7 @@ Web / Desktop / Mobile clients
   orchestration · persistence · VCS · previews
              │ provider-neutral adapter boundary
              ▼
- Codex · Claude Code · Cursor · Grok Build · OpenCode · Pi · …
+ Codex · Claude Code · Grok Build · Antigravity · OpenCode · Pi · …
 ```
 
 The environment server is the local execution authority. It owns provider processes, repository access,
@@ -150,14 +152,18 @@ Read the [architecture overview](./docs/internals/01_architecture.md),
 | `packages/shared`         | Cross-runtime utilities through explicit subpath exports                       |
 | `packages/provider-*`     | One package for each provider adapter                                          |
 | `scripts/upstream`        | Import of T3 Code snapshots and its checks                                     |
+| `scripts/linux-packages`  | Build of the Linux packages in a container                                     |
 | `infra/relay`             | Optional Not Codex Connect relay infrastructure                                |
 | `docs`                    | Architecture, operations, provider, user, and reference documentation          |
 
 ## Project Status and Roadmap
 
 Not Codex moved to a new base in December 2026: a pinned snapshot of T3 Code with our identity on top.
-Automations and the loop integrations of the earlier code base are not in this version yet. They return
-one at a time, as our own modules. See the [roadmap](./ROADMAP.md).
+[Scheduled tasks](./docs/user/project-settings.md#scheduled-tasks-and-webhooks) replace the earlier
+Automations. Three integrations of the earlier app are moving to the new base as our own modules: Loopy,
+LoopAny and Open Kritt. The new version does not import the threads or settings of the earlier app, see
+[Data of the earlier app](./docs/user/updating.md#data-of-the-earlier-not-codex-app). See the
+[roadmap](./ROADMAP.md).
 
 ## Contributing
 

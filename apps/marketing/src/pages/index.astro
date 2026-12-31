@@ -4,13 +4,24 @@ import Layout from "../layouts/Layout.astro";
 import { GITHUB_REPOSITORY_URL } from "../lib/site";
 
 const proof = [
-  ["6", "agent harnesses", "Codex, Claude Code, Cursor, Grok, OpenCode, and Pi"],
+  ["10", "built-in agents", "Codex, Claude Code, OpenCode, Pi, and six more"],
   ["1", "governed workspace", "Sessions, worktrees, approvals, and review"],
   ["3", "ways to run", "Interactive, scheduled, and bounded loops"],
   ["0", "hosted lock-in", "Local-first and MIT licensed"],
 ] as const;
 
-const providers = ["Codex", "Claude Code", "Cursor", "Grok Build", "OpenCode", "Pi"] as const;
+const providers = [
+  "Codex",
+  "Claude Code",
+  "Grok Build",
+  "Antigravity",
+  "OpenCode",
+  "Kiro",
+  "Pi",
+  "Muse Code",
+  "fx",
+  "GitHub Copilot",
+] as const;
 
 const workspaceFeatures = [
   {
@@ -21,7 +32,7 @@ const workspaceFeatures = [
   {
     number: "02",
     title: "Images in the prompt",
-    body: "Paste screenshots and local images into a task. Compatible agents receive the real local paths instead of a flattened description.",
+    body: "Paste screenshots and images into a task, or attach files. They go to the agent with your message.",
   },
   {
     number: "03",
@@ -31,17 +42,17 @@ const workspaceFeatures = [
   {
     number: "04",
     title: "A calmer task list",
-    body: "Pin, snooze, archive, search, and regenerate thread titles while project grouping keeps related repositories together.",
+    body: "Pin, snooze, settle, archive, and search threads, so that finished work leaves the list and open work stays in view.",
   },
   {
     number: "05",
     title: "Usage you can inspect",
-    body: "See provider limits and a rolling 24-hour usage view without leaving the workspace where the work is happening.",
+    body: "See provider limits, tokens, and estimated cost from the history on your own machine.",
   },
   {
     number: "06",
     title: "Make it your workspace",
-    body: "Choose project defaults, customize keybindings, and browse Open VSX themes with predictable light and dark palettes.",
+    body: "Choose project defaults, change keybindings, and make a theme or import one from VS Code, in light and dark.",
   },
 ] as const;
 
@@ -63,11 +74,11 @@ const executionLayers = [
   },
 ] as const;
 
-const automationFeatures = [
-  ["Flexible schedules", "Run immediately, once, on an interval, or on a weekly schedule."],
-  ["Bounded follow-through", "Continue until complete within explicit time and attempt limits."],
-  ["Repository-aware", "Run project checks, isolate work in a worktree, and optionally prepare a branch or pull request."],
-  ["Observable by default", "See history, next run, current state, notifications, and the resulting agent session."],
+const scheduledTaskFeatures = [
+  ["Choose when", "Run once, at an interval, at fixed times on chosen weekdays, or when a webhook arrives."],
+  ["Choose where", "Work in the project checkout or a new worktree, with the agent, model, and permissions you pick."],
+  ["Choose the thread", "Start a new thread for each run, or continue one conversation."],
+  ["See the result", "Each run is an ordinary thread. The list shows the last run and the next one."],
 ] as const;
 
 const loopyFeatures = [
@@ -87,17 +98,17 @@ const trustRows = [
 ---
 
 <Layout
-  title="Not Codex — The control plane for coding agents"
-  description="Run Codex, Claude Code, Cursor, Grok Build, OpenCode, Pi, Automations, and bounded agent loops from one local-first workspace."
+  title="Not Codex: the control plane for coding agents"
+  description="Run Codex, Claude Code, OpenCode, Pi, and other coding agents, scheduled tasks, and bounded agent loops from one local-first workspace."
 >
   <section class="hero">
     <div class="container hero__copy">
       <p class="eyebrow">Local-first agent control plane</p>
       <h1>Your agents can move fast.<br /><span>You can still see everything.</span></h1>
       <p class="hero__lede">
-        Not Codex brings Codex, Claude Code, Cursor, Grok Build, OpenCode, and Pi into one governed
-        workspace for interactive sessions, repository workflows, scheduled Automations, and bounded
-        agent loops.
+        Not Codex brings Codex, Claude Code, Grok Build, OpenCode, Pi, and other agents into one governed
+        workspace for interactive sessions, repository workflows, scheduled tasks, and bounded agent
+        loops.
       </p>
       <div class="hero__actions">
         <a
@@ -139,12 +150,12 @@ const trustRows = [
   <section id="providers" class="section providers">
     <div class="container providers__intro">
       <header class="section-heading section-heading--wide">
-        <p class="eyebrow">Six first-class harnesses</p>
+        <p class="eyebrow">Ten built-in agents, more by registry</p>
         <h2>Bring the agent. Keep one workspace.</h2>
         <p>
           Choose a provider instance and model for each task. Not Codex translates their different
           session and event protocols into one durable timeline without pretending every provider has
-          the same capabilities.
+          the same capabilities. More agents can be added from the ACP Registry.
         </p>
       </header>
 
@@ -156,20 +167,20 @@ const trustRows = [
     <div class="container providers__showcase">
       <ProductFrame
         src="/product/providers.webp"
-        label="Settings / provider health"
-        alt="Not Codex provider settings showing Codex, Claude, Cursor, Grok, OpenCode, and Pi harnesses with their current health and authentication status."
+        label="Settings / add a provider"
+        alt="Not Codex dialog for adding a provider, with the ten built-in agents and a searchable list of agents from the ACP Registry."
       />
       <div class="section-copy">
-        <p class="eyebrow">New / Pi native RPC</p>
+        <p class="eyebrow">Example / Pi</p>
         <h3>Pi is more than a name in a picker.</h3>
         <p class="section-lede">
-          Not Codex discovers Pi models, skills, and slash commands dynamically, keeps a persistent Pi
-          process per thread, and stores a restart-safe session cursor.
+          Not Codex reads the models, skills, and commands of your own Pi setup, shows its extension
+          dialogs in the composer, and resumes its native sessions.
         </p>
         <dl class="compact-features">
           <div>
             <dt>Permission bridge</dt>
-            <dd>Pi tool calls follow the same approval-required, edit-safe, and full-access modes.</dd>
+            <dd>Pi tool calls follow the same Supervised, Auto-accept edits, and Full access modes.</dd>
           </div>
           <div>
             <dt>Provider-aware controls</dt>
@@ -244,7 +255,7 @@ const trustRows = [
         <p class="eyebrow">One execution model</p>
         <h2>Different agents. The same clear path to review.</h2>
         <p>
-          Interactive sessions, Automations, Loopy specifications, and accepted LoopAny deliveries
+          Interactive sessions, scheduled tasks, Loopy specifications, and accepted LoopAny deliveries
           all enter the ordinary Not Codex harness. That keeps approvals and repository safeguards in
           the path regardless of how work begins.
         </p>
@@ -261,22 +272,22 @@ const trustRows = [
     </div>
   </section>
 
-  <section id="automations" class="section automations">
+  <section id="scheduled-tasks" class="section scheduled-tasks">
     <div class="container split split--media-first">
       <ProductFrame
-        src="/product/automations.webp"
-        label="Automations / schedule and history"
-        alt="Not Codex Automations screen showing a scheduled repository task, execution settings, and run history."
+        src="/product/scheduled-tasks.webp"
+        label="Settings / scheduled tasks"
+        alt="Not Codex scheduled tasks page with example tasks for dependency updates, issue triage, and flaky tests."
       />
       <div class="section-copy">
-        <p class="eyebrow">Automations</p>
+        <p class="eyebrow">Scheduled tasks</p>
         <h2>Schedule outcomes, not blind scripts.</h2>
         <p class="section-lede">
-          Turn a well-scoped task into a recurring agent workflow while retaining the same project
-          checks, isolation, notifications, and review surface as an interactive session.
+          Turn a well-scoped prompt into a recurring task. It runs on your machine while the server is
+          on, and you review the result like any other thread.
         </p>
         <dl class="lined-features">
-          {automationFeatures.map(([title, body], index) => (
+          {scheduledTaskFeatures.map(([title, body], index) => (
             <div>
               <dt><span>{String(index + 1).padStart(2, "0")}</span>{title}</dt>
               <dd>{body}</dd>
@@ -697,7 +708,7 @@ const trustRows = [
     font-size: 0.88rem;
   }
 
-  .automations {
+  .scheduled-tasks {
     background: var(--paper-soft);
   }
 

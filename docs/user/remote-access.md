@@ -1,8 +1,13 @@
 # Remote access
 
-On the host, [install and sign in to an agent](./install.md#providers) and keep the computer awake. Install the [mobile app](./install.md#mobile-app), use [app.notcodex.bpro.dev](https://app.notcodex.bpro.dev) or open Not Codex on another desktop.
+On the host, [install and sign in to an agent](./install.md#providers) and keep the computer awake. On the other device, open the address of the host in a browser, use the [mobile app](./install.md#mobile-app) or open Not Codex on another desktop.
+
+Most people need [a LAN or private network](#pair-over-a-lan-or-private-network), [Tailscale](#tailscale-https) or [SSH](#desktop-managed-ssh). None of them needs an account.
 
 ## Not Codex Connect
+
+> [!IMPORTANT]
+> Connect needs a relay, and we do not run one. The apps hide Connect until a build has the settings of a relay. To run your own, see [Connect setup](../operations/02_connect-setup.md).
 
 1. On the host, sign in under **Settings → Sharing & access** and enable **Not Codex Connect**. On a server run `notcodex up` as your normal user, choose Not Codex Connect and follow the printed sign-in link on any device. Verify with `notcodex status`.
 2. Sign in to the same account on the other device. Check **Settings → Environments** for the host. If it fails, open [Details](./notcodex-connect-troubleshooting.md).
@@ -18,16 +23,16 @@ Rename a host in **Settings → Environments** or run `notcodex environment name
 
 By default any device signed into your account can connect. Enable **Require approval for new devices** in **Settings → Sharing & access**. Approve the code within ten minutes from an existing device or run `notcodex auth connect-device approve <code>` on the host.
 
-### More machines with T3 Chat
+### Number of machines
 
-Free Not Codex Connect accounts can link up to **3 host machines** (phones and browsers don't count). Link a paid T3 Chat account from your account menu → **T3 Chat → Link T3 Chat** to raise the limit to **10** (Pro) or **100** (Premier).
+A relay links up to 3 host machines for each account. Phones and browsers do not count. Remove a host you no longer use to link another.
 
 ## Pair over a LAN or private network
 
 No account required. Only use plain HTTP on a trusted network. **Keep pairing links and codes private.**
 
 1. On desktop enable **Settings → Sharing & access → Network access**, restart and create a one-time pairing link. On a CLI host use `notcodex up --lan` or `notcodex serve --lan` in the foreground, then `notcodex pair`.
-2. On the phone add an environment and choose **Scan QR code** or paste the link, then connect. On a computer open the pairing URL. For plain HTTP use the direct URL since [app.notcodex.bpro.dev](https://app.notcodex.bpro.dev) needs HTTPS.
+2. On the phone add an environment and choose **Scan QR code** or paste the link, then connect. On a computer open the pairing URL.
 3. After 30 days of inactivity, pair again. For a lost link, [revoke it and any unknown sessions](#manage-or-revoke-access) before making another.
 
 ### Reach one machine several ways

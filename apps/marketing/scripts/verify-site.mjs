@@ -9,7 +9,7 @@ const budgets = new Map([
   ["workspace.webp", 220_000],
   ["providers.webp", 180_000],
   ["repository-workflow.webp", 180_000],
-  ["automations.webp", 180_000],
+  ["scheduled-tasks.webp", 180_000],
   ["loopy-authoring.webp", 180_000],
   ["loopy-run.webp", 180_000],
   ["loopany.webp", 180_000],
@@ -19,11 +19,11 @@ const budgets = new Map([
 const requiredSourceText = [
   "Codex",
   "Claude Code",
-  "Cursor",
   "Grok Build",
+  "GitHub Copilot",
   "OpenCode",
   "Pi",
-  "Automations",
+  "Scheduled tasks",
   "Monkey D. Loopy",
   "LoopAny is disabled by default",
   "has not claimed a live production round trip",
@@ -35,6 +35,7 @@ const requiredSourceText = [
 ];
 
 const forbiddenSourceText = [
+  "Automations",
   "Illustration of the Not Codex workspace",
   "03 SESSIONS",
   "production-ready",
@@ -109,7 +110,7 @@ if (
 for (const route of [
   "/#providers",
   "/#workflow",
-  "/#automations",
+  "/#scheduled-tasks",
   "/#workspace",
   "/#trust",
   "/legal",

@@ -1,10 +1,15 @@
 # Updating Not Codex
 
+> [!NOTE]
+> Not Codex has published no release yet. If you built it from source, stop it, run `git pull`, then `vp i && vp run build:desktop`, and start it again. The rest of this page is for published versions.
+
 On web or desktop hover over **Update** in the sidebar to preview affected apps, servers and providers. Check active threads before confirming. Choose **Later** to postpone desktop restart.
 
 Use **Settings → Environments** for a single server or **Settings → Providers → Update** for one agent. Running chats keep their CLI until the session ends. On mobile use **Update all** in either section and the app store for the app itself.
 
 ## Switch between Stable and Nightly
+
+We build only Stable. The Nightly track is in the app but has no builds.
 
 In the desktop app, change **Settings → About → Update track** to switch connected machines together.
 
@@ -25,7 +30,6 @@ In the desktop app, change **Settings → About → Update track** to switch con
 | Background service / desktop server | Click **Update server** in **Settings → Environments** (desktop hosts relaunch automatically).                    |
 | Installed `notcodex` CLI            | Run `notcodex update <version>` on the host (then `notcodex service restart` if you declined the restart prompt). |
 | `npx` server                        | Stop the server and relaunch with `npx notcodex@<version>` and your usual flags.                                  |
-| Package manager (Nix, AUR)          | Update via your package manager.                                                                                  |
 
 Each server checks npm/Homebrew/pnpm using its own local registry and proxy settings.
 
@@ -45,7 +49,7 @@ If the error gives a `notcodex service restart` command, run it on the host incl
    - Linux: `systemctl --user stop notcodex.service` then check `systemctl --user status notcodex.service` for inactive.
    - macOS: `launchctl bootout gui/$(id -u)/com.notcodex.notcodex.service` then wait until `launchctl print gui/$(id -u)/com.notcodex.notcodex.service` reports no service.
    - Windows: disable then end `notcodex-<domain>-<user>` in Task Scheduler. Verify no `notcodex.exe` for this home remains.
-3. Copy the database and any `-wal` and `-shm` files to a **new directory**. Verify all copies before proceeding. Before 0.1.0 use `state.sqlite`. For the default home on Linux or macOS:
+3. Copy the database and any `-wal` and `-shm` files to a **new directory**. Verify all copies before proceeding. For the default home on Linux or macOS:
 
    ```sh
    mkdir -m 700 ~/notcodex-backup && cp ~/.notcodex/userdata/statev2.sqlite* ~/notcodex-backup/
@@ -61,22 +65,21 @@ If the error gives a `notcodex service restart` command, run it on the host incl
 4. Run the host's update command, typically `notcodex update --yes --base-dir ~/.notcodex`. Use `"$HOME\.notcodex"` in PowerShell. Keep the correct home and add `--channel nightly` for Nightly. Follow database progress in `userdata/logs/boot-service.log`.
 5. Check `notcodex service status --base-dir <home>`. If stopped, disabled or missing, run `notcodex service install --base-dir <home>` with the updated CLI. Reconnect SSH once running.
 
-## Recover V1 threads
+## Data of the earlier Not Codex app
 
-First launch copies `state.sqlite` to `statev2.sqlite`. Later changes don't sync. Messages carry over, live sessions and checkpoints don't. Repeat key constraints on the next turn.
+Versions before the new base kept their data in the same folder, `~/.notcodex/userdata`. This version cannot read it and imports nothing from it. If it finds that data, it stops with a message and changes nothing.
 
-Not Codex does not have a whole-thread export command. Before a major server update, stop the server and back up your `userdata` directory (`~/.notcodex/userdata` by default, or `<base-dir>/userdata`).
+- **Start with an empty app**: Quit Not Codex and rename the folder, for example `mv ~/.notcodex/userdata ~/.notcodex/userdata-old`. Then start again.
+- **Keep both apps**: Set `NOT_CODEX_HOME` to another folder for this version.
 
-If a migrated transcript is missing, inspect your backup read-only without pointing a server at it:
+Your repositories are not in that folder. To read an old transcript, open the renamed database read-only:
 
 ```sh
-sqlite3 -readonly /path/to/recovery-copy/state.sqlite
+sqlite3 -readonly ~/.notcodex/userdata-old/state.sqlite
 ```
 
 ```sql
--- List legacy threads
-.headers on
-.mode tabs
+-- List the threads
 SELECT thread_id, title, updated_at
 FROM projection_threads
 ORDER BY updated_at DESC;
@@ -88,3 +91,7 @@ WHERE thread_id = '<thread-id>'
   AND role IN ('user', 'assistant')
 ORDER BY created_at, message_id;
 ```
+
+## Back up your data
+
+Not Codex cannot export a whole thread. Before a large update, stop the server and copy your `userdata` folder (`~/.notcodex/userdata`, or `<base-dir>/userdata`).

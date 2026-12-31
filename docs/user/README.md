@@ -74,9 +74,9 @@ To work from a [phone or browser](./remote-access.md), keep that computer awake.
 ### Operations, monitoring & admin
 
 - [Running Not Codex in the background](./background-service.md)
-- [Updates and V1 recovery](./updating.md)
+- [Updates and data of the earlier app](./updating.md)
 - [Usage, pricing and limits](./usage.md)
-- [Diagnostics, power and issue triage](./diagnostics.md)
+- [Diagnostics and power](./diagnostics.md)
 - [CLI reference (`notcodex`)](./cli.md)
 - [Privacy, telemetry and crash reports](./telemetry.md)
 - [Managed policy](./managed-policy.md)
