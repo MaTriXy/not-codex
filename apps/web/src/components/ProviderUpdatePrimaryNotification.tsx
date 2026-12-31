@@ -6,7 +6,10 @@ import { type ProviderDriverKind, type ProviderInstanceId } from "@notcodex/cont
 
 import { primaryServerProvidersAtom, serverEnvironment } from "../state/server";
 import { usePrimaryEnvironment } from "../state/environments";
-import { useDismissedProviderUpdateNotificationKeys } from "../providerUpdateDismissal";
+import {
+  createShownProviderUpdateNotices,
+  useProviderUpdateDismissals,
+} from "../providerUpdateDismissal";
 import { PROVIDER_ICON_BY_PROVIDER } from "./chat/providerIconUtils";
 import {
   canOneClickUpdateProviderCandidate,
@@ -17,13 +20,19 @@ import {
   getProviderUpdateProgressToastView,
   getProviderUpdateRejectedToastView,
   getProviderUpdateRunningToastView,
+  providerUpdateCandidateKey,
   providerUpdateNotificationKey,
   type ProviderUpdateToastView,
 } from "./ProviderUpdateLaunchNotification.logic";
+import {
+  ProviderUpdateLaterHint,
+  providerUpdateNoticeActions,
+  ProviderUpdateVersionList,
+} from "./providerUpdateNotice";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 import { useAtomCommand } from "../state/use-atom-command";
 
-const seenProviderUpdateNotificationKeys = new Set<string>();
+const shownNotices = createShownProviderUpdateNotices();
 type ProviderUpdateToastId = ReturnType<typeof toastManager.add>;
 
 type ActiveProviderUpdateToast =
@@ -114,8 +123,7 @@ export function ProviderUpdatePrimaryNotification() {
     reportFailure: false,
   });
   const activeToastRef = useRef<ActiveProviderUpdateToast | null>(null);
-  const { dismissedNotificationKeys, dismissNotificationKey } =
-    useDismissedProviderUpdateNotificationKeys();
+  const { hiddenUpdateKeys, putOffUpdates, skipUpdates } = useProviderUpdateDismissals();
 
   // If this flow unmounts (e.g. a WSL backend appears and we switch to the
   // per-environment popover), close any prompt it owns so it does not linger.
@@ -123,13 +131,22 @@ export function ProviderUpdatePrimaryNotification() {
     return () => {
       const activeToast = activeToastRef.current;
       if (activeToast) {
-        toastManager.close(activeToast.toastId);
         activeToastRef.current = null;
+        if (activeToast.kind === "prompt") {
+          shownNotices.forget(activeToast.key);
+        }
+        toastManager.close(activeToast.toastId);
       }
     };
   }, []);
 
-  const updateProviders = useMemo(() => collectProviderUpdateCandidates(providers), [providers]);
+  const updateProviders = useMemo(
+    () =>
+      collectProviderUpdateCandidates(providers).filter(
+        (provider) => !hiddenUpdateKeys.has(providerUpdateCandidateKey(provider)),
+      ),
+    [hiddenUpdateKeys, providers],
+  );
   const notificationKey = useMemo(
     () => providerUpdateNotificationKey(updateProviders),
     [updateProviders],
@@ -143,13 +160,14 @@ export function ProviderUpdatePrimaryNotification() {
   const openProviderSettings = useCallback(
     (toastId?: ProviderUpdateToastId) => {
       const activeToast = activeToastRef.current;
+      // Clear first, so closing the toast here does not count as "Later".
+      if (activeToast && (toastId === undefined || activeToast.toastId === toastId)) {
+        activeToastRef.current = null;
+      }
       if (toastId !== undefined) {
         toastManager.close(toastId);
       } else if (activeToast) {
         toastManager.close(activeToast.toastId);
-      }
-      if (activeToast && (toastId === undefined || activeToast.toastId === toastId)) {
-        activeToastRef.current = null;
       }
       void navigate({ to: "/settings/providers" });
     },
@@ -183,28 +201,43 @@ export function ProviderUpdatePrimaryNotification() {
   useEffect(() => {
     const activeToast = activeToastRef.current;
     if (activeToast?.kind === "prompt" && activeToast.key !== notificationKey) {
-      toastManager.close(activeToast.toastId);
       activeToastRef.current = null;
+      shownNotices.forget(activeToast.key);
+      toastManager.close(activeToast.toastId);
     }
 
-    if (
-      !notificationKey ||
-      dismissedNotificationKeys.has(notificationKey) ||
-      seenProviderUpdateNotificationKeys.has(notificationKey) ||
-      activeToastRef.current
-    ) {
+    if (!notificationKey || !shownNotices.canShow(notificationKey) || activeToastRef.current) {
       return;
     }
 
-    seenProviderUpdateNotificationKeys.add(notificationKey);
+    shownNotices.markShown(notificationKey);
 
     const initialView = getProviderUpdateInitialToastView({ updateProviders, oneClickProviders });
 
     let toastId!: ProviderUpdateToastId;
     let updateStarted = false;
     const openSettings = () => openProviderSettings(toastId);
-    const dismissPrompt = () => {
-      dismissNotificationKey(notificationKey);
+    const updateKeys = updateProviders.map(providerUpdateCandidateKey);
+    // Closing the prompt in code clears `activeToastRef` first, and a started
+    // update changes its kind, so neither counts as a choice about the prompt.
+    const isPromptOpen = () => {
+      const activeToast = activeToastRef.current;
+      return activeToast?.kind === "prompt" && activeToast.toastId === toastId;
+    };
+    const putOff = () => {
+      if (!isPromptOpen()) {
+        return;
+      }
+      activeToastRef.current = null;
+      shownNotices.hideUntil(notificationKey, putOffUpdates(updateKeys));
+    };
+    const skip = () => {
+      if (!isPromptOpen()) {
+        return;
+      }
+      activeToastRef.current = null;
+      skipUpdates(updateKeys);
+      toastManager.close(toastId);
     };
 
     const runUpdates = () => {
@@ -279,11 +312,26 @@ export function ProviderUpdatePrimaryNotification() {
       })();
     };
 
-    toastId = toastManager.add(
-      stackedThreadToast({
+    const noticeActions = providerUpdateNoticeActions({
+      updateCount: updateProviders.length,
+      onLater: () => toastManager.close(toastId),
+      onSkip: skip,
+      ...(oneClickProviders.length > 0 ? { onSettings: openSettings } : {}),
+    });
+
+    toastId = toastManager.add({
+      ...stackedThreadToast({
         type: initialView.type,
         title: initialView.title,
-        description: initialView.description,
+        description: (
+          <>
+            <ProviderUpdateVersionList providers={updateProviders} />
+            {oneClickProviders.length === 0 ? (
+              <span className="block">{initialView.description}</span>
+            ) : null}
+            <ProviderUpdateLaterHint />
+          </>
+        ),
         timeout: 0,
         actionProps:
           oneClickProviders.length > 0
@@ -302,28 +350,21 @@ export function ProviderUpdatePrimaryNotification() {
               <ProviderUpdateToastIcon provider={updateProviders[0]!.driver} />
             ) : undefined,
           hideCopyButton: true,
-          onClose: dismissPrompt,
-          ...(oneClickProviders.length > 0
-            ? {
-                secondaryActionProps: {
-                  children: "Settings",
-                  onClick: openSettings,
-                },
-                secondaryActionVariant: "outline" as const,
-              }
-            : {}),
+          ...noticeActions,
         },
       }),
-    );
+      // Runs for the close button, a swipe and "Later" alike.
+      onClose: putOff,
+    });
     activeToastRef.current = { kind: "prompt", key: notificationKey, toastId };
   }, [
     updateProvider,
-    dismissNotificationKey,
-    dismissedNotificationKeys,
     notificationKey,
     oneClickProviders,
     openProviderSettings,
     primaryEnvironment,
+    putOffUpdates,
+    skipUpdates,
     updateProviders,
   ]);
 
