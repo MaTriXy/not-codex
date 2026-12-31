@@ -29,9 +29,9 @@ import {
   buildFileDiffRenderKey,
   getDiffCollapseIconClassName,
   getRenderablePatch,
-  resolveDiffThemeName,
   resolveFileDiffPath,
 } from "../lib/diffRendering";
+import { resolveDiffThemeName } from "../lib/codeTheme";
 import { useTurnDiffSummaries } from "../hooks/useTurnDiffSummaries";
 import { useProject, useThread } from "../state/entities";
 import { resolveThreadRouteRef } from "../threadRoutes";
