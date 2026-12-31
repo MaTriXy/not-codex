@@ -3771,15 +3771,6 @@
   "cb03dfc4be3fd1f0": ["Das Relay konnte die Umgebung nicht verknüpfen (", ["reason"], ")."],
   "b476062918884875": ["Das Relay kann den verwalteten Endpunkt nicht bereitstellen (", ["reason"], "). Fehlgeschlagener Schritt: ", ["stage"], "."],
   "0eb6b4d6d8d550e8": ["Das Relay kann den verwalteten Endpunkt nicht bereitstellen (", ["reason"], ")."],
-  "f2ec55f8e894a8ce": [
-    "Das Relay hat die Verknüpfung abgelehnt: Dieses Konto hat bereits das Maximum von ",
-    ["maxTunnels"],
-    " verwalteten Tunneln. Löse eine Umgebung oder verknüpfe ein kostenpflichtiges T3-Chat-Konto in deinen Not-Codex-Connect-Kontoeinstellungen im Web oder auf dem Desktop. Pro hebt das Standardlimit auf ",
-    ["pro"],
-    " an, Premier auf ",
-    ["premier"],
-    "."
-  ],
   "393dd3ea657c1ffd": ["Das Relay hat die Verknüpfung abgelehnt: Dieses Konto hat bereits das Maximum von ", ["maxTunnels"], " verwalteten Tunneln. Löse eine Umgebung, um einen freizugeben."],
   "0711643f9d3fb731": "Das Relay hat einen abgelaufenen Nachweis zum Veröffentlichen von Agentenaktivität abgelehnt.",
   "57a2b2f0a8bbe64e": ["Das Relay hat den Nachweis zum Veröffentlichen von Agentenaktivität abgelehnt (", ["reason"], ")."],

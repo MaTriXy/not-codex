@@ -4038,7 +4038,6 @@
   "cb03dfc4be3fd1f0": ["Relay nie mógł połączyć środowiska (", ["reason"], ")."],
   "b476062918884875": ["Relay nie może zaopatrzyć zarządzanego punktu końcowego (", ["reason"], "). Nieudany etap: ", ["stage"], "."],
   "0eb6b4d6d8d550e8": ["Relay nie może zaopatrzyć zarządzanego punktu końcowego (", ["reason"], ")."],
-  "f2ec55f8e894a8ce": ["Relay odmówił połączenia: to konto ma już swoje maksimum ", ["maxTunnels"], " zarządzanych tuneli. Odłącz środowisko albo podepnij płatne konto T3 Chat w ustawieniach konta Not Codex Connect na webie lub desktopie. Pro podnosi domyślny limit do ", ["pro"], ", a Premier do ", ["premier"], "."],
   "393dd3ea657c1ffd": ["Relay odmówił połączenia: to konto ma już swoje maksimum ", ["maxTunnels"], " zarządzanych tuneli. Odłącz środowisko, aby zwolnić miejsce."],
   "0711643f9d3fb731": "Relay odrzucił wygasły dowód publikacji aktywności agenta.",
   "57a2b2f0a8bbe64e": ["Relay odrzucił dowód publikacji aktywności agenta (", ["reason"], ")."],

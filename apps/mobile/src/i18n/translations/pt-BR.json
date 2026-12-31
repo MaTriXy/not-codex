@@ -3743,15 +3743,6 @@
   "cb03dfc4be3fd1f0": ["O relay não conseguiu vincular o ambiente (", ["reason"], ")."],
   "b476062918884875": ["O relay não consegue provisionar o endpoint gerenciado (", ["reason"], "). Etapa com falha: ", ["stage"], "."],
   "0eb6b4d6d8d550e8": ["O relay não consegue provisionar o endpoint gerenciado (", ["reason"], ")."],
-  "f2ec55f8e894a8ce": [
-    "O relay recusou o vínculo: esta conta já atingiu o máximo de ",
-    ["maxTunnels"],
-    " túneis gerenciados. Desvincule um ambiente ou vincule uma conta paga do T3 Chat nas configurações da sua conta do Not Codex Connect na web ou no desktop. O Pro aumenta o limite padrão para ",
-    ["pro"],
-    " e o Premier para ",
-    ["premier"],
-    "."
-  ],
   "393dd3ea657c1ffd": ["O relay recusou o vínculo: esta conta já atingiu o máximo de ", ["maxTunnels"], " túneis gerenciados. Desvincule um ambiente para liberar um."],
   "0711643f9d3fb731": "O relay rejeitou uma prova de publicação de atividade dos agentes expirada.",
   "57a2b2f0a8bbe64e": ["O relay rejeitou a prova de publicação de atividade dos agentes (", ["reason"], ")."],

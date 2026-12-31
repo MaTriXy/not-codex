@@ -3743,15 +3743,6 @@
   "cb03dfc4be3fd1f0": ["Reläet kunde inte länka miljön (", ["reason"], ")."],
   "b476062918884875": ["Reläet kan inte etablera den hanterade slutpunkten (", ["reason"], "). Misslyckat steg: ", ["stage"], "."],
   "0eb6b4d6d8d550e8": ["Reläet kan inte etablera den hanterade slutpunkten (", ["reason"], ")."],
-  "f2ec55f8e894a8ce": [
-    "Reläet nekade länken: kontot har redan sitt maximala antal på ",
-    ["maxTunnels"],
-    " hanterade tunnlar. Ta bort länken till en miljö, eller länka ett betalt T3 Chat-konto i kontoinställningarna för Not Codex Connect på webben eller i skrivbordsappen. Pro höjer standardgränsen till ",
-    ["pro"],
-    " och Premier till ",
-    ["premier"],
-    "."
-  ],
   "393dd3ea657c1ffd": ["Reläet nekade länken: kontot har redan sitt maximala antal på ", ["maxTunnels"], " hanterade tunnlar. Ta bort länken till en miljö för att frigöra en."],
   "0711643f9d3fb731": "Reläet avvisade ett utgånget bevis för publicering av agentaktivitet.",
   "57a2b2f0a8bbe64e": ["Reläet avvisade beviset för publicering av agentaktivitet (", ["reason"], ")."],

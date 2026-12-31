@@ -277,5 +277,13 @@
       "packages/client-runtime/src/preview/serverBrowserStream.ts",
       "packages/ssh/src/tunnel.ts"
     ]
+  },
+  {
+    "reason": "One name for one thing: Scheduled tasks, not Automations.",
+    "files": [
+      "apps/web/src/components/chat/ThreadAutomationsPanel.tsx",
+      "apps/web/src/components/chat/threadDetailsItems.ts",
+      "docs/user/project-settings.md"
+    ]
   }
 ]

@@ -28,7 +28,7 @@ Open **Settings → Scheduled tasks**. Choose a new thread each run, continue on
 - **Once** uses your local time and catches up when the server returns. Recurring fixed times use the environment's time zone. A slot more than ten minutes late is missed.
 - Use **Run now** to test (except webhooks). Pause or resume from the list. Successful silent checks can settle without a notification.
 
-### Webhook automations
+### Webhook tasks
 
 Choose **On webhook** as a task's schedule to trigger runs from external services (e.g., GitHub PR or CI events). A public URL requires a [Not Codex Connect](./remote-access.md) tunnel; click **Rotate** to invalidate and replace the URL.
 
