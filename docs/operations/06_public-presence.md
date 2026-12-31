@@ -39,7 +39,7 @@ Make the policy stricter only when every real sender is known and 30 normal days
 
 ## Public repository
 
-- [ ] Turn on **private vulnerability reporting** in the security settings. [SECURITY.md](../../SECURITY.md) and [SUPPORT.md](../../SUPPORT.md) send people there.
+- [ ] Turn on **private vulnerability reporting** in the security settings. It is off. Until then people report by email, and [SECURITY.md](../../SECURITY.md) names the form as a second way.
 - [ ] Turn on the ruleset for `main` when CI runs again.
 - [ ] Before the first push of an imported pin, run `vp run security:scan-secrets`. It scans our commits only. The upstream test data holds made-up keys, and GitHub can stop a push because of them.
 - The review of the legal pages, notices and brand texts ended on 2026-08-08 ([issue 43](https://github.com/MaTriXy/not-codex/issues/43)). Review them again after a change. Text in this repository is not legal advice.

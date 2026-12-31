@@ -11,12 +11,12 @@ There is one channel, stable. The app also has a nightly channel in its code and
 
 ## Before the first release
 
-- [ ] Reserve the npm name `notcodex`. The app prints and runs `npx notcodex@<version>`, so whoever owns that name can run code on the machines of our users. See [Hosted services](../upstream/hosted-services.md).
+- [ ] Reserve the npm name `notcodex`. Imported code asks npm for `notcodex@<version>`, so whoever owns that name can run code on the machines of our users. See [Hosted services](../upstream/hosted-services.md).
 - [ ] Decide the version. The apps keep the version of the upstream pin, because model rules compare it ([why](../upstream/README.md#decisions)). A second release from the same pin needs a higher version.
 - [ ] Set the credentials below. Unsigned macOS and Windows packages show a warning when people open them, and macOS cannot update an unsigned app.
 - [ ] Give the GitHub environment `production` a required reviewer.
 - [ ] Turn GitHub Actions on and let CI pass on `main`.
-- [ ] Update [Install](../user/install.md), the README and the website. They say that no package exists.
+- [ ] Update [Install](../user/install.md), the README and the website. They say that no package exists. The messages of the app link to that page too: change `packages/shared/src/installGuide.ts` and the files that import it.
 
 ## Make a release
 

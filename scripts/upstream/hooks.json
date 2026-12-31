@@ -285,5 +285,17 @@
       "apps/web/src/components/chat/threadDetailsItems.ts",
       "docs/user/project-settings.md"
     ]
+  },
+  {
+    "reason": "No mirror, shared cache or build workflow of ours exists, so the guides do not send people to those of T3 Code.",
+    "files": [
+      "docs/operations/00_development.md",
+      "infra/task-cache/README.md",
+      ".agents/skills/test-notcodex-mobile/SKILL.md"
+    ]
+  },
+  {
+    "reason": "The hosted app does not run, so the guides do not name its address.",
+    "files": ["docs/user/appearance.md", "docs/user/managed-policy.md"]
   }
 ]

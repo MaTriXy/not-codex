@@ -4,19 +4,28 @@ A prompt link opens Not Codex with a prefilled draft—useful for sharing prompt
 
 Links **never** auto-send or change your permission mode, branch, or worktree. They only open a draft for you to review and send.
 
-> [!IMPORTANT]
-> Links use the address `app.notcodex.bpro.dev`. Nothing runs there yet, so a link works only where the desktop or mobile app opens it itself, or on your own hosted app (`NOT_CODEX_HOSTED_APP_URL`).
+Not Codex runs no hosted web app, so the address of a link depends on where you copy it:
+
+| You copy it in                                  | The link starts with                                    | It opens in                                                                 |
+| ----------------------------------------------- | ------------------------------------------------------- | --------------------------------------------------------------------------- |
+| The desktop app                                 | `notcodex://`                                           | The desktop or mobile app on the device of the reader                       |
+| A browser                                       | The address of that page, e.g. `http://localhost:3773/` | The same server. The reader needs access to it                              |
+| A web app built with [your own address][hosted] | Your address, e.g. `https://app.example.com/`           | The app that the reader chooses on that page: desktop, mobile or in the tab |
+
+GitHub and some other sites do not make a `notcodex://` link clickable. Paste it there as code, or use a web address.
+
+[hosted]: ../upstream/hosted-services.md
 
 ## Create a link
 
 - **From the composer**: Open the command palette and choose **Copy prompt link** (or **Copy prompt link with repo and model** in a project with a recognized source control host).
 - **From a sent message**: Click **Copy prompt link**.
-- **By hand** (URL-encode the prompt, e.g. with `encodeURIComponent`):
+- **By hand** (URL-encode the prompt, e.g. with `encodeURIComponent`). For a web address, write `https://<your address>/new?…`:
 
 ```text
-https://app.notcodex.bpro.dev/new?prompt=Rate%20my%20swearing
-https://app.notcodex.bpro.dev/new?prompt=Fix%20the%20build&repo=owner/name&provider=codex&model=gpt-5.5
-https://app.notcodex.bpro.dev/new?pr=owner/name/123&prompt=Fix%20the%20failing%20check
+notcodex://new?prompt=Rate%20my%20swearing
+notcodex://new?prompt=Fix%20the%20build&repo=owner/name&provider=codex&model=gpt-5.5
+notcodex://new?pr=owner/name/123&prompt=Fix%20the%20failing%20check
 ```
 
 | Parameter  | Description                                                       |
@@ -29,13 +38,13 @@ https://app.notcodex.bpro.dev/new?pr=owner/name/123&prompt=Fix%20the%20failing%2
 
 ## How links open
 
-Opening a link on `app.notcodex.bpro.dev` asks whether to use the desktop/mobile app, the current browser, or the download page (**Remember my choice** skips this next time). If links always open the app, clear **Remember my choice** on that page to be asked again. Reloading the page or going back to it doesn't open the app a second time; use the button on the page.
+A link to your own hosted web app asks whether to use the desktop/mobile app, the current browser, or the download page (**Remember my choice** skips this next time). If links always open the app, clear **Remember my choice** on that page to be asked again. Reloading the page or going back to it doesn't open the app a second time; use the button on the page.
 
 - **No `repo`**: Opens a no-project draft on your last-used machine.
 - **`repo`**: Opens in your most recent project for that repo (or offers **Clone** / **Use without project**).
 - **`provider` / `model`**: Applied if configured; otherwise falls back to your default with a notice.
 - **`pr`**: Opens the thread linked to that PR, or prepares a new worktree draft on the PR branch after you confirm checkout.
-- **Thread prompt link** (`https://app.notcodex.bpro.dev/<environment>/<thread>?prompt=…`): Prefills that thread's composer (asks before overwriting an existing draft).
+- **Thread prompt link** (`https://<your address>/<environment>/<thread>?prompt=…`): Prefills that thread's composer (asks before overwriting an existing draft).
 
 `repo` and `pr` URLs work on any source control host Not Codex supports, such as GitLab or Bitbucket Cloud. Links to other hosts are refused, and a repository off GitHub is always shown with its host.
 
@@ -43,4 +52,4 @@ Not Codex strips invisible characters (such as zero-width and hidden tag charact
 
 ## Share a thread
 
-**Copy thread** copies a link (`https://app.notcodex.bpro.dev/threads/<environment>/<thread>`) that opens in Not Codex on desktop, web, or mobile and pastes into any composer as a thread chip. Only someone connected to the machine running that thread can view it.
+**Copy thread** copies a link (`notcodex-thread://v2/<environment>/<thread>`). Paste it into any composer: it becomes a thread chip, and the agent can read that thread. With your own hosted web app, the link is a web address that also opens the thread. Only someone connected to the machine running that thread can view it.

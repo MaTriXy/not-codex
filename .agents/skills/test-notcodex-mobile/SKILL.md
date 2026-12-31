@@ -7,8 +7,8 @@ description: Test Not Codex's native iOS and Android app through its Device pane
 
 ## Open the device
 
-Call `device_list`. On a cache miss, `mobile:install` can start a Blacksmith CI
-build or spend several minutes building locally. Before leasing a device, run
+Call `device_list`. When no saved client matches, `mobile:install` builds one on
+this machine, which takes several minutes. Before leasing a device, run
 `vp run mobile:install <ios|android> --prepare` so the lease won't expire mid-build.
 Use the same app and ABI for preparation and installation. Add
 `--app nitro` for `apps/mobile-nitro` and `--abi arm64-v8a` for ARM Android
