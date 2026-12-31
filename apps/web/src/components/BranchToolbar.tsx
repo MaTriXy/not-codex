@@ -290,6 +290,8 @@ export const BranchToolbar = memo(function BranchToolbar({
 
       {showGitControls ? (
         <BranchToolbarBranchSelector
+          // A pending branch action belongs to one chat. Do not carry it to the next.
+          key={`${environmentId}:${threadId}`}
           className="min-w-0 flex-1 justify-end md:ml-auto md:flex-initial"
           environmentId={environmentId}
           threadId={threadId}

@@ -9,15 +9,6 @@ type SessionActivityState = {
   readonly activeTurnId?: string | null;
 };
 
-/** A turn is running or about to run, so its folder must not change. */
-export function isSessionTurnActive(
-  session: { readonly status: string; readonly activeTurnId?: string | null } | null | undefined,
-): boolean {
-  return (
-    session?.status === "starting" || session?.status === "running" || session?.activeTurnId != null
-  );
-}
-
 export function formatDuration(durationMs: number): string {
   if (!Number.isFinite(durationMs) || durationMs < 0) return "0ms";
   if (durationMs < 1_000) return `${Math.max(1, Math.round(durationMs))}ms`;

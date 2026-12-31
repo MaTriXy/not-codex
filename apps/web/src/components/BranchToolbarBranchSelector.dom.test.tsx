@@ -18,6 +18,7 @@ const h = vi.hoisted(() => ({
     createRef: vi.fn(),
   },
   notify: vi.fn(),
+  override: vi.fn(),
   thread: null as unknown,
 }));
 
@@ -87,6 +88,7 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   h.calls.length = 0;
   h.notify.mockReset();
+  h.override.mockReset();
   for (const [name, command] of Object.entries(h.commands)) {
     command.mockReset().mockImplementation(async () => {
       h.calls.push(name);
@@ -119,6 +121,7 @@ async function open(session: { status: string; activeTurnId: string | null }) {
         envLocked
         startFromOrigin={false}
         onStartFromOriginChange={() => {}}
+        onActiveThreadBranchOverrideChange={h.override}
       />,
     ),
   );
@@ -174,4 +177,37 @@ it.each(["main", "other"])("keeps the folder when the stop fails (%s)", async (n
   expect(h.notify).toHaveBeenCalledWith(
     expect.objectContaining({ type: "error", description: "offline" }),
   );
+});
+
+it("stops a failed session that still names its last turn, then changes the folder", async () => {
+  await open({ status: "error", activeTurnId: "turn" });
+  expect(document.body.textContent).not.toContain(WORKTREE_CHANGE_BLOCKED_REASON);
+  await choose("other");
+  expect(h.calls).toEqual(["stop", "update"]);
+});
+
+it("does not pass a branch to the next chat when a checkout finishes late", async () => {
+  let finishCheckout!: () => void;
+  h.commands.switchRef.mockImplementation(async () => {
+    await new Promise<void>((resolve) => (finishCheckout = resolve));
+    return AsyncResult.success({ refName: "local" });
+  });
+  await open({ status: "ready", activeTurnId: null });
+  await choose("local");
+  await act(async () => root.render(null));
+  await act(async () => finishCheckout());
+  expect(h.commands.update).toHaveBeenCalledWith(
+    expect.objectContaining({
+      input: { threadId: "thread", branch: "local", worktreePath: "/tree" },
+    }),
+  );
+  expect(h.override).not.toHaveBeenCalled();
+});
+
+it("reports a refused metadata update", async () => {
+  h.commands.update.mockResolvedValue(AsyncResult.failure(Cause.fail(new Error("refused"))));
+  await open({ status: "ready", activeTurnId: null });
+  await choose("local");
+  expect(h.override).toHaveBeenCalledWith("local");
+  expect(h.notify).toHaveBeenCalledWith(expect.objectContaining({ description: "refused" }));
 });

@@ -10,10 +10,11 @@ import {
 } from "./worktreeChange.ts";
 
 type Session = Parameters<typeof prepareWorktreeChange>[0]["session"];
-const running = { status: "running", activeTurnId: "turn-1" } as Session;
-const starting = { status: "starting", activeTurnId: null } as Session;
-const ready = { status: "ready", activeTurnId: null } as Session;
-const stopped = { status: "stopped", activeTurnId: null } as Session;
+const running = { status: "running" } satisfies Session;
+const starting = { status: "starting" } satisfies Session;
+const ready = { status: "ready" } satisfies Session;
+const failed = { status: "error" } satisfies Session;
+const stopped = { status: "stopped" } satisfies Session;
 
 describe("isWorktreeChangeBlocked", () => {
   it("blocks only a different folder during a turn", () => {
@@ -21,6 +22,7 @@ describe("isWorktreeChangeBlocked", () => {
     expect(isWorktreeChangeBlocked({ session: running, ...paths })).toBe(true);
     expect(isWorktreeChangeBlocked({ session: starting, ...paths })).toBe(true);
     expect(isWorktreeChangeBlocked({ session: ready, ...paths })).toBe(false);
+    expect(isWorktreeChangeBlocked({ session: failed, ...paths })).toBe(false);
     expect(isWorktreeChangeBlocked({ session: null, ...paths })).toBe(false);
     expect(
       isWorktreeChangeBlocked({
@@ -51,11 +53,11 @@ describe("prepareWorktreeChange", () => {
     expect(squashAtomCommandFailure(result)).toBe(error);
   });
 
-  it("stops an idle session and skips an absent or stopped one", async () => {
+  it("stops an idle or failed session and skips an absent or stopped one", async () => {
     const stopSession = vi.fn(async () => AsyncResult.success(undefined));
-    for (const session of [ready, null, stopped]) {
+    for (const session of [ready, failed, null, stopped]) {
       expect((await prepareWorktreeChange({ session, stopSession }))._tag).toBe("Success");
     }
-    expect(stopSession).toHaveBeenCalledTimes(1);
+    expect(stopSession).toHaveBeenCalledTimes(2);
   });
 });

@@ -98,7 +98,12 @@ it.layer(NodeServices.layer)("thread folder changes", (it) => {
 
   it.effect("accepts another folder without a running turn", () =>
     Effect.gen(function* () {
-      for (const current of [null, session("ready"), session("stopped"), session("error")]) {
+      for (const current of [
+        null,
+        session("ready"),
+        session("stopped"),
+        session("error", "turn-1"),
+      ]) {
         yield* update(current, { worktreePath: "/other" });
       }
     }),

@@ -7,11 +7,11 @@ import {
   squashAtomCommandFailure,
 } from "@notcodex/client-runtime/state/runtime";
 import {
+  isSessionTurnActive,
   isWorktreeChangeBlocked,
   prepareWorktreeChange,
   WORKTREE_CHANGE_BLOCKED_REASON,
 } from "@notcodex/client-runtime/state/worktree-change";
-import { isSessionTurnActive } from "@notcodex/shared/orchestrationTiming";
 import type { EnvironmentId, VcsRef, ThreadId } from "@notcodex/contracts";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { ChevronDownIcon, GitBranchIcon, RefreshCwIcon, SearchIcon } from "lucide-react";
@@ -179,6 +179,16 @@ export function BranchToolbarBranchSelector({
   // ---------------------------------------------------------------------------
   // Thread branch mutation (colocated — only this component calls it)
   // ---------------------------------------------------------------------------
+  // The branch override belongs to the chat on screen. An action can finish
+  // after the user opens another chat.
+  const isMountedRef = useRef(false);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
   // A folder change must pass prepareFolderChange first.
   const prepareFolderChange = async (nextWorktreePath: string | null): Promise<boolean> => {
     if (!activeThreadId || nextWorktreePath === activeWorktreePath) return true;
@@ -194,8 +204,10 @@ export function BranchToolbarBranchSelector({
     async (branch: string | null, worktreePath: string | null): Promise<void> => {
       if (!activeThreadId || !activeProject) return;
       if (hasServerThread) {
-        const changesFolder = worktreePath !== activeWorktreePath;
-        if (!changesFolder) onActiveThreadBranchOverrideChange?.(branch);
+        // The override applies only to a chat that stays in the project folder.
+        if (worktreePath === activeWorktreePath && isMountedRef.current) {
+          onActiveThreadBranchOverrideChange?.(branch);
+        }
         const result = await updateThreadMetadata({
           environmentId,
           input: {
@@ -204,11 +216,7 @@ export function BranchToolbarBranchSelector({
             worktreePath,
           },
         });
-        if (result._tag === "Failure") {
-          reportBranchActionFailure("Could not update the chat's branch.", result);
-        } else if (changesFolder) {
-          onActiveThreadBranchOverrideChange?.(branch);
-        }
+        reportBranchActionFailure("Could not update the chat's branch.", result);
         return;
       }
       const nextDraftEnvMode = resolveDraftEnvModeAfterBranchChange({
@@ -734,7 +742,8 @@ export function BranchToolbarBranchSelector({
               <LegendList<string>
                 ref={branchListRef}
                 data={filteredBranchPickerItems}
-                extraData={isTurnActive}
+                // Rows keep their click handler until this value changes.
+                extraData={`${serverSession?.status}:${activeWorktreePath}`}
                 keyExtractor={(item) => item}
                 getItemType={(item) =>
                   item === checkoutPullRequestItemValue

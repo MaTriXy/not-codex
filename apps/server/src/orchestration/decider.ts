@@ -17,7 +17,6 @@ import {
   type OrchestrationEvent,
   type OrchestrationReadModel,
 } from "@notcodex/contracts";
-import { isSessionTurnActive } from "@notcodex/shared/orchestrationTiming";
 import * as DateTime from "effect/DateTime";
 import type * as Crypto from "effect/Crypto";
 import * as Effect from "effect/Effect";
@@ -173,7 +172,9 @@ function workspaceIsBusy(
   control?: ThreadControlState,
 ) {
   return (
-    isSessionTurnActive(thread.session) ||
+    thread.session?.status === "starting" ||
+    thread.session?.status === "running" ||
+    thread.session?.activeTurnId != null ||
     control?.hasActiveRun ||
     control?.hasMaintenanceTurn ||
     control?.hasWaitingRun ||
@@ -1197,11 +1198,11 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
       // Server updates that repeat the current folder, such as a branch rename,
       // stay valid during a turn. Agent handoffs use thread.workspace.move.
       // While a session is still opening, the turn start checks the folder again.
+      // A failed session can keep its last turn id, but has no turn to stop.
       if (
         command.worktreePath !== undefined &&
         command.worktreePath !== thread.worktreePath &&
-        thread.session?.status !== "starting" &&
-        isSessionTurnActive(thread.session)
+        thread.session?.status === "running"
       )
         return yield* new OrchestrationCommandInvariantError({
           commandType: command.type,
