@@ -357,6 +357,8 @@ export const OpenKrittFindingsResult = Schema.Struct({
   findings: Schema.Array(OpenKrittFinding).check(Schema.isMaxLength(OPEN_KRITT_MAX_FINDINGS)),
   /** Open Kritt did not answer, so these are the findings that this server saw before. */
   stale: Schema.Boolean,
+  /** The scan ended before these were read, so nothing is missing. */
+  complete: Schema.Boolean,
   /** The page of the scan in Open Kritt. */
   scanUrl: Schema.NullOr(TrimmedString.check(Schema.isMaxLength(8_192))),
   /** Threads that were started to fix a finding, newest first. */
@@ -540,6 +542,8 @@ export const OpenKrittRpcGroup = RpcGroup.make(
 /** Requests a client polls or caches. */
 export const OPEN_KRITT_QUERY_SCOPES = {
   [OPEN_KRITT_WS_METHODS.status]: AuthOrchestrationReadScope,
+  /** Only useful to start a scan. */
+  [OPEN_KRITT_WS_METHODS.catalog]: AuthOrchestrationOperateScope,
   [OPEN_KRITT_WS_METHODS.projectSource]: AuthOrchestrationReadScope,
   [OPEN_KRITT_WS_METHODS.scans]: AuthOrchestrationReadScope,
   [OPEN_KRITT_WS_METHODS.scan]: AuthOrchestrationReadScope,
@@ -551,7 +555,6 @@ export const OPEN_KRITT_QUERY_SCOPES = {
 export const OPEN_KRITT_COMMAND_SCOPES = {
   [OPEN_KRITT_WS_METHODS.configure]: AuthOrchestrationOperateScope,
   [OPEN_KRITT_WS_METHODS.testConnection]: AuthOrchestrationOperateScope,
-  [OPEN_KRITT_WS_METHODS.catalog]: AuthOrchestrationOperateScope,
   [OPEN_KRITT_WS_METHODS.previewSnapshot]: AuthOrchestrationOperateScope,
   [OPEN_KRITT_WS_METHODS.createSnapshot]: AuthOrchestrationOperateScope,
   [OPEN_KRITT_WS_METHODS.launch]: AuthOrchestrationOperateScope,

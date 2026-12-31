@@ -1,4 +1,9 @@
 import type { IntegrationUi } from "../integrationUi";
+import { OpenKrittRunDetails } from "./OpenKrittRunDetails";
+import { OpenKrittSettings } from "./OpenKrittSettings";
 
-/** Reserved for Open Kritt. `integrationUis.ts` already reads it. */
-export const openKrittUi: IntegrationUi | null = null;
+export const openKrittUi: IntegrationUi = {
+  id: "open-kritt",
+  Settings: OpenKrittSettings,
+  RunDetails: OpenKrittRunDetails,
+};

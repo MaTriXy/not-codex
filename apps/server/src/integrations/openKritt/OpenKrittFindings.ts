@@ -85,11 +85,13 @@ const make = Effect.gen(function* () {
       const { scan } = yield* scans.read(runId);
       const refreshed = yield* Effect.result(refresh(scan));
       const stored = yield* store.findings(runId);
+      const latest = yield* scans.read(runId);
       if (refreshed._tag === "Failure" && Option.isNone(stored)) return yield* refreshed.failure;
       const fresh = refreshed._tag === "Success" && refreshed.success;
       return {
         findings: Option.getOrElse(stored, () => []).toSorted((a, b) => rankOf(a) - rankOf(b)),
         stale: !fresh,
+        complete: latest.scan.findingsComplete,
         scanUrl: scan.scanId === null ? null : scanPageUrl(scan.serverUrl, scan.scanId),
         fixes: yield* store.fixes(runId),
       };

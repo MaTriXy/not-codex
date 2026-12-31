@@ -88,15 +88,9 @@ const make = Effect.gen(function* () {
       );
     }
     for (const address of settings.allowedPrivateAddresses) {
-      yield* Effect.try({
-        try: () => parseOpenKrittAllowedAddress(address),
-        catch: (cause) =>
-          failWith(
-            "invalid-config",
-            `${address} is not a private address that can be allowed.`,
-            cause,
-          ),
-      });
+      if (parseOpenKrittAllowedAddress(address) === null) {
+        return yield* invalid(`${address} is not a private address that can be allowed.`);
+      }
     }
     if (settings.enabled && settings.authMode === "bearer" && !hasToken) {
       return yield* invalid("Enter the access token of Open Kritt.");

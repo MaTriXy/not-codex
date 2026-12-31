@@ -99,14 +99,14 @@ function RunReceipt({
           environmentId={environmentId}
           runId={run.id}
           operations={operations}
-          approves={run.state === "waiting"}
+          approves={run.state === "waiting" && run.source === "monkey-d-loopy"}
           refresh={refresh}
           onOpenRun={onOpenRun}
         />
       </header>
 
       {run.waitingFor === null ? null : (
-        <Section title={gt`The run asks`}>
+        <Section title={run.source === "open-kritt" ? gt`Why it waits` : gt`The run asks`}>
           <p dir="auto" className="text-sm whitespace-pre-wrap wrap-anywhere">
             {run.waitingFor}
           </p>
@@ -198,9 +198,7 @@ function RunReceipt({
           <dd className="font-mono text-xs leading-5 wrap-anywhere select-all">{run.id}</dd>
           {run.parentRunId === null ? null : (
             <>
-              <dt>
-                <T>Retry of</T>
-              </dt>
+              <dt>{run.attempt > 1 ? <T>Retry of</T> : <T>Earlier run</T>}</dt>
               <dd>
                 <Link
                   to="/integration-runs"
@@ -299,8 +297,8 @@ function RunActions({
     if (operation !== "resume") {
       const confirmed = await requestConfirmDialog(
         operation === "cancel"
-          ? gt`Stop this run? Its active agent step stops.`
-          : gt`Start this run again from the beginning? Every step is done again, and that uses your provider.`,
+          ? gt`Stop this run? Its active work stops.`
+          : gt`Start this run again from the beginning? All its work is done again, and that uses your provider.`,
         operation === "cancel" ? { variant: "destructive" } : undefined,
       );
       if (confirmed !== true) return;

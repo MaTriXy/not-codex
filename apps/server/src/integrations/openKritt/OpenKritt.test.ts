@@ -256,7 +256,10 @@ test(
             ["1002", "Second.", "high", sha],
           ],
         );
-        assert.deepStrictEqual([listed.stale, listed.scanUrl], [false, `${kritt.url}/scans/100`]);
+        assert.deepStrictEqual(
+          [listed.stale, listed.complete, listed.scanUrl],
+          [false, true, `${kritt.url}/scans/100`],
+        );
 
         const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" };
         const { threadId } = yield* findings.remediate({
