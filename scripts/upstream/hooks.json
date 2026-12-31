@@ -275,5 +275,79 @@
       "apps/web/src/components/settings/ScheduledTasksSettings.tsx",
       "apps/web/src/components/ProjectScriptsControl.tsx"
     ]
+  },
+  {
+    "reason": "No hosted app of ours runs, so a link opens our app or the server itself. The rule is in packages/shared/src/hostedApp.ts.",
+    "files": [
+      "packages/client-runtime/src/environmentAccess.ts",
+      "packages/client-runtime/src/environmentAccess.test.ts",
+      "packages/shared/src/threadLinks.ts",
+      "packages/shared/src/threadLinks.test.ts",
+      "packages/shared/src/promptLinks.ts",
+      "packages/shared/src/promptLinks.test.ts",
+      "apps/web/src/hostedPairing.ts",
+      "apps/web/src/components/promptLinks/copyPromptLink.ts",
+      "apps/web/src/hooks/useCopyToClipboard.test.ts",
+      "apps/server/src/auth/McpOAuth.ts",
+      "apps/server/src/auth/McpOAuth.test.ts",
+      "apps/server/src/auth/mcpOAuthHttp.ts",
+      "packages/client-runtime/src/threadReference.test.ts"
+    ]
+  },
+  {
+    "reason": "We do not offer T3 Chat, a paid service of T3, or a link to an account there.",
+    "files": [
+      "apps/web/src/cloud/managedRelayState.ts",
+      "apps/web/src/components/clerk/NotCodexConnectAccountPages.tsx",
+      "apps/web/src/components/clerk/NotCodexConnectUserProfilePage.tsx",
+      "apps/web/src/components/cloud/ConnectOnboardingDialog.tsx",
+      "apps/web/src/components/cloud/TunnelUsage.tsx",
+      "apps/web/src/components/settings/SavedEnvironmentRows.tsx",
+      "packages/client-runtime/src/relay/errorPresentation.ts"
+    ]
+  },
+  {
+    "reason": "The numbers of T3's users are removed, because they say nothing about people who use Not Codex. The picture page of the phone app is built from the same file.",
+    "files": [
+      "packages/shared/src/wrappedEveryone.ts",
+      "apps/mobile/src/features/wrapped/wrappedWebBundle.generated.json"
+    ]
+  },
+  {
+    "reason": "No package of ours exists, so these messages link to the install guide instead of a command that cannot work.",
+    "files": [
+      "apps/server/src/cli/install.ts",
+      "apps/server/src/cli/invocation.test.ts",
+      "apps/server/src/cli/invocation.ts",
+      "apps/server/src/cli/pair.test.ts",
+      "apps/server/src/cli/pair.ts",
+      "apps/server/src/cloud/servicePreflight.test.ts",
+      "apps/server/src/cloud/servicePreflight.ts",
+      "apps/server/src/preview/ServerBrowserStream.test.ts",
+      "apps/server/src/preview/ServerBrowserStream.ts",
+      "apps/server/src/serverOwnership.ts",
+      "packages/client-runtime/src/preview/serverBrowserStream.ts",
+      "packages/ssh/src/tunnel.ts"
+    ]
+  },
+  {
+    "reason": "One name for one thing: Scheduled tasks, not Automations.",
+    "files": [
+      "apps/web/src/components/chat/ThreadAutomationsPanel.tsx",
+      "apps/web/src/components/chat/threadDetailsItems.ts",
+      "docs/user/project-settings.md"
+    ]
+  },
+  {
+    "reason": "No mirror, shared cache or build workflow of ours exists, so the guides do not send people to those of T3 Code.",
+    "files": [
+      "docs/operations/00_development.md",
+      "infra/task-cache/README.md",
+      ".agents/skills/test-notcodex-mobile/SKILL.md"
+    ]
+  },
+  {
+    "reason": "The hosted app does not run, so the guides do not name its address.",
+    "files": ["docs/user/appearance.md", "docs/user/managed-policy.md"]
   }
 ]

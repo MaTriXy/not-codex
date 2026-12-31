@@ -3738,15 +3738,6 @@
   "cb03dfc4be3fd1f0": ["Le relais n’a pas pu associer l’environnement (", ["reason"], ")."],
   "b476062918884875": ["Le relais ne peut pas provisionner le point de terminaison géré (", ["reason"], "). Étape en échec : ", ["stage"], "."],
   "0eb6b4d6d8d550e8": ["Le relais ne peut pas provisionner le point de terminaison géré (", ["reason"], ")."],
-  "f2ec55f8e894a8ce": [
-    "Le relais a refusé l’association : ce compte a déjà atteint son maximum de ",
-    ["maxTunnels"],
-    " tunnels gérés. Dissociez un environnement, ou associez un compte T3 Chat payant dans les paramètres de votre compte Not Codex Connect sur le web ou sur desktop. Pro relève la limite par défaut à ",
-    ["pro"],
-    " et Premier à ",
-    ["premier"],
-    "."
-  ],
   "393dd3ea657c1ffd": ["Le relais a refusé l’association : ce compte a déjà atteint son maximum de ", ["maxTunnels"], " tunnels gérés. Dissociez un environnement pour en libérer un."],
   "0711643f9d3fb731": "Le relais a rejeté une preuve de publication d’activité d’agent expirée.",
   "57a2b2f0a8bbe64e": ["Le relais a rejeté la preuve de publication d’activité d’agent (", ["reason"], ")."],

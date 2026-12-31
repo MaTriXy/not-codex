@@ -4,6 +4,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import { updatingTroubleshootingUrl } from "@notcodex/contracts/server";
 import * as HostProcess from "@notcodex/shared/HostProcess";
+import { INSTALL_GUIDE_URL } from "@notcodex/shared/installGuide";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -37,10 +38,9 @@ it.each([1])("blocks legacy launcher protocol %i with exact recovery steps", (la
   const reason = result.status === "blocked" ? result.reason : "";
   expect(reason).toMatch(new RegExp(`\\b${launcherProtocol}\\b`));
   expect(reason).toMatch(new RegExp(`\\b${SERVICE_LAUNCHER_PROTOCOL}\\b`));
-  expect(reason).toContain(
-    "curl -fsSL https://notcodex.bpro.dev/install.sh | NOT_CODEX_VERSION=9.8.7 sh",
-  );
-  expect(reason).toContain("~/.local/bin/notcodex service install");
+  expect(reason).toContain("install the CLI of version 9.8.7");
+  expect(reason).toContain(INSTALL_GUIDE_URL);
+  expect(reason).toContain("`notcodex service install`");
   expect(reason).toContain("notcodex --version");
   expect(reason).toContain("which -a notcodex");
 });

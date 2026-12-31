@@ -224,6 +224,8 @@
     "./threadFindBlockTags": "./src/threadFindBlockTags.ts",
     "./assistantInsights": "./src/assistantInsights.ts",
     "./hostRequest": "./src/hostRequest.ts",
+    "./hostedApp": "./src/hostedApp.ts",
+    "./installGuide": "./src/installGuide.ts",
     "./turnFoldReplies": "./src/turnFoldReplies.ts"
   },
   "dependencies": {

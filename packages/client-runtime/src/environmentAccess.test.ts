@@ -132,11 +132,14 @@ describe("connectedPairingEndpoints", () => {
     ),
   });
   const relayTarget = new RelayConnectionTarget({ environmentId, label: "Host" });
-  const share = (input: Parameters<typeof connectedPairingEndpoints>[0]) =>
+  const share = (
+    input: Parameters<typeof connectedPairingEndpoints>[0],
+    hostedAppUrl = "https://app.example.com",
+  ) =>
     pairingShareOptions({
       endpoints: connectedPairingEndpoints(input),
       credential: "CODE",
-      hostedAppUrl: "https://app.notcodex.bpro.dev",
+      hostedAppUrl,
     }).map(({ url }) => url);
 
   it("offers the address in use first, then each other address once", () => {
@@ -156,9 +159,25 @@ describe("connectedPairingEndpoints", () => {
         connectHttpBaseUrl: "https://host.notcodex.example/",
       }),
     ).toEqual([
-      "https://app.notcodex.bpro.dev/pair?host=https%3A%2F%2Fhost.notcodex.example%2F#token=CODE",
+      "https://app.example.com/pair?host=https%3A%2F%2Fhost.notcodex.example%2F#token=CODE",
       "http://192.168.1.5:3773/pair#token=CODE",
       "http://100.80.1.2:3773/pair#token=CODE",
+    ]);
+  });
+
+  it("links straight to an HTTPS address when no hosted app runs", () => {
+    const tailscale = "https://box.tailnet.ts.net/";
+    const input = {
+      entry: { ...bearer(tailscale), enabled: true, alternateRoutes: [] },
+      directEndpoints: [],
+      prepared: null,
+      connectHttpBaseUrl: undefined,
+    } satisfies Parameters<typeof connectedPairingEndpoints>[0];
+    expect(share(input, "https://app.notcodex.bpro.dev")).toEqual([
+      "https://box.tailnet.ts.net/pair#token=CODE",
+    ]);
+    expect(share(input)).toEqual([
+      "https://app.example.com/pair?host=https%3A%2F%2Fbox.tailnet.ts.net%2F#token=CODE",
     ]);
   });
 

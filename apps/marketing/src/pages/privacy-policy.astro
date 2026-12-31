@@ -20,7 +20,7 @@ const sections = [
   heading="Not Codex Privacy Policy"
   lede="This policy explains the limited information associated with the public website and project. Not Codex does not currently operate a public hosted app, account system, paid service, or Connect service."
   effectiveDate="2026-07-21"
-  lastUpdated="2026-07-21"
+  lastUpdated="2026-12-31"
   sections={sections}
 >
   <section id="scope">
@@ -33,11 +33,12 @@ const sections = [
   </section>
   <section id="local-software">
     <p class="section-number">03</p><h2>Local software</h2>
-    <p>When you build and run Not Codex yourself, project data, prompts, credentials, and agent activity are handled by your device and the providers you configure. We do not receive that data merely because you use the source code. Features you independently configure may communicate with third parties as documented in the repository.</p>
+    <p>When you build and run Not Codex yourself, project data, prompts, credentials, and agent activity are handled by your device and the providers you configure. We do not receive that data merely because you use the source code. Telemetry is off, and the software names no receiver for it. It sends usage data only to a receiver that you set yourself. Features you independently configure may communicate with third parties as documented in the repository.</p>
+    <p>The software itself also reads public lists: model information and prices from GitHub, the ACP Registry of agents, and version numbers from package registries. These services see an ordinary web request, such as your IP address. The request holds no prompts and no project data.</p>
   </section>
   <section id="communications">
     <p class="section-number">04</p><h2>Communications</h2>
-    <p>If you email us or submit a report, we receive the information you provide and related delivery metadata. Do not send secrets or private source unless a secure channel has been agreed. Public GitHub issues and discussions are visible according to GitHub’s settings.</p>
+    <p>If you email us or submit a report, we receive the information you provide and related delivery metadata. Do not send secrets or private source unless a secure channel has been agreed. Public GitHub issues and pull requests are visible according to GitHub’s settings.</p>
   </section>
   <section id="sharing">
     <p class="section-number">05</p><h2>Sharing and retention</h2>
@@ -49,7 +50,7 @@ const sections = [
   </section>
   <section id="changes">
     <p class="section-number">07</p><h2>Changes</h2>
-    <p>We will update this policy before introducing materially different public data practices, such as hosted accounts or telemetry, and will change the date above.</p>
+    <p>We will update this policy before introducing materially different public data practices, such as hosted accounts or telemetry that reaches us, and will change the date above.</p>
   </section>
   <section id="contact">
     <p class="section-number">08</p><h2>Contact</h2>

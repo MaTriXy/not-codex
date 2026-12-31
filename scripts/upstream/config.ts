@@ -25,6 +25,10 @@ export const DROPPED_PATHS: readonly RegExp[] = [
   // The command that starts T3's issue triage. The layer also switches off its button.
   /^apps\/server\/src\/cli\/triage(?:\.test)?\.ts$/,
   /^apps\/server\/src\/triage\/triagePrompt\.test\.ts$/,
+  // Account page that sells more tunnels through T3 Chat, another product.
+  /^apps\/web\/src\/components\/clerk\/(?:T3ChatUserProfilePage\.tsx|useT3ChatLink\.ts)$/,
+  // Notes for T3's Cursor Cloud machines. They name an old Node and the live data folder.
+  /^\.cursor\/rules\/cursor-cloud\.mdc$/,
   // T3's status page, state key and package repositories.
   /^infra\/(?:state-key|status)\//,
   /^packaging\//,
@@ -204,6 +208,9 @@ export const EXACT_NAME_RULES: readonly NameRule[] = [
   rule(/\bT3\.CODES\b/g, "NOTCODEX.BPRO.DEV"),
   rule("hello@t3tools.com", "support@notcodex.bpro.dev"),
   rule("t3dotcodes", "notcodex"),
+  // notcodex.com and notcodex.sh are not ours.
+  rule("https://t3tools.com", "https://notcodex.bpro.dev"),
+  rule(/\bt3\.sh\b/g, "example.com", /\/showcaseEnvironmentRows\.ts$/),
   // The agent-facing MCP server is "not-codex" and its tools are "notcodex_*". The separator keeps a
   // server prefix apart from a tool prefix, as in upstream's "t3-code" and "t3_*".
   // OpenCode names a tool "<server>_<tool>" and models reject more than 64 characters. Our names are
@@ -355,6 +362,26 @@ export const IDENTITY_EDITS: readonly {
     from: 'text(codeX, nameBase, "Code"',
     to: 'text(codeX, nameBase, "Not Codex"',
   },
+  // No hosted app of ours exists.
+  {
+    file: "docs/user/images/how-it-works.svg",
+    count: 1,
+    from: "app.notcodex.bpro.dev or local",
+    to: "In your browser",
+  },
+  {
+    file: "apps/server/src/policy/policyTemplates.ts",
+    count: 1,
+    from: "Remote: phones, other computers, app.notcodex.bpro.dev",
+    to: "Remote: phones and other computers",
+  },
+  {
+    // That skill is a dropped path.
+    file: ".agents/skills/record-feature-clip/SKILL.md",
+    count: 1,
+    from: "; use launch-video for a polished announcement video",
+    to: "",
+  },
   // The installers print the T3 logo in block characters. Ours print a command prompt.
   {
     file: "scripts/install.sh",
@@ -455,6 +482,19 @@ export const DENIED: readonly (KeptName & {
   },
   { pattern: /M\s*33\.4509[\s,]+93\s*V\s*47\.56/, reason: "the T3 logo" },
   { pattern: /█{10} █{8}|#{10} #{8}/, reason: "the T3 logo in block characters" },
+];
+
+/**
+ * What our layer removes from the app. The import does not check these, because `vendor/t3code`
+ * still holds them. The relay keeps its code for T3 Chat accounts, which is off without a secret.
+ */
+export const DENIED_IN_APP: readonly (KeptName & { readonly files: RegExp })[] = [
+  {
+    pattern: /t3\.chat\b|T3 Chat\b|T3CHAT_SUBSCRIPTION/,
+    reason: "an offer of T3 Chat",
+    files:
+      /^(?:apps\/[^/]+\/src\/(?!cloud\/managedRelayState\.ts|.*\.test\.).*\.tsx?|packages\/client-runtime\/src\/relay\/errorPresentation\.ts)$/,
+  },
 ];
 
 /** The import tool itself. */

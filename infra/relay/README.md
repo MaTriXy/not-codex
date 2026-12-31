@@ -16,7 +16,7 @@ vp test run stories/AuthAndLinking.story.ts
 Story suites (`stories/*.story.ts`) boot the real relay runtime (`src/runtime.ts`) via
 `testkit/story/Story.ts` against migrated in-memory Postgres (`PGlite`) and real SQLite
 `HookInboxStore`, faking only external boundaries (`IdentityProvider`, Cloudflare,
-APNs/FCM/T3 Chat/Axiom HTTP).
+APNs/FCM/Axiom HTTP).
 
 To run the opt-in live E2E suite against a real deployed personal/preview stage (Cloudflare +
 PlanetScale + Clerk, hard-guarded against `prod`):
@@ -122,9 +122,9 @@ The `prod` stage needs these secrets:
 - `CLERK_SECRET_KEY`
 - `APNS_PRIVATE_KEY`
 - `FCM_SERVICE_ACCOUNT` when Android push is enabled
-- `T3CHAT_LINK_SECRET`, optional, shared with T3 Chat's `NOT_CODEX_LINK_SECRET`. Without it the
-  T3 Chat account link is off. Local and preview stages can set `T3CHAT_URL` to point
-  at another T3 Chat deployment; production uses `https://t3.chat`.
+
+Leave `T3CHAT_LINK_SECRET` and `T3CHAT_URL` unset. They belong to an imported option for a service of
+another company, and our apps do not show it.
 
 The account-scoped repository credentials are consumed by Alchemy while provisioning relay stages; they
 are not bound into the relay Worker. The production deployment uses an Axiom personal access token,

@@ -261,7 +261,21 @@ export const resolveHostCliCommand = Effect.fn("invocation.resolveHostCliCommand
     }
   }
   const launcher = yield* resolveInstallLauncher;
-  if (Option.isNone(launcher)) return { command: withArgs(command), launcher: false };
+  if (Option.isNone(launcher)) {
+    // A build from source has no `notcodex` command until someone installs one.
+    const entry = onPath === null ? yield* resolveEntryPath : "";
+    const fs = yield* FileSystem.FileSystem;
+    const isSourceBuild =
+      /[\\/]apps[\\/]server[\\/](?:dist[\\/]bin\.mjs|src[\\/]bin\.ts)$/.test(entry) &&
+      !entry.includes("app.asar") &&
+      (yield* fs.exists(entry).pipe(Effect.orElseSucceed(() => false)));
+    return {
+      command: withArgs(
+        isSourceBuild ? `node ${hostShellWord(platform, entry)} ${subcommand}` : command,
+      ),
+      launcher: false,
+    };
+  }
   // PowerShell runs a quoted path only through the call operator.
   const quoted = hostShellWord(platform, launcher.value);
   const call = platform === "win32" ? `& ${quoted}` : quoted;

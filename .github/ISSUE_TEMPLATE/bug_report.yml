@@ -27,12 +27,15 @@ body:
       label: Area
       description: Which part of the project is affected?
       options:
-        - apps/web
-        - apps/server
-        - apps/desktop
-        - packages/contracts or packages/shared
-        - Build, CI, or release tooling
-        - Docs
+        - Web app
+        - Desktop app
+        - Mobile app
+        - Server
+        - Provider
+        - Loopy
+        - Open Kritt
+        - Website or docs
+        - Build
         - Not sure
     validations:
       required: true
@@ -90,8 +93,8 @@ body:
     id: environment
     attributes:
       label: Environment
-      description: OS, browser or desktop app version, Node/Bun version, provider/model if relevant.
-      placeholder: macOS 15.3, Chrome 135, Bun 1.3.9, Codex app-server ...
+      description: OS, browser or desktop app version, Node version, provider/model if relevant.
+      placeholder: macOS 26, desktop app, Node 26.15.1, Codex 0.180.0
 
   - type: textarea
     id: logs

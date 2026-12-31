@@ -17,4 +17,4 @@ Agents and people see our names. Names inside files that users already have stay
 
 **Server and tool prefix differ on purpose** (`not-codex` and `notcodex_`). The server recognizes its own tools in provider events by both names, and equal prefixes make a server name look like a tool name.
 
-**Effect on saved data.** Instructions, permission rules or allow lists that name `mcp__notcodex__…` from the old Not Codex, or `mcp__t3-code__…` from T3 Code, do not match any more. The converter for old data must map them. Old transcripts still show the old names.
+**Effect on saved data.** Instructions, permission rules or allow lists that name `mcp__notcodex__…` from the old Not Codex, or `mcp__t3-code__…` from T3 Code, do not match any more. We import no old data, so people must change such rules by hand. Old transcripts still show the old names.

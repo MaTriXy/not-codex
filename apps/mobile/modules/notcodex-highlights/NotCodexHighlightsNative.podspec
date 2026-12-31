@@ -7,7 +7,7 @@ Pod::Spec.new do |s|
   s.version = package['version']
   s.summary = 'Native @pierre/highlights syntax highlighter for Not Codex mobile.'
   s.description = 'Runs the @pierre/highlights lexers, compiled from WebAssembly to C with wasm2c.'
-  s.homepage = 'https://notcodex.com'
+  s.homepage = 'https://notcodex.bpro.dev'
   s.license = { :type => 'UNLICENSED' }
   s.author = { 'Not Codex' => 'support@notcodex.bpro.dev' }
   s.platforms = { :ios => min_ios_version_supported }

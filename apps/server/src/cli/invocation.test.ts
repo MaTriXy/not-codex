@@ -53,6 +53,21 @@ it.layer(NodeServices.layer)("root CLI commands", (it) => {
     }),
   );
 
+  it.effect("names the built file when a source build has no notcodex command", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const entry = path.join(yield* fs.makeTempDirectoryScoped(), "apps/server/dist/bin.mjs");
+      yield* fs.makeDirectory(path.dirname(entry), { recursive: true });
+      yield* fs.writeFileString(entry, "");
+      const source = { node: "/usr/bin/node", entry };
+      expect(yield* rootCommand(source)).toBe(`sudo node ${entry} browser setup`);
+      expect(yield* rootCommand({ ...source, path: yield* pathWithNotCodex })).toMatch(
+        /notcodex browser setup$/,
+      );
+    }),
+  );
+
   it.effect("names this install's launcher when notcodex is not on PATH", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

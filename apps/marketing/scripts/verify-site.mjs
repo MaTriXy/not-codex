@@ -55,6 +55,7 @@ const [
   siteSource,
   siteScript,
   builtIndex,
+  sitemap,
   productFiles,
 ] = await Promise.all([
   NodeFSP.readFile(NodePath.join(root, "src", "pages", "index.astro"), "utf8"),
@@ -63,6 +64,7 @@ const [
   NodeFSP.readFile(NodePath.join(root, "src", "lib", "site.ts"), "utf8"),
   NodeFSP.readFile(NodePath.join(root, "public", "site.js")),
   NodeFSP.readFile(NodePath.join(root, "dist", "index.html"), "utf8"),
+  NodeFSP.readFile(NodePath.join(root, "dist", "sitemap.xml"), "utf8"),
   NodeFSP.readdir(productDir),
 ]);
 
@@ -109,12 +111,26 @@ for (const route of [
   "/#providers",
   "/#workflow",
   "/#scheduled-tasks",
+  "/#loopy",
+  "/#security-scans",
   "/#workspace",
   "/#trust",
-  "/legal",
+  "/legal/",
+  "/mobile/",
 ]) {
   if (!builtIndex.includes(route))
     failures.push(`Built homepage is missing required route: ${route}`);
+}
+
+// A folder page without the last slash costs each visitor a redirect.
+for (const [, href] of `${builtIndex}${sitemap}`.matchAll(
+  /(?:href="|bpro\.dev)(\/[a-z-]+)["<]/gu,
+)) {
+  failures.push(`Link needs a slash at the end: ${href}`);
+}
+
+for (const [, id] of builtIndex.matchAll(/href="\/#([a-z-]+)"/gu)) {
+  if (!builtIndex.includes(`id="${id}"`)) failures.push(`Menu link has no section: #${id}`);
 }
 
 if (!builtIndex.includes("/product/workspace.webp")) {

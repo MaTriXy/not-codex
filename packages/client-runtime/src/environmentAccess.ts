@@ -25,6 +25,7 @@ import type { AdvertisedEndpoint } from "@notcodex/contracts/remoteAccess";
 import type { ServerDirectEndpoint } from "@notcodex/contracts/server";
 import { createAdvertisedEndpoint } from "@notcodex/shared/advertisedEndpoint";
 import { isLocalLoopbackHost, isWildcardHost } from "@notcodex/shared/hostClassification";
+import { isHostedAppAvailable } from "@notcodex/shared/hostedApp";
 import { setPairingTokenOnUrl } from "@notcodex/shared/remote";
 import { parseUrl } from "@notcodex/shared/url";
 import { sessionPermissionsUnavailableMessage } from "@notcodex/shared/authScopeOptions";
@@ -462,13 +463,13 @@ export function resolveDirectPairingUrl(endpointUrl: string, credential: string)
   return setPairingTokenOnUrl(url, credential).toString();
 }
 
-/** The hosted app's pairing URL, or null for an address it cannot reach: it is served over HTTPS. */
+/** The hosted app's pairing URL, or null without a hosted app or for an address it cannot reach: it is served over HTTPS. */
 export function resolveHostedPairingUrl(
   endpointUrl: string,
   credential: string,
   hostedAppUrl: string,
 ): string | null {
-  if (new URL(endpointUrl).protocol !== "https:") {
+  if (new URL(endpointUrl).protocol !== "https:" || !isHostedAppAvailable(hostedAppUrl)) {
     return null;
   }
   const url = new URL("/pair", hostedAppUrl);

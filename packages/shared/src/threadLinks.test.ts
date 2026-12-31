@@ -392,6 +392,18 @@ describe("hosted thread links", () => {
     }
   });
 
+  it("writes a link that the apps read when no hosted app runs", () => {
+    const thread = ref("env-1", "mcp:1");
+    for (const origin of [undefined, "https://nightly.app.notcodex.bpro.dev"]) {
+      const link = hostedThreadLink(thread, origin);
+      expect(link).toBe("notcodex-thread://v2/env-1/mcp:1");
+      expect(parseThreadLinkHref(link)).toEqual(thread);
+    }
+    expect(hostedThreadLink(thread, "https://app.example.com")).toBe(
+      "https://app.example.com/threads/env-1/mcp%3A1",
+    );
+  });
+
   it("escapes every id character a sentence or path could claim, and reads it back", () => {
     const thread = ref("env.1", "thread:delegated/mcp%3A1.");
     const link = hostedThreadLink(thread);

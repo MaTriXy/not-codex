@@ -1,10 +1,5 @@
 # Notices
 
-**Not Codex is independent and is not affiliated with, sponsored by, or endorsed by OpenAI, Anthropic,
-Cursor, OpenCode, xAI, T3 Tools, or T3 Code. Codex and OpenAI are OpenAI marks; Claude and Claude Code
-are Anthropic marks; Grok is an xAI mark; Cursor, OpenCode, T3 Tools, and T3 Code are marks of their
-respective owners.**
-
 ## Origin and License
 
 Not Codex is an independent derivative project based on
@@ -25,10 +20,12 @@ directory carries a different notice. The Not Codex brand is subject to the sepa
 
 ## Independent Project
 
-Not Codex is not affiliated with, sponsored by, or endorsed by OpenAI, Anthropic, Cursor, OpenCode,
-xAI, T3 Tools, or T3 Code. Codex and OpenAI are OpenAI marks; Claude and Claude Code are Anthropic
-marks; Grok is an xAI mark; Cursor, OpenCode, T3 Tools, and T3 Code are marks of their respective
-owners. Their names are used only for truthful attribution and to describe supported integrations.
+Not Codex is independent and is not affiliated with, sponsored by, or endorsed by OpenAI, Anthropic,
+Cursor, OpenCode, xAI, T3 Tools, or T3 Code. Codex and OpenAI are OpenAI marks; Claude and Claude Code
+are Anthropic marks; Grok is an xAI mark; Cursor, OpenCode, T3 Tools, and T3 Code are marks of their
+respective owners. All other names are marks of their owners.
+
+These names are used only for truthful attribution and to describe supported integrations.
 
 The Not Codex name began as a playful build challenge for SOL: create the best independent Not Codex
 experience possible. That origin does not imply any relationship with OpenAI or T3 Tools Inc.
@@ -63,8 +60,3 @@ The mobile Markdown renderer uses
 [`react-native-nitro-markdown`](https://github.com/JoaoPauloCMarra/react-native-nitro-markdown),
 Copyright (c) 2025-2026 João Paulo C. Marra, under the MIT License. Its license is included with the
 installed dependency and must remain in redistributed dependency notices.
-
-**Not Codex is independent and is not affiliated with, sponsored by, or endorsed by OpenAI, Anthropic,
-Cursor, OpenCode, xAI, T3 Tools, or T3 Code. Codex and OpenAI are OpenAI marks; Claude and Claude Code
-are Anthropic marks; Grok is an xAI mark; Cursor, OpenCode, T3 Tools, and T3 Code are marks of their
-respective owners.**

@@ -1,6 +1,10 @@
 import { DEFAULT_HOSTED_APP_URL } from "@notcodex/shared/connectAuth";
 
+import { isHostedAppAvailable } from "@notcodex/shared/hostedApp";
 import { getPairingTokenFromUrl } from "@notcodex/shared/remote";
+import { isWebUrl } from "@notcodex/shared/url";
+
+import { isElectron } from "./env";
 
 export interface HostedPairingRequest {
   readonly host: string;
@@ -12,6 +16,14 @@ export type HostedAppChannel = "latest" | "nightly";
 
 export function configuredHostedAppUrl(): string {
   return import.meta.env.VITE_HOSTED_APP_URL?.trim() || DEFAULT_HOSTED_APP_URL;
+}
+
+/** Where a copied prompt link opens: the hosted app, else this page. The desktop window has neither. */
+export function promptLinkOrigin(): string | undefined {
+  const hostedAppUrl = configuredHostedAppUrl();
+  if (isHostedAppAvailable(hostedAppUrl)) return hostedAppUrl;
+  if (typeof window === "undefined" || window.location === undefined) return undefined;
+  return !isElectron && isWebUrl(window.location.href) ? window.location.origin : undefined;
 }
 
 function configuredBackendUrl(): string {

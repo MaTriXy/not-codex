@@ -46,5 +46,5 @@ including webhook retries with the same delivery ID. Held deliveries are signed 
   linking. Failure needs fresh approval. Rejection and expiry never refund network limits.
 - Browser login starts at hosted `/connect` to preserve parameters. Headless CLI uses Clerk device
   authorization. Keep both session-template and CLI OAuth support.
-- An optional outside service can raise the machine limit of an account. Without
-  `T3CHAT_LINK_SECRET` on the relay it is off. A failure keeps the default limit and all slots.
+- Leave `T3CHAT_LINK_SECRET` on the relay unset. It turns on an imported option for a service of
+  another company, and our apps do not show it.

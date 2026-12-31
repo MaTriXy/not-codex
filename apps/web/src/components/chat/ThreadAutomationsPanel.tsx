@@ -124,7 +124,7 @@ export function ThreadAutomationsPanel(props: {
     });
     setBusyTaskId(null);
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      reportFailure(gt`Could not update automation`, squashAtomCommandFailure(result));
+      reportFailure(gt`Could not update scheduled task`, squashAtomCommandFailure(result));
     }
   };
 
@@ -141,14 +141,14 @@ export function ThreadAutomationsPanel(props: {
     });
     setBusyTaskId(null);
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      reportFailure(gt`Could not run automation`, squashAtomCommandFailure(result));
+      reportFailure(gt`Could not run scheduled task`, squashAtomCommandFailure(result));
     }
   };
 
   return (
     <ThreadDetailsSection
       headingId="thread-details-automations-heading"
-      title={gt`Automations`}
+      title={gt`Scheduled tasks`}
       data-thread-automations-panel
       actions={
         <SharedTooltipTrigger
@@ -238,7 +238,7 @@ export function ThreadAutomationsPanel(props: {
               }
               label={
                 <>
-                  <T>Edit automation</T>
+                  <T>Edit task</T>
                 </>
               }
             />
@@ -283,7 +283,7 @@ export function ThreadAutomationsPanel(props: {
       {tasksQuery.error !== null ? (
         <p className="px-2.5 py-1.5 text-2xs text-destructive">
           <T>
-            Could not load automations: <Var>{tasksQuery.error}</Var>
+            Could not load scheduled tasks: <Var>{tasksQuery.error}</Var>
           </T>
         </p>
       ) : null}

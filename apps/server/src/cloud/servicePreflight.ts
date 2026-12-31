@@ -1,5 +1,6 @@
 import { updatingTroubleshootingUrl } from "@notcodex/contracts/server";
 import * as HostProcess from "@notcodex/shared/HostProcess";
+import { INSTALL_GUIDE_URL } from "@notcodex/shared/installGuide";
 import { windowsPowerShellPath } from "@notcodex/shared/windowsSystem";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -113,8 +114,8 @@ export function runServicePreflight(input: {
       // reinstall itself and report success, so name the exact install and the path check.
       reason: [
         `The installed service launcher speaks protocol ${launcherProtocol}, but notcodex@${version} requires protocol ${SERVICE_LAUNCHER_PROTOCOL}.`,
-        `On the server machine, install this exact CLI: \`curl -fsSL https://notcodex.bpro.dev/install.sh | NOT_CODEX_VERSION=${version} sh\`.`,
-        `Check that \`notcodex --version\` prints ${version} and that \`which -a notcodex\` lists no older notcodex (such as an npm or nvm install) first, then run \`~/.local/bin/notcodex service install\` (the installer's default path).`,
+        `On the server machine, install the CLI of version ${version}, see ${INSTALL_GUIDE_URL}.`,
+        `Check that \`notcodex --version\` prints ${version} and that \`which -a notcodex\` lists no older notcodex (such as an npm or nvm install) first, then run \`notcodex service install\`.`,
         "Updating the desktop app does not update this CLI, and `notcodex service update` only repairs the service with whichever CLI runs it.",
       ].join(" "),
       untilRestart: true,

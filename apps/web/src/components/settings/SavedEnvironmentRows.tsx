@@ -643,11 +643,7 @@ function NotCodexConnectTunnelUsage({ tunnelLimit }: { readonly tunnelLimit: num
         limit={usage.limit}
         action={
           // At the cap the alert below carries the same actions.
-          !openAccountPage || showLimitAlert ? null : usage.upgrade ? (
-            <InlineButton onClick={() => openAccountPage("notcodex-chat")}>
-              <T>Get more tunnels</T>
-            </InlineButton>
-          ) : usage.used >= usage.limit ? (
+          !openAccountPage || showLimitAlert ? null : usage.used >= usage.limit ? (
             <InlineButton onClick={() => openAccountPage("notcodex-connect")}>
               <T>Manage tunnels</T>
             </InlineButton>
@@ -664,8 +660,6 @@ function NotCodexConnectTunnelUsage({ tunnelLimit }: { readonly tunnelLimit: num
           {meter}
           {showLimitAlert ? (
             <TunnelLimitAlert
-              upgrade={usage.upgrade}
-              onLinkT3Chat={openAccountPage ? () => openAccountPage("notcodex-chat") : null}
               onManageTunnels={openAccountPage ? () => openAccountPage("notcodex-connect") : null}
             />
           ) : null}

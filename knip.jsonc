@@ -198,6 +198,11 @@
       // These workspace packages are private to this monorepo.
       "includeEntryExports": true,
     },
+    "packages/client-runtime": {
+      "includeEntryExports": true,
+      // The imported T3 Chat link stays here without a user, because our apps do not offer it.
+      "ignoreIssues": { "src/relay/managedRelayState.ts": ["exports"] },
+    },
     "packages/shared": {
       "includeEntryExports": true,
       // The HTML render generator bundles these entries by path.

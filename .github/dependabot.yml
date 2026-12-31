@@ -1,15 +1,11 @@
 version: 2
 updates:
+  # Most other packages come from the upstream project. Their versions change with an import, not one by one.
   - package-ecosystem: npm
-    directory: /
+    directory: /apps/marketing
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
-    groups:
-      production-dependencies:
-        dependency-type: production
-      development-dependencies:
-        dependency-type: development
   - package-ecosystem: github-actions
     directory: /
     schedule:

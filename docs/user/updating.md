@@ -31,7 +31,7 @@ In the desktop app, change **Settings → About → Update track** to switch con
 | ----------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
 | Background service / desktop server | Click **Update server** in **Settings → Environments** (desktop hosts relaunch automatically).                    |
 | Installed `notcodex` CLI            | Run `notcodex update <version>` on the host (then `notcodex service restart` if you declined the restart prompt). |
-| `npx` server                        | Stop the server and relaunch with `npx notcodex@<version>` and your usual flags.                                  |
+| `npx` server                        | Not available yet, because no package exists. See [Install](./install.md).                                        |
 
 Each server checks npm/Homebrew/pnpm using its own local registry and proxy settings.
 

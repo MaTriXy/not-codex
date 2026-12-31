@@ -22,6 +22,7 @@ import * as HttpEffect from "effect/http/HttpEffect";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
 import { DEFAULT_HOSTED_APP_URL } from "@notcodex/shared/connectAuth";
+import { isHostedAppAvailable } from "@notcodex/shared/hostedApp";
 
 import * as CloudLink from "../cloud/CloudLink.ts";
 import { agentApprovalAppUrlConfig } from "../cloud/publicConfig.ts";
@@ -99,7 +100,10 @@ export const layerWithLinkState = <E = never>(
       const hostedApprovalUrl = (issuer: string, search: string) =>
         readLinkState().pipe(
           Effect.flatMap((state) =>
-            state.linked && !state.linkRevoked && state.tunnelHostname === new URL(issuer).hostname
+            isHostedAppAvailable(hostedAppUrl) &&
+            state.linked &&
+            !state.linkRevoked &&
+            state.tunnelHostname === new URL(issuer).hostname
               ? serverEnvironment.getEnvironmentId.pipe(
                   Effect.map((environmentId) => {
                     const url = new URL(HOSTED_APPROVAL_PATH, hostedAppUrl);
