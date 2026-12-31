@@ -102,7 +102,7 @@ export function buildShareCard(
     scale: markScale,
     fill: nameInk,
   });
-  o.push(text(codeX, nameBase, "Code", nameSize, 600, nameInk, { track: NAME_TRACK }));
+  o.push(text(codeX, nameBase, "Not Codex", nameSize, 600, nameInk, { track: NAME_TRACK }));
   o.push(
     text(W - edge - 8, nameBase, copy.wrapped, port ? 40 : 34, 600, nameDim, {
       anchor: "end",
