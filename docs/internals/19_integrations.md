@@ -13,7 +13,7 @@ An integration connects a tool such as Monkey D. Loopy. The shared part owns run
 
 ## Add an integration
 
-LoopAny and Open Kritt have their places reserved. Each one changes only its own files:
+LoopAny has its place reserved. An integration changes only its own files:
 
 | Part      | File                                                      | Exports                                                              |
 | --------- | --------------------------------------------------------- | -------------------------------------------------------------------- |
@@ -33,3 +33,13 @@ MCP tools of an integration are a toolkit in `apps/server/src/mcp/toolkits/<name
 - A step that was cut off is "uncertain" in the journal. Continue uses the same key again, so a step that ended while nobody listened gives its reply and does not run twice.
 - The dry run of a check never yields, and its time grows fast with the rounds. `LoopyAuthoring` runs checks and drafts in the hidden command `__loopy-authoring`, with a time and memory limit. Never call the engine's `verifyLoop` on the server's thread: agents can send any loop.
 - MCP tools only read and check. Starting a loop stays with the person.
+
+## Open Kritt
+
+- Open Kritt is a separate AGPL-3.0 server. We use its HTTP API and copy none of its code. See the [review notes](../legal-review/open-kritt.md) before you change that.
+- `compatibility.ts` names the one supported release. The fixtures come from a running server, but no scan with a real model was seen. To support another release, record the fixtures again.
+- **A request that starts a scan is never sent twice.** Open Kritt has no key against repeats, and a scan costs money. We put our run id in `configuration.not_codex.request_id`. When the answer is lost, the poller searches for that marker. If a full search after ten minutes does not find it, the run fails and the person decides. The marker also guards every later read and every stop or pause: a scan with our id but another marker is not ours, for example after Open Kritt was installed again.
+- `url.ts` and `httpClient.ts` guard the connection: the address is resolved once and pinned, private addresses need the person's list, link-local addresses are always refused, and only a `GET` follows one redirect on the same server.
+- Finding text comes from a model that read hostile code. `FindingText.tsx` shows it as plain text. `evidence.ts` gives it to the agent that makes the fix as one line of JSON between two markers, so the text cannot write the end marker.
+- A snapshot is copied from the list that the person saw. When the files changed after that, the digest differs and the copy is refused.
+- `testing/fakeServer.ts` serves the recorded answers over real HTTP. `OpenKritt.test.ts` runs whole scans against it.

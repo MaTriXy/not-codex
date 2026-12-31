@@ -4,6 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { WsRpcGroup } from "../rpc.ts";
 import { LOOP_SPEC_MAX_LENGTH, LoopyRunInput, LoopyVerifyInput } from "./loopy.ts";
+import { OpenKrittConfigureInput, OpenKrittLaunchInput } from "./openKritt.ts";
 import { INTEGRATIONS_RPC_SCOPES, IntegrationsRpcGroup } from "./rpc.ts";
 import { IntegrationListRunsInput, IntegrationRunInput } from "./runs.ts";
 
@@ -35,6 +36,37 @@ describe("integration contracts", () => {
     expect(accepts(LoopyRunInput, run)).toBe(true);
     expect(accepts(LoopyRunInput, { ...run, stepTimeoutMinutes: 241 })).toBe(false);
     expect(accepts(LoopyRunInput, { ...run, requestId: "a/b" })).toBe(false);
+  });
+
+  it("limits what a client can send to Open Kritt", () => {
+    const accepts = Schema.is(OpenKrittLaunchInput);
+    const launch = {
+      requestId: "request-1",
+      projectId: "project-1",
+      source: { kind: "remote", repoFull: "owner/name", commitSha: "a".repeat(40) },
+      configuration: {
+        workflowId: "1",
+        postScriptIds: ["1"],
+        agentSkillIds: [],
+        severityRankerId: "1",
+        providerId: "openrouter",
+        modelId: "vendor/model",
+        thinkingEffort: "medium",
+        jobLimit: 1,
+      },
+    };
+    expect(accepts(launch)).toBe(true);
+    expect(accepts({ ...launch, source: { ...launch.source, commitSha: "main" } })).toBe(false);
+    expect(accepts({ ...launch, source: { ...launch.source, repoFull: "../x/y" } })).toBe(false);
+    expect(accepts({ ...launch, source: { kind: "local", snapshotId: "/etc" } })).toBe(false);
+    const { configuration } = launch;
+    expect(accepts({ ...launch, configuration: { ...configuration, jobLimit: 0 } })).toBe(false);
+
+    const configures = Schema.is(OpenKrittConfigureInput);
+    expect(configures({ settings: { allowedPrivateAddresses: ["10.0.0.0/8"] } })).toBe(true);
+    // A name can point to another address after it was checked.
+    expect(configures({ settings: { allowedPrivateAddresses: ["kritt.local"] } })).toBe(false);
+    expect(configures({ settings: { snapshotRoot: "relative" } })).toBe(false);
   });
 
   it("lists 50 runs when the client names no limit", () => {

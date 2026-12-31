@@ -86,6 +86,7 @@ import {
   PaletteIcon,
   RotateCcwIcon,
   SettingsIcon,
+  ShieldIcon,
   MonitorIcon,
   PinIcon,
   PinOffIcon,
@@ -2073,6 +2074,17 @@ function OpenCommandPaletteDialog(props: {
     icon: <BlocksIcon className={ITEM_ICON_CLASS} />,
     run: async () => {
       await navigate({ to: "/integration-runs" });
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
+    value: "action:security",
+    searchTerms: ["security", "scan", "findings", "vulnerability", "open kritt"],
+    title: gt`Open security scans`,
+    icon: <ShieldIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({ to: "/security" });
     },
   });
 

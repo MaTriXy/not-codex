@@ -54,6 +54,10 @@ it.effect("starts the same work under the same ids, so that a repeated start is 
     assert.strictEqual(first.threadId, "integration-loopy-1-0-0");
     const other = yield* agents.start({ ...request, key: "loopy-1-0-1" });
     assert.notStrictEqual(other.threadId, first.threadId);
+    assert.deepStrictEqual(launched[0]?.workspaceStrategy, { type: "root" });
+    const workspace = { type: "worktree", baseRef: "abc", branch: "fix" } as const;
+    yield* agents.start({ ...request, key: "loopy-1-0-2", workspace });
+    assert.deepStrictEqual(launched.at(-1)?.workspaceStrategy, workspace);
   }).pipe(Effect.provide(agentsWith(launched)));
 });
 
