@@ -200,6 +200,7 @@ import {
 } from "../threadRoutes";
 import type { SidebarThreadSummary } from "../types";
 import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
+import { isSideChat, withSideChats } from "./sidebar/threadChildren.logic";
 import { useArchiveThreads } from "./sidebar/useArchiveThreads";
 import { cn } from "~/lib/utils";
 import {
@@ -1593,7 +1594,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // environment's list does not sit above another's better matches; rows
   // lock in place once multi-environment responses settle or the user navigates.
   const searchCandidates = isSearchingThreads
-    ? filterSearchableThreads(searchableThreads)
+    ? withSideChats(filterSearchableThreads(searchableThreads), threads)
     : searchableThreads;
   const searchProjectTitleOf = (thread: EnvironmentThreadShell) => {
     const key = `${thread.environmentId}:${thread.projectId}` as const;
@@ -3499,7 +3500,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         // Search results also reach threads in collapsed shelves, which are not rendered rows.
         const thread =
           threadByKeyRef.current.get(threadKey) ??
-          searchableThreads.find((candidate) => threadShellKey(candidate) === threadKey);
+          searchCandidates.find((candidate) => threadShellKey(candidate) === threadKey);
         if (!thread) return;
         const threadWorkspacePath =
           thread.worktreePath ??
@@ -3510,6 +3511,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         const isSettled = settledThreadKeysRef.current.has(threadKey);
         const isSnoozed = snoozedThreadKeysRef.current.has(threadKey);
         const isPinned = thread.pinnedAt != null;
+        const hasRow = !isSideChat(thread);
         const snoozePresets = resolveSnoozePresets(
           new Date(),
           timestampFormat,
@@ -3535,7 +3537,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               {
                 canOperate,
                 canTriage: threadTriagePermitted(threadRef.environmentId),
-                ...(readEnvironmentThreadGroupsEnabled(thread.environmentId)
+                ...(hasRow && readEnvironmentThreadGroupsEnabled(thread.environmentId)
                   ? { grouped: !!thread.group }
                   : {}),
                 branch: thread.branch ?? null,
@@ -3564,8 +3566,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   : {}),
                 supports: {
                   settlement: configLoaded,
-                  snooze: configLoaded,
-                  pinning: configLoaded,
+                  snooze: configLoaded && hasRow,
+                  pinning: configLoaded && hasRow,
                   titleRegeneration: configLoaded,
                 },
                 snoozePresets,

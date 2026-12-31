@@ -15,7 +15,7 @@ import { waitForAtomValue } from "~/state/waitForAtomValue";
 import { resolveThreadRouteRef } from "~/threadRoutes";
 import type { SidebarThreadSummary } from "~/types";
 import { stackedThreadToast, toastManager } from "../ui/toast";
-import { archiveLeftoverMessage, archiveThreadBatch } from "./threadArchive.logic";
+import { archiveLeftoverMessage, archiveThreadBatch, hasSideChats } from "./threadArchive.logic";
 
 type OlderSettledScope = Parameters<typeof olderSettledThreads.pagesAtom>[0];
 
@@ -118,6 +118,7 @@ export function useArchiveThreads() {
             other: part`Archive ${{ count }} threads?`,
           },
         )}`,
+        { confirmLabel: gt({ context: "verb, archives threads" })`Archive` },
       ))
     ) {
       return false;
@@ -149,8 +150,11 @@ export function useArchiveThreads() {
               other: part`Archive ${{ count }} settled threads?`,
             },
           )}`;
-    const note = gt`Their side chats go with them. You can bring them back in Settings → Archive.`;
-    if (!(await requestConfirmDialog(`${question}\n${note}`))) return;
+    const note = hasSideChats(targets, readThreadShells())
+      ? gt`Their side chats go with them. You can bring them back in Settings → Archive.`
+      : gt`You can bring back archived threads in Settings → Archive.`;
+    const confirmLabel = gt({ context: "verb, archives threads" })`Archive`;
+    if (!(await requestConfirmDialog(`${question}\n${note}`, { confirmLabel }))) return;
     await archiveThreads(targets, (thread) => thread.settledOverride === "settled");
   };
 

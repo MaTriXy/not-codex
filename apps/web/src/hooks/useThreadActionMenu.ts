@@ -18,7 +18,7 @@ import { canSnooze, effectiveSnoozed } from "@notcodex/client-runtime/state/thre
 import { AuthOrchestrationOperateScope } from "@notcodex/contracts/auth";
 import type { ThreadId } from "@notcodex/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@notcodex/contracts/environment";
-import type { ContextMenuSource } from "@notcodex/contracts/ipc";
+import type { ContextMenuItem, ContextMenuSource } from "@notcodex/contracts/ipc";
 import { useRouter } from "@tanstack/react-router";
 import { type M, useMessages, msg } from "gt-react";
 
@@ -106,6 +106,10 @@ export function useThreadActionMenu(input: {
   readonly onStartRename?: (() => void) | undefined;
   readonly onFind?: ((threadRef: ScopedThreadRef) => void) | undefined;
   readonly canShareWithGuest: boolean;
+  /** Leaves out what the caller's place cannot show. */
+  readonly filterItems?: <Id extends string>(
+    items: ReadonlyArray<ContextMenuItem<Id>>,
+  ) => ReadonlyArray<ContextMenuItem<Id>>;
   /** Only where the menu belongs to the open thread, which is what the shortcuts act on. */
   readonly shortcutLabel?: ThreadActionMenuState["shortcutLabel"];
 }) {
@@ -179,7 +183,7 @@ export function useThreadActionMenu(input: {
       (thread.lastVisitedAt === undefined || canOperate);
     // The menu item the user reads decides the action, also when the pop-out closes meanwhile.
     const wasPoppedOut = isThreadPoppedOut(threadRef);
-    const items = buildThreadActionMenuItems(
+    const allItems = buildThreadActionMenuItems(
       {
         canOperate,
         canTriage: threadTriagePermitted(threadRef.environmentId),
@@ -210,6 +214,7 @@ export function useThreadActionMenu(input: {
       },
       m,
     );
+    const items = input.filterItems?.(allItems) ?? allItems;
     const run = async (action: ThreadActionMenuId) => {
       const api = readLocalApi();
       if (!api) return;

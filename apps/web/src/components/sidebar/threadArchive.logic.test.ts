@@ -6,7 +6,12 @@ import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { SidebarThreadSummary } from "../../types";
-import { archiveLeftoverMessage, archiveThreadBatch } from "./threadArchive.logic";
+import {
+  archiveLeftoverMessage,
+  archiveThreadBatch,
+  hasSideChats,
+  listArchivableSettled,
+} from "./threadArchive.logic";
 
 const environmentId = EnvironmentId.make("env");
 
@@ -134,5 +139,33 @@ describe("archiveThreadBatch", () => {
       title: "5 threads were not archived",
       description: "Still working: “a”, “b”, “c”, and 2 more.",
     });
+  });
+});
+
+describe("hasSideChats", () => {
+  const known = [thread("a"), thread("b"), thread("chat", { parent: "a" })];
+
+  it("is true only when one of the threads has a side chat", () => {
+    expect(hasSideChats([thread("a")], known)).toBe(true);
+    expect(hasSideChats([thread("b")], known)).toBe(false);
+  });
+
+  it("does not count a delegated task", () => {
+    expect(hasSideChats([thread("b")], [thread("task", { parent: "b", task: true })])).toBe(false);
+  });
+});
+
+describe("listArchivableSettled", () => {
+  it("lists what the Settled section shows", () => {
+    const settled = { settledOverride: "settled", pinnedAt: null, archivedAt: null } as const;
+    const at = "2026-01-01T00:00:00.000Z";
+    expect(
+      listArchivableSettled([
+        settled,
+        { ...settled, settledOverride: null },
+        { ...settled, pinnedAt: at },
+        { ...settled, archivedAt: at },
+      ]),
+    ).toEqual([settled]);
   });
 });

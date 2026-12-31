@@ -172,6 +172,7 @@ import {
   waitForProject,
 } from "../state/entities";
 import { visibleLinkedThreads } from "@notcodex/client-runtime/state/threads";
+import { useArchiveSettledPaletteItem } from "./sidebar/useArchiveSettledPaletteItem";
 import { filterSearchableThreads } from "@notcodex/client-runtime/state/thread-search";
 import {
   resolveThreadActionProjectRef,
@@ -299,6 +300,7 @@ import { ProjectFilePicker } from "./files/ProjectFilePicker";
 import { openLinkPullRequestDialog } from "./pullRequest/LinkPullRequestDialog";
 import { canShareWithGuestAtom } from "./chat/guestShareAvailability";
 import { openGuestShareDialog } from "./chat/guestShareDialogState";
+import { hasCloudPublicConfig } from "../cloud/publicConfig";
 import { openUseInAnotherApp } from "./mcp/useInAnotherAppDialogStore";
 import { ProjectContentSearchDialog } from "./search/ProjectContentSearchDialog";
 import { primaryServerKeybindingsAtom } from "../state/server";
@@ -616,6 +618,7 @@ function OpenCommandPaletteDialog(props: {
     activeThread ? scopeThreadRef(activeThread.environmentId, activeThread.id) : null,
   );
   const { changeThemeItem, changeAppearanceItem, themeEditorItem } = useCommandPaletteThemeItems();
+  const archiveSettledItem = useArchiveSettledPaletteItem([...serverConfigs.keys()]);
   const portForwardItem = useCommandPalettePortForwardItem({
     activeThread: activeThread ?? null,
     query: deferredQuery,
@@ -2025,33 +2028,38 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  actionItems.push({
-    kind: "action",
-    value: "action:use-in-another-app",
-    searchTerms: [
-      "mcp",
-      "connector",
-      "another app",
-      "poke",
-      "claude",
-      "chatgpt",
-      "grok",
-      "muse",
-      "instinct",
-      "openclaw",
-      "hermes",
-    ],
-    title: gt`Use Not Codex in another app (MCP)`,
-    icon: <PlugIcon className={ITEM_ICON_CLASS} />,
-    run: async () => {
-      openUseInAnotherApp(
-        currentProjectEnvironmentId ??
-          (paletteRouteTarget?.kind === "server"
-            ? paletteRouteTarget.threadRef.environmentId
-            : null),
-      );
-    },
-  });
+  // The dialog needs Not Codex Connect.
+  if (hasCloudPublicConfig()) {
+    actionItems.push({
+      kind: "action",
+      value: "action:use-in-another-app",
+      searchTerms: [
+        "mcp",
+        "connector",
+        "another app",
+        "poke",
+        "claude",
+        "chatgpt",
+        "grok",
+        "muse",
+        "instinct",
+        "openclaw",
+        "hermes",
+      ],
+      title: gt`Use Not Codex in another app (MCP)`,
+      icon: <PlugIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        openUseInAnotherApp(
+          currentProjectEnvironmentId ??
+            (paletteRouteTarget?.kind === "server"
+              ? paletteRouteTarget.threadRef.environmentId
+              : null),
+        );
+      },
+    });
+  }
+
+  if (archiveSettledItem !== null) actionItems.push(archiveSettledItem);
 
   if (workflowsReachable) {
     actionItems.push({
@@ -2070,7 +2078,7 @@ function OpenCommandPaletteDialog(props: {
     kind: "action",
     value: "action:integration-runs",
     searchTerms: ["integrations", "integration", "runs", "loops", "loopy"],
-    title: gt`Open integration runs`,
+    title: gt`Open integration runs (Loopy)`,
     icon: <BlocksIcon className={ITEM_ICON_CLASS} />,
     run: async () => {
       await navigate({ to: "/integration-runs" });
@@ -2081,7 +2089,7 @@ function OpenCommandPaletteDialog(props: {
     kind: "action",
     value: "action:security",
     searchTerms: ["security", "scan", "findings", "vulnerability", "open kritt"],
-    title: gt`Open security scans`,
+    title: gt`Open security scans (Open Kritt)`,
     icon: <ShieldIcon className={ITEM_ICON_CLASS} />,
     run: async () => {
       await navigate({ to: "/security" });

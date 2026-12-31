@@ -4,6 +4,7 @@ import {
   threadRuntimeIsActive,
 } from "@notcodex/client-runtime/state/models";
 import type { ScopedThreadRef } from "@notcodex/contracts/environment";
+import type { ContextMenuItem } from "@notcodex/contracts/ipc";
 import { isProviderNativeSubagentThread } from "@notcodex/contracts/orchestrationV2";
 
 /** Deeper descendants keep their place in the family but stop indenting here. */
@@ -40,6 +41,13 @@ type ChildThread = Pick<
 export type ThreadChildrenByParent = ReadonlyMap<string, ReadonlyArray<ThreadChild>>;
 
 const NO_CHILDREN: ThreadChildrenByParent = new Map();
+
+const keyOf = (thread: Pick<ChildThread, "environmentId" | "id">) =>
+  scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+
+/** Whether the sidebar shows the thread under another one instead of in the list. */
+export const isSideChat = (thread: Pick<ChildThread, "lineage">) =>
+  thread.lineage.sideChat === true;
 
 /** Children under each parent's key, oldest first. */
 export function groupThreadChildren(
@@ -145,6 +153,54 @@ export function arrangeThreadFamily(
   };
   visit(rootKey, rootKey, 1);
   return rows;
+}
+
+/**
+ * The threads a sidebar search looks through: the rows of the list, and the side chats that show
+ * under them. A side chat has no row of its own there.
+ */
+export function withSideChats<T extends ChildThread>(
+  listed: ReadonlyArray<T>,
+  threads: ReadonlyArray<T>,
+): ReadonlyArray<T> {
+  const byParent = groupThreadChildren(threads, () => false);
+  if (byParent.size === 0) return listed;
+  const listedKeys = new Set(listed.map(keyOf));
+  const sideChatKeys = new Set(
+    listed.flatMap((thread) =>
+      arrangeThreadFamily(keyOf(thread), byParent, null).flatMap(({ key, kind }) =>
+        kind === "side-chat" && !listedKeys.has(key) ? [key] : [],
+      ),
+    ),
+  );
+  return sideChatKeys.size === 0
+    ? listed
+    : [...listed, ...threads.filter((thread) => sideChatKeys.has(keyOf(thread)))];
+}
+
+const NO_ROW_ACTIONS: ReadonlySet<string> = new Set([
+  "pin",
+  "unpin",
+  "snooze",
+  "unsnooze",
+  "group",
+  "groups",
+  "ungroup",
+  "rename",
+]);
+
+/** A child stays under its parent, so the actions that place or edit a list row do nothing for it. */
+export function withoutRowActions<Id extends string>(
+  items: ReadonlyArray<ContextMenuItem<Id>>,
+): ReadonlyArray<ContextMenuItem<Id>> {
+  let separates = false;
+  return items.flatMap((item) => {
+    separates ||= item.separatorBefore === true;
+    if (NO_ROW_ACTIONS.has(item.id)) return [];
+    const kept = separates ? { ...item, separatorBefore: true } : item;
+    separates = false;
+    return [kept];
+  });
 }
 
 // Most urgent first: a folded family can only show one status.

@@ -45,6 +45,7 @@ import {
   mostUrgentStatus,
   sameThreadChildren,
   type ThreadFamilyRow,
+  withoutRowActions,
 } from "./threadChildren.logic";
 
 const childrenByParentAtom = Atom.make((get) => {
@@ -97,10 +98,15 @@ function ThreadFamily({
   // The open thread stays visible inside a folded family, as it does in a folded section.
   const shownRows = folded ? rows.filter((row) => row.key === openKey) : rows;
   const count = rows.length;
-  const label = gt`${plural(
-    { count },
-    { one: part`${{ count }} child thread`, other: part`${{ count }} child threads` },
-  )}`;
+  const label = rows.every((row) => row.kind === "side-chat")
+    ? gt`${plural(
+        { count },
+        { one: part`${{ count }} side chat`, other: part`${{ count }} side chats` },
+      )}`
+    : gt`${plural(
+        { count },
+        { one: part`${{ count }} child thread`, other: part`${{ count }} child threads` },
+      )}`;
   const familyKey = `family:${rootKey}`;
   return (
     <div
@@ -235,6 +241,7 @@ function LoadedThreadChildRow({
     threadRef: row.ref,
     projectCwd: null,
     canShareWithGuest: false,
+    filterItems: withoutRowActions,
   });
   const Icon = row.kind === "side-chat" ? MessagesSquareIcon : BotIcon;
   const kind =
