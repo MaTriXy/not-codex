@@ -23,11 +23,27 @@ type NullableContextWindowUsage = {
 };
 
 export type ContextWindowSnapshot = NullableContextWindowUsage & {
+  /** Tokens that fit before the agent compacts, or the model limit when it does not say. */
+  readonly effectiveMaxTokens: number | null;
   readonly remainingTokens: number | null;
   readonly usedPercentage: number | null;
   readonly remainingPercentage: number | null;
   readonly updatedAt: string;
 };
+
+/**
+ * The limit that ends the current context: the automatic compaction point when
+ * the provider reports one below the model limit, otherwise the model limit.
+ */
+export function effectiveContextLimit(usage: {
+  readonly maxTokens: number | null;
+  readonly autoCompactThreshold: number | null;
+}): number | null {
+  const limits = [usage.maxTokens, usage.autoCompactThreshold].filter(
+    (limit): limit is number => limit !== null && limit > 0,
+  );
+  return limits.length > 0 ? Math.min(...limits) : null;
+}
 
 /** Map a provider driver kind to a user-facing display name. */
 export function formatProviderDisplayName(provider: string | null | undefined): string {
@@ -71,16 +87,19 @@ export function deriveLatestContextWindowSnapshot(
     }
 
     const maxTokens = asFiniteNumber(payload?.maxTokens);
+    const autoCompactThreshold = asFiniteNumber(payload?.autoCompactThreshold);
+    const effectiveMaxTokens = effectiveContextLimit({ maxTokens, autoCompactThreshold });
     const usedPercentage =
-      maxTokens !== null && maxTokens > 0 ? Math.min(100, (usedTokens / maxTokens) * 100) : null;
+      effectiveMaxTokens !== null ? Math.min(100, (usedTokens / effectiveMaxTokens) * 100) : null;
     const remainingTokens =
-      maxTokens !== null ? Math.max(0, Math.round(maxTokens - usedTokens)) : null;
+      effectiveMaxTokens !== null ? Math.max(0, Math.round(effectiveMaxTokens - usedTokens)) : null;
     const remainingPercentage = usedPercentage !== null ? Math.max(0, 100 - usedPercentage) : null;
 
     return {
       usedTokens,
       totalProcessedTokens: asFiniteNumber(payload?.totalProcessedTokens),
       maxTokens,
+      effectiveMaxTokens,
       remainingTokens,
       usedPercentage,
       remainingPercentage,
@@ -96,7 +115,7 @@ export function deriveLatestContextWindowSnapshot(
       toolUses: asFiniteNumber(payload?.toolUses),
       durationMs: asFiniteNumber(payload?.durationMs),
       compactsAutomatically: asBoolean(payload?.compactsAutomatically) ?? false,
-      autoCompactThreshold: asFiniteNumber(payload?.autoCompactThreshold),
+      autoCompactThreshold,
       promptCacheTtlMs: asFiniteNumber(payload?.promptCacheTtlMs),
       promptCacheExpiresAt:
         typeof payload?.promptCacheExpiresAt === "string" ? payload.promptCacheExpiresAt : null,

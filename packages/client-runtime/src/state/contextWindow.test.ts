@@ -4,6 +4,7 @@ import { EventId, type OrchestrationThreadActivity, TurnId } from "@notcodex/con
 import {
   compactBeforeSendOffer,
   deriveLatestContextWindowSnapshot,
+  effectiveContextLimit,
   formatContextWindowTokens,
 } from "./contextWindow.ts";
 
@@ -73,6 +74,36 @@ describe("contextWindow", () => {
     expect(snapshot?.maxTokens).toBe(258_000);
     expect(snapshot?.compactsAutomatically).toBe(true);
     expect(snapshot?.autoCompactThreshold).toBe(200_000);
+  });
+
+  it("measures usage against the compaction point and keeps the model limit", () => {
+    const snapshot = deriveLatestContextWindowSnapshot([
+      makeActivity("activity-1", "context-window.updated", {
+        usedTokens: 330_300,
+        maxTokens: 1_000_000,
+        compactsAutomatically: true,
+        autoCompactThreshold: 367_000,
+      }),
+    ]);
+
+    expect(snapshot).toMatchObject({
+      maxTokens: 1_000_000,
+      effectiveMaxTokens: 367_000,
+      remainingTokens: 36_700,
+    });
+    expect(snapshot?.usedPercentage).toBeCloseTo(90, 5);
+  });
+
+  it.each([
+    [1_000_000, 367_000, 367_000],
+    [200_000, 367_000, 200_000],
+    [200_000, null, 200_000],
+    [null, 167_000, 167_000],
+    [200_000, 0, 200_000],
+    [0, null, null],
+    [null, null, null],
+  ])("limits %s with compaction at %s to %s", (maxTokens, autoCompactThreshold, expected) => {
+    expect(effectiveContextLimit({ maxTokens, autoCompactThreshold })).toBe(expected);
   });
 
   it("ignores malformed payloads", () => {

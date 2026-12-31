@@ -34,6 +34,14 @@ export function hasAvailableClaudeCompactionProvider(input: {
   return compatibleProviders.some((provider) => provider.enabled && provider.isAvailable);
 }
 
+export type ContextUsageTone = "normal" | "warning" | "critical";
+
+export function contextUsageTone(usedPercentage: number): ContextUsageTone {
+  if (usedPercentage >= 90) return "critical";
+  if (usedPercentage >= 80) return "warning";
+  return "normal";
+}
+
 export function formatContextWindowCompactionMessage(
   providerDisplayName: string | null | undefined,
   autoCompactThreshold?: number | null,
