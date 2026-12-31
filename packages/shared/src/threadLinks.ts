@@ -13,6 +13,7 @@ import remarkParse from "remark-parse";
 import { unified } from "unified";
 
 import { DEFAULT_HOSTED_APP_URL } from "./connectAuth.ts";
+import { isHostedAppAvailable } from "./hostedApp.ts";
 import { decodeMarkdownString, UNFINISHED_DRIVE_PATH } from "./markdownLinks.ts";
 import { scanRawHtmlAnchors } from "./markdownRawHtmlAnchors.ts";
 import { remarkKeepWindowsPaths } from "./markdownWindowsPaths.ts";
@@ -74,8 +75,22 @@ const hostedSegment = (id: string) =>
     (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`,
   );
 
-/** Opens the thread from anywhere: the hosted app offers the desktop app, the mobile app, or itself. */
+/**
+ * Opens the thread from anywhere: the hosted app offers the desktop app, the mobile app, or itself.
+ * Without a hosted app, a link that every Not Codex app and agent reads. Ids that such a link cannot
+ * hold keep the reserved address, which the apps read too.
+ */
 export function hostedThreadLink(ref: ScopedThreadRef, origin = DEFAULT_HOSTED_APP_URL): string {
+  const link = `${V2_PREFIX}${ref.environmentId}/${ref.threadId}`;
+  if (
+    !isHostedAppAvailable(origin) &&
+    !ref.environmentId.includes("/") &&
+    // Readers also try a percent-escaped id decoded, so an id that holds one would name two threads.
+    !link.includes("%") &&
+    WHOLE_CUSTOM_LINK.test(link)
+  ) {
+    return link;
+  }
   const path = `/threads/${hostedSegment(ref.environmentId)}/${hostedSegment(ref.threadId)}`;
   return new URL(path, origin).toString();
 }

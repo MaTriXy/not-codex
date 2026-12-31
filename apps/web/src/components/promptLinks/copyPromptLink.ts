@@ -17,13 +17,13 @@ import {
 
 import { type ComposerThreadTarget, useComposerDraftStore } from "~/composerDraftStore";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
-import { configuredHostedAppUrl } from "~/hostedPairing";
+import { promptLinkOrigin } from "~/hostedPairing";
 import { draftModelSelectionApplies } from "~/lib/chatThreadActions";
 
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { getMessages, msg } from "gt-react";
 
-/** A shareable link to a prompt on the hosted app, or null when the prompt cannot fit in one. */
+/** A shareable link to a prompt, or null when the prompt cannot fit in one. */
 export function promptLinkFor(
   prompt: string,
   context?: {
@@ -35,7 +35,8 @@ export function promptLinkFor(
   const trimmed = isAttachmentOnlyBootstrapPrompt(prompt) ? "" : trimMessageText(prompt);
   if (trimmed.length > PROMPT_LINK_MAX_PROMPT_LENGTH) return null;
   if (sanitizeLinkedPrompt(trimmed).text.length === 0) return null;
-  return buildNewThreadLink({ prompt: trimmed, ...context, origin: configuredHostedAppUrl() });
+  const origin = promptLinkOrigin();
+  return buildNewThreadLink({ prompt: trimmed, ...context, ...(origin ? { origin } : {}) });
 }
 
 export function composerPromptLink(input: {

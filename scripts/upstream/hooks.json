@@ -223,5 +223,23 @@
   {
     "reason": "The single executable loads zod for the loop engine from disk. See apps/server/scripts/loopy-zod.ts.",
     "files": ["apps/server/vite.config.ts"]
+  },
+  {
+    "reason": "No hosted app of ours runs, so a link opens our app or the server itself. The rule is in packages/shared/src/hostedApp.ts.",
+    "files": [
+      "packages/client-runtime/src/environmentAccess.ts",
+      "packages/client-runtime/src/environmentAccess.test.ts",
+      "packages/shared/src/threadLinks.ts",
+      "packages/shared/src/threadLinks.test.ts",
+      "packages/shared/src/promptLinks.ts",
+      "packages/shared/src/promptLinks.test.ts",
+      "apps/web/src/hostedPairing.ts",
+      "apps/web/src/components/promptLinks/copyPromptLink.ts",
+      "apps/web/src/hooks/useCopyToClipboard.test.ts",
+      "apps/server/src/auth/McpOAuth.ts",
+      "apps/server/src/auth/McpOAuth.test.ts",
+      "apps/server/src/auth/mcpOAuthHttp.ts",
+      "packages/client-runtime/src/threadReference.test.ts"
+    ]
   }
 ]

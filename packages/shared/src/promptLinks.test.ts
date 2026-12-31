@@ -122,6 +122,8 @@ describe("thread links", () => {
 });
 
 describe("link round trips", () => {
+  const hosted = "https://app.example.com";
+
   it("builds a link that parses back to the same prompt", () => {
     const link = buildNewThreadLink({
       prompt: "Swear count & rating?",
@@ -132,8 +134,9 @@ describe("link round trips", () => {
       },
       provider: "claudeAgent",
       model: "opus",
+      origin: hosted,
     });
-    const path = promptLinkAppPath(link);
+    const path = promptLinkAppPath(link, hosted);
     expect(path).toBe(new URL(link).pathname + new URL(link).search);
     expect(new URL(link).searchParams.get("repo")).toBe("https://bitbucket.org/matrixy/not-codex");
     const parsed = parseNewThreadLink(new URL(link).search, {
@@ -145,12 +148,15 @@ describe("link round trips", () => {
     );
   });
 
+  it("builds a link that the apps open when no hosted app runs", () => {
+    const link = buildNewThreadLink({ prompt: "Fix it" });
+    expect(link).toBe("notcodex://new?prompt=Fix+it");
+    expect(promptLinkAppPath(link)).toBe("/new?prompt=Fix+it");
+  });
+
   it("opens a copied thread link in the app at that thread", () => {
-    const link = hostedThreadLink({
-      environmentId: EnvironmentId.make("env-1"),
-      threadId: ThreadId.make("mcp:1"),
-    });
-    const path = promptLinkAppPath(link);
+    const ref = { environmentId: EnvironmentId.make("env-1"), threadId: ThreadId.make("mcp:1") };
+    const path = promptLinkAppPath(hostedThreadLink(ref, hosted), hosted);
     expect(path).toBe("/env-1/mcp%3A1");
     const deepLink = promptLinkDeepLink(path!);
     expect(deepLink).toBe("notcodex://threads/env-1/mcp%3A1");

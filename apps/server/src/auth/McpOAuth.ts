@@ -20,6 +20,7 @@ import {
 import { managedCapabilityDenial } from "@notcodex/contracts/managedPolicy";
 import type { RuntimeMode } from "@notcodex/contracts/providerPolicy";
 import { DEFAULT_HOSTED_APP_URL } from "@notcodex/shared/connectAuth";
+import { isHostedAppAvailable } from "@notcodex/shared/hostedApp";
 import { encodeOAuthScope } from "@notcodex/shared/oauthScope";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -631,15 +632,17 @@ export const layerMcpClientAuthenticator = Layer.effect(
     const environmentId = yield* environment.getEnvironmentId;
     const hostedAppUrl = yield* hostedAppUrlConfig.pipe(
       Effect.catch((cause) =>
-        Effect.logWarning("Outside MCP clients get app.notcodex.bpro.dev thread links", {
+        Effect.logWarning("Outside MCP clients get thread links to the address they use", {
           cause,
         }).pipe(Effect.as(DEFAULT_HOSTED_APP_URL)),
       ),
     );
     const connectAllowed = ManagedLimits.allowsConnect(yield* ManagedPolicy.ManagedPolicy);
-    // Without Not Codex Connect the hosted app cannot reach this server; link to the origin the client used.
+    // Without a hosted app that can reach this server, link to the origin the client used.
     const threadLinkOrigin = (request: HttpServerRequest.HttpServerRequest) =>
-      connectAllowed ? hostedAppUrl : requestUrls(request).issuer;
+      connectAllowed && isHostedAppAvailable(hostedAppUrl)
+        ? hostedAppUrl
+        : requestUrls(request).issuer;
     return McpHttpServer.McpClientAuthenticator.of({
       authenticate: Effect.fn("McpHttpServer.McpClientAuthenticator.authenticate")(
         function (request) {

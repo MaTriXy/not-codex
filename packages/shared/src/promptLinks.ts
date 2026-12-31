@@ -1,4 +1,5 @@
 import { DEFAULT_HOSTED_APP_URL } from "./connectAuth.ts";
+import { isHostedAppAvailable } from "./hostedApp.ts";
 import { trimMessageText } from "./model.ts";
 import { parseUrl } from "./url.ts";
 
@@ -227,7 +228,10 @@ export function buildNewThreadLink(input: {
   }
   if (input.provider) url.searchParams.set("provider", input.provider);
   if (input.provider && input.model) url.searchParams.set("model", input.model);
-  return url.toString();
+  // Without a hosted app, a link that the desktop and mobile apps open.
+  return isHostedAppAvailable(url.origin)
+    ? url.toString()
+    : promptLinkDeepLink(`${url.pathname}${url.search}`);
 }
 
 const APP_SCHEME = /^notcodex(?:-[a-z]+)?:$/;
