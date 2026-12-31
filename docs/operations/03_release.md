@@ -1,71 +1,124 @@
-# Release Runbook
+# Release runbook
 
-Unified release workflow: `.github/workflows/release.yml`. Beta is a product label, not a release channel—channels remain `stable` and `nightly` (plus `preview` for maintainer test builds). Changing the label strands macOS installs older than `keepMacAppName` in `DesktopUpdates.ts`: they are renamed and do not relaunch, so wait until few remain.
+Not Codex has published no release yet. The two release workflows are in the repository, but GitHub Actions is off, so nothing runs. Both start only by hand, never on a push or a schedule.
 
-## Channels and triggers
+| Workflow                                      | Result                                                                         |
+| --------------------------------------------- | ------------------------------------------------------------------------------ |
+| `.github/workflows/release.yml`               | Desktop packages, server archives, a GitHub release and, when switched on, npm |
+| `.github/workflows/mobile-eas-production.yml` | A mobile store build, or an over-the-air update to installed apps              |
 
-- **Stable (`channel=stable` on `main`, or pushing a `vX.Y.Z` tag):** Manual dispatch promotes the commit from the **highest published nightly version** using its base version unless overridden. Pushing a `vX.Y.Z` tag ships that exact commit. Finalization commits version bumps to `main` using `RELEASE_APP_ID` / `RELEASE_APP_PRIVATE_KEY`.
-- **Nightly (scheduled every 30 min when new commits exist and >=6 h elapsed, or manual `channel=nightly` on `main`):** Publishes a GitHub prerelease, `nightly` desktop updater channel, `nightly` npm dist-tag, hosted `nightly` web alias, and marketing site. Does not bump versions on `main`.
-  - Pause/resume automatic nightlies: `gh variable set PAUSE_NIGHTLY -b true -R matrixy/not-codex` / `gh variable delete PAUSE_NIGHTLY -R matrixy/not-codex`.
-- **Preview (`channel=preview`, any branch—default dispatch channel):** Exercises build, signing, notarization, and smoke tests into a **draft** GitHub release and skips npm, web, AUR, and announcements. **Never publish a preview draft or push a test tag**—there is no dry-run tag path (any non-nightly `v*` tag publishes stable), and published preview tags hide nightlies from the update feed. Rebase onto `main` before dispatching `preview`.
-- **PR macOS previews:** Applying the `preview:mac` label triggers a two-workflow split (`desktop-macos-preview.yml` builds the untrusted JS bundle; `desktop-macos-preview-publish.yml` checks author trust against `main`'s `.github/VOUCHED.td`, packages/signs using `main`, and publishes to rolling `desktop-preview`). One-shot per commit; label is removed automatically.
+There is one channel, stable. The app also has a nightly channel in its code and its settings. We build nothing for it.
 
-## Critical release invariants
+## Before the first release
 
-- **Server self-update ordering:** Connected servers update to the exact client version by downloading the GitHub Release CLI archive (or `npx notcodex@<version>`). Keep the release graph order strictly: `release` (CLI archives + `SHA256SUMS` + desktop installers) → `publish_cli` (`notcodex` npm launcher) → `deploy_web` (hosted channel alias). Never publish clients before the archives and npm launcher exist.
-- **Publishing is all or nothing:** `.github/scripts/publish-release.cjs` uploads every file to a draft, then makes it public. A re-run reuses the draft a failed attempt left. A release that is already public is never changed; to replace its files, delete the release first.
-- **Standalone CLI archives & Node pin:** `engines.node` in root `package.json` must stay exact (Node SEA builds reject mismatches). There is no macOS x64 CLI archive (SEA is unsupported there; x64 desktop uses Electron).
-- **Smoke fixture:** `scripts/fixtures/desktop-launch` is intentionally an old SQLite snapshot to verify forward migrations on packaged builds—never regenerate it on schema changes.
-- **Managed policy fixtures:** `apps/server/src/policy/fixtures/v*.json` are frozen policy snapshots from shipped releases—never edit or delete their keys on schema changes. On each stable release, copy `apps/server/src/policy/fixtures/current.json` to `vX.Y.Z.json` and freeze any new Windows Group Policy names in `apps/server/src/policy/policyTemplates.test.ts`.
-- **Hosted web & marketing:** Vercel Git auto-deployments stay disabled (`apps/{web,marketing}/vercel.ts`). Releases build with `--skip-domain` and alias `app.notcodex.bpro.dev` / `latest.app.notcodex.bpro.dev` (stable) or `nightly.app.notcodex.bpro.dev` + marketing (nightly) only after publication.
+- [ ] Reserve the npm name `notcodex`. The app prints and runs `npx notcodex@<version>`, so whoever owns that name can run code on the machines of our users. See [Hosted services](../upstream/hosted-services.md).
+- [ ] Decide the version. The apps keep the version of the upstream pin, because model rules compare it ([why](../upstream/README.md#decisions)). A second release from the same pin needs a higher version.
+- [ ] Set the credentials below. Unsigned macOS and Windows packages show a warning when people open them, and macOS cannot update an unsigned app.
+- [ ] Give the GitHub environment `production` a required reviewer.
+- [ ] Turn GitHub Actions on and let CI pass on `main`.
+- [ ] Update [Install](../user/install.md), the README and the website. They say that no package exists.
 
-## Update feed
+## Make a release
 
-The desktop updater takes the higher version from GitHub's `releases.atom` and the `update-feed` release's `nightly.json`. It can also scan the GitHub API if Atom has no nightly. **Never delete the `update-feed` release.**
+1. Wait until CI has passed on the commit at the top of `main`. The workflow checks this.
+2. Start **Release** on `main` with **publish** off. Leave the version empty to use the one in `apps/server/package.json`.
+3. Download the files from the draft release. Install and open them on each system. Look at the pictures in the `first-screen-linux` artifact.
+4. Start **Release** again with **publish** on. It builds the same commit again, replaces the draft and makes it public. Then it publishes the npm package if the repository variable `PUBLISH_NPM` is `true`, and commits the version to `main` if it changed.
+5. Check the public files: the installer (`scripts/install.sh`), `npx notcodex@<version>`, and **Update server** from a client to a server of the previous version.
 
-- **Retrying a release.** Once a higher nightly ships, start a fresh run on `main`. Retrying an older run can use an old workflow that predates the rollback check.
-- **Pointer failure.** Each nightly and unpaused scheduled run checks `nightly.json` against the highest published nightly version and verifies repairs at the public download URL. Check the download and the GitHub release assets if verification fails. The next scheduled run retries the repair.
-- **Atom warning.** Older installs rely on the first nightly among GitHub's ten most recent tags. GitHub can lag just after publication. If the warning persists, inspect the tags in the job log. Only remove confirmed stray tags. Converting a release to a draft leaves its tag in place.
-- **To pull a bad nightly:** delete its release and tag, run `gh release delete-asset update-feed nightly.json` (so installs fall back until the next tick rewrites it), and move npm's `nightly` dist-tag back with `npm dist-tag add notcodex@<last-good> nightly`.
+A version with a suffix, such as `0.1.18-rc.1`, becomes a prerelease. It is not marked as latest, and npm gets it under `next`.
 
-## Not Codex Connect relay deployment
+A public release never changes, because installers and the updater compare its files with `SHA256SUMS`. To correct one, release a higher version. After a failed run, start again: it replaces the draft.
 
-`.github/workflows/deploy-relay.yml` deploys Alchemy stage `prod` on every push to `main`. See [infra/relay/README.md](../../infra/relay/README.md#deployment-ci) for required variables/secrets. Keep `.env.example` in sync with `production` public identifiers so preview builds work off non-`main` branches. After editing a secret/variable, manually run **Deploy Not Codex Connect relay** (with `force` unchecked).
+## What the workflow keeps in order
 
-Labeling a same-repo PR `relay:preview` deploys stage `pr-<number>` (cleaned up on unlabel/close).
+- **Archives before npm.** The npm package holds only a small launcher that downloads the server archive of the same version from the GitHub release. The release becomes public first.
+- **Linux before Windows.** The Windows app carries the Linux server archive for its WSL backend.
+- **One manifest for both Macs.** `scripts/merge-release-update-manifests.ts` joins the update manifests of the two architectures.
+- **The update feed is this repository.** The Linux job sets `NOT_CODEX_DESKTOP_UPDATE_REPOSITORY`. The other jobs take it from `GITHUB_REPOSITORY`. A package that you build yourself has no feed.
 
-### Managed tunnel cleanup rollout
+Packages: macOS arm64 and x64 (DMG), Windows x64 (installer), Linux x64 (AppImage and `.deb`). Server archives: Linux x64, macOS arm64, Windows x64. Node cannot make a single executable for macOS x64. There are no arm64 builds for Linux and Windows.
 
-`RELAY_TUNNEL_CLEANUP_MODE` and `RELAY_LEGACY_TUNNEL_CLEANUP_MODE` accept `off` (default), `dry-run`, or `enabled` and take effect on the next relay deploy (without `force`). Monitor `relay.managed_endpoint_reaper.sweep` spans in Axiom. To stop cleanup during an incident, set the mode to `off` and redeploy the relay.
+The hosted web app and the Connect relay are not part of a release. We run neither.
 
-## Mobile releases
+## Linux packages
 
-- **iOS TestFlight / App Store:** Merges to `main` publish compatible OTAs and build TestFlight prereleases (`testflight` profile at `3.0.0`). To cut an App Store build, dispatch **Mobile EAS Production** (`mode=build`, `profile=production`, `platform=ios`, explicit version). Before shipping `3.0.0` to the App Store, advance `build.testflight.env.NOT_CODEX_MOBILE_VERSION` in `apps/mobile/eas.json` to the next unreleased major.
-- **Android APK mirror:** `.github/workflows/mobile-android-apk.yml` polls Google Play Alpha hourly and mirrors new Play-signed universal APKs to `android-beta-<build-number>` prereleases (`GOOGLE_PLAY_SERVICE_ACCOUNT_JSON`). Nightlies attach the latest internal-testing APK when available.
+The packages must open on Ubuntu 24.04, so they must not need a glibc newer than 2.39. `scripts/linux-after-pack.ts` stops a build that does. Therefore the build runs in an Ubuntu 24.04 container, on your machine and in the workflow alike:
+
+```sh
+scripts/linux-packages/build.sh --cache-dir ~/.cache/not-codex-linux
+```
+
+You need an x64 machine with Docker or Podman, no Node, and about 15 GB of free disk space. The script builds the last commit, not your open changes, and writes to `release/`. It then installs the `.deb` in a second, plain container, opens both packages with an empty home on a hidden display, and stops if the first screen does not appear. The pictures are in `release/check/`. Run it with `--help` for the options.
+
+The base image, Node, pnpm, Rust and all packages in the lockfile are pinned. Ubuntu packages are not, so two builds of one commit are equal in content but not in every byte.
+
+The images stay for the next build. Remove them with `docker image rm`, names `not-codex-linux-build` and `not-codex-linux-check`.
 
 ## Windows payload topology and update validation
 
-Windows packages the bundled server in `resources/server.asar`, with native modules and large web assets in `server.asar.unpacked` (updates reuse the assets when they did not change), and embeds the matching-architecture Linux CLI archive as `resources/wsl-runtime.tar.gz` + SHA-256 sidecar (passed via `--wsl-runtime`). Avoid whole-package smart unpacking (keeps unpacked file counts and NSIS differential blockmaps bounded). `scripts/build-desktop-artifact.ts` enforces all structural, native-load, and WSL archive checks at build time.
+The server is in `resources/server.asar`. Native modules and large web assets are in `server.asar.unpacked`, so an update downloads only what changed. The Linux server archive is `resources/wsl-runtime.tar.gz` with its SHA-256 beside it, passed with `--wsl-runtime`. Do not let the packager unpack whole packages: thousands of small files make the update download large. `scripts/build-desktop-artifact.ts` checks all of this.
 
-## One-time credentials setup
+## Rules for the source
 
-### npm OIDC trusted publishing
+- `engines.node` in the root `package.json` is an exact version. The build of the server archive needs that Node.
+- `scripts/fixtures/desktop-launch` holds an old database on purpose. It tests that a new package can open it. Never make it again.
+- `apps/server/src/policy/fixtures/v*.json` are frozen copies of released managed policies. At each stable release, copy `current.json` to `v<version>.json`, and freeze new Windows Group Policy names in `apps/server/src/policy/policyTemplates.test.ts`.
+- `vp run release:smoke` tests the version and manifest scripts without a release.
 
-Configure `notcodex` on npm with GitHub Actions Trusted Publishing for `.github/workflows/release.yml` (the workflow publishes only the `notcodex` launcher tarball via `npm publish --provenance`). Set the publisher's environment to `production`, which `publish_cli` declares.
+## Data of the earlier app
+
+The app before the new base also used `~/.notcodex`. When the folder holds `state.sqlite` but no `statev2.sqlite` (`packages/shared/src/earlierData.ts`), the server and the commands stop with a message, and the desktop app shows a window and quits. They change nothing in the folder. Users see [what to do](../user/updating.md#data-of-the-earlier-not-codex-app). Mention this in the notes of the first release.
+
+## Credentials
+
+Set these in the GitHub repository. A signing group must be complete or empty. An empty group gives an unsigned package and a warning. A partly filled one stops the build.
+
+### Release App
+
+- Secret `RELEASE_APP_ID`: the client ID of the GitHub App. The numeric App ID also works.
+- Secret `RELEASE_APP_PRIVATE_KEY`
+
+The app commits the new version to `main`. It needs write access to contents and must be allowed to push to `main`. The release itself uses the token of the workflow.
+
+### npm trusted publishing
+
+In the settings of the npm package, add GitHub Actions as the trusted publisher: this repository, workflow `release.yml`, environment `production`. No npm token is needed. Then set the repository variable `PUBLISH_NPM` to `true`.
 
 ### Apple signing and notarization (macOS)
 
-- **Secrets:** `CSC_LINK` (base64 `.p12`), `CSC_KEY_PASSWORD`, `APPLE_API_KEY` (raw `.p8`), `APPLE_API_KEY_ID`, `APPLE_API_ISSUER`, `MACOS_PROVISIONING_PROFILE` (base64 profile for `com.notcodex.notcodex` with Associated Domains).
-- **Variables:** `APPLE_TEAM_ID`, optional `CLERK_PASSKEY_RP_DOMAINS`.
-- The packager only enables passkey entitlements (`keychain-access-groups`, `com.apple.developer.web-browser.public-key-credential`) present in the provisioning profile; regenerate and re-upload `MACOS_PROVISIONING_PROFILE` after Apple approves managed capabilities. Complete Clerk AASA setup per [Connect setup](./02_connect-setup.md#desktop-passkeys).
+- Secrets: `CSC_LINK` (the `.p12` in base64), `CSC_KEY_PASSWORD`, `APPLE_API_KEY` (text of the `.p8`), `APPLE_API_KEY_ID`, `APPLE_API_ISSUER`, `MACOS_PROVISIONING_PROFILE` (base64)
+- Variable: `APPLE_TEAM_ID`
+
+1. Create the App ID `com.notcodex.notcodex` with Associated Domains.
+2. Create a Developer ID Application certificate and a provisioning profile for that App ID.
+3. Export the certificate with its key as `.p12`.
+4. Create a team API key in App Store Connect.
+
+The packager gives the app only the passkey entitlements that the profile contains. After Apple approves a capability, create the profile again. For passkeys, see [Connect setup](./02_connect-setup.md#desktop-passkeys).
 
 ### Azure Trusted Signing (Windows)
 
-Set secrets `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, `AZURE_TRUSTED_SIGNING_ENDPOINT`, `AZURE_TRUSTED_SIGNING_ACCOUNT_NAME`, `AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME`, and `AZURE_TRUSTED_SIGNING_PUBLISHER_NAME` with an Entra service principal granted Trusted Signing permissions.
+Secrets: `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, `AZURE_TRUSTED_SIGNING_ENDPOINT`, `AZURE_TRUSTED_SIGNING_ACCOUNT_NAME`, `AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME`, `AZURE_TRUSTED_SIGNING_PUBLISHER_NAME`. The Entra app needs the signer role for the certificate profile.
 
-## Ongoing stable release checklist
+### Expo and the stores (mobile)
 
-1. Verify the latest nightly (desktop launch, `npm view notcodex@<version> version`, remote server update + DB migration smoke test).
-2. Dispatch **Release** on `main` with `channel=stable` (leave `version` blank unless overriding the nightly's base version).
-3. Confirm the commit `Preflight` reports matches the verified nightly, then verify `release` → `publish_cli` → `deploy_web` all succeed.
-4. Smoke-test the published artifacts.
+- Secrets: `EXPO_TOKEN`, and the Release App above for a new version number
+- Variables: `NOT_CODEX_EAS_PROJECT_ID`, `NOT_CODEX_EAS_OWNER`, `APPLE_TEAM_ID`
+- `ascAppId` in `apps/mobile/eas.json`, and the store credentials in the Expo project
+
+## Mobile releases
+
+Start **Mobile EAS Production** on a branch.
+
+- **build** makes a production build, submits iOS to TestFlight and Android to the internal track. With a version, it first commits that version to `apps/mobile/app.config.ts`. After Apple approves a version, the next iOS build needs a higher one. Release to the stores by hand.
+- **update** sends the JavaScript of the current commit to installed apps. It reaches only apps with the same native fingerprint. After a native change, make a build.
+
+Start both from the workflow, not from a laptop. The fingerprint depends on the operating system.
+
+## When a run fails
+
+- **CI has not passed.** The commit has no successful CI run on `main`.
+- **Some signing secrets are missing.** Complete the group or remove all of it.
+- **The Linux job cannot find the first screen.** The log shows the text of the window and the output of the app. The picture is in `first-screen-linux`.
+- **npm publish fails.** Check the trusted publisher: workflow name and environment must match. The GitHub release is already public, so run only the failed job again.

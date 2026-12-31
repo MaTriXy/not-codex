@@ -30,6 +30,10 @@ jobs:
           run-install: true
       - name: Check upstream rules
         run: vp run upstream:check
+      - name: Check links in the documents
+        run: vp run docs:check-links
+      - name: Look for secrets in our commits
+        run: vp run security:scan-secrets
       - name: Check formatting, lint and types
         run: vp run check
       - name: Check translations

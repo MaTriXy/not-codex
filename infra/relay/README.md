@@ -53,13 +53,12 @@ file from the relay directory. Runtime secrets include Clerk, APNs, and optional
 the configured API and tunnel DNS zones as retained Cloudflare resources. Personal stages reference
 the production-owned zones.
 
-Secrets in the stack's Alchemy state are sealed with the KMS key from
-[`infra/state-key`](../state-key/README.md), so deploying or reading them needs AWS credentials
-allowed to use it: your AWS SSO session locally, and in CI the role named by each GitHub
-environment's `ALCHEMY_STATE_ROLE_ARN` variable.
+Secrets in the stack's Alchemy state are sealed with an AWS KMS key. The code that creates the key is
+not in this repository. Create one with the alias in [`alchemy.run.ts`](./alchemy.run.ts), and sign in
+to AWS with an account that may use it.
 
-The `prod` Alchemy stage owns the retained PlanetScale database and is the shared hosted relay for
-stable and nightly clients. Every other stage references that database and provisions an isolated
+The `prod` Alchemy stage owns the retained PlanetScale database and is the relay that
+released clients use. Every other stage references that database and provisions an isolated
 PlanetScale branch and runtime role for local development, so deploy `prod` before creating
 developer stages:
 
@@ -82,35 +81,27 @@ deployed relay URL and tracing configuration into the repository-root `.env`, so
 builds point at the relay that was just deployed without copying values manually. It runs only when
 one of those outputs changed, and `NOT_CODEX_RELAY_CLIENT_CONFIG_ENV` redirects it to another file.
 
-### Deployment CI
+### Settings of a deployment
 
-The relay is versioned separately from client releases. `.github/workflows/deploy-relay.yml` plans
-the `prod` stage on every push to `main`; when Alchemy detects changes (or `force` is set on
-`workflow_dispatch`), it deploys the persistent `staging` stage (using the un-gated `relay-staging`
-GitHub environment) and runs `test:live` against it before deploying `prod`. Stable and nightly
-release builds both resolve their static public config from the `production` GitHub environment.
-Labeling a same-repository PR `relay:preview` deploys a `pr-<number>` stage, verifies it with
-`test:live`, and the cleanup workflow tears it down; see
-[`relay-preview.yml`](../../.github/workflows/relay-preview.yml). Developers can deploy personal
-non-production stages locally with any stage name other than `prod`.
+Not Codex runs no relay, and no workflow in this repository deploys one. Deploy your own from your
+machine with the commands above. A client build reads the relay URL and the Clerk values from its
+environment, see [Connect setup](../../docs/operations/02_connect-setup.md).
 
-The repository must define these Actions variables shared by relay deployments:
+Every stage needs these variables:
 
 - `CLOUDFLARE_ACCOUNT_ID`
 - `PLANETSCALE_ORGANIZATION`
 - `AXIOM_ORG_ID`
 
-The repository must define these Actions secrets shared by relay deployments:
+Every stage needs these secrets:
 
 - `CLOUDFLARE_API_TOKEN`
 - `PLANETSCALE_API_TOKEN_ID`
 - `PLANETSCALE_API_TOKEN`
 - `AXIOM_TOKEN`
 
-The `production` GitHub environment must define these Actions variables:
+The `prod` stage needs these variables:
 
-- `ALCHEMY_STATE_ROLE_ARN`, the `production` role from `infra/state-key` (also set on
-  `relay-staging`, `relay-preview` and `relay-preview-cleanup` with their own roles)
 - `RELAY_API_ZONE_NAME`
 - `RELAY_TUNNEL_ZONE_NAME`
 - `RELAY_DOMAIN` if overriding the derived production relay domain
@@ -126,7 +117,7 @@ The `production` GitHub environment must define these Actions variables:
 - `APNS_KEY_ID`
 - `APNS_BUNDLE_ID`
 
-The `production` GitHub environment must define these Actions secrets:
+The `prod` stage needs these secrets:
 
 - `CLERK_SECRET_KEY`
 - `APNS_PRIVATE_KEY`
@@ -137,9 +128,7 @@ The `production` GitHub environment must define these Actions secrets:
 
 The account-scoped repository credentials are consumed by Alchemy while provisioning relay stages; they
 are not bound into the relay Worker. The production deployment uses an Axiom personal access token,
-so `AXIOM_ORG_ID` must accompany `AXIOM_TOKEN`. The release workflow reads the production relay's
-derived public URL and Clerk publishable key from the same environment for downstream desktop, CLI,
-and hosted web builds.
+so `AXIOM_ORG_ID` must accompany `AXIOM_TOKEN`.
 
 See:
 

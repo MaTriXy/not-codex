@@ -9,24 +9,21 @@ const budgets = new Map([
   ["workspace.webp", 220_000],
   ["providers.webp", 180_000],
   ["repository-workflow.webp", 180_000],
-  ["automations.webp", 180_000],
+  ["scheduled-tasks.webp", 180_000],
   ["loopy-authoring.webp", 180_000],
   ["loopy-run.webp", 180_000],
-  ["loopany.webp", 180_000],
   ["mobile-run.webp", 120_000],
 ]);
 
 const requiredSourceText = [
   "Codex",
   "Claude Code",
-  "Cursor",
   "Grok Build",
+  "GitHub Copilot",
   "OpenCode",
   "Pi",
-  "Automations",
+  "Scheduled tasks",
   "Monkey D. Loopy",
-  "LoopAny is disabled by default",
-  "has not claimed a live production round trip",
   "Signed packages and a hosted app are not available yet",
   "support@notcodex.bpro.dev",
   "privacy@notcodex.bpro.dev",
@@ -35,10 +32,10 @@ const requiredSourceText = [
 ];
 
 const forbiddenSourceText = [
+  "Automations",
   "Illustration of the Not Codex workspace",
   "03 SESSIONS",
   "production-ready",
-  "fully compatible with LoopAny",
 ];
 
 const failures = [];
@@ -109,7 +106,7 @@ if (
 for (const route of [
   "/#providers",
   "/#workflow",
-  "/#automations",
+  "/#scheduled-tasks",
   "/#workspace",
   "/#trust",
   "/legal",

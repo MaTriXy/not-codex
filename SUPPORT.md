@@ -13,5 +13,8 @@ Include the Not Codex version or commit, operating system, provider, relevant lo
 reproduction you can provide. Remove tokens, credentials, repository secrets, and private source before
 posting.
 
-Never post provider credentials, private prompts, repository contents or raw server secret-store files. If
-a report cannot be safely redacted, use private vulnerability reporting instead of a public issue.
+For a problem with Loopy or Open Kritt, also say which integration it is, where it failed (check, start,
+agent step or result), and the state and error text of the run.
+
+Never post provider credentials, private prompts, private loops, repository contents or raw server
+secret-store files. If a report cannot be safely redacted, use private vulnerability reporting instead of a public issue.

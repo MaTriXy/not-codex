@@ -28,8 +28,12 @@ server. If a server already owns this data directory, use `pair` to connect. See
 
 ```sh
 vp run start:desktop          # run the build from above
-vp run dist:desktop:linux     # or make a package: also dist:desktop:dmg and dist:desktop:win
+vp run dist:desktop:dmg       # or make a package: also dist:desktop:win
 ```
+
+On Linux, make the AppImage and the `.deb` with `scripts/linux-packages/build.sh`. It needs Docker or Podman. On a
+system with a glibc newer than 2.39, a direct build with `vp run dist:desktop:linux` stops, see the
+[release runbook](../operations/03_release.md#linux-packages).
 
 A package that you build yourself has no update feed. Pull the source and build again to update.
 
@@ -75,4 +79,4 @@ If a working CLI times out, set `NOT_CODEX_CODEX_PROBE_TIMEOUT_MS=60000` on the 
 
 Open **Settings → Projects → Import projects and their threads** on the right environment, or **Settings → About → Welcome page → Open**. Choose **Review all** for Claude Code, Codex and Pi sessions active in the last 30 days. Enable Pi under **Add more agents** first. For your home, Downloads or temp directory, add the folder as a project first.
 
-Repeat for more than 100 conversations or 4 GiB per project. Import skips duplicates and inactive sessions older than 30 days. It also skips sessions over 4 GiB, 100,000 records or 32 MiB of retained history. Imported threads keep the first prompt and recent messages (200 total), omitting attachments and tool activity. For an old Not Codex database, see [V1 recovery](./updating.md#recover-v1-threads).
+Repeat for more than 100 conversations or 4 GiB per project. Import skips duplicates and inactive sessions older than 30 days. It also skips sessions over 4 GiB, 100,000 records or 32 MiB of retained history. Imported threads keep the first prompt and recent messages (200 total), omitting attachments and tool activity. Threads of the earlier Not Codex app are not imported, see [data of the earlier app](./updating.md#data-of-the-earlier-not-codex-app).

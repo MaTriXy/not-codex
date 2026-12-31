@@ -4,3 +4,7 @@ e0806d726e7d0143f59094036b5ced62ea2ec069:apps/server/src/cloud/publicConfig.test
 e0806d726e7d0143f59094036b5ced62ea2ec069:apps/server/src/cloud/publicConfig.test.ts:generic-api-key:70
 e0806d726e7d0143f59094036b5ced62ea2ec069:apps/server/src/cloud/publicConfig.test.ts:generic-api-key:74
 1aacb9ad63bad9152d6767ca885c7352230976d5:apps/server/src/httpResponseErrorGuard.test.ts:generic-api-key:61
+75802051c496458eea36f6a7c1da26d13f65e9c7:apps/mobile-nitro/src/cloud/config.ts:generic-api-key:3
+0202ea0f0dfa7042eae46ffe4145354a3207a84c:scripts/upstream/upstream.test.ts:generic-api-key:60
+cbf28edc8986f2f3c3fd9281a3edfd0264f59dc1:apps/server/src/httpResponseErrorGuard.test.ts:generic-api-key:61
+8807ce6fb7da963c7e2d206bc9b3045c6f242572:apps/server/src/cloud/CliTokenManager.test.ts:generic-api-key:24

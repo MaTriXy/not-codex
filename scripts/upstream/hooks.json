@@ -43,10 +43,6 @@
     ]
   },
   {
-    "reason": "No package is published, and the documents have a section about the upstream rules.",
-    "files": ["docs/user/install.md", "docs/README.md"]
-  },
-  {
     "reason": "The macOS package builds without a compiled asset catalog. Its test read a dropped workflow.",
     "files": ["scripts/build-desktop-artifact.ts", "scripts/build-desktop-artifact.test.ts"]
   },
@@ -168,6 +164,57 @@
       "apps/web/src/i18n/translations/ru.json",
       "apps/web/src/i18n/translations/sv.json",
       "apps/web/src/i18n/translations/zh.json"
+    ]
+  },
+  {
+    "reason": "The server, the theme command and the desktop app stop in a folder of the earlier Not Codex app instead of importing or changing a part of its data.",
+    "files": [
+      "apps/server/src/cli/config.ts",
+      "apps/server/src/cli/theme.ts",
+      "apps/desktop/src/main.ts",
+      "apps/desktop/src/i18n/translations/de.json",
+      "apps/desktop/src/i18n/translations/en.json",
+      "apps/desktop/src/i18n/translations/es.json",
+      "apps/desktop/src/i18n/translations/fr.json",
+      "apps/desktop/src/i18n/translations/ja.json",
+      "apps/desktop/src/i18n/translations/ko.json",
+      "apps/desktop/src/i18n/translations/pl.json",
+      "apps/desktop/src/i18n/translations/pt-BR.json",
+      "apps/desktop/src/i18n/translations/ru.json",
+      "apps/desktop/src/i18n/translations/sv.json",
+      "apps/desktop/src/i18n/translations/zh.json",
+      "packages/shared/package.json"
+    ]
+  },
+  {
+    "reason": "No package, store entry, relay or hosted app of ours exists yet, and there is no paid plan. The user documents say so.",
+    "files": [
+      "docs/user/install.md",
+      "docs/README.md",
+      "docs/user/README.md",
+      "docs/user/updating.md",
+      "docs/user/faq.md",
+      "docs/user/remote-access.md",
+      "docs/user/prompt-links.md",
+      "docs/user/notcodex-connect-troubleshooting.md",
+      "docs/user/home-screen-widgets.md",
+      "docs/user/background-service.md",
+      "docs/internals/06_notcodex-connect.md",
+      "apps/mobile/README.md"
+    ]
+  },
+  {
+    "reason": "npm compares the repository address of a package with the build letter by letter, so it has our exact spelling.",
+    "files": ["apps/server/package.json"]
+  },
+  {
+    "reason": "Our own release process. The imported runbooks described workflows and services that we do not have.",
+    "files": [
+      "docs/operations/03_release.md",
+      "docs/operations/05_relay-observability.md",
+      "docs/internals/15_testing.md",
+      "docs/internals/16_performance-regressions.md",
+      "infra/relay/README.md"
     ]
   }
 ]

@@ -39,6 +39,7 @@ import {
   readThemeFileGuarded,
 } from "../environmentTheme.ts";
 import { expandHomePath, resolveBaseDir } from "../os-jank.ts";
+import { refuseEarlierData } from "../persistence/refuseEarlierData.ts";
 import { isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
 import { baseDirFlag } from "./config.ts";
 import { resolveHostCliHint } from "./invocation.ts";
@@ -218,6 +219,7 @@ export const resolveSettingsPaths = Effect.fn(function* (explicitBaseDir: Option
     const devPaths = yield* ServerConfig.deriveServerPaths(baseDir, DEV_STATE_PLACEHOLDER_URL);
     if (yield* hasLiveServer(devPaths.serverRuntimeStatePath)) derivedPaths = devPaths;
   }
+  yield* refuseEarlierData(derivedPaths.stateDir);
   return {
     settingsPath: derivedPaths.settingsPath,
     themesDir: derivedPaths.environmentThemesDir,

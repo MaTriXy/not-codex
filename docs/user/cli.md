@@ -2,7 +2,7 @@
 
 The `notcodex` command runs and manages Not Codex servers, background services, remote access, threads, workflows, and diagnostics. Run `notcodex --help` or `notcodex <command> --help` for full flags.
 
-See [Install Not Codex](./install.md#command-line) for installation (`curl -fsSL https://notcodex.bpro.dev/install.sh | sh`, `irm https://notcodex.bpro.dev/install.ps1 | iex`, or `npx notcodex@latest`).
+See [Install Not Codex](./install.md#command-line) first. No package is published yet, so a source build runs `node apps/server/dist/bin.mjs` in place of `notcodex`.
 
 ## Running and connecting
 

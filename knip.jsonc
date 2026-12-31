@@ -21,16 +21,18 @@
     },
     "scripts": {
       // Knip loads its preprocessor through a CLI option; native verification and
-      // worktree setup (from t3.json) run directly. release-desktop.yml bundles the
+      // worktree setup (from t3.json) run directly. release.yml bundles the
       // Windows verify script with esbuild through a path knip does not trace,
       // electron-builder loads the macOS signer and the macOS and Linux afterPack hooks by path, and mobile-e2e.ts runs
       // agent-device's CLI by path, and mobile-behavior.ts spawns its runner by path.
-      // release-desktop.yml runs the desktop launch check through xvfb-run, which knip
+      // release.yml runs the desktop launch check through xvfb-run, which knip
       // does not trace.
       "entry": [
         "brand/derive-icons.ts",
-        // Upstream's release workflow runs it. Ours will too.
+        // linux-packages/build.sh runs it.
         "smoke-cli-archive.ts",
+        // linux-packages/check-in-container.sh runs it.
+        "linux-packages/first-screen.ts",
         // These fixture scripts are injected into a browser page by path.
         "fixtures/*/*.js",
         "generate-mobile-wrapped.ts",
