@@ -34,9 +34,9 @@
   "0940b1cb7977c58c": "今回の起動では Windows バックエンドを使用し、次回アプリの起動時に WSL を再試行します。",
   "1d2cdba7f33a334f": "WSL バックエンドを起動できませんでした",
   "98c0ce649eb5ae4b": "Not Codex を開けるように Windows バックエンドに切り替えます。WSL ディストリビューションを修正したら、設定 > 共有とアクセスで WSL バックエンドを再度有効にしてください。",
-  "cbe84b0e980dfb9e": "バックグラウンドサービスなどの別の Not Codex サーバーがこのデータディレクトリを使用しているか、古いバックグラウンドサービスがこのディレクトリ用に設定されています。そのサーバーを停止するか、`notcodex update` を試してください。古いランチャーが更新できない場合は、`notcodex service uninstall` を実行し、必要に応じて最新の CLI から `notcodex service install` で再インストールしてください。`notcodex` がない、または古い場合は `npx notcodex@latest` を使い、各コマンドにサービスの Not Codex ホームを指定した `--base-dir` を渡してください。その後、Not Codex を開き直してください。別の NOT_CODEX_HOME を設定して、実行中のサーバーとペアリングすることもできます。",
-  "b9648e14721850ba": [
-    "バックグラウンドサービスなどの別の Not Codex サーバーがこのデータディレクトリを使用しているか、古いバックグラウンドサービスがこのディレクトリ用に設定されています。そのサーバーを停止するか、`notcodex update` を試してください。古いランチャーが更新できない場合は、`notcodex service uninstall` を実行し、必要に応じて最新の CLI から `notcodex service install` で再インストールしてください。`notcodex` がない、または古い場合は `npx notcodex@latest` を使い、各コマンドに `",
+  "6157c50cc22d1f28": "バックグラウンドサービスなどの別の Not Codex サーバーがこのデータディレクトリを使用しているか、古いバックグラウンドサービスがこのディレクトリ用に設定されています。そのサーバーを停止するか、`notcodex update` を試してください。古いランチャーが更新できない場合は、`notcodex service uninstall` を実行し、必要に応じて最新の CLI から `notcodex service install` で再インストールしてください。各コマンドにサービスの Not Codex ホームを指定した `--base-dir` を渡してください。その後、Not Codex を開き直してください。別の NOT_CODEX_HOME を設定して、実行中のサーバーとペアリングすることもできます。",
+  "2713387bffefe8f0": [
+    "バックグラウンドサービスなどの別の Not Codex サーバーがこのデータディレクトリを使用しているか、古いバックグラウンドサービスがこのディレクトリ用に設定されています。そのサーバーを停止するか、`notcodex update` を試してください。古いランチャーが更新できない場合は、`notcodex service uninstall` を実行し、必要に応じて最新の CLI から `notcodex service install` で再インストールしてください。各コマンドに `",
     ["flag"],
     "` を渡してください。その後、Not Codex を開き直してください。別の NOT_CODEX_HOME を設定して、実行中のサーバーとペアリングすることもできます。"
   ],

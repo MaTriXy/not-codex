@@ -254,11 +254,11 @@ export const unknownHomeOwnerMessage = (baseDir: string | null): string =>
   baseDir === null
     ? m(
         msg(
-          "Another Not Codex server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `notcodex update`. If the older launcher cannot update, run `notcodex service uninstall` and optionally reinstall with `notcodex service install` from a current CLI. Use `npx notcodex@latest` if `notcodex` is missing or outdated, and pass `--base-dir` with the service's Not Codex home to each command. Then reopen Not Codex. You can also set a separate NOT_CODEX_HOME and pair with the running server.",
+          "Another Not Codex server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `notcodex update`. If the older launcher cannot update, run `notcodex service uninstall` and optionally reinstall with `notcodex service install` from a current CLI. Pass `--base-dir` with the service's Not Codex home to each command. Then reopen Not Codex. You can also set a separate NOT_CODEX_HOME and pair with the running server.",
         ),
       )
     : m(
-        msg`Another Not Codex server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try \`notcodex update\`. If the older launcher cannot update, run \`notcodex service uninstall\` and optionally reinstall with \`notcodex service install\` from a current CLI. Use \`npx notcodex@latest\` if \`notcodex\` is missing or outdated, and pass \`${{ flag: `--base-dir "${baseDir}"` }}\` to each command. Then reopen Not Codex. You can also set a separate NOT_CODEX_HOME and pair with the running server.`,
+        msg`Another Not Codex server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try \`notcodex update\`. If the older launcher cannot update, run \`notcodex service uninstall\` and optionally reinstall with \`notcodex service install\` from a current CLI. Pass \`${{ flag: `--base-dir "${baseDir}"` }}\` to each command. Then reopen Not Codex. You can also set a separate NOT_CODEX_HOME and pair with the running server.`,
       );
 
 /** `baseDir` is the Not Codex home itself, not its `userdata` state directory. */

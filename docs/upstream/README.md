@@ -10,7 +10,7 @@ Not Codex is built on [T3 Code](https://github.com/pingdotgg/t3code), which is M
 1. Nobody edits `vendor/t3code` by hand. The same pin and script always give the same tree.
 2. Our code lives in our own files.
 3. An imported file that we change is a hook. [`hooks.json`](../../scripts/upstream/hooks.json) lists every one with its reason. Keep the list short: each entry can conflict at the next import.
-4. A rule for many files belongs in [`config.ts`](../../scripts/upstream/config.ts). It holds the names, the dropped files, the names that must stay (`KEPT_NAMES`) what must never appear (`DENIED`) and what our own app code must not offer (`DENIED_IN_APP`).
+4. A rule for many files belongs in [`config.ts`](../../scripts/upstream/config.ts). It holds the names, the dropped files, the names that must stay (`KEPT_NAMES`), what must never appear (`DENIED`) and what our own app code must not offer (`DENIED_IN_APP`).
 5. Always join an import with a merge commit. A squash or a rebase loses the common ancestor, and the next import then conflicts everywhere.
 
 `vp run upstream:check` enforces rules 3 and 4, and that the pin is part of the history. It needs the full history, not a shallow clone.

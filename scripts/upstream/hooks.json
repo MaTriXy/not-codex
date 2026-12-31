@@ -327,7 +327,9 @@
       "apps/server/src/preview/ServerBrowserStream.ts",
       "apps/server/src/serverOwnership.ts",
       "packages/client-runtime/src/preview/serverBrowserStream.ts",
-      "packages/ssh/src/tunnel.ts"
+      "packages/ssh/src/tunnel.ts",
+      "apps/desktop/src/backend/DesktopHomeOwner.ts",
+      "apps/desktop/src/wsl/DesktopWslBackend.ts"
     ]
   },
   {

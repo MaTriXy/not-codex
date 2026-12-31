@@ -34,9 +34,9 @@
   "0940b1cb7977c58c": "Not Codex will use the Windows backend for this launch and retry WSL the next time the app starts.",
   "1d2cdba7f33a334f": "WSL backend couldn't start",
   "98c0ce649eb5ae4b": "Falling back to the Windows backend so Not Codex can open. Re-enable the WSL backend from Settings > Sharing & access once the WSL distro is fixed.",
-  "cbe84b0e980dfb9e": "Another Not Codex server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `notcodex update`. If the older launcher cannot update, run `notcodex service uninstall` and optionally reinstall with `notcodex service install` from a current CLI. Use `npx notcodex@latest` if `notcodex` is missing or outdated, and pass `--base-dir` with the service's Not Codex home to each command. Then reopen Not Codex. You can also set a separate NOT_CODEX_HOME and pair with the running server.",
-  "b9648e14721850ba": [
-    "Another Not Codex server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `notcodex update`. If the older launcher cannot update, run `notcodex service uninstall` and optionally reinstall with `notcodex service install` from a current CLI. Use `npx notcodex@latest` if `notcodex` is missing or outdated, and pass `",
+  "6157c50cc22d1f28": "Another Not Codex server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `notcodex update`. If the older launcher cannot update, run `notcodex service uninstall` and optionally reinstall with `notcodex service install` from a current CLI. Pass `--base-dir` with the service's Not Codex home to each command. Then reopen Not Codex. You can also set a separate NOT_CODEX_HOME and pair with the running server.",
+  "2713387bffefe8f0": [
+    "Another Not Codex server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `notcodex update`. If the older launcher cannot update, run `notcodex service uninstall` and optionally reinstall with `notcodex service install` from a current CLI. Pass `",
     ["flag"],
     "` to each command. Then reopen Not Codex. You can also set a separate NOT_CODEX_HOME and pair with the running server."
   ],

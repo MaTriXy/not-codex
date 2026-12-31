@@ -34,9 +34,9 @@
   "0940b1cb7977c58c": "이번 실행에서는 Not Codex가 Windows 백엔드를 사용하고, 다음에 앱을 시작할 때 WSL을 다시 시도합니다.",
   "1d2cdba7f33a334f": "WSL 백엔드를 시작할 수 없습니다",
   "98c0ce649eb5ae4b": "Not Codex를 열 수 있도록 Windows 백엔드로 전환합니다. WSL 배포판을 고친 후 설정 > 공유 및 액세스에서 WSL 백엔드를 다시 켜세요.",
-  "cbe84b0e980dfb9e": "백그라운드 서비스 같은 다른 Not Codex 서버가 이 데이터 디렉터리를 사용 중이거나, 이 디렉터리에 이전 백그라운드 서비스가 설정되어 있습니다. 해당 서버를 중지하거나 `notcodex update`를 실행해 보세요. 이전 실행기를 업데이트할 수 없으면 `notcodex service uninstall`을 실행하고, 필요하면 최신 CLI에서 `notcodex service install`로 다시 설치하세요. `notcodex`이 없거나 오래되었으면 `npx notcodex@latest`를 사용하고, 각 명령에 서비스의 Not Codex 홈과 함께 `--base-dir`을 전달하세요. 그런 다음 Not Codex를 다시 여세요. 별도의 NOT_CODEX_HOME을 설정하고 실행 중인 서버와 페어링할 수도 있습니다.",
-  "b9648e14721850ba": [
-    "백그라운드 서비스 같은 다른 Not Codex 서버가 이 데이터 디렉터리를 사용 중이거나, 이 디렉터리에 이전 백그라운드 서비스가 설정되어 있습니다. 해당 서버를 중지하거나 `notcodex update`를 실행해 보세요. 이전 실행기를 업데이트할 수 없으면 `notcodex service uninstall`을 실행하고, 필요하면 최신 CLI에서 `notcodex service install`로 다시 설치하세요. `notcodex`이 없거나 오래되었으면 `npx notcodex@latest`를 사용하고, 각 명령에 `",
+  "6157c50cc22d1f28": "백그라운드 서비스 같은 다른 Not Codex 서버가 이 데이터 디렉터리를 사용 중이거나, 이 디렉터리에 이전 백그라운드 서비스가 설정되어 있습니다. 해당 서버를 중지하거나 `notcodex update`를 실행해 보세요. 이전 실행기를 업데이트할 수 없으면 `notcodex service uninstall`을 실행하고, 필요하면 최신 CLI에서 `notcodex service install`로 다시 설치하세요. 각 명령에 서비스의 Not Codex 홈과 함께 `--base-dir`을 전달하세요. 그런 다음 Not Codex를 다시 여세요. 별도의 NOT_CODEX_HOME을 설정하고 실행 중인 서버와 페어링할 수도 있습니다.",
+  "2713387bffefe8f0": [
+    "백그라운드 서비스 같은 다른 Not Codex 서버가 이 데이터 디렉터리를 사용 중이거나, 이 디렉터리에 이전 백그라운드 서비스가 설정되어 있습니다. 해당 서버를 중지하거나 `notcodex update`를 실행해 보세요. 이전 실행기를 업데이트할 수 없으면 `notcodex service uninstall`을 실행하고, 필요하면 최신 CLI에서 `notcodex service install`로 다시 설치하세요. 각 명령에 `",
     ["flag"],
     "`을 전달하세요. 그런 다음 Not Codex를 다시 여세요. 별도의 NOT_CODEX_HOME을 설정하고 실행 중인 서버와 페어링할 수도 있습니다."
   ],
