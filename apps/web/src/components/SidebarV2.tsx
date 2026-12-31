@@ -2,11 +2,13 @@ import { openThreadRoute, useSidebarNavigationKey } from "../lib/sideChatNavigat
 import { visibleThreadPullRequest, visibleBranchStatus } from "@notcodex/shared/sourceControl";
 import { threadArchiveMenuItem, threadWorkspaceMenuItems } from "./threadActionMenu.logic";
 import {
-  archiveBatchFailureMessage,
   archiveFamilyKeys,
+  archiveLeftoverMessage,
   archiveThreadBatch,
   countThreads,
+  isAgentBusy,
   isThreadRunning,
+  withKeptSideChats,
 } from "./threadArchive.logic";
 import { refreshArchivedThreadsForEnvironment } from "../lib/archivedThreadsState";
 import { openWorkspaceMove } from "~/state/threadWorkspace";
@@ -122,7 +124,13 @@ import { useClientSettings } from "../hooks/useSettings";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import { useNowMinute } from "../hooks/useNowMinute";
 import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments";
-import { readThreadShell, useProjects, useThreadShells } from "../state/entities";
+import {
+  readThreadShell,
+  readThreadShells,
+  subscribeThreadShells,
+  useProjects,
+  useThreadShells,
+} from "../state/entities";
 import { environmentServerConfigsAtom, primaryServerKeybindingsAtom } from "../state/server";
 import { vcsEnvironment } from "../state/vcs";
 import { threadEnvironment } from "../state/threads";
@@ -2242,7 +2250,12 @@ export default function SidebarV2() {
   // refuse the second command and it would show as a false error.
   const archivingThreadKeysRef = useRef(new Set<string>());
   const archiveThreads = useCallback(
-    async (requested: readonly EnvironmentThreadShell[]): Promise<ReadonlySet<string>> => {
+    async (
+      requested: readonly EnvironmentThreadShell[],
+      // One thread the user picked may be stuck while it starts, so only a turn
+      // that runs protects it. In a group, no agent is stopped without a word.
+      options: { readonly single?: boolean } = {},
+    ): Promise<ReadonlySet<string>> => {
       const inFlight = archivingThreadKeysRef.current;
       const targets = requested.filter(
         (thread) => !inFlight.has(scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))),
@@ -2260,13 +2273,16 @@ export default function SidebarV2() {
           openThreadKey !== null && leavingKeys.has(openThreadKey)
             ? planForwardNavigation(openThreadKey, leavingKeys)
             : null;
-        const result = await archiveThreadBatch({
+        const readListed = (thread: Pick<EnvironmentThreadShell, "environmentId" | "id">) => {
+          const shell = readThreadShell(scopeThreadRef(thread.environmentId, thread.id));
+          return shell?.archivedAt === null ? shell : null;
+        };
+        const isBusy = options.single ? isThreadRunning : isAgentBusy;
+        const known = readThreadShells().filter((thread) => thread.archivedAt === null);
+        const batch = await archiveThreadBatch({
           threads: targets,
           openThreadKey,
-          isRunning: (thread) =>
-            isThreadRunning(
-              readThreadShell(scopeThreadRef(thread.environmentId, thread.id)) ?? thread,
-            ),
+          isBusy: (thread) => isBusy(readListed(thread) ?? thread),
           archive: (thread) => {
             const threadRef = scopeThreadRef(thread.environmentId, thread.id);
             // Archived elsewhere since the click: that is what was asked for.
@@ -2278,12 +2294,18 @@ export default function SidebarV2() {
         for (const environmentId of new Set(targets.map((thread) => thread.environmentId))) {
           refreshArchivedThreadsForEnvironment(environmentId);
         }
-        const failure = archiveBatchFailureMessage(result);
-        if (failure) {
+        const result = await withKeptSideChats(batch, {
+          known,
+          read: readListed,
+          subscribe: subscribeThreadShells,
+        });
+        const { archivedKeys, sentKeys, kept, failed } = result;
+        const leftover = archiveLeftoverMessage(result);
+        if (leftover) {
           toastManager.add(
             stackedThreadToast({
-              type: result.archivedKeys.size > 0 ? "warning" : "error",
-              ...failure,
+              type: archivedKeys.size === 0 && failed.length > 0 ? "error" : "warning",
+              ...leftover,
             }),
           );
         }
@@ -2292,10 +2314,14 @@ export default function SidebarV2() {
         // "/" when the archive reaches this client before the reply does.
         const openThreadLeft =
           openThreadKey !== null &&
-          (result.archivedKeys.has(openThreadKey) ||
+          (archivedKeys.has(openThreadKey) ||
             (openThread?.sideChatOf !== undefined &&
-              !isThreadRunning(openThread) &&
-              result.archivedKeys.has(
+              !kept.some(
+                (thread) =>
+                  scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)) ===
+                  openThreadKey,
+              ) &&
+              sentKeys.has(
                 scopedThreadKey(
                   scopeThreadRef(openThread.environmentId, openThread.sideChatOf.threadId),
                 ),
@@ -2306,7 +2332,7 @@ export default function SidebarV2() {
         ) {
           moveForward?.();
         }
-        return result.archivedKeys;
+        return archivedKeys;
       } finally {
         for (const threadKey of targetKeys) inFlight.delete(threadKey);
       }
@@ -2325,7 +2351,7 @@ export default function SidebarV2() {
           confirm: api ? (message) => api.dialogs.confirm(message) : null,
         });
         if (confirmed._tag === "Failure" || !confirmed.value) return;
-        await archiveThreads([thread]);
+        await archiveThreads([thread], { single: true });
       })();
     },
     [archiveThreads, confirmThreadArchive],

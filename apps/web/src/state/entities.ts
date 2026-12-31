@@ -326,6 +326,10 @@ export function readThreadShells(): ReadonlyArray<EnvironmentThreadShell> {
   return appAtomRegistry.get(environmentThreadShells.threadShellsAtom);
 }
 
+export function subscribeThreadShells(onChange: () => void): () => void {
+  return appAtomRegistry.subscribe(environmentThreadShells.threadShellsAtom, onChange);
+}
+
 export function findThreadRef(threadId: ThreadId): ScopedThreadRef | null {
   return (
     appAtomRegistry
