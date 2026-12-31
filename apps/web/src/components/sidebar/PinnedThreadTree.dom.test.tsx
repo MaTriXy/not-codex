@@ -76,6 +76,13 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it("adds no list levels for assistive tech", () => {
+  const list = host.querySelector("ul")!;
+  for (const wrapper of list.querySelectorAll("ul, li:not([data-thread-item])")) {
+    expect(wrapper.getAttribute("role")).toBe("none");
+  }
+});
+
 it("moves the children with their parent and reports the drop once", async () => {
   await pointer(card("parent"), "pointerdown", 100);
   await pointer(document, "pointermove", 90);

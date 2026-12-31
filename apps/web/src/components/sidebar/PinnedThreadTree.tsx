@@ -135,13 +135,15 @@ function Family<T>(props: {
     disabled: !reorderable,
   });
   return (
+    // Only for layout: assistive tech keeps one flat list, with levels on the rows.
     <li
       ref={setNodeRef}
+      role="none"
       data-dragging-family={isDragging || undefined}
       style={{ transform: CSS.Translate.toString(transform), transition }}
       className={cn("list-none", isDragging && "relative z-20 opacity-80")}
     >
-      <ul role="list" className="flex flex-col gap-px">
+      <ul role="none" className="flex flex-col gap-px">
         {renderRow(family.row, reorderable ? listeners : undefined)}
         {family.children.length > 0 ? (
           <Siblings

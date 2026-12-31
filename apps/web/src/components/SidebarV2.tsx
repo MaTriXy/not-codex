@@ -1095,6 +1095,7 @@ const SidebarV2Row = memo(function SidebarV2Row(props: {
     return (
       <li
         data-thread-item
+        role="listitem"
         aria-level={treeLevel}
         style={threadTreeIndentStyle(props.treeDepth)}
         className="relative list-none [content-visibility:auto] [contain-intrinsic-size:auto_34px]"
@@ -1247,6 +1248,8 @@ const SidebarV2Row = memo(function SidebarV2Row(props: {
   return (
     <li
       data-thread-item
+      // Explicit, so it stays an item of the outer list inside a pinned family.
+      role="listitem"
       aria-level={treeLevel}
       style={threadTreeIndentStyle(props.treeDepth)}
       {...props.dragListeners}
@@ -2250,6 +2253,19 @@ export default function SidebarV2() {
         for (const environmentId of new Set(targets.map((thread) => thread.environmentId))) {
           refreshArchivedThreadsForEnvironment(environmentId);
         }
+        // Move on only if the user did not go elsewhere meanwhile. The route itself
+        // falls back to "/" when the archive reaches this client before the reply does.
+        const leaveOpenThread = () => {
+          if (
+            routeThreadKeyRef.current === openThreadKey ||
+            router.state.location.pathname === "/"
+          ) {
+            moveForward?.();
+          }
+        };
+        // Its own archive succeeded: do not wait for the side chats to settle.
+        const openThreadSent = openThreadKey !== null && batch.sentKeys.has(openThreadKey);
+        if (openThreadSent) leaveOpenThread();
         const result = await withKeptSideChats(batch, {
           known,
           read: readListed,
@@ -2265,10 +2281,9 @@ export default function SidebarV2() {
             }),
           );
         }
-        // Move on only from a conversation that really left, and only if the
-        // user did not go elsewhere meanwhile. The route itself falls back to
-        // "/" when the archive reaches this client before the reply does.
+        // An open side chat leaves with its parent only if it was not kept.
         const openThreadLeft =
+          !openThreadSent &&
           openThreadKey !== null &&
           (archivedKeys.has(openThreadKey) ||
             (openThread?.sideChatOf !== undefined &&
@@ -2282,12 +2297,7 @@ export default function SidebarV2() {
                   scopeThreadRef(openThread.environmentId, openThread.sideChatOf.threadId),
                 ),
               )));
-        if (
-          openThreadLeft &&
-          (routeThreadKeyRef.current === openThreadKey || router.state.location.pathname === "/")
-        ) {
-          moveForward?.();
-        }
+        if (openThreadLeft) leaveOpenThread();
         return archivedKeys;
       } finally {
         for (const threadKey of targetKeys) inFlight.delete(threadKey);
