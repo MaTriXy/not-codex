@@ -1404,7 +1404,10 @@ const SETTINGS_ROWS = [
     id: "integrations",
     title: msg("Integrations"),
     to: "/settings/agent-integrations",
-    searchTerms: ["Monkey D. Loopy loops recipes runs LoopSpec"],
+    searchTerms: [
+      "Monkey D. Loopy loops recipes runs LoopSpec",
+      "Open Kritt security scans findings vulnerabilities",
+    ],
   },
   {
     id: "mcp-servers",
