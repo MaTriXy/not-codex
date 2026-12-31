@@ -30,6 +30,8 @@ import {
   createManagedThemeColors,
   createVividThemeColors,
   getDefaultThemeColors,
+  getStandardThemeColors,
+  MIN_SELECTION_CONTRAST,
   themeColorToHex,
   toCanonicalThemeColor,
   THEME_FILE_VERSION,
@@ -156,6 +158,49 @@ describe("theme files", () => {
       expect(colors.messageAction).not.toBe(colors.accent);
       // Update family follows the theme, not the default palette.
       expect(asHex(colors.update)).toBe(accent);
+    }
+  });
+
+  it("keeps the highlighted menu row visible in every built-in and generated palette", () => {
+    const seeds = [
+      ["light", "#ffffff", "#19734a"],
+      ["light", "#f7f2ff", "#ffe600"],
+      ["dark", "#000000", "#1b1b1b"],
+      ["dark", "#101820", "#5b8cff"],
+      // A dark canvas saved in the light slot, and the reverse.
+      ["light", "#14101a", "#b04ad6"],
+      ["dark", "#faf5ff", "#8a63d2"],
+    ] as const;
+    const palettes = [
+      ["standard light", getStandardThemeColors("light")],
+      ["standard dark", getStandardThemeColors("dark")],
+      ...[NOT_CODEX_THEME, GROVE_THEME, OCEAN_THEME, EMBER_THEME, IRIS_THEME].flatMap((theme) =>
+        (["light", "dark"] as const).map(
+          (mode) => [`${theme.id} ${mode}`, getThemeColorsForMode(theme, mode)!] as const,
+        ),
+      ),
+      ...seeds.flatMap(
+        ([mode, canvas, accent]) =>
+          [
+            [`vivid ${mode} ${canvas}`, createVividThemeColors(mode, canvas, accent)],
+            [`managed ${mode} ${canvas}`, createManagedThemeColors(mode, canvas, accent)],
+            [
+              `exact ${mode} ${canvas}`,
+              createManagedThemeColors(mode, canvas, accent, { exactSeeds: true }),
+            ],
+          ] as const,
+      ),
+    ] as const;
+
+    for (const [name, colors] of palettes) {
+      expect(
+        contrastRatio(colors.accentSurface, colors.surfaceOverlay),
+        `${name} highlight`,
+      ).toBeGreaterThanOrEqual(MIN_SELECTION_CONTRAST);
+      expect(
+        contrastRatio(colors.accentSurfaceForeground, colors.accentSurface),
+        `${name} highlighted text`,
+      ).toBeGreaterThanOrEqual(4.5);
     }
   });
 

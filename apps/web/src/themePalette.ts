@@ -538,7 +538,8 @@ const NOT_CODEX_LIGHT_THEME_COLORS: ThemeColors = {
   update: "#1b4ed8",
   updateForeground: "#1b4ed8",
   updateSurface: "#e0e6f7",
-  accentSurface: "#f4f4f5",
+  // The stock highlight inside menus; page hovers are fainter.
+  accentSurface: "#e4e4e7",
   accentSurfaceForeground: "#18181b",
   messageSurface: "#f4f4f5",
   messageForeground: "#27272a",
@@ -598,7 +599,8 @@ const NOT_CODEX_DARK_THEME_COLORS: ThemeColors = {
   update: "#346bf1",
   updateForeground: "#51a2ff",
   updateSurface: "#121b34",
-  accentSurface: "#141414",
+  // White at 10% over the stock menu surface; page hovers are fainter.
+  accentSurface: "#303030",
   accentSurfaceForeground: "#f5f5f5",
   messageSurface: "#141414",
   messageForeground: "#f5f5f5",
@@ -933,6 +935,26 @@ function solveOklchLightness(
 }
 
 /**
+ * The lowest contrast between the highlighted row and the menu it sits in.
+ * Below this, keyboard users lose track of the active item.
+ */
+export const MIN_SELECTION_CONTRAST = 1.2;
+
+/**
+ * Move a generated highlight away from its menu surface until it is visible.
+ * Keeps the hue, and leaves highlights that already stand out unchanged.
+ */
+function visibleSelectionSurface(selection: ThemeOklch, overlay: ThemeRgbColor): ThemeOklch {
+  return solveOklchLightness(
+    selection,
+    overlay,
+    // Leave a little headroom for color rounding at render time.
+    MIN_SELECTION_CONTRAST + 0.02,
+    themeRelativeLuminance(overlay) < 0.179 ? "lighter" : "darker",
+  );
+}
+
+/**
  * The status colors Not Codex shows without a theme, read from the app's own
  * tokens (red-500 / amber-500 families). Generated palettes fall back to
  * these instead of the flagship theme's, so an imported or created theme
@@ -1068,7 +1090,10 @@ export function createVividThemeColors(
   const secondaryRgb = themeOklchToRgb(secondary);
   const muted = surfaceAt(dark ? 0.06 : 0.04, Math.min(0.06, accent.C * 0.35));
   const mutedRgb = themeOklchToRgb(muted);
-  const accentSurface = surfaceAt(dark ? 0.13 : 0.08, Math.min(0.11, accent.C * 0.55));
+  const accentSurface = visibleSelectionSurface(
+    surfaceAt(dark ? 0.13 : 0.08, Math.min(0.11, accent.C * 0.55)),
+    themeOklchToRgb(surfaceOverlay),
+  );
   const accentSurfaceRgb = themeOklchToRgb(accentSurface);
   const messageSurface = surfaceAt(dark ? 0.16 : 0.1, Math.min(0.13, accent.C * 0.6));
   const messageSurfaceRgb = themeOklchToRgb(messageSurface);
@@ -1298,7 +1323,10 @@ export function createManagedThemeColors(
   const muted = mixThemeRgbColors(canvas, accent, appearance === "dark" ? 0.13 : 0.06);
   const mutedForeground = readableThemeText(muted, text, 1, 4.6);
   const placeholder = readableThemeText(surfaceRaised, text, 1, 4.6);
-  const accentSurface = mixThemeRgbColors(canvas, accent, appearance === "dark" ? 0.3 : 0.14);
+  const accentTint = mixThemeRgbColors(canvas, accent, appearance === "dark" ? 0.3 : 0.14);
+  const accentSurface = themeOklchToRgb(
+    visibleSelectionSurface(themeRgbToOklch(accentTint), surfaceOverlay),
+  );
   const messageSurface = mixThemeRgbColors(canvas, accent, appearance === "dark" ? 0.36 : 0.18);
   const toolbarControl = mixThemeRgbColors(chrome, accent, appearance === "dark" ? 0.2 : 0.08);
   const toolbarBorder = mixThemeRgbColors(chrome, accent, appearance === "dark" ? 0.35 : 0.14);
@@ -1339,7 +1367,7 @@ export function createManagedThemeColors(
     toolbarBorder: themeRgbToThemeColor(toolbarBorder),
     toolbarControl: themeRgbToThemeColor(toolbarControl),
     toolbarControlForeground: themeRgbToThemeColor(text),
-    toolbarControlHover: themeRgbToThemeColor(accentSurface),
+    toolbarControlHover: themeRgbToThemeColor(accentTint),
     surface: themeRgbToThemeColor(canvas),
     surfaceRaised: themeRgbToThemeColor(surfaceRaised),
     surfaceOverlay: themeRgbToThemeColor(surfaceOverlay),

@@ -587,6 +587,24 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(notcodex
   backdrop-filter: blur(18px) saturate(135%);
 }
 
+/* The stock accent is a faint page hover. Inside menus it marks the active row,
+   so it needs more contrast. Themes set their own checked accent surface. */
+:where(html:not([data-theme-id]))
+  :where(
+    [data-slot="menu-popup"],
+    [data-slot="menu-sub-content"],
+    [data-slot="select-popup"],
+    [data-slot="combobox-popup"],
+    [data-slot="autocomplete-popup"],
+    [data-slot="command-dialog-popup"]
+  ) {
+  --accent: var(--color-zinc-200);
+
+  @variant dark {
+    --accent: --alpha(var(--color-white) / 10%);
+  }
+}
+
 @media (prefers-contrast: more), (prefers-reduced-transparency: reduce) {
   :where(
     [data-slot="menu-popup"],
