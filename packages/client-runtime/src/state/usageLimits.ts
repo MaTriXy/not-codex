@@ -1,13 +1,16 @@
 import {
-  type ProviderInstanceId,
+  EnvironmentId,
+  ProviderInstanceId,
   type ProviderUsageLimits,
   type ProviderUsageLimitsSnapshot,
   type ProviderUsageWindow,
   WS_METHODS,
 } from "@notcodex/contracts";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
+import { AsyncResult, Atom } from "effect/unstable/reactivity";
 
 import { subscribe } from "../rpc/client.ts";
 
@@ -42,6 +45,34 @@ export function usageLimitsForInstance(
   instanceId: ProviderInstanceId,
 ): ProviderUsageLimits | null {
   return snapshot?.providers.find((provider) => provider.instanceId === instanceId) ?? null;
+}
+
+/**
+ * One atom per instance. Each snapshot is decoded into new objects, so an instance keeps its last
+ * value while its own limits are equal. A report from another account then renders nothing here.
+ */
+export function createUsageLimitsAtomFamily<E>(
+  snapshotAtom: (
+    environmentId: EnvironmentId,
+  ) => Atom.Atom<AsyncResult.AsyncResult<ProviderUsageLimitsSnapshot, E>>,
+) {
+  // One flat key. Families hold their members weakly, so a family inside a family could be
+  // collected while its atom is on screen, and the next render would subscribe again from empty.
+  const family = Atom.family((key: string) => {
+    const [environment, instance] = JSON.parse(key) as [string, string];
+    const environmentId = EnvironmentId.make(environment);
+    const instanceId = ProviderInstanceId.make(instance);
+    return Atom.make((get): ProviderUsageLimits | null => {
+      const next = usageLimitsForInstance(
+        Option.getOrNull(AsyncResult.value(get(snapshotAtom(environmentId)))),
+        instanceId,
+      );
+      const previous = Option.getOrNull(get.self<ProviderUsageLimits | null>());
+      return Equal.equals(previous, next) ? previous : next;
+    }).pipe(Atom.withLabel(`environment-data:server:usage-limits:${key}`));
+  });
+  return (environmentId: EnvironmentId, instanceId: ProviderInstanceId) =>
+    family(JSON.stringify([environmentId, instanceId]));
 }
 
 export type UsageLimitTone = "normal" | "warning" | "critical";

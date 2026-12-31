@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
+  EnvironmentId,
   ProviderDriverKind,
   ProviderInstanceId,
   type ProviderUsageLimits,
@@ -14,10 +15,12 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import { AsyncResult, Atom, AtomRegistry } from "effect/unstable/reactivity";
 
 import { EnvironmentSupervisor } from "../connection/supervisor.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import {
+  createUsageLimitsAtomFamily,
   formatTimeLeft,
   usageLimitsChanges,
   usageLimitsForInstance,
@@ -121,6 +124,41 @@ describe("usageLimitsForInstance", () => {
     expect(usageLimitsForInstance(snapshot, ProviderInstanceId.make("codex_work"))).toBe(
       snapshot.providers[0],
     );
+  });
+});
+
+describe("createUsageLimitsAtomFamily", () => {
+  it("updates only the instance whose limits changed", () => {
+    const registry = AtomRegistry.make();
+    const snapshot = Atom.make<AsyncResult.AsyncResult<ProviderUsageLimitsSnapshot>>(
+      AsyncResult.initial(),
+    );
+    const usageLimitsAtom = createUsageLimitsAtomFamily(() => snapshot);
+    const environmentId = EnvironmentId.make("environment-1");
+    const atom = usageLimitsAtom(environmentId, ProviderInstanceId.make("codex"));
+    const seen: Array<number | undefined> = [];
+    const stop = registry.subscribe(atom, (usage) => seen.push(usage?.windows[0]?.usedPercent), {
+      immediate: true,
+    });
+    // Every snapshot has new objects, as it does after decoding.
+    const publish = (personal: number, work: number) =>
+      registry.set(
+        snapshot,
+        AsyncResult.success({
+          providers: [
+            limits([window({ usedPercent: personal })]),
+            limits([window({ usedPercent: work })], "codex_work"),
+          ],
+        }),
+      );
+    publish(10, 20);
+    publish(10, 30);
+    publish(10, 40);
+    publish(11, 40);
+    expect(seen).toEqual([undefined, 10, 11]);
+    expect(usageLimitsAtom(environmentId, ProviderInstanceId.make("codex"))).toBe(atom);
+    stop();
+    registry.dispose();
   });
 });
 
