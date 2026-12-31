@@ -16,7 +16,7 @@ import {
 } from "@notcodex/contracts/integrations/openKritt";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages, Var } from "gt-react";
-import { FolderSearchIcon, ShieldIcon } from "lucide-react";
+import { FolderSearchIcon, RefreshCwIcon, ShieldIcon } from "lucide-react";
 import { useState } from "react";
 
 import { randomUUID } from "../../../lib/utils";
@@ -77,9 +77,22 @@ export function NewScanForm({
           <T>Asking Open Kritt what it offers…</T>
         </p>
       ) : (
-        <p className="text-sm text-destructive-foreground" role="alert">
-          {problem}
-        </p>
+        <div className="space-y-3">
+          <p className="text-sm text-destructive-foreground" role="alert">
+            {problem}
+          </p>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              catalog.refresh();
+              source.refresh();
+            }}
+          >
+            <RefreshCwIcon />
+            <T>Try again</T>
+          </Button>
+        </div>
       )}
     </section>
   );

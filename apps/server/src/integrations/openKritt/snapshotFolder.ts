@@ -59,6 +59,17 @@ function isPathWithin(parent: string, child: string): boolean {
   return relative === "" || (relative !== ".." && !relative.startsWith(`..${NodePath.sep}`));
 }
 
+/** The real path of a folder that perhaps does not exist yet: links in the part that exists count. */
+async function realFolder(folder: string): Promise<string> {
+  try {
+    return await NodeFSP.realpath(folder);
+  } catch (cause) {
+    const parent = NodePath.dirname(folder);
+    if (!isMissing(cause) || parent === folder) throw cause;
+    return NodePath.join(await realFolder(parent), NodePath.basename(folder));
+  }
+}
+
 async function assertSnapshotRootOutsideWorkspace(
   snapshotRoot: string,
   workspaceRoot: string,
@@ -70,18 +81,12 @@ async function assertSnapshotRootOutsideWorkspace(
   }
   // Existing symlinks can make lexically separate paths alias the workspace.
   // Check their real identities before manifest enumeration follows either.
-  try {
-    const [realWorkspace, realSnapshots] = await Promise.all([
-      NodeFSP.realpath(workspace),
-      NodeFSP.realpath(snapshots),
-    ]);
-    if (isPathWithin(realWorkspace, realSnapshots)) {
-      throw snapshotError("The folder for snapshots must be outside the project.");
-    }
-  } catch (cause) {
-    if (isSnapshotError(cause)) throw cause;
-    // A folder that does not exist yet has no real path. The check above is enough for it.
-    if (!isMissing(cause)) throw cause;
+  const [realWorkspace, realSnapshots] = await Promise.all([
+    realFolder(workspace),
+    realFolder(snapshots),
+  ]);
+  if (isPathWithin(realWorkspace, realSnapshots)) {
+    throw snapshotError("The folder for snapshots must be outside the project.");
   }
 }
 
@@ -192,16 +197,17 @@ export const make = Effect.gen(function* () {
   // slow copy from what a stopped server left.
   const staging = new Set<string>();
 
-  const outside = (root: string, workspaceRoot: string) =>
-    attempt("The folder for snapshots could not be checked.", () =>
-      assertSnapshotRootOutsideWorkspace(root, workspaceRoot),
-    );
+  /** The real folder of the project. People can open a project through a link, but no link in it is followed. */
+  const projectFolder = (root: string, workspaceRoot: string) =>
+    attempt("The folder of the project or of the snapshots could not be checked.", async () => {
+      await assertSnapshotRootOutsideWorkspace(root, workspaceRoot);
+      return NodeFSP.realpath(workspaceRoot);
+    });
 
   return {
     /** What a snapshot would hold. The digest names these exact files. */
     preview: Effect.fn("SnapshotFolder.preview")(function* (root: string, workspaceRoot: string) {
-      yield* outside(root, workspaceRoot);
-      return yield* manifestOf(workspaceRoot, true);
+      return yield* manifestOf(yield* projectFolder(root, workspaceRoot), true);
     }),
     /** Copies the files that a person confirmed. Fails when they changed after that. */
     create: Effect.fn("SnapshotFolder.create")(function* (
@@ -209,8 +215,8 @@ export const make = Effect.gen(function* () {
       workspaceRoot: string,
       confirmedDigest: string,
     ) {
-      yield* outside(root, workspaceRoot);
-      const manifest = yield* manifestOf(workspaceRoot, false);
+      const project = yield* projectFolder(root, workspaceRoot);
+      const manifest = yield* manifestOf(project, false);
       const snapshotId = `notcodex-${NodeCrypto.randomUUID().replaceAll("-", "")}`;
       // Next to its last place, so that the rename at the end happens at once.
       const temporary = yield* attempt("The folder for snapshots cannot be written.", async () => {
@@ -221,7 +227,7 @@ export const make = Effect.gen(function* () {
       });
       return yield* Effect.gen(function* () {
         const digest = yield* attempt("The files could not be copied.", () =>
-          copyReviewedSnapshot(workspaceRoot, temporary, manifest, {
+          copyReviewedSnapshot(project, temporary, manifest, {
             platform,
             noFollowOpenFlag: NodeFS.constants.O_NOFOLLOW,
           }),

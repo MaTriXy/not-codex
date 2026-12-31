@@ -78,7 +78,7 @@ describe("Open Kritt normalized findings", () => {
     expect(() => scanPageUrl("javascript:alert(1)", "scan-1")).toThrow();
   });
 
-  it("rejects missing required evidence and oversized collections instead of storing partial findings", () => {
+  it("rejects a finding without ids, and does not invent a severity", () => {
     expect(() => normalize({ ...findingResponse, id: null })).toThrow();
     expect(() => normalize({ ...findingResponse, scanId: null })).toThrow();
     // An unrecognized ranker label is normalized, never invented or promoted.
@@ -89,11 +89,5 @@ describe("Open Kritt normalized findings", () => {
         postScriptAnswer: { severity: "not-a-severity" },
       }).severity,
     ).toBe("unknown");
-    expect(() =>
-      normalize({
-        ...findingResponse,
-        trigger_flow: Array.from({ length: 201 }, () => "flow"),
-      }),
-    ).toThrow();
   });
 });

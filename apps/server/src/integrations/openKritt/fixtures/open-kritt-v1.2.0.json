@@ -141,7 +141,7 @@
   "limits": {
     "serverUrlChars": 4096,
     "requestBodyBytes": 262144,
-    "responseBodyBytes": 1048576,
+    "responseBodyBytes": 8388608,
     "collectionItems": 200,
     "catalogItems": 100,
     "findingsItems": 1000,

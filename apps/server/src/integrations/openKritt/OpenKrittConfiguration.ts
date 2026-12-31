@@ -125,6 +125,7 @@ const make = Effect.gen(function* () {
           return yield* failWith("invalid-config", "Enter the access token of the new server.");
         }
         if (moved && (yield* scans.hasActive)) {
+          yield* check;
           if ((yield* client.contact).health === "healthy") {
             return yield* failWith("busy", "Stop the active scans before you change the address.");
           }

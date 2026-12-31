@@ -16,7 +16,8 @@ import * as NodeStream from "node:stream";
 
 export const OPEN_KRITT_HTTP_LIMITS = {
   requestBodyBytes: 262_144,
-  responseBodyBytes: 1_048_576,
+  /** The findings of a scan come in one answer, and a big scan has some megabytes of them. */
+  responseBodyBytes: 8_388_608,
   defaultTimeoutMs: 15_000,
   defaultIdleTimeoutMs: 15_000,
   /**
@@ -215,6 +216,8 @@ async function validateResolvedOrigin(
     options.resolveAddresses ??
     (async (hostname: string) =>
       (await NodeDnsPromises.lookup(hostname, { all: true })).map((entry) => entry.address));
+  // `URL` keeps the brackets of an IPv6 address, and a resolver does not know them.
+  const host = url.hostname.replace(/^\[|\]$/g, "");
   let addresses: ReadonlyArray<string>;
   const remaining = deadlineAt - Date.now();
   if (remaining <= 0) {
@@ -226,7 +229,7 @@ async function validateResolvedOrigin(
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     addresses = await Promise.race([
-      resolve(url.hostname),
+      resolve(host),
       new Promise<never>((_, reject) => {
         timer = setTimeout(
           () =>

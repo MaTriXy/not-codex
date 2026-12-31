@@ -198,6 +198,22 @@ const until = Effect.fnUntraced(function* (
     yield* PubSub.take(changes);
   }
 }, Effect.scoped);
+/** The scan is still active after two looks, and fails at the third. */
+const missThreeTimes = Effect.fnUntraced(function* (
+  kritt: FakeOpenKritt,
+  runId: string,
+  path: string,
+) {
+  const scans = yield* OpenKrittScans.OpenKrittScans;
+  const looks = yield* Queue.unbounded<string>();
+  kritt.onRequest = (request) => void Queue.offerUnsafe(looks, request.path);
+  for (const look of [1, 2, 3]) {
+    yield* scans.wake;
+    assert.strictEqual(yield* Queue.take(looks), path);
+    if (look < 3) assert.notStrictEqual((yield* scans.get(runId)).state, "failed");
+  }
+  return yield* until(runId, ({ state }) => state === "failed");
+});
 const launchBodies = (kritt: FakeOpenKritt) => kritt.sent("POST").map(({ body }) => body);
 const test = <E>(
   name: string,
@@ -352,11 +368,13 @@ test(
         const scans = yield* OpenKrittScans.OpenKrittScans;
         const runs = yield* IntegrationRunStore.IntegrationRunStore;
         yield* connect(kritt);
+        const health = kritt.sent("GET", "/api/health").length;
         kritt.nextLaunch = "lose-request";
         const { runId } = yield* scans.launch(input(sha));
         yield* TestClock.adjust(Duration.minutes(11));
         yield* until(runId, ({ state }) => state === "failed");
         assert.lengthOf(kritt.sent("POST"), 1);
+        assert.isAbove(kritt.sent("GET", "/api/health").length, health);
 
         const failed = Option.getOrThrow(yield* runs.get(runId));
         assert.deepStrictEqual((yield* scans.detail(failed)).operations, ["retry"]);
@@ -498,14 +516,62 @@ test(
         yield* connect(kritt);
         const { runId } = yield* scans.launch(input(sha));
         kritt.scans.clear();
-        const looks = yield* Queue.unbounded<string>();
-        kritt.onRequest = ({ path }) => void Queue.offerUnsafe(looks, path);
-        for (const look of [1, 2, 3]) {
-          yield* scans.wake;
-          assert.strictEqual(yield* Queue.take(looks), "/api/scans/100");
-          if (look < 3) assert.strictEqual((yield* scans.get(runId)).state, "queued");
+        yield* missThreeTimes(kritt, runId, "/api/scans/100");
+      }),
+    );
+  }),
+);
+
+test(
+  "treats a scan id that now names another scan as a missing scan",
+  Effect.gen(function* () {
+    const { kritt, sha, onServer } = yield* setup;
+    yield* onServer(
+      Effect.gen(function* () {
+        const scans = yield* OpenKrittScans.OpenKrittScans;
+        const findings = yield* OpenKrittFindings.OpenKrittFindings;
+        yield* connect(kritt);
+        const done = yield* scans.launch(input(sha));
+        kritt.complete("100", [{ summary: "Ours." }]);
+        yield* until(done.runId, ({ state }) => state === "succeeded");
+        const active = yield* scans.launch(input(sha, { requestId: "request-2" }));
+        kritt.update("101", { status: "running" });
+        yield* until(active.runId, ({ state }) => state === "running");
+
+        // Someone deleted the data of Open Kritt, and its ids began again.
+        for (const id of ["100", "101"]) {
+          kritt.complete(id, [{ summary: "Of another project." }]);
+          kritt.update(id, { configuration: {} });
         }
-        yield* until(runId, ({ state }) => state === "failed");
+        const listed = yield* findings.list(done.runId);
+        assert.deepStrictEqual([listed.stale, listed.findings[0]?.summary], [true, "Ours."]);
+        const failed = yield* missThreeTimes(kritt, active.runId, "/api/scans/101");
+        assert.strictEqual(failed.findingCount, 0);
+
+        const answer = yield* scans.launch(input(sha, { requestId: "request-3" }));
+        kritt.update("102", { id: "100" });
+        assert.match((yield* Effect.flip(scans.pause(answer.runId))).reason, /cannot read/);
+      }),
+    );
+  }),
+);
+
+test(
+  "says which address is refused, and connects to this computer over IPv6",
+  Effect.gen(function* () {
+    const { onServer } = yield* setup;
+    yield* onServer(
+      Effect.gen(function* () {
+        const { configure } = yield* OpenKrittConfiguration.OpenKrittConfiguration;
+        const refused = yield* configure({
+          settings: { enabled: true, serverUrl: "https://10.0.0.5" },
+          acknowledgeRemoteServer: true,
+        });
+        assert.match(refused.problem ?? "", /private address/);
+
+        const local = yield* serveFakeOpenKritt(0, "::1");
+        const status = yield* configure({ settings: { enabled: true, serverUrl: local.url } });
+        assert.strictEqual(status.health, "healthy");
       }),
     );
   }),

@@ -146,15 +146,28 @@ describe("Open Kritt protocol decoders", () => {
     expect(() => decodeOpenKrittScan({ ...responses.scan, commitSha: "dabd3d5" })).toThrow();
   });
 
-  it("rejects invalid finding ranks and locations", () => {
+  it("rejects an invalid finding rank", () => {
     expect(() => decodeOpenKrittFindingDetail({ ...responses.finding, rank: -1 })).toThrow();
-    expect(() => decodeOpenKrittFindingDetail({ ...responses.finding, file_path: 42 })).toThrow();
   });
 
-  it("rejects oversized fields and collections before they reach persistence", () => {
-    expect(() =>
-      decodeOpenKrittFindingDetail({ ...responses.finding, explanation: "x".repeat(16_001) }),
-    ).toThrow(/protocol|size|length|oversized/i);
+  it("keeps a finding when a model wrote too much or in the wrong form", () => {
+    const decoded = decodeOpenKrittFindingDetail({
+      ...responses.finding,
+      explanation: "x".repeat(16_001),
+      file_path: 42,
+      line: "7-9",
+      vulnerability_type: "y".repeat(501),
+      trigger_flow: ["first", { step: 2 }, "z".repeat(16_001), ...Array(300).fill("more")],
+      postScriptAnswer: { cvss: "8.1", cwe: 78 },
+    });
+    expect(decoded).toMatchObject({ location: { path: "", line: null }, cvss: null, cwe: null });
+    expect(decoded.explanation).toHaveLength(16_000);
+    expect(decoded.type).toHaveLength(500);
+    expect(decoded.triggerFlow).toHaveLength(200);
+    expect(decoded.triggerFlow[1]).toHaveLength(16_000);
+  });
+
+  it("rejects oversized collections before they reach persistence", () => {
     expect(() =>
       decodeOpenKrittFindings(Array.from({ length: 1_001 }, () => findingFixture)),
     ).toThrow(/protocol|size|length|oversized/i);

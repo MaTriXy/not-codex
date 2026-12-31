@@ -120,6 +120,12 @@ function nullableString(
   return stringValue(value, label, max);
 }
 
+/** Text that a model wrote. It gets cut, because a wrong field must not hide every finding. */
+function modelText(value: unknown, max: number = MAX_FIELD_CHARS): string | null {
+  if (typeof value !== "string") return null;
+  return stripOpenKrittControlCharacters(value.slice(0, max)) || null;
+}
+
 function boundedArray(
   value: unknown,
   label: string,
@@ -378,8 +384,8 @@ export interface OpenKrittDecodedFinding {
 /**
  * Upstream serializes a finding from a model-authored `jsonAnswer` plus
  * post-script enrichment, so almost every content field is nullable and none of
- * it is trustworthy. Only the identifiers and the dedupe/triage metadata are
- * structural; the rest is decoded defensively, bounded, and treated as evidence.
+ * it is trustworthy. Only the identifiers, the rank and the dedupe/triage metadata
+ * are structural; the rest is cut to size or dropped, and treated as evidence.
  */
 export function decodeOpenKrittFindingDetail(value: unknown): OpenKrittDecodedFinding {
   const finding = record(value, "finding");
@@ -393,51 +399,40 @@ export function decodeOpenKrittFindingDetail(value: unknown): OpenKrittDecodedFi
   const dedupe = record(finding.dedupe ?? {}, "finding dedupe");
   const bountyRank = isOpenKrittRecord(finding.bountyRank) ? finding.bountyRank : {};
   const triggerFlowValue = finding.trigger_flow ?? [];
-  const triggerFlow = (
-    Array.isArray(triggerFlowValue)
-      ? boundedArray(triggerFlowValue, "trigger flow", 200)
-      : [triggerFlowValue]
-  ).map((item) =>
-    typeof item === "string"
-      ? stringValue(item, "trigger flow item")
-      : invalid("Invalid Open Kritt trigger flow item."),
-  );
-  const line =
-    finding.line === null || finding.line === undefined
-      ? null
-      : integer(finding.line, "finding line", 0, 10_000_000);
+  const triggerFlow = (Array.isArray(triggerFlowValue) ? triggerFlowValue : [triggerFlowValue])
+    .flatMap((item) => modelText(item) ?? [])
+    .slice(0, 200);
+  const { line } = finding;
   return {
     id,
     scanId,
     rank,
     severity: normalizeOpenKrittSeverity(finding.severity ?? post.severity),
-    type: nullableString(finding.vulnerability_type, "finding type", 500) ?? "unclassified",
-    summary: nullableString(finding.summary, "finding summary") ?? "",
-    explanation: nullableString(finding.explanation, "finding explanation") ?? "",
+    type: modelText(finding.vulnerability_type, 500) ?? "unclassified",
+    summary: modelText(finding.summary) ?? "",
+    explanation: modelText(finding.explanation) ?? "",
     location: {
-      path: nullableString(finding.file_path, "finding path", MAX_PATH_CHARS) ?? "",
+      path: modelText(finding.file_path, MAX_PATH_CHARS) ?? "",
       // Upstream models occasionally answer `0`; that is "no line", not line 0.
-      line: line === null || line === 0 ? null : line,
+      line:
+        typeof line === "number" && Number.isInteger(line) && line > 0 && line <= 10_000_000
+          ? line
+          : null,
       column: null,
     },
     triggerFlow,
-    maliciousInput: nullableString(finding.malicious_input_example, "malicious input"),
+    maliciousInput: modelText(finding.malicious_input_example),
     exploitability: normalizeOpenKrittExploitability(finding.exploitable),
-    maliciousActor: nullableString(finding.malicious_actor, "malicious actor", 500),
+    maliciousActor: modelText(finding.malicious_actor, 500),
     canonical: dedupe.isCanonical !== false,
     duplicateOf:
       dedupe.canonicalId === null || dedupe.canonicalId === undefined
         ? null
         : boundedId(dedupe.canonicalId, "duplicate finding id"),
-    rootBug: nullableString(bountyRank.rootBug, "root bug", 500),
+    rootBug: modelText(bountyRank.rootBug, 500),
     triage: normalizeOpenKrittTriage(finding.interesting),
-    cwe: nullableString(post.cwe, "CWE", 100),
-    cvss:
-      post.cvss === null || post.cvss === undefined
-        ? null
-        : typeof post.cvss === "number" && post.cvss >= 0 && post.cvss <= 10
-          ? post.cvss
-          : invalid("Invalid Open Kritt CVSS value."),
+    cwe: modelText(post.cwe, 100),
+    cvss: typeof post.cvss === "number" && post.cvss >= 0 && post.cvss <= 10 ? post.cvss : null,
   };
 }
 

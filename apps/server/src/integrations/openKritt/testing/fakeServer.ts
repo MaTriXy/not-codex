@@ -155,7 +155,7 @@ export class FakeOpenKritt {
 }
 
 /** Serves the fake on this computer until the scope closes. */
-export const serveFakeOpenKritt = Effect.fnUntraced(function* (port = 0) {
+export const serveFakeOpenKritt = Effect.fnUntraced(function* (port = 0, host = "127.0.0.1") {
   const fake = new FakeOpenKritt();
   const server = NodeHttp.createServer((request, response) => {
     const chunks: Array<Buffer> = [];
@@ -185,7 +185,7 @@ export const serveFakeOpenKritt = Effect.fnUntraced(function* (port = 0) {
   });
   yield* Effect.acquireRelease(
     Effect.callback<void>((resume) => {
-      server.listen(port, "127.0.0.1", () => resume(Effect.void));
+      server.listen(port, host, () => resume(Effect.void));
     }),
     () =>
       Effect.callback<void>((resume) => {
@@ -194,6 +194,6 @@ export const serveFakeOpenKritt = Effect.fnUntraced(function* (port = 0) {
       }),
   );
   return Object.assign(fake, {
-    url: `http://127.0.0.1:${(server.address() as NodeNet.AddressInfo).port}`,
+    url: `http://${host.includes(":") ? `[${host}]` : host}:${(server.address() as NodeNet.AddressInfo).port}`,
   });
 });

@@ -85,7 +85,7 @@ export function isOpenKrittSnapshotExcluded(relativePath: string): boolean {
   const basename = parts.at(-1) ?? "";
   // Every dotenv variant carries live credentials, so match by prefix rather
   // than enumerating environment names such as .env.development or .env.staging.
-  if (basename === ".env" || basename.startsWith(".env.")) return true;
+  if (basename === ".env" || basename === ".envrc" || basename.startsWith(".env.")) return true;
   return (
     EXCLUDED_FILE_NAMES.has(basename) ||
     EXCLUDED_FILE_SUFFIXES.some((suffix) => basename.endsWith(suffix))

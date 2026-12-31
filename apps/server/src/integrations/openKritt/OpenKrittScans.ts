@@ -51,6 +51,7 @@ const SEARCHES_PER_LOOK = 4;
 const MISSING_LIMIT = 3;
 /** Open Kritt stores a scan before it answers. A scan that is not there after this time never was. */
 const LOST_AFTER_MS = 10 * 60_000;
+const CONTACT_AGE_MS = 5 * 60_000;
 const CLEAN_EVERY_MS = 10 * 60_000;
 
 const WAITING = {
@@ -515,7 +516,11 @@ const make = Effect.gen(function* () {
       return yield* failWith("not-allowed", "Open Kritt did not confirm this scan yet.");
     }
     const connection = yield* connectionOf(scan);
-    const remote = yield* client.control(connection, scan.scanId, action);
+    const remote = yield* client.control(
+      connection,
+      { scanId: scan.scanId, requestId: scan.requestId },
+      action,
+    );
     const changed = yield* observe(runId, remote);
     yield* Queue.offer(wakeups, undefined);
     return changed.run;
@@ -573,9 +578,9 @@ const make = Effect.gen(function* () {
   const look = Effect.fn("OpenKrittScans.look")(function* (
     connection: OpenKrittClient.OpenKrittConnection,
     runId: string,
-    scanId: string,
+    ref: { readonly scanId: string; readonly requestId: string },
   ) {
-    const remote = yield* client.scan(connection, scanId);
+    const remote = yield* client.scan(connection, ref);
     if (remote === null) {
       const count = (missing.get(runId) ?? 0) + 1;
       missing.set(runId, count);
@@ -625,13 +630,18 @@ const make = Effect.gen(function* () {
   /** One look at every active scan. */
   const pollOnce = Effect.gen(function* () {
     const connection = yield* client.connection;
-    if ((yield* client.contact).health !== "healthy") yield* client.checkHealth(connection);
+    // Without an active scan nothing else asks Open Kritt, and the settings would show an old state.
+    const { health, lastContactAt } = yield* client.contact;
+    const age = (yield* Clock.currentTimeMillis) - Date.parse(lastContactAt ?? "");
+    if (health !== "healthy" || age > CONTACT_AGE_MS) yield* client.checkHealth(connection);
     const active = (yield* activeScans).filter(
       ({ run, scan }) => !sending.has(run.id) && scan.serverUrl === connection.settings.serverUrl,
     );
     const work = [
       ...active.flatMap(({ run, scan }) =>
-        scan.scanId === null ? [] : [look(connection, run.id, scan.scanId)],
+        scan.scanId === null
+          ? []
+          : [look(connection, run.id, { scanId: scan.scanId, requestId: scan.requestId })],
       ),
       ...active
         .filter(({ scan }) => scan.scanId === null && scan.resolution === "unknown")

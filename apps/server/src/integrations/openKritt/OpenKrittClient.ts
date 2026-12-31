@@ -47,6 +47,12 @@ export interface OpenKrittConnection {
   readonly token: string | null;
 }
 
+/** Ids begin again when someone deletes the data of Open Kritt. Our request id tells scans apart. */
+interface ScanRef {
+  readonly scanId: string;
+  readonly requestId: string;
+}
+
 interface Contact {
   readonly health: OpenKrittHealth;
   readonly problem: string | null;
@@ -66,6 +72,7 @@ const connectionFailed = (cause: unknown): IntegrationRequestError => {
       case "timeout":
         return "Open Kritt did not answer in time.";
       case "resolution-error":
+      case "invalid-url":
         return "The Open Kritt address was not found, or it is a private address that is not in the list of allowed addresses.";
       case "unsafe-redirect":
         return "Open Kritt sent the request to another address. This is not allowed.";
@@ -99,6 +106,20 @@ const healthOf = (error: IntegrationRequestError): OpenKrittHealth => {
       return "unreachable";
   }
 };
+
+const decodeAnswerFor = (scanId: string, body: unknown): OpenKrittDecodedScan => {
+  const scan = decodeOpenKrittScan(body);
+  if (scan.id !== scanId) throw new Error("Open Kritt answered with another scan.");
+  return scan;
+};
+
+/** The request never reached Open Kritt, or it was refused before Open Kritt read it. */
+const NOT_SENT: ReadonlySet<unknown> = new Set([
+  "invalid-url",
+  "resolution-error",
+  "request-too-large",
+  "unauthorized",
+]);
 
 /**
  * The HTTP API of Open Kritt 1.2.0. It keeps the state of the connection, and no scans. Each call
@@ -136,14 +157,14 @@ export class OpenKrittClient extends Context.Service<
       { readonly scan: OpenKrittDecodedScan | null; readonly searchedAll: boolean },
       IntegrationRequestError
     >;
-    /** Null when Open Kritt does not have the scan. */
+    /** Null when Open Kritt does not have the scan, or has another one with its id. */
     readonly scan: (
       connection: OpenKrittConnection,
-      scanId: string,
+      scan: ScanRef,
     ) => Effect.Effect<OpenKrittDecodedScan | null, IntegrationRequestError>;
     readonly control: (
       connection: OpenKrittConnection,
-      scanId: string,
+      scan: ScanRef,
       action: ScanControl,
     ) => Effect.Effect<OpenKrittDecodedScan, IntegrationRequestError>;
     readonly findings: (
@@ -226,7 +247,7 @@ const make = Effect.gen(function* () {
 
   const scan = Effect.fn("OpenKrittClient.scan")(function* (
     connection: OpenKrittConnection,
-    scanId: string,
+    { scanId, requestId }: ScanRef,
   ) {
     return yield* request(connection, "GET", `/api/scans/${encodeURIComponent(scanId)}`).pipe(
       Effect.flatMap(({ status, body }) =>
@@ -235,7 +256,8 @@ const make = Effect.gen(function* () {
           : Effect.try({
               try: () => {
                 if (status !== 200) throw new Error(`Status ${status}`);
-                return decodeOpenKrittScan(body);
+                const found = decodeAnswerFor(scanId, body);
+                return requestMarker(found.configuration) === requestId ? found : null;
               },
               catch: invalidAnswer("a scan"),
             }),
@@ -302,10 +324,7 @@ const make = Effect.gen(function* () {
       const answer = yield* request(connection, "POST", "/api/scans", body).pipe(
         Effect.tapError(setProblem),
         Effect.catchIf(
-          (error) =>
-            // These two are refused before Open Kritt reads the request.
-            !isHttpError(error.cause) ||
-            (error.cause.code !== "resolution-error" && error.cause.code !== "unauthorized"),
+          (error) => !isHttpError(error.cause) || !NOT_SENT.has(error.cause.code),
           () => Effect.succeed(null),
         ),
       );
@@ -336,8 +355,9 @@ const make = Effect.gen(function* () {
       return { scan: null, searchedAll: false };
     }),
     scan,
-    control: Effect.fn("OpenKrittClient.control")(function* (connection, scanId, action) {
-      const current = yield* scan(connection, scanId);
+    control: Effect.fn("OpenKrittClient.control")(function* (connection, ref, action) {
+      const { scanId } = ref;
+      const current = yield* scan(connection, ref);
       if (current === null) {
         return yield* new IntegrationRequestError({
           code: "not-found",
@@ -355,7 +375,7 @@ const make = Effect.gen(function* () {
       return yield* Effect.try({
         try: () => {
           if (status !== 200) throw new Error(`Status ${status}`);
-          return decodeOpenKrittScan(body);
+          return decodeAnswerFor(scanId, body);
         },
         catch: (cause) =>
           new IntegrationRequestError({

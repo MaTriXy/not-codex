@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, ProjectId } from "@notcodex/contracts/baseSchemas";
 import type { OpenKrittScan } from "@notcodex/contracts/integrations/openKritt";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
@@ -145,6 +146,7 @@ function ProjectScans({
   const query = useEnvironmentQuery(
     openKrittEnvironment.scans({ environmentId, input: { projectId } }),
   );
+  const mayLaunch = useAtomValue(openKrittEnvironment.launch.permissionAtom(environmentId));
   const place = { env: environmentId, project: projectId };
   const scans = query.data?.scans;
   const enabled = status.data?.settings.enabled === true;
@@ -179,7 +181,7 @@ function ProjectScans({
       </Centered>
     );
   }
-  const opensForm = search.new === true && enabled;
+  const opensForm = search.new === true && enabled && mayLaunch;
   const showsRight = opensForm || search.scan !== undefined;
   return (
     <div className="flex min-h-0 flex-1">
@@ -193,7 +195,7 @@ function ProjectScans({
         <Button
           size="sm"
           className="w-full"
-          disabled={!enabled}
+          disabled={!enabled || !mayLaunch}
           render={<Link to="/security" search={{ ...place, new: true }} />}
         >
           <PlusIcon />

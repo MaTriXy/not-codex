@@ -76,6 +76,18 @@ it.layer(Layer.merge(NodeServices.layer, Layer.succeed(HostProcess.Platform, "li
       }),
     );
 
+    it.effect("copies a project that is opened through a link", () =>
+      Effect.gen(function* () {
+        const { fs, path, directory, project, root, snapshots } = yield* setup;
+        const link = path.join(directory, "link");
+        yield* fs.symlink(project, link);
+        const preview = yield* snapshots.preview(root, link);
+        const id = yield* snapshots.create(root, link, preview.digest);
+        assert.isTrue(yield* fs.exists(path.join(root, id, "src", "main.ts")));
+        yield* Effect.flip(snapshots.preview(path.join(link, "inside"), project));
+      }),
+    );
+
     it.effect("refuses a project that changed after the person looked at it", () =>
       Effect.gen(function* () {
         const { fs, path, project, root, snapshots } = yield* setup;

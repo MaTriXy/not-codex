@@ -49,7 +49,7 @@ export const OPEN_KRITT_PROTOCOL_COMPATIBILITY = {
   limits: {
     serverUrlChars: 4_096,
     requestBodyBytes: 262_144,
-    responseBodyBytes: 1_048_576,
+    responseBodyBytes: 8_388_608,
     collectionItems: 200,
     catalogItems: 100,
     findingsItems: 1_000,

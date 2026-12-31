@@ -60,6 +60,7 @@ describe("Open Kritt immutable local snapshots", () => {
     ".turbo/cache.json",
     "dist/bundle.js",
     ".env",
+    ".envrc",
     ".env.local",
     "id_rsa",
     "credentials.json",

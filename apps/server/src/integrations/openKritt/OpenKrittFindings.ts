@@ -56,14 +56,15 @@ const make = Effect.gen(function* () {
 
   /** Asks Open Kritt when it can add something. Says if the stored findings are the newest. */
   const refresh = Effect.fnUntraced(function* (scan: OpenKrittStore.StoredScan) {
-    if (scan.scanId === null) return true;
-    return yield* client.connection.pipe(
-      Effect.flatMap((connection) =>
-        connection.settings.serverUrl === scan.serverUrl
-          ? scans.refreshFindings(connection, scan).pipe(Effect.as(true))
-          : Effect.succeed(false),
-      ),
-    );
+    const { scanId, requestId } = scan;
+    if (scanId === null) return true;
+    const connection = yield* client.connection;
+    if (connection.settings.serverUrl !== scan.serverUrl) return false;
+    if ((yield* client.scan(connection, { scanId, requestId })) === null) {
+      return yield* failWith("not-found", "Open Kritt does not have this scan any more.");
+    }
+    yield* scans.refreshFindings(connection, scan);
+    return true;
   });
 
   /** The findings of a scan that ended, or nothing when some can be missing. */
