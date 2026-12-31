@@ -52,6 +52,7 @@ import {
   shouldContinueDesktopUpdateCheckAnimation,
   shouldShowDesktopUpdateCheckIcon,
 } from "./DesktopUpdateStatusIcon";
+import { useProviderUpdateChoices } from "./ProviderUpdateChoices";
 import { SidebarUpdateReleaseNotes } from "./SidebarUpdateReleaseNotes";
 import { SidebarUpdateCapsule } from "./SidebarUpdateCapsule";
 import { UpdateEverythingDialog } from "./UpdateEverythingDialog";
@@ -337,6 +338,7 @@ function SidebarUpdateControl() {
     undefined,
     isConfirmingEverything && action === "download",
   );
+  const providerChoices = useProviderUpdateChoices();
   const checkProviderUpdates = useCheckProviderUpdates();
   const providerCheckFailed = useAtomValue(providerUpdateCheckFailedAtom);
   // With nothing else to update, the button still opens the dialog that says why a server is behind.
@@ -533,6 +535,7 @@ function SidebarUpdateControl() {
           <SidebarUpdateReleaseNotes embedded shell={window.desktopBridge} state={state} />
         ) : null
       }
+      providerChoices={providerChoices}
       restarts={everything.restarts}
       checking={providerCheck === "dialog"}
       onConfirm={() => void runEverything()}

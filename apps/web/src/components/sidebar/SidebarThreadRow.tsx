@@ -170,6 +170,7 @@ import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { visibleClock } from "~/lib/visibleClock";
 import { useThreadHasUnsentDraft } from "../../composerDraftStore";
+import { SidebarThreadChildren } from "./SidebarThreadChildren";
 import { useThreadIntentPrefetch } from "./useThreadIntentPrefetch";
 
 // The fields thread rows show. Provider status pushes refresh `checkedAt`,
@@ -1381,6 +1382,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     props.sortable?.isDragging &&
       "bg-sidebar bg-linear-to-b from-sidebar-row-active to-sidebar-row-active text-sidebar-foreground opacity-100 shadow-lg",
   );
+  const threadChildren =
+    props.preview || variantAction !== "settle" ? null : <SidebarThreadChildren thread={thread} />;
   const sortable = props.sortable;
   const sortableRootProps = sortable
     ? {
@@ -1950,7 +1953,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     // the 1px gap above the row. So an outline row skips its surface, not the whole item. The hint
     // sizes the content box, so the surface's hint leaves out its own block padding.
     const skipOffscreenClassName = cn(
-      "[content-visibility:auto]",
+      "[content-visibility:auto] has-data-thread-children:[content-visibility:visible]",
       metaLine !== null && multiline
         ? outline
           ? "[contain-intrinsic-size:auto_--spacing(10.5)]"
@@ -2226,6 +2229,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           </div>
           {multiline ? metaLine : null}
         </ThreadHoverCardTrigger>
+        {threadChildren}
       </li>
     );
   }
@@ -2239,7 +2243,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       // The hints are the rendered heights inside py-0.5. Revealing the open thread measures rows
       // that have not rendered yet, so a hint off by a pixel lands it a pixel short per row above.
       className={cn(
-        "list-none py-0.5 [content-visibility:auto]",
+        "list-none py-0.5 [content-visibility:auto] has-data-thread-children:[content-visibility:visible]",
         sortable?.isDragging && "relative z-20",
         props.dragInGroup && "ps-5",
       )}
@@ -2419,6 +2423,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           {metaLine}
         </div>
       </ThreadHoverCardTrigger>
+      {threadChildren}
     </li>
   );
 });

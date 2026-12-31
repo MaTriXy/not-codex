@@ -121,6 +121,7 @@ import { isMacPlatform } from "~/lib/utils";
 import { readLocalApi } from "../localApi";
 import { configuredHostedAppUrl } from "../hostedPairing";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
+import { ArchiveSettledButton } from "./sidebar/ArchiveSettledButton";
 import { SidebarFolderDrop } from "./sidebar/SidebarFolderDrop";
 import {
   pickableProjectGroups,
@@ -199,6 +200,7 @@ import {
 } from "../threadRoutes";
 import type { SidebarThreadSummary } from "../types";
 import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
+import { useArchiveThreads } from "./sidebar/useArchiveThreads";
 import { cn } from "~/lib/utils";
 import {
   buildDraftActionMenuItems,
@@ -1077,6 +1079,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     archiveThread,
     deleteThread,
   } = useThreadActions();
+  const { archiveSelectedThreads } = useArchiveThreads();
   const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
     reportFailure: false,
   });
@@ -3245,6 +3248,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             ],
             [
               {
+                id: "archive",
+                label: gt`Archive (${{ count }})`,
+                disabled: !canOperateThreads(selectedThreads),
+              },
+              {
                 id: "delete",
                 label: gt`Delete (${{ count }})`,
                 destructive: true,
@@ -3346,6 +3354,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           markThreadUnread(scopeThreadRef(thread.environmentId, thread.id));
         }
         clearSelection();
+        return;
+      }
+      if (clicked.value === "archive") {
+        const archived = await archiveSelectedThreads(selectedThreads);
+        if (archived) clearSelection();
         return;
       }
       if (clicked.value !== "delete") return;
@@ -4538,6 +4551,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 expanded: settledShelfExpanded,
                                 onToggle: toggleSettledShelf,
                               }}
+                              action={
+                                settledCount > 0 && from === null ? (
+                                  <ArchiveSettledButton
+                                    threads={settledThreads}
+                                    environmentIds={[...serverConfigs.keys()]}
+                                    scopedProjectKeys={scopedProjectKeys}
+                                    projectNames={scopedProjectGroups.map(
+                                      (group) => group.displayName,
+                                    )}
+                                  />
+                                ) : null
+                              }
                             />,
                           );
                           break;

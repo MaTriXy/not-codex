@@ -21,6 +21,7 @@ import { useEnvironmentsWithScope } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import {
   getProviderUpdateRunToastView,
+  type ProviderUpdateCandidate,
   type ProviderUpdateRun,
   uncheckedProviderNames,
   uncheckedProvidersNote,
@@ -101,7 +102,10 @@ export function useCheckProviderUpdates() {
   };
 }
 
-export function useProviderUpdates() {
+/** `isHidden` leaves out updates the user put off or skipped. */
+export function useProviderUpdates(
+  isHidden: (candidate: ProviderUpdateCandidate) => boolean = () => false,
+) {
   const m = useMessages();
   const { environments } = useEnvironments();
   const manageableIds = useEnvironmentsWithScope(environments, AuthProvidersManageScope);
@@ -116,7 +120,9 @@ export function useProviderUpdates() {
     ) {
       return [];
     }
-    const candidates = candidatesByEnvironment.get(environment.environmentId) ?? [];
+    const candidates = (candidatesByEnvironment.get(environment.environmentId) ?? []).filter(
+      (candidate) => !isHidden(candidate),
+    );
     return candidates.length > 0
       ? [{ environmentId: environment.environmentId, label: environment.label, candidates }]
       : [];

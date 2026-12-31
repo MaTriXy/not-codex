@@ -117,6 +117,7 @@ import { resolvePullRequestState } from "./pullRequest/pullRequestPresentation";
 import { resolvePullRequestReferenceHost } from "./pullRequest/pullRequestDetail.logic";
 import { SidebarPointerSensor } from "./Sidebar.pointer";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
+import { keepActiveTabVisible } from "~/lib/keepActiveTabVisible";
 import { observeResize } from "~/lib/observeResize";
 import { isElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
@@ -1713,6 +1714,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       content ? [strip, viewport, content] : [strip, viewport],
       update,
     );
+    const stopKeepingActiveTab = keepActiveTabVisible(viewport);
     viewport.addEventListener("scroll", update, { passive: true });
     viewport.addEventListener("wheel", handleWheel, { passive: false });
     update();
@@ -1720,6 +1722,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     return () => {
       tabListRef.current = null;
       stopObserving();
+      stopKeepingActiveTab();
       viewport.removeEventListener("scroll", update);
       viewport.removeEventListener("wheel", handleWheel);
     };

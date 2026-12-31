@@ -6,6 +6,7 @@ import { cdp, page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 
 import * as primaryAuth from "~/environments/primary/auth";
+import { useRightPanelStore } from "~/rightPanelStore";
 import { useSearchQueryHistoryStore } from "~/searchQueryHistoryStore";
 import {
   ENVIRONMENT_ID,
@@ -193,4 +194,52 @@ it("widens the header icon buttons' touch targets without covering each other", 
   expect(hit(box.left + box.width / 2, box.bottom + 8)).toBe(newThread);
   const edge = projects.getBoundingClientRect();
   expect(hit(edge.right - 2, edge.top + edge.height / 2)).toBe(projects);
+});
+
+it("shows side chats as a tree under their thread, folds it and opens a child", async () => {
+  await using stack = new AsyncDisposableStack();
+  localStorage.removeItem("notcodex:sidebar:folded-thread-families");
+  const parent = threadWithHistory("family-parent", 1);
+  const chat = { ...threadWithHistory("family-chat", 1), sideChatOf: parent.id };
+  const nested = { ...threadWithHistory("family-nested", 1), sideChatOf: chat.id };
+  const other = threadWithHistory("other", 1);
+  stack.use(installFakeEnvironment([parent, chat, nested, other]));
+  stack.use(
+    vi
+      .spyOn(primaryAuth, "resolveInitialServerAuthGateState")
+      .mockResolvedValue({ status: "authenticated" }),
+  );
+  await page.viewport(1400, 900);
+  const screen = stack.use(await openApp(`/${ENVIRONMENT_ID}/${other.id}`));
+
+  const family = screen.getByRole("group", { name: "2 child threads" });
+  const header = family.getByRole("button", { name: "2 child threads" });
+  const chatRow = family.getByRole("button", { name: `${chat.title}, Side chat` });
+  const nestedRow = family.getByRole("button", { name: `${nested.title}, Side chat` });
+  await expect.element(chatRow).toBeVisible();
+  // The family is part of its parent's list item, so a drag takes it along.
+  expect(family.element().closest("li")?.textContent).toContain(parent.title);
+  expect(
+    Number.parseFloat(getComputedStyle(nestedRow.element()).paddingInlineStart),
+  ).toBeGreaterThan(Number.parseFloat(getComputedStyle(chatRow.element()).paddingInlineStart));
+
+  await header.click();
+  await expect.element(chatRow).not.toBeInTheDocument();
+  await expect.element(header).toHaveAttribute("aria-expanded", "false");
+  await header.click();
+
+  await chatRow.click();
+  await vi.waitFor(() => {
+    expect(screen.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${parent.id}`);
+  });
+  expect(JSON.stringify(useRightPanelStore.getState())).toContain(chat.id);
+
+  await userEvent.click(nestedRow, { modifiers: ["ControlOrMeta"] });
+  await vi.waitFor(() => {
+    expect(screen.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${nested.id}`);
+  });
+  // The open thread stays in sight when its family is folded.
+  await header.click();
+  await expect.element(nestedRow).toBeVisible();
+  await expect.element(chatRow).not.toBeInTheDocument();
 });
