@@ -2883,7 +2883,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             {!isComposerCollapsedMobile && (composerMenuOpen || isStashMenuOpen) ? (
               <div
                 data-composer-drawer-layer="true"
-                className="absolute inset-x-(--chat-composer-drawer-inset) bottom-full z-20 -mb-[calc(1rem+1px)]"
+                // The transparent overlap at the bottom covers one-line text, so clicks must pass through it.
+                className="pointer-events-none absolute inset-x-(--chat-composer-drawer-inset) bottom-full z-20 -mb-[calc(1rem+1px)] [&_[data-composer-banner-surface]>*]:pointer-events-auto"
               >
                 {isStashMenuOpen && !composerMenuOpen && !stashBlocked && (
                   <ComposerStashMenu

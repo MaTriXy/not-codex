@@ -156,12 +156,14 @@ export function ComposerRunControls(props: {
   const { modeControls } = props;
   return (
     <div
+      role="group"
+      aria-label="Run settings"
       data-chat-composer-run-controls={props.placement}
       className={cn(
         "flex min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
         props.placement === "footer"
           ? "-m-1 -ms-3.5 flex-1 p-1 ps-3.5"
-          : "chat-composer-controls-row px-1 pt-1.5 pb-0.5 [&_button]:h-6 [&_button]:min-h-6 [&_button]:text-xs [&_button]:font-normal",
+          : "chat-composer-controls-row overflow-y-hidden px-1 pt-1.5 pb-1 [&_button]:h-6 [&_button]:min-h-6 [&_button]:text-xs [&_button]:font-normal pointer-coarse:[&_button]:h-9",
       )}
     >
       <ProviderModelPicker
