@@ -14,6 +14,7 @@ import { useRouter } from "@tanstack/react-router";
 import { useCallback, useMemo, useRef } from "react";
 
 import { getFallbackThreadIdAfterDelete, pinOrderKeyBetween } from "../components/Sidebar.logic";
+import { isThreadRunning } from "../components/threadArchive.logic";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { terminalEnvironment } from "../state/terminal";
 import { threadEnvironment } from "../state/threads";
@@ -156,6 +157,26 @@ export async function requestThreadUnpinConfirmation(input: {
   );
 }
 
+export async function requestThreadArchiveConfirmation(input: {
+  enabled: boolean;
+  title: string;
+  confirm: ((message: string) => Promise<boolean>) | null;
+}) {
+  const { confirm } = input;
+  if (!input.enabled || confirm === null) {
+    return AsyncResult.success(true);
+  }
+
+  return settlePromise(() =>
+    confirm(
+      [
+        `Archive thread "${input.title}"?`,
+        "It stays available in Settings > Archive, with its side chats.",
+      ].join("\n"),
+    ),
+  );
+}
+
 export function useThreadActions() {
   const closeTerminal = useAtomCommand(terminalEnvironment.close);
   const archiveThreadMutation = useAtomCommand(threadEnvironment.archive, {
@@ -229,11 +250,16 @@ export function useThreadActions() {
   }, [router]);
 
   const archiveThread = useCallback(
-    async (target: ScopedThreadRef) => {
+    async (
+      target: ScopedThreadRef,
+      // Callers with their own idea of where to go next, or that archive many
+      // threads at once, turn these off and do that work once themselves.
+      opts: { navigate?: boolean; refreshArchived?: boolean } = {},
+    ) => {
       const resolved = resolveThreadTarget(target);
       if (!resolved) return AsyncResult.success(undefined);
       const { thread, threadRef } = resolved;
-      if (thread.session?.status === "running" && thread.session.activeTurnId != null) {
+      if (isThreadRunning(thread)) {
         return AsyncResult.failure(
           Cause.fail(
             new ThreadArchiveBlockedError({
@@ -246,6 +272,7 @@ export function useThreadActions() {
 
       const currentRouteThreadRef = getCurrentRouteThreadRef();
       const shouldNavigateToDraft =
+        opts.navigate !== false &&
         currentRouteThreadRef?.threadId === threadRef.threadId &&
         currentRouteThreadRef.environmentId === threadRef.environmentId;
       const archiveResult = await archiveThreadMutation({
@@ -259,6 +286,9 @@ export function useThreadActions() {
       if (wokeAt !== null) {
         markThreadVisited(scopedThreadKey(threadRef), wokeAt);
       }
+      if (opts.refreshArchived !== false) {
+        refreshArchivedThreadsForEnvironment(threadRef.environmentId);
+      }
 
       if (shouldNavigateToDraft) {
         const navigationResult = await settlePromise(() =>
@@ -267,11 +297,7 @@ export function useThreadActions() {
         if (navigationResult._tag === "Failure") {
           return navigationResult;
         }
-        refreshArchivedThreadsForEnvironment(threadRef.environmentId);
-        return archiveResult;
       }
-
-      refreshArchivedThreadsForEnvironment(threadRef.environmentId);
       return archiveResult;
     },
     [archiveThreadMutation, getCurrentRouteThreadRef, markThreadVisited, resolveThreadTarget],

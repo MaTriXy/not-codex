@@ -247,6 +247,15 @@ export function shouldCreateNewThreadInCurrentProject(
   return shiftKey || projectGroupCount <= 1;
 }
 
+/** The project a sidebar filter names, or null when it names none or several. */
+export function resolveSingleScopedProjectRef<T>(
+  scopedGroup: { readonly memberProjectRefs: readonly T[] } | null,
+): T | null {
+  return scopedGroup?.memberProjectRefs.length === 1
+    ? (scopedGroup.memberProjectRefs[0] ?? null)
+    : null;
+}
+
 export function resolveSidebarNewThreadEnvMode(input: {
   requestedEnvMode?: SidebarNewThreadEnvMode;
   defaultEnvMode: SidebarNewThreadEnvMode;

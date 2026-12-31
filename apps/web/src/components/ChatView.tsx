@@ -225,6 +225,7 @@ import { useBrowserHistoryStore } from "~/browserHistoryStore";
 import { getProviderModelCapabilities, resolveSelectableProvider } from "../providerModels";
 import { applyProviderInstanceSettings, deriveProviderInstanceEntries } from "../providerInstances";
 import { useClientSettingsHydrated, useEnvironmentSettings } from "../hooks/useSettings";
+import { useMarkThreadRead } from "../hooks/useMarkThreadRead";
 import { useThreadActions } from "../hooks/useThreadActions";
 import {
   implicitDraftModelSelection,
@@ -2102,19 +2103,12 @@ function ChatViewContent(props: ChatViewProps) {
     [openOrReuseProjectDraftThread],
   );
 
-  useEffect(() => {
-    const completedAt = serverThread?.latestTurn?.completedAt;
-    if (!serverThread?.id || !completedAt) return;
-    markThreadVisited(
-      scopedThreadKey(scopeThreadRef(serverThread.environmentId, serverThread.id)),
-      completedAt,
-    );
-  }, [
-    markThreadVisited,
-    serverThread?.environmentId,
-    serverThread?.id,
-    serverThread?.latestTurn?.completedAt,
-  ]);
+  useMarkThreadRead({
+    threadKey: serverThread
+      ? scopedThreadKey(scopeThreadRef(serverThread.environmentId, serverThread.id))
+      : null,
+    latestTurn: serverThread?.latestTurn,
+  });
 
   const selectedProviderByThreadId = composerActiveProvider ?? null;
   const threadProvider =

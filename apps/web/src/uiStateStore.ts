@@ -249,6 +249,18 @@ export function markThreadVisited(state: UiState, threadId: string, visitedAt: s
   };
 }
 
+/** True after an explicit "Mark unread", which places the visit just before the completion. */
+export function isThreadMarkedUnread(
+  lastVisitedAt: string | undefined,
+  latestTurnCompletedAt: string | null | undefined,
+): boolean {
+  return (
+    !!lastVisitedAt &&
+    !!latestTurnCompletedAt &&
+    Date.parse(lastVisitedAt) === Date.parse(latestTurnCompletedAt) - 1
+  );
+}
+
 export function markThreadUnread(
   state: UiState,
   threadId: string,

@@ -24,6 +24,7 @@ export type ThreadActionMenuId =
   | "copy-path"
   | "copy-branch"
   | "copy-thread-id"
+  | "archive"
   | "delete";
 
 export interface ThreadActionMenuState {
@@ -33,6 +34,7 @@ export interface ThreadActionMenuState {
   readonly isSnoozed: boolean;
   readonly canSnoozeNow: boolean;
   readonly isRegeneratingTitle: boolean;
+  readonly isRunning: boolean;
   readonly supports: {
     readonly fork?: boolean;
     readonly sideChat?: boolean;
@@ -109,8 +111,14 @@ export function buildThreadActionMenuItems(
     { id: "copy-path", label: "Copy path", icon: "copy" },
     ...(state.branch ? [{ id: "copy-branch" as const, label: "Copy branch", icon: "copy" }] : []),
     { id: "copy-thread-id", label: "Copy thread ID", icon: "copy" },
+    threadArchiveMenuItem(state),
     { id: "delete", label: "Delete", destructive: true, icon: "trash" },
   ];
+}
+
+/** The server refuses to archive a running thread, so the item is not clickable then. */
+export function threadArchiveMenuItem(state: Pick<ThreadActionMenuState, "isRunning">) {
+  return { id: "archive" as const, label: "Archive thread", disabled: state.isRunning };
 }
 
 export function threadWorkspaceMenuItems(

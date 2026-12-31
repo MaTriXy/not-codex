@@ -3177,7 +3177,7 @@
     {
       "sha": "48cba7d93c8c63508f31cce2544d480ace86f929",
       "disposition": "port",
-      "notes": "Port or semantically adapt upstream behavior: fix(web): restore the Archive action in the default sidebar thread menu (#6526)"
+      "notes": "Ported to SidebarV2 and the shared thread action menu: Archive thread honors confirmThreadArchive, is disabled while the thread runs, and moves to the next card. Not Codex also adds an archive button on settled rows, Archive all on the Settled header, and Archive in the multi-select menu (#6526)."
     },
     {
       "sha": "9f26656cb958853f90f7215387d604c098937db8",

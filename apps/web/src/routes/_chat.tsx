@@ -8,7 +8,9 @@ import { openCommandPalette } from "../commandPaletteBus";
 import { useProjects } from "../state/entities";
 import { dispatchPreviewAction } from "../components/preview/previewActionBus";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
+import { readSidebarNewThreadProject } from "../components/sidebar/sidebarNewThreadProject";
 import {
+  requestNewThread,
   startNewLocalThreadFromContext,
   startNewThreadFromContext,
 } from "../lib/chatThreadActions";
@@ -82,19 +84,24 @@ function ChatRouteGlobalShortcuts() {
       if (command === "chat.new") {
         event.preventDefault();
         event.stopPropagation();
-        // Sidebar v2 routes creation through the command palette whenever
-        // there is a real choice to make; v1 (and single-project setups)
-        // keep the immediate contextual create.
-        if (sidebarV2Enabled && projectCount > 1) {
-          openCommandPalette({ open: "new-thread-in" });
-          return;
-        }
-        void startNewThreadFromContext({
+        const context = {
           activeDraftThread,
           activeThread: activeThread ?? undefined,
           defaultProjectRef,
           handleNewThread,
-        });
+        };
+        // Sidebar v2 shares the New thread button's rule; v1 keeps the
+        // immediate contextual create.
+        if (sidebarV2Enabled) {
+          void requestNewThread(context, {
+            shiftKey: false,
+            projectCount,
+            filteredProjectRef: readSidebarNewThreadProject(),
+            openPicker: () => openCommandPalette({ open: "new-thread-in" }),
+          });
+          return;
+        }
+        void startNewThreadFromContext(context);
         return;
       }
 
