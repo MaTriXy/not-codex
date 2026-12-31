@@ -4,9 +4,9 @@ e0806d726e7d0143f59094036b5ced62ea2ec069:apps/server/src/cloud/publicConfig.test
 e0806d726e7d0143f59094036b5ced62ea2ec069:apps/server/src/cloud/publicConfig.test.ts:generic-api-key:70
 e0806d726e7d0143f59094036b5ced62ea2ec069:apps/server/src/cloud/publicConfig.test.ts:generic-api-key:74
 1aacb9ad63bad9152d6767ca885c7352230976d5:apps/server/src/httpResponseErrorGuard.test.ts:generic-api-key:61
-75802051c496458eea36f6a7c1da26d13f65e9c7:apps/mobile-nitro/src/cloud/config.ts:generic-api-key:3
-0202ea0f0dfa7042eae46ffe4145354a3207a84c:scripts/upstream/upstream.test.ts:generic-api-key:60
+2ab862fcb4ebfd575c7ae4cc2228e967c2f5aa20:apps/mobile-nitro/src/cloud/config.ts:generic-api-key:3
+c2f9cae08648c84bf047c74bdc90e2ad9664a5fd:scripts/upstream/upstream.test.ts:generic-api-key:60
 cbf28edc8986f2f3c3fd9281a3edfd0264f59dc1:apps/server/src/httpResponseErrorGuard.test.ts:generic-api-key:61
 8807ce6fb7da963c7e2d206bc9b3045c6f242572:apps/server/src/cloud/CliTokenManager.test.ts:generic-api-key:24
-943f6cc1333152c0304fde82a3a431669db65024:apps/server/src/integrations/loopy/authoring.test.ts:curl-auth-header:77
-1e9c205861e675061606db229963b91218570031:apps/server/src/integrations/loopy/authoring.test.ts:curl-auth-header:65
+f3ce591705ab90a5dae23d87bad656d82e1d6614:apps/server/src/integrations/loopy/authoring.test.ts:curl-auth-header:77
+5ab3ed37a40c99f6edca759d45e70ded84df350c:apps/server/src/integrations/loopy/authoring.test.ts:curl-auth-header:65
