@@ -219,5 +219,9 @@
   {
     "reason": "The exact address of our repository, which npm compares letter by letter, and the pinned loop engine of the integrations.",
     "files": ["apps/server/package.json"]
+  },
+  {
+    "reason": "The single executable loads zod for the loop engine from disk. See apps/server/scripts/loopy-zod.ts.",
+    "files": ["apps/server/vite.config.ts"]
   }
 ]
