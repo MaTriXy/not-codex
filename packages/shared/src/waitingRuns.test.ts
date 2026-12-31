@@ -1,6 +1,11 @@
 import { RunId, ProviderInstanceId, TurnId, ThreadId } from "@notcodex/contracts";
 import { describe, expect, it } from "vite-plus/test";
-import { activeSteerTarget, moveWaitingRun } from "./waitingRuns.ts";
+import {
+  activeSteerTarget,
+  moveWaitingRun,
+  steerBlockReason,
+  waitingTurnHint,
+} from "./waitingRuns.ts";
 
 it("steers only compatible messages on the current Codex session", () => {
   const instanceId = ProviderInstanceId.make("custom-codex");
@@ -94,4 +99,19 @@ describe("moveWaitingRun", () => {
     expect(moveWaitingRun(runs, { runId: a, beforeRunId: other })).toBeNull();
     expect(moveWaitingRun(runs, { runId: other, beforeRunId: null })).toBeNull();
   });
+});
+
+it("names why a queued message waits for its own turn", () => {
+  expect(steerBlockReason("codex", "also check the tests")).toBeNull();
+  expect(steerBlockReason("codex", "use $review")).toBe("skill");
+  expect(steerBlockReason("codex", "/compact")).toBe("command");
+  expect(steerBlockReason("codex", "/compact", true)).toBeNull();
+  expect(steerBlockReason("claudeAgent", "/compact", true)).toBe("command");
+  expect(steerBlockReason("claudeAgent", "/src/file.ts needs a test")).toBeNull();
+  expect(steerBlockReason("opencode", "hello")).toBe("provider");
+
+  expect(waitingTurnHint("skill", 0)).toBe("Sends when this turn ends");
+  expect(waitingTurnHint("command", 2)).toBe("Sends in its own turn");
+  expect(waitingTurnHint("provider", 0)).toBeNull();
+  expect(waitingTurnHint(null, 0)).toBeNull();
 });

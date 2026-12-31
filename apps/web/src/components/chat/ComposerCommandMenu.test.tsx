@@ -33,3 +33,29 @@ it("renders slash skill results with only the skill prefix dimmed", () => {
   expect(markup).not.toContain("font-medium text-muted-foreground");
   expect(markup).not.toContain("<svg");
 });
+
+it("shows the matched part of a slash result in bold", () => {
+  const markup = renderToStaticMarkup(
+    <ComposerCommandMenu
+      items={[
+        {
+          id: "tools:review",
+          type: "provider-slash-command",
+          provider: ProviderDriverKind.make("codex"),
+          command: { name: "tools:Review" },
+          label: "/tools:Review",
+          description: "",
+        },
+      ]}
+      resolvedTheme="dark"
+      isLoading={false}
+      triggerKind="slash-command"
+      activeItemId={null}
+      matchQuery="rev"
+      onHighlightedItemChange={() => {}}
+      onSelect={() => {}}
+    />,
+  );
+
+  expect(markup).toContain('/tools:<strong class="font-semibold">Rev</strong>iew');
+});

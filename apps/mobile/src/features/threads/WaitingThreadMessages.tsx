@@ -4,6 +4,7 @@ import {
   waitingRunEdit,
   type WaitingRunEdit,
 } from "@notcodex/client-runtime/state/threads";
+import { waitingTurnHint } from "@notcodex/shared/waitingRuns";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@notcodex/contracts";
 import {
   type DraftComposerImageAttachment,
@@ -109,6 +110,14 @@ export function WaitingThreadMessages(props: {
     draft && target
       ? waitingRunEdit(draft, currentFiles, props.canEditAttachments, !!props.editModel)
       : null;
+  const renderWaitHint = (messageId: string, index: number) => {
+    const hint = waitingTurnHint(content.get(messageId)?.steerBlock, index);
+    return hint ? (
+      <Text className="max-w-[45%] text-xs text-foreground-muted" numberOfLines={2}>
+        {hint}
+      </Text>
+    ) : null;
+  };
   return (
     <ScrollView
       style={{ maxHeight: editing ? 220 : 120 }}
@@ -291,6 +300,9 @@ export function WaitingThreadMessages(props: {
                   <Text className="text-xs text-foreground">Steer</Text>
                 </Pressable>
               ) : null}
+              {controls?.kind === "hold" && controls.steer && !queueHeld
+                ? renderWaitHint(messageId, index)
+                : null}
               {controls?.kind === "resume" ? (
                 <Pressable
                   accessibilityRole="button"

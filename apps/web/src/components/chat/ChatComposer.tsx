@@ -66,7 +66,6 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
 } from "@notcodex/contracts";
 import {
   connectionStatusText,
@@ -137,7 +136,7 @@ import { ComposerPrimaryActions } from "./ComposerPrimaryActions";
 import { ComposerPendingApprovalPanel } from "./ComposerPendingApprovalPanel";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
 import { ComposerPlanFollowUpBanner } from "./ComposerPlanFollowUpBanner";
-import { resolveComposerMenuActiveItemId } from "./composerMenuHighlight";
+import { composerMenuNeedsChoice, resolveComposerMenuActiveItemId } from "./composerMenuHighlight";
 import { searchSlashCommandItems } from "./composerSlashCommandSearch";
 import {
   getComposerPromptInjectionState,
@@ -147,7 +146,12 @@ import {
 } from "./composerProviderState";
 import { ContextWindowMeter } from "./ContextWindowMeter";
 import { buildExpandedImagePreview, type ExpandedImagePreview } from "./ExpandedImagePreview";
-import { prepareImageForAttachment } from "../../lib/imageCompression";
+import {
+  type PendingComposerImage,
+  prepareComposerImages,
+  reserveComposerImages,
+} from "./composerImageIntake";
+import { ComposerPendingImageTile } from "./ComposerPendingImageTile";
 import { basenameOfPath } from "../../pierre-icons";
 import { cn, randomUUID } from "~/lib/utils";
 import { Separator } from "../ui/separator";
@@ -702,10 +706,21 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   // Store subscriptions (prompt / images / terminal contexts)
   // ------------------------------------------------------------------
   const composerDraft = useComposerThreadDraft(composerDraftTarget);
+  // The ref guards sends and attachment slots synchronously. The state shows the
+  // tiles, and names the thread because the user may switch while images prepare.
   const pendingImageCompressionsRef = useRef<Map<ThreadId, number>>(new Map());
+  const [pendingComposerImages, setPendingComposerImages] = useState<
+    ReadonlyArray<PendingComposerImage & { readonly threadId: ThreadId }>
+  >([]);
   const prompt = composerDraft.prompt;
   const composerImages = composerDraft.images;
   const composerFiles = composerDraft.files;
+  // The draft store can render a ready image just before its reservation clears.
+  const pendingImageTiles = pendingComposerImages.filter(
+    (pending) =>
+      pending.threadId === activeThreadId &&
+      !composerImages.some((image) => image.id === pending.id),
+  );
   const composerTerminalContexts = composerDraft.terminalContexts;
   const composerElementContexts = composerDraft.elementContexts;
   const composerPreviewAnnotations = composerDraft.previewAnnotations;
@@ -750,7 +765,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
   const setComposerDraftPrompt = useComposerDraftStore((store) => store.setPrompt);
   const addComposerDraftImage = useComposerDraftStore((store) => store.addImage);
-  const addComposerDraftImages = useComposerDraftStore((store) => store.addImages);
   const removeComposerDraftImage = useComposerDraftStore((store) => store.removeImage);
   const addComposerDraftFiles = useComposerDraftStore((store) => store.addFiles);
   const removeComposerDraftFile = useComposerDraftStore((store) => store.removeFile);
@@ -1297,18 +1311,21 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerMenuSearchKey = composerTrigger
     ? `${composerTrigger.kind}:${composerTrigger.query.trim().toLowerCase()}`
     : null;
+  const composerMenuRequiresChoice = composerMenuNeedsChoice(composerTrigger);
   const activeComposerMenuItem = useMemo(() => {
     const activeItemId = resolveComposerMenuActiveItemId({
       items: composerMenuItems,
       highlightedItemId: composerHighlightedItemId,
       currentSearchKey: composerMenuSearchKey,
       highlightedSearchKey: composerHighlightedSearchKey,
+      needsChoice: composerMenuRequiresChoice,
     });
     return composerMenuItems.find((item) => item.id === activeItemId) ?? null;
   }, [
     composerHighlightedItemId,
     composerHighlightedSearchKey,
     composerMenuItems,
+    composerMenuRequiresChoice,
     composerMenuSearchKey,
   ]);
 
@@ -1443,13 +1460,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     [composerDraftTarget, addComposerDraftImage],
   );
 
-  const addComposerImagesToDraft = useCallback(
-    (images: ComposerImageAttachment[]) => {
-      addComposerDraftImages(composerDraftTarget, images);
-    },
-    [composerDraftTarget, addComposerDraftImages],
-  );
-
   const addComposerFilesToDraft = useCallback(
     (files: ComposerFileAttachment[]) => {
       addComposerDraftFiles(composerDraftTarget, files);
@@ -1541,6 +1551,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       highlightedItemId: composerHighlightedItemId,
       currentSearchKey: composerMenuSearchKey,
       highlightedSearchKey: composerHighlightedSearchKey,
+      needsChoice: composerMenuRequiresChoice,
     });
     setComposerHighlightedItemId((existing) =>
       existing === nextActiveItemId ? existing : nextActiveItemId,
@@ -1553,6 +1564,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     composerHighlightedSearchKey,
     composerMenuItems,
     composerMenuOpen,
+    composerMenuRequiresChoice,
     composerMenuSearchKey,
   ]);
 
@@ -2116,7 +2128,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     const menuIsActive = composerMenuOpenRef.current || trigger !== null;
     if (menuIsActive) {
       const currentItems = composerMenuItemsRef.current;
-      const selectedItem = activeComposerMenuItemRef.current ?? currentItems[0];
+      const needsChoice = composerMenuNeedsChoice(trigger);
+      const selectedItem =
+        activeComposerMenuItemRef.current ?? (needsChoice ? undefined : currentItems[0]);
       if (key === "ArrowDown" && currentItems.length > 0) {
         nudgeComposerMenuHighlight("ArrowDown");
         return true;
@@ -2127,6 +2141,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       }
       if ((key === "Enter" || key === "Tab") && selectedItem) {
         onSelectComposerItem(selectedItem);
+        return true;
+      }
+      // Keep the menu open: a stray Enter on a bare slash must not send or run anything.
+      if (needsChoice && !event.shiftKey && currentItems.length > 0) {
         return true;
       }
     }
@@ -2249,56 +2267,30 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
     if (acceptedImages.length === 0) return;
 
-    pendingImageCompressionsRef.current.set(threadId, pendingCount + acceptedImages.length);
-    try {
-      const nextImages: ComposerImageAttachment[] = [];
-      let compressionError: string | null = null;
-      for (const file of acceptedImages) {
-        // Images over the wire cap are downscaled to fit rather than
-        // refused; files already within it pass through byte-for-byte.
-        const compressed = await prepareImageForAttachment(
-          file,
-          PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
-        );
-        if (!compressed.ok) {
-          compressionError =
-            compressed.reason === "unreadable"
-              ? `'${file.name}' could not be read as an image.`
-              : `'${file.name}' is too large to attach, even after compression.`;
-          continue;
+    const reservedImages = reserveComposerImages(acceptedImages);
+    pendingImageCompressionsRef.current.set(threadId, pendingCount + reservedImages.length);
+    setPendingComposerImages((current) => [
+      ...current,
+      ...reservedImages.map(({ id, name }) => ({ id, name, threadId })),
+    ]);
+    const compressionError = await prepareComposerImages(reservedImages, {
+      onReady: addComposerImage,
+      onSettled: ({ id }) => {
+        const remaining = (pendingImageCompressionsRef.current.get(threadId) ?? 0) - 1;
+        if (remaining > 0) {
+          pendingImageCompressionsRef.current.set(threadId, remaining);
+        } else {
+          pendingImageCompressionsRef.current.delete(threadId);
         }
-        const attachmentFile = compressed.file;
-        const previewUrl = URL.createObjectURL(attachmentFile);
-        nextImages.push({
-          type: "image",
-          id: randomUUID(),
-          name: attachmentFile.name || "image",
-          mimeType: attachmentFile.type,
-          sizeBytes: attachmentFile.size,
-          previewUrl,
-          file: attachmentFile,
-        });
-      }
-      if (nextImages.length === 1 && nextImages[0]) {
-        addComposerImage(nextImages[0]);
-      } else if (nextImages.length > 1) {
-        addComposerImagesToDraft(nextImages);
-      }
-      // Only failures are reported here. Success must not pass `null`: by
-      // now other work (a failed send, an overlapping paste) may have set a
-      // thread error this call knows nothing about, and clearing it would
-      // swallow that message.
-      if (compressionError !== null) {
-        setThreadError(threadId, compressionError);
-      }
-    } finally {
-      const remaining =
-        (pendingImageCompressionsRef.current.get(threadId) ?? 0) - acceptedImages.length;
-      if (remaining > 0) {
-        pendingImageCompressionsRef.current.set(threadId, remaining);
-      } else {
-        pendingImageCompressionsRef.current.delete(threadId);
-      }
+        setPendingComposerImages((current) => current.filter((image) => image.id !== id));
+      },
+    });
+    // Only failures are reported here. Success must not pass `null`: by
+    // now other work (a failed send, an overlapping paste) may have set a
+    // thread error this call knows nothing about, and clearing it would
+    // swallow that message.
+    if (compressionError !== null) {
+      setThreadError(threadId, compressionError);
     }
   };
 
@@ -2972,12 +2964,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     resolvedTheme={resolvedTheme}
                     isLoading={isComposerMenuLoading}
                     triggerKind={composerTriggerKind}
-                    groupSlashCommandSections={
-                      composerTrigger?.kind === "slash-command" &&
-                      composerTrigger.query.trim().length === 0
-                    }
+                    groupSlashCommandSections={composerMenuRequiresChoice}
                     emptyStateText={composerMenuEmptyState}
                     activeItemId={activeComposerMenuItem?.id ?? null}
+                    matchQuery={
+                      composerTrigger?.kind === "slash-command" ? composerTrigger.query : ""
+                    }
                     onHighlightedItemChange={onComposerMenuItemHighlighted}
                     onSelect={onSelectComposerItem}
                   />
@@ -3044,10 +3036,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             {!isComposerCollapsedMobile &&
               !isComposerApprovalState &&
               pendingUserInputs.length === 0 &&
-              composerImages.some(
-                (image) =>
-                  !composerPreviewAnnotations.some((annotation) => annotation.id === image.id),
-              ) && (
+              (pendingImageTiles.length > 0 ||
+                composerImages.some(
+                  (image) =>
+                    !composerPreviewAnnotations.some((annotation) => annotation.id === image.id),
+                )) && (
                 <div className="mb-3 flex flex-wrap gap-2">
                   {composerImages
                     .filter(
@@ -3155,6 +3148,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                         </div>
                       );
                     })}
+                  {pendingImageTiles.map((image) => (
+                    <ComposerPendingImageTile key={image.id} name={image.name} />
+                  ))}
                 </div>
               )}
 

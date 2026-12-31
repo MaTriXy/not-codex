@@ -64,6 +64,53 @@ export function formatProviderSkillInstallSource(
   return null;
 }
 
+// Name tiers are far apart, so position and length costs never lift a worse kind
+// of match over a better one, and no description outranks a name.
+const NAME_TIER = 10_000;
+const FUZZY_NAME_SCORE = 4 * NAME_TIER;
+const DESCRIPTION_SCORE = 5 * NAME_TIER;
+
+/** Scores a command or skill name. The part after a plugin prefix counts as a name too. */
+export function scoreCommandName(name: string, query: string): number | null {
+  const score = (value: string) =>
+    scoreQueryMatch({
+      value,
+      query,
+      exactBase: 0,
+      prefixBase: NAME_TIER,
+      boundaryBase: 2 * NAME_TIER,
+      includesBase: 3 * NAME_TIER,
+      fuzzyBase: FUZZY_NAME_SCORE,
+      boundaryMarkers: [" ", ":", "-", "_", "/"],
+    });
+  const full = score(name);
+  const separator = name.lastIndexOf(":");
+  const unprefixed = separator === -1 ? null : score(name.slice(separator + 1));
+  if (unprefixed === null) return full;
+  return full === null ? unprefixed + 1 : Math.min(full, unprefixed + 1);
+}
+
+/** Scores text about a command, always behind any name match. A lower rank wins ties. */
+export function scoreCommandDescription(
+  description: string,
+  query: string,
+  rank = 0,
+): number | null {
+  const base = DESCRIPTION_SCORE + rank * 10;
+  return scoreQueryMatch({
+    value: description,
+    query,
+    exactBase: base,
+    prefixBase: base + 2,
+    boundaryBase: base + 4,
+    includesBase: base + 6,
+  });
+}
+
+/** Whether the query appears in the name itself, not only as scattered letters. */
+export const isDirectNameScore = (score: number) => score < FUZZY_NAME_SCORE;
+export const isDescriptionScore = (score: number) => score >= DESCRIPTION_SCORE;
+
 function scoreProviderSkill(skill: ServerProviderSkill, query: string): number | null {
   query = query.normalize("NFC");
   const normalizedName = skill.name.normalize("NFC").toLowerCase();
@@ -72,49 +119,13 @@ function scoreProviderSkill(skill: ServerProviderSkill, query: string): number |
   const normalizedDescription = skill.description?.normalize("NFC").toLowerCase() ?? "";
   const normalizedScope = skill.scope?.normalize("NFC").toLowerCase() ?? "";
 
+  const labelScore = scoreCommandName(normalizedLabel, query);
   const scores = [
-    scoreQueryMatch({
-      value: normalizedName,
-      query,
-      exactBase: 0,
-      prefixBase: 2,
-      boundaryBase: 4,
-      includesBase: 6,
-      fuzzyBase: 100,
-      boundaryMarkers: ["-", "_", "/"],
-    }),
-    scoreQueryMatch({
-      value: normalizedLabel,
-      query,
-      exactBase: 1,
-      prefixBase: 3,
-      boundaryBase: 5,
-      includesBase: 7,
-      fuzzyBase: 110,
-    }),
-    scoreQueryMatch({
-      value: normalizedShortDescription,
-      query,
-      exactBase: 20,
-      prefixBase: 22,
-      boundaryBase: 24,
-      includesBase: 26,
-    }),
-    scoreQueryMatch({
-      value: normalizedDescription,
-      query,
-      exactBase: 30,
-      prefixBase: 32,
-      boundaryBase: 34,
-      includesBase: 36,
-    }),
-    scoreQueryMatch({
-      value: normalizedScope,
-      query,
-      exactBase: 40,
-      prefixBase: 42,
-      includesBase: 44,
-    }),
+    scoreCommandName(normalizedName, query),
+    labelScore === null ? null : labelScore + 1,
+    scoreCommandDescription(normalizedShortDescription, query),
+    scoreCommandDescription(normalizedDescription, query, 1),
+    scoreCommandDescription(normalizedScope, query, 2),
   ].filter((score): score is number => score !== null);
 
   if (scores.length === 0) {

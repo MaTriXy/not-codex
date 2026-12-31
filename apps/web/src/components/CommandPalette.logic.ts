@@ -101,6 +101,20 @@ export function buildProjectActionItems(input: {
   }));
 }
 
+/** The current choice stays first, so Enter still starts a thread where the user already is. */
+export function orderNewThreadInItems<T extends { readonly value: string }>(input: {
+  projectItems: ReadonlyArray<T>;
+  scratchItems: ReadonlyArray<T>;
+  currentValue: string | null;
+}): T[] {
+  const isCurrent = (item: T) => item.value === input.currentValue;
+  const items = [...input.scratchItems, ...input.projectItems];
+  const current = items.filter(isCurrent);
+  // Without a current project, the first project keeps the Enter key.
+  const lead = current.length > 0 ? current : input.projectItems.slice(0, 1);
+  return [...lead, ...items.filter((item) => !lead.includes(item))];
+}
+
 export type BuildThreadActionItemsThread = Pick<
   SidebarThreadSummary,
   | "archivedAt"
