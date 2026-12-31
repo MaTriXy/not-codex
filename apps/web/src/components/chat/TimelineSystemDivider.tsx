@@ -39,12 +39,7 @@ export function TimelineSystemDivider(props: {
     >
       <span className="max-w-full shrink-0">{props.label}</span>
       {props.detail ? (
-        <span
-          className={cn(
-            "min-w-0 opacity-70",
-            inlineDetail ? "inline-flex items-center" : "truncate",
-          )}
-        >
+        <span className={cn("min-w-0", inlineDetail ? "inline-flex items-center" : "truncate")}>
           {props.detail}
         </span>
       ) : null}

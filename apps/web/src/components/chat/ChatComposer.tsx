@@ -405,6 +405,7 @@ import {
   canComposerRestOnOneLine,
   ONE_LINE_COMPOSER_CLASS,
   useComposerOneLine,
+  useShortComposerHint,
 } from "./composerOneLine";
 import { useComposerRestingTransition } from "./useComposerRestingTransition";
 import {
@@ -5178,6 +5179,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     prompt,
     surfaceRef: composerSurfaceRef,
   });
+  const hintIsShort = useShortComposerHint(composerSurfaceRef, composerOnOneLine);
   // Resolved outside the footer's JSX: inline, the prompt becomes a dependency of the whole footer and every typed character rebuilds it.
   const alternateSendShortcutLabel = shortcutLabelForCommand(
     keybindings,
@@ -5558,7 +5560,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                             ? gt`Choose a project above to start a thread`
                             : showProviderUnavailable
                               ? gt`Enable a provider in Settings to send a message`
-                              : (offeredPromptSuggestion ?? m(DEFAULT_COMPOSER_PLACEHOLDER))
+                              : (offeredPromptSuggestion ??
+                                (hintIsShort
+                                  ? gt`Ask anything...`
+                                  : m(DEFAULT_COMPOSER_PLACEHOLDER)))
                     }
                     offerId={offer?.runId ?? null}
                     placeholderSuffix={

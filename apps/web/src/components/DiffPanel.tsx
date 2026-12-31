@@ -1399,13 +1399,19 @@ export default function DiffPanel({
   // Two pickers leave no room for these in a phone-width panel, where a split view cannot fit anyway.
   const hasRepositoryPicker =
     repositorySections.length > 0 || (isGitSelection && gitRepositories.length > 0);
-  const narrowHeaderHidden = hasRepositoryPicker ? "@max-[30rem]/diff-header:hidden" : undefined;
+  const narrowHeaderHidden = hasRepositoryPicker
+    ? "@max-[30rem]/diff-header:hidden"
+    : "@max-[24rem]/diff-header:hidden";
   const headerRow = (
     <>
       <div
         className={cn(
           "@container/diff-refs flex min-w-0 flex-1 items-center gap-3 [-webkit-app-region:no-drag]",
-          hasRepositoryPicker && (canSelectBranchBase ? "basis-64" : "basis-40"),
+          hasRepositoryPicker
+            ? canSelectBranchBase
+              ? "basis-64"
+              : "basis-40"
+            : canSelectBranchBase && "@max-[24rem]/diff-header:basis-64",
         )}
       >
         <DropdownMenu
@@ -1419,7 +1425,7 @@ export default function DiffPanel({
             className={cn(
               "max-w-full",
               headerCommitSha !== null && "min-w-0 shrink",
-              hasRepositoryPicker && "min-w-14 shrink",
+              hasRepositoryPicker && "min-w-20 shrink",
             )}
             aria-label={gt`Diff scope: ${{ scope: selectedScopeLabel }}`}
             data-workspace-focus-default
