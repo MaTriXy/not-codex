@@ -12,6 +12,7 @@ const budgets = new Map([
   ["scheduled-tasks.webp", 180_000],
   ["loopy-authoring.webp", 180_000],
   ["loopy-run.webp", 180_000],
+  ["security-scan.webp", 180_000],
   ["mobile-run.webp", 120_000],
 ]);
 
@@ -24,6 +25,7 @@ const requiredSourceText = [
   "Pi",
   "Scheduled tasks",
   "Monkey D. Loopy",
+  "Open Kritt is a separate program under AGPL-3.0",
   "Signed packages and a hosted app are not available yet",
   "support@notcodex.bpro.dev",
   "privacy@notcodex.bpro.dev",

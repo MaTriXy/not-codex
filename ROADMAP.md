@@ -9,13 +9,14 @@ provider-neutral product over a large feature count.
   [docs/upstream](./docs/upstream/README.md).
 - Provider-neutral threads, durable orchestration, approvals, terminals and previews.
 - Scheduled tasks, also started by webhooks. They replace the earlier Automations.
+- Loops with Monkey D. Loopy, and security scans with an Open Kritt server that you run. See
+  [Integrations](./docs/user/integrations.md).
 - Git branches, worktrees, checkpoints, diffs, review flows and source-control publication.
 - Desktop, web and mobile source clients, including optional self-operated remote-connectivity code.
 - No telemetry unless you switch it on and name a receiver.
 
 ## Next
 
-- Loopy and Open Kritt from the earlier Not Codex app, as separate modules.
 - Reproducible release, update, signing and Connect setup for independent deployments.
 - Signed packages, only after signing, update metadata and cross-platform smoke tests work.
 

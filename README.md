@@ -40,6 +40,10 @@ different. Not Codex gives them one predictable product surface without hiding w
   failures are represented in one durable orchestration model.
 - **Scheduled tasks**: run a prompt once, on a schedule or from a webhook, and read the result as a normal
   thread.
+- **Loops with limits**: describe a loop of agent steps in YAML, check it, then run it with
+  [Monkey D. Loopy](./docs/user/integrations.md#monkey-d-loopy). Each step is a normal thread.
+- **Security scans**: connect an [Open Kritt](./docs/user/integrations.md#open-kritt) server that you run,
+  read its findings and start a fix in a new worktree.
 - **Desktop, web, and mobile surfaces**: work locally, connect remotely, and follow active work from
   another device.
 - **Built for failure**: ordered transports, reconnect recovery, persisted projections, and explicit
@@ -160,8 +164,8 @@ Read the [architecture overview](./docs/internals/01_architecture.md),
 
 Not Codex moved to a new base in December 2026: a pinned snapshot of T3 Code with our identity on top.
 [Scheduled tasks](./docs/user/project-settings.md#scheduled-tasks-and-webhooks) replace the earlier
-Automations. Two integrations of the earlier app are moving to the new base as our own modules: Loopy and
-Open Kritt. The new version does not import the threads or settings of the earlier app, see
+Automations. [Two integrations](./docs/user/integrations.md) of the earlier app are part of the new one:
+Loopy and Open Kritt. The new version does not import the threads or settings of the earlier app, see
 [Data of the earlier app](./docs/user/updating.md#data-of-the-earlier-not-codex-app). See the
 [roadmap](./ROADMAP.md).
 

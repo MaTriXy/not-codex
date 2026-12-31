@@ -42,7 +42,7 @@ const workspaceFeatures = [
   {
     number: "04",
     title: "A calmer task list",
-    body: "Pin, snooze, settle, archive, and search threads, so that finished work leaves the list and open work stays in view.",
+    body: "Child threads stay under their parent. Pin, snooze, settle, archive, and search threads, so that finished work leaves the list and open work stays in view.",
   },
   {
     number: "05",
@@ -82,10 +82,17 @@ const scheduledTaskFeatures = [
 ] as const;
 
 const loopyFeatures = [
-  ["Author with context", "Expose verified context, recipes, and inference to supported coding agents."],
-  ["Validate before execution", "Check specifications, effects, limits, and dry-run behavior before a run starts."],
-  ["Bound the loop", "Set iteration and time limits instead of relying on an open-ended prompt."],
-  ["Recover deliberately", "Persist receipts so runs can be inspected, cancelled, resumed, or retried after interruption."],
+  ["Write it your way", "Edit the loop in YAML, begin from a recipe, or let an agent draft it. An agent can check a loop, but only you can start it."],
+  ["Check before you run", "The check uses pretend steps. It starts no agent and no command, and it names each step that cannot run."],
+  ["Set the limits", "Limit the rounds, the tokens, and the time for one step instead of relying on an open-ended prompt."],
+  ["Continue after a stop", "If the server stops, continue the run from the last finished step. You can also stop a run or run it again."],
+] as const;
+
+const securityFeatures = [
+  ["Choose the code", "Scan a commit from GitHub, or a copy of the files as they are now. For a copy, you see the file list first."],
+  ["Read the finding", "See the explanation, the place in the code, and an example of a bad input. A model wrote it, so check it."],
+  ["Start a fix", "An agent works in a new worktree at the scanned commit. It does not commit or push."],
+  ["Check the fix", "Scan again and see which problems are still there and which were not found again."],
 ] as const;
 
 const trustRows = [
@@ -99,7 +106,7 @@ const trustRows = [
 
 <Layout
   title="Not Codex: the control plane for coding agents"
-  description="Run Codex, Claude Code, OpenCode, Pi, and other coding agents, scheduled tasks, and bounded agent loops from one local-first workspace."
+  description="Run Codex, Claude Code, OpenCode, Pi, and other coding agents, scheduled tasks, agent loops with limits, and security scans from one local-first workspace."
 >
   <section class="hero">
     <div class="container hero__copy">
@@ -107,8 +114,8 @@ const trustRows = [
       <h1>Your agents can move fast.<br /><span>You can still see everything.</span></h1>
       <p class="hero__lede">
         Not Codex brings Codex, Claude Code, Grok Build, OpenCode, Pi, and other agents into one governed
-        workspace for interactive sessions, repository workflows, scheduled tasks, and bounded agent
-        loops.
+        workspace for interactive sessions, repository workflows, scheduled tasks, agent loops with
+        limits, and security scans.
       </p>
       <div class="hero__actions">
         <a
@@ -255,8 +262,8 @@ const trustRows = [
         <p class="eyebrow">One execution model</p>
         <h2>Different agents. The same clear path to review.</h2>
         <p>
-          Interactive sessions, scheduled tasks, and Loopy specifications all enter the ordinary Not
-          Codex harness. That keeps approvals and repository safeguards in the path regardless of how
+          Interactive sessions, scheduled tasks, and each step of a Loopy loop are ordinary Not Codex
+          threads. That keeps approvals and repository safeguards in the path regardless of how
           work begins.
         </p>
       </header>
@@ -302,19 +309,18 @@ const trustRows = [
     <div class="container">
       <header class="section-heading section-heading--wide">
         <p class="eyebrow">Monkey D. Loopy</p>
-        <h2>When a prompt needs a bounded, verifiable loop.</h2>
+        <h2>When one prompt is not enough, run a loop with limits.</h2>
         <p>
-          Author and inspect a structured loop, validate its control flow, then execute every agent
-          step through a normal Not Codex thread. Verification checks the specification and mocked
-          effects; it does not certify model quality.
+          Describe the steps, check them, then run each agent step as a normal Not Codex thread. The
+          check looks at the loop and its limits. It does not judge the quality of a model.
         </p>
       </header>
 
       <div class="loopy__authoring">
         <ProductFrame
           src="/product/loopy-authoring.webp"
-          label="Loopy / author and validate"
-          alt="Not Codex Loopy authoring screen showing a bounded YAML specification and validation controls."
+          label="Settings / Loopy"
+          alt="Not Codex integration settings with a checked Loopy loop in YAML and the choices for a run."
         />
         <dl class="lined-features lined-features--light">
           {loopyFeatures.map(([title, body], index) => (
@@ -326,24 +332,55 @@ const trustRows = [
         </dl>
       </div>
 
-      <div class="loopy__receipt">
+      <div class="loopy__run">
         <div class="section-copy">
-          <p class="eyebrow">Durable run receipt</p>
+          <p class="eyebrow">Integration runs</p>
           <h3>Follow the loop without losing the thread.</h3>
           <p class="section-lede">
-            Each run has an environment-scoped receipt with status, bounded progress, timestamps,
-            the underlying session, and explicit cancel, resume, or retry controls.
+            Each run shows its state, its threads, its history, and its result. Stop, continue, or
+            run again from the same page.
           </p>
           <aside class="honesty-note" role="note">
-            This synthetic capture shows a completed bounded run and its persisted receipt. It is
-            product evidence, not a claim that every model response or external service will succeed.
+            This picture shows a finished run with a demo agent and example data. It does not promise
+            that every model or service gives a good answer.
           </aside>
         </div>
         <ProductFrame
           src="/product/loopy-run.webp"
-          label="Loopy / durable run receipt"
-          alt="Not Codex Loopy run screen showing a completed durable receipt and persisted runtime details."
+          label="Integration runs / Loopy"
+          alt="Not Codex integration runs page showing a finished Loopy run with its result, threads, and history."
         />
+      </div>
+    </div>
+  </section>
+
+  <section id="security-scans" class="section security-scans">
+    <div class="container split split--media-first">
+      <ProductFrame
+        src="/product/security-scan.webp"
+        label="Security / scan of a commit"
+        alt="Not Codex security page showing a second scan that did not find the earlier problem again, and two new findings."
+      />
+      <div class="section-copy">
+        <p class="eyebrow">Open Kritt</p>
+        <h2>From a finding to a checked fix.</h2>
+        <p class="section-lede">
+          Connect an Open Kritt server that you run, and scan a project for security problems.
+        </p>
+        <dl class="lined-features">
+          {securityFeatures.map(([title, body], index) => (
+            <div>
+              <dt><span>{String(index + 1).padStart(2, "0")}</span>{title}</dt>
+              <dd>{body}</dd>
+            </div>
+          ))}
+        </dl>
+        <aside class="honesty-note honesty-note--light" role="note">
+          Open Kritt is a separate program under AGPL-3.0, and Not Codex is not affiliated with its
+          makers. Not Codex works with version 1.2.0 only. Open Kritt sends your code to the model
+          provider that you set in it. A scan without findings does not prove that code is safe. The
+          picture uses example data.
+        </aside>
       </div>
     </div>
   </section>
@@ -857,7 +894,7 @@ const trustRows = [
     color: #aaa89f;
   }
 
-  .loopy__receipt {
+  .loopy__run {
     display: grid;
     align-items: center;
     grid-template-columns: minmax(320px, 4fr) minmax(0, 8fr);
@@ -873,6 +910,10 @@ const trustRows = [
     background: rgba(239, 90, 54, 0.08);
     color: #b7b4aa;
     font-size: 0.84rem;
+  }
+
+  .honesty-note--light {
+    color: var(--ink-muted);
   }
 
   .mobile__grid {
@@ -995,7 +1036,7 @@ const trustRows = [
     .section-heading,
     .providers__showcase,
     .loopy__authoring,
-    .loopy__receipt,
+    .loopy__run,
     .mobile__grid,
     .trust__grid,
     .final-cta__inner {
@@ -1011,11 +1052,11 @@ const trustRows = [
     }
 
     .loopy__authoring,
-    .loopy__receipt {
+    .loopy__run {
       gap: 54px;
     }
 
-    .loopy__receipt .section-copy {
+    .loopy__run .section-copy {
       max-width: 720px;
     }
 
