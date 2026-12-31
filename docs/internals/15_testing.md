@@ -39,8 +39,7 @@ boundary tests. Use PascalCase for shared fixtures and suites.
 - Keep multi-step specs and `[#NNNN]` regressions together in `stories/<Domain>.story.ts`.
 - Keep provider transcripts in `testkit/fixtures/` and suites in `replays/<Provider>.replay.test.ts`.
   [Testkit](../../apps/server/testkit) contains reusable infrastructure only. Never put tests there.
-- [CI](../../.github/workflows/ci.yml) runs the [wire and SQL benchmarks](../../apps/server/benchmarks).
-  [Thread Transfer Report](../../.github/workflows/thread-transfer-report.yml) posts results on PRs.
+- Our CI does not run the [wire and SQL benchmarks](../../apps/server/benchmarks).
   Run `vp run report:wire run --out /tmp/wire.json` for local wire checks.
 
 ## Waiting for work

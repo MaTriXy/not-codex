@@ -1,18 +1,12 @@
+import { holdsEarlierData } from "@notcodex/shared/earlierData";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as CliError from "effect/cli/CliError";
 
-/**
- * The earlier Not Codex app also wrote `state.sqlite`, with other migrations under the same numbers,
- * and settings and secrets under the same names. Importing it copies a part, or breaks the copy.
- */
+/** Stops a command before it reads or writes the data of the earlier app. */
 export const refuseEarlierData = Effect.fn("refuseEarlierData")(function* (stateDir: string) {
-  const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const exists = (name: string) =>
-    fs.exists(path.join(stateDir, name)).pipe(Effect.orElseSucceed(() => false));
-  if ((yield* exists("statev2.sqlite")) || !(yield* exists("state.sqlite"))) return;
+  if (!holdsEarlierData(stateDir)) return;
   return yield* new CliError.UserError({
     cause: [
       `The folder ${stateDir} holds the data of an earlier Not Codex app. This version cannot read that data and did not change it.`,

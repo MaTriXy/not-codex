@@ -8,6 +8,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
 import { resolveCliAuthConfig } from "../cli/config.ts";
+import { resolveSettingsPaths } from "../cli/theme.ts";
 
 const resolve = (baseDir: string) =>
   resolveCliAuthConfig({ baseDir: Option.some(baseDir) }, Option.none());
@@ -24,10 +25,15 @@ it.layer(Layer.merge(NodeServices.layer, NetService.layer))("refuseEarlierData",
       yield* fs.writeFileString(path.join(stateDir, "settings.json"), "{}");
       const before = yield* fs.readDirectory(baseDir, { recursive: true });
 
-      const error = yield* Effect.flip(resolve(baseDir));
-
-      assert.include(String(error.cause), "holds the data of an earlier Not Codex app");
-      assert.include(String(error.cause), stateDir);
+      // The theme command writes settings.json without a server, so it has its own check.
+      for (const command of [
+        Effect.asVoid(resolve(baseDir)),
+        Effect.asVoid(resolveSettingsPaths(Option.some(baseDir))),
+      ]) {
+        const { cause } = yield* Effect.flip(command);
+        assert.include(String(cause), "holds the data of an earlier Not Codex app");
+        assert.include(String(cause), stateDir);
+      }
       assert.deepEqual(yield* fs.readDirectory(baseDir, { recursive: true }), before);
     }).pipe(Effect.scoped),
   );

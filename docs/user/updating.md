@@ -70,7 +70,7 @@ If the error gives a `notcodex service restart` command, run it on the host incl
 Versions before the new base kept their data in the same folder, `~/.notcodex/userdata`. This version cannot read it and imports nothing from it. If it finds that data, it stops with a message and changes nothing.
 
 - **Start with an empty app**: Quit Not Codex and rename the folder, for example `mv ~/.notcodex/userdata ~/.notcodex/userdata-old`. Then start again.
-- **Keep both apps**: Set `NOT_CODEX_HOME` to another folder for this version.
+- **Keep both apps**: Set `NOT_CODEX_HOME` to another folder for this version. An app icon does not read your shell files, so start the desktop app from a terminal where the variable is set.
 
 Your repositories are not in that folder. To read an old transcript, open the renamed database read-only:
 

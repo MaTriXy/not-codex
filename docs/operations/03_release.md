@@ -68,7 +68,7 @@ The server is in `resources/server.asar`. Native modules and large web assets ar
 
 ## Data of the earlier app
 
-The app before the new base also used `~/.notcodex`. The server stops when the folder holds `state.sqlite` but no `statev2.sqlite`, and changes nothing in it (`apps/server/src/persistence/refuseEarlierData.ts`). Users see [what to do](../user/updating.md#data-of-the-earlier-not-codex-app). Mention this in the notes of the first release.
+The app before the new base also used `~/.notcodex`. When the folder holds `state.sqlite` but no `statev2.sqlite` (`packages/shared/src/earlierData.ts`), the server and the commands stop with a message, and the desktop app shows a window and quits. They change nothing in the folder. Users see [what to do](../user/updating.md#data-of-the-earlier-not-codex-app). Mention this in the notes of the first release.
 
 ## Credentials
 

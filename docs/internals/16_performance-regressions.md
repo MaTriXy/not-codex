@@ -13,7 +13,7 @@ Use each runner's `--help` for cases.
 ## Wire and payload budgets
 
 Capture both checkouts for stream, schema, sync or subscription changes.
-[CI](../../.github/workflows/ci.yml) runs the checks. [The reporter](../../.github/workflows/thread-transfer-report.yml) posts results.
+Our CI does not run these checks. Run them on your machine:
 
 ```sh
 vp run report:wire run --out /tmp/before.json
