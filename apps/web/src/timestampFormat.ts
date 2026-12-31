@@ -91,6 +91,26 @@ export function formatShortTimestamp(isoDate: string, timestampFormat: Timestamp
   return getTimestampFormatter(timestampFormat, false).format(date);
 }
 
+const upcomingDayFormatter = new Intl.DateTimeFormat(undefined, {
+  weekday: "short",
+  month: "short",
+  day: "numeric",
+});
+
+/** Such as `3:40 PM` today, or `Mon, Jan 4, 3:40 PM` on another day. */
+export function formatUpcomingTimestamp(
+  isoDate: string,
+  timestampFormat: TimestampFormat,
+  nowMs: number,
+): string {
+  const date = parseTimestampDate(isoDate);
+  if (!date) return "";
+  const time = formatShortTimestamp(isoDate, timestampFormat);
+  return date.toDateString() === new Date(nowMs).toDateString()
+    ? time
+    : `${upcomingDayFormatter.format(date)}, ${time}`;
+}
+
 /**
  * Format a relative time string from an ISO date.
  * Returns `{ value: "20s", suffix: "ago" }` or `{ value: "just now", suffix: null }`

@@ -113,6 +113,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   threadTitleRegeneration: Schema.optionalKey(Schema.Boolean),
   /** Server persists a pull request reference on thread.meta.update. */
   threadPullRequestLinking: Schema.optionalKey(Schema.Boolean),
+  /** Server streams the latest usage limits of each provider instance. */
+  providerUsageLimits: Schema.optionalKey(Schema.Boolean),
   /** Absent on servers that must be relaunched manually. */
   serverSelfUpdate: Schema.optionalKey(ServerSelfUpdateCapability),
   /** Server can stream update progress before the connection restarts. */

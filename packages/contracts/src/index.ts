@@ -33,4 +33,5 @@ export * from "./review.ts";
 export * from "./preview.ts";
 export * from "./previewAutomation.ts";
 export * from "./usage.ts";
+export * from "./providerUsageLimits.ts";
 export * from "./rpc.ts";

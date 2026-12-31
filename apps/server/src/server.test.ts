@@ -137,6 +137,7 @@ import { SqlitePersistenceMemory } from "./persistence/Layers/Sqlite.ts";
 import { PersistenceSqlError } from "./persistence/Errors.ts";
 import { ProviderService } from "./provider/Services/ProviderService.ts";
 import * as ProviderRegistry from "./provider/Services/ProviderRegistry.ts";
+import * as ProviderUsageLimits from "./provider/ProviderUsageLimits.ts";
 import { makeManualOnlyProviderMaintenanceCapabilities } from "./provider/providerMaintenance.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
@@ -450,6 +451,7 @@ const buildAppUnderTest = (options?: {
   layers?: {
     keybindings?: Partial<Keybindings.Keybindings["Service"]>;
     providerService?: Partial<ProviderService["Service"]>;
+    providerUsageLimits?: Partial<ProviderUsageLimits.ProviderUsageLimits["Service"]>;
     providerRegistry?: Partial<ProviderRegistry.ProviderRegistry["Service"]>;
     serverSettings?: Partial<ServerSettings.ServerSettingsService["Service"]>;
     externalLauncher?: Partial<ExternalLauncher.ExternalLauncher["Service"]>;
@@ -707,7 +709,13 @@ const buildAppUnderTest = (options?: {
       ),
       Layer.provide(
         Layer.merge(
-          Layer.mock(ProviderService)({ ...options?.layers?.providerService }),
+          Layer.merge(
+            Layer.mock(ProviderService)({ ...options?.layers?.providerService }),
+            Layer.mock(ProviderUsageLimits.ProviderUsageLimits)({
+              changes: Stream.never,
+              ...options?.layers?.providerUsageLimits,
+            }),
+          ),
           Layer.mock(ProviderRegistry.ProviderRegistry)({
             getProviders: Effect.succeed([]),
             refresh: () => Effect.succeed([]),
@@ -5073,6 +5081,47 @@ it.layer(NodeServices.layer)("server router seam", (it) => {
         type: "providerStatuses",
         payload: { providers: nextProviders },
       });
+    }).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect("routes websocket rpc subscribeProviderUsageLimits to each connection", () =>
+    Effect.gen(function* () {
+      const snapshot = {
+        providers: [
+          {
+            instanceId: ProviderInstanceId.make("codex"),
+            driver: ProviderDriverKind.make("codex"),
+            windows: [
+              {
+                id: "session",
+                kind: "session" as const,
+                label: "5-hour limit",
+                usedPercent: 42,
+                resetsAt: "2027-01-01T10:00:00.000Z",
+                observedAt: "2027-01-01T06:00:00.000Z",
+              },
+            ],
+          },
+        ],
+      };
+      yield* buildAppUnderTest({
+        layers: {
+          providerUsageLimits: {
+            changes: Stream.concat(Stream.succeed(snapshot), Stream.never),
+          },
+        },
+      });
+      const wsUrl = yield* getWsServerUrl("/ws");
+      const read = Effect.scoped(
+        withWsRpcClient(wsUrl, (client) =>
+          client[WS_METHODS.subscribeProviderUsageLimits]({}).pipe(
+            Stream.take(1),
+            Stream.runCollect,
+          ),
+        ),
+      );
+      assert.deepEqual(Array.from(yield* read), [snapshot]);
+      assert.deepEqual(Array.from(yield* read), [snapshot]);
     }).pipe(Effect.provide(NodeHttpServer.layerTest)),
   );
 

@@ -256,6 +256,7 @@ export const make = Effect.gen(function* () {
       pullRequests: true,
       threadTitleRegeneration: true,
       threadPullRequestLinking: true,
+      providerUsageLimits: true,
       ...(serverSelfUpdate === null ? {} : { serverSelfUpdate }),
       ...(serverSelfUpdate === "boot-service" ? { serverSelfUpdateProgress: true } : {}),
     },

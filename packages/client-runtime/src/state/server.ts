@@ -1,5 +1,6 @@
 import {
   type EnvironmentId,
+  type ProviderInstanceId,
   type ServerConfig,
   type ServerConfigStreamEvent,
   type ServerLifecycleWelcomePayload,
@@ -42,6 +43,7 @@ import {
   type EnvironmentRpcInput,
 } from "../rpc/client.ts";
 import { followStreamInEnvironment } from "./runtime.ts";
+import { usageLimitsChanges, usageLimitsForInstance } from "./usageLimits.ts";
 
 import {
   applyServerConfigProjection,
@@ -661,9 +663,26 @@ export function createServerEnvironmentAtoms<R, E>(
       Atom.withLabel(`environment-data:server:providers:${environmentId}`),
     ),
   );
+  const usageLimitsFamily = Atom.family((environmentId: EnvironmentId) => {
+    const snapshotAtom = runtime
+      .atom(followStreamInEnvironment(environmentId, usageLimitsChanges))
+      .pipe(
+        Atom.setIdleTTL(5 * 60_000),
+        Atom.withLabel(`environment-data:server:usage-limits:${environmentId}`),
+      );
+    // One atom per instance, so a report from one account does not re-render the others.
+    return Atom.family((instanceId: ProviderInstanceId) =>
+      Atom.make((get) =>
+        usageLimitsForInstance(Option.getOrNull(AsyncResult.value(get(snapshotAtom))), instanceId),
+      ).pipe(Atom.withLabel(`environment-data:server:usage-limits:${environmentId}:${instanceId}`)),
+    );
+  });
+  const usageLimitsAtom = (environmentId: EnvironmentId, instanceId: ProviderInstanceId) =>
+    usageLimitsFamily(environmentId)(instanceId);
 
   return {
     configValueAtom,
+    usageLimitsAtom,
     updateStateAtom,
     settingsValueAtom,
     providersValueAtom,
