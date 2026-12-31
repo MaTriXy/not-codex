@@ -19,10 +19,8 @@
   <a href="./SUPPORT.md">Support</a>
 </p>
 
-**Not Codex is independent and is not affiliated with, sponsored by, or endorsed by OpenAI, Anthropic,
-Cursor, OpenCode, xAI, T3 Tools, or T3 Code. Codex and OpenAI are OpenAI marks; Claude and Claude Code
-are Anthropic marks; Grok is an xAI mark; Cursor, OpenCode, T3 Tools, and T3 Code are marks of their
-respective owners.**
+Not Codex is an independent project. It is [not affiliated](#origin-license-and-brand) with the makers of
+the agents or tools that it works with.
 
 > [!IMPORTANT]
 > Not Codex is an early work in progress. Expect sharp edges, changing APIs, and incomplete releases.
@@ -42,6 +40,7 @@ different. Not Codex gives them one predictable product surface without hiding w
   thread.
 - **Loops with limits**: describe a loop of agent steps in YAML, check it, then run it with
   [Monkey D. Loopy](./docs/user/integrations.md#monkey-d-loopy). Each step is a normal thread.
+- **[Workflows](./docs/user/workflows.md) (Labs)**: steps in TypeScript that continue after a restart.
 - **Security scans**: connect an [Open Kritt](./docs/user/integrations.md#open-kritt) server that you run,
   read its findings and start a fix in a new worktree.
 - **Desktop, web, and mobile surfaces**: work locally, connect remotely, and follow active work from
@@ -151,13 +150,18 @@ Read the [architecture overview](./docs/internals/01_architecture.md),
 | `apps/desktop`            | Electron desktop host and packaging                                            |
 | `apps/mobile`             | Expo/React Native companion app                                                |
 | `apps/mobile-nitro`       | Native Nitro variant of the companion app                                      |
+| `apps/marketing`          | The website notcodex.bpro.dev                                                  |
+| `native`                  | Native helpers, such as the resource monitor                                   |
 | `packages/contracts`      | Shared Effect Schema contracts; no runtime logic                               |
 | `packages/client-runtime` | Shared client connection, RPC, and state runtime                               |
 | `packages/shared`         | Cross-runtime utilities through explicit subpath exports                       |
-| `packages/provider-*`     | One package for each provider adapter                                          |
+| `packages/provider-*`     | Most provider adapters. Codex, Claude and Antigravity are in `apps/server`     |
 | `scripts/upstream`        | Import of T3 Code snapshots and its checks                                     |
 | `scripts/linux-packages`  | Build of the Linux packages in a container                                     |
 | `infra/relay`             | Optional Not Codex Connect relay infrastructure                                |
+| `evals`                   | Tests that run a real model and rate the result                                |
+| `skills`                  | Skills that the app offers to agents                                           |
+| `assets`                  | Logos and app icons                                                            |
 | `docs`                    | Architecture, operations, provider, user, and reference documentation          |
 
 ## Project Status and Roadmap
@@ -194,7 +198,7 @@ Source code is available under the terms in [LICENSE](./LICENSE). Attribution an
 [NOTICE.md](./NOTICE.md). The Not Codex name, logo, app icons, and visual identity are covered separately by
 [TRADEMARKS.md](./TRADEMARKS.md); the MIT source license does not grant rights to those brand assets.
 
-**Not Codex is independent and is not affiliated with, sponsored by, or endorsed by OpenAI, Anthropic,
+Not Codex is independent and is not affiliated with, sponsored by, or endorsed by OpenAI, Anthropic,
 Cursor, OpenCode, xAI, T3 Tools, or T3 Code. Codex and OpenAI are OpenAI marks; Claude and Claude Code
 are Anthropic marks; Grok is an xAI mark; Cursor, OpenCode, T3 Tools, and T3 Code are marks of their
-respective owners.**
+respective owners. All other names are marks of their owners.

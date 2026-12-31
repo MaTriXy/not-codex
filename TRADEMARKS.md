@@ -1,10 +1,5 @@
 # Not Codex Trademark and Brand Policy
 
-**Not Codex is independent and is not affiliated with, sponsored by, or endorsed by OpenAI, Anthropic,
-Cursor, OpenCode, xAI, T3 Tools, or T3 Code. Codex and OpenAI are OpenAI marks; Claude and Claude Code
-are Anthropic marks; Grok is an xAI mark; Cursor, OpenCode, T3 Tools, and T3 Code are marks of their
-respective owners.**
-
 The MIT License grants rights to the source code. It does not grant rights to use trademarks, service
 marks, product names, logos, app icons, or trade dress.
 
@@ -27,13 +22,10 @@ other distinctive brand assets.
 Not Codex is independent and is not affiliated with, sponsored by, or endorsed by OpenAI, Anthropic,
 Cursor, OpenCode, xAI, T3 Tools, or T3 Code. Codex and OpenAI are OpenAI marks; Claude and Claude Code
 are Anthropic marks; Grok is an xAI mark; Cursor, OpenCode, T3 Tools, and T3 Code are marks of their
-respective owners. All third-party names and marks are used only for attribution or compatibility
+respective owners. All other names are marks of their owners.
+
+All third-party names and marks are used only for attribution or compatibility
 descriptions.
 
 For brand-permission requests, contact the repository owner through
 [GitHub](https://github.com/MaTriXy/not-codex).
-
-**Not Codex is independent and is not affiliated with, sponsored by, or endorsed by OpenAI, Anthropic,
-Cursor, OpenCode, xAI, T3 Tools, or T3 Code. Codex and OpenAI are OpenAI marks; Claude and Claude Code
-are Anthropic marks; Grok is an xAI mark; Cursor, OpenCode, T3 Tools, and T3 Code are marks of their
-respective owners.**
