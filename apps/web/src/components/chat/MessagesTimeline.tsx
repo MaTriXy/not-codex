@@ -123,6 +123,8 @@ import {
   type ParsedPreviewAnnotation,
 } from "~/lib/previewAnnotation";
 import { cn } from "~/lib/utils";
+import type { ActivityLabel, LiveActivity } from "./heldActivity.logic";
+import { useHeldActivity } from "./useHeldActivity";
 import { TurnPlanTimelineRow } from "./TurnPlanTimelineRow";
 import { useUiStateStore } from "~/uiStateStore";
 import { type TimestampFormat } from "@notcodex/contracts/settings";
@@ -697,7 +699,9 @@ function keyExtractor(item: MessagesTimelineRow) {
 }
 
 function getItemType(item: MessagesTimelineRow) {
-  return item.kind === "message" ? `message:${item.message.role}` : item.kind;
+  if (item.kind === "message") return `message:${item.message.role}`;
+  // Thinking and the live tool are one row that changes its label.
+  return item.kind === "thinking" ? "work-live" : item.kind;
 }
 
 interface TimelineMinimapItem {
@@ -1022,7 +1026,9 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
           isExpandedToolGroupEntry={row.isExpandedToolGroupEntry}
         />
       ) : null}
-      {row.kind === "work-live" ? <LiveWorkEntryTimelineRow row={row} /> : null}
+      {row.kind === "work-live" || row.kind === "thinking" ? (
+        <LiveActivityTimelineRow row={row} />
+      ) : null}
       {row.kind === "work-toggle" ? <WorkGroupToggleTimelineRow row={row} /> : null}
       {row.kind === "turn-fold" ? <TurnFoldTimelineRow row={row} /> : null}
       {row.kind === "message" && row.message.role === "system" ? (
@@ -1035,7 +1041,6 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
       {row.kind === "proposed-plan" ? <ProposedPlanTimelineRow row={row} /> : null}
       {row.kind === "turn-plan" ? <TurnPlanTimelineRow steps={row.turnPlan.plan.steps} /> : null}
       {row.kind === "working" ? <WorkingTimelineRow row={row} /> : null}
-      {row.kind === "thinking" ? <ThinkingTimelineRow row={row} /> : null}
     </div>
   );
 });
@@ -1425,28 +1430,6 @@ function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "workin
   );
 }
 
-function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "thinking" }> }) {
-  const { isPreparingWorktree } = use(TimelineRowActivityCtx);
-  const ctx = use(TimelineRowCtx);
-  if (isPreparingWorktree) return <div className="min-h-7" />;
-  const content = (
-    <LiveActivityRow label={row.label ?? "Thinking"} iconName={row.label ? "bot" : "brain"} />
-  );
-  const { groupId } = row;
-  if (!groupId) return content;
-  return (
-    <button
-      type="button"
-      className="group/live-work flex min-h-6 w-full items-center rounded-md text-left focus-visible:ring-2 focus-visible:ring-ring/70"
-      aria-expanded={row.expanded}
-      aria-label={row.expanded ? "Thinking, hide tool calls" : "Thinking, show tool calls"}
-      onClick={() => ctx.onToggleWorkGroup(groupId, row.id)}
-    >
-      {content}
-    </button>
-  );
-}
-
 // ---------------------------------------------------------------------------
 // Self-ticking labels — update their own text nodes so elapsed-time display
 // does not create a React commit every second while a response is streaming.
@@ -1553,23 +1536,35 @@ function ActivityShimmerOverlay({ children }: { children: ReactNode }) {
 function LiveActivityRow({
   label,
   iconName,
-  failed = false,
+  failed,
+  live,
+  fadeIn,
 }: {
   label: string;
-  iconName?: WorkEntryIconName;
-  failed?: boolean;
+  iconName: WorkEntryIconName;
+  failed: boolean;
+  live: boolean;
+  fadeIn: boolean;
 }) {
   return (
-    <div className="relative min-h-6 w-fit max-w-full min-w-0 overflow-hidden rounded-md text-sm leading-relaxed">
+    <div
+      className={cn(
+        "relative min-h-6 w-fit max-w-full min-w-0 overflow-hidden rounded-md text-sm leading-relaxed",
+        fadeIn &&
+          "transition-[opacity,translate] duration-200 ease-out starting:translate-y-1 starting:opacity-0 motion-reduce:transition-none",
+      )}
+    >
       <LiveActivityContent
         label={label}
         iconName={iconName}
         failed={failed}
         announceFailure={failed}
       />
-      <ActivityShimmerOverlay>
-        <LiveActivityContent label={label} iconName={iconName} failed={failed} highlighted />
-      </ActivityShimmerOverlay>
+      {live ? (
+        <ActivityShimmerOverlay>
+          <LiveActivityContent label={label} iconName={iconName} failed={failed} highlighted />
+        </ActivityShimmerOverlay>
+      ) : null}
     </div>
   );
 }
@@ -1617,31 +1612,95 @@ function LiveActivityContent({
   );
 }
 
-function LiveWorkEntryTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "work-live" }> }) {
+type LiveTimelineRow = Extract<TimelineRow, { kind: "work-live" | "thinking" }>;
+
+function liveToolLabel(
+  entry: TimelineWorkEntry,
+  workspaceRoot: string | undefined,
+  active: boolean,
+): ActivityLabel<WorkEntryIconName> {
+  return {
+    key: `tool:${entry.toolCallId ?? entry.id}`,
+    label: liveWorkEntryLabel(entry, workspaceRoot, active),
+    iconName: workEntryIconName(entry),
+    failed: workEntryDisplayIndicatesToolFailure(entry),
+  };
+}
+
+function resolveLiveActivity(
+  row: LiveTimelineRow,
+  workspaceRoot: string | undefined,
+): LiveActivity<WorkEntryIconName> {
+  if (row.kind === "work-live") {
+    return {
+      // An inactive row reports a finished or waiting state, so it is never held.
+      kind: row.active ? "tool" : "status",
+      label: liveToolLabel(row.entry, workspaceRoot, row.active),
+    };
+  }
+  if (row.label) {
+    return {
+      kind: "status",
+      label: { key: `status:${row.label}`, label: row.label, iconName: "bot", failed: false },
+    };
+  }
+  return {
+    kind: "thinking",
+    label: { key: "thinking", label: "Thinking", iconName: "brain", failed: false },
+    failedTool: row.failedEntry
+      ? { ...liveToolLabel(row.failedEntry, workspaceRoot, false), failed: true }
+      : null,
+  };
+}
+
+/**
+ * The live tool row and the thinking row share a row id. One component renders
+ * both, so a held label survives the switch between them.
+ */
+function LiveActivityTimelineRow({ row }: { row: LiveTimelineRow }) {
+  const { isPreparingWorktree } = use(TimelineRowActivityCtx);
+  const { routeThreadKey } = use(TimelineRowCtx);
+  if (isPreparingWorktree && row.kind === "thinking") return <div className="min-h-7" />;
+  return <HeldLiveActivityRow key={routeThreadKey} row={row} />;
+}
+
+function HeldLiveActivityRow({ row }: { row: LiveTimelineRow }) {
   const ctx = use(TimelineRowCtx);
-  const label = liveWorkEntryLabel(row.entry, ctx.workspaceRoot, row.active);
-  const failed = workEntryDisplayIndicatesToolFailure(row.entry);
+  const activity = resolveLiveActivity(row, ctx.workspaceRoot);
+  const { shown, replaced } = useHeldActivity(activity);
+  const current = activity.label;
+  const content = (
+    <LiveActivityRow
+      key={shown.key}
+      label={shown.label}
+      iconName={shown.iconName}
+      failed={shown.failed}
+      live={row.kind === "thinking" || row.active}
+      fadeIn={replaced}
+    />
+  );
+  const { groupId } = row;
+  if (!groupId) return content;
+
+  // The accessible name follows the real activity, not the held label.
+  const accessibleName =
+    row.kind === "thinking"
+      ? `Thinking, ${row.expanded ? "hide" : "show"} tool calls`
+      : current.failed
+        ? `${current.label}, tool call failed`
+        : shown.key !== current.key
+          ? current.label
+          : undefined;
 
   return (
     <button
       type="button"
       className="group/live-work flex min-h-6 w-full max-w-full cursor-pointer items-center rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
-      aria-label={failed ? `${label}, tool call failed` : undefined}
+      aria-label={accessibleName}
       aria-expanded={row.expanded}
-      onClick={() => ctx.onToggleWorkGroup(row.groupId, row.id)}
+      onClick={() => ctx.onToggleWorkGroup(groupId, row.id)}
     >
-      {row.active ? (
-        <LiveActivityRow label={label} iconName={workEntryIconName(row.entry)} failed={failed} />
-      ) : (
-        <div className="min-h-6 w-fit max-w-full min-w-0 overflow-hidden rounded-md text-sm leading-relaxed">
-          <LiveActivityContent
-            label={label}
-            iconName={workEntryIconName(row.entry)}
-            failed={failed}
-            announceFailure={failed}
-          />
-        </div>
-      )}
+      {content}
     </button>
   );
 }
