@@ -45,5 +45,8 @@
   "e37b0f916fbc3c536206e64e1f865a1578374b575d2b7d7dc2968173d407b3b3": "assets/prod/t3-black-web-favicon-32x32.png",
   "a96f75ed8b084f7753251df69e57dbad26bbdc35b70db0380379dd5d785cc2f9": "assets/prod/t3-black-web-icon-192x192.png",
   "8eaf06fcb61e2dc07c9bd028e8914e98c9e8cbef1b073cbf30be3f3c7d8483e9": "assets/prod/t3-black-web-icon-512x512.png",
-  "4512bba57cc8358616bdc10ada3890ddc15ddc74da41db117fa4275407781db4": "assets/prod/t3-black-windows.ico"
+  "4512bba57cc8358616bdc10ada3890ddc15ddc74da41db117fa4275407781db4": "assets/prod/t3-black-windows.ico",
+  "98cee07f561f851bbdafd38ae00d900d1a774baedc659f80fdf729b6a4f30102": "docs/user/images/drag-to-settle.webp",
+  "a9fa29e3b78325c42fc24e813dca9c93b7ab428fa1d4a637aa00a87ebd897886": "docs/user/images/provider-instance-card.webp",
+  "59379b47a2c38596c138f11634147b25cd3edf406d78bf925eb927ab17f20b01": "docs/user/images/right-panel.webp"
 }

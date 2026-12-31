@@ -323,7 +323,7 @@ private constructor(
       row.addView(mark, LinearLayout.LayoutParams(dp(context, 25f), dp(context, 15f)))
     }
     val codeLabel = TextView(context).apply {
-      text = "Code"
+      text = "Not Codex"
       setTextColor(palette.headerMuted)
       setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f)
       typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
