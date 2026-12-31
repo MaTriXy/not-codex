@@ -5,6 +5,7 @@ import {
   parseThemeFile,
   themeColorToHex,
   THEME_FILE_VERSION,
+  visibleSelectionColor,
   type ThemeAppearance,
   type ThemeColorRole,
   type ThemeDefinition,
@@ -257,6 +258,15 @@ export function parseVsCodeThemeFile(value: unknown): ThemeDefinition {
     return relativeLuminance(surfaceRgb) < 0.179 ? "#ffffff" : "#000000";
   };
 
+  const overlayHex =
+    solidOver(canvas, "menu.background", "quickInput.background", "dropdown.background") ??
+    derived.surfaceOverlay;
+  // The derived highlight was solved against the derived menu surface, so solve
+  // it again when the file brings its own. A highlight the file sets is kept.
+  const accentSurface =
+    solidOver(canvas, "list.activeSelectionBackground", "list.hoverBackground") ??
+    visibleSelectionColor(derived.accentSurface, overlayHex);
+
   const overrides: Partial<Record<ThemeColorRole, string>> = {
     canvas: canvasHex,
     text: readableOn(canvasHex, derived.text, "editor.foreground", "foreground"),
@@ -269,18 +279,15 @@ export function parseVsCodeThemeFile(value: unknown): ThemeDefinition {
     surface: solidOver(canvas, "editorWidget.background") ?? derived.surface,
     surfaceRaised:
       solidOver(canvas, "editorWidget.background", "dropdown.background") ?? derived.surfaceRaised,
-    surfaceOverlay:
-      solidOver(canvas, "menu.background", "quickInput.background", "dropdown.background") ??
-      derived.surfaceOverlay,
+    surfaceOverlay: overlayHex,
     border:
       solidOver(canvas, "panel.border", "editorGroup.border", "contrastBorder") ?? derived.border,
     input: solidOver(canvas, "input.border", "dropdown.border") ?? derived.input,
     placeholder: readableOn(canvasHex, derived.placeholder, "input.placeholderForeground"),
     error: readableOn(canvasHex, derived.error, "editorError.foreground", "errorForeground"),
     warning: readableOn(canvasHex, derived.warning, "editorWarning.foreground"),
-    accentSurface:
-      solidOver(canvas, "list.activeSelectionBackground", "list.hoverBackground") ??
-      derived.accentSurface,
+    accentSurface,
+    accentSurfaceForeground: readableOn(accentSurface, derived.accentSurfaceForeground),
     codeBackground: solidOver(canvas, "textCodeBlock.background") ?? derived.codeBackground,
     sidebar: sidebarHex,
     sidebarForeground: readableOn(sidebarHex, derived.sidebarForeground, "sideBar.foreground"),

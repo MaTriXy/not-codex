@@ -954,6 +954,16 @@ function visibleSelectionSurface(selection: ThemeOklch, overlay: ThemeRgbColor):
   );
 }
 
+/** {@link visibleSelectionSurface} for theme colors, when a highlight moves to another menu surface. */
+export function visibleSelectionColor(selection: string, overlay: string): string {
+  const parsed = parseThemeColor(selection);
+  const surface = parseThemeColor(overlay);
+  if (!parsed || !surface) return selection;
+  return themeOklchToThemeColor(
+    visibleSelectionSurface(parsed.color, themeOklchToRgb(surface.color)),
+  );
+}
+
 /**
  * The status colors Not Codex shows without a theme, read from the app's own
  * tokens (red-500 / amber-500 families). Generated palettes fall back to

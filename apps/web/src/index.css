@@ -596,7 +596,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(notcodex
     [data-slot="select-popup"],
     [data-slot="combobox-popup"],
     [data-slot="autocomplete-popup"],
-    [data-slot="command-dialog-popup"]
+    [data-slot="command-dialog-popup"],
+    [data-composer-command-drawer],
+    [data-composer-stash-drawer]
   ) {
   --accent: var(--color-zinc-200);
 
