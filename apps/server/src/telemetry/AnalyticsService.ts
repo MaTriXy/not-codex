@@ -1,6 +1,9 @@
 /**
  * Anonymous PostHog telemetry service.
  *
+ * Off by default. It sends events only when NOT_CODEX_TELEMETRY_ENABLED is true
+ * and NOT_CODEX_POSTHOG_KEY names a project. There is no built-in project key.
+ *
  * Persists an installation-scoped anonymous identifier, buffers events in
  * memory, and flushes batches over Effect's HTTP client.
  *
@@ -29,13 +32,11 @@ interface BufferedAnalyticsEvent {
 }
 
 const TelemetryEnvConfig = Config.all({
-  posthogKey: Config.string("NOT_CODEX_POSTHOG_KEY").pipe(
-    Config.withDefault("phc_XOWci4oZP4VvLiEyrFqkFjP4CZn55mjYYBMREK5Wd6m"),
-  ),
+  posthogKey: Config.string("NOT_CODEX_POSTHOG_KEY").pipe(Config.withDefault("")),
   posthogHost: Config.string("NOT_CODEX_POSTHOG_HOST").pipe(
     Config.withDefault("https://us.i.posthog.com"),
   ),
-  enabled: Config.boolean("NOT_CODEX_TELEMETRY_ENABLED").pipe(Config.withDefault(true)),
+  enabled: Config.boolean("NOT_CODEX_TELEMETRY_ENABLED").pipe(Config.withDefault(false)),
   flushBatchSize: Config.number("NOT_CODEX_TELEMETRY_FLUSH_BATCH_SIZE").pipe(
     Config.withDefault(20),
   ),
@@ -58,18 +59,21 @@ export class AnalyticsService extends Context.Service<
     readonly flush: Effect.Effect<void>;
   }
 >()("notcodex/telemetry/AnalyticsService") {
+  /** Records and sends nothing. */
+  static readonly disabled = AnalyticsService.of({
+    record: () => Effect.void,
+    flush: Effect.void,
+  });
+
   /** No-op layer for callers that intentionally disable telemetry. */
-  static readonly layerTest = Layer.succeed(
-    AnalyticsService,
-    AnalyticsService.of({
-      record: () => Effect.void,
-      flush: Effect.void,
-    }),
-  );
+  static readonly layerTest = Layer.succeed(AnalyticsService, AnalyticsService.disabled);
 }
 
 export const make = Effect.gen(function* () {
   const telemetryConfig = yield* TelemetryEnvConfig;
+  if (!telemetryConfig.enabled || telemetryConfig.posthogKey.trim() === "") {
+    return AnalyticsService.disabled;
+  }
   const httpClient = yield* HttpClient.HttpClient;
   const serverConfig = yield* ServerConfig.ServerConfig;
   const identifier = yield* getTelemetryIdentifier;
@@ -108,7 +112,7 @@ export const make = Effect.gen(function* () {
   const sendBatch = Effect.fn("AnalyticsService.sendBatch")(function* (
     events: ReadonlyArray<BufferedAnalyticsEvent>,
   ) {
-    if (!telemetryConfig.enabled || !identifier) return;
+    if (!identifier) return;
 
     const payload = {
       api_key: telemetryConfig.posthogKey,
@@ -162,7 +166,7 @@ export const make = Effect.gen(function* () {
 
   const record: AnalyticsService["Service"]["record"] = Effect.fn("AnalyticsService.record")(
     function* (event, properties) {
-      if (!telemetryConfig.enabled || !identifier) return;
+      if (!identifier) return;
 
       const enqueueResult = yield* enqueueBufferedEvent(event, properties);
       if (enqueueResult.dropped) {

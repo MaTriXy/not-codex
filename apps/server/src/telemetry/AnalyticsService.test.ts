@@ -4,6 +4,8 @@ import { assert, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as HttpClient from "effect/unstable/http/HttpClient";
+import * as HttpClientResponse from "effect/unstable/http/HttpClientResponse";
 import * as HttpServer from "effect/unstable/http/HttpServer";
 import * as HttpServerRequest from "effect/unstable/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/unstable/http/HttpServerResponse";
@@ -117,4 +119,39 @@ it.layer(NodeServices.layer)("AnalyticsService test", (it) => {
       );
     }),
   );
+
+  for (const [name, env] of [
+    ["nothing is configured", {}],
+    ["only a key is set", { NOT_CODEX_POSTHOG_KEY: "phc_test_key" }],
+    ["it is enabled without a key", { NOT_CODEX_TELEMETRY_ENABLED: true }],
+  ] as const) {
+    it.effect(`sends nothing when ${name}`, () =>
+      Effect.gen(function* () {
+        const requests: Array<string> = [];
+        const client = HttpClient.make((request) =>
+          Effect.sync(() => {
+            requests.push(request.url);
+            return HttpClientResponse.fromWeb(request, new Response("{}"));
+          }),
+        );
+        const layer = AnalyticsService.layer.pipe(
+          Layer.provide(
+            ServerConfig.ServerConfig.layerTest(process.cwd(), {
+              prefix: "notcodex-telemetry-off-",
+            }),
+          ),
+          Layer.provide(Layer.succeed(HttpClient.HttpClient, client)),
+          Layer.provide(ConfigProvider.layer(ConfigProvider.fromUnknown(env))),
+        );
+
+        yield* Effect.gen(function* () {
+          const analytics = yield* AnalyticsService.AnalyticsService;
+          yield* analytics.record("test.disabled");
+          yield* analytics.flush;
+        }).pipe(Effect.provide(layer));
+
+        assert.deepEqual(requests, []);
+      }),
+    );
+  }
 });
