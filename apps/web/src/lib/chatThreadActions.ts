@@ -1,5 +1,6 @@
 import { scopeProjectRef } from "@notcodex/client-runtime/environment";
 import type { EnvironmentId, ProjectId, ScopedProjectRef } from "@notcodex/contracts";
+import { shouldCreateNewThreadInCurrentProject } from "../components/Sidebar.logic";
 import type { DraftThreadEnvMode } from "../composerDraftStore";
 
 interface ThreadContextLike {
@@ -96,6 +97,31 @@ export async function startNewThreadFromContext(
 
   await startNewThreadInProjectFromContext(context, projectRef);
   return true;
+}
+
+/**
+ * The New thread button and its shortcut, so both always agree. A project named
+ * by the sidebar filter wins; otherwise several projects need the picker.
+ * Shift+click keeps its meaning: the current thread's project.
+ */
+export async function requestNewThread(
+  context: ChatThreadActionContext,
+  input: {
+    readonly shiftKey: boolean;
+    readonly projectCount: number;
+    readonly filteredProjectRef: ScopedProjectRef | null;
+    readonly openPicker: () => void;
+  },
+): Promise<void> {
+  if (!input.shiftKey && input.filteredProjectRef !== null) {
+    await startNewThreadInProjectFromContext(context, input.filteredProjectRef);
+    return;
+  }
+  if (shouldCreateNewThreadInCurrentProject(input.shiftKey, input.projectCount)) {
+    await startNewThreadFromContext(context);
+    return;
+  }
+  input.openPicker();
 }
 
 export async function startNewLocalThreadFromContext(

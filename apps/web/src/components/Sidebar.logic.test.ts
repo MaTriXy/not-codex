@@ -21,6 +21,7 @@ import {
   resolveSidebarV2Status,
   resolveThreadStatusPill,
   shouldClearThreadSelectionOnMouseDown,
+  resolveSingleScopedProjectRef,
   shouldCreateNewThreadInCurrentProject,
   sortLogicalProjectsForSidebar,
   pinOrderKeyBetween,
@@ -269,6 +270,14 @@ describe("shouldCreateNewThreadInCurrentProject", () => {
   it("creates directly on any click with a single project", () => {
     expect(shouldCreateNewThreadInCurrentProject(false, 1)).toBe(true);
     expect(shouldCreateNewThreadInCurrentProject(true, 1)).toBe(true);
+  });
+});
+
+describe("resolveSingleScopedProjectRef", () => {
+  it("names a project only for a filter with exactly one member project", () => {
+    expect(resolveSingleScopedProjectRef(null)).toBeNull();
+    expect(resolveSingleScopedProjectRef({ memberProjectRefs: ["a"] })).toBe("a");
+    expect(resolveSingleScopedProjectRef({ memberProjectRefs: ["a", "b"] })).toBeNull();
   });
 });
 

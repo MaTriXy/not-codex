@@ -106,7 +106,7 @@ import { useThreadSelectionStore } from "../threadSelectionStore";
 import { useThreadActions } from "../hooks/useThreadActions";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { openCommandPalette } from "../commandPaletteBus";
-import { startNewThreadFromContext } from "../lib/chatThreadActions";
+import { requestNewThread } from "../lib/chatThreadActions";
 import { useDocumentActive } from "../lib/documentActivity";
 import { useClientSettings } from "../hooks/useSettings";
 import { useLocalStorage } from "../hooks/useLocalStorage";
@@ -134,8 +134,8 @@ import {
   resolveAdjacentThreadId,
   resolveSettledTimestamp,
   resolveSidebarV2Status,
+  resolveSingleScopedProjectRef,
   resolveWorkingStartedAt,
-  shouldCreateNewThreadInCurrentProject,
   sortLogicalProjectsForSidebar,
   sortPinnedThreadsForSidebarV2,
   sortSettledThreadsForSidebarV2,
@@ -157,6 +157,7 @@ import {
   snoozeWakeLabel,
   type SnoozePreset,
 } from "./Sidebar.snooze";
+import { usePublishSidebarNewThreadProject } from "./sidebar/sidebarNewThreadProject";
 import { useSidebarProjectScope } from "./sidebar/useSidebarProjectScope";
 import { SidebarProjectScopeTrigger } from "./sidebar/SidebarProjectScopeTrigger";
 import { ProjectFavicon } from "./ProjectFavicon";
@@ -1599,6 +1600,11 @@ export default function SidebarV2() {
   );
   const scopedProjectGroup =
     projectScopeKey === null ? null : (projectGroupByScopeKey.get(projectScopeKey) ?? null);
+  const filteredProjectRef = useMemo(
+    () => resolveSingleScopedProjectRef(scopedProjectGroup),
+    [scopedProjectGroup],
+  );
+  usePublishSidebarNewThreadProject(filteredProjectRef);
   const scopedProjectKeys = useMemo(
     () =>
       scopedProjectGroup === null
@@ -2889,22 +2895,23 @@ export default function SidebarV2() {
   // for multi-project setups.
   const handleNewThreadClick = useCallback(
     (event?: React.MouseEvent) => {
-      // One project: nothing to pick, create immediately. Shift+click also
-      // creates directly in the current project with several projects.
-      if (shouldCreateNewThreadInCurrentProject(event?.shiftKey ?? false, projectGroups.length)) {
-        if (isMobile) setOpenMobile(false);
-        void startNewThreadFromContext({
+      if (isMobile) setOpenMobile(false);
+      void requestNewThread(
+        {
           activeDraftThread: newThreadContext.activeDraftThread,
           activeThread: newThreadContext.activeThread ?? undefined,
           defaultProjectRef: newThreadContext.defaultProjectRef,
           handleNewThread: newThreadContext.handleNewThread,
-        });
-        return;
-      }
-      if (isMobile) setOpenMobile(false);
-      openCommandPalette({ open: "new-thread-in" });
+        },
+        {
+          shiftKey: event?.shiftKey ?? false,
+          projectCount: projects.length,
+          filteredProjectRef,
+          openPicker: () => openCommandPalette({ open: "new-thread-in" }),
+        },
+      );
     },
-    [isMobile, newThreadContext, projectGroups.length, setOpenMobile],
+    [filteredProjectRef, isMobile, newThreadContext, projects.length, setOpenMobile],
   );
 
   const commandPaletteShortcutLabel = shortcutLabelForCommand(keybindings, "commandPalette.toggle");
@@ -2912,7 +2919,12 @@ export default function SidebarV2() {
   // is the keyboard equivalent of shift+click.
   const newThreadShortcutLabel =
     shortcutLabelForCommand(keybindings, "chat.new") ??
-    (projectGroups.length <= 1 ? shortcutLabelForCommand(keybindings, "chat.newLocal") : undefined);
+    (projects.length <= 1 ? shortcutLabelForCommand(keybindings, "chat.newLocal") : undefined);
+  const newThreadTooltip = `${
+    filteredProjectRef !== null && scopedProjectGroup !== null
+      ? `New thread in ${scopedProjectGroup.displayName}`
+      : "New thread"
+  }${newThreadShortcutLabel ? ` (${newThreadShortcutLabel})` : ""}`;
   const newThreadInProjectShortcutLabel = shortcutLabelForCommand(keybindings, "chat.newLocal");
   return (
     <>
@@ -2962,13 +2974,9 @@ export default function SidebarV2() {
                   />
                 </TooltipTrigger>
                 <TooltipPopup side="right">
-                  {projectGroups.length > 1 ? (
+                  {projects.length > 1 && filteredProjectRef === null ? (
                     <span className="flex flex-col gap-0.5">
-                      <span>
-                        {newThreadShortcutLabel
-                          ? `New thread (${newThreadShortcutLabel})`
-                          : "New thread"}
-                      </span>
+                      <span>{newThreadTooltip}</span>
                       <span className="text-muted-foreground">
                         New thread in current project: Shift+click
                         {newThreadInProjectShortcutLabel
@@ -2976,10 +2984,8 @@ export default function SidebarV2() {
                           : ""}
                       </span>
                     </span>
-                  ) : newThreadShortcutLabel ? (
-                    `New thread (${newThreadShortcutLabel})`
                   ) : (
-                    "New thread"
+                    newThreadTooltip
                   )}
                 </TooltipPopup>
               </Tooltip>

@@ -3,6 +3,7 @@ import { EnvironmentId, ProjectId } from "@notcodex/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import {
   resolveThreadActionProjectRef,
+  requestNewThread,
   resolveNewDraftStartFromOrigin,
   startNewLocalThreadFromContext,
   startNewThreadFromContext,
@@ -23,6 +24,47 @@ function createContext(overrides: Partial<ChatThreadActionContext> = {}): ChatTh
     ...overrides,
   };
 }
+
+describe("requestNewThread", () => {
+  async function run(input: { shiftKey?: boolean; projectCount: number; filtered?: boolean }) {
+    const handleNewThread = vi.fn(async () => {});
+    const openPicker = vi.fn();
+    await requestNewThread(createContext({ handleNewThread }), {
+      shiftKey: input.shiftKey ?? false,
+      projectCount: input.projectCount,
+      filteredProjectRef: input.filtered ? scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID) : null,
+      openPicker,
+    });
+    return { handleNewThread, openPicker };
+  }
+
+  it("creates in the filtered project without the picker", async () => {
+    const { handleNewThread, openPicker } = await run({ projectCount: 3, filtered: true });
+    expect(handleNewThread).toHaveBeenCalledExactlyOnceWith(
+      scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID),
+    );
+    expect(openPicker).not.toHaveBeenCalled();
+  });
+
+  it("opens the picker when several projects remain", async () => {
+    const { handleNewThread, openPicker } = await run({ projectCount: 2 });
+    expect(handleNewThread).not.toHaveBeenCalled();
+    expect(openPicker).toHaveBeenCalledOnce();
+  });
+
+  it("keeps shift+click on the current project", async () => {
+    const { handleNewThread, openPicker } = await run({
+      shiftKey: true,
+      projectCount: 3,
+      filtered: true,
+    });
+    expect(handleNewThread).toHaveBeenCalledExactlyOnceWith(
+      scopeProjectRef(ENVIRONMENT_ID, FALLBACK_PROJECT_ID),
+      expect.anything(),
+    );
+    expect(openPicker).not.toHaveBeenCalled();
+  });
+});
 
 describe("chatThreadActions", () => {
   it("only applies the start-from-origin default to new worktree drafts", () => {
