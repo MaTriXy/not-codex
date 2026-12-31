@@ -6,6 +6,7 @@ import {
   sideThreadOpenIntentOf,
 } from "@notcodex/client-runtime/side-thread";
 import { threadKey as atomThreadKey } from "@notcodex/client-runtime/state/entities";
+import { shouldRecedeThreadListRow } from "@notcodex/client-runtime/state/thread-status";
 import { resolveThreadActivityTimestamp } from "@notcodex/client-runtime/state/thread-sort";
 import type { ScopedThreadRef } from "@notcodex/contracts/environment";
 import { useRouter } from "@tanstack/react-router";
@@ -222,7 +223,14 @@ function LoadedThreadChildRow({
   const gt = useGT();
   const router = useRouter();
   const { isMobile, setOpenMobile } = useSidebarMobile();
-  const { status, topStatus } = useThreadChildStatus(thread, row.key);
+  const { status, topStatus, isUnread, isWoke } = useThreadChildStatus(thread, row.key);
+  const recedes = shouldRecedeThreadListRow({
+    status,
+    isUnread,
+    isWoke,
+    isActive: active,
+    isSelected: false,
+  });
   const { openMenu } = useThreadActionMenu({
     threadRef: row.ref,
     projectCwd: null,
@@ -266,7 +274,7 @@ function LoadedThreadChildRow({
           aria-current={active ? "page" : undefined}
           aria-label={[thread.title, kind, topStatus?.label].filter(Boolean).join(", ")}
           className={cn(
-            "relative flex h-7 w-full cursor-pointer items-center gap-1.5 rounded-md pe-2 text-start text-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+            "group/child-row relative flex h-7 w-full cursor-pointer items-center gap-1.5 rounded-md pe-2 text-start text-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
             INDENT_CLASS_NAMES[row.depth - 1],
             active
               ? "bg-sidebar-row-active text-sidebar-foreground forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
@@ -291,7 +299,14 @@ function LoadedThreadChildRow({
       }
     >
       <Icon aria-hidden className="size-3.5 shrink-0 text-icon-muted" />
-      <span className="min-w-0 flex-1 truncate" dir={textDirection(thread.title)}>
+      <span
+        className={cn(
+          "min-w-0 flex-1 truncate",
+          recedes &&
+            "text-sidebar-foreground/75 group-hover/child-row:text-sidebar-foreground group-focus-visible/child-row:text-sidebar-foreground",
+        )}
+        dir={textDirection(thread.title)}
+      >
         {thread.title}
       </span>
       <span className="inline-flex shrink-0 items-center text-xs text-muted-foreground tabular-nums">

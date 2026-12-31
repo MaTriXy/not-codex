@@ -81,6 +81,10 @@
     ]
   },
   {
+    "reason": "The active right panel tab and its close button stay in view. See keepActiveTabVisible.ts.",
+    "files": ["apps/web/src/components/RightPanelTabs.tsx"]
+  },
+  {
     "reason": "Archive all on the Settled header and Archive for a selection. See useArchiveThreads.ts.",
     "files": [
       "apps/web/src/components/Sidebar.tsx",
