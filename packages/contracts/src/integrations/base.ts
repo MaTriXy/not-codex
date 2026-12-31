@@ -2,8 +2,8 @@ import * as Schema from "effect/Schema";
 
 import { TrimmedNonEmptyString } from "../baseSchemas.ts";
 
-/** Every integration, also the ones a server does not serve yet, so old clients can decode new rows. */
-export const IntegrationId = Schema.Literals(["monkey-d-loopy", "loopany", "open-kritt"]);
+/** Every integration of this app. The id is stored with each run. */
+export const IntegrationId = Schema.Literals(["monkey-d-loopy", "open-kritt"]);
 export type IntegrationId = typeof IntegrationId.Type;
 
 export const IntegrationState = Schema.Literals([

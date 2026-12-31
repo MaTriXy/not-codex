@@ -13,14 +13,14 @@ An integration connects a tool such as Monkey D. Loopy. The shared part owns run
 
 ## Add an integration
 
-LoopAny has its place reserved. An integration changes only its own files:
+An integration changes only its own files:
 
-| Part      | File                                                      | Exports                                                              |
-| --------- | --------------------------------------------------------- | -------------------------------------------------------------------- |
-| Contracts | `packages/contracts/src/integrations/<name>.ts`           | `<Name>RpcGroup`, `<NAME>_QUERY_SCOPES`, `<NAME>_COMMAND_SCOPES`     |
-| Server    | `apps/server/src/integrations/<name>/integration.ts`      | `layer`, `layerRpc`, `connector` (an `IntegrationConnector` or null) |
-| Client    | `packages/client-runtime/src/integrations/<name>.ts`      | Atoms for its RPCs                                                   |
-| Web       | `apps/web/src/components/integrations/<name>/<name>Ui.ts` | An `IntegrationUi`: its settings section, and extra run details      |
+| Part      | File                                                      | Exports                                                          |
+| --------- | --------------------------------------------------------- | ---------------------------------------------------------------- |
+| Contracts | `packages/contracts/src/integrations/<name>.ts`           | `<Name>RpcGroup`, `<NAME>_QUERY_SCOPES`, `<NAME>_COMMAND_SCOPES` |
+| Server    | `apps/server/src/integrations/<name>/integration.ts`      | `layer`, `layerRpc`, `connector` (an `IntegrationConnector`)     |
+| Client    | `packages/client-runtime/src/integrations/<name>.ts`      | Atoms for its RPCs                                               |
+| Web       | `apps/web/src/components/integrations/<name>/<name>Ui.ts` | An `IntegrationUi`: its settings section, and extra run details  |
 
 For a new one, also add its id in `integrations/base.ts` and its name in `integrationUi.ts`, and one line in each of `rpc.ts`, `connectors.ts` and `integrationUis.ts`.
 

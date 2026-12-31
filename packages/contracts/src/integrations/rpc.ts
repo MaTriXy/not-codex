@@ -8,7 +8,6 @@ import {
   EnvironmentAuthorizationError,
 } from "../auth.ts";
 import { IntegrationListResult, IntegrationRequestError } from "./base.ts";
-import { LOOPANY_COMMAND_SCOPES, LOOPANY_QUERY_SCOPES, LoopAnyRpcGroup } from "./loopany.ts";
 import { LOOPY_COMMAND_SCOPES, LOOPY_QUERY_SCOPES, LoopyRpcGroup } from "./loopy.ts";
 import {
   OPEN_KRITT_COMMAND_SCOPES,
@@ -72,7 +71,6 @@ export const IntegrationsSharedRpcGroup = RpcGroup.make(
 /** Merged into `WsRpcGroup`. */
 export const IntegrationsRpcGroup = IntegrationsSharedRpcGroup.merge(
   LoopyRpcGroup,
-  LoopAnyRpcGroup,
   OpenKrittRpcGroup,
 );
 
@@ -82,7 +80,6 @@ export const INTEGRATIONS_QUERY_SCOPES = {
   [INTEGRATIONS_WS_METHODS.listRuns]: AuthOrchestrationReadScope,
   [INTEGRATIONS_WS_METHODS.getRun]: AuthOrchestrationReadScope,
   ...LOOPY_QUERY_SCOPES,
-  ...LOOPANY_QUERY_SCOPES,
   ...OPEN_KRITT_QUERY_SCOPES,
 } as const;
 
@@ -92,7 +89,6 @@ export const INTEGRATIONS_COMMAND_SCOPES = {
   [INTEGRATIONS_WS_METHODS.resumeRun]: AuthOrchestrationOperateScope,
   [INTEGRATIONS_WS_METHODS.retryRun]: AuthOrchestrationOperateScope,
   ...LOOPY_COMMAND_SCOPES,
-  ...LOOPANY_COMMAND_SCOPES,
   ...OPEN_KRITT_COMMAND_SCOPES,
 } as const;
 

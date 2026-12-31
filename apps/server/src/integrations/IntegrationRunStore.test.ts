@@ -90,7 +90,7 @@ it.effect("lists newest first in pages, with filters", () =>
     yield* store.insert(makeRun("b", {}, at(2)));
     yield* store.insert(makeRun("c", { state: "running" }, at(2)));
     yield* store.insert(
-      makeRun("d", { source: "loopany", projectId: ProjectId.make("project-2") }, at(3)),
+      makeRun("d", { source: "open-kritt", projectId: ProjectId.make("project-2") }, at(3)),
     );
     const ids = ({ runs }: { readonly runs: ReadonlyArray<IntegrationRun> }) =>
       runs.map(({ id }) => id);
@@ -102,7 +102,7 @@ it.effect("lists newest first in pages, with filters", () =>
     assert.deepStrictEqual(ids(second), ["b", "a"]);
     assert.isNull(second.nextCursor);
 
-    assert.deepStrictEqual(ids(yield* store.list({ limit: 9, source: "loopany" })), ["d"]);
+    assert.deepStrictEqual(ids(yield* store.list({ limit: 9, source: "open-kritt" })), ["d"]);
     assert.deepStrictEqual(ids(yield* store.list({ limit: 9, state: "running" })), ["c"]);
     assert.deepStrictEqual(
       ids(yield* store.list({ limit: 9, projectId: ProjectId.make("project-2") })),

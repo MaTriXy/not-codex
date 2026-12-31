@@ -21,6 +21,5 @@ export interface IntegrationUi {
 /** Product names, so they are not translated. */
 export const INTEGRATION_NAMES: Readonly<Record<IntegrationId, string>> = {
   "monkey-d-loopy": "Monkey D. Loopy",
-  loopany: "LoopAny",
   "open-kritt": "Open Kritt",
 };

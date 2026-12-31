@@ -51,11 +51,10 @@ it.effect("sends each request to the integration that owns the run", () =>
       operations: ["resume"],
     });
 
-    // A row that a server with more integrations wrote is listed, but nothing here can change it.
-    yield* store.insert(run("loopany"));
+    yield* store.insert(run("open-kritt"));
     assert.lengthOf((yield* integrations.listRuns({ limit: 9 })).runs, 2);
-    const foreign = yield* Effect.flip(integrations.cancelRun("run-loopany"));
-    assert.strictEqual(foreign.code, "not-allowed");
+    assert.strictEqual((yield* integrations.cancelRun("run-open-kritt")).state, "cancelled");
+    assert.strictEqual((yield* integrations.cancelRun("run-monkey-d-loopy")).state, "waiting");
     const missing = yield* Effect.flip(integrations.getRun("missing"));
     assert.strictEqual(missing.code, "not-found");
   }).pipe(
@@ -65,7 +64,9 @@ it.effect("sends each request to the integration that owns the run", () =>
           Layer.mergeAll(
             IntegrationRunStore.layer,
             // oxlint-disable-next-line notcodex/no-mock-soup-in-tests -- No request goes to Open Kritt here.
-            Layer.mock(OpenKrittScans.OpenKrittScans, {}),
+            Layer.mock(OpenKrittScans.OpenKrittScans, {
+              cancel: (scan) => Effect.succeed({ ...scan, state: "cancelled" as const }),
+            }),
             // oxlint-disable-next-line notcodex/no-mock-soup-in-tests -- See above.
             Layer.mock(OpenKrittConfiguration.OpenKrittConfiguration, {
               describe: Effect.succeed<IntegrationDescriptor>({
