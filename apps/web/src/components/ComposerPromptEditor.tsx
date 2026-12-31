@@ -881,6 +881,8 @@ interface ComposerPromptEditorProps {
   disabled: boolean;
   placeholder: string;
   className?: string;
+  /** Cut a long placeholder at the end of its line instead of wrapping it. */
+  singleLinePlaceholder?: boolean;
   onRemoveTerminalContext: (contextId: string) => void;
   onChange: (
     nextValue: string,
@@ -1456,6 +1458,7 @@ function ComposerPromptEditorInner({
   disabled,
   placeholder,
   className,
+  singleLinePlaceholder,
   onRemoveTerminalContext,
   onChange,
   onCommandKeyDown,
@@ -1686,7 +1689,12 @@ function ComposerPromptEditorInner({
           }
           placeholder={
             terminalContexts.length > 0 ? null : (
-              <div className="pointer-events-none absolute inset-0 text-[16px] leading-relaxed text-muted-foreground/35 sm:text-[14px]">
+              <div
+                className={cn(
+                  "pointer-events-none absolute inset-0 text-[16px] leading-relaxed text-muted-foreground/35 sm:text-[14px]",
+                  singleLinePlaceholder && "truncate",
+                )}
+              >
                 {placeholder}
               </div>
             )
@@ -1715,6 +1723,7 @@ export function ComposerPromptEditor({
   disabled,
   placeholder,
   className,
+  singleLinePlaceholder,
   onRemoveTerminalContext,
   onChange,
   onCommandKeyDown,
@@ -1752,6 +1761,7 @@ export function ComposerPromptEditor({
         skills={skills}
         disabled={disabled}
         placeholder={placeholder}
+        singleLinePlaceholder={singleLinePlaceholder ?? false}
         onRemoveTerminalContext={onRemoveTerminalContext}
         onChange={onChange}
         onPaste={onPaste}
