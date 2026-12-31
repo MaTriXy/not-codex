@@ -81,6 +81,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useEffectEvent,
   useImperativeHandle,
   useLayoutEffect,
   useMemo,
@@ -1386,9 +1387,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   // ------------------------------------------------------------------
   // Sync refs back to parent
   // ------------------------------------------------------------------
+  // Runs on every keystroke, so it must not queue an update that changes nothing.
+  // React counts updates left pending between commits, and fast typing that
+  // starves them ends in "Maximum update depth exceeded". The clamp follows the
+  // draft only: while a question is open, the cursor belongs to its answer.
+  const clampCursorToPrompt = useEffectEvent(() => {
+    const clampedCursor = clampCollapsedComposerCursor(prompt, composerCursor);
+    if (clampedCursor !== composerCursor) {
+      setComposerCursor(clampedCursor);
+    }
+  });
   useEffect(() => {
     promptRef.current = prompt;
-    setComposerCursor((existing) => clampCollapsedComposerCursor(prompt, existing));
+    clampCursorToPrompt();
   }, [prompt, promptRef]);
 
   useEffect(() => {
@@ -1410,33 +1421,25 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   // ------------------------------------------------------------------
   // Composer menu highlight sync
   // ------------------------------------------------------------------
-  useEffect(() => {
-    if (!composerMenuOpen) {
-      setComposerHighlightedItemId(null);
-      setComposerHighlightedSearchKey(null);
-      return;
-    }
-    const nextActiveItemId = resolveComposerMenuActiveItemId({
-      items: composerMenuItems,
-      highlightedItemId: composerHighlightedItemId,
-      currentSearchKey: composerMenuSearchKey,
-      highlightedSearchKey: composerHighlightedSearchKey,
-      needsChoice: composerMenuRequiresChoice,
-    });
-    setComposerHighlightedItemId((existing) =>
-      existing === nextActiveItemId ? existing : nextActiveItemId,
-    );
-    setComposerHighlightedSearchKey((existing) =>
-      existing === composerMenuSearchKey ? existing : composerMenuSearchKey,
-    );
-  }, [
-    composerHighlightedItemId,
-    composerHighlightedSearchKey,
-    composerMenuItems,
-    composerMenuOpen,
-    composerMenuRequiresChoice,
-    composerMenuSearchKey,
-  ]);
+  // Adjusted during render, not in an effect: every keystroke with the menu open
+  // changes the search key, and an effect would leave an update pending each time.
+  // Storing the item keeps it active when late results arrive for the same search.
+  const syncedHighlightItemId = composerMenuOpen
+    ? resolveComposerMenuActiveItemId({
+        items: composerMenuItems,
+        highlightedItemId: composerHighlightedItemId,
+        currentSearchKey: composerMenuSearchKey,
+        highlightedSearchKey: composerHighlightedSearchKey,
+        needsChoice: composerMenuRequiresChoice,
+      })
+    : null;
+  const syncedHighlightSearchKey = composerMenuOpen ? composerMenuSearchKey : null;
+  if (syncedHighlightItemId !== composerHighlightedItemId) {
+    setComposerHighlightedItemId(syncedHighlightItemId);
+  }
+  if (syncedHighlightSearchKey !== composerHighlightedSearchKey) {
+    setComposerHighlightedSearchKey(syncedHighlightSearchKey);
+  }
 
   const lastSyncedPendingInputRef = useRef<{
     requestId: string | null;

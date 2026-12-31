@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS, type ThreadId } from "@notcodex/contracts";
 import type { ChatComposerProps } from "./ChatComposer";
 import { collapseExpandedComposerCursor } from "../../composer-logic";
@@ -549,8 +557,13 @@ export function usePromptStash({
     setIsStashMenuOpen((open) => !open);
   }, [expandMobileComposer, isComposerCollapsedMobile]);
 
+  // Typing closes the menu. Skip the update when it is already closed: this runs
+  // on every keystroke, and React counts even a no-op update as pending work.
+  const closeOpenStashMenu = useEffectEvent(() => {
+    if (isStashMenuOpen) setIsStashMenuOpen(false);
+  });
   useEffect(() => {
-    setIsStashMenuOpen(false);
+    closeOpenStashMenu();
   }, [targetKey, blocked, prompt, composerMenuOpen]);
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
