@@ -11,7 +11,7 @@
     "verify": "node scripts/write-project-schema.ts && astro build && node scripts/verify-site.mjs"
   },
   "dependencies": {
-    "astro": "^7.3.5"
+    "astro": "^7.5.4"
   },
   "devDependencies": {
     "@astrojs/check": "^0.9.10",
