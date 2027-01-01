@@ -60,16 +60,22 @@ const makePiSpawner = Effect.fnUntraced(function* (
       if (!ChildProcess.isStandardCommand(command)) return yield* Effect.die("Unexpected pipeline");
       launches.push(command);
       const version = command.args.includes("--version");
+      // A developer machine with mise is asked which pi it manages. It manages none here.
+      const mise = /(^|\/)mise$/.test(command.command);
       const stdout = yield* Queue.unbounded<Uint8Array>();
       const cwd = command.options.cwd;
       return ChildProcessSpawner.makeHandle({
         // Outside the valid PID range, so transport cleanup cannot signal a real process.
         pid: ChildProcessSpawner.ProcessId(999_999_999),
-        exitCode: version ? Effect.succeed(ChildProcessSpawner.ExitCode(0)) : Effect.never,
-        exitStatus: version
-          ? Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) })
-          : Effect.never,
-        isRunning: Effect.succeed(!version),
+        exitCode:
+          version || mise
+            ? Effect.succeed(ChildProcessSpawner.ExitCode(mise ? 1 : 0))
+            : Effect.never,
+        exitStatus:
+          version || mise
+            ? Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(mise ? 1 : 0) })
+            : Effect.never,
+        isRunning: Effect.succeed(!version && !mise),
         kill: () => Effect.void,
         unref: Effect.succeed(Effect.void),
         stdin: Sink.forEach((chunk: Uint8Array) => {
@@ -110,7 +116,11 @@ const makePiSpawner = Effect.fnUntraced(function* (
             ),
           ).pipe(Effect.asVoid);
         }),
-        stdout: version ? Stream.succeed(encoder.encode("pi 1.0.2\n")) : Stream.fromQueue(stdout),
+        stdout: version
+          ? Stream.succeed(encoder.encode("pi 1.0.2\n"))
+          : mise
+            ? Stream.empty
+            : Stream.fromQueue(stdout),
         stderr: Stream.empty,
         all: Stream.empty,
         getInputFd: () => Sink.drain,

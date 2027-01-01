@@ -192,7 +192,15 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
           env: { HOME: root, SHELL: undefined, PATH: "/usr/bin:/bin" },
         });
         expect(noShell.code, noShell.output).toBe(0);
-        expect(noShell.output).toContain(`Add ${binDir} to your PATH`);
+        // Where `sh` is bash, it fills in an unset SHELL from the account, but keeps an empty one.
+        const emptyShell = await installOver({
+          script: "install.sh",
+          home,
+          binDir,
+          env: { HOME: root, SHELL: "", PATH: "/usr/bin:/bin" },
+        });
+        expect(emptyShell.code, emptyShell.output).toBe(0);
+        expect(emptyShell.output).toContain(`Add ${binDir} to your PATH`);
 
         // Its folder on PATH with a trailing slash is still this notcodex, not another one.
         const slashed = await installOver({
