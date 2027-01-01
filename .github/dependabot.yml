@@ -1,11 +1,7 @@
 version: 2
 updates:
-  # Most other packages come from the upstream project. Their versions change with an import, not one by one.
-  - package-ecosystem: npm
-    directory: /apps/marketing
-    schedule:
-      interval: weekly
-    open-pull-requests-limit: 5
+  # Only GitHub Actions. Dependabot does not update our pnpm lockfile, so its npm pull requests break a clean install.
+  # Most packages come from the upstream project and change with an import. Update the website's packages by hand.
   - package-ecosystem: github-actions
     directory: /
     schedule:
