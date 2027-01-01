@@ -351,5 +351,24 @@
   {
     "reason": "The hosted app does not run, so the guides do not name its address.",
     "files": ["docs/user/appearance.md", "docs/user/managed-policy.md"]
+  },
+  {
+    "reason": "Security updates of packages that the pin does not have yet. At the next import, keep only the ones that it still lacks. The ws patch is the upstream one, moved to the new version.",
+    "files": [
+      "pnpm-workspace.yaml",
+      "patches/ws@8.22.0.patch",
+      "apps/web/package.json",
+      "apps/web/src/components/chat/MermaidDiagram.tsx",
+      "apps/web/src/components/files/DocumentPages.tsx",
+      "apps/server/src/peer/handoff/HandoffScratch.ts"
+    ]
+  },
+  {
+    "reason": "These tests do not depend on the agy, mise or shell of the developer's machine.",
+    "files": [
+      "apps/server/src/provider/Drivers/AntigravityRuntimeHealth.test.ts",
+      "packages/provider-pi/src/server/driver.test.ts",
+      "scripts/install.test.ts"
+    ]
   }
 ]

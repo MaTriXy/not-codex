@@ -80,6 +80,7 @@ export function sanitizeDocumentHtml(source: string): string {
       "data-rtf-small-caps",
     ],
   });
+  if (fragment === null) return "";
   for (const image of fragment.querySelectorAll("img")) {
     if (
       !/^data:image\/(png|jpe?g|gif|webp);base64,[a-z\d+/\t\n\f\r ]*(?:=[\t\n\f\r ]*){0,2}$/i.test(

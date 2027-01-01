@@ -52,7 +52,10 @@ export const guide: LoopyGuide = {
     summary: manifest.summary,
     scheduleMode: manifest.schedule.mode,
     cadence: manifest.schedule.cadence ?? null,
-    requiredInputs: manifest.inputs.filter((input) => input.required).map((input) => input.name),
+    // Loopy's types are written for zod 3, so this list has no type under zod 4.
+    requiredInputs: (manifest.inputs as ReadonlyArray<{ name: string; required: boolean }>)
+      .filter((input) => input.required)
+      .map((input) => input.name),
     minimumScore: manifest.minimum_score,
     safety: manifest.safety.rationale,
   })),
